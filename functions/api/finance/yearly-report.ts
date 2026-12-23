@@ -1,11 +1,10 @@
 import { type Env, all, json, fail, nowIso } from '../../_lib/db';
 import { requireSession, hasColumn } from '../../_lib/auth';
 import { todayMyt, MYT_DATE } from '../../_lib/ops';
-import { loadInputs, computeMonthsWithYearToDate, computeMonth, statementSettings, hasActivity, type Query } from '../../_lib/ownerStatement';
-import { isTenancy } from '../../_lib/revenueModel';
+import { loadInputs, computeMonthsWithYearToDate, computeMonth, statementSettings, hasActivity, letByMonth, type Query } from '../../_lib/ownerStatement';
 import { contractTypes } from '../../_lib/contractTypes';
 import { unitCode } from '../../_lib/ownerReport';
-import { asTrading, isTraded, reportGroupOf, nonRentalUnits, rentOutIncome, secondListings } from '../../_lib/unitReport';
+import { asTrading, isTraded, reportGroupOf, nonRentalUnits, tenantRent, secondListings } from '../../_lib/unitReport';
 import { monthEndExclusive } from '../../_lib/revenue';
 import { companyLateFor } from '../../_lib/ownerLocks';
 import { taskCleanersReady } from '../../_lib/taskCleaners';
@@ -32,8 +31,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const q: Query = (sql, ...args) => all(env, sql, ...args);
   const settings = await statementSettings(q);
   const inputs = await loadInputs(q, `${year}-01-01`, monthEndExclusive(`${year}-12`));
-  const [computed, types, nonRental, rentOut] = await Promise.all([
-    computeMonthsWithYearToDate(q, inputs, months, settings), contractTypes(env), nonRentalUnits(env), rentOutIncome(env, months),
+  const [computed, types, nonRental, rentOf] = await Promise.all([
+    computeMonthsWithYearToDate(q, inputs, months, settings), contractTypes(env), nonRentalUnits(env), tenantRent(env, months),
   ]);
   // Long term and rent to rent are read as the company's trading against the owner's fixed rent, as on Monthly.
   const tradedUnits = inputs.units.filter(u => months.some(month => (computed.get(month) ?? []).some(m => m.unitId === u.id && isTraded(m.terms.model))));
@@ -75,12 +74,13 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     for (const m of computed.get(month) ?? []) {
       const lateHere = late.get(`${m.unitId}|${month}`)?.amount ?? 0;
       const f = isTraded(m.terms.model) ? trading.get(`${m.unitId}|${month}`) ?? m : m;
-      const rentIn = m.terms.model === 'master_lease' ? rentOut.get(`${m.unitId}|${month}`) ?? 0 : 0;
+      // The rent from its tenants, as on Monthly: a rent to rent's from its contract, a long-term let's as received.
+      const rentIn = rentOf(m.unitId, m.terms.model, month).amount;
       if (!hasActivity(f) && !rentIn && !m.adjustmentIds.length && !lateHere) continue;
       const u = unitOf.get(m.unitId)!;
       const { group, code } = reportGroupOf(types, u, m, month, nonRental);
       const none = group === 'NONE';
-      const share = f.terms.basis === 'share' && !isTenancy(f.terms.model) && !none;
+      const share = f.terms.basis === 'share' && !letByMonth(f.terms) && !none;
       const sum = (pick: (category: string) => boolean) => f.deductionGroups.filter(g => pick(g.category)).reduce((n, g) => n + g.amount, 0);
       units.set(m.unitId, entry(u));
       used.add(`${m.unitId}|${month}`);
@@ -89,9 +89,10 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
         electricity: sum(c => c === 'electricity'), water: sum(c => c === 'water'), internet: sum(c => c === 'internet'), sewerage: sum(c => c === 'sewerage'),
         additional: sum(c => c === 'additional'), misc: sum(c => c === 'misc'), ownerPct: none ? 100 : share ? f.terms.ownerPct ?? 0 : 0,
         // A yearly guarantee is checked once a year, not month by month (as the Monthly view).
-        // A long-term let's owner base is the rent its statement pays (by the tenancy's days, as locked); a master lease's, the fixed rent.
-        ltGrr: none ? 0 : isTenancy(m.terms.model) ? m.payoutBeforeAdjustments : !share ? f.fixedRent : f.terms.model === 'management_guarantee' ? f.guarantee : 0,
-        o2: m.adjustmentsTotal, nights: f.nights, days: f.days, cleanerCost: cost.get(`${m.unitId}|${month}`) ?? 0, late: lateHere,
+        // A long-term let's owner base is the rent its statement pays (by the tenancy's days, as locked), a managed unit's the
+        // rent less the owner's costs and our fee; a master lease's, the fixed rent.
+        ltGrr: none ? 0 : letByMonth(m.terms) ? m.payoutBeforeAdjustments : !share ? f.fixedRent : f.terms.model === 'management_guarantee' ? f.guarantee : 0,
+        o2: m.adjustmentsTotal, nights: m.managed ? 0 : f.nights, days: m.managed ? 0 : f.days, cleanerCost: cost.get(`${m.unitId}|${month}`) ?? 0, late: lateHere,
       });
     }
   }

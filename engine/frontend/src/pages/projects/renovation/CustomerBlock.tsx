@@ -4,7 +4,7 @@
    labels and required marks everywhere it is used:
 
      Order information  Project, Start date, End date, Building, Unit, Property type *, Layout *, Built-up sq ft *
-     Customer           Customer name *, Phone, Email, Salesperson
+     Customer           Customer name *, Phone *, Email, Salesperson
      Delivery address   Address line 1 *, Address line 2, State, City, Postcode (the last four required on a new record), Country, Sales location
 
    Order information comes first (picking the project fills the rest), full width;
@@ -187,6 +187,9 @@ export interface CustomerBlockProps {
   canChangeSalesperson?: boolean;
   /** A record not saved yet: Address line 2, State, City and Postcode are required too. */
   isNew?: boolean;
+  /** A new sales order: it becomes the project's contract, so it must name the project. */
+  isProjectRequired?: boolean;
+  isCustomerRequired?: boolean;
   /** Before migration 0112: no property lists, so the property fields are left out. */
   hideProperty?: boolean;
   /** "columns": Customer and Delivery address on the left, Order information on the right (wide pages). */
@@ -197,7 +200,7 @@ export interface CustomerBlockProps {
 
 export function CustomerBlock({
   mode, value, onChange, lists, project, onPickProject, missing, disabled, lockedKeys, readOnly = false,
-  canChangeSalesperson = true, isNew = false, hideProperty = false, arrangement = "stack", orderInfoFooter,
+  canChangeSalesperson = true, isNew = false, isProjectRequired = false, isCustomerRequired = true, hideProperty = false, arrangement = "stack", orderInfoFooter,
 }: CustomerBlockProps) {
   const uid = useId();
   const id = (k: string) => `${uid}-${k}`;
@@ -292,12 +295,14 @@ export function CustomerBlock({
   const customer = (
     <Section title="Customer" fill={arrangement === "columns"}>
       <div className="grid grid-cols-1 gap-x-3 gap-y-3 sm:grid-cols-2">
-        <Cell label="Customer name" required missing={miss("Customer name")} htmlFor={id("name")}>
+        <Cell label="Customer name" required={isCustomerRequired} missing={miss("Customer name")} htmlFor={id("name")}>
           <input id={id("name")} className={cn(input, miss("Customer name") && ring)} value={value.customerName} disabled={off("customerName")}
             placeholder="e.g. Lim Mei Hua" onChange={(e) => set({ customerName: e.target.value })} />
         </Cell>
-        <Cell label="Phone">
-          <PhoneInput className={input} value={value.customerPhone} onChange={(v) => set({ customerPhone: v })} disabled={off("customerPhone")} aria-label="Phone" />
+        <Cell label="Phone" required={isCustomerRequired} missing={miss("Phone number")}>
+          <div className={cn(miss("Phone number") && "rounded-md ring-2 ring-err/30")}>
+            <PhoneInput className={input} value={value.customerPhone} onChange={(phone) => set({ customerPhone: phone })} disabled={off("customerPhone")} aria-label="Phone" />
+          </div>
         </Cell>
         <Cell label="Email" htmlFor={id("email")}>
           <input id={id("email")} type="email" className={input} value={value.customerEmail} disabled={off("customerEmail")}
@@ -362,7 +367,7 @@ export function CustomerBlock({
       note={mode === "so" ? <span className="text-[11px] text-ink-secondary">Shared with the project</span> : undefined}
     >
       <div className="grid grid-cols-2 gap-x-3 gap-y-3 sm:grid-cols-4">
-        <Cell label="Project" className="col-span-2" htmlFor={id("project")}>
+        <Cell label="Project" required={isProjectRequired} missing={miss("Project")} className="col-span-2" htmlFor={id("project")}>
           {mode === "so"
             ? <ProjectPicker id={id("project")} value={value.projectId} project={project ?? null} onPick={(p) => onPickProject?.(p)} disabled={off("projectId")} />
             : <ReadOnly>{projectLabel}</ReadOnly>}

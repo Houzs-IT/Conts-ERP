@@ -57,8 +57,8 @@ import { ProjectLimitField } from '../../conts/ProjectLimitField';
 import { UnitPicker } from '../../conts/Pickers';
 import { newTabAddress } from '../../conts/embed';
 import {
-  DepartmentTag, LineSubSelect, LineTarget, lineDepartment, missingTarget, purposeOfNew, purposeOfSaved, purposePayload,
-  repurpose, useProjectSides, voucherLineCss, type PurposeDraft,
+  DepartmentTag, LinePaysSelect, LineSubSelect, LineTarget, claimLinksOf, lineDepartment, missingAccount, missingTarget, paidByLines, purposeOfNew, purposeOfSaved, purposePayload,
+  repurpose, useProjectSides, voucherLineCss, type LinePays, type PurposeDraft,
 } from '../../conts/VoucherLineFor';
 import { useSubDepartments } from '../../conts/subDepartmentQueries';
 const ICON    = { size: 16, strokeWidth: 1.75 } as const;
@@ -98,6 +98,8 @@ type DraftLine = PurposeDraft & {
   description:      string;
   debitAccountCode: string;
   amountSen:      number;
+  /** The payment request or claim it pays (conts/combined-voucher.ts), on a form opened from them. */
+  pays?:            LinePays;
 };
 
 /** Conts (chew, 16 Nov 2026): Make voucher on payment requests opens this form filled in (location.state). */
@@ -106,16 +108,22 @@ export type ClaimsPrefill = {
   lines: Array<{ description: string; amountSen: number; department: string; unitId: string | null; projectId: number | null; subDepartmentId: string | null;
     /** Its account when it has one already (a staff claim, set when checked). */
     accountCode?: string | null;
-    paymentRequestId?: string | null; staffReceiptId?: string | null }>;
+    paymentRequestId?: string | null; staffReceiptId?: string | null;
+    /** The number of the request or claim it pays. */
+    sourceNo: string }>;
 };
 
-const newLine = (purpose: PurposeDraft = purposeOfNew([])): DraftLine => ({
+const newLine = (purpose: PurposeDraft = purposeOfNew([]), pays?: LinePays): DraftLine => ({
   rid:              `l${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
   description:      '',
   debitAccountCode: '',
   amountSen:      0,
   ...purpose,
+  ...(pays ? { pays } : {}),
 });
+/* A new line is for what the line above was for, and pays what it pays: finance splits a claim over projects by adding
+   lines under it. */
+const lineUnder = (above: readonly DraftLine[]): DraftLine => newLine(purposeOfNew(above), above.at(-1)?.pays);
 
 /* One outstanding-PI row in the "Apply to PI" picker, with the amount the
    operator chooses to apply (centi, MYR). */
@@ -277,13 +285,16 @@ export const PaymentVoucherNew = () => {
     if (st?.claimsPrefill) {
       const pre = st.claimsPrefill;
       const drafted = pre.lines.map((l) => ({
-        ...newLine(purposeOfSaved({ department: departmentOf(l.department), unitId: l.unitId, projectId: l.projectId, subDepartmentId: l.subDepartmentId })),
+        ...newLine(
+          purposeOfSaved({ department: departmentOf(l.department), unitId: l.unitId, projectId: l.projectId, subDepartmentId: l.subDepartmentId }),
+          { no: l.sourceNo, paymentRequestId: l.paymentRequestId ?? null, staffReceiptId: l.staffReceiptId ?? null },
+        ),
         description: l.description, amountSen: l.amountSen, debitAccountCode: l.accountCode ?? '',
       }));
       setPayeeName(pre.payeeName);
       setNotes(pre.notes);
       setLines(drafted);
-      setClaimLinks(Object.fromEntries(drafted.map((d, i) => [d.rid, { paymentRequestId: pre.lines[i]!.paymentRequestId ?? null, staffReceiptId: pre.lines[i]!.staffReceiptId ?? null }])));
+      setPaying(paidByLines(drafted.map((d) => d.pays)));
       setScanNote(`From ${pre.sources.join(', ')} — choose each line's account, then save.`);
     }
     if (st?.billPrefill) {
@@ -342,8 +353,8 @@ export const PaymentVoucherNew = () => {
   const [lines, setLines]                         = useState<DraftLine[]>([newLine()]);
   /* Apply to all (chew, 30 Nov 2026: a claim over 12 units is one account): set on every line at once, each still changeable. */
   const [allAccount, setAllAccount]               = useState('');
-  /* Conts: each line opened from a payment request or claim, by line, what it pays (conts/combined-voucher.ts). */
-  const [claimLinks, setClaimLinks]               = useState<Record<string, { paymentRequestId: string | null; staffReceiptId: string | null }>>({});
+  /* Conts: the payment requests and claims it was opened for, for each line to choose from (LinePaysSelect). */
+  const [paying, setPaying]                       = useState<LinePays[]>([]);
   /* Each Project line's project: its funding and side set the line's tag before the save. */
   const sideOf = useProjectSides();
   /* Each line's sub-department (SOP 1.1; chew 4 Nov 2026). */
@@ -445,8 +456,7 @@ export const PaymentVoucherNew = () => {
   /* A line's For, unit or project changed: what no longer applies goes, and the department follows. */
   const setPurpose = (rid: string, patch: Partial<Pick<PurposeDraft, 'lineFor' | 'unitId' | 'projectId' | 'subDepartmentId'>>) =>
     setLines((prev) => prev.map((l) => (l.rid === rid ? repurpose(l, patch, sideOf, subs) : l)));
-  /* A new line is for what the line above was for. */
-  const addLine  = () => setLines((prev) => [...prev, newLine(purposeOfNew(prev))]);
+  const addLine  = () => setLines((prev) => [...prev, lineUnder(prev)]);
   /* Insert adds a line and LANDS on its account (owner 2026-09-06: 按 Ins 直接
      加然后直接跳到那一行去输入资料 — the AP invoice's manners, here too);
      Enter on an amount hops to the next line's account, adding one when
@@ -462,7 +472,7 @@ export const PaymentVoucherNew = () => {
   const addLineAndLand = (afterRid?: string) => {
     const at = afterRid == null ? lines.length : lines.findIndex((x) => x.rid === afterRid) + 1;
     const pos = at > 0 ? at : lines.length;
-    const l = newLine(purposeOfNew(lines.slice(0, pos)));
+    const l = lineUnder(lines.slice(0, pos));
     setLines((prev) => { const next = [...prev]; next.splice(Math.min(pos, next.length), 0, l); return next; });
     setLandOn(l.rid);
   };
@@ -707,11 +717,9 @@ export const PaymentVoucherNew = () => {
     if (isAp && !supplierId) { setDialog({ title: 'Pick a supplier', body: 'An AP Payment settles a supplier — choose whose invoices this pays.' }); return; }
     if (isAp && totalSen === 0) { setDialog({ title: 'Nothing to pay yet', body: 'Tick an invoice, type a partial amount, or enter a prepay figure.' }); return; }
     if (!isAp && realLines.length === 0) { setDialog({ title: 'Add at least one line', body: 'Each line needs a debit account and an amount > 0.' }); return; }
-    /* A line from a payment request is paid only with its account: none is left out by mistake. */
-    if (!isAp && lines.some((l) => claimLinks[l.rid] && l.amountSen > 0 && !l.debitAccountCode)) { setDialog({ title: 'Choose each line\'s account', body: 'Every line from the payment requests needs its account.' }); return; }
     if (!isAp) {
       /* A Unit line names its unit, a Project line its project. */
-      const missing = missingTarget(lines.map((l, i) => ({ ...l, n: i + 1 })).filter((l) => l.debitAccountCode && l.amountSen > 0));
+      const missing = missingAccount(lines) ?? missingTarget(lines.map((l, i) => ({ ...l, n: i + 1 })).filter((l) => l.debitAccountCode && l.amountSen > 0));
       if (missing) { setDialog(missing); return; }
     }
     }
@@ -764,9 +772,7 @@ export const PaymentVoucherNew = () => {
         lines: sendLines,
         ...(sendAllocations.length > 0 ? { allocations: sendAllocations } : {}),
         /* What each line pays, when opened from payment requests or claims. */
-        ...(!isAp && !transferMode && !isRefund && Object.keys(claimLinks).length > 0
-          ? { claimLinks: realLines.map((l) => claimLinks[l.rid] ?? { paymentRequestId: null, staffReceiptId: null }) }
-          : {}),
+        ...(!isAp && !transferMode && !isRefund ? claimLinksOf(realLines) : {}),
       };
       const sent = await sendWithContentKey(
         pvKeys, payload,
@@ -1125,18 +1131,23 @@ export const PaymentVoucherNew = () => {
                     account: <span data-land style={{ display: 'block' }}><AccountSelect accounts={accounts} value={l.debitAccountCode} ariaLabel="Account (Debit) *"
                       onChange={(v) => setLine(l.rid, { debitAccountCode: v })} className={styles.fieldInput}
                       placeholder={accountsQ.isLoading ? 'Loading accounts…' : '— Expense / charge account —'} /></span>,
-                    description: <input type="text" value={l.description} onChange={(e) => setLine(l.rid, { description: e.target.value })}
-                      aria-label={`line ${idx + 1} description`} placeholder="e.g. Sea freight — Shenzhen → Klang" className={styles.fieldInput} style={{ width: '100%' }} />,
+                    description: <>
+                      <input type="text" value={l.description} onChange={(e) => setLine(l.rid, { description: e.target.value })}
+                        aria-label={`line ${idx + 1} description`} placeholder="e.g. Sea freight — Shenzhen → Klang" className={styles.fieldInput} style={{ width: '100%' }} />
+                      <LinePaysSelect n={idx + 1} pays={l.pays} from={paying} onChange={(pays) => setLine(l.rid, { pays })} />
+                    </>,
                     amount: <MoneyInput bare valueSen={l.amountSen} aria-label={`line ${idx + 1} amount`}
                       onCommit={(sen) => setLine(l.rid, { amountSen: sen ?? 0 })}
                       onKeyDown={(e) => { if (e.key === 'Enter') hopFrom(l.rid); }}
                       inputClassName={styles.fieldInput} selectOnFocus />,
                     tag: <DepartmentTag n={idx + 1} department={lineDepartment(l, sideOf(l.projectId))} />,
                   };
+                  /* With what it pays under the description, the fields sit level from the top. */
+                  const td: React.CSSProperties = paying.length > 1 ? { ...lineTd, verticalAlign: 'top' } : lineTd;
                   return (
                     <tr key={l.rid} data-line={l.rid} onKeyDown={(e) => { if (e.key === 'Insert') { e.preventDefault(); addLineAndLand(l.rid); } }}>
-                      {lineCols.cols.map((c) => <td key={c.key} style={lineTd}>{cell[c.key]}</td>)}
-                      <td style={{ ...lineTd, whiteSpace: 'nowrap' }}>
+                      {lineCols.cols.map((c) => <td key={c.key} style={td}>{cell[c.key]}</td>)}
+                      <td style={{ ...td, whiteSpace: 'nowrap' }}>
                         <button type="button" onClick={() => addLineAndLand(l.rid)} title="Add a line below" aria-label={`Add a line below line ${idx + 1}`}
                           style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: 'var(--fg-muted)', padding: 4, display: 'inline-flex' }}>
                           <Plus {...SM_ICON} />
@@ -1178,11 +1189,14 @@ export const PaymentVoucherNew = () => {
                   placeholder={accountsQ.isLoading ? 'Loading accounts…' : '— Expense / charge account —'}
                 />
               </label>
-              <label className={voucherLineCss.cell}>
-                <span className={styles.fieldLabel}>Description</span>
-                <input type="text" value={l.description} onChange={(e) => setLine(l.rid, { description: e.target.value })}
-                  placeholder="e.g. Sea freight — Shenzhen → Klang" className={styles.fieldInput} />
-              </label>
+              <div className={voucherLineCss.cell}>
+                <label className={voucherLineCss.cell}>
+                  <span className={styles.fieldLabel}>Description</span>
+                  <input type="text" value={l.description} onChange={(e) => setLine(l.rid, { description: e.target.value })}
+                    placeholder="e.g. Sea freight — Shenzhen → Klang" className={styles.fieldInput} />
+                </label>
+                <LinePaysSelect n={idx + 1} pays={l.pays} from={paying} onChange={(pays) => setLine(l.rid, { pays })} />
+              </div>
               <label className={voucherLineCss.cell}>
                 <span className={styles.fieldLabel}>Amount (MYR)</span>
                 <MoneyInput bare valueSen={l.amountSen} aria-label={`line ${idx + 1} amount`}

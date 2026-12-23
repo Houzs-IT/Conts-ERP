@@ -1093,9 +1093,8 @@ productModels.delete('/:id', async (c) => {
   if (!co.ok) return c.json(co.refusal, 409);
   const { data: exists } = await scopeToCompanyId(supabase.from('product_models').select('id').eq('id', id), co.companyId).maybeSingle();
   if (!exists) return c.json(NOT_THIS_COMPANY, 404);
-  // (C) Wei Siang 2026-06-08 — lock USED models. If any SKU under this model has
-  // been sold / ordered / moved in stock, block the delete: removing it would
-  // orphan live order lines. Unused models (setup-phase typos) stay deletable.
+  // Lock USED models: if findSkuUsage finds any SKU under this model on a
+  // document it checks, block the delete. Unused models stay deletable.
   const used = await findModelUsage(supabase, id);
   /* A probe that could not run is NOT "unused" — see sku-usage.ts. */
   if (!used.ok) return c.json(usageCheckFailedBody('model', used.reason), 409);

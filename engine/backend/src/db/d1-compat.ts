@@ -201,7 +201,7 @@ const SLOW_QUERY_MS = 100;
 // the failure mode behind the recurring "Failed to fetch / server took too long
 // to respond" reports) gets retried on a fresh client instead of riding the
 // Workers runtime's ~30s hang-detector to a kill. The marker message is matched
-// by isDeadConnError so the existing retry path catches it. The retry attempt
+// by isConnFailure so the existing retry path catches it. The retry attempt
 // is intentionally NOT timed — a genuinely slow-but-healthy query still
 // completes; Workers' own cap is the backstop.
 const FIRST_ATTEMPT_TIMEOUT_MS = 12_000;
@@ -238,9 +238,39 @@ export const TRANSIENT_CONN_RE =
 
 const POOL_FULL_RE = /EMAXCONNSESSION|max clients reached|MaxClientsInSessionMode/i;
 
-function isDeadConnError(e: unknown): boolean {
-  const m = String((e as Error)?.message ?? e ?? "");
-  return TRANSIENT_CONN_RE.test(m);
+const messageOf = (e: unknown): string => String((e as Error)?.message ?? e ?? "");
+
+/** The connection failed (refused, dropped or hung), not the query. */
+export const isConnFailure = (e: unknown): boolean => TRANSIENT_CONN_RE.test(messageOf(e));
+
+/** The session pooler turned the connection away, so what was asked never ran. */
+export const isPoolFull = (e: unknown): boolean => POOL_FULL_RE.test(messageOf(e));
+
+const RETRIES = 3;
+const pause = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+/** Run `attempt` after `first` failed on the connection: up to 3 tries with a short backoff, each on a client of its
+ * own. An error that is not `retryable` (a real query error) is thrown at once; after the last try, the last error. */
+export async function tryAgain<T>(
+  first: unknown,
+  attempt: () => PromiseLike<T>,
+  retryable: (e: unknown) => boolean = isConnFailure,
+): Promise<T> {
+  let lastErr = first;
+  for (let i = 0; i < RETRIES; i++) {
+    console.warn(`[db-retry ${i + 1}/${RETRIES}] ${messageOf(lastErr).slice(0, 70)}`);
+    // A full pool frees up as the burst's other reads finish: wait a moment (spread out, so the waiting requests do
+    // not all come back at once) instead of asking again straight away.
+    if (i === 0 && isPoolFull(lastErr)) await pause(150 + Math.random() * 250);
+    try {
+      return await attempt();
+    } catch (e) {
+      lastErr = e;
+      if (!retryable(e)) throw e;
+      if (i < RETRIES - 1) await pause(250 + i * 400);
+    }
+  }
+  throw lastErr;
 }
 
 export function rewriteDialect(sql: string): string {
@@ -416,31 +446,14 @@ class PreparedStatement {
         if (timer !== undefined) clearTimeout(timer);
       }
     } catch (e) {
-      if (!isDeadConnError(e)) throw e;
+      if (!isConnFailure(e)) throw e;
       // Cold/dead/hung Hyperdrive connection — retry on a FRESH client (its own
-      // slot opens a new origin connection, so cold-pool windows self-heal). Up
-      // to 3 tries with a short backoff: a login (or any query) right after an
-      // idle period was the visible 503 — the first request warms the pool, so
-      // absorbing the warm-up server-side means the user never sees the 503.
-      // Each attempt is untimed (a slow-but-healthy query still fits Workers' cap).
-      const RETRIES = 3;
-      let ok: (T[] & { count?: number }) | undefined;
-      let lastErr: unknown = e;
-      for (let i = 0; i < RETRIES && ok === undefined; i++) {
-        console.warn(`[db-retry ${i + 1}/${RETRIES}] ${String((lastErr as Error)?.message ?? lastErr).slice(0, 70)}`);
-        // A full pool frees up as the burst's other reads finish: wait a moment (spread out, so the waiting requests do
-        // not all come back at once) instead of asking again straight away.
-        if (i === 0 && POOL_FULL_RE.test(String((lastErr as Error)?.message ?? lastErr))) await new Promise((r) => setTimeout(r, 150 + Math.random() * 250));
-        try {
-          ok = (await this.makeSql().unsafe(text, this.args as never[])) as unknown as T[] & { count?: number };
-        } catch (e2) {
-          lastErr = e2;
-          if (!isDeadConnError(e2)) throw e2; // a REAL error on retry → surface it
-          if (i < RETRIES - 1) await new Promise((r) => setTimeout(r, 250 + i * 400));
-        }
-      }
-      if (ok === undefined) throw lastErr;
-      res = ok;
+      // slot opens a new origin connection, so cold-pool windows self-heal). A
+      // login (or any query) right after an idle period was the visible 503 —
+      // the first request warms the pool, so absorbing the warm-up server-side
+      // means the user never sees the 503. Each attempt is untimed (a
+      // slow-but-healthy query still fits Workers' cap).
+      res = (await tryAgain(e, () => this.makeSql().unsafe(text, this.args as never[]))) as unknown as T[] & { count?: number };
     }
     // Every query in the app funnels through here — a single threshold log
     // turns `wrangler tail` into a slow-query dashboard (Hookka pattern).

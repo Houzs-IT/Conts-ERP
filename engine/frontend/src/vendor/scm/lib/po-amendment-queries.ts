@@ -46,6 +46,7 @@ export type PoAmendmentRow = {
   rejected_at?: string | null;
   edited_at?: string | null;
   edit_count?: number | null;
+  source_so_amendment_no?: string | number | null;
 };
 
 /* PO amendment line — new_* carries the requested value, old_snapshot the value
@@ -162,6 +163,16 @@ const invalidatePoAmendmentSideEffects = (
 export const usePoAmendments = () => useQuery({
   queryKey: ['po-amendments'],
   queryFn: () => authedFetch<{ amendments: PoAmendmentRow[] }>(`/po-amendments`),
+  staleTime: 30_000,
+  retry: retryUnlessClientError,
+  retryDelay: 800,
+});
+
+export const usePoAmendmentsForOrder = (poId: string | undefined) => useQuery({
+  queryKey: ['po-amendments', 'by-po', poId],
+  queryFn: () => authedFetch<{ amendments: PoAmendmentRow[] }>(`/po-amendments?poId=${encodeURIComponent(poId ?? '')}`),
+  select: (response): PoAmendmentRow[] => [...response.amendments].sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? '')),
+  enabled: Boolean(poId),
   staleTime: 30_000,
   retry: retryUnlessClientError,
   retryDelay: 800,

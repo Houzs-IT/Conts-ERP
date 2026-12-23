@@ -6,7 +6,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { fakeSb, type Row } from '../scm/lib/fake-postgrest';
-import { postSoPayment, postSiPayment, reverseSoPayment, backfillSoPayments, unbookedPayments } from './payments';
+import { postSoPayment, postSiPayment, reverseSoPayment, backfillSoPayments, unbookedPayments, type SiPaymentRow } from './payments';
 import { DEFAULT_ROLE_CODES } from './rules';
 
 const CHART: Row[] = ['300-0000', '500-0000', '320-0000', '310-0010', '310-0020', '326-0000', '327-0000', '888-0000'].map((code) => ({
@@ -180,23 +180,45 @@ describe('reverseSoPayment — a deleted payment leaves no live money behind', (
 
 describe('postSiPayment — the invoice-side twin', () => {
   const SI: Row = { id: 'si-1', invoice_number: 'HC-SI-2608-001', company_id: 1, debtor_code: 'C1', debtor_name: 'Ah Meng', migrated_no_stock: false };
-  const siWorld = (si: Row = SI) => fakeSb({
-    accounts: CHART, acc_account_roles: [], acc_acquirers: [], debtors: [DEBTOR('C1')],
+  const siWorld = (si: Row = SI, items: Row[] = [], missing: Record<string, string[]> = {}) => fakeSb({
+    accounts: CHART, acc_account_roles: [], acc_acquirers: [], debtors: [DEBTOR('C1')], sales_invoice_items: items,
     sales_invoices: [si], acc_official_receipts: CONFIRMED(['sp-1'], 'SIPAY'), journal_entries: [], journal_entry_lines: [],
-  });
-  const SIPAY: Row = { id: 'sp-1', sales_invoice_id: 'si-1', paid_at: '2026-08-10', method: 'cash', merchant_provider: null, amount_sen: 1000, company_id: 1 };
+  }, missing);
+  const SIPAY: SiPaymentRow = { id: 'sp-1', sales_invoice_id: 'si-1', paid_at: '2026-08-10', method: 'cash', merchant_provider: null, amount_sen: 1000, company_id: 1 };
 
   it('books Dr the bank / Cr AR against the invoice', async () => {
     const sb = siWorld();
-    const out = await postSiPayment(sb, SIPAY as never);
+    const out = await postSiPayment(sb, SIPAY);
     expect(out).toMatchObject({ ok: true, status: 'posted' });
     expect(sb.tables.journal_entries[0]).toMatchObject({ source_type: 'SIPAY', source_doc_no: 'sp-1' });
     expect(sb.tables.journal_entry_lines[0]).toMatchObject({ account_code: DEFAULT_ROLE_CODES.BANK_DEFAULT, debit_sen: 1000 });
   });
 
+  it('comes off the departments its invoice was debited in: cleaning is Rental\'s, anything else Supply chain (Conts)', async () => {
+    const item = (group: string, sen: number): Row => ({ sales_invoice_id: 'si-1', item_group: group, line_total_sen: sen });
+    const placed = async (items: Row[]) => {
+      const sb = siWorld(SI, items);
+      expect(await postSiPayment(sb, SIPAY)).toMatchObject({ ok: true, status: 'posted' });
+      return sb.tables.journal_entry_lines.map((l) => [l.account_code, l.debit_sen, l.credit_sen, l.department]);
+    };
+    const [BANK, AR] = [DEFAULT_ROLE_CODES.BANK_DEFAULT, DEFAULT_ROLE_CODES.AR];
+    expect(await placed([item('CLEANING', 2500)])).toEqual([[BANK, 1000, 0, 'rental'], [AR, 0, 1000, 'rental']]);
+    expect(await placed([item('sofa', 2500)])).toEqual([[BANK, 1000, 0, 'supply'], [AR, 0, 1000, 'supply']]);
+    expect(await placed([])).toEqual([[BANK, 1000, 0, 'supply'], [AR, 0, 1000, 'supply']]);
+    expect(await placed([item('CLEANING', 1500), item('sofa', 500)])).toEqual([
+      [BANK, 750, 0, 'rental'], [BANK, 250, 0, 'supply'], [AR, 0, 750, 'rental'], [AR, 0, 250, 'supply'],
+    ]);
+  });
+
+  it('an invoice whose lines cannot be read: the payment waits, posting nothing', async () => {
+    const sb = siWorld(SI, [], { sales_invoice_items: ['item_group'] });
+    expect(await postSiPayment(sb, SIPAY)).toMatchObject({ ok: false, status: 'si_read_failed' });
+    expect(sb.tables.journal_entries).toHaveLength(0);
+  });
+
   it('a MIGRATED invoice books nothing — its receivable lives in AutoCount', async () => {
     const sb = siWorld({ ...SI, migrated_no_stock: true });
-    const out = await postSiPayment(sb, SIPAY as never);
+    const out = await postSiPayment(sb, SIPAY);
     expect(out).toMatchObject({ ok: true, status: 'skipped_imported' });
     expect(sb.tables.journal_entries).toHaveLength(0);
   });

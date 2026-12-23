@@ -8,7 +8,15 @@ export const LEDGER_SCREENS: readonly LedgerScreen[] = [
   { slug: 'journal-entries', label: 'Journal entries', enginePath: '/scm/accounting?tab=je' },
   { slug: 'general-ledger', label: 'General ledger', enginePath: '/scm/accounting?tab=gl' },
   { slug: 'trial-balance', label: 'Trial balance', enginePath: '/scm/accounting?tab=tb' },
-  { slug: 'profit-and-loss', label: 'Profit and loss', enginePath: '/scm/accounting?tab=pnl' },
+  // Profit and loss by department (finance, 18 Dec 2026): Overall, Airbnb's three departments, Renovation, and the company's
+  // own lines (21 Dec 2026). The menu draws them as one Profit and loss list (navigation.ts PNL_TREE); the old address opens
+  // Overall.
+  { slug: 'profit-and-loss', label: 'Profit and loss · Overall', enginePath: '/scm/pnl?view=overall' },
+  { slug: 'profit-and-loss-rental', label: 'Profit and loss · Rental', enginePath: '/scm/pnl?view=rental' },
+  { slug: 'profit-and-loss-cleaning', label: 'Profit and loss · Cleaning', enginePath: '/scm/pnl?view=cleaning' },
+  { slug: 'profit-and-loss-maintenance', label: 'Profit and loss · Maintenance', enginePath: '/scm/pnl?view=maintenance' },
+  { slug: 'profit-and-loss-renovation', label: 'Profit and loss · Renovation', enginePath: '/scm/pnl?view=renovation' },
+  { slug: 'profit-and-loss-company', label: 'Profit and loss · Company', enginePath: '/scm/pnl?view=company' },
   { slug: 'balance-sheet', label: 'Balance sheet', enginePath: '/scm/accounting?tab=bs' },
   { slug: 'debtor-ageing', label: 'Debtor ageing', enginePath: '/scm/accounting?tab=ar' },
   { slug: 'creditor-ageing', label: 'Creditor ageing', enginePath: '/scm/accounting?tab=ap' },
@@ -43,8 +51,6 @@ export const LEDGER_SCREENS: readonly LedgerScreen[] = [
   { slug: 'merchant-recon', label: 'Merchant recon', enginePath: '/scm/merchant-recon' },
   { slug: 'rental-unit-costs', label: 'Rental unit costs', enginePath: '/scm/rental-unit-costs' },
   { slug: 'department-spend', label: 'Spending by department', enginePath: '/scm/department-spend' },
-  // A month's cleaning jobs less the Cleaning team's costs (chew, 2 Dec 2026: the report belongs in Finance).
-  { slug: 'cleaning-pnl', label: 'Cleaning P&L', enginePath: '/scm/cleaning-pnl' },
   // What staff spent on maintenance in a month, receipt line by receipt line (chew, 4 Dec 2026).
   { slug: 'maintenance-spend', label: 'Maintenance spend', enginePath: '/scm/maintenance-spend' },
   { slug: 'renovation-projects', label: 'Renovation projects', enginePath: '/scm/reno-projects' },

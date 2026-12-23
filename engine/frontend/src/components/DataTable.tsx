@@ -40,6 +40,8 @@ import { columnDescription } from "../lib/columnDescriptions";
 import { rowsToTsv } from "./dataTableClipboard";
 import { tickedOrAll } from "./dataTableTicked";
 import { DataTableFreezeItems, keysThrough } from "./DataTableFreezeItems";
+import { DataTableHeaderGroupRow } from "./DataTableHeaderGroupRow";
+import { BLANK_LINE, BLOCK_LINE, blockEdges, dropPlace, orderColumns } from "./dataTableHeaderGroups";
 import { parseUrlColFilters, serializeUrlColFilters, UrlFilterResync } from "./dataTableUrlFilters";
 import { useInRouterContext } from "react-router-dom";
 import { ResetFiltersButton } from "./ResetFiltersButton";
@@ -868,7 +870,8 @@ function DataTableInner<T, L>({
   // in their definition order (not reorderable); everything else follows
   // the user's order, then anything new that isn't yet in the stored
   // order gets appended (so new columns appear at the end without the
-  // user losing their arrangement).
+  // user losing their arrangement). Columns under a merged header stay
+  // side by side whatever order was stored (orderColumns).
   const allColumns = useMemo(() => {
     const alwaysFirst = rawColumns.filter((c) => c.alwaysVisible);
     const movable = rawColumns.filter((c) => !c.alwaysVisible);
@@ -877,22 +880,7 @@ function DataTableInner<T, L>({
        stored order that predates a newly added column, so a preset only has to
        name the columns it actually wants up front. */
     const effectiveOrder = order && order.length > 0 ? order : baselineLayout?.order ?? [];
-    if (effectiveOrder.length === 0) return [...alwaysFirst, ...movable];
-    const byKey = new Map(movable.map((c) => [c.key, c]));
-    const ordered: Column<T>[] = [];
-    for (const k of effectiveOrder) {
-      const col = byKey.get(k);
-      if (col) {
-        ordered.push(col);
-        byKey.delete(k);
-      }
-    }
-    // Any movable columns not mentioned in the stored order (e.g. newly
-    // added UDFs) land at the end.
-    for (const c of movable) {
-      if (byKey.has(c.key)) ordered.push(c);
-    }
-    return [...alwaysFirst, ...ordered];
+    return [...alwaysFirst, ...orderColumns(movable, effectiveOrder)];
   }, [rawColumns, order, baselineLayout]);
 
   /* Effective hidden = hidden ∪ defaultHidden-not-explicitly-shown, reading the
@@ -1088,7 +1076,6 @@ function DataTableInner<T, L>({
   const presetOptions = useMemo(() => {
     if (resolvedPresets.length === 0) return undefined;
     const movable = allColumns.filter((c) => !c.alwaysVisible);
-    const known = new Set(movable.map((c) => c.key));
     const defaultHiddenKeys = new Set(
       movable.filter((c) => c.defaultHidden).map((c) => c.key),
     );
@@ -1101,9 +1088,7 @@ function DataTableInner<T, L>({
       const layout = presetLayout(p);
       const hidden = new Set(layout.hidden);
       const shown = new Set(layout.shown);
-      const ordered = layout.order.filter((k) => known.has(k));
-      const seen = new Set(ordered);
-      const arranged = [...ordered, ...[...known].filter((k) => !seen.has(k))];
+      const arranged = orderColumns(movable, layout.order).map((c) => c.key);
       const wouldShow = arranged.filter(
         (k) => !hidden.has(k) && !(defaultHiddenKeys.has(k) && !shown.has(k)),
       );
@@ -1165,16 +1150,13 @@ function DataTableInner<T, L>({
    *  widths the layout does not carry (Reset to my default); a picked preset
    *  without widths leaves the current ones alone. */
   function applyLayout(layout: StoredLayout, exactWidths: boolean) {
-    const known = new Set(allColumns.filter((c) => !c.alwaysVisible).map((c) => c.key));
+    const movable = allColumns.filter((c) => !c.alwaysVisible);
+    const known = new Set(movable.map((c) => c.key));
     const keep = (keys: string[]) => keys.filter((k) => known.has(k));
-    const ordered = keep(layout.order);
-    const orderedSet = new Set(ordered);
-    setOrder([
-      ...ordered,
-      // Columns the saved layout predates (a newer release added them) go last
-      // rather than vanishing from the order entirely.
-      ...[...known].filter((k) => !orderedSet.has(k)),
-    ]);
+    // Columns the saved layout predates (a newer release added them) keep a
+    // place, the last or beside their neighbour under a merged header, rather
+    // than vanishing from the order entirely.
+    setOrder(orderColumns(movable, layout.order).map((c) => c.key));
     setShownList(keep(layout.shown));
     setHiddenList(keep(layout.hidden));
     // A frozen column this layout hides would hold a slot in the freeze run it
@@ -1328,9 +1310,9 @@ function DataTableInner<T, L>({
           /* Explicit beats inferred: a page that sorted its columns by hand
              (Sales Orders) keeps that sort; every other list gets the shared
              classifier rather than one flat scroll. */
-          group: c.group || inferColumnGroup(c.key, c.label || c.key) || "",
+          group: c.group || c.headerGroup || inferColumnGroup(c.key, c.label || c.key) || "",
           visible: !effectiveHidden.has(c.key),
-          width: resolveWidth(c),
+          width: Math.round(resolveWidth(c)),
           pinned: pinnedSet.has(c.key)
             ? ("left" as const)
             : pinnedRightSet.has(c.key)
@@ -1511,7 +1493,7 @@ function DataTableInner<T, L>({
     const onMove = (ev: MouseEvent) => {
       const r = resizeRef.current;
       if (r !== gesture) return;
-      const next = Math.max(MIN_COL_WIDTH, r.startW + (ev.clientX - r.startX));
+      const next = Math.max(MIN_COL_WIDTH, Math.round(r.startW + (ev.clientX - r.startX)));
       updateWidths((prev) => ({ ...prev, [r.key]: next }), false);
     };
     const onUp = () => finish();
@@ -1597,13 +1579,18 @@ function DataTableInner<T, L>({
   //
   // Index-before-removal (not after) is deliberate: it matches the drawer's
   // long-standing behaviour, so the two gestures can never disagree.
+  //
+  // Under a merged header the slot is the one dropPlace gives: a column stays
+  // in its own block, and one outside the blocks goes past them all.
   const reorderTo = useCallback(
     (key: string, targetKey: string) => {
       if (key === targetKey) return;
-      const next = allColumns.filter((c) => !c.alwaysVisible).map((c) => c.key);
+      const movable = allColumns.filter((c) => !c.alwaysVisible);
+      const place = dropPlace(movable, key, targetKey);
+      if (place === null) return;
+      const next = movable.map((c) => c.key);
       const from = next.indexOf(key);
-      const to = next.indexOf(targetKey);
-      if (from < 0 || to < 0) return;
+      const to = next.indexOf(place);
       next.splice(from, 1);
       next.splice(to, 0, key);
       setOrder(next);
@@ -1626,7 +1613,10 @@ function DataTableInner<T, L>({
   const freezeSideOf = (key: string) =>
     pinnedSet.has(key) ? "left" : pinnedRightSet.has(key) ? "right" : "none";
 
-  const canDropHeader = (c: Column<T>) =>
+  /** The header the carried column lands beside when dropped on `c`, or null
+   *  when `c` refuses it. That is `c` itself, except over a merged-header block
+   *  the column cannot join: then the block's edge (dropPlace). */
+  const dropAt = (c: Column<T>): string | null =>
     !!dragCol &&
     dragCol !== c.key &&
     canDragHeader(c) &&
@@ -1635,7 +1625,9 @@ function DataTableInner<T, L>({
        would let a right-frozen header be dropped into the scrolling middle —
        rewriting the stored order while the column stayed put, which is the
        silent no-op this guard exists to prevent. */
-    freezeSideOf(dragCol) === freezeSideOf(c.key);
+    freezeSideOf(dragCol) === freezeSideOf(c.key)
+      ? dropPlace(displayColumns.filter((d) => freezeSideOf(d.key) === freezeSideOf(c.key)), dragCol, c.key)
+      : null;
 
   function endHeaderDrag() {
     setDragCol(null);
@@ -1973,6 +1965,10 @@ function DataTableInner<T, L>({
   const fillerCount = layoutFixed && !lockedLayout ? 1 : 0;
   const fillerAt = displayColumns.length - stickyRightCount;
   const totalColSpan = displayColumns.length + expandColCount + selectColCount + fillerCount;
+  /* The lines that part the merged-header blocks, header to footer; none in a table without such blocks. */
+  const edges = useMemo(() => blockEdges(displayColumns, stickyCount, stickyRightCount), [displayColumns, stickyCount, stickyRightCount]);
+  const blockLine = (i: number) => edges.at.has(i) && BLOCK_LINE;
+  const fillerLine = edges.blank && BLANK_LINE;
   useLayoutEffect(() => {
     if (layoutFixed || !showTable || effectiveLoading || !sortedRows?.length) return;
     const heads = scrollWrapRef.current?.querySelectorAll<HTMLElement>("thead th[data-col-key]");
@@ -1985,7 +1981,8 @@ function DataTableInner<T, L>({
       /* A wide list squeezes every column: the one naming the row keeps its declared width, or doc numbers cut off. */
       const col = displayColumns.find((c) => c.key === th.dataset.colKey);
       const floor = col?.alwaysVisible ? parsePxWidth(col.width) ?? 0 : 0;
-      next[th.dataset.colKey!] = Math.max(MIN_COL_WIDTH, floor, Math.round(w));
+      /* The exact width: rounded down, the longest amount no longer fitted by a fraction of a pixel and lost its end. */
+      next[th.dataset.colKey!] = Math.max(MIN_COL_WIDTH, floor, w);
     }
     setMeasured({ idKey, widths: next });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- scrollWrapRef is a ref
@@ -2524,6 +2521,16 @@ function DataTableInner<T, L>({
             {/* The band above: while the page scrolls, useFrozenTableHeader moves this header a frame late, so rows
                 scrolled past showed in a strip above it. The table box clips the band, so it only ever covers those rows. */}
             <thead className="sticky top-0 z-30 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-screen before:bg-surface-dim">
+              <DataTableHeaderGroupRow
+                columns={displayColumns}
+                edges={edges}
+                gutters={selectColCount + expandColCount}
+                slack={fillerCount > 0}
+                stickyLeft={stickyLeft}
+                stickyRight={stickyRight}
+                stickyRightCount={stickyRightCount}
+                widthOf={resolveWidth}
+              />
               <tr>
                 {selection && (
                   <th
@@ -2616,7 +2623,7 @@ function DataTableInner<T, L>({
                   }
                   return (
                     <Fragment key={c.key}>
-                    {i === fillerAt && fillerCount > 0 && <th aria-hidden className="border-b-2 border-border bg-surface-dim p-0" />}
+                    {i === fillerAt && fillerCount > 0 && <th aria-hidden className={cn("border-b-2 border-border bg-surface-dim p-0", fillerLine)} />}
                     <th
                       data-col-key={c.key}
                       style={cellStyle}
@@ -2639,17 +2646,18 @@ function DataTableInner<T, L>({
                         }
                       }}
                       onDragOver={(e) => {
-                        if (!canDropHeader(c)) return;
+                        const at = dropAt(c);
+                        if (at === null) return;
                         // Without preventDefault the browser refuses the drop.
                         e.preventDefault();
                         e.dataTransfer.dropEffect = "move";
-                        if (dropCol !== c.key) setDropCol(c.key);
+                        if (dropCol !== at) setDropCol(at);
                       }}
                       onDragLeave={() => {
-                        if (dropCol === c.key) setDropCol(null);
+                        if (dropCol !== null && dropCol === dropAt(c)) setDropCol(null);
                       }}
                       onDrop={(e) => {
-                        if (!canDropHeader(c)) return;
+                        if (dropAt(c) === null) return;
                         e.preventDefault();
                         if (dragCol) reorderTo(dragCol, c.key);
                         endHeaderDrag();
@@ -2693,7 +2701,8 @@ function DataTableInner<T, L>({
                         // Delineate the frozen region: a right border on the
                         // last sticky column reads as the freeze line.
                         isLastSticky && "border-r border-border shadow-freeze-r",
-                        isFirstStickyRight && "border-l border-border shadow-freeze-l"
+                        isFirstStickyRight && "border-l border-border shadow-freeze-l",
+                        blockLine(i)
                       )}
                     >
                       <span className="inline-flex items-center gap-1" title={c.description ?? columnDescription(tableId, c.key)}>
@@ -2786,7 +2795,7 @@ function DataTableInner<T, L>({
                           Absolutely positioned (not a background tint) because
                           `cn` is a plain join: a conditional bg-* class would
                           race the th's own bg-surface-dim. */}
-                      {dropCol === c.key && canDropHeader(c) && (
+                      {dropCol === c.key && dropAt(c) !== null && (
                         <span
                           aria-hidden
                           className={cn(
@@ -2800,7 +2809,7 @@ function DataTableInner<T, L>({
                   );
                 })}
                 {fillerAt === displayColumns.length && fillerCount > 0 && (
-                  <th aria-hidden className="border-b-2 border-border bg-surface-dim p-0" />
+                  <th aria-hidden className={cn("border-b-2 border-border bg-surface-dim p-0", fillerLine)} />
                 )}
               </tr>
             </thead>
@@ -3057,7 +3066,7 @@ function DataTableInner<T, L>({
                               : undefined;
                           return (
                             <Fragment key={c.key}>
-                            {i === fillerAt && fillerCount > 0 && <td aria-hidden className="border-b border-border-subtle p-0 group-hover:bg-[#3f6b53]/25" />}
+                            {i === fillerAt && fillerCount > 0 && <td aria-hidden className={cn("border-b border-border-subtle p-0 group-hover:bg-[#3f6b53]/25", fillerLine)} />}
                             <td
                               data-col-key={c.key}
                               style={cellStyle}
@@ -3093,6 +3102,7 @@ function DataTableInner<T, L>({
                                 // Freeze line on the last sticky column.
                                 isLastSticky && "border-r border-border shadow-freeze-r",
                                 isFirstStickyRight && "border-l border-border shadow-freeze-l",
+                                blockLine(i),
                                 c.className
                               )}
                             >
@@ -3102,7 +3112,7 @@ function DataTableInner<T, L>({
                           );
                         })}
                         {fillerAt === displayColumns.length && fillerCount > 0 && (
-                          <td aria-hidden className="border-b border-border-subtle p-0 group-hover:bg-[#3f6b53]/25" />
+                          <td aria-hidden className={cn("border-b border-border-subtle p-0 group-hover:bg-[#3f6b53]/25", fillerLine)} />
                         )}
                       </tr>
                       {/* Inline expanded sub-row (opt-in `expandable`). Spans
@@ -3175,7 +3185,7 @@ function DataTableInner<T, L>({
                         : null;
                     return (
                       <Fragment key={c.key}>
-                        {i === fillerAt && fillerCount > 0 && <td aria-hidden className="border-t-2 border-border bg-surface-dim p-0" />}
+                        {i === fillerAt && fillerCount > 0 && <td aria-hidden className={cn("border-t-2 border-border bg-surface-dim p-0", fillerLine)} />}
                         <td
                           data-total-key={c.key}
                           style={cellStyle}
@@ -3186,6 +3196,7 @@ function DataTableInner<T, L>({
                             c.align === "center" && "text-center",
                             i === 0 && !expandable && !selection && "pl-5",
                             i === displayColumns.length - 1 && "pr-5",
+                            blockLine(i),
                           )}
                         >
                           {c.total ? c.total(footerTotals.rows) : label}
@@ -3194,7 +3205,7 @@ function DataTableInner<T, L>({
                     );
                   })}
                   {fillerAt === displayColumns.length && fillerCount > 0 && (
-                    <td aria-hidden className="border-t-2 border-border bg-surface-dim p-0" />
+                    <td aria-hidden className={cn("border-t-2 border-border bg-surface-dim p-0", fillerLine)} />
                   )}
                 </tr>
               </tfoot>

@@ -198,7 +198,7 @@ export const FULL_SCREENS: ScreenEntry[] = [
     sections: ['Hand in', 'Mine', 'Petty cash I keep', 'To review'],
     keywords: ['claim', 'reimbursement', '报销', 'tuntutan'],
     actions: [
-      { label: 'Hand in', kind: 'tab', does: 'The claim / direct pay form.', permission: 'POST /api/claims/receipts' },
+      { label: 'Hand in', kind: 'tab', does: 'The claim / request payment form.', permission: 'POST /api/claims/receipts' },
       { label: 'Withdraw', kind: 'button', does: 'Takes back a claim finance has not acted on.', permission: 'POST /api/claims/requests/x/withdraw' },
       { label: 'Edit and resubmit', kind: 'button', does: 'Changes a rejected or withdrawn claim and sends it again.' },
     ],

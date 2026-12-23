@@ -9,6 +9,7 @@ import { isSystemServiceCode, SoSourceChips, SoStockPill } from "../../component
 import { useUpdateSoItemStockStatus } from "../../vendor/scm/lib/sales-order-queries";
 import type { Column } from "../../components/DataTable";
 import type { coverageStateOf } from "../../components/coverage-state";
+import type { LinePhotoSource } from "../../vendor/scm/lib/so-line-photo";
 import { SoLinePhotoStrip } from "../../components/scm-v2/SoLinePhotoStrip";
 import { LineFilesButton } from "../../components/doc-attachments/DocAttachments";
 import { OrderSlipPhoto } from "../../vendor/scm/components/OrderSlipPhoto";
@@ -418,7 +419,8 @@ function ServiceCompleteButton({ docNo, itemId, done }: { docNo: string; itemId:
 const CONTS_LINE_DATES = [['processing', 'Processing', 'line_processing_date'], ['delivery', 'Delivery', 'line_delivery_date']] as const;
 
 /** The read-only line table's columns; the same set for By item and (narrowed) By area / By category. */
-export function soLineColumns<T extends SoDisplayLine>({ docNo, docId, currency, status, coverage }: {
+export function soLineColumns<T extends SoDisplayLine>({ docNo, docId, currency, status, coverage, photoSource = "so" }: {
+  photoSource?: LinePhotoSource;
   docNo: string;
   docId: string | undefined;
   currency: string | undefined;
@@ -581,7 +583,7 @@ export function soLineColumns<T extends SoDisplayLine>({ docNo, docId, currency,
         <div className="flex flex-nowrap items-center gap-1.5 overflow-hidden">
           {(l.photo_urls ?? []).length > 0 && (
             <SoLinePhotoStrip
-              source="so"
+              source={photoSource}
               docId={docNo}
               itemId={l.id}
               photoKeys={l.photo_urls ?? []}

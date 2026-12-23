@@ -29,6 +29,8 @@ import {
   type SoAuditFieldChange,
 } from "../vendor/scm/lib/sales-order-queries";
 import { overlaySoLineCoverage } from "../vendor/scm/lib/so-coverage-overlay";
+import { useConfirmRenovationDraft } from "../conts/useConfirmRenovationDraft";
+import { useSoInfoLists } from "../pages/projects/renovation/customerPropertyApi";
 import { buildVariantSummary } from "../vendor/shared/variant-summary";
 import { formatPhone } from "../vendor/shared/phone";
 import { orderLineIdentity } from "@2990s/shared";
@@ -78,6 +80,9 @@ import { PrintPreviewModal, usePrintPreview } from "../components/scm-v2/PrintPr
 import type { PdfAction } from "../vendor/scm/lib/pdf-common";
 import { amendmentPrintedStatus, soAmendmentToPdfInput } from "../vendor/scm/lib/amendment-pdf-map";
 import { useStaffLookup } from "../hooks/useStaffLookup";
+import { MobileAmendmentHistory } from "./MobileAmendmentHistory";
+import { useSoAmendmentsForOrder } from "../vendor/scm/lib/so-amendment-queries";
+import { soAmendmentHistoryRowOf } from "../vendor/scm/lib/amendment-history-rows";
 import {
   buildAmendmentDecisionHistory,
   isRejectDecision,
@@ -303,6 +308,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
   const sendAmendment = useSendAmendment();
   const rejectAmendment = useRejectAmendment();
   const withdrawAmendment = useWithdrawAmendment();
+  const confirmRenovationDraft = useConfirmRenovationDraft();
   const updateStatus = useUpdateMfgSalesOrderStatus(); const { cancelSo } = useSoCancelAction();
   const deleteDraft = useDeleteMfgSalesOrder();
 
@@ -312,6 +318,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
      invalidate ['mfg-sales-order-detail'] + ['mfg-sales-orders', docNo,
      'payments'] and those invalidations now reach this screen too. */
   const detail = useMfgSalesOrderDetail(docNo);
+  const amendmentsQ = useSoAmendmentsForOrder(docNo);
   /* The live Stock / Incoming PO / READY-source fields are NOT in GET /:docNo
      (it returns coverage_po null since docs/bugs/0592); they come from this
      second call, overlaid below with the SAME function the desktop uses. The
@@ -404,6 +411,14 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
     } finally {
       setBusy(false);
     }
+  };
+
+  /* Conts: a renovation order confirmed is a contract and there is no way back, so it is asked first (21 Dec 2026). */
+  const isRenovation = useSoInfoLists().data?.ready === true;
+  const confirmDraft = async () => {
+    if (!h || busy) return;
+    if (isRenovation && !(await confirmRenovationDraft(h))) return;
+    await setStatus("CONFIRMED");
   };
 
   /* Discard draft (owner 2026-07-20) — hard-deletes a junk DRAFT (esp. a bad
@@ -1239,6 +1254,8 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
                 historyOpen-mounted HistoryPanel). */}
             <HistoryCard docNo={docNo} />
 
+            <MobileAmendmentHistory rows={(amendmentsQ.data ?? []).map(soAmendmentHistoryRowOf)} isLoading={amendmentsQ.isLoading} error={amendmentsQ.error} />
+
             {/* Confirm-gate refusals arrive as a bullet-per-reason list
                 (humanApiError renders validation_failed problems one per
                 line) — pre-line keeps the list readable; a single-line error
@@ -1300,7 +1317,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
             <div style={{ display: "flex", flexDirection: "column", gap: 9 }}>
               <div style={{ display: "flex", gap: 9 }}>
                 <button className="btn-ghost" style={{ flex: 1, opacity: busy || migratedLocked ? 0.55 : 1 }} disabled={busy || migratedLocked} onClick={() => onEdit?.(docNo)}>Edit Draft</button>
-                <button className="btn" style={{ flex: 1.3, opacity: busy || migratedLocked ? 0.55 : 1 }} disabled={busy || migratedLocked} onClick={() => setStatus("CONFIRMED")}>{busy ? "Working…" : "Create Sales Order"}</button>
+                <button className="btn" style={{ flex: 1.3, opacity: busy || migratedLocked ? 0.55 : 1 }} disabled={busy || migratedLocked} onClick={() => void confirmDraft()}>{busy ? "Working…" : "Create Sales Order"}</button>
               </div>
               {onAddLine && <button className="btn-ghost" style={{ opacity: busy || migratedLocked ? 0.55 : 1 }} disabled={busy || migratedLocked} onClick={() => onAddLine(docNo)}>+ {ADD_LINE_LABEL}</button>}
               {/* Discard draft — the escape hatch for a junk draft (esp. a bad

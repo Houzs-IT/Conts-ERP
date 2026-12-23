@@ -9,7 +9,7 @@ import { ListToolbar } from '../components/ListToolbar';
 import { Segmented } from '../components/Metric';
 import { ChoiceChips } from '../components/ChoiceChips';
 import { useApi } from '../lib/useApi';
-import { count, plural, rm, todayMyt, buildingName, personName } from '../lib/format';
+import { count, plural, rm, monthLabel, todayMyt, buildingName, personName } from '../lib/format';
 import { downloadTable, type ExportCell, type ExportColumn } from '../lib/export';
 import { cx } from '../lib/design-tokens';
 import { useUrlState } from './finance/listKit';
@@ -17,6 +17,7 @@ import { BLOCKS, REPORT_RULES, pivot, rowTotal, type BlockGrid, type BlockKey, t
 import { GROUP_NAME, REPORT_GROUPS, reportWords, type ReportGroup, type ReportView } from '../lib/ownerOverall';
 import { bracketMoney } from '../lib/unitPnl';
 import { listingsNote } from '../lib/listingFold';
+import { MANAGED_RENT_FROM } from '../lib/managedRent';
 
 /** Unit report > Yearly (PLAN-yearly-report.md): the staff sheet "REPORT JAN-DEC". One grid per figure, units down and
  *  months across, with a Year column. Units are grouped by the same kinds as Monthly (owner, 19 Nov 2026), and each
@@ -114,7 +115,7 @@ function Grid({ parts, units, months, toDate, showGroups, codeOf }: { parts: Par
 function blockNote(key: BlockKey, view: ReportView): string | undefined {
   const w = reportWords(view);
   switch (key) {
-    case 'revenue': return view === 'all' ? 'What each unit brings in for the month: stays, and a rent to rent\'s rent from its tenant.' : `What the month brings in, as on Monthly.`;
+    case 'revenue': return view === 'all' ? 'What each unit brings in for the month: stays, and the rent from its tenants (a rent to rent\'s and a managed unit\'s as the contract says, a long-term unit\'s as received).' : `What the month brings in, as on Monthly.`;
     case 'gp': return `${w.income} less cleaning, utilities, additional deductions and the monthly misc charge.`;
     case 'payout': return REPORT_RULES.ownerPayoutIncludesO2 ? 'What the owner is paid: the share, the guarantee or the fixed rent, plus the owner\'s credits and charges (O2).' : 'What the owner is paid, before O2.';
     case 'company': return `${w.net} less what the owner is paid (before O2), plus any late changes below: what The Conts keeps.`;
@@ -170,7 +171,7 @@ export default function YearlyReportPage() {
   }
 
   const notes: string[] = [];
-  if (present.includes('MANAGE') && (kind === 'all' || kind === 'MANAGE')) notes.push('Listing management reservations are not kept in the system, so their income reads 0.');
+  if (present.includes('MANAGE') && (kind === 'all' || kind === 'MANAGE') && year <= MANAGED_RENT_FROM.slice(0, 4)) notes.push(`Listing management: the tenant's rent and the operator share of it are worked out from ${monthLabel(MANAGED_RENT_FROM)}. The months before were settled outside the system, so their income reads 0.`);
   if (present.includes('OWN') && (kind === 'all' || kind === 'OWN')) notes.push('Own use: showrooms and warehouses the company keeps for itself. Their owners are paid the rent; what is left is the company\'s cost.');
   if (present.includes('NONE') && (kind === 'all' || kind === 'NONE')) notes.push('No contract: the unit has no contract for the month yet, so everything left shows as the owner\'s until one is added.');
   if (data?.notInGrid) notes.push(`${rm(data.notInGrid)} of cleaner pay is on units or months with no figures above, so it is not in the grids.`);

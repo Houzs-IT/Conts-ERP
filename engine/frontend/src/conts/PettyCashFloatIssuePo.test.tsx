@@ -96,3 +96,31 @@ describe("the submitter's note", () => {
     expect(notes[0]!.textContent).toBe("Note: Lalamove: tiles to Candela No.46");
   });
 });
+
+// A receipt that is no formal invoice (chew, 18 Dec 2026): finance marks it from its row; the person sends the formal
+// invoice from My claims, and finance accepts it from the row.
+describe("no formal invoice on a petty cash receipt", () => {
+  it("is offered on every receipt but a rejected one, to finance only", () => {
+    canIssuePo = true; edit = true;
+    const a = draw();
+    expect(screen.getAllByRole("button", { name: "No formal invoice" })).toHaveLength(receipts.filter((r) => r.status !== "REJECTED").length);
+    a.unmount();
+    edit = false;
+    draw();
+    expect(screen.queryByRole("button", { name: "No formal invoice" })).toBeNull();
+    edit = true;
+  });
+  it("one sent says so on the row, and is accepted from there", async () => {
+    receipts.push(receipt({ id: "R5", receiptNo: "CLM-2612-015", formalInvoice: { state: "RECEIVED", note: "The tax invoice", at: "2026-12-17T03:00:00Z", by: "Alex", auto: false } }));
+    try {
+      sent.mockClear();
+      draw();
+      expect(screen.getByText("Formal invoice sent: check it")).toBeTruthy();
+      expect(screen.getByText("Asked for: The tax invoice")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Formal invoice OK" }));
+      await vi.waitFor(() => expect(sent).toHaveBeenCalledWith({ path: "/accounting/petty-cash/receipts/R5/formal-invoice", body: { action: "checked" } }));
+    } finally {
+      receipts.pop();
+    }
+  });
+});

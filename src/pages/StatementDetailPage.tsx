@@ -16,7 +16,7 @@ import { rm, date, monthLabel, personName } from '../lib/format';
 import type { StatementState } from '../lib/types';
 import { RecordHistory } from '../components/RecordHistory';
 import { StatRow, StatTile } from '../components/Metric';
-import { TERMS, DEDUCTION_TERMS, deductionTerm, lineTerm, lineDetail, isSourceReference } from '../lib/statementTerms';
+import { TERMS, DEDUCTION_TERMS, INCOME_TERM, deductionTerm, lineTerm, lineDetail, isSourceReference, operatorTerm, type IncomeKind } from '../lib/statementTerms';
 import { go } from '../lib/go';
 import { statementActionToast } from '../lib/statementActions';
 import { useSession } from '../lib/session';
@@ -28,7 +28,7 @@ import { mayWork } from '../lib/areaAccess';
 
 interface UnitFigures {
   unitId: string; label: string; code: string; package: string | null; basis: 'share' | 'fixed_rent'; termsSource: 'contract' | 'unit' | 'default';
-  nights: number; days: number; grossIncome: number; deductions: number; netIncome: number; ownerPct: number | null; operatorShare: number;
+  incomeKind: IncomeKind; nights: number; days: number; grossIncome: number; deductions: number; netIncome: number; ownerPct: number | null; operatorShare: number;
   guarantee: number; topUp: number; fixedRent: number; payoutBeforeAdjustments: number; adjustments: number; netPayout: number; warnings: string[];
   /** Stays counted at RM 0 with no money recorded; older statements leave it out. */
   unpaidStays?: Array<{ id: string; checkIn: string; checkOut: string; nights: number; guestName: string | null }>;
@@ -167,7 +167,7 @@ export default function StatementDetailPage() {
               <div className="flex flex-col gap-[2px] min-w-0">
                 <span className="text-[16px] font-semibold tracking-[-0.01em]">{u.label}</span>
                 <span className="text-[12px] text-muted-ink">
-                  {u.code} · {u.basis === 'fixed_rent' ? 'Fixed monthly rent' : `Owner ${pct(u.ownerPct ?? 0)} · operator ${pct(100 - (u.ownerPct ?? 0))}`}
+                  {u.code} · {u.basis === 'fixed_rent' ? 'Fixed monthly rent' : u.incomeKind === 'fee' ? 'The owner collects the rent · operator share only' : `Owner ${pct(u.ownerPct ?? 0)} · operator ${pct(100 - (u.ownerPct ?? 0))}`}
                   {u.package ? ` · ${u.package}` : ''}{u.termsSource !== 'contract' ? ` · split from the ${u.termsSource === 'unit' ? "unit's own record" : 'default fee'}` : ''}
                 </span>
               </div>
@@ -176,10 +176,10 @@ export default function StatementDetailPage() {
             <div className="px-5 py-3 text-copy">
               {u.basis === 'share' ? (
                 <>
-                  <Row label={`Hospitality Income · ${u.nights} of ${u.days} nights (${(u.nights / u.days * 100).toFixed(2)}%)`} value={rm(u.grossIncome)} />
+                  <Row label={u.incomeKind === 'stays' ? `${INCOME_TERM.stays} · ${u.nights} of ${u.days} nights (${(u.nights / u.days * 100).toFixed(2)}%)` : INCOME_TERM[u.incomeKind]} value={rm(u.grossIncome)} />
                   {Object.entries(groupDeductions(s.lines, u.unitId)).map(([k, v]) => <Row key={k} label={`${k}${v.n > 1 ? ` · ${v.n}` : ''}`} value={signed(-v.amount)} muted />)}
                   <Row label="Net Income" value={rm(u.netIncome)} line />
-                  <Row label={`${pct(100 - (u.ownerPct ?? 0))} To Operator`} value={signed(-u.operatorShare)} muted />
+                  <Row label={operatorTerm(u.incomeKind, 100 - (u.ownerPct ?? 0))} value={signed(-u.operatorShare)} muted />
                   {u.topUp > 0 && <Row label={`${TERMS.topUp} (guaranteed ${rm(u.guarantee)})`} value={rm(u.topUp)} muted />}
                 </>
               ) : <Row label={TERMS.fixedRent} value={rm(u.fixedRent)} />}
@@ -246,7 +246,7 @@ function Row({ label, value, muted, strong, line }: { label: string; value: stri
 const lineText = (l: Line) => { const d = lineDetail({ ...asTerm(l), unitLabel: l.unitLabel }); return d ? `${lineTerm(asTerm(l))} · ${d}` : lineTerm(asTerm(l)); };
 const refOf = (l: Line) => (l.reference && !isSourceReference(l.reference) ? l.reference : null);
 
-const qtyText = (l: Line) => (l.quantity === null ? '' : l.type === 'gross' ? `${l.quantity} n` : l.category === 'misc' ? `${(l.quantity * 100).toFixed(2)}%` : String(l.quantity));
+const qtyText = (l: Line) => (l.quantity === null ? '' : l.type === 'gross' ? `${l.quantity} ${l.category === 'long_term_rent' || l.category === 'rent_fee' ? 'd' : 'n'}` : l.category === 'misc' ? `${(l.quantity * 100).toFixed(2)}%` : String(l.quantity));
 
 /** Every line behind the figures, folded away until asked for. A booking line links to the booking; an expense to Expenses.
  *  `id` keeps each unit's table apart in the URL (sort and filters), since a statement shows one per unit. */

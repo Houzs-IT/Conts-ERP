@@ -35,6 +35,8 @@ export interface BillingFacts {
   contractSen: number | null;
   /** everything received against the contract (phase 2 billing view), sen */
   receivedTotalSen?: number;
+  /** money recorded against the contract that finance has not confirmed yet (phase 2 billing view), sen */
+  waitingTotalSen?: number;
   voTotalSen?: number;
   instalments: InstalmentFact[];
 }

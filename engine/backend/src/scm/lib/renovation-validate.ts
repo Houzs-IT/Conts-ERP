@@ -15,6 +15,9 @@ export const PO_PAYABLE_ON = ['ON_CONFIRM', 'ON_RECEIPT', 'ON_HANDOVER', 'MANUAL
 /* Codes the documents write themselves; never typed on a line. */
 export const RESERVED_ITEM_CODES = ['RENO-ADJUST', 'RENO-DISCOUNT', 'RENO-PROGRESS', 'RENO-CREDIT'] as const;
 
+export const RENO_PHOTO_KEY_PATTERN = /^reno-lines\/\d+\/[0-9a-f-]{36}\.[a-z0-9]{2,5}$/;
+const MAX_LINE_PHOTOS = 10;
+
 const int = z.number().int();
 const money = int.min(-2_000_000_000).max(2_000_000_000);
 
@@ -44,6 +47,7 @@ const lineSchema = z.object({
   /* Packages module (owner, 20 Nov 2026): the package this line was added from; screen only, never printed. */
   fromPackageId: z.string().uuid().nullable().optional(),
   remark: z.string().max(500).optional(),
+  photoUrls: z.array(z.string().regex(RENO_PHOTO_KEY_PATTERN)).max(MAX_LINE_PHOTOS).optional(),
   variants: z.record(z.string(), z.unknown()).optional(),
   pageBreakBefore: z.boolean().optional().default(false),
   voChange: z.enum(['ADD', 'OMIT']).nullable().optional(),
@@ -97,6 +101,7 @@ export interface NormLine {
   /** The package (scm.reno_quotation_templates) the line was added from; null when typed by hand. */
   fromPackageId?: string | null;
   remark?: string;
+  photoUrls?: string[];
   variants?: Record<string, unknown>;
   pageBreakBefore: boolean;
   voChange: 'ADD' | 'OMIT' | null;
@@ -194,6 +199,7 @@ export function normaliseSections(input: unknown, mode: 'doc' | 'vo' = 'doc', uo
         deliveryAfterDays: l.deliveryAfterDays ?? null,
         fromPackageId: l.fromPackageId ?? null,
         remark: (l.remark ?? '').trim(),
+        photoUrls: l.photoUrls ?? [],
         variants: l.variants ?? {},
         pageBreakBefore: l.pageBreakBefore,
         voChange: mode === 'vo' ? (l.voChange ?? 'ADD') : null,

@@ -60,6 +60,26 @@ describe('a saved quotation on the sales order form', () => {
     expect(sectionsFromForm(s.rooms, [...s.lines, blank], { ...s.lineRoom, new: 'A' }, s.sources)[0].lines).toHaveLength(1);
   });
 
+  test('a remark saves in its own field and reopens in the remark box, leaving the item untouched', () => {
+    const s = seedOf([section('A', [line()])]);
+    const first = sectionsFromForm(s.rooms, [{ ...s.lines[0], remark: ' Soft close hinge ' }], s.lineRoom, s.sources)[0].lines[0];
+    expect([first.description, first.remark]).toEqual(['Design fee', 'Soft close hinge']);
+    const reopened = seedOf([section('A', [first])]).lines[0];
+    expect([reopened.description, reopened.remark]).toEqual(['Design fee', 'Soft close hinge']);
+  });
+
+  test("a line's photos open on the row, save back, and a removed photo leaves the line", () => {
+    const keys = ['reno-lines/1/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.jpg', 'reno-lines/1/bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb.jpg'];
+    const seed = seedOf([section('A', [line({ photoUrls: keys })])]);
+    expect(seed.lines[0].photoUrls).toEqual(keys);
+    expect(saved(seed)[0].lines[0].photoUrls).toEqual(keys);
+    const withoutFirst = sectionsFromForm(seed.rooms, [{ ...seed.lines[0], photoUrls: [keys[1]] }], seed.lineRoom, seed.sources)[0].lines[0];
+    expect(withoutFirst.photoUrls).toEqual([keys[1]]);
+    const none = sectionsFromForm(seed.rooms, [{ ...seed.lines[0], photoUrls: [] }], seed.lineRoom, seed.sources)[0].lines[0];
+    expect(none.photoUrls).toEqual([]);
+    expect(quotationLines(saved(seed)).rows[0].photo_urls).toEqual(keys);
+  });
+
   test('the site address and property come back as they went in', () => {
     const b = blockFromQuote({ customerName: 'A', siteAddress: 'Line 1\nLine 2\nLine 3', building: 'B', unitNo: 'U', bedrooms: 3, builtUpSqft: 1100 } as never, 5);
     expect(b).toMatchObject({ projectId: 5, address1: 'Line 1', address2: 'Line 2\nLine 3', bedrooms: '3', builtUpSqft: '1100' });
@@ -103,15 +123,14 @@ describe('a package or kit added on the sales order form', () => {
     const saved = sectionsFromForm(out.rooms, out.lines, out.lineRoom, { lines: out.sourceLines, openedDiscountSen: {}, rooms: {} });
     expect(saved[0].lines[0]).toMatchObject({ fromPackageId: 'pkg-1', processingAfterDays: 3, voChange: null, discountBp: 0 });
   });
-
-  test('a package line remark and options show on the row, save from the row, and reach the detail page', () => {
+  test('a package line remark and options open on the row, save from the row, and print as "item - remark" with the options', () => {
     const out = add([section('A', [line({ remark: 'Deliver after 6pm', variants: { gap: '4"' } })])], [], '');
     expect(out.lines[0]).toMatchObject({ remark: 'Deliver after 6pm', variants: { gap: '4"' } });
     const picked = { ...out.lines[0], remark: 'Call first', variants: { gap: '6"' } };
     const saved = sectionsFromForm(out.rooms, [picked], out.lineRoom, { lines: out.sourceLines, openedDiscountSen: {}, rooms: {} });
     expect(saved[0].lines[0]).toMatchObject({ description: 'Design fee', remark: 'Call first', variants: { gap: '6"' } });
     expect(seedOf(saved).lines[0]).toMatchObject({ remark: 'Call first', variants: { gap: '6"' } });
-    expect(quotationLines(saved).rows[0]).toMatchObject({ remark: 'Call first', variants: { gap: '6"' } });
+    expect(quotationLines(saved).rows[0]).toMatchObject({ description: 'Design fee - Call first', variants: { gap: '6"' } });
   });
 });
 

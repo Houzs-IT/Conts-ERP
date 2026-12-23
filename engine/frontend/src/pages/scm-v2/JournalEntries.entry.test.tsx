@@ -1,0 +1,44 @@
+// A link to one journal entry (?entry=JE-…, from the bank reconciliation; finance, 22 Dec 2026): the page searches its day
+// for the number and opens that entry's card, once.
+
+import type { ReactNode } from 'react';
+import { cleanup, render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, expect, test, vi } from 'vitest';
+
+const { paged } = vi.hoisted(() => ({ paged: vi.fn() }));
+vi.mock('../../vendor/scm/lib/accounting-queries', async (orig) => ({
+  ...(await orig<Record<string, unknown>>()), useAccounts: () => ({ data: { accounts: [] } }),
+}));
+vi.mock('./accounting-phase1-queries', async (orig) => ({
+  ...(await orig<Record<string, unknown>>()), useJournalEntriesGroupedPaged: paged,
+}));
+vi.mock('./JournalEntryCards', async (orig) => ({
+  ...(await orig<Record<string, unknown>>()), JeDetailCard: ({ id }: { id: string }) => <div>card {id}</div>,
+}));
+
+import { JournalTab } from './JournalEntries';
+import { journalEntryHref } from './finance/FinanceDocLink';
+
+const entry = (id: string, je_no: string) => ({
+  id, je_no, entry_date: '2026-11-10', source_type: 'ACJ', source_doc_no: 'HPV-2611-195', narration: null, total_debit_sen: 650, total_credit_sen: 650,
+  posted: true, posted_at: null, reversed: false, created_at: '', journal_class: 'BANK', doc: 'HPV-2611-195', doc2: null, who: null, reference: null, lines: [],
+});
+const at = (ui: ReactNode, url: string) => (
+  <QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={[url]}>{ui}</MemoryRouter></QueryClientProvider>
+);
+afterEach(cleanup);
+
+test('the entry named in the address is searched for on its day and opened', () => {
+  paged.mockReturnValue({ data: { journalEntries: [entry('a', 'JE-2611-0321'), entry('b', 'JE-2611-0322')], total: 2 }, isLoading: false, isError: false });
+  render(at(<JournalTab />, journalEntryHref('JE-2611-0322', '2026-11-10')));
+  expect(paged.mock.calls[0]?.[0]).toMatchObject({ from: '2026-11-10', to: '2026-11-10', q: 'JE-2611-0322' });
+  expect(screen.getByText('card b')).toBeTruthy();
+  expect(screen.queryByText('card a')).toBeNull();
+});
+
+test('without one, nothing opens by itself', () => {
+  render(at(<JournalTab />, '/scm/accounting?tab=je&from=2026-11-10&to=2026-11-10'));
+  expect(screen.queryByText(/^card /)).toBeNull();
+});

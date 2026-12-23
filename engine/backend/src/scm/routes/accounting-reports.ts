@@ -66,6 +66,7 @@
 import { isDepartmentDefault, loadSubDepartments } from '../../conts/sub-departments';
 import { canReadBooks } from '../lib/houzs-perms';
 import { requireActiveCompanyId } from '../lib/companyScope';
+import { mapBounded } from '../lib/concurrency';
 import { paginateAll } from '../lib/paginate-all';
 import { ACCOUNT_SECTIONS, defaultSectionFor } from '../lib/account-sections';
 import { layOutBlock, type LaidNode, type ReportKey } from '../../acc/report-layout';
@@ -81,6 +82,8 @@ const NO_PERM = { error: "You don't have permission to read the financial statem
 
 export type AccountRow = { account_code: string; account_name?: string | null; account_type: string; section: string | null };
 export type SumRow = { code: string; name: string; type: string; drSen: number; crSen: number };
+/** Conts (finance, 21 Dec 2026): the same sums for the lines tagged to one department and sub-department. */
+export type SumPart = { department: string | null; subDepartmentId: string | null; sums: SumRow[] };
 
 /** Sum the GL lines the books count per account inside [from, to] — posted,
     and on neither side of a reversal pair (docs/bugs/0923: a contra dated in
@@ -96,19 +99,37 @@ export async function loadSums(
   department: Department | null = null,
   /** Conts (SOP 1.1): only this sub-department's lines; a built-in one also takes its department's lines naming none. */
   sub: SubFilter | null = null,
-): Promise<{ ok: true; sums: SumRow[] } | { ok: false; reason: string }> {
-  const { data, error } = await paginateAll((f, t) => {
+): Promise<{ ok: true; sums: SumRow[]; parts: SumPart[] } | { ok: false; reason: string }> {
+  const reads = await mapBounded(readWindows(from, to), 6, (w) => paginateAll((f, t) => {
     let q = sb.from('v_gl_entries')
-      .select('account_code, account_name, account_type, debit_sen, credit_sen, posted, reversed, reversed_by_je')
+      .select('account_code, account_name, account_type, debit_sen, credit_sen, posted, reversed, reversed_by_je, department, sub_department_id')
       .eq('company_id', companyId);
-    if (from) q = q.gte('entry_date', from);
-    if (to) q = q.lte('entry_date', to);
+    if (w.from) q = q.gte('entry_date', w.from);
+    if (w.to) q = q.lte('entry_date', w.to);
     if (department) q = q.eq('department', department);
     if (sub) q = sub.builtIn ? q.or(`sub_department_id.eq.${sub.id},sub_department_id.is.null`) : q.eq('sub_department_id', sub.id);
     return q.range(f, t);
-  });
+  }));
+  const error = reads.find((r) => r.error)?.error;
   if (error) return { ok: false, reason: (error as { message?: string }).message ?? String(error) };
-  return { ok: true, sums: sumGlRows((data ?? []) as Array<Record<string, unknown>>) };
+  const rows = reads.flatMap((r) => (r.data ?? []) as Array<Record<string, unknown>>);
+  return { ok: true, sums: sumGlRows(rows), parts: sumParts(rows) };
+}
+
+/** Conts (finance, 21 Dec 2026, Year to date): a range cut into its months, 24 pieces at most. A year of the ledger is more
+    lines than one paginateAll reads (it stops at 50,000 and says nothing), and each page of one long read would sort the
+    whole year again. */
+export function readWindows(from: string | null, to: string | null): Array<{ from: string | null; to: string | null }> {
+  if (!from || !to || from > to) return [{ from, to }];
+  const monthOf = (date: string): number => Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7)) - 1;
+  const startOf = (month: number): string => `${String(Math.floor(month / 12)).padStart(4, '0')}-${String((month % 12) + 1).padStart(2, '0')}-01`;
+  const first = monthOf(from);
+  const months = monthOf(to) - first + 1;
+  const step = Math.ceil(months / 24);
+  return Array.from({ length: Math.ceil(months / step) }, (_, i) => {
+    const end = dayBefore(startOf(first + (i + 1) * step));
+    return { from: i === 0 ? from : startOf(first + i * step), to: end < to ? end : to };
+  });
 }
 
 /** The per-account sums of GL rows the books count — the fold loadSums
@@ -125,6 +146,20 @@ export function sumGlRows(rows: Array<Record<string, unknown>>): SumRow[] {
     at.set(code, cur);
   }
   return [...at.values()].sort((a, b) => a.code.localeCompare(b.code));
+}
+
+/** Conts: GL rows summed per account for each department and sub-department they name, so the parts add up to sumGlRows. */
+export function sumParts(rows: Array<Record<string, unknown>>): SumPart[] {
+  const at = new Map<string, { department: string | null; subDepartmentId: string | null; rows: Array<Record<string, unknown>> }>();
+  for (const r of rows) {
+    const department = r.department == null ? null : String(r.department);
+    const subDepartmentId = r.sub_department_id == null ? null : String(r.sub_department_id);
+    const key = JSON.stringify([department, subDepartmentId]);
+    const part = at.get(key) ?? { department, subDepartmentId, rows: [] };
+    part.rows.push(r);
+    at.set(key, part);
+  }
+  return [...at.values()].map(({ rows: own, ...tag }) => ({ ...tag, sums: sumGlRows(own) }));
 }
 
 /** The chart of the active company, read once per report. */
@@ -166,7 +201,7 @@ type Sb = Parameters<typeof resolveRoles>[0];
 
 /** The reads a statement makes, behind one door. */
 export type ReportSources = {
-  sums: (from: string | null, to: string | null) => Promise<{ ok: true; sums: SumRow[] } | Fail>;
+  sums: (from: string | null, to: string | null) => Promise<{ ok: true; sums: SumRow[]; parts?: SumPart[] } | Fail>;
   accounts: () => Promise<{ ok: true; accounts: AccountRow[] } | Fail>;
   roles: () => Promise<Record<AccountRole, string>>;
   /** The stock engine as of END OF a date, per bucket. */
@@ -280,6 +315,39 @@ export type PnlReport = {
   stock: { closingProvisional: boolean; asOf: string };
   layout: { stored: boolean; baseSen: number | null; tradingIncome: LaidNode[]; costOfSales: LaidNode[]; otherIncome: LaidNode[]; expenses: LaidNode[]; taxation: LaidNode[] };
   totals: PnlTotals;
+  /** Conts (finance, 21 Dec 2026): the totals of each department and sub-department the lines are tagged to, which add up to
+      `totals`; the stock lines are the supply chain's. Absent when the source has no parts (the Dashboard). */
+  departments?: Array<{ department: string | null; subDepartmentId: string | null; totals: PnlTotals }>;
+};
+
+type PnlBlocks = Pick<PnlReport, 'tradingIncome' | 'costOfSales' | 'otherIncome' | 'expenses' | 'taxation'>;
+
+/** The P&L's five blocks from account sums; `stockLines` close the cost of sales. */
+const pnlBlocks = (sums: SumRow[], stock: StockLines, secOf: (r: SumRow) => string, stockLines: ReportLine[]): PnlBlocks => {
+  /* The GL's own stock lines are set aside: the engine's take their place. */
+  const rows: Sectioned[] = sums.filter((r) => !stock.codes.has(r.code)).map((r) => ({ r, section: secOf(r) }));
+  return {
+    tradingIncome: lines(inSections(rows, ['SALES', 'SALES ADJUSTMENTS']), credit),
+    costOfSales: [...lines(inSections(rows, ['COST OF GOODS SOLD']), debit), ...stockLines],
+    otherIncome: lines(inSections(rows, ['OTHER INCOMES', 'EXTRA-ORDINARY INCOME']), credit),
+    expenses: lines(inSections(rows, ['EXPENSES']), debit),
+    taxation: lines(inSections(rows, ['TAXATION']), debit),
+  };
+};
+
+const pnlTotals = (b: PnlBlocks): PnlTotals => {
+  const grossProfitSen = total(b.tradingIncome) - total(b.costOfSales);
+  const profitBeforeTaxSen = grossProfitSen + total(b.otherIncome) - total(b.expenses);
+  return {
+    tradingIncomeSen: total(b.tradingIncome),
+    costOfSalesSen: total(b.costOfSales),
+    grossProfitSen,
+    otherIncomeSen: total(b.otherIncome),
+    expensesSen: total(b.expenses),
+    profitBeforeTaxSen,
+    taxationSen: total(b.taxation),
+    netProfitSen: profitBeforeTaxSen - total(b.taxation),
+  };
 };
 
 /** The P&L for [from, to] — the route's figures, and the Dashboard's. */
@@ -296,19 +364,10 @@ export async function buildPnl(src: ReportSources, companyId: number, from: stri
   if (!stockR.ok) return { ok: false, reason: stockR.reason };
   const stock = stockR.stock;
   const secOf = sectionResolver(accs.accounts);
-  /* The GL's own stock lines are set aside: the engine's take their place. */
-  const rows: Sectioned[] = sums.sums.filter((r) => !stock.codes.has(r.code)).map((r) => ({ r, section: secOf(r) }));
   const names = new Map(accs.accounts.map((a) => [a.account_code, a.account_name ?? a.account_code]));
-
-  const tradingIncome = lines(inSections(rows, ['SALES', 'SALES ADJUSTMENTS']), credit);
-  const costOfSales = [...lines(inSections(rows, ['COST OF GOODS SOLD']), debit), ...stockPnlLines(stock, names)];
-  const otherIncome = lines(inSections(rows, ['OTHER INCOMES', 'EXTRA-ORDINARY INCOME']), credit);
-  const expenses = lines(inSections(rows, ['EXPENSES']), debit);
-  const taxation = lines(inSections(rows, ['TAXATION']), debit);
-
-  const grossProfitSen = total(tradingIncome) - total(costOfSales);
-  const profitBeforeTaxSen = grossProfitSen + total(otherIncome) - total(expenses);
-  const netProfitSen = profitBeforeTaxSen - total(taxation);
+  const stockLines = stockPnlLines(stock, names);
+  const blocks = pnlBlocks(sums.sums, stock, secOf, stockLines);
+  const { tradingIncome, costOfSales, otherIncome, expenses, taxation } = blocks;
 
   /* Every % on the P&L is of sales — nothing to divide by means no %. */
   const baseSen = total(tradingIncome) !== 0 ? total(tradingIncome) : null;
@@ -330,19 +389,21 @@ export async function buildPnl(src: ReportSources, companyId: number, from: stri
         expenses: onTree('expenses', expenses),
         taxation: onTree('taxation', taxation),
       },
-      totals: {
-        tradingIncomeSen: total(tradingIncome),
-        costOfSalesSen: total(costOfSales),
-        grossProfitSen,
-        otherIncomeSen: total(otherIncome),
-        expensesSen: total(expenses),
-        profitBeforeTaxSen,
-        taxationSen: total(taxation),
-        netProfitSen,
-      },
+      totals: pnlTotals(blocks),
+      ...(sums.parts ? { departments: departmentTotals(sums.parts, stock, secOf, stockLines) } : {}),
     },
   };
 }
+
+/** Each part's totals, worked as the whole's; the stock lines on the supply chain's lines that name no sub-department. */
+const departmentTotals = (parts: SumPart[], stock: StockLines, secOf: (r: SumRow) => string, stockLines: ReportLine[]): PnlReport['departments'] => {
+  const holdsStock = (p: SumPart): boolean => p.department === 'supply' && p.subDepartmentId === null;
+  const all = stockLines.length === 0 || parts.some(holdsStock) ? parts : [...parts, { department: 'supply', subDepartmentId: null, sums: [] }];
+  return all.map((p) => ({
+    department: p.department, subDepartmentId: p.subDepartmentId,
+    totals: pnlTotals(pnlBlocks(p.sums, stock, secOf, holdsStock(p) ? stockLines : [])),
+  }));
+};
 
 /* ── GET /accounting/reports/pnl?from=YYYY-MM-DD&to=YYYY-MM-DD ────────────── */
 export const pnlReport = async (c: any): Promise<Response> => {

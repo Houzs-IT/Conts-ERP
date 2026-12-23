@@ -180,6 +180,47 @@ export function LineTarget({ n, line, onUnit, onProject, inputClass, subs = [] }
   return <span className={css.none}>Whole company</span>;
 }
 
+/** What a voucher line pays, on a voucher made from payment requests or staff claims. Finance adds lines to split one
+    over projects; those named nothing, and each claim came to its first line alone (chew, 17 Dec 2026). */
+export type LinePays = { no: string; paymentRequestId: string | null; staffReceiptId: string | null };
+type Paying = { pays?: LinePays };
+const paysKey = (p: LinePays): string => p.paymentRequestId ?? p.staffReceiptId ?? "";
+
+/** The requests and claims the lines pay, each once, as they come. */
+export const paidByLines = (pays: ReadonlyArray<LinePays | undefined>): LinePays[] =>
+  [...new Map(pays.flatMap((p) => (p ? [[paysKey(p), p] as const] : []))).values()];
+
+/** What each saved line pays: the one it names, else the line above's, as the server reads it (combined-voucher.ts). */
+export function paysOfSaved(lines: ReadonlyArray<Record<string, unknown>>, numbers: Record<string, string> = {}): Array<LinePays | undefined> {
+  const named = lines.map((l): LinePays | undefined => (l.payment_request_id || l.staff_receipt_id ? {
+    no: numbers[String(l.id)] ?? "", paymentRequestId: l.payment_request_id ? String(l.payment_request_id) : null, staffReceiptId: l.staff_receipt_id ? String(l.staff_receipt_id) : null,
+  } : undefined));
+  let above = named.find(Boolean);
+  return named.map((p) => (above = p ?? above));
+}
+
+/** What a save says of the lines it sends: the request or claim each pays. Nothing on an ordinary voucher. */
+export const claimLinksOf = (lines: ReadonlyArray<Paying>): { claimLinks?: Array<{ paymentRequestId: string | null; staffReceiptId: string | null }> } =>
+  (lines.some((l) => l.pays) ? { claimLinks: lines.map((l) => ({ paymentRequestId: l.pays?.paymentRequestId ?? null, staffReceiptId: l.pays?.staffReceiptId ?? null })) } : {});
+
+/** A line paying a request or a claim is paid only with its account: none is left out of the save by mistake. */
+export const missingAccount = (lines: ReadonlyArray<Paying & { amountSen: number; debitAccountCode: string }>): { title: string; body: string } | null =>
+  (lines.some((l) => l.pays && l.amountSen > 0 && !l.debitAccountCode)
+    ? { title: "Choose each line's account", body: "Every line paying a request or a claim needs its account." } : null);
+
+/** On a voucher for several, the request or claim line N pays, under its description: a line added pays what the line
+    above it pays until someone says otherwise here. `from`: everything the voucher was opened for, so a wrong choice can
+    be put back. */
+export function LinePaysSelect({ n, pays, from, onChange }: { n: number; pays?: LinePays; from: readonly LinePays[]; onChange: (p: LinePays) => void }) {
+  if (from.length < 2 || !pays || from.some((p) => !p.no)) return null;
+  return (
+    <select aria-label={`Line ${n} pays`} title="The request or claim this line pays" className={css.pays} value={paysKey(pays)}
+      onChange={(e) => { const p = from.find((x) => paysKey(x) === e.target.value); if (p) onChange(p); }}>
+      {from.map((p) => <option key={paysKey(p)} value={paysKey(p)}>{`Pays ${p.no}`}</option>)}
+    </select>
+  );
+}
+
 const TAG_STYLE: CSSProperties = { whiteSpace: "nowrap" };
 
 /** The read-only department tag on a line. */

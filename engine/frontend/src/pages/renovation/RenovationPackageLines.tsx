@@ -20,6 +20,10 @@ export function emptyArea(heading = ''): PackageSection {
   return { heading, bandColor: null, lumpSumSen: null, pageBreakBefore: false, lines: [] };
 }
 
+export function withNoAreaGroup(sections: PackageSection[]): PackageSection[] {
+  return sections.some((section) => !section.heading.trim()) ? sections : [...sections, emptyArea('')];
+}
+
 export function lineFromProduct(p: ProductPick, qty = 1): PackageLine {
   return { ...blankLine('ITEM'), itemCode: p.code, description: p.name, uom: p.uom ?? 'UNIT', qty, skuName: p.name, skuPriceSen: p.sellPriceSen, skuActive: true, skuCategory: variantCategoryOf(p.category, p.subCategory).toLowerCase() };
 }

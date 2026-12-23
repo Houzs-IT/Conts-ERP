@@ -106,8 +106,10 @@ async function loadAmendmentForWrite(
    the result below PostgREST's default cap (SO/DO/GRN list convention). */
 poAmendments.get('/', async (c) => {
   const sb = c.get('supabase');
-  const { data, error } = await scopeToCompany(sb.from('po_amendments')
-    .select('id, po_id, po_number, amendment_no, status, reason, requested_by, resolution, source_so_amendment_id, source_so_amendment_no, created_at, updated_at'), c)
+  const poIdFilter = c.req.query('poId')?.trim();
+  const amendmentQuery = scopeToCompany(sb.from('po_amendments')
+    .select('id, po_id, po_number, amendment_no, status, reason, requested_by, resolution, source_so_amendment_id, source_so_amendment_no, created_at, updated_at'), c);
+  const { data, error } = await (poIdFilter ? amendmentQuery.eq('po_id', poIdFilter) : amendmentQuery)
     .order('created_at', { ascending: false })
     .limit(500);
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);

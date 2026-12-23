@@ -184,7 +184,11 @@ export async function applyPoAmendment(
       if (headerChanges[key] === undefined) continue;
       patch[key] = headerChanges[key];
       headerFieldChanges.push({ field: key, from: before[key] ?? null, to: headerChanges[key] ?? null });
-      if (key === 'expected_at') expectedAtOverridden = true;
+      if (key === 'expected_at') {
+        expectedAtOverridden = true;
+        // CONTS-0138 — a dated header is no longer ASAP.
+        if (headerChanges[key]) patch.expected_asap = false;
+      }
     }
     if (Object.keys(patch).length > 0) {
       const { error: hErr } = await sb.from('purchase_orders').update(patch).eq('id', poId);
@@ -367,7 +371,10 @@ export async function applyPoAmendment(
     updated_at:     new Date().toISOString(),
   };
   // Only let the line set drive expected_at when the header did not set it explicitly.
-  if (!expectedAtOverridden && dates[0]) bump.expected_at = dates[0];
+  if (!expectedAtOverridden && dates[0]) {
+    bump.expected_at = dates[0];
+    bump.expected_asap = false; // CONTS-0138 — a dated PO is not ASAP
+  }
   const { error: bumpErr } = await sb.from('purchase_orders').update(bump).eq('id', poId);
   if (bumpErr) throw new Error(`applyPoAmendment: PO revision bump failed: ${bumpErr.message}`);
 

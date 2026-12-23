@@ -15,6 +15,7 @@
    link / unlink / project from SO, site tasks by category, crew and fulfilment.
    Every read and write is scoped to the active company. */
 
+import { isConnFailure } from "../db/d1-compat";
 import { MEDIA_TYPES, MEDIA_VIDEO_SINGLE_MAX_BYTES } from "../services/renovation/betaMedia";
 import { Hono, type Context } from "hono";
 import type { Env } from "../types";
@@ -65,7 +66,8 @@ function failClosed(handler: (c: Ctx) => Promise<Response>) {
       return await handler(c);
     } catch (e) {
       console.error("[renovation] request failed", e);
-      return c.json({ error: "renovation_read_failed", message: "Project facts could not be read, so nothing was changed. Try again." }, 409);
+      /* 503 when only the connection failed: the screens ask a read again by themselves. */
+      return c.json({ error: "renovation_read_failed", message: "Project facts could not be read, so nothing was changed. Try again." }, isConnFailure(e) ? 503 : 409);
     }
   };
 }

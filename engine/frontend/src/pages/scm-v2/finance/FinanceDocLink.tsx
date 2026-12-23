@@ -27,6 +27,10 @@ export const financeDocHref = (kind: FinanceDocKind, id: string): string => {
   }
 };
 
+/** One entry's address: its day, found by its number and opened (the bank reconciliation's links, finance, 22 Dec 2026). */
+export const journalEntryHref = (jeNo: string, entryDate: string): string =>
+  `/scm/accounting?tab=je&from=${entryDate.slice(0, 10)}&to=${entryDate.slice(0, 10)}&entry=${encodeURIComponent(jeNo)}`;
+
 /** `onOpen`: what the page notes before a plain click leaves it (its scroll, its
     ticks), so the document's Back lands on the page as it was. */
 export function FinanceDocLink({ to, children, className, onOpen }: { to: string; children: string; className?: string; onOpen?: () => void }) {

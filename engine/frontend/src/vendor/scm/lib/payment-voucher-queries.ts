@@ -189,6 +189,8 @@ type PaymentVoucherDetail = {
   allocations: PaymentVoucherAllocation[];
   /** The unit or project each line names, by line id (printed under its description). */
   lineTargets?: Record<string, string>;
+  /** Conts: the number of the payment request or claim each line pays, by line id. */
+  lineSources?: Record<string, string>;
 };
 export const PAYMENT_VOUCHER_REF: DocRefSpec<PaymentVoucherDetail> = {
   detailKey: (recordId) => ['payment-voucher-detail', recordId],

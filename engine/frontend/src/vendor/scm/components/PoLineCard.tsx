@@ -52,7 +52,8 @@ import { SearchableSelect } from './SearchableSelect';
 import { SoLineBinderSelect } from './SoLineBinderSelect';
 import styles from '../../../pages/scm-v2/SalesOrderDetail.module.css';
 import { DateField } from "./DateField";
-import { CURTAIN_LAYER_OPTIONS, curtainLayerOf, purchaseLineVariantCategory, showsVariantEditor } from '../lib/variant-editor-groups';
+import { extraFabricCodesOf, purchaseLineVariantCategory, showsVariantEditor } from '../lib/variant-editor-groups';
+import { CurtainExtraFabrics } from './CurtainExtraFabrics';
 
 
 const fmtRm = (centi: number | null | undefined, currency = 'MYR'): string => {
@@ -86,6 +87,10 @@ export type PoLineDraft = {
   qty: number;
   unitPriceSen: number;
   discountSen?: number;
+  /** Conts — the total typed in the line's Total box, which a new qty keeps, and the sen of the discount that even it
+      out (conts/poLineTotal.ts). Not saved: the PO keeps qty, price and discount. */
+  totalSen?: number | null;
+  roundingSen?: number;
   deliveryDate?: string;
   /* Supplier-revised per-line delivery dates (migration 0180). All optional;
      the supplier pushes the date back. The EFFECTIVE line date readers use =
@@ -151,6 +156,7 @@ export const PoLineCard = ({
   soLinkBinder,
   showRemarks = false,
   projectBox = null,
+  totalBox = null,
   photos = null,
 }: {
   index: number;
@@ -229,6 +235,9 @@ export const PoLineCard = ({
   /** Conts — the line's Project box (conts/PoLineProjectField.tsx), a render slot like the photo rail: it sits beside the
       Remarks on a row of their own. Only for a parent that saves `projectId`, as with the Remarks box. */
   projectBox?: React.ReactNode;
+  /** Conts — the line's Total box (conts/PoLineTotalField.tsx), a render slot beside the Discount. Only for a parent that
+      prices the line from it (conts/poLineTotal.ts withTotal), as the PO editor does. */
+  totalBox?: React.ReactNode;
 }) => {
   const l = line;
   const showProject = Boolean(projectBox);
@@ -266,6 +275,10 @@ export const PoLineCard = ({
   // T12 — identity (code/SKU/description) + variants lock for GRN-sourced PI
   // lines; the whole card's `disabled` (locked doc) still wins over everything.
   const identityLocked = disabled || identityReadOnly;
+  const curtainFabricOptions = (selectedCode: string): { value: string; label: string }[] =>
+    fabrics.filter((fabric) => fabric.is_active !== false || fabric.fabric_code === selectedCode)
+      .sort((a, b) => byText(fabricOptionLabel(a), fabricOptionLabel(b)))
+      .map((fabric) => ({ value: fabric.fabric_code, label: fabricOptionLabel(fabric) }));
   const pickable = pickableBindings(bindings, allSkus);
 
   const [isCollapsed, setIsCollapsed] = useState(false);
@@ -471,25 +484,32 @@ export const PoLineCard = ({
           {variantCategory === 'curtain' && (
             <div className={styles.formGrid4}>
               <label className={styles.field}>
-                <span className={styles.fieldLabel}>Fabrics</span>
+                <span className={styles.fieldLabel}>Fabric 1</span>
                 <SearchableSelect
                   className={styles.fieldSelect}
                   value={String(l.variants.fabricCode ?? '')}
                   disabled={identityLocked}
                   onChange={(fabricCode) => onSetVariant('fabricCode', fabricCode)}
-                  options={[...fabrics.filter((f) => f.is_active !== false || f.fabric_code === String(l.variants.fabricCode ?? ''))].sort((a, b) => byText(fabricOptionLabel(a), fabricOptionLabel(b))).map((f) => ({ value: f.fabric_code, label: fabricOptionLabel(f) }))}
+                  options={curtainFabricOptions(String(l.variants.fabricCode ?? ''))}
                 />
               </label>
-              <label className={styles.field}>
-                <span className={styles.fieldLabel}>Layers</span>
-                <SearchableSelect
-                  className={styles.fieldSelect}
-                  value={curtainLayerOf(l.variants)}
-                  disabled={identityLocked}
-                  onChange={(layer) => onSetVariant('curtainLayer', layer)}
-                  options={CURTAIN_LAYER_OPTIONS.map((layer) => ({ value: layer.value, label: layer.label }))}
-                />
-              </label>
+              <CurtainExtraFabrics
+                codes={extraFabricCodesOf(l.variants)}
+                isDisabled={identityLocked}
+                onChangeCodes={(codes) => onSetVariant('extraFabricCodes', codes)}
+                renderPicker={(code, onPick, label) => (
+                  <label className={styles.field}>
+                    <span className={styles.fieldLabel}>{label}</span>
+                    <SearchableSelect
+                      className={styles.fieldSelect}
+                      value={code}
+                      disabled={identityLocked}
+                      onChange={onPick}
+                      options={curtainFabricOptions(code)}
+                    />
+                  </label>
+                )}
+              />
             </div>
           )}
 
@@ -614,7 +634,7 @@ export const PoLineCard = ({
             style={{ textAlign: 'right' }}
           />
         </PoLineField>
-        <PoLineField label={`Unit Price (${currency})`} className={hidePoFields ? 'lg:col-span-4' : showProject ? 'lg:col-span-3' : 'lg:col-span-2'}>
+        <PoLineField label={`Unit Price (${currency})`} className={hidePoFields ? 'lg:col-span-4' : showProject && !totalBox ? 'lg:col-span-3' : 'lg:col-span-2'}>
           <MoneyInput
             bare
             valueSen={l.unitPriceSen}
@@ -636,8 +656,9 @@ export const PoLineCard = ({
             currency={currency}
           />
         </PoLineField>
+        {totalBox}
         {!hidePoFields && (
-        <PoLineField label="Delivery Date" className={showProject ? 'lg:col-span-3' : 'lg:col-span-2'}>
+        <PoLineField label="Delivery Date" className={showProject && !totalBox ? 'lg:col-span-3' : 'lg:col-span-2'}>
           <DateField
             fullWidth
             value={l.deliveryDate ?? ''}
@@ -648,7 +669,7 @@ export const PoLineCard = ({
         </PoLineField>
         )}
         {!hidePoFields && (
-        <PoLineField label="Ship-to" className={showRemarks ? 'col-span-2 lg:col-span-3' : 'col-span-2 lg:col-span-5'}>
+        <PoLineField label="Ship-to" className={showRemarks || totalBox ? 'col-span-2 lg:col-span-3' : 'col-span-2 lg:col-span-5'}>
           <SearchableSelect
             className={`${styles.fieldInput} ${PO_LINE_CONTROL}`}
             value={l.warehouseId ?? ''}

@@ -149,7 +149,7 @@ export const GUIDES: HowToGuide[] = [
     sidebar: 'SUPPLY CHAIN > Sales order > Quotations',
     steps: [
       { do: 'Open SUPPLY CHAIN > Sales order > Quotations and open the accepted quotation.' },
-      { do: 'Click "Convert to sales order".', highlight: 'Convert to sales order', then: 'The sales order is created from the accepted revision; the quotation is locked and shows the sales order number. Finance\'s journal for the contract is posted after it.' },
+      { do: 'Click "Convert to sales order".', highlight: 'Convert to sales order', then: 'If anything else is missing, a list shows all of it. If only the customer name or phone is missing, one box asks for what is missing. The sales order is then created from the accepted revision; the quotation is locked and shows the sales order number. Finance\'s journal for the contract is posted after it.' },
       { do: 'Open the sales order: it lists "Progress billing" (the instalments from the payment terms) and "Variation orders".', page: '/sales/orders' },
     ],
     checkBefore: ['It is the revision the customer signed.', 'The contract total equals the quotation total.'],
@@ -511,14 +511,14 @@ export const GUIDES: HowToGuide[] = [
     // engine/frontend/src/App.tsx:839 — /scm/commission management only (Full on the Ledger menu); /scm/my-commission own share
     permission: ['area:myCommission:view'],
     page: '/supply/my-commission',
-    sidebar: 'HOME > My commission (salesperson); FINANCE > Reports > Commission (management)',
+    sidebar: 'HOME > My commission (salesperson); HOME > Commission (management)',
     steps: [
       {
         do: 'Salesperson: open HOME > My commission.',
         then: '"Can claim now", "Earned so far" and "Paid", and your orders with how each adds up ("Contract", "Collected", "Commission released", "Total commission").',
       },
       {
-        do: 'Management: open FINANCE > Reports > Commission, pick a person and an order, and click "Record payout".',
+        do: 'Management: open HOME > Commission, pick a person and an order, and click "Record payout".',
         page: '/supply/finance/commission',
         highlight: 'Record payout',
         then: 'The payout is recorded against that order and person; "Take back" reverses one (never deleted).',

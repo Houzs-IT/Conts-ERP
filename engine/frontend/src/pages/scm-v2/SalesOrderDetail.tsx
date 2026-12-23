@@ -26,13 +26,15 @@ import {
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import {
-  ArrowLeft, FileText, Plus, X, Printer, Save, Edit3, Wallet, XCircle, Phone as PhoneIcon,
+  ArrowLeft, FileDown, FileText, Plus, X, Printer, Save, Edit3, Wallet, XCircle, Phone as PhoneIcon,
   DollarSign, Lock, History, ChevronDown, Ban, Share2, Check, Trash2,
 } from 'lucide-react';
 import { Button } from '../../components/Button';
 import { DataTable } from '../../components/DataTable';
 import { DATA_TABLE_LAYOUT_FAMILIES } from '../../components/dataTableLayoutFamilies';
 import { DetailAside, DetailGrid, DetailMain, Section } from '../../components/DetailLayout';
+import { AmendmentHistorySection } from './amendment-history-section';
+import { soAmendmentHistoryRowOf } from '../../vendor/scm/lib/amendment-history-rows';
 import { ProductionOrderChips } from './ProductionOrderChips';
 import { coverageStateOf } from '../../components/coverage-state';
 import { useOpenPrintPreviewFromUrl, usePrintPreview } from '../../components/scm-v2/PrintPreviewModal';
@@ -47,9 +49,13 @@ import { roomOrdered } from '../../vendor/scm/lib/so-print-rooms';
 import { addLineHref } from '../../vendor/scm/lib/add-line-handoff';
 import { RenovationSoOrderInfo } from './RenovationSoOrderInfo';
 import { SoAreaLines, SoLinesViewToggle, type SoLinesView } from './renovationSoAreaLines';
+import { useConfirmRenovationDraft } from '../../conts/useConfirmRenovationDraft';
 import { SoInstalments, SoInstalmentsEdit, instalmentRows, nextInstalmentSen, paymentSlots, useSoInstalments } from './renovationSoInstalments';
+import { ContractProjectCard } from '../renovation/ContractProjectCard';
 import { ContractQuickLinks, ContractSections, InstalmentBillDialog } from '../renovation/RenovationSalesOrder';
 import { useBrands, useContract } from '../../lib/renovation/api';
+import { SaveAsPackageDialog } from '../renovation/renovationPackagePick';
+import { TurnOrderButton } from '../../conts/TurnOrderIntoContract';
 import { SPEC_LOCKED_NOTE } from '../renovation-beta/renovationBetaLines';
 import {
   Field, SoAddressFields, SoCustomerFields, SoDetailAsideCards, SoDetailHeader, SoEmergencyFields, SoOrderInfoFields, SoRecentActivityCard,
@@ -135,6 +141,7 @@ import {
   useSupplierConfirm,
   useApproveSo,
   useAmendmentDetail,
+  useSoAmendmentsForOrder,
   type CreateAmendmentLine,
   type AmendmentLine,
 } from '../../vendor/scm/lib/so-amendment-queries';
@@ -192,7 +199,7 @@ import styles from './SalesOrderDetail.module.css';
 import { CustomerBlock } from '../projects/renovation/CustomerBlock';
 import { soInfoApi, useSoInfoLists, useSoRooms } from '../projects/renovation/customerPropertyApi';
 import {
-  EMPTY_CUSTOMER_PROPERTY, mergeProjectIntoSo, missingFields, toRenovationBlock,
+  EMPTY_CUSTOMER_PROPERTY, mergeProjectIntoSo, missingFields, quoteBrandFor, toRenovationBlock,
   type CustomerPropertyValue, type ProjectShared,
 } from '../projects/renovation/customerPropertyModel';
 import { soInfoErrorText } from '../projects/renovation/customerPropertyApi';
@@ -600,6 +607,7 @@ export const SalesOrderDetail = () => {
   const detail = useMfgSalesOrderDetail(docNo ?? null);
   const updateHeader = useUpdateMfgSalesOrderHeader();
   const updateStatus = useUpdateMfgSalesOrderStatus();
+  const confirmRenovationDraft = useConfirmRenovationDraft();
   const { cancelSo, isPending: isCancelPending } = useSoCancelAction();
   const deleteDraft = useDeleteMfgSalesOrder();
   const askConfirm = useConfirm();
@@ -675,6 +683,7 @@ export const SalesOrderDetail = () => {
   const [linesView, setLinesView] = useState<SoLinesView>('item');
   const { nameOf: salespersonNameOf } = useStaffLookup();
   const auditQ = useSalesOrderAuditLog(docNo ?? null);
+  const soAmendmentsQ = useSoAmendmentsForOrder(docNo);
   const itemIdsInOrder = useMemo(() => items.map((it) => it.id), [items]); // stable render-order ids for the variant cascade
   const frozenIdsRef = useRef<ReadonlySet<string>>(new Set()); frozenIdsRef.current = new Set(items.filter(soItemFrozen).map((it) => it.id)); // the header date cascade skips these
 
@@ -847,6 +856,7 @@ export const SalesOrderDetail = () => {
   const contractQ = useContract(soKind === 'RENOVATION' ? docNo : undefined);
   useDocumentFlow('so', docNo ?? null);
   const brandsQ = useBrands();
+  const [isSavingPackage, setIsSavingPackage] = useState(false);
   const [billingId, setBillingId] = useState<string | null>(null);
   const [isEditingInstalments, setIsEditingInstalments] = useState(false);
   /* Every salesperson bills their own contracts (chew, 21 Nov 2026): scm.renovation.bill_own, which the bill route holds
@@ -1359,7 +1369,8 @@ export const SalesOrderDetail = () => {
         /* mig 0280 — the line's remark rides the amendment. Sent ONLY when it
            actually moved: null/absent means "not requested", which is what stops
            the apply from rewriting a remark this session never touched. */
-        ...(((draft.remark ?? '') !== (orig.remark ?? ''))
+        // A line swapped to another SKU is replaced on the server, so its remark is sent to carry over.
+        ...(((draft.remark ?? '') !== (orig.remark ?? '') || draft.itemCode !== orig.itemCode)
           ? { newRemark: draft.remark ?? '' }
           : {}),
         /* mig 0317 — the discount rides only when it moved (the fee cell's one
@@ -2218,6 +2229,9 @@ export const SalesOrderDetail = () => {
     && !instalmentsQ.data.instalments.some((instalment) => instalment.bill || instalment.billedBeforeGoLive)
     && (instalmentsQ.data.instalments.length === 0 || (instalmentsQ.data.orderPaidSen ?? 0) + (instalmentsQ.data.orderWaitingSen ?? 0) === 0)
     && (can('scm.renovation.terms') || can('scm.renovation.quote'));
+  /* The brand whose payment terms are offered: the contract's, else its project's, else the one written on the order. */
+  const termsBrandId = printLayoutState.renoRooms?.brand?.id
+    ?? quoteBrandFor({ brand: printLayoutState.renoRooms?.project?.brand ?? header.branding }, brandsQ.data?.brands ?? []);
   const canOfferPayEdit  = !migratedLocked && !isDraftSo && !isCancelled && !isEditing;
   const canEditPayments  = !migratedLocked && (isDraftSo || (!isCancelled && (isEditing || payEditing)));
 
@@ -2503,6 +2517,18 @@ export const SalesOrderDetail = () => {
             <Button variant="ghost" icon={<History size={14} />} onClick={() => setHistoryOpen(true)}>History</Button>
             <Button variant="ghost" icon={<Share2 size={14} />} onClick={() => setRelMapOpen(true)}>Relationship Map</Button>
             <Button variant="secondary" icon={<Printer size={14} />} onClick={print.openPreview}>Print PDF</Button>
+            {!isEditing && (
+              <TurnOrderButton docNo={header.doc_no} soKind={header.so_kind} status={header.status}
+                turned={(auditQ.data ?? []).some((e) => e.action === 'turned_into_contract')} />
+            )}
+            {header.so_kind === 'RENOVATION' && contractQ.data && can('scm.renovation.quote') && (
+              <>
+                <Button variant="secondary" icon={<FileDown size={14} />} onClick={() => setIsSavingPackage(true)}>Save as package</Button>
+                <SaveAsPackageDialog docNo={contractQ.data.docNo} defaultName={`${contractQ.data.header.building || contractQ.data.debtorName} ${contractQ.data.header.unitNo}`.trim()}
+                  sections={contractQ.data.sections} open={isSavingPackage} onClose={() => setIsSavingPackage(false)}
+                  onSaved={(id, code, openIt, replaced) => { setIsSavingPackage(false); if (openIt) navigate(`/scm/renovation/packages/${id}`); else void notify({ title: replaced ? `Lines in ${code} replaced` : `${code} saved as a draft package`, tone: 'info' }); }} />
+              </>
+            )}
             {isEditing ? (
               <>
                 <Button variant="ghost" onClick={cancelEdit} disabled={updateHeader.isPending || savingOrder}>Cancel</Button>
@@ -2604,7 +2630,7 @@ export const SalesOrderDetail = () => {
             stored value is read off a string view for the comparison. */}
         {(header.status as string) === 'DRAFT' && (
           <div style={{
-            display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+            display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 'var(--space-3)',
             padding: 'var(--space-3) var(--space-4)',
             background: 'rgba(232, 107, 58, 0.08)',
             border: '1px solid var(--c-orange)',
@@ -2615,7 +2641,9 @@ export const SalesOrderDetail = () => {
               <FileText {...ICON} />
               <span>
                 <strong>Draft — not yet confirmed.</strong>{' '}
-                Review and Confirm to make it a live order (it stays out of MRP / PO / DO until then).
+                {printLayoutState.renoMode
+                  ? 'Confirm it and it becomes its project\'s contract. It needs its project, payment terms and price first.'
+                  : 'Review and Confirm to make it a live order (it stays out of MRP / PO / DO until then).'}
               </span>
             </span>
             <div className="flex shrink-0 items-center gap-2">
@@ -2632,7 +2660,7 @@ export const SalesOrderDetail = () => {
               </Button>
               <Button variant="primary"
                 onClick={async () => {
-                  if (!(await askConfirm({
+                  if (!(printLayoutState.renoMode ? await confirmRenovationDraft(header) : await askConfirm({
                     title: `Confirm ${header.doc_no}?`,
                     body: 'This turns the draft into a live, confirmed sales order — it will appear in MRP / PO / DO flows and KPIs.',
                     confirmLabel: 'Confirm Order',
@@ -2644,6 +2672,11 @@ export const SalesOrderDetail = () => {
               </Button>
             </div>
           </div>
+        )}
+
+        {/* Conts: a renovation draft needs its project before it can be confirmed (owner, 21 Dec 2026). */}
+        {isDraftSo && !isEditing && printLayoutState.renoRooms?.project === null && (
+          <ContractProjectCard docNo={header.doc_no} projectId={null} canWrite={can('projects.write')} />
         )}
 
         {/* ── Lock banner ─────────────────────────────────────────── */}
@@ -2821,6 +2854,11 @@ export const SalesOrderDetail = () => {
                 onRenoLayout={setRenoLayout}
               />
               <SoRecentActivityCard header={header} auditEntries={auditQ.data ?? []} lineCount={lineRows.length} />
+              <AmendmentHistorySection
+                rows={(soAmendmentsQ.data ?? []).map(soAmendmentHistoryRowOf)}
+                isLoading={soAmendmentsQ.isLoading}
+                error={soAmendmentsQ.error}
+              />
             </DetailMain>
             <DetailAside>
               {/* Hidden on phone (the Order total above stands in). */}
@@ -2978,7 +3016,7 @@ export const SalesOrderDetail = () => {
               aboveRows={<>
                 {canEditInstalments && (isEditingInstalments
                   ? <SoInstalmentsEdit docNo={header.doc_no} view={instalmentsQ.data} totalSen={instalmentsQ.data.revisedContractSen}
-                      canCustomise={can('scm.renovation.terms')} onClose={() => setIsEditingInstalments(false)}
+                      brandId={termsBrandId} canCustomise={can('scm.renovation.terms')} onClose={() => setIsEditingInstalments(false)}
                       onError={(message) => { void notify({ title: 'Payment percentages did not save', body: message, tone: 'error' }); }} />
                   : <div className="mb-2 flex justify-end"><Button variant="secondary" className="min-h-11 md:h-7 md:min-h-0" onClick={() => setIsEditingInstalments(true)}>Change payment term</Button></div>)}
                 {!isEditingInstalments && <SoInstalments
@@ -3884,7 +3922,7 @@ const CustomerCardInner = forwardRef<CustomerCardHandle, CustomerCardProps>(({
             </label>
             )}
             <label className={`${styles.field} ${reno ? styles.renoSpan2 : ''}`}>
-              <span className={styles.fieldLabel}>{reno ? 'Phone' : 'Phone *'}</span>
+              <span className={styles.fieldLabel}>Phone *</span>
               {/* Task #91 — PhoneInput normalizes to E.164 on blur and shows
                   the pretty Malaysian format when unfocused. */}
               <PhoneInput

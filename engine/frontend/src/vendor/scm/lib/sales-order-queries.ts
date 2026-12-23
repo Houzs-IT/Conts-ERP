@@ -40,6 +40,7 @@ import { companyHeader } from '../../../lib/activeCompany';
 import { idempotentInit } from '../../../lib/idempotency';
 import { serviceNotify } from './dialog-service';
 import { askVpBrand, type VpBrandAsk } from './vp-brand-prompt';
+import { contractNotice, refreshAfterContract, type ContractOutcome } from '../../../conts/newContract';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
 import { prepareImageForUpload } from '../../../lib/imagePipeline';
 import { resolveLoadedSoVersion, runSoVersionedMutation } from './so-versioned-mutation';
@@ -455,11 +456,12 @@ export const useCreateMfgSalesOrder = () => {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ idempotencyKey, ...body }: { idempotencyKey?: string } & Record<string, unknown>) =>
-      authedFetch<{ docNo: string; vpBrand?: VpBrandAsk } & InBandFailure>(`/mfg-sales-orders`,
+      authedFetch<{ docNo: string; vpBrand?: VpBrandAsk; contract?: ContractOutcome } & InBandFailure>(`/mfg-sales-orders`,
         idempotentInit(idempotencyKey, { method: 'POST', body: JSON.stringify(body) })),
     onSuccess: (res) => {
       invalidateSoLists(qc);
       reportInBandFailure('Order saved, but a payment was not recorded', res);
+      refreshAfterContract(qc, res.contract);
       /* A live order whose products name no brand: ask which brand it is for,
          for the Venture Portal (owner 2026-09-27). Not awaited -- the save is
          done, and the question is optional. lib/vp-brand-prompt.ts. */
@@ -494,7 +496,7 @@ export const useUpdateMfgSalesOrderStatus = () => {
   return useMutation({
     mutationFn: async ({ docNo, status, expectedStatus, reason }: { docNo: string; status: string; expectedStatus: string | null; reason?: string }) => {
       const version = await resolveLoadedSoVersion(qc, docNo);
-      return authedFetch<{ salesOrder: unknown; version: number; vpBrand?: VpBrandAsk }>(`/mfg-sales-orders/${docNo}/status`, {
+      return authedFetch<{ salesOrder: unknown; version: number; vpBrand?: VpBrandAsk; contract?: ContractOutcome }>(`/mfg-sales-orders/${docNo}/status`, {
         method: 'PATCH',
         body: JSON.stringify({ status, version, expectedStatus: expectedStatus ?? undefined, reason }),
       });
@@ -503,6 +505,10 @@ export const useUpdateMfgSalesOrderStatus = () => {
        (owner 2026-09-27); the server only asks on that transition. */
     onSuccess: (res, vars) => {
       void askVpBrand(vars.docNo, res.vpBrand ?? null);
+      /* Conts: a renovation draft becomes a contract as it is confirmed (owner, 21 Dec 2026). */
+      refreshAfterContract(qc, res.contract);
+      const notice = contractNotice(vars.docNo, res.contract);
+      if (notice) void serviceNotify(notice);
     },
     onMutate: async ({ docNo, status }) => {
       const detailKey = ['mfg-sales-order-detail', docNo];
@@ -1058,6 +1064,26 @@ export async function fetchDoItemPhotoBlob(
     `/delivery-orders-mfg/${encodeURIComponent(doId)}/items/${encodeURIComponent(itemId)}`,
     photoKey,
   );
+}
+
+/* Quotation line photos: keys under reno-lines/<company>/ stored on the quotation line itself, read through one proxy
+   route and uploaded before the quotation is saved (the save carries the keys). */
+export const RENO_PHOTO_BASE = '/renovation/quotations';
+
+export async function fetchRenoLinePhotoSignedUrl(): Promise<PhotoUrlPayload> {
+  return { mode: 'proxy', proxyPath: '', thumbProxyPath: '', expiresAt: null, reason: 'quotation_photo' };
+}
+
+export async function fetchRenoLinePhotoBlob(_docId: string, _itemId: string, photoKey: string): Promise<Blob> {
+  return fetchItemPhotoBlobAt(RENO_PHOTO_BASE, photoKey);
+}
+
+export async function uploadRenoLinePhoto(file: File): Promise<{ photoKey: string }> {
+  const prepared = await prepareImageForUpload(file);
+  const fd = new FormData();
+  fd.append('file', prepared.file);
+  if (prepared.thumb) fd.append('thumb', prepared.thumb);
+  return authedFetch<{ photoKey: string }>(`${RENO_PHOTO_BASE}/photos`, { method: 'POST', body: fd });
 }
 
 /* PO WRITE twins (owner 2026-08-28: 如果我要 add on 照片在 PO 而已 — a purchaser

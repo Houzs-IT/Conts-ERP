@@ -10,11 +10,11 @@
  *    gain/loss       = GP - owner base - top-up + late (O2 is passed straight to the owner and does not change it; late is
  *                      the company's share of changes to an earlier, locked month that counts this month: part 2b)
  *    agent           = PS: GP x the contract's agent %, never below 0 (the owner workbook's A PAYOUT, a guarantee
- *                      top-up included); LT: 0. Part 3, spec call 12.
+ *                      top-up included); LT: 0, or a managed unit's agent part of the rent. Part 3, spec call 12.
  *    company         = gain/loss - agent, so the two always add up to gain/loss
  *
- *  `contract` picks the formula: PS for a share, LT for a fixed owner base (a long-term let's part of the rent, a GRR
- *  or master lease rent). The report groups rows by income model, ReportGroup. */
+ *  `contract` picks the formula: PS for a share, LT for a fixed owner base (a long-term let's or a managed unit's part of
+ *  the rent, a GRR or master lease rent). The report groups rows by income model, ReportGroup. */
 
 /** Occupancy to 2 decimals, as the miscellaneous charge is worked out (RM 100 x 74.19% = RM 74.19), so the two match. */
 export const occupancyLabel = (pct: number): string => `${pct.toFixed(2)}%`;
@@ -31,7 +31,7 @@ export const GROUP_NAME: Record<ReportGroup, string> = {
 };
 /** What the LT / GRR column holds for the group. */
 export const OWNER_BASE_NAME: Record<ReportGroup, string> = {
-  PS: 'GRR (guaranteed minimum)', LT: "Owner's part of the rent", RTR: 'Rent to owner', MANAGE: 'GRR (guaranteed minimum)',
+  PS: 'GRR (guaranteed minimum)', LT: "Owner's part of the rent", RTR: 'Rent to owner', MANAGE: "Owner's part of the rent",
   OWN: 'Rent to owner', NONE: 'No contract yet (all shown as the owner part)',
 };
 
@@ -110,6 +110,8 @@ export interface OverallInput {
   operatorRounds?: boolean;
   /** PS only: the agent's percentage of GP (10 for 10%), part of the operator's share; 0 when the contract has none. */
   agentPct?: number;
+  /** LT, a managed unit let by the month: the agent's part of our fee (sen), its % of the rent. Absent: none. */
+  agentSen?: number;
   /** LT: the fixed monthly rent. PS: the monthly guaranteed minimum (GRR), 0 when there is none. */
   ltGrr: number;
   /** PS, a row standing for one unit's two listings (listingFold.ts): O1 as the statement works it, each listing's share
@@ -153,7 +155,7 @@ export function overallFigures(i: OverallInput): OverallFigures {
   const ownerBase = i.ownerBaseSen ?? (i.contract === 'PS' ? Math.max(o1, i.ltGrr) : i.ltGrr);
   const late = i.late ?? 0, topUp = i.topUp ?? 0;
   const gainLoss = gp - ownerBase - topUp + late;
-  const agent = i.contract === 'PS' ? Math.max(0, roundSen((gp * (i.agentPct ?? 0)) / 100)) : 0;
+  const agent = i.contract === 'PS' ? Math.max(0, roundSen((gp * (i.agentPct ?? 0)) / 100)) : i.agentSen ?? 0;
   return {
     ...i, late, topUp, deductions, gp, o1, ownerBase,
     payout: ownerBase + topUp + i.o2,

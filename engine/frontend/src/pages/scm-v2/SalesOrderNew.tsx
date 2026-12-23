@@ -56,7 +56,7 @@ import { PageHeader } from '../../components/Layout';
 import { api } from '../../api/client';
 import type { Department, TeamMember } from '../../types';
 import { PhoneInput } from '../../vendor/scm/components/PhoneInput';
-import { useNotify } from '../../vendor/scm/components/NotifyDialog';
+import { useNotify, type NotifyOpts } from '../../vendor/scm/components/NotifyDialog';
 import {
   useCreateMfgSalesOrder, useDebtorSearch, useAddSalesOrderPayment,
   useUploadSoItemPhoto, useMfgSalesOrderDetail,
@@ -136,16 +136,19 @@ import { CustomerBlock } from '../projects/renovation/CustomerBlock';
 import { RenovationSoRooms, roomLayoutKey, roomLayoutOf } from './RenovationSoRooms';
 import { autoRoomsPlan, moveKeyNear, placeRows } from '../renovation/roomSections';
 import {
-  instalmentsForSave, instalmentsFromTermLines, refusalOf, renoSend, saveSoInstalments, sectionsForSave, useBrands, useQuotation, useRenoMutation, useTemplates, useTerms,
+  instalmentsForSave, refusalOf, renoSend, saveSoInstalments, sectionsForSave, useBrands, useQuotation, useRenoMutation, useTemplates,
   type DocHeader, type Instalment,
 } from '../../lib/renovation/api';
+import { useStartingTerms } from '../../lib/renovation/paymentTerms';
+import { contractNotice, type ContractOutcome } from '../../conts/newContract';
 import { headerFromParty } from '../renovation/QuotationCustomerCard';
 import { QuotationCards, QuotationNotices } from './renovationQuotationChrome';
-import { blockFromQuote, discountLinesToHeader, grossSen, packageIntoForm, partyFromBlock, sectionsFromForm, seedQuoteForm, soFieldsFromBlock, withoutPackageRows, type QuoteSources } from './renovationQuotationForm';
+import { blockFromQuote, discountLinesToHeader, grossSen, marksAfterRoomChange, newPageFor, packageIntoForm, partyFromBlock, sectionsFromForm, seedQuoteForm, soFieldsFromBlock, withoutPackageRows, type QuoteSources } from './renovationQuotationForm';
 import { PaymentTermPicker } from './renovationSoInstalments';
 import { PackageConfirmDialog, PackagePickerDialog, type PackageAdd } from '../renovation/renovationPackagePick';
 import { usePackages } from '../../lib/renovation/renovationPackagesApi';
 import { soInfoApi, useSoInfoLists, useSoRooms } from '../projects/renovation/customerPropertyApi';
+import { accountToSend, copiedAccount, type CustomerAccount } from '../../conts/orderCustomerAccount';
 import {
   EMPTY_CUSTOMER_PROPERTY, mergeProjectIntoSo, missingFields, quoteBrandFor, toRenovationBlock,
   type CustomerPropertyValue, type ProjectShared,
@@ -252,7 +255,8 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
      this page no longer reads it. */
 
   // ── Customer fields ────────────────────────────────────────────────
-  const [debtorCode,    setDebtorCode]    = useState('');
+  /* The customer's account, with the customer it came with: conts/orderCustomerAccount.ts decides when it is sent. */
+  const [customerAccount, setCustomerAccount] = useState<CustomerAccount | null>(null);
   const [debtorName,    setDebtorName]    = useState('');
   const [phone,         setPhone]         = useState('');
   const [email,         setEmail]         = useState('');
@@ -323,9 +327,6 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
   const branding = useBranding();
   const quoteBrands = useBrands();
   const quoteTemplates = useTemplates();
-  const quoteTerms = useTerms();
-  /* The same four cards the saved order shows, worked out from the default terms until a contract sets them. */
-  const defaultTerms = (quoteTerms.data?.templates ?? []).find((t) => t.kind === 'CUSTOMER' && t.isDefault && t.brandId == null);
   const [quoteBrandId, setQuoteBrandId] = useState<number | null>(null);
   const [quoteTemplateId, setQuoteTemplateId] = useState('');
   const [quoteBusy, setQuoteBusy] = useState(false);
@@ -344,10 +345,6 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
   const [quoteHeader, setQuoteHeader] = useState<DocHeader | null>(null);
   const [quoteInstalments, setQuoteInstalments] = useState<Instalment[]>([]);
   const [soInstalments, setSoInstalments] = useState<Instalment[]>([]);
-  useEffect(() => {
-    if (defaultTerms && soInstalments.length === 0) setSoInstalments(instalmentsFromTermLines(defaultTerms.lines));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [defaultTerms]);
   const canQuote = can('scm.renovation.quote');
   const quoteEditable = Boolean(quoteView?.editable) && canQuote;
   useEffect(() => {
@@ -370,20 +367,22 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
   const renoPending = renoListsQ.isLoading;
   const [renoInfo, setRenoInfo] = useState<CustomerPropertyValue>(EMPTY_CUSTOMER_PROPERTY);
   const [renoProject, setRenoProject] = useState<ProjectShared | null>(null);
+  const renoBrandId = quoteBrandFor(renoProject, quoteBrands.data?.brands ?? []);
+  useStartingTerms(reno && !asQuotation, renoBrandId, setSoInstalments);
   /* chew, 10 Nov 2026: a new quotation opened for a project starts on the project's brand (its letterhead), once per
      project; it can still be changed, and a saved quotation keeps its own. */
   const brandSeededFor = useRef<number | null>(null);
   useEffect(() => {
     if (!asQuotation || quoteId || !renoProject || brandSeededFor.current === renoProject.id) return;
-    const id = quoteBrandFor(renoProject, quoteBrands.data?.brands ?? []);
-    if (id == null) return;
+    if (renoBrandId === null) return;
     brandSeededFor.current = renoProject.id;
-    setQuoteBrandId(id);
-  }, [asQuotation, quoteId, renoProject, quoteBrands.data]);
+    setQuoteBrandId(renoBrandId);
+  }, [asQuotation, quoteId, renoProject, renoBrandId]);
   const [renoTried, setRenoTried] = useState(false);
   /* Rooms: the order's room list and each line's room by its rid. */
   const [renoRooms, setRenoRooms] = useState<string[]>([]);
   const [renoLineRoom, setRenoLineRoom] = useState<Record<string, string>>({});
+  const [renoPageBreaks, setRenoPageBreaks] = useState<Record<string, boolean>>({});
 
   // ── Items state ────────────────────────────────────────────────────
   /* HOOKKA pattern — each line is an inline editable card. First card is
@@ -434,7 +433,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
     if (!h) return;
     /* Rooms live outside the SO detail: wait for them, or every copied line lands in Common area. */
     if (renoListsQ.isLoading || (reno && copyRooms.isLoading)) return;
-    setDebtorCode(h.debtor_code ?? '');
+    setCustomerAccount(copiedAccount(h, { renovation: reno, movesMoney: Boolean(searchParams.get('convert')) }));
     setDebtorName(h.debtor_name ?? '');
     setPhone(h.phone ?? '');
     setEmail(h.email ?? '');
@@ -477,6 +476,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
       }));
       if (copyRooms.data?.roomSections.length) {
         setRenoRooms(copyRooms.data.roomSections);
+        setRenoPageBreaks({});
         setRenoLineRoom(copiedLineRoom);
       }
     }
@@ -497,6 +497,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
     setQuoteInstalments(revision.instalments);
     setQuoteBrandId(quotation.brandId);
     setRenoRooms(seed.rooms);
+    setRenoPageBreaks({});
     setRenoLineRoom(seed.lineRoom);
     setLines(seed.lines.map((l) => ({ ...newLine(), ...l, itemGroup: 'others', priceAuthored: true })));
     const b = blockFromQuote(revision.header, quotation.projectId);
@@ -775,7 +776,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
     (d) => (d.debtor_name ?? '').toLowerCase() !== debtorName.trim().toLowerCase(),
   );
   const applyDebtorSuggestion = (d: DebtorSuggestion) => {
-    setDebtorCode(d.debtor_code ?? '');
+    setCustomerAccount(d.debtor_code ? { code: d.debtor_code, name: d.debtor_name ?? '' } : null);
     setDebtorName(d.debtor_name ?? '');
     setPhone(d.phone ?? '');
     setAddress1(d.address1 ?? '');
@@ -1292,7 +1293,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoVenue]);
 
-  /* Customer name is compulsory on every SO, phone too except on a renovation SO. We no longer pre-disable the Save
+  /* Customer name is compulsory on every SO, phone too. We no longer pre-disable the Save
      button on it — onSave validates and tells the operator exactly what's
      missing (a silently-greyed button left them guessing). */
 
@@ -1582,7 +1583,9 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
   const buildValidateDraft = useCallback((asDraftFlag: boolean) => ({
     debtorName,
     phone,
-    items: lines.map((l) => ({ itemCode: l.itemCode, itemGroup: l.itemGroup, variants: l.variants, qty: l.qty })),
+    items: lines.map((l) => ({
+      itemCode: l.itemCode, itemGroup: l.itemGroup, variants: l.variants, ...qtySaveFields(l.qty, false), unitPriceSen: l.unitPriceSen, discountSen: l.discountSen,
+    })),
     asDraft: asDraftFlag,
     hasVenue: !!effectiveVenueId,
     ...fairDayCheck(fairEditPatch(fairEventOf(fairPick)), {}),
@@ -1607,8 +1610,8 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
       amountSen: d.amountSen,
     })),
     /* Renovation mode: no fair and no venue; the block's own required fields instead. */
-    ...(reno ? { renovation: toRenovationBlock(renoInfo), noFair: true } : {}),
-  }), [debtorName, phone, lines, effectiveVenueId, fairPick, noFair, salespersonId, branding.companyCode, salesLocation, state, processingDate, deliveryDate, fillAddressLater, address1, address2, city, postcode, paymentDrafts, reno, renoInfo]);
+    ...(reno ? { renovation: { ...toRenovationBlock(renoInfo), instalments: instalmentsForSave(soInstalments) }, noFair: true } : {}),
+  }), [debtorName, phone, lines, effectiveVenueId, fairPick, noFair, salespersonId, branding.companyCode, salesLocation, state, processingDate, deliveryDate, fillAddressLater, address1, address2, city, postcode, paymentDrafts, reno, renoInfo, soInstalments]);
 
   /* Live "Can't save — N to fix" list, asked of the backend as the operator
      types (debounced). Based on the CONFIRMED create (asDraft:false), which is
@@ -1659,7 +1662,8 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
      The two header buttons both call onSave; only the flag differs. When the
      form was opened from a scan (fromScan), "Save as Draft" is the primary
      button so scanned orders default to draft for operator review. */
-  const quoteSections = quoteView ? sectionsFromForm(renoRooms, lines, renoLineRoom, quoteSources.current) : [];
+  const templateOnly = Boolean(quoteTemplateId) && lines.every((l) => l.itemCode.trim() === '');
+  const quoteSections = quoteView ? sectionsFromForm(renoRooms, lines, renoLineRoom, quoteSources.current, renoPageBreaks) : [];
   const quoteHeaderNow = (): { header: DocHeader | null; problems: string[] } => {
     const { patch, problems } = headerFromParty(partyFromBlock(blockRef.current));
     return { header: quoteHeader ? { ...quoteHeader, ...patch, ...soFieldsFromBlock(blockRef.current) } : null, problems };
@@ -1689,9 +1693,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
     }
     setQuoteBusy(true);
     try {
-      const filled = lines.filter((l) => l.itemCode.trim() !== '');
-      /* A package template brings its own sections when no line was entered here. */
-      const formSections = quoteTemplateId && filled.length === 0 ? undefined : sectionsFromForm(renoRooms, lines, renoLineRoom, quoteSources.current);
+      const formSections = templateOnly ? undefined : sectionsFromForm(renoRooms, lines, renoLineRoom, quoteSources.current, renoPageBreaks);
       const discounted = formSections ? discountLinesToHeader(formSections, { docDiscountSen: 0, docDiscountLabel: '' }) : null;
       const sections = discounted?.sections;
       const num = (t: string) => (t.trim() === '' || Number.isNaN(Number(t.replace(/,/g, ''))) ? null : Number(t.replace(/,/g, '')));
@@ -1774,11 +1776,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
       // failure must not block the operator, and the create call below is the
       // authoritative gate that surfaces any real refusal.
     }
-    const instalmentSumBp = soInstalments.reduce((sum, row) => sum + row.pctBp, 0);
-    const instalmentExtras: SaveProblem[] = reno && soInstalments.length > 0 && instalmentSumBp !== 10000
-      ? [{ code: 'instalments_not_100', message: 'The payment percentages must add up to 100%.', field: 'Payment schedule' }]
-      : [];
-    const problems = [...serverProblems, ...scannedExtras, ...slipDateExtras, ...instalmentExtras];
+    const problems = [...serverProblems, ...scannedExtras, ...slipDateExtras];
     if (problems.length > 0) {
       void notify({ title: saveProblemsTitle(problems.length), body: <SaveProblemsList problems={problems} />, tone: 'error' });
       return false;
@@ -1841,7 +1839,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
            2026-08-20 (「以电脑为准 —— 两边都不查」) removed the condition itself,
            so there is nothing left to waive and no flag to send. */
         debtorName,
-        debtorCode: debtorCode || undefined,
+        debtorCode: accountToSend(customerAccount, debtorName),
         phone: phone || undefined,
         email: email || undefined,
         /* Always a real scm.staff uuid now — the roster carries the caller, so
@@ -1920,10 +1918,12 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
           ...(reno ? { room: renoPlaced.roomOf[l.rid] ?? '' } : {}),
         })),
         /* Renovation mode (mig 0112): the shared Order information block, stamped
-           on the order and written back to its project by the server. A sale for
-           a project has no fair, venue, building type or emergency contact. */
+           on the order and written back to its project by the server, and the
+           payment terms: a live order becomes the project's contract at once
+           (owner, 21 Dec 2026). A sale for a project has no fair, venue,
+           building type or emergency contact. */
         ...(reno ? {
-          renovation: { ...toRenovationBlock(renoInfo), roomSections: renoPlaced.rooms }, noFair: true,
+          renovation: { ...toRenovationBlock(renoInfo), roomSections: renoPlaced.rooms, instalments: instalmentsForSave(soInstalments) }, noFair: true,
           fairOrganizer: undefined, fairStart: undefined, fairEnd: undefined, fairDate: undefined,
           buildingType: undefined, customerType: undefined, customerSoNo: undefined, emergencyContactName: undefined, emergencyContactRelationship: undefined, emergencyContactPhone: undefined,
         } : {}),
@@ -1933,18 +1933,22 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
     create.mutate(
       { ...payload, idempotencyKey: key },
       settleOutcome(idemKeys, {
-        onSuccess: async (res: { docNo: string; renovationInfoSaved?: boolean }) => {
+        onSuccess: async (res: { docNo: string; renovationInfoSaved?: boolean; termsSaved?: boolean; contract?: ContractOutcome }) => {
           soDraft.clear();
-          if (reno && soInstalments.length > 0) {
+          /* Said once the payments are on their way: a message left open must not hold them back. */
+          const left: NotifyOpts[] = [];
+          if (reno && soInstalments.length > 0 && res.termsSaved !== true) {
             try {
               await saveSoInstalments(res.docNo, soInstalments);
             } catch {
-              void notify({ title: `Sales order ${res.docNo} is saved`, body: 'Its payment percentages did not save. Open the order and set them in Payments.', tone: 'error' });
+              left.push({ title: `Sales order ${res.docNo} is saved`, body: 'Its payment percentages did not save. Open the order and set them in Payments.', tone: 'error' });
             }
           }
           if (res.renovationInfoSaved === false) {
-            void notify({ title: `Sales order ${res.docNo} is saved`, body: 'Its order information did not save. Open the order, press Edit and save the Order information again.', tone: 'error' });
+            left.push({ title: `Sales order ${res.docNo} is saved`, body: 'Its order information did not save. Open the order, press Edit and save the Order information again.', tone: 'error' });
           }
+          const contractSays = contractNotice(res.docNo, res.contract);
+          if (contractSays) left.push(contractSays);
           /* THE ACCOUNTS MAY HAVE REFUSED IT, and until 2026-08-19 only a queue
              behind a permission key knew. Never blocks — the order is saved. */
           await notifyAcNotSent(notify, res, 'Sales order');
@@ -1963,6 +1967,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
              payments: a photo failure leaves the SO intact and we
              surface a warning rather than rolling back. */
           const photoFailures = await flushPendingPhotos(res.docNo, validLines);
+          for (const says of left) await notify(says);
           if (failed > 0) {
             await notify({
               title: `Sales order ${res.docNo} was created, but ${failed} ` +
@@ -2032,7 +2037,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
      Payment rows (their slips cannot be kept) and photos not yet uploaded stay out; each line keeps the cost it
      was picked with, which the save sends. */
   const soDraftValue = {
-    debtorCode, debtorName, phone, email, salespersonId, customerType, customerSoNo,
+    debtorCode: accountToSend(customerAccount, debtorName) ?? '', debtorName, phone, email, salespersonId, customerType, customerSoNo,
     buildingType, processingDate, deliveryDate, note,
     fillAddressLater, address1, address2, state, city, postcode, salesLocation,
     emergencyName, emergencyRel, emergencyPhone,
@@ -2046,7 +2051,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
     keys: idemKeys,
   });
   const restoreSoDraft = (v: typeof soDraftValue) => {
-    setDebtorCode(v.debtorCode); setDebtorName(v.debtorName); setPhone(v.phone); setEmail(v.email);
+    setCustomerAccount(v.debtorCode ? { code: v.debtorCode, name: v.debtorName } : null); setDebtorName(v.debtorName); setPhone(v.phone); setEmail(v.email);
     setSalespersonId(v.salespersonId); setCustomerType(v.customerType); setCustomerSoNo(v.customerSoNo);
     setBuildingType(v.buildingType); setProcessingDate(v.processingDate); setDeliveryDate(v.deliveryDate); setNote(v.note);
     setFillAddressLater(v.fillAddressLater); setAddress1(v.address1); setAddress2(v.address2);
@@ -2064,13 +2069,13 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
      filling the form after it loads, so only the person's own typing, picking or
      clicking inside the form marks it changed (quoteTouchedFor, per seed). */
   type QuoteDraft = {
-    lines: DraftLine[]; renoRooms: string[]; renoLineRoom: Record<string, string>;
+    lines: DraftLine[]; renoRooms: string[]; renoLineRoom: Record<string, string>; renoPageBreaks?: Record<string, boolean>;
     quoteHeader: DocHeader | null; quoteInstalments: Instalment[]; quoteBrandId: number | null; block: CustomerPropertyValue;
     /* The saved line behind each row, by row id: restored with the rows so they keep their saved lines. */
     sources: QuoteSources;
   };
   const quoteDraftJson = quoteView ? JSON.stringify({
-    lines, renoRooms, renoLineRoom, quoteHeader, quoteInstalments, quoteBrandId, block: blockValue, sources: quoteSources.current,
+    lines, renoRooms, renoLineRoom, renoPageBreaks, quoteHeader, quoteInstalments, quoteBrandId, block: blockValue, sources: quoteSources.current,
   } satisfies QuoteDraft) : '';
   const [quoteTouchedFor, setQuoteTouchedFor] = useState('');
   const quoteDirty = quoteView !== undefined && quoteTouchedFor === quoteSeedKey;
@@ -2090,7 +2095,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
       const d = quoteDraft.offered ? JSON.parse(quoteDraft.offered.v) as QuoteDraft : null;
       if (d && Array.isArray(d.lines) && d.sources) {
         quoteSources.current = d.sources;
-        setLines(d.lines); setRenoRooms(d.renoRooms); setRenoLineRoom(d.renoLineRoom);
+        setLines(d.lines); setRenoRooms(d.renoRooms); setRenoLineRoom(d.renoLineRoom); setRenoPageBreaks(d.renoPageBreaks ?? {});
         setQuoteHeader(d.quoteHeader); setQuoteInstalments(d.quoteInstalments); setQuoteBrandId(d.quoteBrandId);
         applyBlock(d.block);
         /* The project is editable on a draft now, so the restored one may differ from the saved one. */
@@ -2121,6 +2126,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per project id; notify is stable enough for a one-off error
   }, [reno, renoProjectParam, pickRenoProject]);
   const renoMissing = renoTried ? missingFields(blockValue, true) : new Set<string>();
+  if (renoTried && blockValue.projectId === null) renoMissing.add('Project');
   /* Rooms as soon as a layout is chosen (or the project brings one), while the order
      has no rooms and no line with a product yet; the empty first line goes into the
      first room. Otherwise the "Generate rooms from layout" button does it. */
@@ -2159,6 +2165,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
                   compact={reno}
                   /* A quotation, or a SKU sold by length or area (20.5 FT, owner 2 Dec 2026), takes a decimal qty. */
                   decimalQty={asQuotation || isMeasuredUom(line.uom)}
+                  quotationPhotos={asQuotation}
                   actions={reno ? move : undefined}
                   index={idx}
                   draft={line}
@@ -2228,7 +2235,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
             </label>
             )}
             <label className={`${styles.field} ${reno ? styles.renoSpan2 : ''}`} style={reno ? undefined : { gridColumn: 'span 2' }}>
-              <span className={`${styles.fieldLabel} ${reno ? '' : styles.fieldLabelReq}`}>Phone{!reno && <span className={styles.req}> *</span>}</span>
+              <span className={`${styles.fieldLabel} ${styles.fieldLabelReq}`}>Phone <span className={styles.req}>*</span></span>
               <PhoneInput
                 className={styles.fieldInput}
                 value={phone}
@@ -2739,6 +2746,8 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
           onPickProject={pickRenoProject}
           missing={renoMissing}
           isNew
+          isProjectRequired={!asQuotation}
+          isCustomerRequired={!asQuotation}
           canChangeSalesperson={canChangeSalesperson}
           orderInfoFooter={asQuotation ? (
             <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -2798,8 +2807,13 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
             rooms={renoRooms}
             onRoomsChange={(next, rename) => {
               setRenoRooms(next);
+              setRenoPageBreaks((m) => marksAfterRoomChange(m, next, quoteSources.current, rename && { ...rename, on: newPageFor(rename.from, m, quoteSources.current) }));
               if (rename) setRenoLineRoom((m) => Object.fromEntries(Object.entries(m).map(([k, r]) => [k, r === rename.from ? rename.to : r])));
             }}
+            pageBreak={asQuotation && !templateOnly ? {
+              isNewPage: (room) => newPageFor(room, renoPageBreaks, quoteSources.current),
+              set: (room, on) => setRenoPageBreaks((m) => ({ ...m, [room]: on })),
+            } : undefined}
             rows={lines.map((line) => ({ key: line.rid, room: renoLineRoom[line.rid] ?? '', amountSen: Math.max(0, grossSen(line.qty, line.unitPriceSen) - line.discountSen), render: (n: number, move?: ReactNode) => renderNewLine(line, n, move) }))}
             onRowRoom={(rid, room) => setRenoLineRoom((m) => ({ ...m, [rid]: room }))}
             onRowMove={(movedRid, targetRid, room, place) => {
@@ -2864,11 +2878,11 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
         <QuotationCards view={quoteView} canQuote={canQuote} editable={quoteEditable} sections={quoteSections} header={quoteHeaderNow().header ?? quoteHeader}
           onHeader={(p) => setQuoteHeader((h) => (h ? { ...h, ...p } : h))} instalments={quoteInstalments} onInstalments={setQuoteInstalments} brandId={quoteBrandId} />
       )}
-      {!asQuotation && reno && defaultTerms && (
+      {!asQuotation && reno && (
         <section className={styles.card}>
           <header className={styles.cardHeader}><h2 className={styles.cardTitle}>Payment schedule</h2></header>
           <div className={styles.cardBody}>
-            <PaymentTermPicker rows={soInstalments} onChange={setSoInstalments} canCustomise={can('scm.renovation.terms')} totalSen={subtotalSen} />
+            <PaymentTermPicker rows={soInstalments} onChange={setSoInstalments} canCustomise={can('scm.renovation.terms')} totalSen={subtotalSen} brandId={renoBrandId} />
           </div>
         </section>
       )}

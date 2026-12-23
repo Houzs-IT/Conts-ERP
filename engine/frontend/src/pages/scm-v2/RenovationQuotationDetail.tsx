@@ -36,8 +36,8 @@ const STATUS: Record<string, { tone: 'success' | 'warning' | 'error' | 'neutral'
   REJECTED: { tone: 'error', label: 'Rejected', blurb: 'Rejected' },
   EXPIRED: { tone: 'error', label: 'Expired', blurb: 'Expired' },
 };
-const LINE_COLUMNS = ['item', 'qty', 'unit', 'disc', 'total', 'remark', 'photos'];
-const AREA_COLUMNS = ['item', 'qty', 'unit', 'disc', 'total', 'remark'];
+const LINE_COLUMNS = ['item', 'qty', 'unit', 'disc', 'total', 'photos'];
+const AREA_COLUMNS = ['item', 'qty', 'unit', 'disc', 'total'];
 
 function QuotationView_({ view }: { view: QuotationView }) {
   const { quotation, revision, revisions } = view;
@@ -71,7 +71,7 @@ function QuotationView_({ view }: { view: QuotationView }) {
   const status = STATUS[quotation.status] ?? STATUS.DRAFT;
   const totals = revision.totals;
   const money = (sen: number) => fmtMoney(sen, 'MYR');
-  const columns = soLineColumns<QuotationLine>({ docNo: revision.docNo, docId: undefined, currency: 'MYR', status: quotation.status, coverage: coverageStateOf({ isLoading: false }) });
+  const columns = soLineColumns<QuotationLine>({ docNo: revision.docNo, docId: undefined, photoSource: 'reno', currency: 'MYR', status: quotation.status, coverage: coverageStateOf({ isLoading: false }) });
   const lineColumns = columns.filter((c) => LINE_COLUMNS.includes(c.key));
   const shownCount = rows.length;
   const editable = view.editable && canQuote;

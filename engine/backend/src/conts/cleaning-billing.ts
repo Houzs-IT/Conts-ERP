@@ -5,15 +5,16 @@
 // The books follow AutoCount's way for these clients (its I-2609-044 / OR-004339): one customer for every outside
 // cleaning client, 300-C002 CLEANING CUSTOMER, the client's own name on each invoice; the income is the CLEANING item
 // group's sales account (570-0000 CLEANING SERVICES INCOME, migration 0393).
-//   • An invoice is a sales invoice issued at once: it posts Dr 300-C002 / Cr 570-0000 (scm/lib/post-si-revenue). One
-//     invoice holds the jobs the office picks (chew, 27 Nov 2026: free to combine), one line per job, or one lump-sum
-//     line for them all (a package: the jobs carry RM 0 and the office types the total).
+//   • An invoice is a sales invoice issued at once: it posts Dr 300-C002 / Cr 570-0000 in Rental, the income in its
+//     Cleaning team (scm/lib/post-si-revenue). One invoice holds the jobs the office picks (chew, 27 Nov 2026: free to
+//     combine), one line per job, or one lump-sum line for them all (a package: the jobs carry RM 0 and the office types
+//     the total).
 //   • The invoice follows its jobs (chew, 27 Nov 2026: "开了单能改金额和删除"): a job added, re-priced or taken off
 //     rewrites its lines; the books are voided and posted again at the new total (resyncSiRevenue). It never goes
 //     below what the client has paid. With no job left it is cancelled and its entry reversed.
 //   • A payment is the invoice's payment with its draft receipt (scm/lib/si-payment-row); it posts nothing until finance
-//     confirms the money on Official receipts, which posts Dr the bank / Cr 300-C002 and makes the receipt formal
-//     (acc/receipt-confirm), exactly as a renovation payment.
+//     confirms the money on Official receipts, which posts Dr the bank / Cr 300-C002, in Rental too, and makes the
+//     receipt formal (acc/receipt-confirm), exactly as a renovation payment.
 // Office staff only (Property OS lets in whoever may add cleaning jobs):
 //   POST /cleaning-invoices                  { key, customerName, phone?, address?, invoiceDate?, lump?, lines: [{ taskIds, day, description, amountSen }] }
 //                                            -> { invoice }; 201 new, 200 when this key's invoice exists
@@ -34,13 +35,13 @@ import { recomputeSiPaid } from '../scm/lib/si-order-deposit';
 import { postUnpostedSiPayments } from '../acc/payments';
 import { decodeFiles, fileResponse, storeFiles } from './claims-files';
 import type { Staff } from './staff-identity';
+import { CLEANING_GROUP } from './sub-departments';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- Hono context and PostgREST client, untyped as in the routes they sit beside */
 type Ctx = any;
 type Db = any;
 
 export const CLEANING_DEBTOR = '300-C002';
-export const CLEANING_GROUP = 'CLEANING';
 /** sales_invoices.ref of an invoice made here: what tells a cleaning invoice from any other. */
 export const CLEANING_REF = 'CLEANING';
 const MAX_LINES = 200;

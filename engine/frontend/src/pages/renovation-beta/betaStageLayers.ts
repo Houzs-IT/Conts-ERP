@@ -11,7 +11,7 @@ export interface StageLayer { rule: string; steps: SubStep[] | null }
 
 /** When each stage is complete, in the owner's words. */
 export const STAGE_RULE: Readonly<Record<string, string>> = {
-  signed: "Done when the project is linked to its sales order. Design opens when the first payment is received.",
+  signed: "Done when the project is linked to its sales order. Design opens as soon as the first payment is recorded on the sales order; it does not wait for finance to confirm it.",
   design: "Done when every step below is done. The steps are set in Project Maintenance > Design work.",
   ordering: "Done as soon as the sales order has a variation order.",
   renovation: "Every category is shown; the ones on this project light up. Done when all of those are complete.",

@@ -223,6 +223,7 @@ type FieldDept = 'cleaning' | 'maintenance';
 type Dept = FieldDept | 'renovation';
 const ROSTER: Record<FieldDept, string> = { cleaning: '/housekeeping/cleaners', maintenance: '/maintenance/technicians' };
 const RENOVATION_ACCESS_API = '/employees/renovators';
+const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const APP_NOTE: Record<Dept, string> = {
   cleaning: 'In the field app they see only their own cleaning jobs.',
   maintenance: 'In the field app they see only their own repair jobs.',
@@ -254,11 +255,12 @@ function EmployeeForm({ person, onClose, onSaved }: {
   const start: EmployeeInput = person ?? EMPLOYEE_DEFAULTS;
   const [d, setD] = useState<EmployeeInput>(() => {
     if (!person) return { ...EMPLOYEE_DEFAULTS, joinDate: todayMyt() };
-    const { id: _id, cleanerId: _c, technicianId: _t, renovatorId: _r, name: _n, phone: _p, employeeId: _e, isActive: _a, cleanerActive: _ca, technicianActive: _ta, userId: _u, ...record } = person;
+    const { id: _id, cleanerId: _c, technicianId: _t, renovatorId: _r, name: _n, phone: _p, email: _m, employeeId: _e, isActive: _a, cleanerActive: _ca, technicianActive: _ta, userId: _u, ...record } = person;
     return record;
   });
   const [name, setName] = useState(person?.name ?? '');
   const [phone, setPhone] = useState(person?.phone ?? '');
+  const [email, setEmail] = useState(person?.email ?? '');
   const isOnBoth = !!person?.cleanerActive && !!person.technicianActive;
   const wasDept: Dept | null = person?.renovatorId ? 'renovation'
     : person?.cleanerActive === person?.technicianActive ? null : person?.cleanerActive ? 'cleaning' : 'maintenance';
@@ -274,12 +276,24 @@ function EmployeeForm({ person, onClose, onSaved }: {
   const set = <K extends keyof EmployeeInput>(k: K, v: EmployeeInput[K]) => setD(p => ({ ...p, [k]: v }));
   const daily = d.payBasis === 'daily';
   const salaryChanged = !creating && !daily && d.basicSalarySen > 0 && d.basicSalarySen !== start.basicSalarySen;
+  const canHaveEmail = creating ? giveAccess : !!person.userId;
+  const typedEmail = email.trim();
+
+  async function saveEmailAfterAccess(body: Record<string, unknown>): Promise<void> {
+    try {
+      await api.put('/employees', { ...body, email: typedEmail });
+    } catch (e) {
+      const reason = e instanceof ApiFailure && e.fields?.email ? e.fields.email : 'Open them and add it again.';
+      toast({ tone: 'warning', title: 'Employee added without the email.', body: reason });
+    }
+  }
 
   async function save() {
     const problems: Record<string, string> = {};
     if (!name.trim()) problems.name = 'Enter their name.';
     const phoneError = phone.trim() ? phoneProblem(phone) : null;
     if (phoneError) problems.phone = phoneError;
+    if (canHaveEmail && typedEmail && !EMAIL_SHAPE.test(typedEmail)) problems.email = 'Enter a valid email address, or leave it empty.';
     if (creating && !dept) problems.departments = 'Pick a department.';
     if (dept === 'renovation' && !brandId) problems.brandId = 'Pick The Conts or Dream Crafter.';
     const deptChanged = !!person && mayRoster && dept !== null && dept !== wasDept;
@@ -293,10 +307,12 @@ function EmployeeForm({ person, onClose, onSaved }: {
       let given: { name: string; employeeId: string; pin: string } | null = null;
       const roster = { name: name.trim(), phone: phone.trim() || null };
       if (dept === 'renovation') {
-        const { data: saved } = await api.put<{ data: Employee }>('/employees', { ...d, ...roster, department: 'renovation', renovatorId: person?.renovatorId ?? null, cleanerId: person?.cleanerId ?? null, technicianId: person?.technicianId ?? null, brandId: Number(brandId), ...(salaryChanged ? { salaryEffectiveFrom: salaryFrom } : {}) });
+        const renovationBody = { ...d, ...roster, department: 'renovation', renovatorId: person?.renovatorId ?? null, cleanerId: person?.cleanerId ?? null, technicianId: person?.technicianId ?? null, brandId: Number(brandId) };
+        const { data: saved } = await api.put<{ data: Employee }>('/employees', { ...renovationBody, ...(salaryChanged ? { salaryEffectiveFrom: salaryFrom } : {}), ...(!creating && canHaveEmail ? { email: typedEmail } : {}) });
         if (creating && giveAccess && saved.renovatorId) {
           const { employeeId, pin } = await api.post<{ employeeId: string; pin: string }>(`${RENOVATION_ACCESS_API}/${saved.renovatorId}/access`, {});
           given = { name: roster.name, employeeId, pin };
+          if (typedEmail) await saveEmailAfterAccess({ ...renovationBody, renovatorId: saved.renovatorId });
         }
         toast({ tone: 'success', title: creating ? 'Employee added.' : 'Employee saved.', body: roster.name });
         onSaved(given);
@@ -333,7 +349,8 @@ function EmployeeForm({ person, onClose, onSaved }: {
           for (const { dep, id, was } of entries) if (id && was && dep !== dept) await api.patch(`${ROSTER[dep]}/${id}`, { isActive: false });
         }
       }
-      await api.put('/employees', { ...d, cleanerId, technicianId, ...(salaryChanged ? { salaryEffectiveFrom: salaryFrom } : {}) });
+      await api.put('/employees', { ...d, cleanerId, technicianId, ...(salaryChanged ? { salaryEffectiveFrom: salaryFrom } : {}), ...(!creating && canHaveEmail ? { email: typedEmail } : {}) });
+      if (creating && given && typedEmail) await saveEmailAfterAccess({ ...d, cleanerId, technicianId });
       toast({ tone: 'success', title: creating ? 'Employee added.' : 'Employee saved.', body: roster.name });
       onSaved(given);
     } catch (e) {
@@ -355,6 +372,10 @@ function EmployeeForm({ person, onClose, onSaved }: {
             help={creating ? undefined : 'Given with app access: use Give app access on the list.'} />
           <Field label="Name" value={name} onChange={e => setName(e.target.value)} placeholder="Nurul Huda" error={errors.name} />
           <PhoneInput label="Phone" value={phone} onChange={setPhone} error={errors.phone} />
+          <Field label="Email (optional)" type="email" inputMode="email" autoComplete="off" value={canHaveEmail ? email : ''} onChange={e => setEmail(e.target.value)}
+            placeholder="name@example.com" disabled={!canHaveEmail} error={errors.email}
+            help={canHaveEmail ? 'They still sign in with their employee ID and PIN.'
+              : creating ? 'Tick Give app access now to add an email.' : 'Give app access first: use Give app access on the list.'} />
           {/* Main's Leader tick as one-tap chips: Leader, or a normal employee; leaving Leader clears the leader allowance. */}
           <div className="sm:col-span-2">
             <ChoiceChips label="Position" value={d.position} help="A leader leads a team and can get the leader allowance."

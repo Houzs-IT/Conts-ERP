@@ -26,6 +26,7 @@ export const AMOUNT_FORMAT = '#,##0.00;(#,##0.00)';
 export const PCT_FORMAT = '0.0%';
 
 const LABEL_WIDTH = 46;
+const LABEL_WIDEST = 80;
 const AMOUNT_WIDTH = 14;
 const PCT_WIDTH = 9;
 
@@ -43,7 +44,7 @@ export const kindStyle = (kind: SheetRowKind): Partial<Cell & object> => {
 
 const figure = (col: SheetColumn, v: number | string | null, style: object): Cell => {
   if (v === null) return { value: '-', type: String, align: 'right', color: SOFT, ...style };
-  if (typeof v === 'string' || col.kind === 'text') return { value: String(v), type: String, ...style };
+  if (typeof v === 'string' || col.kind === 'text') return { value: String(v), type: String, ...(col.kind === 'text' ? {} : { align: 'right' as const }), ...style };
   if (col.kind === 'pct') return { value: v / 100, type: Number, format: PCT_FORMAT, align: 'right', color: SOFT, ...style };
   return { value: v / 100, type: Number, format: AMOUNT_FORMAT, align: 'right', ...style };
 };
@@ -68,7 +69,7 @@ export function sheetMatrix(sheet: ReportSheet): SheetData {
   ];
   sheet.tables.forEach((t) => {
     rows.push([]);
-    rows.push([headerCell('', 'left'), ...t.columns.map((c) => headerCell(c.label, 'right'))]);
+    rows.push([headerCell(t.title ?? '', 'left'), ...t.columns.map((c) => headerCell(c.label, 'right'))]);
     for (const r of t.rows) rows.push(rowCells(r, t.columns));
   });
   if (sheet.notes && sheet.notes.length > 0) {
@@ -78,10 +79,14 @@ export function sheetMatrix(sheet: ReportSheet): SheetData {
   return rows;
 }
 
-/** The column widths: the name column wide, an amount column, a % column narrower. */
+/** The column widths: the name column wide, an amount column, a % column narrower — a column as wide as any table on
+    the sheet needs it (Conts: an amount in a % column's width prints as ####, and a name longer than its column is
+    cut off by the amount beside it; capitals run a little wider than the digits a width is counted in). */
 export const columnWidths = (sheet: ReportSheet): Array<{ width: number }> => {
-  const widest = sheet.tables.reduce((best, t) => (t.columns.length > best.length ? t.columns : best), [] as SheetColumn[]);
-  return [{ width: LABEL_WIDTH }, ...widest.map((c) => ({ width: c.kind === 'pct' ? PCT_WIDTH : AMOUNT_WIDTH }))];
+  const count = Math.max(0, ...sheet.tables.map((t) => t.columns.length));
+  const isPct = (i: number): boolean => sheet.tables.every((t) => !t.columns[i] || t.columns[i].kind === 'pct');
+  const names = sheet.tables.flatMap((t) => t.rows.filter((r) => r.cells.length > 0).map((r) => Math.ceil(r.label.length * 1.15) + 2 * r.depth));
+  return [{ width: Math.min(LABEL_WIDEST, Math.max(LABEL_WIDTH, ...names)) }, ...Array.from({ length: count }, (_, i) => ({ width: isPct(i) ? PCT_WIDTH : AMOUNT_WIDTH }))];
 };
 
 /** Excel forbids / \ ? * [ ] : in a sheet's name and more than 31 characters. */

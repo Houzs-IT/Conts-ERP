@@ -315,6 +315,17 @@ describe("paymentCard", () => {
   it("an unpaid instalment whose step is reached is the red card", () => {
     expect(paymentCard(row("billed", "design"), "design", null)).toMatchObject({ look: "alert", badge: "Not confirmed", note: "Needed before Design" });
   });
+  it("the payment Design waits on, recorded but not confirmed, says finance is to confirm it (chew, 18 Dec 2026)", () => {
+    expect(paymentCard({ ...row("billed", "design"), waitingSen: 300000 }, "design", null))
+      .toEqual({ look: "alert", badge: "Not confirmed", note: "RM 3,000.00 recorded, finance to confirm" });
+    // Nothing recorded yet: the project still waits on it in Sales order.
+    expect(paymentCard({ ...row("not_billed", "design"), waitingSen: 0 }, "design", null).note).toBe("Needed before Design");
+    // Only Design opens on recorded money: any other payment still waits on finance before its step.
+    expect(paymentCard({ status: "billed", stageCode: "hardware", unlocks: "Hardware works", waitingSen: 100000 }, "hardware", null).note)
+      .toBe("Needed before Hardware works");
+    expect(paymentCard({ status: "not_billed", stageCode: "key_permit", unlocks: "Key collection & permit", waitingSen: 300000 }, "design", null).note)
+      .toBe("Needed before Key collection & permit");
+  });
   it("a later step is the grey card, and the handover one says so", () => {
     expect(paymentCard({ status: "not_billed", stageCode: "handover", unlocks: "Cleaning & handover" }, "design", "2026-11-15")).toEqual({
       look: "quiet", badge: "At handover", note: "Unlocks Cleaning & handover · 15/11",

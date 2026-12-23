@@ -4,6 +4,7 @@ import {
 import type { Sql } from 'postgres';
 import { parsePgrestInList } from './pgrest-in-list';
 import { getSql, resolveDatabaseUrl } from '../../db/pg';
+import { retryingSql } from '../../db/retryingSql';
 
 type QueryResult<T = unknown> = { data: T | null; error: { message: string } | null; count?: number | null };
 type Predicate = { sql: string; values: unknown[] };
@@ -510,7 +511,7 @@ export async function runScmPgCommand(
       message: 'This operation requires the PostgreSQL command transaction service.',
     }, 503);
   }
-  const sql = getSql(url);
+  const sql = retryingSql(() => getSql(url));
   try {
     (c as any)[AFTER_COMMIT] = [];
     const response = await sql.begin(async (tx) => {

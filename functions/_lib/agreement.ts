@@ -71,7 +71,8 @@ export async function agreementValues(env: Env, unitId: string, body: string): P
            o.display_name, o.legal_name, o.ic_number, o.phone, o.email, o.bank_name, o.bank_account_number, o.bank_account_holder,
            ${ownerAddr ? 'o.address_lines, o.address_postcode, o.address_city, o.address_state, o.address_country,' : ''}
            c.id AS c_id, c.revenue_model, c.model, c.management_fee_pct, c.agent_fee_pct, c.agent_name, c.minimum_guarantee, c.minimum_guarantee_annual,
-           c.grr_amount, c.deposit_amount, c.tenant_name, c.starts_on, c.ends_on, c.renews_on, c.guarantee_starts_on, c.guarantee_ends_on, c.misc_charges AS c_misc
+           c.grr_amount, c.deposit_amount, c.tenant_name, c.starts_on, c.ends_on, c.renews_on, c.guarantee_starts_on, c.guarantee_ends_on, c.misc_charges AS c_misc,
+           to_jsonb(c)->>'rent_collected_by' AS rent_collected_by
            ${codeCol ? ', c.contract_code' : ''}
     FROM units u JOIN properties p ON p.id = u.property_id JOIN owners o ON o.id = u.owner_id
     LEFT JOIN owner_contracts c ON c.id = u.contract_id WHERE u.id = ?`, unitId);
@@ -83,6 +84,7 @@ export async function agreementValues(env: Env, unitId: string, body: string): P
     .map((x: string | null | undefined) => (x ?? '').trim()).filter(Boolean).join(', ');
   const layout = unitLayout(u);
   const share = v ? isShare(v.revenueModel) : false;
+  const rent = v ? v.ownerAmount ?? v.monthlyRent : 0;
   const values: Record<string, string> = {
     today: longDate(new Date().toISOString()),
     company_name: company.legalName, company_number: company.companyNumber, company_address: company.address.replace(/\n/g, ' '),
@@ -97,7 +99,8 @@ export async function agreementValues(env: Env, unitId: string, body: string): P
     agent_pct: v ? (share && v.agentPct ? pct(v.agentPct) : NOT_APPLICABLE) : '',
     guarantee: !v ? '' : v.revenueModel === 'management_guarantee' ? (v.minimumGuarantee ? `${ringgit(v.minimumGuarantee)} a month` : '')
       : v.revenueModel === 'management_yearly_guarantee' ? (v.yearlyGuarantee ? `${ringgit(v.yearlyGuarantee)} for each contract year` : '') : NOT_APPLICABLE,
-    monthly_rent: !v ? '' : share ? NOT_APPLICABLE : v.monthlyRent ? `${ringgit(v.monthlyRent)} a month` : '',
+    // A managed unit's rent is its tenant's (ownerAmount); any other share has none.
+    monthly_rent: !v ? '' : share && !v.rentCollectedBy ? NOT_APPLICABLE : rent ? `${ringgit(rent)} a month` : '',
     deposit: v?.deposit ? ringgit(v.deposit) : NOT_APPLICABLE,
     start_date: v?.startsOn ? longDate(String(v.startsOn).slice(0, 10)) : '',
     end_date: v?.endsOn ? longDate(String(v.endsOn).slice(0, 10)) : 'no fixed end date',

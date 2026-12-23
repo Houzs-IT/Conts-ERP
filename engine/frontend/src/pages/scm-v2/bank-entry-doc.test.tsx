@@ -17,7 +17,7 @@ vi.mock('../../lib/workspaceTabs', async (orig) => ({
   markWorkspaceOpenIntent: (doc: boolean) => { opened.intents.push(doc); },
 }));
 
-import { EntryDocument, entryDocText, orderLinkParts } from './bank-entry-doc';
+import { EntryDocument, EntryNumber, entryDocHref, entryDocText, orderLinkParts } from './bank-entry-doc';
 import { RETURN_SCROLL_KEY } from '../../lib/returnScroll';
 
 afterEach(() => {
@@ -66,5 +66,25 @@ describe('opening the order', () => {
     fireEvent.click(screen.getByRole('link', { name: '2990-SO-2609-016' }), { ctrlKey: true });
     expect(opened.intents).toEqual([]);
     expect(sessionStorage.getItem(RETURN_SCROLL_KEY)).toBeNull();
+  });
+});
+
+describe('every other document opens too (finance, 22 Dec 2026)', () => {
+  const at = { jeNo: 'JE-2611-0322', entryDate: '2026-11-10' };
+  const journal = '/scm/accounting?tab=je&from=2026-11-10&to=2026-11-10&entry=JE-2611-0322';
+
+  test('a voucher opens its page; AutoCount and Airbnb documents, with no page here, open the journal entry', () => {
+    expect(entryDocHref({ ...at, sourceType: 'PV', sourceDocNo: 'TC-HPV-2611-183' })).toBe('/scm/payment-vouchers/TC-HPV-2611-183');
+    expect(entryDocHref({ ...at, sourceType: 'ACJ', sourceDocNo: 'HPV-2611-195' })).toBe(journal);
+    expect(entryDocHref({ ...at, sourceType: null, sourceDocNo: null })).toBe(journal);
+  });
+
+  test('the document and the entry number are links; an order keeps its own', () => {
+    const entry = { ...at, sourceType: 'ACJ', sourceDocNo: 'OR-004560' };
+    render(<MemoryRouter><EntryDocument text="OR-004560" entry={entry} /><EntryNumber entry={entry} /></MemoryRouter>);
+    expect(screen.getByRole('link', { name: 'OR-004560' }).getAttribute('href')).toBe(journal);
+    expect(screen.getByRole('link', { name: 'JE-2611-0322' }).getAttribute('href')).toBe(journal);
+    render(<MemoryRouter><EntryDocument text="TC-OR-2612-001 · TC-SO-2612-005" entry={{ ...at, sourceType: 'SOPAY', sourceDocNo: 'p-1' }} /></MemoryRouter>);
+    expect(screen.getByRole('link', { name: 'TC-SO-2612-005' }).getAttribute('href')).toBe('/scm/sales-orders/TC-SO-2612-005');
   });
 });

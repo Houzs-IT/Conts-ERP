@@ -1,8 +1,7 @@
 import { type Env, all } from './db';
 import { finalMonthsFor } from './expenses';
 import { lockedMonthsFor } from './ownerLocks';
-import { UNIT_SQL, termsFor, statementSettings, type Query, type UnitRow } from './ownerStatement';
-import { isTenancy } from './revenueModel';
+import { UNIT_SQL, termsFor, letByMonth, statementSettings, type Query, type UnitRow } from './ownerStatement';
 import { NET_FROM_MONTH, netOf, planLine, type Plan, type StayMoney } from './airbnbConfirm';
 import type { Line } from './airbnbRecon';
 
@@ -10,7 +9,7 @@ import type { Line } from './airbnbRecon';
    confirm window lists the plan) and the confirmation itself (which plans again, from fresh figures). */
 
 /** A unit's owner, and how the owner's income follows a stay: a share contract's percentage, or null (fixed rent,
- *  master lease, long-term let). `guarantee`: a share contract with a minimum, where a month the minimum was paid
+ *  master lease, a unit let by the month). `guarantee`: a share contract with a minimum, where a month the minimum was paid
  *  may not move with the stay. */
 export interface UnitOwner { unitId: string; ownerId: string; ownerName: string; unit: string; ownerPct: number | null; guarantee: boolean }
 export interface ConfirmContext { finals: Map<string, Set<string>>; units: Map<string, UnitOwner>; locked: Map<string, Set<string>>; o2Locked: Map<string, Set<string>> }
@@ -35,7 +34,7 @@ export async function confirmContext(env: Env, lines: readonly Line[]): Promise<
   const units = new Map<string, UnitOwner>();
   for (const u of rows) {
     const t = termsFor(u, settings.defaultFeePct);
-    const ownerPct = t.basis === 'share' && !isTenancy(t.model) && t.ownerPct != null ? Number(t.ownerPct) : null;
+    const ownerPct = t.basis === 'share' && !letByMonth(t) && t.ownerPct != null ? Number(t.ownerPct) : null;
     units.set(u.id, {
       unitId: u.id, ownerId: u.owner_id, ownerName: u.owner_name, unit: u.unit_code || u.unit_number, ownerPct,
       guarantee: ownerPct != null && (Number(t.guarantee) > 0 || Number(t.yearlyGuarantee ?? 0) > 0),

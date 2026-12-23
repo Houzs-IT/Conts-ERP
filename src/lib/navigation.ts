@@ -8,7 +8,10 @@ export type Workspace = 'rental' | 'supply';
 /** `area` is the permission area (functions/_lib/access.ts AREAS) the screen belongs to. */
 /** `icon`: drawn only in the phone menu, where each screen is its own row; the desktop shows its category's icon. */
 /** A child's `full` works as the item's does; `phone: false` leaves it off the sub-tabs at phone width (its address still opens). */
-export interface NavChild { key: string; label: string; path: string; area?: string; badge?: BadgeKey; icon?: string; phoneOnly?: boolean; full?: boolean; phone?: boolean }
+/** `indent`: how far in a folding list draws it (Profit and loss's departments). `heading`: a label over the entries
+ *  below it, not a screen of its own: it shows or hides them (foldedChildren), and is never the one marked current;
+ *  `path` is the first of them, for whatever needs a screen to open. */
+export interface NavChild { key: string; label: string; path: string; area?: string; badge?: BadgeKey; icon?: string; phoneOnly?: boolean; full?: boolean; phone?: boolean; indent?: 1 | 2; heading?: boolean }
 /** `full`: the screen's data is for roles with Full on its area (the server refuses Edit), so it is shown only then.
  *  `fresh`: a newly added screen, marked New in the desktop menu.
  *  `tabs`: the children are one screen's sub-tabs (SubNav above the page), not a folding list: the menu shows the item
@@ -34,7 +37,7 @@ export interface NavGroup { label: string; workspace: Workspace; items: NavItem[
 const SUPPLY_SYSTEM = 'SYSTEM';
 /** The Dream Crafter group at the top that holds My claims; it shares its label with the Rental Home group. */
 const SUPPLY_HOME = 'HOME';
-/** Finance is eight groups in both sidebars (chew, 2 Nov 2026: one long Finance list was hard to read). */
+/** Finance is a few short groups in both sidebars (chew, 2 Nov 2026: one long Finance list was hard to read). */
 const FINANCE_PREFIX = 'FINANCE';
 const isFinanceGroup = (label: string): boolean => label === FINANCE_PREFIX || label.startsWith(`${FINANCE_PREFIX} · `);
 
@@ -65,21 +68,77 @@ const LEDGER_ICON: Record<string, string> = {
   'not-yet-billed': 'hourglass', 'e-invoice': 'badge-check', 'official-receipts': 'receipt-text', 'debtors': 'contact',
   'customer-ledger': 'book-user', 'outstanding': 'clock', 'daily-bank': 'calendar-days', 'merchant-recon': 'credit-card',
   'to-do': 'list-checks', 'branding': 'stamp', 'payment-listing': 'list-ordered', 'unmatched-payments': 'search-x',
-  'rental-unit-costs': 'building-2', 'department-spend': 'chart-pie', 'cleaning-pnl': 'spray-can', 'maintenance-spend': 'wrench', 'renovation-projects': 'hammer', 'commission': 'percent', 'ai-usage': 'sparkles',
+  'rental-unit-costs': 'building-2', 'department-spend': 'chart-pie', 'maintenance-spend': 'wrench', 'renovation-projects': 'hammer', 'commission': 'percent', 'ai-usage': 'sparkles',
 };
 
 /** The Finance groups, in order, each by its screens: finance's own desk screens by key, the ledger's by slug
- *  (chew, 2 Nov 2026). Every ledger screen is in exactly one group. */
+ *  (chew, 2 Nov 2026). A ledger screen is in one group at most.
+ *  Reports holds reports only (owner, 21 Dec 2026). The records they are made from are Books, as in the engine's own
+ *  menu; Maintenance spend, where finance charges the owners, is with the Rental bills; Commission, where people are
+ *  paid, is with the staff screens, and AI usage is under System (NAV, below). */
 const FINANCE_LAYOUT: Array<[part: string, entries: string[]]> = [
   ['To approve', ['to-do', 'desk:approvals', 'payment-requests', 'limit-requests', 'petty-cash']],
   ['Suppliers', ['ap-invoices', 'payment-vouchers', 'payment-listing', 'supplier-ledger', 'creditor-ageing']],
-  ['Rental bills', ['desk:payables', 'desk:utilityBills']],
+  ['Rental bills', ['desk:payables', 'desk:utilityBills', 'maintenance-spend']],
   ['Billing', ['deposit-invoices', 'other-debtors', 'credit-debit-notes', 'not-yet-billed', 'e-invoice']],
   ['Collections', ['money-received', 'official-receipts', 'debtors', 'customer-ledger', 'outstanding', 'debtor-ageing']],
   ['Bank', ['daily-bank', 'bank-reconciliation', 'merchant-recon', 'unmatched-payments', 'desk:airbnbRecon']],
-  ['Reports', ['profit-and-loss', 'balance-sheet', 'trial-balance', 'general-ledger', 'journal-entries', 'desk:unitPnl', 'rental-unit-costs', 'department-spend', 'cleaning-pnl', 'maintenance-spend', 'renovation-projects', 'commission', 'ai-usage']],
+  ['Books', ['journal-entries', 'general-ledger']],
+  // 'pnl': the Profit and loss list (PNL_TREE).
+  ['Reports', ['pnl', 'balance-sheet', 'trial-balance', 'desk:unitPnl', 'rental-unit-costs', 'department-spend', 'renovation-projects']],
   ['Setup', ['chart-of-accounts', 'item-group-accounts', 'ledger-setup', 'branding', 'staff-banks', 'staff-emails']],
 ];
+
+/** A folding list's entries as they show, each with whether it is a heading's and that heading open (finance, 18 Dec
+ *  2026: show and hide the Profit and loss list). A heading holds the entries after it drawn further in, up to the next
+ *  one drawn no further in. It is open as the person last left it; until then, open while the page in view is one of
+ *  its own. An entry under a closed heading is left out. */
+export function foldedChildren(children: readonly NavChild[], openHeads: Readonly<Record<string, boolean>>, path: string): Array<NavChild & { open?: boolean }> {
+  const holds = (i: number): NavChild[] => {
+    const depth = children[i].indent ?? 0;
+    const out: NavChild[] = [];
+    for (let j = i + 1; j < children.length && (children[j].indent ?? 0) > depth; j += 1) out.push(children[j]);
+    return out;
+  };
+  const out: Array<NavChild & { open?: boolean }> = [];
+  let hiddenBelow: number | null = null;
+  children.forEach((c, i) => {
+    const depth = c.indent ?? 0;
+    if (hiddenBelow !== null && depth > hiddenBelow) return;
+    hiddenBelow = null;
+    if (!c.heading) { out.push(c); return; }
+    const open = openHeads[c.key] ?? holds(i).some(x => !x.heading && x.path === path);
+    out.push({ ...c, open });
+    if (!open) hiddenBelow = depth;
+  });
+  return out;
+}
+
+/** Profit and loss by department (finance, 18 Dec 2026): Overall; Airbnb, which is three departments (Rental, Cleaning,
+ *  Maintenance); Renovation; Company, what no department carries (21 Dec 2026). Each entry is a ledger screen's slug and
+ *  the words the menu gives it; a null slug is a heading that opens the entry under it. */
+const PNL_TREE: Array<{ slug: string | null; label: string; indent?: 1 | 2; opens?: string }> = [
+  { slug: null, label: 'Profit and loss', opens: 'profit-and-loss' },
+  { slug: 'profit-and-loss', label: 'Overall', indent: 1 },
+  { slug: null, label: 'Airbnb', indent: 1, opens: 'profit-and-loss-rental' },
+  { slug: 'profit-and-loss-rental', label: 'Rental', indent: 2 },
+  { slug: 'profit-and-loss-cleaning', label: 'Cleaning', indent: 2 },
+  { slug: 'profit-and-loss-maintenance', label: 'Maintenance', indent: 2 },
+  { slug: 'profit-and-loss-renovation', label: 'Renovation', indent: 1 },
+  { slug: 'profit-and-loss-company', label: 'Company', indent: 1 },
+];
+
+/** A ledger screen's menu entry in one sidebar: /finance/<slug> in Rental, /supply/finance/<slug> in Dream Crafter. */
+function ledgerItem(slug: string, prefix: '/finance' | '/supply/finance'): NavItem {
+  const s = LEDGER_SCREENS.find(x => x.slug === slug)!;
+  return {
+    key: `ledger_${slug}${prefix === '/finance' ? '' : 'Supply'}`, label: s.label, icon: LEDGER_ICON[slug] ?? 'book-open', path: `${prefix}/${slug}`, area: 'ledger',
+    // How many wait for finance to pay (chew, 19 Nov 2026), as the screen's "Waiting for payment" view counts them.
+    ...(slug === 'payment-requests' ? { badge: 'paymentRequests' as BadgeKey } : {}),
+    // Everyone's pay: shown only to Full on the Ledger (the engine itself admits management only).
+    ...(slug === 'commission' ? { full: true } : {}),
+  };
+}
 
 export function financeGroups(prefix: '/finance' | '/supply/finance', keySuffix: '' | 'Supply', workspace: Workspace): NavGroup[] {
   const desk: Record<string, NavItem> = {
@@ -92,22 +151,25 @@ export function financeGroups(prefix: '/finance' | '/supply/finance', keySuffix:
     // Airbnb's payments matched to the bookings (chew, 10 Nov 2026): its own area, closed until management opens it.
     airbnbRecon: { key: `airbnbRecon${keySuffix}`, label: 'Airbnb reconciliation', icon: 'arrow-left-right', path: `${prefix}/airbnb-reconciliation`, area: 'airbnbRecon' },
   };
-  const ledger = new Map(LEDGER_SCREENS.map(s => [s.slug, {
-    key: `ledger_${s.slug}${keySuffix}`, label: s.label, icon: LEDGER_ICON[s.slug] ?? 'book-open', path: `${prefix}/${s.slug}`, area: 'ledger',
-    // How many wait for finance to pay (chew, 19 Nov 2026), as the screen's "Waiting for payment" view counts them.
-    ...(s.slug === 'payment-requests' ? { badge: 'paymentRequests' as BadgeKey } : {}),
-    // Everyone's pay: shown only to Full on the Ledger (the engine itself admits management only).
-    ...(s.slug === 'commission' ? { full: true } : {}),
-  } as NavItem]));
+  const ledger = new Map(LEDGER_SCREENS.map(s => [s.slug, ledgerItem(s.slug, prefix)]));
   /* One FINANCE group (chew, 2 Nov 2026: one Finance category with its parts inside): each part opens to its screens. */
   return [{
     label: FINANCE_PREFIX, workspace, phone: false,
     items: FINANCE_LAYOUT.map(([part, entries]): NavItem => ({
       key: `finance_${part.toLowerCase().replace(/\s+/g, '_')}${keySuffix}`, label: part, icon: FINANCE_PART_ICON[part] ?? 'folder',
       // Rental's Airbnb reconciliation is a Unit report tab (chew, 13 Nov 2026), so its Finance menu leaves it out.
-      children: entries.filter(e => !(workspace === 'rental' && e === 'desk:airbnbRecon'))
-        .map(e => (e.startsWith('desk:') ? desk[e.slice(5)] : ledger.get(e))).filter((i): i is NavItem => !!i)
-        .map(i => ({ key: i.key, label: i.label, path: i.path!, area: i.area, badge: i.badge, icon: i.icon, ...(i.full ? { full: true } : {}) })),
+      children: entries.filter(e => !(workspace === 'rental' && e === 'desk:airbnbRecon')).flatMap((e): NavChild[] => {
+        if (e === 'pnl') {
+          return PNL_TREE.flatMap((t): NavChild[] => {
+            const screen = ledger.get(t.slug ?? t.opens!);
+            if (!screen) return [];
+            const key = t.slug ? screen.key : `${screen.key}_heading_${t.label.toLowerCase()}`;
+            return [{ key, label: t.label, path: screen.path!, area: screen.area, icon: screen.icon, ...(t.indent ? { indent: t.indent } : {}), ...(t.slug ? {} : { heading: true }) }];
+          });
+        }
+        const i = e.startsWith('desk:') ? desk[e.slice(5)] : ledger.get(e);
+        return i ? [{ key: i.key, label: i.label, path: i.path!, area: i.area, badge: i.badge, icon: i.icon, ...(i.full ? { full: true } : {}) }] : [];
+      }),
     })),
   }];
 }
@@ -115,7 +177,7 @@ export function financeGroups(prefix: '/finance' | '/supply/finance', keySuffix:
 /** The icon each Finance part shows in the desktop menu. */
 const FINANCE_PART_ICON: Record<string, string> = {
   'To approve': 'stamp', Suppliers: 'truck', 'Rental bills': 'zap', Billing: 'file-text',
-  Collections: 'hand-coins', Bank: 'landmark', Reports: 'chart-line', Setup: 'settings',
+  Collections: 'hand-coins', Bank: 'landmark', Books: 'book-open-text', Reports: 'chart-line', Setup: 'settings',
 };
 
 /* Users and roles, Settings and System health sit in both sidebars at the same address, so opening one keeps the side
@@ -169,6 +231,8 @@ export const NAV: NavGroup[] = [
   // the employee record (owner, 26 Oct 2026; PLAN-hr-employees.md).
   { label: 'HR', workspace: 'rental', items: [
     { key: 'employees', label: 'Employees', icon: 'users', path: '/hr/employees', area: 'hr' },
+    // What each salesperson is paid on the contracts they sold: management pays it here (owner, 21 Dec 2026).
+    { ...ledgerItem('commission', '/finance'), phone: false },
   ] },
   /* Three entries, each one screen with its related screens as sub-tabs (owner, 12 Nov 2026). Every tab keeps its
      own address and permission area, so old links and bookmarks still open it. */
@@ -240,6 +304,7 @@ export const NAV: NavGroup[] = [
     // Claude / ChatGPT reading the ERP with the person's own login (owner, 25 Nov 2026). Every desk person: staff ask for
     // access here; management approves, sees every lookup and disconnects (functions/api/ai-connector checks who).
     { key: 'aiConnector', label: 'AI Connector', icon: 'bot', path: '/system/ai-connector', badge: 'aiApprovals' },
+    { ...ledgerItem('ai-usage', '/finance'), phone: false },
   ] },
 
   // Supply chain workspace. Mirrors Houzs's hierarchy: section -> collapsible area -> page.
@@ -252,6 +317,8 @@ export const NAV: NavGroup[] = [
     // engine answers each person with their own share; a scheme's sales manager also sees and sets that scheme.
     // vocab-ok: a salesperson's commission on renovation sales, not the channel's service fee
     { key: 'myCommission', label: 'My commission', icon: 'percent', path: '/supply/my-commission', area: 'myCommission' },
+    // Everyone's, where management pays them (owner, 21 Dec 2026).
+    { ...ledgerItem('commission', '/supply/finance'), phone: false },
   ] },
   { label: 'SERVICE CASES', workspace: 'supply', items: [
     { key: 'serviceCaseList', label: 'Service cases', icon: 'zap', path: '/service/cases', area: 'serviceCases' },
@@ -336,6 +403,7 @@ export const NAV: NavGroup[] = [
     { key: 'categoryAccess', label: 'Category access', icon: 'tags', path: '/system/category-access', area: 'users', full: true },
     { key: 'itSupportSupply', label: 'IT Support', icon: 'life-buoy', path: '/supply/it-support', area: 'itSupport', badge: 'itSupport' },
     { key: 'meetingsSupply', label: 'Meetings', icon: 'calendar-clock', path: '/supply/meetings' },
+    { ...ledgerItem('ai-usage', '/supply/finance'), phone: false },
   ] },
 ];
 
@@ -520,7 +588,7 @@ export const groupName = (label: string): string => label === 'HR' ? label : lab
  *  permission area that decides who opens them (areaOfPath), when it is not the menu entry's. */
 const RENTAL_OFF_MENU: Record<string, { group: string; item: string; page?: string; area?: string }> = {
   // Maintenance spend, from Maintenance's Spend button (chew, 4 Dec 2026): the engine's ledger screen (scmEngine.ts
-  // ENGINE_PATH), so Ledger decides who opens it, as under Finance > Reports.
+  // ENGINE_PATH), so Ledger decides who opens it, as under Finance > Rental bills.
   '/operations/maintenance/spend': { group: 'Operations', item: 'Maintenance', page: 'Spend', area: 'ledger' },
 };
 

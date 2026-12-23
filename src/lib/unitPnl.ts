@@ -4,32 +4,45 @@
  *  The owner's portion follows the Overall unit report's rule (ownerOverall.ts overallFigures; unitPnl.test.mjs checks
  *  the two agree), written out here because node --test cannot load a sibling module imported without its extension. */
 
-export const LINE_KEYS = ['guestPaid', 'fees', 'cleaning', 'electricity', 'water', 'internet', 'sewerage', 'other', 'misc', 'operating', 'owner', 'late', 'company'] as const;
+export const LINE_KEYS = ['guestPaid', 'fees', 'cleaning', 'electricity', 'water', 'internet', 'sewerage', 'other', 'misc', 'operating', 'owner', 'late', 'companyPaid', 'company'] as const;
 export type LineKey = typeof LINE_KEYS[number];
 export const LINE_LABEL: Record<LineKey, string> = {
   guestPaid: 'Guest total', fees: 'Service fees and taxes', cleaning: 'Cleaning', electricity: 'Electricity', water: 'Water',
   internet: 'Internet', sewerage: 'Indah Water', other: 'Other costs', misc: 'Misc charge',
-  operating: 'Operating profit', owner: "Owner's portion", late: "Late changes (company's share)", company: 'Company keeps',
+  operating: 'Operating profit', owner: "Owner's portion", late: "Late changes (company's share)", companyPaid: 'Paid by the company',
+  company: 'Company keeps',
 };
 /** The cost lines between guest paid and operating profit, in order. */
 export const COST_KEYS = ['fees', 'cleaning', 'electricity', 'water', 'internet', 'sewerage', 'other', 'misc'] as const;
 export type CostKey = typeof COST_KEYS[number];
 
+/** The unit's contract that month: profit share (PS), long term (LT: a long-term let, or a fixed rent), a managed unit let
+ *  by the month (MANAGE), or rent to rent (RTR). LT and RTR pay the owner a rent and keep what the unit earns; MANAGE
+ *  pays the owner what is left of the tenant's rent and keeps the fee. */
+export type PnlContract = 'PS' | 'LT' | 'MANAGE' | 'RTR';
+export const PNL_CONTRACTS: readonly PnlContract[] = ['PS', 'LT', 'MANAGE', 'RTR'];
+/** The contracts as the Unit report names its groups (ownerOverall.ts GROUP_NAME). */
+export const PNL_CONTRACT_LABEL: Record<PnlContract, string> = { PS: 'Profit sharing', LT: 'Long term', MANAGE: 'Listing management', RTR: 'Rent to rent' };
+
 export interface UnitMonthInput {
-  unitId: string; month: string; contract: 'LT' | 'PS';
+  unitId: string; month: string; contract: PnlContract;
   /** What guests paid for the month's nights; `guestPaidMissing`: a stay had no amount and its payout stood in. */
   guestPaid: number; guestPaidMissing: boolean;
   /** The owner statement's gross: what the stays paid out. */
   gross: number;
   cleaning: number; electricity: number; water: number; internet: number; sewerage: number; other: number; misc: number;
+  /** `days` 0: let by the month (MANAGE), so there are no nights to book. */
   ownerPct: number; ltGrr: number; nights: number; days: number;
   /** Utility bills kept for the records only (settled months, not on the statement): not a cost here, but an
    *  electricity bill among them means the month is not missing one. */
   recordOnlyElectricity?: number;
   /** The company's share of late changes to an earlier, locked month that counts this month (part 2b). 0 when absent. */
   late?: number;
+  /** Costs of the unit the company bears itself (Paid by The Conts), by their deduction month: the owner's statement
+   *  leaves them out, so they come off what the company keeps, below the owner's portion. 0 when absent. */
+  companyPaid?: number;
   /** A row standing for one unit's two listings: the owner's portion the statement pays for the two together
-   *  (listingFold.ts foldedOwnerBase). Absent: the higher of GP x owner % and the guarantee (PS), or the rent (LT). */
+   *  (listingFold.ts foldedOwnerBase). Absent: the higher of GP x owner % and the guarantee (PS), or the owner's rent (LT, MANAGE, RTR). */
   ownerBaseSen?: number;
 }
 export type Pnl = Record<LineKey, number>;
@@ -38,17 +51,17 @@ export type Pnl = Record<LineKey, number>;
 const roundSen = (x: number): number => Math.sign(x) * Math.round(Number(Math.abs(x).toFixed(6)));
 
 const gpOf = (i: UnitMonthInput): number => i.gross - (i.cleaning + i.electricity + i.water + i.internet + i.sewerage + i.other + i.misc);
-/** PS: GP x owner %; LT: 0. */
+/** PS: GP x owner %; LT, MANAGE and RTR: 0. */
 export const ownerShareOf = (i: UnitMonthInput): number => (i.contract === 'PS' ? roundSen((gpOf(i) * i.ownerPct) / 100) : 0);
 
 export function pnl(i: UnitMonthInput): Pnl {
   const gp = gpOf(i);
-  // PS: the higher of GP x owner % and the guarantee; LT: the fixed rent.
+  // PS: the higher of GP x owner % and the guarantee; LT, MANAGE and RTR: the owner's rent.
   const owner = i.ownerBaseSen ?? (i.contract === 'PS' ? Math.max(ownerShareOf(i), i.ltGrr) : i.ltGrr);
   return {
     guestPaid: i.guestPaid, fees: i.guestPaid - i.gross, cleaning: i.cleaning, electricity: i.electricity, water: i.water,
     internet: i.internet, sewerage: i.sewerage, other: i.other, misc: i.misc,
-    operating: gp, owner, late: i.late ?? 0, company: gp - owner + (i.late ?? 0),
+    operating: gp, owner, late: i.late ?? 0, companyPaid: i.companyPaid ?? 0, company: gp - owner + (i.late ?? 0) - (i.companyPaid ?? 0),
   };
 }
 
@@ -146,7 +159,8 @@ export function gaps(rows: readonly UnitMonthInput[]): Gap[] {
   const out: Gap[] = [];
   for (const r of rows) {
     const add = (kind: GapKind) => out.push({ unitId: r.unitId, month: r.month, kind });
-    if (r.nights <= 0) add('no_nights');
+    if (!r.days) { /* let by the month: no stays to book, clean after or read a meter for */ }
+    else if (r.nights <= 0) add('no_nights');
     else {
       if (!r.cleaning) add('no_cleaning');
       if (!r.electricity && !r.recordOnlyElectricity) add('no_electricity');

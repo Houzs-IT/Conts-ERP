@@ -12,6 +12,7 @@ export const allow = {
   'functions/api/notifications/index.ts': 'Only marks bell notifications as seen.',
   'functions/api/rate-cards/compute.ts': 'POST carries the inputs of a price calculation; nothing is stored.',
   'functions/api/supply-chain/mcp-recheck.ts': 'Answers the Dream Crafter AI Connector whether one person may still use it; reads only, nothing in Conts changes.',
+  'functions/api/supply-chain/pnl-rental-split.ts': 'Answers the engine\'s Profit and loss · Rental with the Unit report\'s totals by contract type; reads only, nothing changes.',
   'functions/api/supply-chain/engine-session.ts': 'Issues a sign-in for the supply chain engine, like login; nothing in Conts changes.',
   'functions/api/units/[id]/channels/airbnb-link.ts': 'Asks Channex for an Airbnb sign-in link; the connection is stored and audited when Airbnb sends the person back.',
   'functions/api/units/[id]/channels/lookup.ts': 'Read-only check of a Hotel ID with Channex, sent as POST; nothing is stored.',

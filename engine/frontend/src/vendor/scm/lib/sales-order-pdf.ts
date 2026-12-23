@@ -25,7 +25,7 @@ import {
 } from './pdf-common';
 import { billToBlock } from './pdf-party-blocks';
 import { mfgCategoryLabel } from '../../shared/product-categories';
-import { loadFabricDescriptionMap, loadFabricSupplierMap } from './supplier-doc-data';
+import { extraFabricCodesForPrint, fabricCodesOfVariants, loadFabricDescriptionMap, loadFabricSupplierMap } from './supplier-doc-data';
 import { composeSoLineDescription } from './so-line-description';
 import { stripBookText } from './book-text';
 import {
@@ -40,7 +40,7 @@ import {
   type PdfPhotoImage,
 } from './pdf-item-photos';
 import { isAttachmentKey, loadDocPdfPhotos } from './pdf-doc-photos';
-import { fetchSoItemPhotoBlob } from './sales-order-queries';
+import { fetchRenoLinePhotoBlob, fetchSoItemPhotoBlob } from './sales-order-queries';
 import {
   ensureBrandingLogoLoaded,
   ensureBrandLogoLoaded,
@@ -242,10 +242,7 @@ const collectFabricCodes = (items: SoItem[]): string[] => {
   for (const it of items) {
     const v = it.variants;
     if (!v || typeof v !== 'object') continue;
-    for (const key of FABRIC_VARIANT_KEYS) {
-      const raw = v[key];
-      if (typeof raw === 'string' && raw.trim()) codes.add(raw.trim());
-    }
+    for (const code of fabricCodesOfVariants(v)) codes.add(code);
   }
   return [...codes];
 };
@@ -290,6 +287,8 @@ const variantLine = (
       }
     }
   }
+  const printedExtraFabrics = extraFabricCodesForPrint(v, fabricExtMap, fabricDescMap);
+  if (printedExtraFabrics.length > 0) mapped = { ...mapped, extraFabricCodes: printedExtraFabrics };
   return buildVariantSummary(it.item_group ?? null, mapped);
 };
 
@@ -355,12 +354,18 @@ export interface SoPdfOptions {
   timetable?: Record<string, { orderOn: string | null; deliverOn: string | null }>;
   /* Which line columns print (owner, 24 Nov 2026: Qty / Unit / Price / Discount / Amount ticks; 2 Dec 2026: Subtotal). Every one by default. */
   columns?: SoPdfColumns;
+  /* Line ids whose Unit Price still prints when the Price tick is off (owner, 21 Dec 2026: CONTS-0130 "show certain item price only"). */
+  pricedLineIds?: string[];
 }
 
-/* subtotal: the per-room / per-category "Subtotal - X" rows. With Amount also off, the blank SubTotal (RM) column goes too. */
-export interface SoPdfColumns { qty: boolean; unit: boolean; price: boolean; discount: boolean; amount: boolean; subtotal: boolean }
+/* subtotal: the per-room / per-category "Subtotal - X" rows. With Amount also off, the blank SubTotal (RM) column goes too.
+   original: an "Original total" row above the Subtotal, the sum before the RENO-DISCOUNT row (CONTS-0129). Off by default. */
+export interface SoPdfColumns { qty: boolean; unit: boolean; price: boolean; discount: boolean; amount: boolean; subtotal: boolean; original: boolean }
 
-export const ALL_SO_PDF_COLUMNS: SoPdfColumns = { qty: true, unit: true, price: true, discount: true, amount: true, subtotal: true };
+export const ALL_SO_PDF_COLUMNS: SoPdfColumns = { qty: true, unit: true, price: true, discount: true, amount: true, subtotal: true, original: false };
+
+/* The header discount row (renovation-so.ts:206, item_code 'RENO-DISCOUNT', total negative). */
+const DOC_DISCOUNT_CODE = 'RENO-DISCOUNT';
 
 interface PrintedLine { item: SoItem; rowNumber: number; description: string }
 interface LineColumn { label: string; style: Partial<Styles>; cell: (line: PrintedLine) => string }
@@ -375,9 +380,13 @@ function dateColumns(timetable: NonNullable<SoPdfOptions['timetable']>): LineCol
   ];
 }
 
-function moneyColumns(currency: string, columns: SoPdfColumns): LineColumn[] {
+function moneyColumns(currency: string, columns: SoPdfColumns, pricedLineIds: readonly string[]): LineColumn[] {
   const moneyWidth = SHOW_CODE ? 24 : 26;
-  const priceColumn: LineColumn = { label: 'Unit Price', style: { cellWidth: moneyWidth, ...NUMBER_CELL }, cell: (line) => fmtRm(line.item.unit_price_sen, currency) };
+  /* Price off keeps the column for the picked lines only; the rest print blank. */
+  const priceColumn: LineColumn = {
+    label: 'Unit Price', style: { cellWidth: moneyWidth, ...NUMBER_CELL },
+    cell: (line) => (columns.price || pricedLineIds.includes(line.item.id) ? fmtRm(line.item.unit_price_sen, currency) : ''),
+  };
   const discountColumn: LineColumn = { label: 'Discount', style: { cellWidth: SHOW_CODE ? 16 : 20, ...NUMBER_CELL }, cell: (line) => (line.item.discount_sen > 0 ? fmtRm(line.item.discount_sen, currency) : '—') };
   /* Amount unticked keeps the column, blank on each line: money shows on the group subtotal rows and the totals. */
   const amountColumn: LineColumn = columns.amount
@@ -385,7 +394,8 @@ function moneyColumns(currency: string, columns: SoPdfColumns): LineColumn[] {
     : { label: 'SubTotal (RM)', style: { cellWidth: moneyWidth, ...NUMBER_CELL }, cell: () => '' };
   /* Amount and Subtotal both off (owner, 2 Dec 2026): no column left to fill, only the Total at the foot prints money. */
   const lastColumn = columns.amount || columns.subtotal ? [amountColumn] : [];
-  return [...(columns.price ? [priceColumn] : []), ...(columns.discount ? [discountColumn] : []), ...lastColumn];
+  const showPrice = columns.price || pricedLineIds.length > 0;
+  return [...(showPrice ? [priceColumn] : []), ...(columns.discount ? [discountColumn] : []), ...lastColumn];
 }
 
 function qtyColumn(columns: SoPdfColumns, width: number): LineColumn[] {
@@ -404,7 +414,7 @@ function lineColumns(currency: string, opts: SoPdfOptions): LineColumn[] {
     { label: 'Description', style: { cellWidth: 'auto' }, cell: (line) => line.description },
     ...qtyColumn(columns, SHOW_CODE ? 14 : opts.timetable ? 20 : 16),
   ];
-  return [...leading, ...(opts.timetable ? dateColumns(opts.timetable) : moneyColumns(currency, columns))];
+  return [...leading, ...(opts.timetable ? dateColumns(opts.timetable) : moneyColumns(currency, columns, opts.pricedLineIds ?? []))];
 }
 
 /* Draw ONE sales order's content into `doc` (letterhead → meta → items →
@@ -504,7 +514,7 @@ export async function renderSalesOrderInto(
           if (isAttachmentKey(key)) return attached.readBlob(key);
           const ownerId = photoOwners.get(key);
           if (!ownerId) return Promise.reject(new Error('photo_owner_missing'));
-          return fetchLinePhotoForPdf((k) => fetchSoItemPhotoBlob(header.doc_no, ownerId, k), key);
+          return fetchLinePhotoForPdf((photoKey) => (opts?.quotation ? fetchRenoLinePhotoBlob(header.doc_no, ownerId, photoKey) : fetchSoItemPhotoBlob(header.doc_no, ownerId, photoKey)), key);
         },
         blobToSquarePdfImage,
       )
@@ -735,11 +745,13 @@ export async function renderSalesOrderInto(
       { content: fmtRm(roomSubtotal, header.currency), styles: { fontStyle: 'bold', halign: 'right', fontSize: 7.5 } },
     ]);
   };
+  const pageStarts: number[] = [];
   orderedItems.forEach((it, itIdx) => {
     if (rooms) {
       const room = roomLabel(rooms, it.id);
       if (room !== lastGroup) {
         pushRoomSubtotal();
+        if (bodyRows.length > 0 && rooms.breakBefore?.some((x) => x.toLowerCase() === room.toLowerCase())) pageStarts.push(bodyRows.length);
         bodyRows.push([{ content: room.toUpperCase(), colSpan: cols, styles: sectionRowStyles }]);
         lastGroup = room;
         roomSubtotal = 0;
@@ -763,17 +775,21 @@ export async function renderSalesOrderInto(
   });
   pushRoomSubtotal();
 
-  autoTable(doc, {
-    startY: y,
-    head: [columns.map((column) => column.label)],
-    body: bodyRows,
-    theme: 'plain',
-    rowPageBreak: 'avoid',
-    styles: { ...DOC_TABLE_STYLES, fontSize: 8 },
-    headStyles: DOC_TABLE_HEAD_STYLES,
-    columnStyles: Object.fromEntries(columns.map((column, index) => [index, column.style])),
-    margin: { left: margin, right: margin },
-  });
+  const cuts = [0, ...pageStarts, bodyRows.length];
+  for (let i = 0; i < cuts.length - 1; i += 1) {
+    if (i > 0) doc.addPage();
+    autoTable(doc, {
+      startY: i > 0 ? margin : y,
+      head: [columns.map((column) => column.label)],
+      body: bodyRows.slice(cuts[i], cuts[i + 1]),
+      theme: 'plain',
+      rowPageBreak: 'avoid',
+      styles: { ...DOC_TABLE_STYLES, fontSize: 8 },
+      headStyles: DOC_TABLE_HEAD_STYLES,
+      columnStyles: Object.fromEntries(columns.map((column, index) => [index, column.style])),
+      margin: { left: margin, right: margin },
+    });
+  }
   // jspdf-autotable mutates doc by assigning the finished Table to
   // `doc.lastAutoTable`, whose `finalY` is the y the table ended on. jsPDF's
   // own types do not declare it, so read it off the shim. Verified against
@@ -875,6 +891,13 @@ export async function renderSalesOrderInto(
     doc.text(label, totalsX, ry);
     doc.text(val, pageW - margin, ry, { align: 'right' });
   };
+  /* CONTS-0129: the sum before the header discount row. Each line's amount is total + its own line discount. */
+  const originalSen = orderedItems
+    .filter((it) => it.item_code !== DOC_DISCOUNT_CODE)
+    .reduce((sum, it) => sum + it.total_sen + it.discount_sen, 0);
+  if ((opts?.columns ?? ALL_SO_PDF_COLUMNS).original && originalSen !== subtotalSen) {
+    drawRow('Original total', fmtRm(originalSen, header.currency), ty); ty += 4;
+  }
   drawRow('Subtotal',     fmtRm(subtotalSen, header.currency), ty);     ty += 4;
   /* Standard-checklist tax line — the SO model carries no header tax (prices
      are tax-inclusive / exempt), so this prints as a dash, not a number. */

@@ -13,6 +13,7 @@
 import { fillSlaDates } from './renovation-sla';
 import { auditEntity, auditSo, mintDocNo, refuse, todayKl, yymmOf, type RenoDb } from './renovation-db';
 import { contractOrderKind, ensureDebtorSql } from '../../conts/parties';
+import { advanceKindOf, convertChecklist, convertProblems, customerProblem, noCustomerControl } from './renovation-convert-check';
 import { openAdvanceAccountSql } from '../../acc/reno-advance-account';
 import { cloneSections, insertInstalments, insertSections, readInstalments, readSections, totalsOf, toMoneyLine } from './renovation-doc-lines';
 import { lockQuotation, readRevision, type RenoActor } from './renovation-quotation';
@@ -21,6 +22,7 @@ import { stampContractFromQuotation } from './renovation-doc-flow';
 import { formatMeasure, lineCostSen, soMirrorRow } from '../shared/renovation-money';
 import { isStageKey } from '../shared/renovation-stages';
 import { isServiceLine } from '../shared/service-sku';
+import { normalizePhone } from '../shared/phone';
 
 export const RENO_LIVE_STATUSES = ['RENO_CONFIRMED', 'RENO_IN_PROGRESS', 'RENO_COMPLETED'] as const;
 export type RenoSoStatus = (typeof RENO_LIVE_STATUSES)[number] | 'CLOSED' | 'CANCELLED';
@@ -43,7 +45,7 @@ interface SoItemInsert {
   qty: number; unit_price_sen: number; discount_sen: number; total_sen: number; unit_cost_sen: number; line_cost_sen: number;
   /* Mig 0419 — a measured line's size, unit and rate, so Edit SO and the SO print show 20.5 FT at the rate. */
   measure?: string | null; measure_uom?: string | null; measure_rate_sen?: number | null;
-  remark?: string; variants?: Record<string, unknown>;
+  remark?: string; variants?: Record<string, unknown>; photo_urls?: string[];
 }
 
 /** SO item rows for a structure (also used by VO apply for added lines).
@@ -74,6 +76,7 @@ export function mirrorRowsFor(sections: NormSection[], productName: (code: strin
         description2: measured ? null : m.description2, uom: m.uom, location: l.room, qty: m.qty, unit_price_sen: m.unit_price_sen,
         discount_sen: m.discount_sen, total_sen: m.total_sen, unit_cost_sen: m.qty > 0 ? Math.round(cost / m.qty) : cost, line_cost_sen: cost,
         ...(l.remark ? { remark: l.remark } : {}),
+        ...(l.photoUrls?.length ? { photo_urls: l.photoUrls } : {}),
         ...(l.variants && Object.keys(l.variants).length > 0 ? { variants: l.variants } : {}),
         ...(measured ? { measure: formatMeasure(l.measureMilli!), measure_uom: String(l.measureUom ?? l.uom ?? 'FT').toUpperCase(), measure_rate_sen: l.unitPriceSen } : {}),
       });
@@ -87,15 +90,16 @@ export async function insertSoItems(db: RenoDb, docNo: string, rows: SoItemInser
   await db.q(
     `insert into scm.mfg_sales_order_items (id, doc_no, line_date, debtor_name, item_group, item_code, description, description2, uom, location,
         qty, unit_price_sen, discount_sen, total_sen, total_inc_sen, balance_sen, unit_cost_sen, line_cost_sen, line_margin_sen, line_no, company_id, warehouse_id,
-        measure, measure_uom, measure_rate_sen, remark, variants)
+        measure, measure_uom, measure_rate_sen, remark, variants, photo_urls)
      select x.id, $2, $3::date, $4, 'RENOVATION', x.item_code, x.description, x.description2, x.uom, x.location,
         x.qty, x.unit_price_sen, x.discount_sen, x.total_sen, x.total_sen, x.total_sen, x.unit_cost_sen, x.line_cost_sen, x.total_sen - x.line_cost_sen,
         x.line_no, $5, coalesce((select o.warehouse_id from scm.mfg_sales_orders o where o.doc_no = $2),
           (select w.id from scm.warehouses w where w.company_id = $5 and w.is_default and w.is_active order by w.code limit 1)),
-        x.measure, x.measure_uom, x.measure_rate_sen, nullif(x.remark, ''), x.variants
+        x.measure, x.measure_uom, x.measure_rate_sen, nullif(x.remark, ''), x.variants,
+        coalesce(array(select jsonb_array_elements_text(x.photo_urls)), '{}'::text[])
        from jsonb_to_recordset($1::text::jsonb) as x(id uuid, line_no int, item_code text, description text, description2 text, uom text,
         location text, qty int, unit_price_sen int, discount_sen int, total_sen int, unit_cost_sen int, line_cost_sen int,
-        measure numeric, measure_uom text, measure_rate_sen int, remark text, variants jsonb)`,
+        measure numeric, measure_uom text, measure_rate_sen int, remark text, variants jsonb, photo_urls jsonb)`,
     [JSON.stringify(rows), docNo, p.lineDate, p.debtorName, p.companyId],
   );
 }
@@ -166,7 +170,7 @@ export async function convertQuotationToSo(
   db: RenoDb,
   actor: RenoActor,
   quotationId: string,
-  body: { version: number; soDate?: string | null },
+  body: { version: number; soDate?: string | null; customerName?: string; customerPhone?: string },
 ): Promise<{ docNo: string; contractSen: number; soDate: string }> {
   const q = await lockQuotation(db, quotationId, actor.companyId);
   if (q.version !== body.version) throw refuse(409, 'stale_version', 'Someone else saved this quotation first. Reload to see their changes.', { version: q.version });
@@ -176,21 +180,25 @@ export async function convertQuotationToSo(
 
   const [revRow] = await db.q<{ id: string }>(`select id from scm.reno_quotation_revisions where quotation_id = $1 and rev_no = $2`, [quotationId, q.acceptedRev]);
   const rev = await readRevision(db, revRow.id);
-  if (rev.instalments.length === 0) throw refuse(422, 'no_payment_terms', 'Add the payment terms before converting.');
-
+  const debtorName = rev.header.customerName.trim() || rev.header.attention.trim() || (body.customerName ?? '').trim();
+  const debtorPhone = rev.header.customerPhone.trim() || normalizePhone(body.customerPhone) || '';
   const priced = rev.sections.flatMap((s) => s.lines.filter((l) => l.kind === 'ITEM' || l.kind === 'CHILD'));
-  const noSku = priced.filter((l) => !l.itemCode);
-  if (noSku.length) {
-    throw refuse(422, 'lines_without_sku', `${noSku.length} priced line(s) have no product picked. Every priced line needs one (use the generic RN- product for free text).`,
-      { lines: noSku.map((l) => l.description).slice(0, 20) });
-  }
-  const products = await productNames(db, actor.companyId, [...new Set(priced.map((l) => l.itemCode!))]);
-  const unknown = [...new Set(priced.map((l) => l.itemCode!).filter((c) => !products.has(c)))];
-  if (unknown.length) throw refuse(422, 'unknown_products', `Products not in the catalog: ${unknown.join(', ')}.`, { codes: unknown });
+  const products = await productNames(db, actor.companyId, [...new Set(priced.flatMap((l) => (l.itemCode ? [l.itemCode] : [])))]);
+  const orderKind = await contractOrderKind(db, q.projectId ?? null, q.brandId ?? null);
+  const missingCustomer = customerProblem(debtorName, debtorPhone);
+  const problems = [
+    ...await convertProblems(db, actor.companyId, { instalmentCount: rev.instalments.length, pricedLines: priced, catalogCodes: products, orderKind }),
+    ...(missingCustomer ? [missingCustomer] : []),
+  ];
+  if (problems.length) throw refuse(422, problems[0].code, convertChecklist(problems));
 
   const soDate = body.soDate || todayKl();
   const docNo = await mintDocNo(db, 'mfg_sales_orders', 'doc_no', `${actor.docPrefix}SO-${yymmOf(soDate)}`);
-  const sections = cloneSections(rev.sections);
+  /* The sales order reads each line as the quotation printed it, "item - remark"; only the quotation's form keeps them apart. */
+  const sections = cloneSections(rev.sections).map((s) => ({
+    ...s,
+    lines: s.lines.map((l) => (l.remark ? { ...l, description: `${l.description} - ${l.remark}`, remark: '' } : l)),
+  }));
   const rows = mirrorRowsFor(sections, (c) => products.get(c)?.name, 1);
   const h = rev.header;
   let discountItemId: string | null = null;
@@ -205,7 +213,6 @@ export async function convertQuotationToSo(
   if (contractSen !== rev.totals.finalSen) throw new Error(`convert ${q.quoteNo}: mirrored rows sum ${contractSen} but the quotation totals ${rev.totals.finalSen}`);
 
   const brand = await contractBrand(db, q.brandId ?? null, q.projectId ?? null);
-  const debtorName = h.customerName || h.attention || 'Customer';
   /* Conts (finance phase 1.5; SOP 2.1): the contract's customer as a debtor under its control — renovation 301-0000
      or inhouse renovation 302-0000, by the project's kind else the brand's (contractOrderKind) — so its invoices and
      payments name the customer and post to its control. The project's customer, when it has one. */
@@ -217,18 +224,16 @@ export async function convertQuotationToSo(
   const customerId = proj?.customer_id ?? null;
   /* One customer account per project and its own advance sub-account (spec 2.5; chew 30 Oct 2026): never reused,
      and no guessing — a kind with no control mapped refuses the conversion until finance maps it. */
-  const orderKind = await contractOrderKind(db, q.projectId ?? null, q.brandId ?? null);
   const unitLabel = [h.building, h.unitNo].map((s) => (s ?? '').trim()).filter(Boolean).join(' ');
   const debtorCode = await ensureDebtorSql(db, actor.companyId, {
-    name: debtorName, phone: h.customerPhone || null, email: h.customerEmail || null, customerId, orderKind, perProject: true, unitLabel,
+    name: debtorName, phone: debtorPhone, email: h.customerEmail || null, customerId, orderKind, perProject: true, unitLabel,
   });
   if (!debtorCode) {
-    throw refuse(422, 'no_customer_control',
-      `No customer control account is mapped for ${orderKind === 'INHOUSE_RENOVATION' ? 'inhouse renovation' : 'renovation'} contracts (normally ${orderKind === 'INHOUSE_RENOVATION' ? '302-0000' : '301-0000'}). Ask finance to map it before converting this quotation.`,
-      { orderKind });
+    const unmapped = noCustomerControl(orderKind);
+    throw refuse(422, unmapped.code, unmapped.message);
   }
   const advanceAccountCode = await openAdvanceAccountSql(db, actor.companyId, {
-    kind: orderKind === 'INHOUSE_RENOVATION' ? 'INHOUSE_RENOVATION' : 'RENOVATION',
+    kind: advanceKindOf(orderKind),
     projectName: (proj?.name ?? '').trim() || unitLabel || debtorName,
   });
   /* The warehouse follows the address like any SO (state_warehouse_mappings), else the company's default; a contract
@@ -245,7 +250,7 @@ export async function convertQuotationToSo(
     `insert into scm.mfg_sales_orders (doc_no, so_date, so_kind, status, debtor_name, debtor_code, customer_id, project_id, branding, ref, phone, email,
         address1, address2, note, created_by, company_id, sales_location, warehouse_id, customer_state, salesperson_id)
      values ($1, $2::date, 'RENOVATION', 'RENO_CONFIRMED', $3, $14, $15, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $16, $17, $18, $19::uuid)`,
-    [docNo, soDate, debtorName, q.projectId, brand?.name ?? null, rev.docNo, h.customerPhone || null, h.customerEmail || null,
+    [docNo, soDate, debtorName, q.projectId, brand?.name ?? null, rev.docNo, debtorPhone, h.customerEmail || null,
       h.building || null, h.unitNo || null, `Renovation contract from quotation ${rev.docNo}`, actor.staffId, actor.companyId, debtorCode, customerId,
       wh?.code ?? null, wh?.id ?? null, state, salespersonId],
   );

@@ -56,6 +56,7 @@ import { fmtSen } from '../shared/format';
 import { duplicateBillRefusal, findDuplicateSupplierBill } from '../lib/duplicate-supplier-bill';
 import { listDuplicateSupplierBillsHandler } from './ap-duplicate-bills';
 import { afterBillSavedBestEffort, billableRequest, linkBillToRequest, releaseRequestsOfBillBestEffort } from '../../conts/request-ap-invoice';
+import { formalInvoiceBookedBestEffort } from '../../conts/formal-invoice';
 
 const isUniqueClash = (e: { code?: string; message?: string } | null | undefined) => !!e && (e.code === '23505' || /duplicate key/i.test(String(e.message ?? '')));
 
@@ -449,8 +450,32 @@ export const apInvoiceDetailHandler = async (c: any): Promise<Response> => {
     if (unitLabel && !units.includes(unitLabel)) units.push(unitLabel);
     return { ...l, project_name: projectName, unit_label: unitLabel };
   });
-  return c.json({ invoice: found.inv, lines: named, supplier: sup.data ?? null, requests, projects, units });
+  const payments = await vouchersPaying(c, sb, String(found.inv.id));
+  if ('error' in payments) return c.json({ error: 'load_failed', reason: payments.error }, 500);
+  return c.json({ invoice: found.inv, lines: named, supplier: sup.data ?? null, requests, projects, units, payments: payments.rows });
 };
+
+export type ApInvoicePayment = { id: string; pvNumber: string; voucherDate: string | null; status: string; amountSen: number; voucherTotalSen: number };
+
+/** The payment vouchers that pay this bill (finance, 21 Dec 2026: see the AP payment from the bill and open it), newest
+    first, with what each put on this bill. A cancelled voucher paid nothing, so it is left out, as on the duplicate
+    bills check. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the SCM PostgREST client and Hono context are untyped everywhere they are passed
+export async function vouchersPaying(c: any, sb: any, invoiceId: string): Promise<{ rows: ApInvoicePayment[] } | { error: string }> {
+  const allocs = await scopeToCompany(sb.from('pv_allocations').select('pv_id, amount_sen'), c).eq('ap_invoice_id', invoiceId);
+  if (allocs.error) return { error: allocs.error.message };
+  const appliedByPv = new Map<string, number>();
+  for (const a of (allocs.data ?? []) as Row[]) appliedByPv.set(String(a.pv_id), (appliedByPv.get(String(a.pv_id)) ?? 0) + Number(a.amount_sen ?? 0));
+  if (appliedByPv.size === 0) return { rows: [] };
+  const pvs = await scopeToCompany(sb.from('payment_vouchers').select('id, pv_number, voucher_date, status, total_sen'), c).in('id', [...appliedByPv.keys()]);
+  if (pvs.error) return { error: pvs.error.message };
+  const rows = ((pvs.data ?? []) as Row[])
+    .filter((p) => String(p.status).toUpperCase() !== 'CANCELLED')
+    .map((p) => ({ id: String(p.id), pvNumber: String(p.pv_number ?? ''), voucherDate: p.voucher_date ?? null, status: String(p.status),
+      amountSen: appliedByPv.get(String(p.id)) ?? 0, voucherTotalSen: Number(p.total_sen ?? 0) }))
+    .sort((a, b) => String(b.voucherDate ?? '').localeCompare(String(a.voucherDate ?? '')) || b.pvNumber.localeCompare(a.pvNumber));
+  return { rows };
+}
 
 /* ── POST / — raise a DRAFT ──────────────────────────────────────────────── */
 export const createApInvoiceHandler = async (c: any): Promise<Response> => {
@@ -601,6 +626,7 @@ export const updateApInvoiceHandler = async (c: any): Promise<Response> => {
      date here, and the contra must be dated as the OLD bill was. */
   const oldDate = String(inv.invoice_date);
   const oldSupplierId = String(inv.supplier_id);
+  const wasQuotation = inv.provisional === true;
   const sb = c.get('supabase');
   const patch: Row = { updated_at: new Date().toISOString() };
   if (body.supplierId !== undefined) {
@@ -682,6 +708,11 @@ export const updateApInvoiceHandler = async (c: any): Promise<Response> => {
     /* The request it was made from follows the bill; every request paid through it settles again (a new total may make
        it paid). Conts, chew 15 Nov 2026. After the commit, so it reads the saved bill. */
     deferScmAfterCommit(c, () => afterBillSavedBestEffort(sb, inv.id));
+    /* The quotation replaced by its formal invoice: the requests it pays have theirs (conts/formal-invoice.ts; chew, 18 Dec 2026). */
+    if (wasQuotation && patch.provisional === false) {
+      const by = String(c.get('houzsUser')?.name ?? c.get('houzsUser')?.email ?? 'unknown');
+      deferScmAfterCommit(c, () => formalInvoiceBookedBestEffort(sb, inv.id, by));
+    }
     if (!posted) return c.json({ ok: true, invoice: data });
     if (side === 'before') return c.json({ ok: true, invoice: data, reposted: false });
 

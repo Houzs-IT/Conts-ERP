@@ -6,7 +6,7 @@
      · a staff department nobody mapped falls back to the department's built-in row. */
 import { describe, expect, test } from 'vitest';
 import { fakeSb, publicTablesOnly } from '../scm/lib/fake-postgrest';
-import { checkProjectsFit, defaultSubDepartment, loadSubDepartments, projectMismatch, projectRenoKind, resolveLineSub, resolveLinesSub, subForStaffDepartment, type SubDepartment } from './sub-departments';
+import { checkProjectsFit, cleaningTeam, defaultSubDepartment, loadSubDepartments, maintenanceTeam, projectMismatch, projectRenoKind, resolveLineSub, resolveLinesSub, subForStaffDepartment, type SubDepartment } from './sub-departments';
 
 const CO = 1;
 const row = (id: string, department: string, name: string, over: Record<string, unknown> = {}) =>
@@ -51,6 +51,16 @@ describe('sub-departments', () => {
     expect(defaultSubDepartment(l, 'rental').fixedKey).toBe('rental_general');
     expect(defaultSubDepartment(l, 'supply').fixedKey).toBe('dreamcrafter');
     expect(defaultSubDepartment(l, 'shared').fixedKey).toBe('company');
+  });
+
+  test('Rental’s Cleaning and Maintenance teams, by their names: an active one first', async () => {
+    const l = await list();
+    expect(cleaningTeam(l)?.id).toBe('s-cln');
+    expect(maintenanceTeam(l)).toBeNull();
+    const team = (id: string, over: Partial<SubDepartment>): SubDepartment => ({ ...cleaningTeam(l)!, id, name: 'Maintenance', ...over });
+    const teams = [...l, team('old', { active: false, sort: 1 }), team('now', { sort: 50 }), team('reno', { department: 'supply', sort: 0 })];
+    expect(maintenanceTeam(teams)?.id).toBe('now');
+    expect(cleaningTeam(teams)?.id).toBe('s-cln');
   });
 
   test('no sub-department reads as the department default', async () => {

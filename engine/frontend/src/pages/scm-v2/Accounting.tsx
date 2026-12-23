@@ -30,7 +30,9 @@ import {
   useControlCheck,
   usePaymentBookingDryRun,
   useBookUnbookedPayments,
+  useBookSalesInvoice,
   type ControlCheckRow,
+  type ControlDrift,
   type UnbookedPayments,
   type PaymentDryRun,
   type PaymentDryRunRow,
@@ -47,6 +49,7 @@ import { CollectionTab } from './CollectionReport';
 import { MerchantChargesTab } from './MerchantChargesReport';
 import { PerformanceTab } from './PerformancePnl';
 import { cardStyle, fieldStyle, btnStyle } from './JournalEntryCards';
+import { refusalText } from './settlement-ui';
 import { useConfirm } from '../../vendor/scm/components/ConfirmDialog';
 import { fmtDateOrDash, fmtSen } from '../../vendor/shared/format';
 import { byText } from '../../vendor/scm/lib/sort-options';
@@ -55,6 +58,8 @@ import { GeneralLedger } from './GeneralLedger';
 import { JournalTab } from './JournalEntries';
 import { CancelledWithMoneyCard } from './CancelledWithMoneyCard';
 import { ReceiptBackfillCard } from './ReceiptBackfillCard';
+import { ReceiptDraftEntriesCard } from './ReceiptDraftEntriesCard';
+import { OrdersToSignCard } from './OrdersToSignCard';
 import { PageHeader } from '../../components/Layout';
 import { humaniseStatusKey } from '../../vendor/scm/lib/status-pill';
 import { DateField } from "../../vendor/scm/components/DateField";
@@ -83,7 +88,8 @@ export const Accounting = () => {
 
   return (
     <div className="space-y-4">
-      <PageHeader eyebrow="Finance" title={`Accounting · ${ACCOUNTING_TAB_TITLES[tab]}`} />
+      {/* One entry opened from another page (?entry=JE-…) has a way back to it; the tabs themselves are lists. */}
+      <PageHeader eyebrow="Finance" title={`Accounting · ${ACCOUNTING_TAB_TITLES[tab]}`} back={params.has('entry') ? '/scm/accounting?tab=je' : undefined} />
 
       {tab === 'coa'   && <CoaTab />}
       {tab === 'groups' && <ItemGroupsTab />}
@@ -353,6 +359,8 @@ const SelfCheckTab = () => {
       {/* Money on cancelled orders with no exit taken yet (docs/bugs/0931). */}
       <CancelledWithMoneyCard />
       <ReceiptBackfillCard />
+      <OrdersToSignCard />
+      <ReceiptDraftEntriesCard />
     </div>
   );
 };
@@ -589,17 +597,44 @@ const DryRunResult = ({ r }: { r: PaymentDryRun }) => {
   );
 };
 
-const ControlCheckCard = ({ check }: { check: ControlCheckRow }) => {
+/* Issuing an invoice saves it even when its booking is refused, and no other page books it afterwards: the Receivables
+   control's list, made of sales invoices alone, is where one the ledger does not have is booked (owner, 19 Dec 2026). */
+export const ControlCheckCard = ({ check }: { check: ControlCheckRow }) => {
+  const good = 'var(--c-secondary-a, #2F5D4F)';
+  const bad = 'var(--c-festive-b, #B8331F)';
+  const book = useBookSalesInvoice();
+  const askConfirm = useConfirm();
   if ('error' in check) {
     return (
-      <div style={{ ...cardStyle, borderColor: 'var(--c-festive-b, #B8331F)' }}>
+      <div style={{ ...cardStyle, borderColor: bad }}>
         <b>{check.role} · {check.accountCode}</b> — check could not run: {check.error}
       </div>
     );
   }
   const ok = check.ok;
+  const askToBook = (d: ControlDrift) => {
+    void askConfirm({
+      title: `Book ${d.docNo} into the ledger?`,
+      body: `${fmt(d.docTotalSen)}, on the invoice's own date.`,
+      confirmLabel: 'Book it',
+    }).then((yes) => { if (yes) book.mutate(d.docNo); });
+  };
+  const bookColumn: Column<ControlDrift> = {
+    key: 'book', label: 'Book',
+    render: (d) => {
+      if (d.docTotalSen <= 0 || d.jeTotalSen !== 0) return null;
+      const mine = book.variables === d.docNo;
+      if (mine && book.data?.jeNo) return <span style={{ color: good, fontWeight: 700 }}>Booked</span>;
+      return (
+        <button type="button" disabled={book.isPending} onClick={() => askToBook(d)}
+          style={{ border: `1px solid ${good}`, color: good, background: 'none', borderRadius: 6, padding: '2px 10px', cursor: 'pointer', fontSize: 'var(--fs-12)', fontWeight: 700 }}>
+          {mine && book.isPending ? 'Booking…' : 'Book'}
+        </button>
+      );
+    },
+  };
   return (
-    <div style={{ ...cardStyle, borderColor: ok ? 'var(--c-secondary-a, #2F5D4F)' : 'var(--c-festive-b, #B8331F)' }} className="space-y-2">
+    <div style={{ ...cardStyle, borderColor: ok ? good : bad }} className="space-y-2">
       <div style={{ display: 'flex', gap: 'var(--space-3)', alignItems: 'center', flexWrap: 'wrap' }}>
         <b>{check.role === 'AR' ? 'Accounts Receivable control'
           : check.role === 'AR_OTHER' ? 'Other Debtors control'
@@ -610,14 +645,14 @@ const ControlCheckCard = ({ check }: { check: ControlCheckRow }) => {
         <span style={{
           padding: '2px 10px', borderRadius: 999, fontWeight: 700, fontSize: 'var(--fs-12)',
           background: ok ? 'rgba(47, 93, 79, 0.12)' : 'rgba(184, 51, 31, 0.12)',
-          color: ok ? 'var(--c-secondary-a, #2F5D4F)' : 'var(--c-festive-b, #B8331F)',
+          color: ok ? good : bad,
         }}>
           {ok ? 'CLEAN' : `${check.driftDocs.length + check.foreignLines.length} FINDING${check.driftDocs.length + check.foreignLines.length === 1 ? '' : 'S'}`}
         </span>
       </div>
 
       {check.driftDocs.length > 0 && (
-        <DataTable<(typeof check.driftDocs)[number]>
+        <DataTable<ControlDrift>
           tableId="acc-control-drift"
           embedded
           columns={[
@@ -626,10 +661,19 @@ const ControlCheckCard = ({ check }: { check: ControlCheckRow }) => {
             { key: 'jeTotal', label: 'Journal total', align: 'right', getValue: (d) => d.jeTotalSen, render: (d) => fmt(d.jeTotalSen) },
             { key: 'diff', label: 'Difference', align: 'right', getValue: (d) => d.diffSen, render: (d) => <span style={{ fontWeight: 700 }}>{fmt(d.diffSen)}</span> },
             { key: 'wrong', label: 'What is wrong', getValue: (d) => d.note, render: (d) => d.note },
+            ...(check.role === 'AR' ? [bookColumn] : []),
           ]}
           rows={check.driftDocs}
           getRowKey={(d) => d.docNo}
         />
+      )}
+      {book.data && (
+        <div style={{ fontSize: 'var(--fs-13)', color: book.data.jeNo ? good : bad, fontWeight: 600 }}>
+          {book.data.jeNo ? `${book.variables} is booked as ${book.data.jeNo}.` : `${book.variables} was not booked: ${book.data.message ?? 'there is nothing to book.'}`}
+        </div>
+      )}
+      {book.isError && (
+        <div style={{ fontSize: 'var(--fs-13)', color: bad, fontWeight: 600 }}>{book.variables} was not booked: {refusalText(book.error, 'the server gave no reason.')}</div>
       )}
 
       {check.foreignLines.length > 0 && (

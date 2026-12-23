@@ -48,10 +48,13 @@ export const MODULES: HowToModule[] = [
   },
   {
     id: 'hr', section: 'HR', company: 'conts',
-    oneLine: 'Employees: field staff records, attendance, leave and payroll.',
-    purpose: "Field staff's HR records (IC, bank, salary, statutory), attendance, leave and payroll.",
-    usedBy: 'HR.',
-    pages: [{ name: 'Employees', path: '/hr/employees', area: 'hr' }],
+    oneLine: 'Employees: field staff records, attendance, leave and payroll; Commission for management.', // vocab-ok: renovation sales commission
+    purpose: "Field staff's HR records (IC, bank, salary, statutory), attendance, leave and payroll, and what each salesperson is paid on renovation contracts.",
+    usedBy: 'HR; management (Commission).', // vocab-ok: renovation sales commission
+    pages: [
+      { name: 'Employees', path: '/hr/employees', area: 'hr' },
+      { name: 'Commission', path: '/finance/commission', area: 'ledger' },
+    ],
     links: ['Cleaners and technicians on the roster are picked on Cleaning and Maintenance jobs.'],
     guides: [],
   },
@@ -74,18 +77,19 @@ export const MODULES: HowToModule[] = [
   },
   {
     id: 'finance', section: 'FINANCE', company: 'both',
-    oneLine: 'Approvals, supplier payments, rental bills, billing, collections, bank and reports.',
-    purpose: "The company's books: what waits for approval, suppliers and payment vouchers, the units' bills, invoices and receipts, bank reconciliation and the reports (P&L, balance sheet, commission).", // vocab-ok: renovation sales commission report
+    oneLine: 'Approvals, supplier payments, rental bills, billing, collections, bank, books and reports.',
+    purpose: "The company's money: what waits for approval, suppliers and payment vouchers, the units' bills, invoices and receipts, bank reconciliation, the books (journal entries, general ledger) and the reports (P&L, balance sheet, trial balance).",
     usedBy: 'Finance; management.',
     pages: [
       { name: 'Accounts payable', path: '/finance/payables', area: 'finance' },
       { name: 'Utility bills', path: '/finance/utility-bills', area: 'finance' },
       { name: 'Approvals', path: '/finance/approvals', area: 'finance' },
       { name: 'Payment vouchers', path: '/finance/payment-vouchers', area: 'ledger' },
-      { name: 'Commission', path: '/finance/commission', area: 'ledger' },
+      { name: 'Journal entries', path: '/finance/journal-entries', area: 'ledger' },
+      { name: 'Balance sheet', path: '/finance/balance-sheet', area: 'ledger' },
     ],
     links: ['Owner-paid bills are deducted on owner statements.', 'Payment vouchers pay supplier invoices (Dream Crafter procurement).'],
-    guides: ['add-utility-bill', 'dc-pay-supplier', 'dc-commission'],
+    guides: ['add-utility-bill', 'dc-pay-supplier'],
   },
   {
     id: 'growth', section: 'GROWTH', company: 'conts',
@@ -125,6 +129,7 @@ export const MODULES: HowToModule[] = [
       { name: 'IT Support', path: '/system/it-support' },
       { name: 'Meetings', path: '/system/meetings' },
       { name: 'AI Connector', path: '/system/ai-connector' },
+      { name: 'AI usage', path: '/finance/ai-usage', area: 'ledger' },
     ],
     links: ['Permissions decide every screen and every canDo in these guides.'],
     guides: [],
@@ -178,12 +183,13 @@ export const MODULES: HowToModule[] = [
   },
   {
     id: 'dc-home', section: 'HOME', company: 'dream_crafter',
-    oneLine: 'My claims and My commission (Dream Crafter side).', // vocab-ok: renovation sales commission
-    purpose: 'Your claims to finance and, for salespeople, your commission on renovation contracts.', // vocab-ok: renovation sales commission
-    usedBy: 'Everyone (claims); salespeople (commission).', // vocab-ok: renovation sales commission
+    oneLine: 'My claims and My commission (Dream Crafter side); Commission for management.', // vocab-ok: renovation sales commission
+    purpose: 'Your claims to finance and, for salespeople, your commission on renovation contracts; management pays everyone\'s from Commission.', // vocab-ok: renovation sales commission
+    usedBy: 'Everyone (claims); salespeople and management (commission).', // vocab-ok: renovation sales commission
     pages: [
       { name: 'My claims', path: '/supply/my-claims' },
       { name: 'My commission', path: '/supply/my-commission', area: 'myCommission' },
+      { name: 'Commission', path: '/supply/finance/commission', area: 'ledger' },
     ],
     links: ['Commission follows the contracts, VOs and money collected.'], // vocab-ok: renovation sales commission
     guides: ['hand-in-claim', 'dc-commission'],
