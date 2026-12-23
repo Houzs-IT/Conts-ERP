@@ -7,7 +7,7 @@
 import { pendingVariants } from "../services/renovation/variantPending";
 import { eventTypeKnown, listWorkTypes } from "../services/renovation/workTypes";
 import { Hono, type Context } from "hono";
-import { TRANSIENT_CONN_RE } from "../db/d1-compat";
+import { TRANSIENT_CONN_RE } from "../db/retryingSql";
 import type { Env } from "../types";
 import type { AuthUser } from "../services/auth";
 import { requirePageAccess, requirePermission } from "../middleware/auth";
