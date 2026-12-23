@@ -13,7 +13,8 @@
 // tenant's rent there, an LT or R2R unit's too, so `rent` says how much of the month's 550-0060 is theirs, not LM's
 // (finance, 21 Dec 2026: the R2R units' rent counted twice, in R2R from their contracts and in LM from the ledger):
 //   rent: { lt, r2r }      — rent only the ledger has: it joins its unit's own column
-//   rent: { counted }      — rent the split already has, from the unit's rent to rent contract: it is left out
+//   rent: { counted }      — rent the split already has: it is left out (a rent to rent's from its contract, a long-term
+//                            let's as received, from these same lines: functions/_lib/unitReport.ts tenantRent)
 //
 // Asked server to server, signed with the single sign-on secret both servers hold, for the person asking (by email).
 // Property OS answers only if that person is active and may open the Unit report there; here they must also be able

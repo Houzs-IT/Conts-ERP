@@ -213,7 +213,7 @@ export function ProfitAndLoss() {
       "PS: the Unit report's Operator share. LT and R2R: their Net Income on the Unit report, less the Owner payout as Rental (Cost). LM: ledger account 550-0060 Long Term Income, without the rent of LT and R2R units.",
       ...(rent?.lt ? [`LT has RM ${fmtSenPlain(rent.lt)} of its tenants' rent from 550-0060, which the Unit report does not have.`] : []),
       ...(rent?.r2r ? [`R2R has RM ${fmtSenPlain(rent.r2r)} of its tenants' rent from 550-0060, which the Unit report does not have.`] : []),
-      ...(rent?.counted ? [`RM ${fmtSenPlain(rent.counted)} of R2R rent on 550-0060 is not added again: the Unit report has it, from the contracts.`] : []),
+      ...(rent?.counted ? [`RM ${fmtSenPlain(rent.counted)} of LT and R2R rent on 550-0060 is not added again: the Unit report has it already, LT's as received and R2R's from the contracts.`] : []),
       "Below Gross profit: Rental's own ledger lines, in Total rental.",
     ] : recordsOn ? recordsNotes(chargeFor.get(columns[0]!.key)) : bases ? [LEDGER_NOTE] : [
       "From the ledger: a voucher counts in the department and team it is tagged to.",

@@ -37,8 +37,11 @@ test('PS is the Operator share before the agent; LT and R2R are Net Income less 
 
 test("the LT and R2R units are named, each with whether its rent is in the split, so the ledger's rent counts once", () => {
   const s = rentalSplitOf([
-    // Let to a tenant whose rent only the ledger has: no income here, the owner still paid.
+    // Let to a tenant with no rent received in the month: no income here, the owner still paid.
     { ...row('LT', 'LT', 0, 0, 0, 200000), unitId: 'tenant' },
+    // Let to tenants whose rent the books received (chew, 22 Dec 2026: "A 实际收到的钱"): the row has it, read from the
+    // same ledger lines, so the ledger's rent is left out.
+    { ...row('LT', 'LT', 64500, 0, 0, 100000), unitId: 'tenants-paid', rentIn: 64500 },
     // Stays, then a tenant in the same month: the stays are here, the tenant's rent is not.
     { ...row('LT', 'LT', 100000, 0, 0, 80000), unitId: 'stays-then-tenant' },
     // A rent to rent whose contract gives the tenant's rent: here already. Without that amount: only the ledger has it.
@@ -52,11 +55,12 @@ test("the LT and R2R units are named, each with whether its rent is in the split
   ]);
   assert.deepEqual(s.rentUnits, [
     { unitId: 'tenant', type: 'lt', counted: false },
+    { unitId: 'tenants-paid', type: 'lt', counted: true },
     { unitId: 'stays-then-tenant', type: 'lt', counted: false },
     { unitId: 'leased', type: 'r2r', counted: true },
     { unitId: 'no-rent-out', type: 'r2r', counted: false },
     { unitId: 'main', type: 'lt', counted: false },
     { unitId: 'second', type: 'lt', counted: false },
   ]);
-  assert.deepEqual(s.lt, { income: 100000, cost: 360000, units: 3 });
+  assert.deepEqual(s.lt, { income: 164500, cost: 460000, units: 4 });
 });
