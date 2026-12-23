@@ -189,6 +189,7 @@ export interface CustomerBlockProps {
   isNew?: boolean;
   /** A new sales order: it becomes the project's contract, so it must name the project. */
   isProjectRequired?: boolean;
+  isCustomerRequired?: boolean;
   /** Before migration 0112: no property lists, so the property fields are left out. */
   hideProperty?: boolean;
   /** "columns": Customer and Delivery address on the left, Order information on the right (wide pages). */
@@ -199,7 +200,7 @@ export interface CustomerBlockProps {
 
 export function CustomerBlock({
   mode, value, onChange, lists, project, onPickProject, missing, disabled, lockedKeys, readOnly = false,
-  canChangeSalesperson = true, isNew = false, isProjectRequired = false, hideProperty = false, arrangement = "stack", orderInfoFooter,
+  canChangeSalesperson = true, isNew = false, isProjectRequired = false, isCustomerRequired = true, hideProperty = false, arrangement = "stack", orderInfoFooter,
 }: CustomerBlockProps) {
   const uid = useId();
   const id = (k: string) => `${uid}-${k}`;
@@ -294,11 +295,11 @@ export function CustomerBlock({
   const customer = (
     <Section title="Customer" fill={arrangement === "columns"}>
       <div className="grid grid-cols-1 gap-x-3 gap-y-3 sm:grid-cols-2">
-        <Cell label="Customer name" required missing={miss("Customer name")} htmlFor={id("name")}>
+        <Cell label="Customer name" required={isCustomerRequired} missing={miss("Customer name")} htmlFor={id("name")}>
           <input id={id("name")} className={cn(input, miss("Customer name") && ring)} value={value.customerName} disabled={off("customerName")}
             placeholder="e.g. Lim Mei Hua" onChange={(e) => set({ customerName: e.target.value })} />
         </Cell>
-        <Cell label="Phone" required missing={miss("Phone number")}>
+        <Cell label="Phone" required={isCustomerRequired} missing={miss("Phone number")}>
           <div className={cn(miss("Phone number") && "rounded-md ring-2 ring-err/30")}>
             <PhoneInput className={input} value={value.customerPhone} onChange={(phone) => set({ customerPhone: phone })} disabled={off("customerPhone")} aria-label="Phone" />
           </div>
