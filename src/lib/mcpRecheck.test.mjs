@@ -328,3 +328,20 @@ test('the holiday route is open again because it HAS a card, and the catalogue r
   assert.match(e.summary, /staff holiday list/i);
   assert.match(e.summary, /replac|set the whole|leaves out/i);
 });
+
+/* ---------- 10. the one-line summary says what the handler does, like the card ---------- */
+
+test('the summary the AI picks an action by agrees with its handler', () => {
+  // Production recheck, 24 Dec 2026: the removal cards were put right, but these two one-line summaries still said
+  // the opposite of their handlers, and that line is what the AI reads when it chooses an action.
+  const merge = C.catalogEntry('guests_merge');
+  assert.doesNotMatch(merge.summary, /cannot be undone/i, 'the guest at the address is kept, hidden as a duplicate');
+  assert.match(merge.summary, /keep|duplicate/i);
+  const day = C.catalogEntry('attendance_delete');
+  assert.doesNotMatch(day.summary, /^Delete an attendance record$/, 'the day stays; only the clock-out is cleared');
+  assert.match(day.summary, /clock-out/i);
+  // A removal's summary and its card never disagree about whether the record survives.
+  for (const e of C.CATALOG.filter(x => x.removal && x.tier !== 'excluded')) {
+    if (e.removal.part || !e.removal.permanent) assert.doesNotMatch(e.summary, /cannot be undone|for good/i, e.id);
+  }
+});
