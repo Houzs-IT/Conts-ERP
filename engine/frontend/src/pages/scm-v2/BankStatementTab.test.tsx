@@ -13,7 +13,7 @@
 //   • leaving a movement out demands a reason, because it leaves the difference
 //     for ever.
 
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, test, vi, afterEach } from 'vitest';
 import type { BankLine, Reconciliation, LedgerEntry } from './bank-queries';
@@ -79,10 +79,11 @@ let unmatched: LedgerEntry[] = [];
 let statementPeriod = { period_from: '2026-08-01', period_to: '2026-08-12' };
 const periodMutate = vi.fn();
 const autoMatchMutate = vi.fn();
-let autoMatchResult: { matched: number; jeNos: string[]; contraPairs: number } | undefined;
+let autoMatchResult: { matched: number; jeNos: string[]; contraPairs: number; bookingComLeft?: string[]; ownersLeft?: string[] } | undefined;
 afterEach(() => { unmatched = []; recon = RECON; lines = [LINE, SPLIT, OTHER]; statementPeriod = { period_from: '2026-08-01', period_to: '2026-08-12' }; });
 
-vi.mock('./bank-queries', () => ({
+vi.mock('./bank-queries', async (importOriginal) => ({
+  leftForYou: (await importOriginal<typeof import('./bank-queries')>()).leftForYou,
   useBankSetup: () => ({ data: { accounts: [{ account_code: '310-0010', bank_code: 'MBB', account_no: '0000564418610346', statement_format: 'CSV', is_active: true, ready: true }], recognises: ['MBB', 'PBB', 'AEON', 'HLB'] }, isLoading: false }),
   useBankStatements: () => ({ data: { statements: [{ id: 1, account_code: '310-0010', file_name: 'aug.csv', period_from: '2026-08-01', period_to: '2026-08-12', line_count: 9, skipped_lines: 1, in_sen: 3032963, out_sen: 352894, opening_balance_sen: null, closing_balance_sen: null, status: 'OPEN', uploaded_by: 'Tester', created_at: '', open_count: 3, open_sen: 312306, open_payout_count: 2 }] }, isLoading: false }),
   useBankStatement: () => ({
@@ -331,6 +332,25 @@ describe('matching the obvious ones', () => {
     /* And the pair the bank reversed (docs/bugs/0817). */
     expect(screen.getByText(/1 pair the bank reversed left out/)).toBeTruthy();
     autoMatchResult = undefined;
+  });
+
+  /* Owners paid on one voucher are a line each on the bank: it is matched when all are there, and says when not. */
+  test('what it could not finish is said in the server\'s words', () => {
+    autoMatchResult = { matched: 0, jeNos: [], contraPairs: 0, bookingComLeft: ['BKG-TEST-1: no stay for it.'], ownersLeft: ['PV-TEST-1 pays 3 units and the bank shows 1 of them, so it is not matched yet.'] };
+    openStatement();
+    expect(screen.getByText('BKG-TEST-1: no stay for it.')).toBeTruthy();
+    expect(screen.getByText(/PV-TEST-1 pays 3 units/)).toBeTruthy();
+    autoMatchResult = undefined;
+  });
+
+  test('a line matched or posted by itself for another reason names it', () => {
+    for (const [reason, said] of [['owners', /a unit on the voucher that pays the owners/], ['booking.com', /the Booking.com stay it pays/], ['receipt+name', /its receipt confirmed by itself/]] as const) {
+      lines = [{ ...OTHER, state: 'POSTED', posted_je_no: 'JE-TEST-1', matches: [{ je_no: 'JE-TEST-1', amount_sen: -2500, match_reason: reason }] }];
+      openStatement();
+      fireEvent.click(screen.getByText('Show'));
+      expect(screen.getByText(said)).toBeTruthy();
+      cleanup();
+    }
   });
 
   test('a movement matched by the rule says so where it is listed as dealt with', () => {

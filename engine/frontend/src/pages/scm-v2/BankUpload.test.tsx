@@ -19,7 +19,8 @@ vi.mock('../../vendor/scm/lib/pdf-text', () => ({
   extractPdfText: vi.fn(async () => ({ kind: 'houzs-pdf-text/1', pages: [{ lines: [{ y: 693, cells: [{ x: 449, t: '31/08/26' }] }] }] })),
 }));
 
-vi.mock('./bank-queries', () => ({
+vi.mock('./bank-queries', async (importOriginal) => ({
+  leftForYou: (await importOriginal<typeof import('./bank-queries')>()).leftForYou,
   useBankSetup: () => ({
     data: {
       accounts: [{ account_code: '310-0010', bank_code: 'MBB', bank_name: 'Maybank', account_name: 'MAYBANK CA', account_no: '0000564418610346', statement_format: 'CSV', is_active: true, ready: true }],
@@ -94,6 +95,20 @@ describe('uploading', () => {
     expect(screen.getByText('already recorded')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
     expect(onClose).toHaveBeenCalledWith({ accountCode: '310-0010', statementId: 77, month: '2026-10' });
+  });
+
+  test('what the matching left for a person is said with the rest', async () => {
+    const short = 'PV-TEST-1 pays 3 units and the bank shows 1 of them, so it is not matched yet.';
+    state.upload.mockReset().mockImplementation((_body: unknown, opts: { onSuccess: (r: unknown) => void }) => opts.onSuccess({
+      ok: true, statementId: 77, lines: 2, joinedPairs: 0, skippedLines: 0, alreadyRecorded: 0, autoMatched: 0, contraPairs: 0, ownersLeft: [short],
+      periodFrom: '2026-10-22', periodTo: '2026-10-28', inSen: 0, outSen: 120000, openingBalanceSen: null, closingBalanceSen: null, kinds: {},
+    }));
+    render(<BankUploadDrawer account="310-0010" onClose={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText('Bank statement file'), { target: { files: [new File(['x'], 'mbb-1028.csv', { type: 'text/csv' })] } });
+    const go = screen.getByRole('button', { name: /Upload & match/ }) as HTMLButtonElement;
+    await waitFor(() => expect(go.disabled).toBe(false));
+    fireEvent.click(go);
+    expect(await screen.findByText(new RegExp('PV-TEST-1 pays 3 units'))).toBeTruthy();
   });
 
   test('a refusal is the server\'s own sentence, and nothing is said as read', async () => {
