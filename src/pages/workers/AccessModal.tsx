@@ -1,42 +1,40 @@
-import { useState } from 'react';
+import { useState, type ReactElement } from 'react';
+import { MessageCircle } from 'lucide-react';
 import { Modal } from '../../components/Modal';
-import { Button } from '../../components/Button';
+import { Button, ButtonLink } from '../../components/Button';
 import { KeyFacts } from '../../components/KeyFacts';
 import { useToast } from '../../components/Toast';
 import { api } from '../../lib/api';
+import { phone as formatPhone, whatsappHref } from '../../lib/phone';
 
 /** Who gets the sign-in, and which roster holds them (POST {rosterApi}/{id}/access). */
-export interface AccessTarget { id: string; name: string; employeeId: string | null; rosterApi: string; appNote: string }
+export interface AccessTarget { id: string; name: string; employeeId: string | null; phone: string | null; rosterApi: string; appNote: string }
+
+interface SignIn { employeeId: string; pin: string }
+
+const FULL_WIDTH_ON_PHONE = 'max-sm:basis-full';
+
+function signInMessage(name: string, { employeeId, pin }: SignIn, link: string): string {
+  return `Hi ${name}, this is your sign-in for The Conts app.\n\n`
+    + `1. On your phone, open ${link}\n2. Employee ID: ${employeeId}\n3. PIN: ${pin}\n\n`
+    + 'The first time, it asks you to choose your own PIN.';
+}
 
 /** "Give app access" / "Reset PIN": the worker's employee ID (made on first access) and their first PIN, shown once. */
 export function AccessModal({ target, given0, onClose, onDone }: {
-  target: AccessTarget; given0?: { employeeId: string; pin: string }; onClose: () => void; onDone: () => void;
+  target: AccessTarget; given0?: SignIn; onClose: () => void; onDone: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   // given0: the sign-in was just made by Add employee, so the PIN is shown straight away.
-  const [given, setGiven] = useState<{ employeeId: string; pin: string } | null>(given0 ?? null);
-  const toast = useToast();
-  const link = `${window.location.origin}/portal`;
-
-  /** The sign-in as one message the manager pastes into WhatsApp or SMS. */
-  async function copyMessage({ employeeId, pin }: { employeeId: string; pin: string }): Promise<void> {
-    const text = `Hi ${target.name}, this is your sign-in for The Conts app.\n\n`
-      + `1. On your phone, open ${link}\n2. Employee ID: ${employeeId}\n3. PIN: ${pin}\n\n`
-      + 'The first time, it asks you to choose your own PIN.';
-    try {
-      await navigator.clipboard.writeText(text);
-      toast({ tone: 'success', title: 'Copied.', body: `Paste it in a private message to ${target.name}.` });
-    } catch {
-      toast({ tone: 'warning', title: 'Could not copy. Give them the ID and PIN by hand.' });
-    }
-  }
+  const [given, setGiven] = useState<SignIn | null>(given0 ?? null);
+  const chatHref = whatsappHref(target.phone);
 
   async function submit() {
     if (busy) return;
     setBusy(true); setError('');
     try {
-      setGiven(await api.post<{ employeeId: string; pin: string }>(`${target.rosterApi}/${target.id}/access`, {}));
+      setGiven(await api.post<SignIn>(`${target.rosterApi}/${target.id}/access`, {}));
       onDone();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not give access. Try again in a moment.');
@@ -47,22 +45,20 @@ export function AccessModal({ target, given0, onClose, onDone }: {
   return (
     <Modal title={title} eyebrow="App access" size="sm" onClose={onClose}
       footer={given
-        ? <>
-            <Button size="sm" variant="secondary" onClick={() => void copyMessage(given)}>Copy message</Button>
-            <Button size="sm" variant="primary" onClick={onClose}>Done</Button>
-          </>
+        ? <SignInActions name={target.name} message={signInMessage(target.name, given, `${window.location.origin}/portal`)} chatHref={chatHref} onClose={onClose} />
         : <>
             <Button size="sm" variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
             <Button size="sm" variant="primary" loading={busy} onClick={() => void submit()}>{target.employeeId ? 'Reset PIN' : 'Give app access'}</Button>
           </>}>
       {given ? (
         <div className="flex flex-col gap-4 text-copy">
-          <span>Give {target.name} these two. The PIN is shown only now.</span>
-          <KeyFacts cols={2} className="[&_dd]:text-headline [&_dd]:mt-1.5 [&_dd]:font-semibold"
-            items={[['Employee ID', given.employeeId], ['First PIN', <span key="pin" className="tracking-[0.3em]">{given.pin}</span>]]} />
+          <KeyFacts cols={2} className="[&_dd]:text-headline! [&_dd]:mt-1.5! [&_dd]:font-semibold!"
+            items={[['Employee ID', given.employeeId], ['First PIN', <span key="pin" className="tracking-[0.16em]">{given.pin}</span>]]} />
           <span className="text-meta text-muted-ink text-pretty">
-            They open <span className="font-semibold text-ink">{link}</span> on their phone, type the number
-            after EMP- and this PIN, and choose their own PIN the first time. Copy message puts all of this in one text to send them.
+            {chatHref
+              ? <>Send it to the number HR has saved: <b className="text-ink">{formatPhone(target.phone)}</b>. </>
+              : 'No phone saved, so give it to them in person. '}
+            The PIN is shown only now. They choose their own when they sign in.
           </span>
         </div>
       ) : (
@@ -76,5 +72,34 @@ export function AccessModal({ target, given0, onClose, onDone }: {
         </div>
       )}
     </Modal>
+  );
+}
+
+function SignInActions({ name, message, chatHref, onClose }: { name: string; message: string; chatHref: string; onClose: () => void }): ReactElement {
+  const toast = useToast();
+
+  async function copyMessage(): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(message);
+      toast({ tone: 'success', title: 'Copied.', body: `Paste it in a private message to ${name}.` });
+    } catch {
+      toast({ tone: 'warning', title: 'Could not copy. Give them the ID and PIN by hand.' });
+    }
+  }
+
+  return (
+    <>
+      <Button size="sm" variant="tertiary" className={FULL_WIDTH_ON_PHONE} onClick={onClose}>Done</Button>
+      <Button size="sm" variant={chatHref ? 'secondary' : 'primary'} className={FULL_WIDTH_ON_PHONE}
+        onClick={() => void copyMessage()}>
+        Copy message
+      </Button>
+      {chatHref && (
+        <ButtonLink size="sm" variant="primary" className={FULL_WIDTH_ON_PHONE} icon={<MessageCircle size={16} aria-hidden />}
+          href={`${chatHref}?text=${encodeURIComponent(message)}`} target="_blank" rel="noopener noreferrer">
+          Send on WhatsApp
+        </ButtonLink>
+      )}
+    </>
   );
 }

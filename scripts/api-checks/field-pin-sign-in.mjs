@@ -5,7 +5,7 @@
 //   node scripts/dev-pglite.mjs   (leave running), a local server on it (wrangler pages dev dist with
 //   CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE pointing at it), then
 //   API_BASE=http://localhost:8788 DB_URL=postgres://pos_app:local@127.0.0.1:55441/postgres node scripts/api-checks/field-pin-sign-in.mjs
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { readFileSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -169,6 +169,46 @@ r = await call(opsStaff, 'PATCH', `/api/housekeeping/cleaners/${cleanerId}`, { e
 r = await call(opsMgr, 'POST', `/api/housekeeping/cleaners/${cleanerId}/access`, {});
 const [back] = await db('SELECT id, employee_id, is_active FROM users WHERE id = $1', u.id);
 check('back in-house, Give app access reopens the same login and employee ID', r.status === 200 && r.json.userId === u.id && r.json.employeeId === employeeId && back.is_active === 1, { r, back });
+
+// Forgot PIN (migration 0531).
+const forgot = (body) => call(null, 'POST', '/api/auth/forgot-pin', body);
+const requestsOf = () => db('SELECT requested_at FROM pin_requests WHERE user_id = $1', u.id);
+r = await forgot({ employeeId: 'EMP-99999' });
+check('forgot PIN, unknown ID (404)', r.status === 404 && r.json.error?.code === 'NO_WORKER', r);
+r = await forgot({ employeeId });
+check('no email saved: the office is asked, last 3 digits of the phone', r.status === 200 && r.json.outcome === 'office' && r.json.phoneEnding === '789', r);
+const [asked] = await requestsOf();
+r = await forgot({ employeeId: number });
+const again = await requestsOf();
+check('asked twice: one request, first time kept', r.status === 200 && again.length === 1 && again[0].requested_at === asked?.requested_at, { r, again });
+r = await call(mgmt, 'GET', '/api/employees/pin-requests');
+const listed = r.json.data?.find(x => x.userId === u.id);
+check('management sees the request, with no pay or bank fields', r.status === 200 && listed?.employeeId === employeeId && !('basicSalarySen' in listed) && !('bankAccount' in listed), r);
+r = await call(opsStaff, 'GET', '/api/employees/pin-requests');
+check('operations staff cannot see PIN requests (403)', r.status === 403, r);
+r = await call(mgmt, 'GET', '/api/nav/badges');
+check('bell alert for the waiting worker', r.json.alerts?.[0]?.key === 'pin_requests' && r.json.alerts[0].count >= 1, r.json.alerts);
+r = await call(opsMgr, 'POST', `/api/housekeeping/cleaners/${cleanerId}/access`, {});
+check('New PIN clears the request', r.status === 200 && (await requestsOf()).length === 0, r);
+const resetPin = r.json.pin;
+await forgot({ employeeId });
+r = await call(null, 'POST', '/api/auth/login-pin', { employeeId, pin: resetPin });
+check('signing in clears the request', r.status === 200 && (await requestsOf()).length === 0, r);
+await db('UPDATE users SET email = $1 WHERE id = $2', `pin${stamp}@local.test`, u.id);
+r = await forgot({ employeeId, toOffice: true });
+check('email saved but the office is chosen', r.status === 200 && r.json.outcome === 'office', r);
+
+const token = randomUUID();
+await db(`INSERT INTO password_reset_tokens (token_hash, user_id, expires_at, created_at) VALUES ($1, $2, $3, $4)`,
+  createHash('sha256').update(token).digest('hex'), u.id, new Date(Date.now() + 36e5).toISOString(), new Date().toISOString());
+r = await call(null, 'GET', `/api/auth/reset-password?token=${token}`);
+check('the link names the employee ID', r.status === 200 && r.json.employeeId === employeeId, r);
+r = await call(null, 'POST', '/api/auth/reset-password', { token, password: '123456' });
+check('link: an easy PIN is refused (422)', r.status === 422 && r.json.error?.fields?.password === 'Too easy to guess', r);
+r = await call(null, 'POST', '/api/auth/reset-password', { token, password: '640275' });
+check('link: a good PIN signs in and clears the request', r.status === 200 && r.json.user?.employeeId === employeeId && (await requestsOf()).length === 0, r);
+r = await call(null, 'GET', `/api/auth/reset-password?token=${token}`);
+check('a used link says so (PIN_LINK_EXPIRED)', r.status === 400 && r.json.error?.code === 'PIN_LINK_EXPIRED', r);
 
 console.log(fails ? `${fails} FAILED` : 'all passed');
 process.exit(fails ? 1 : 0);

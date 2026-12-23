@@ -383,6 +383,7 @@
  "POST /api/attendance": "AFFFFFFU",
  "POST /api/auth/change-password": "AAAAAAAU",
  "POST /api/auth/forgot-password": "AAAAAAAA",
+ "POST /api/auth/forgot-pin": "AAAAAAAA",
  "POST /api/auth/login": "AAAAAAAA",
  "POST /api/auth/login-2fa": "UUUUUUUU",
  "POST /api/auth/login-pin": "AAAAAAAA",

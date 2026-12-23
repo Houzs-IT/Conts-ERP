@@ -43,6 +43,12 @@ Backend must increment `users.failed_attempts`, set `locked_until = now() + 15 m
 ### POST /api/auth/forgot-password
 `{ "email": "..." }` → **200 always**, body `{ "ok": true }`. Never disclose account existence. Token hashed into `password_reset_tokens`, 60 minute expiry.
 
+### POST /api/auth/forgot-pin
+`{ "employeeId": "EMP-041", "toOffice": false }` → **200** `{ "outcome": "emailed", "email": "h•••@gmail.com" }` or `{ "outcome": "office", "phoneEnding": "152" }` (`null` with no usable phone). `toOffice` skips the email. **404 `NO_WORKER`**, **403 `INACTIVE`**, **429 `TOO_MANY`** (3 links in 15 minutes) or `TOO_MANY_ATTEMPTS`, **503 `NOT_MIGRATED`** before migration 0531.
+
+### GET /api/employees/pin-requests
+→ **200** `{ "data": [{ "userId", "requestedAt", "name", "phone", "employeeId", "cleanerId", "technicianId", "renovatorId", "cleanerActive", "technicianActive" }] }`, oldest first. Management and operations managers only, else **403**.
+
 ### POST /api/auth/reset-password
 `{ "token": "...", "password": "..." }` → **200** signs the user in. **410 `TOKEN_EXPIRED`** → UI offers "Request a new link".
 

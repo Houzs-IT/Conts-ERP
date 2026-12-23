@@ -304,6 +304,7 @@ export const CATALOG: readonly CatalogEntry[] = [
   { id: 'ai_connector_me_revoke', method: 'POST', path: '/api/ai-connector/me/revoke', module: 'system', tier: 'excluded', summary: 'Disconnect one of the person\'s AI apps', need: [], body: ['tokenId'], reason: 'The AI Connector\'s own tokens.' },
   { id: 'auth_change_password', method: 'POST', path: '/api/auth/change-password', module: 'system', tier: 'excluded', summary: 'Change own password', need: [], body: ['password'], reason: 'Sign-in address.' },
   { id: 'auth_forgot_password', method: 'POST', path: '/api/auth/forgot-password', module: 'system', tier: 'excluded', summary: 'Forgot password', need: [], body: ['email'], reason: 'Sign-in address (public).' },
+  { id: 'auth_forgot_pin', method: 'POST', path: '/api/auth/forgot-pin', module: 'system', tier: 'excluded', summary: 'Forgot PIN', need: [], body: ['employeeId', 'toOffice'], reason: 'Sign-in address (public).' },
   { id: 'auth_login', method: 'POST', path: '/api/auth/login', module: 'system', tier: 'excluded', summary: 'Sign in', need: [], body: ['email', 'password'], reason: 'Sign-in address (public).' },
   { id: 'auth_login_2fa', method: 'POST', path: '/api/auth/login-2fa', module: 'system', tier: 'excluded', summary: 'Second sign-in step', need: [], body: ['challenge', 'code'], reason: 'Sign-in address (public).' },
   { id: 'auth_login_pin', method: 'POST', path: '/api/auth/login-pin', module: 'system', tier: 'excluded', summary: 'Field app PIN sign-in', need: [], body: ['pin', 'employeeId'], reason: 'Sign-in address (public).' },
