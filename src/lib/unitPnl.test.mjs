@@ -22,12 +22,20 @@ test("the company's share of a late change from a locked month: its own line, in
   assert.equal(b.company - a.company, 2500);
   assert.equal(b.operating, a.operating);
   assert.equal(b.owner, a.owner);
-  assert.deepEqual(LINE_KEYS.slice(-3), ['owner', 'late', 'company']);
+  assert.deepEqual(LINE_KEYS.slice(-4), ['owner', 'late', 'companyPaid', 'company']);
   const r = row({ late: 2500 });
   const o = overallFigures({ contract: r.contract, revenue: r.gross, cleaning: r.cleaning, utilities: r.electricity + r.water + r.internet + r.sewerage,
     electricity: r.electricity, water: r.water, internet: r.internet, sewerage: r.sewerage, additional: r.other, misc: r.misc,
     ownerPct: r.ownerPct, ltGrr: r.ltGrr, o2: 0, nights: r.nights, days: r.days, late: r.late });
   assert.equal(b.company, o.gainLoss);
+});
+test('a cost the company bears itself: its own line below the owner, off what the company keeps, the owner the same', () => {
+  const a = pnl(row()), b = pnl(row({ companyPaid: 8500 }));
+  assert.equal(a.companyPaid, 0);
+  assert.equal(b.companyPaid, 8500);
+  assert.equal(a.company - b.company, 8500);
+  assert.equal(b.operating, a.operating);
+  assert.equal(b.owner, a.owner);
 });
 test('operating profit equals the statement GP (gross less deductions)', () => {
   const r = row(); const p = pnl(r);
