@@ -88,14 +88,16 @@ any await.
 
 **How to spot it.** Save stays enabled while the request is in flight, or the lock is set after the first await. A
 create or payment endpoint without an `Idempotency-Key`, or a key kept after a refusal so the corrected save is
-refused.
+refused. Or code that sends a write again after a lost connection: the first one may have been saved and only its
+answer lost.
 
 **Examples.** H 68554fd7c (the same transfer booked twice on an SO, 2 s apart). K a8ee3a316 (PO, GRN and PI create
 screens send an idempotency key). C 4c48a0a6, 4080c64c (refused saves release their key).
 
 **How we guard it.** Create and payment screens send one content-bound key per form (`lib/idempotency`); routes
 release it on every refusal before the first write. Buttons are disabled from press until everything after the
-request settles.
+request settles. The server sends a write again only when the database refused the connection before it ran
+(`db/retryingSql.ts`), and a lost save answers in words the screens do not resend (`humanizeError`).
 
 ## 8. Slow save (timeout, 504)
 

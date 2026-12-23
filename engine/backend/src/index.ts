@@ -8,7 +8,7 @@ import type { Env } from "./types";
 import { GIT_SHA, resolveBuildSha } from "./build-info";
 import { restKeyClaims, restUrlRef } from "./db/rest-key-claims";
 import { auth, requirePermission, requireAnyPermission, requireScmAccess } from "./middleware/auth";
-import { TRANSIENT_CONN_RE } from "./db/d1-compat";
+import { TRANSIENT_CONN_RE } from "./db/retryingSql";
 // Ported 2990's SCM modules (furniture supply chain). Talk to the `scm` Postgres
 // schema via supabase-js; namespaced under /api/scm/*, owner-only during the port.
 import scmApp from "./scm";
@@ -607,13 +607,17 @@ app.route("/api/scm", scmApp);
 // or "CONNECTION_CLOSED" leaks seen during the cutover). Full error still goes
 // to wrangler tail for us. HTTPException (thrown with an intended status) passes
 // through untouched.
-function humanizeError(err: Error): { status: 500 | 503; message: string } {
+export function humanizeError(err: Error, method: string): { status: 500 | 503; message: string } {
   const m = String(err?.message ?? err);
   // Transient connection failures (cold-start hang, pooler connection cap,
   // dropped/reaped socket, cross-context I/O) -> 503 "try again". Shares ONE
-  // matcher with the retry layer (d1-compat TRANSIENT_CONN_RE) so the two can
+  // matcher with the retry layer (retryingSql TRANSIENT_CONN_RE) so the two can
   // never drift apart, and the frontend retries idempotent GETs on 503 — so
   // these self-heal instead of surfacing as a dead-end "Something went wrong".
+  // Both clients send a save again by themselves on "briefly unavailable", and
+  // this one may already have gone through, so only a read answers with it.
+  if (TRANSIENT_CONN_RE.test(m) && method !== "GET" && method !== "HEAD")
+    return { status: 503, message: "The database is not answering, so this may not have gone through. Check before you try it again." };
   if (TRANSIENT_CONN_RE.test(m))
     return { status: 503, message: "The database is briefly unavailable. Please try again in a moment." };
   if (/operator does not exist|column .* does not exist|relation .* does not exist|syntax error|invalid input syntax|violates .* constraint|duplicate key/i.test(m))
@@ -629,7 +633,7 @@ app.onError((err, c) => {
     typeof anyErr.getResponse === "function"
       ? anyErr.getResponse()
       : (() => {
-          const { status, message } = humanizeError(err);
+          const { status, message } = humanizeError(err, c.req.method);
           return c.json({ error: message }, status);
         })();
   // The cors() middleware sets Access-Control-Allow-Origin in its post-next()
