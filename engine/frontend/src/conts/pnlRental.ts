@@ -41,27 +41,37 @@ export type RentalSplit = {
   /** Of the additional deductions, contractors' repairs; the technicians' jobs at their department charge. Both are Maintenance's income. */
   repairsSen: number;
   jobsSen: number;
-  /** The payments owners paid back (O2), by the account they were booked on; and the owner charges and credits that take back none. */
+  /** The payments owners paid back (O2), by the account they were booked on, below zero what they paid for us; what the
+      ledger's own entries for them have on those accounts already, signed the same; and the charges and credits for no
+      payment of Rental's. */
   paidBack: PaidBack[];
+  booked: PaidBack[];
   o2Left: { chargesSen: number; creditsSen: number };
 };
 
 const sumOf = (list: readonly ColumnFigures[]): ColumnFigures =>
   Object.fromEntries(FIGURES.map((f) => [f, list.reduce((n, x) => n + x[f], 0)])) as ColumnFigures;
 
+/** One entry for each account, in order. */
+function byAccount(list: readonly PaidBack[]): PaidBack[] {
+  const of = new Map<string, PaidBack>();
+  for (const x of list) of.set(x.code, { ...x, amountSen: x.amountSen + (of.get(x.code)?.amountSen ?? 0) });
+  return [...of.values()].sort((a, b) => a.code.localeCompare(b.code));
+}
+const sumBack = (list: readonly PaidBack[]): number => list.reduce((n, x) => n + x.amountSen, 0);
+
 /** Months added together. A unit left out in several months is one unit: the most of any month. */
 export function addSplits(list: readonly RentalSplit[]): RentalSplit {
   const add = (of: (s: RentalSplit) => number): number => list.reduce((n, s) => n + of(s), 0);
   const most = (of: (s: RentalSplit) => number): number => Math.max(0, ...list.map(of));
-  const back = new Map<string, PaidBack>();
-  for (const x of list.flatMap((s) => s.paidBack)) back.set(x.code, { ...x, amountSen: x.amountSen + (back.get(x.code)?.amountSen ?? 0) });
   return {
     columns: Object.fromEntries(COLUMNS.map((k) => [k, sumOf(list.map((s) => s.columns[k]))])) as RentalSplit["columns"],
     leftOut: { own: most((s) => s.leftOut.own), none: most((s) => s.leftOut.none) },
     cleaning: { internalSen: add((s) => s.cleaning.internalSen), cleans: add((s) => s.cleaning.cleans), noCost: add((s) => s.cleaning.noCost) },
     repairsSen: add((s) => s.repairsSen),
     jobsSen: add((s) => s.jobsSen),
-    paidBack: [...back.values()].sort((a, b) => a.code.localeCompare(b.code)),
+    paidBack: byAccount(list.flatMap((s) => s.paidBack)),
+    booked: byAccount(list.flatMap((s) => s.booked)),
     o2Left: { chargesSen: add((s) => s.o2Left.chargesSen), creditsSen: add((s) => s.o2Left.creditsSen) },
   };
 }
@@ -74,9 +84,9 @@ const allOf = (s: RentalSplit): ColumnFigures => sumOf(COLUMNS.map((k) => s.colu
 
 /* ── The department's own lines, from the ledger ────────────────────────── */
 
-/* The accounts the Unit report has the figures of: the stays and the rents; the units' utilities; their cleaning; what
-   owners are paid. Every other account of Rental's is the department's own. */
-const UNIT_INCOME = new Set(["550-0000", "550-0010", "550-0020", "550-0030", "550-0040", "550-0050", "550-0060", "550-0070"]);
+/* The accounts the Unit report has the figures of: the stays, the rents and the fees; the units' utilities; their
+   cleaning; what owners are paid. Every other account of Rental's is the department's own. */
+const UNIT_INCOME = new Set(["550-0000", "550-0010", "550-0020", "550-0030", "550-0040", "550-0050", "550-0060", "550-0070", "550-0100"]);
 const UTILITIES = new Set(["650-0010", "650-0020", "650-0030", "650-0130"]);
 const CLEANING = new Set(["650-0040", "670-0000"]);
 const OWNERS = new Set(["651-0000", "652-0000"]);
@@ -110,22 +120,27 @@ function recut(lines: readonly FlatLine[], amountOf: (account: FlatLine) => numb
   return out.reverse();
 }
 
-/** What Rental earns and spends of its own. A payment owners paid back comes off its account, on a line of its own when
-    the period has none for it; `back`: what was taken off. One on an account of the units' is on neither side of the page:
-    the Unit report's figure has not the payment. */
-function departmentLines(split: RentalSplit, ledger: readonly FlatLine[]): { income: FlatLine[]; expenses: FlatLine[]; back: PaidBack[] } {
-  const back = split.paidBack.filter((x) => !UNIT_COSTS.has(x.code));
-  const left = new Map(back.map((x) => [x.code, x]));
-  const expenses = recut(inBlocks(ledger, COST_BLOCKS), (l) => {
-    if (UNIT_COSTS.has(l.code ?? "")) return null;
-    const x = left.get(l.code ?? "");
-    left.delete(l.code ?? "");
-    return l.amountSen === 0 && !x ? null : l.amountSen - (x?.amountSen ?? 0);
-  });
-  for (const x of left.values()) expenses.push({ id: `back:${x.code}`, label: `${x.code} · ${x.name}`, kind: "row", depth: 1, amountSen: 0 - x.amountSen, pct: null, code: x.code });
+/** What Rental earns and spends of its own. What owners paid back comes off the account of the payment, and what they paid
+    for us goes onto its own: a line of its own when the period has none for it. The ledger's entries for the same (`booked`,
+    written when a month is made final) are put back first, so the page says the same before that and after. One on an
+    account of the units' is on neither side of the page: the Unit report's figure has not the payment. */
+function departmentLines(split: RentalSplit, ledger: readonly FlatLine[]): { income: FlatLine[]; expenses: FlatLine[]; back: PaidBack[]; booked: PaidBack[] } {
+  const [back, booked] = [split.paidBack, split.booked].map((list) => list.filter((x) => !UNIT_COSTS.has(x.code))) as [PaidBack[], PaidBack[]];
+  const left = new Map([...booked, ...back].map((x) => [x.code, x.name]));
+  const shown = (code: string, ledgerSen: number): number | null => {
+    left.delete(code);
+    const paidSen = ledgerSen + (booked.find((x) => x.code === code)?.amountSen ?? 0);
+    const off = back.find((x) => x.code === code);
+    return paidSen === 0 && !off ? null : paidSen - (off?.amountSen ?? 0);
+  };
+  const expenses = recut(inBlocks(ledger, COST_BLOCKS), (l) => (UNIT_COSTS.has(l.code ?? "") ? null : shown(l.code ?? "", l.amountSen)));
+  for (const [code, name] of [...left]) {
+    const amountSen = shown(code, 0);
+    if (amountSen !== null) expenses.push({ id: `back:${code}`, label: `${code} · ${name}`, kind: "row", depth: 1, amountSen, pct: null, code });
+  }
   return {
     income: recut(inBlocks(ledger, INCOME_BLOCKS), (l) => (UNIT_INCOME.has(l.code ?? "") || l.amountSen === 0 ? null : l.amountSen)),
-    expenses, back,
+    expenses, back, booked,
   };
 }
 
@@ -193,20 +208,27 @@ export function splitTilesOf(split: RentalSplit): Tiles {
 
 const rm = (sen: number): string => `RM ${fmtSenPlain(sen)}`;
 const units = (n: number): string => `${n} ${n === 1 ? "unit" : "units"}`;
+/** Owner charges and credits in words, without the one there is none of; empty when there is neither. */
+const o2Words = (chargesSen: number, creditsSen: number): string =>
+  [...(chargesSen ? [`charges of ${rm(chargesSen)}`] : []), ...(creditsSen ? [`credits of ${rm(creditsSen)}`] : [])].join(" and ");
 
 /** How the page says its figures are worked out, and what it leaves out. `several`: the period is more than a month. */
 export function recordsNotes(split: RentalSplit, several: boolean): string[] {
   const { leftOut, cleaning: { noCost }, o2Left } = split;
-  const back = split.paidBack.filter((x) => !UNIT_COSTS.has(x.code));
+  const accounts = (ofUnits: boolean, forUs: boolean) => split.paidBack.filter((x) => UNIT_COSTS.has(x.code) === ofUnits && x.amountSen < 0 === forUs);
+  const codes = (list: readonly PaidBack[]): string => list.map((x) => x.code).sort().join(", ");
+  const [back, forUs, unitsBack, unitsForUs] = [accounts(false, false), accounts(false, true), accounts(true, false), accounts(true, true)];
   const out = [...(leftOut.own ? [`${units(leftOut.own)} kept for the company's own use`] : []), ...(leftOut.none ? [`${units(leftOut.none)} with no contract that month`] : [])];
-  const o2 = [...(o2Left.chargesSen ? [`charges of ${rm(o2Left.chargesSen)}`] : []), ...(o2Left.creditsSen ? [`credits of ${rm(o2Left.creditsSen)}`] : [])];
+  const o2 = o2Words(o2Left.chargesSen, o2Left.creditsSen);
   return [
     "Down to Operator income: the Unit report's figures, each unit in the column of its contract that month. Operator income is the report's Operator share / Rent Income, before the agent's cut.",
     "Below it, in Total rental alone: Rental's own accounts in the ledger, the ones the Unit report has no figure for.",
-    ...(back.length ? [`${rm(back.reduce((n, x) => n + x.amountSen, 0))} that owners paid back (O2) is off the accounts the payments were booked on: ${back.map((x) => x.code).join(", ")}.`] : []),
+    ...(back.length ? [`${rm(sumBack(back))} that owners paid back (O2) is off the accounts the payments were booked on: ${codes(back)}.`] : []),
+    ...(forUs.length ? [`${rm(0 - sumBack(forUs))} that owners paid for us (O2) is on the accounts it is for: ${codes(forUs)}.`] : []),
     ...(out.length ? [`In no column${several ? ", in the month with the most of them" : ""}: ${out.join(" and ")}.`] : []),
     ...(noCost ? [`${noCost} finished ${noCost === 1 ? "clean has" : "cleans have"} no internal cost, so nothing is taken off for ${noCost === 1 ? "it" : "them"}.`] : []),
-    ...(o2.length ? [`Other owner ${o2.join(" and ")} (O2) take back no payment of Rental's, so they are on no line here.`] : []),
+    ...(unitsBack.length + unitsForUs.length ? [`Owner ${o2Words(sumBack(unitsBack), 0 - sumBack(unitsForUs))} (O2) on the units' own accounts are on no line here: ${codes([...unitsBack, ...unitsForUs])}.`] : []),
+    ...(o2 ? [`Other owner ${o2} (O2) take back no payment of Rental's, so they are on no line here.`] : []),
   ];
 }
 
@@ -215,13 +237,13 @@ export function recordsNotes(split: RentalSplit, several: boolean): string[] {
 export const COMPARISON_COLUMN: SideColumn = { key: "total", label: "Total rental" };
 
 /** From this page's last profit to Rental's in the ledger (its line on Overall): what each step adds, a minus in brackets.
-    Income, utilities and owners are in both, at two amounts; the rest is on one side alone. `ledger`: as recordsLines'. */
+    Income, utilities, owners and what owners paid back are in both, at two amounts; the rest is on one side alone.
+    `ledger`: as recordsLines'. */
 export function ledgerComparison(split: RentalSplit, ledger: readonly FlatLine[]): MonthlyLine[] {
   const all = allOf(split);
   const costs = inBlocks(ledger, COST_BLOCKS);
   const cleaningSen = sumRows(costs, CLEANING);
-  const { back } = departmentLines(split, ledger);
-  const backSen = back.reduce((n, x) => n + x.amountSen, 0);
+  const { back, booked } = departmentLines(split, ledger);
   const step = (id: string, label: string, kind: MonthlyLine["kind"], depth: number, amountSen: number): MonthlyLine => line(`cmp:${id}`, label, kind, depth, inTotal(amountSen));
   /* The Unit report's amount goes out and the ledger's comes in; a cost the other way round. */
   const both = (id: string, label: string, reportSen: number, ledgerSen: number): MonthlyLine[] => [
@@ -238,7 +260,7 @@ export function ledgerComparison(split: RentalSplit, ledger: readonly FlatLine[]
     step("cleans", "The cleans' internal cost, which is not booked", "row", 1, split.cleaning.internalSen),
     step("repairs", "Contractors' repairs, on the Maintenance page", "row", 1, split.repairsSen),
     ...(split.jobsSen ? [step("jobs", "Maintenance's jobs, which are not booked", "row", 1, split.jobsSen)] : []),
-    ...(backSen ? [step("back", "Payments owners paid back (O2), off the expenses here", "row", 1, 0 - backSen)] : []),
+    ...(back.length + booked.length ? both("back", "Payments owners paid back (O2)", 0 - sumBack(back), sumBack(booked)) : []),
     step("ledger", "Rental's net profit in the ledger, as on Overall", "net", 0, ledger.find((l) => l.id === "net:net")?.amountSen ?? 0),
   ];
 }

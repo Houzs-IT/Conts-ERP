@@ -23,6 +23,8 @@
 //   POST /utility-bills/*          scanned utility bills from Property OS (utility-bill-routes.ts; office staff)
 //   /cleaning-invoices/*           outside cleaning jobs billed and paid, from Property OS (cleaning-billing.ts; office staff)
 //   /airbnb-journals               an Airbnb payout's journal entry, from Property OS (airbnb-journal.ts; office staff)
+//   /owner-ledger/*                what owners are owed: the bills they paid for us, and each month's Make final, from
+//                                  Property OS (owner-ledger-routes.ts; office staff)
 //   GET  /finance-waiting          how many payment requests and claims wait for finance to pay (office staff; Property
 //                                  OS shows it on the Payment requests menu entry only to those who open the Ledger)
 //   GET  /formal-invoices          my requests and receipts whose formal invoice finance asked for, or that wait for
@@ -30,6 +32,7 @@
 //   POST /requests/:id/formal-invoice, /receipts/:id/formal-invoice   { files } send it
 import { cleaningBillingRoutes } from './cleaning-billing';
 import { airbnbJournalRoutes } from './airbnb-journal';
+import { ownerLedgerRoutes } from './owner-ledger-routes';
 import { paginateAll } from '../scm/lib/paginate-all';
 import { Hono } from 'hono';
 import { requireActiveCompanyId } from '../scm/lib/companyScope';
@@ -560,5 +563,6 @@ export function myClaimsRouter(source: 'session' | 'forward') {
   if (source === 'forward') renoReviewRoutes(r);
   if (source === 'forward') cleaningBillingRoutes(r);
   if (source === 'forward') airbnbJournalRoutes(r);
+  if (source === 'forward') ownerLedgerRoutes(r);
   return r;
 }

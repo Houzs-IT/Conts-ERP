@@ -3,7 +3,7 @@ import { requireSession } from '../../../../../_lib/auth';
 import { isExpenseLocked, isUtility, utilityDeduction } from '../../../../../_lib/expenses';
 import { DEMO_NOTHING_SENT, forwardClaims } from '../../../../../_lib/claimsForward';
 import { billsOnRequest, requestState, RETURNED } from '../../../../../_lib/utilityRequests';
-import { editNotices, keptCostProblem, o2Date, unitLabel } from '../../../../../_lib/lockGuards';
+import { editNotices, keptCostProblem, o2Date, ownerLinesOf, unitLabel } from '../../../../../_lib/lockGuards';
 import { costStageOf } from '../../../../../_lib/stageLocks';
 
 const lastDay = (ym: string) => { const [y, m] = ym.split('-').map(Number); return new Date(Date.UTC(y!, m!, 0)).toISOString().slice(0, 10); };
@@ -44,12 +44,9 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   const kept = await keptCostProblem(env, id);
   if (kept) return fail('PERIOD_LOCKED', kept, 409);
 
-  const lines = await one<{ n: number; frozen: number }>(env, `
-    SELECT count(*)::int AS n, count(*) FILTER (WHERE a.state = 'settled' OR (s.id IS NOT NULL AND s.state <> 'provisional')
-      OR EXISTS (SELECT 1 FROM owner_report_locks k WHERE k.stage = 'o2' AND k.frozen->'adjustments' @> jsonb_build_array(jsonb_build_object('id', a.id))))::int AS frozen
-    FROM owner_adjustments a LEFT JOIN owner_statements s ON s.id = a.statement_id WHERE a.expense_id = ?`, id);
-  if (lines?.frozen) return fail('LOCKED', 'The owner’s lines for this bill are on a closed owner statement, so it stays on its unit.', 409);
-  if (lines?.n && !unit.owner_id) return fail('VALIDATION', 'That unit has no owner to put this bill’s owner lines on.', 422, { unitId: 'This unit has no owner.' });
+  const lines = await ownerLinesOf(env, id);
+  if (lines.closed) return fail('LOCKED', 'The owner’s lines for this bill are on a closed owner statement, so it stays on its unit.', 409);
+  if (lines.n && !unit.owner_id) return fail('VALIDATION', 'That unit has no owner to put this bill’s owner lines on.', 422, { unitId: 'This unit has no owner.' });
 
   const month = cur.incurred_on.slice(0, 7);
   const there = await one(env, `SELECT 1 AS x FROM expenses WHERE unit_id = ? AND category = ? AND coalesce(reference, '') = coalesce(?, '') AND incurred_on >= ? AND incurred_on <= ? AND id <> ? LIMIT 1`,
@@ -76,7 +73,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   const occurredOn = unit.owner_id ? (await o2Date(env, unit.owner_id, to, `${deductMonth}-01`)).occurredOn : null;
   const account = await transaction(env, async tx => {
     await run(tx, 'UPDATE expenses SET unit_id = ?, deduct_month = ?, rolled = ? WHERE id = ?', to, deductMonth, rolled, id);
-    if (lines?.n) {
+    if (lines.n) {
       await run(tx, 'UPDATE owner_adjustments SET unit_id = ?, owner_id = ?, occurred_on = ?, statement_id = NULL, updated_at = ? WHERE expense_id = ?', to, unit.owner_id, occurredOn, at, id);
     }
     if (cur.receipt_document_id) await run(tx, 'UPDATE documents SET unit_id = ? WHERE id = ? AND unit_id = ?', to, cur.receipt_document_id, cur.unit_id);

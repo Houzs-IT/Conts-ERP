@@ -45,6 +45,8 @@ export type ApInvoiceHeader = {
   status: string; notes: string | null; posted_at: string | null; posted_by: string | null;
   /** Conts (chew, 15 Nov 2026): the payment request it was made from, and a quotation not yet replaced by its formal invoice. */
   payment_request_id?: string | null; provisional?: boolean;
+  /** Conts: the month whose Make final this bill to owners is kept in line with; paid here, changed on the Unit report. */
+  owner_month?: string | null;
 };
 export type ApInvoiceLine = {
   id: string; line_no: number; description: string | null; debit_account_code: string; amount_sen: number;

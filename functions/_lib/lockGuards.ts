@@ -100,6 +100,13 @@ export async function keptCostProblem(env: Env, costId: string): Promise<string 
   return kept ? refusedText(kept.stage, await unitLabel(env, kept.unit_id), monthLabel(kept.month)) : null;
 }
 
+/** The owner lines (O2) a bill made: a bill the owner paid gives one back, days outside the contract or the owner's own
+ *  part take one. `closed` = settled, on a statement that is not a draft, or kept by an O2 lock: the bill then stays. */
+export const ownerLinesOf = async (env: Env, expenseId: string) => (await one<{ n: number; closed: number }>(env, `
+  SELECT count(*)::int AS n, count(*) FILTER (WHERE a.state = 'settled' OR (s.id IS NOT NULL AND s.state <> 'provisional')
+    OR EXISTS (SELECT 1 FROM owner_report_locks k WHERE k.stage = 'o2' AND k.frozen->'adjustments' @> jsonb_build_array(jsonb_build_object('id', a.id))))::int AS closed
+  FROM owner_adjustments a LEFT JOIN owner_statements s ON s.id = a.statement_id WHERE a.expense_id = ?`, expenseId))!;
+
 /* O2 (owner adjustments). A statement being built for a month whose O2 is locked takes only what the lock kept
    (ownerStatement.ts computeMonth); these keep the dates of that month still, so the history reads the same. */
 
