@@ -36,6 +36,13 @@ const AUTO_JOBS = 'The automatic pass-key and cleaning jobs the reservation made
 
 export const WRITE_OVERRIDES: Readonly<Record<string, WriteOverride>> = {
   // internal recompute
+  // Carding the 34, 24 Dec 2026: these end the person's own sign-ins exactly as the three PATCH routes below do, and
+  // were shut only because nobody had written them down here. Their cards say in plain words that the person is
+  // signed out everywhere and must sign in again.
+  'POST /api/users': { allowDelete: { tables: ['user_sessions'], why: 'internal recompute', reason: `${SESSIONS} A new account has none yet: the call is made all the same, so the id can never carry an old one.` } },
+  'PATCH /api/users/:id': { allowDelete: { tables: ['user_roles', 'user_sessions'], why: 'internal recompute', reason: `${SESSIONS} The extra desk roles are written again from the position this saves.` } },
+  'POST /api/housekeeping/cleaners/:id/access': { allowDelete: { tables: ['user_sessions'], why: 'internal recompute', reason: SESSIONS } },
+  'POST /api/maintenance/technicians/:id/access': { allowDelete: { tables: ['user_sessions'], why: 'internal recompute', reason: SESSIONS } },
   'PATCH /api/employees/renovators/:id': { allowDelete: { tables: ['user_sessions'], why: 'internal recompute', reason: SESSIONS } },
   'PATCH /api/housekeeping/cleaners/:id': { allowDelete: { tables: ['user_sessions'], why: 'internal recompute', reason: SESSIONS } },
   'PATCH /api/maintenance/technicians/:id': { allowDelete: { tables: ['user_sessions'], why: 'internal recompute', reason: SESSIONS } },

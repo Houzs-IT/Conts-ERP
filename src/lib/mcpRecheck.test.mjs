@@ -249,7 +249,7 @@ test('owner, 23 Dec 2026: an opened route whose handler deletes rows with no car
   const silent = open.filter(e => C.deletesRowsUnallowed(e.method, e.path) && !e.removal);
   assert.deepEqual(silent.map(e => e.id), [], 'every one of these must be excluded, not opened');
   // The worst of them, by name: the national holidays, the owner adjustments, the whole account set.
-  for (const id of ['statements_unlock_final', 'airbnb_recon_undo', 'users_update', 'users_access_set', 'departments_update']) {
+  for (const id of ['statements_unlock_final', 'airbnb_recon_undo', 'users_access_set']) {
     const e = C.catalogEntry(id);
     assert.equal(e.tier, 'excluded', id);
     assert.equal(e.reason, O.UNCARDED_DELETE_REASON, id);
@@ -417,4 +417,41 @@ test('resetAll names every permission the person holds in their own right, one b
   assert.match(e.summary, /own permissions/i);
   assert.match(e.summary, /position/i);
   assert.equal(C.catalogEntry('working_hours_set').summary, 'Save the working-hours grid: the rows in "removed" are deleted');
+});
+
+/* ---------- 14. signing someone out is said in words, since no page lists a session ---------- */
+
+test('a change that signs someone out says so on the card, and nothing of theirs is marked gone', async () => {
+  const user = { id: 'ZZTEST-U9', fullName: 'ZZTEST Alice', email: 'alice@zztest', role: 'staff', isActive: true };
+  const { st, deps } = erp({ '/api/users': { data: [user] } });
+  const r = await X.proposeChange(deps, { action_id: 'users_update', target: { id: 'ZZTEST-U9' }, changes: { isActive: false } });
+  assert.equal(r.ok, true, r.message);
+  const card = [...st.pending.values()][0].payload.removal;
+  assert.match(card.takes, /every sign-in this person has open/i);
+  assert.match(card.takes, /extra desk roles/i, 'and the roles a move to another position drops');
+  assert.equal(card.part, true);
+  assert.equal(card.permanent, false, 'they can sign in again');
+  assert.match(card.afterwards, /record itself stays/i);
+  // The person's own record is not marked as going: only the sign-ins end.
+  assert.ok(card.rows.every(x => x.after !== R.REMOVED), 'nothing of the record is marked removed');
+  assert.match(r.body.summary, /signs them out everywhere/i, 'the summary the AI reads says it too');
+  assert.equal(st.writes.length, 0);
+});
+
+test('the sign-out routes are vetted the repo\'s own way, and the department card names the roles it drops', () => {
+  // What they clear is written down in mcpWriteOverrides.ts, exactly as the sibling PATCH routes already were.
+  for (const k of ['POST /api/users', 'PATCH /api/users/:id', 'POST /api/housekeeping/cleaners/:id/access', 'POST /api/maintenance/technicians/:id/access']) {
+    const [m, p] = k.split(' ');
+    assert.equal(C.deletesRowsUnallowed(m, p), false, `${k}: its sign-in clear-out is written down`);
+    assert.equal(C.CATALOG.find(e => e.method === m && e.path === p).tier, 'high', k);
+  }
+  // A create has no record to read first, so it carries no card at all; the rest say what ends.
+  assert.equal(C.catalogEntry('users_create').removal, undefined);
+  for (const id of ['users_update', 'housekeeping_cleaners_access', 'maintenance_technicians_access']) {
+    assert.match(C.catalogEntry(id).removal.takes, /sign-in/i, id);
+  }
+  assert.match(C.catalogEntry('departments_update').removal.takes, /extra desk roles/i);
+  assert.match(C.catalogEntry('departments_update').removal.takes, /Management/);
+  // And the rule that shut them is untouched: nothing opened deletes rows with no card and no written allowance.
+  assert.deepEqual(C.CATALOG.filter(e => e.tier !== 'excluded' && C.deletesRowsUnallowed(e.method, e.path) && !e.removal).map(e => e.id), []);
 });

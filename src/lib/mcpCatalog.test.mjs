@@ -158,9 +158,11 @@ test('owner 22 Dec 2026: accounts, access, PINs, bank details and money are OPEN
   // Owner, 23 Dec 2026: an opened route whose handler deletes rows, with no card to show which ones and no vetted
   // allowance in mcpWriteOverrides.ts, is SHUT again. src/lib/mcpRecheck.test.mjs holds the whole rule.
   // user_access_set is open again since 24 Dec 2026: it carries a card naming each permission it takes off the person.
-  for (const id of ['users_create', 'users_update', 'users_access_set', 'user_category_access_set',
-    'departments_update', 'department_category_access_set', 'housekeeping_cleaners_access',
-    'maintenance_technicians_access', 'reservations_import', 'import_hostplatform_create']) {
+  // users_create and users_update are open again since 24 Dec 2026: what they clear is the person's own sign-ins,
+  // written down in mcpWriteOverrides.ts as the sibling PATCH routes already were, and the card says they are signed
+  // out everywhere. The same for the two app-access routes and the department change.
+  for (const id of ['users_access_set', 'user_category_access_set',
+    'department_category_access_set', 'reservations_import', 'import_hostplatform_create']) {
     const e = C.catalogEntry(id);
     assert.equal(e.tier, 'excluded', id);
     assert.equal(e.reason, O.UNCARDED_DELETE_REASON, id);
