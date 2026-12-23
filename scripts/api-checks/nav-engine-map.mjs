@@ -147,7 +147,7 @@ check('the engine renovation calendar keeps Calendar highlighted', M.menuPathFor
 
 // Finance as one group, its nine parts opening to their screens (owner, 2 Nov 2026; Books since 21 Dec 2026), the same in
 // both sidebars. Every engine finance screen is on that side's menu once: in Finance, except Commission (HR or HOME) and
-// AI usage (SYSTEM). The Cleaning jobs report is on no menu: it opens from the Cleaning P&L.
+// AI usage (SYSTEM).
 for (const ws of ['rental', 'supply']) {
   const fin = M.navFor('management', true).filter((g) => g.workspace === ws && g.label.startsWith('FINANCE'));
   check(`${ws}: Finance is one group`, fin.length === 1 && fin[0].label === 'FINANCE', fin.map((g) => g.label).join('|'));
@@ -156,7 +156,7 @@ for (const ws of ['rental', 'supply']) {
   const prefix = ws === 'rental' ? '/finance' : '/supply/finance';
   const onMenu = M.navFor('management', true).filter((g) => g.workspace === ws)
     .flatMap((g) => g.items.flatMap((i) => [i.path, ...(i.children ?? []).filter((c) => !c.heading).map((c) => c.path)]));
-  const missing = M.LEDGER_SCREENS.filter((s) => onMenu.filter((p) => p === `${prefix}/${s.slug}`).length !== (s.slug === 'cleaning-pnl' ? 0 : 1)).map((s) => s.slug);
+  const missing = M.LEDGER_SCREENS.filter((s) => onMenu.filter((p) => p === `${prefix}/${s.slug}`).length !== 1).map((s) => s.slug);
   check(`${ws}: every ledger screen is on the menu exactly once`, missing.length === 0, missing.join(' '));
   check(`${ws}: Payment requests is under To approve and opens the engine's payment requests`,
     parts[0]?.children?.some((c) => c.path === `${prefix}/payment-requests`) && M.ENGINE_PATH[`${prefix}/payment-requests`] === '/scm/payment-requests');

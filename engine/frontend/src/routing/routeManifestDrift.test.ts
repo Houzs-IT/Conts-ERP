@@ -104,7 +104,8 @@ describe("executable route contract", () => {
     // 212 since 2026-12-11 (Conts): +1 /scm/staff-emails (Staff emails, finance's setup).
     // 213 since 2026-12-14 (Conts): +1 /ai-actions (approve the AI Connector's high-risk changes).
     // 215 since 2026-12-18 (Conts): +1 /scm/pnl (Profit and loss by department).
-    expect(STAFF_ROUTE_PATTERNS).toHaveLength(215);
+    // 214 since 2026-12-23 (Conts): /scm/cleaning-pnl opens Profit and loss · Cleaning, so it is a redirect now.
+    expect(STAFF_ROUTE_PATTERNS).toHaveLength(214);
     expect(new Set(STAFF_ROUTE_PATTERNS).size).toBe(STAFF_ROUTE_PATTERNS.length);
     expect([...STAFF_ROUTE_PATTERNS].sort()).toEqual([...appPages].sort());
   });

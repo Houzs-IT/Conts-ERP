@@ -19,7 +19,7 @@ import { Button } from "../components/Button";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
 import { fmtSenPlain } from "../vendor/shared/format";
 import styles from "../pages/scm-v2/SalesOrderDetail.module.css";
-import { monthName } from "./CleaningPnl";
+import { monthName } from "./months";
 import { UnitPicker } from "./Pickers";
 
 export type Placement = "o2" | "deduction";

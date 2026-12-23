@@ -391,6 +391,9 @@ function Routed() {
         <Route path="/finance/statements" element={<Moved to="/owners/statements" />} />
         <Route path="/finance/statements/:id" element={<MovedStatement />} />
         <Route path="/finance/payouts" element={<Moved to="/owners/payouts" />} />
+        {/* The Cleaning P&L page became Profit and loss · Cleaning (chew, 22 Dec 2026). */}
+        <Route path="/finance/cleaning-pnl" element={<Moved to="/finance/profit-and-loss-cleaning" />} />
+        <Route path="/supply/finance/cleaning-pnl" element={<Moved to="/supply/finance/profit-and-loss-cleaning" />} />
         <Route path="/finance/approvals" element={<ApprovalsPage />} />
         {/* The same screens in the supply chain Finance group, so that sidebar stays put (finance phase 1). */}
         <Route path="/supply/finance/payables" element={<ExpensesPage />} />
