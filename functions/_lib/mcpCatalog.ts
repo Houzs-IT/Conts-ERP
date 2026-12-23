@@ -221,7 +221,10 @@ export function applyWriteRules(e: CatalogEntry): CatalogEntry {
       ...(rule.removal ? { removal: rule.removal } : {}),
       ...(rule.secret ? { secret: rule.secret } : {}),
       ...(rule.replySecret ? { replySecret: rule.replySecret } : {}),
-      ...(rule.showsSentOnly ? { showsSentOnly: rule.showsSentOnly } : {}),
+      // "Shows what is sent, and nothing else" is for a route with nothing to read. Where a page DOES read the record,
+      // that page is used, whatever the rule says (second recheck, 23 Dec 2026: an account route carried a read and
+      // then threw it away, so its card named the account by its id alone).
+      ...(rule.showsSentOnly && nothingToRead ? { showsSentOnly: rule.showsSentOnly } : {}),
       ...(allow?.ownLines?.length ? { ownLines: allow.ownLines } : {}),
       // Every offered entry says what it reads before, even when that is nothing (a run, an import, a new list).
       read: e.read ?? null,

@@ -50,6 +50,9 @@ test('owner, 23 Dec 2026: a sensitive route with no page to read first stays shu
   for (const e of C.CATALOG.filter(x => x.open)) {
     assert.equal(C.hasBeforeRead(e), true, `${e.id}: high risk with nothing to show`);
     if (e.removal) assert.ok(e.read, `${e.id}: a removal with no read`);
+    // And a route that HAS a page to read never throws it away: "shows what is sent, and nothing else" is only for a
+    // route with nothing to read (second recheck, 23 Dec 2026).
+    assert.ok(!(e.showsSentOnly && e.read), `${e.id}: carries a read and then shows only what is sent`);
   }
 });
 
