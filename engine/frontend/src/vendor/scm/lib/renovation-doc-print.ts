@@ -17,6 +17,7 @@ export interface RenoDocInfo {
     projectId: number | null;
     projectCode: string | null;
     projectName: string | null;
+    projectTitle?: string | null;
     building: string;
     unitNo: string;
     soDocNos: string[];
