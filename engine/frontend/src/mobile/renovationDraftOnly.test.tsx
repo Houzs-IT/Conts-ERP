@@ -34,7 +34,7 @@ import { MobileNewSO } from "./MobileNewSO";
 import { MobileSODetail } from "./MobileSODetail";
 
 const draft = {
-  doc_no: DOC, status: "DRAFT", so_date: "2026-12-21", debtor_name: "Ada", phone: null, version: 1, currency: "MYR",
+  doc_no: DOC, status: "DRAFT", so_date: "2026-12-21", debtor_name: "Ada", phone: "+60123456789", version: 1, currency: "MYR",
   local_total_sen: 100_000, balance_sen: 100_000, has_children: false, downstream_fully_frozen: false,
 };
 const mount = (page: React.ReactNode) =>

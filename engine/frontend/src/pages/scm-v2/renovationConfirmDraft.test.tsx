@@ -11,6 +11,8 @@ const h = vi.hoisted(() => ({
   project: null as null | { id: number; name: string; brand: string | null },
   sent: [] as Array<{ path: string; body: Record<string, unknown> }>,
   confirm: vi.fn(async (_opts: { title: string; body?: string }) => true),
+  phone: "+60123456789" as string | null,
+  prompt: vi.fn(async (_opts: { title: string }): Promise<string | null> => null),
 }));
 
 vi.mock("../../vendor/scm/lib/authed-fetch", async (orig) => ({
@@ -19,7 +21,7 @@ vi.mock("../../vendor/scm/lib/authed-fetch", async (orig) => ({
     if ((init?.method ?? "GET") !== "GET") h.sent.push({ path, body: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown> });
     if (path === "/renovation-so-info/lists") return Promise.resolve({ ready: h.isRenovation, renovationMode: h.isRenovation, propertyTypes: [], layouts: [] });
     if (path === `/renovation-so-info/so/${DOC}`) return Promise.resolve({ roomSections: [], itemRooms: {}, project: h.project, brand: { id: null, name: null }, info: EMPTY_CUSTOMER_PROPERTY });
-    if (path === `/mfg-sales-orders/${DOC}`) return Promise.resolve({ salesOrder: draft, items: [] });
+    if (path === `/mfg-sales-orders/${DOC}`) return Promise.resolve({ ...(init?.method === "PATCH" ? { ok: true, version: 2 } : { salesOrder: { ...draft, phone: h.phone }, items: [] }) });
     if (path === `/mfg-sales-orders/${DOC}/status`) return Promise.resolve({ salesOrder: { doc_no: DOC, status: "RENO_CONFIRMED" }, version: 2 });
     return new Promise(() => undefined);
   }),
@@ -38,7 +40,7 @@ vi.mock("../../vendor/scm/components/ChoiceDialog", () => ({ useChoice: () => vi
 vi.mock("../../components/scm-v2/PrintChainProvider", () => ({ usePrintDocument: () => vi.fn() }));
 vi.mock("../../vendor/scm/components/NotifyDialog", () => ({ useNotify: () => vi.fn() }));
 vi.mock("../../vendor/scm/components/ConfirmDialog", () => ({ useConfirm: () => h.confirm, usePrompt: () => vi.fn() }));
-vi.mock("../../vendor/scm/components/PromptDialog", () => ({ usePrompt: () => vi.fn() }));
+vi.mock("../../vendor/scm/components/PromptDialog", () => ({ usePrompt: () => h.prompt }));
 vi.mock("../../vendor/scm/components/PaymentsTable", () => ({ PaymentsTable: () => null }));
 vi.mock("../../vendor/scm/components/CancelRequestPanel", () => ({ CancelRequestPanel: () => null }));
 vi.mock("../renovation/ContractProjectCard", () => ({ ContractProjectCard: (p: { docNo: string; projectId: number | null }) => <div>Project card of {p.docNo}</div> }));
@@ -86,6 +88,8 @@ beforeEach(() => {
   h.isRenovation = true;
   h.project = null;
   h.sent = [];
+  h.phone = "+60123456789";
+  h.prompt.mockReset();
   h.confirm.mockReset();
   h.confirm.mockResolvedValue(true);
   vi.stubGlobal("fetch", vi.fn(() => new Promise(() => undefined)));
@@ -100,6 +104,23 @@ describe("a renovation draft on its own page", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Confirm/ }));
     await waitFor(() => expect(statusSent()).toBe("CONFIRMED"));
     expect(h.confirm.mock.calls[0]?.[0].body).toContain("It cannot go back to a draft.");
+  });
+  it("asks for the customer when it has no phone, saves it, then confirms", async () => {
+    h.phone = null;
+    h.prompt.mockResolvedValueOnce(" Lim Mei Hua ").mockResolvedValueOnce("012-345 6789");
+    mount();
+    fireEvent.click(await screen.findByRole("button", { name: /^Confirm/ }));
+    await waitFor(() => expect(statusSent()).toBe("CONFIRMED"));
+    expect(h.sent[0]).toEqual({ path: `/mfg-sales-orders/${DOC}`, body: { version: 1, debtorName: "Lim Mei Hua", phone: "+60123456789", recustomer: true } });
+    expect(h.sent[1]?.body.version).toBe(2);
+  });
+  it("stays a draft, with nothing saved, when the phone is not given", async () => {
+    h.phone = null;
+    h.prompt.mockResolvedValueOnce("Lim Mei Hua").mockResolvedValueOnce(null);
+    mount();
+    fireEvent.click(await screen.findByRole("button", { name: /^Confirm/ }));
+    await waitFor(() => expect(h.prompt).toHaveBeenCalledTimes(2));
+    expect(h.sent).toEqual([]);
   });
   it("offers no project card once it has one", async () => {
     h.project = { id: 7, name: "Project one", brand: "Brand one" };

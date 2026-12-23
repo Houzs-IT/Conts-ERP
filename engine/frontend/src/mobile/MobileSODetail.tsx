@@ -30,6 +30,7 @@ import {
 } from "../vendor/scm/lib/sales-order-queries";
 import { overlaySoLineCoverage } from "../vendor/scm/lib/so-coverage-overlay";
 import { confirmDraftQuestion } from "../conts/newContract";
+import { useCustomerForConfirm } from "../conts/useCustomerForConfirm";
 import { useSoInfoLists } from "../pages/projects/renovation/customerPropertyApi";
 import { buildVariantSummary } from "../vendor/shared/variant-summary";
 import { formatPhone } from "../vendor/shared/phone";
@@ -308,6 +309,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
   const sendAmendment = useSendAmendment();
   const rejectAmendment = useRejectAmendment();
   const withdrawAmendment = useWithdrawAmendment();
+  const askCustomerForConfirm = useCustomerForConfirm();
   const updateStatus = useUpdateMfgSalesOrderStatus(); const { cancelSo } = useSoCancelAction();
   const deleteDraft = useDeleteMfgSalesOrder();
 
@@ -415,7 +417,9 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
   /* Conts: a renovation order confirmed is a contract and there is no way back, so it is asked first (21 Dec 2026). */
   const isRenovation = useSoInfoLists().data?.ready === true;
   const confirmDraft = async () => {
-    if (!isRenovation || await confirm(confirmDraftQuestion(docNo))) await setStatus("CONFIRMED");
+    if (!h || busy) return;
+    if (isRenovation && !((await confirm(confirmDraftQuestion(docNo))) && (await askCustomerForConfirm(h)))) return;
+    await setStatus("CONFIRMED");
   };
 
   /* Discard draft (owner 2026-07-20) — hard-deletes a junk DRAFT (esp. a bad

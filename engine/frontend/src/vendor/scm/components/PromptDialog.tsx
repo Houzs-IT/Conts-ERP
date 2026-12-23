@@ -20,7 +20,7 @@
 // ----------------------------------------------------------------------------
 
 import {
-  createContext, useCallback, useContext, useState,
+  createContext, useCallback, useContext, useId, useRef, useState,
   type CSSProperties, type ReactNode,
 } from 'react';
 
@@ -86,6 +86,7 @@ export const PromptDialog = ({
 }: PromptDialogProps) => {
   const [value, setValue] = useState(defaultValue);
   const [error, setError] = useState<string | null>(null);
+  const errorId = useId();
 
   const submit = () => {
     const err = validate ? validate(value) : null;
@@ -95,12 +96,15 @@ export const PromptDialog = ({
 
   return (
     <div style={backdrop} onClick={onCancel} role="presentation">
-      <div style={card} onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+      <div style={card} onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={title}>
         <h2 style={titleStyle}>{title}</h2>
         {body != null && <p style={bodyStyle}>{body}</p>}
         {multiline ? (
           <textarea
             style={{ ...inputStyle, minHeight: 80, resize: 'vertical' }}
+            aria-label={title}
+            aria-invalid={error !== null}
+            aria-describedby={error ? errorId : undefined}
             value={value}
             placeholder={placeholder}
             autoFocus
@@ -109,6 +113,9 @@ export const PromptDialog = ({
         ) : (
           <input
             style={inputStyle}
+            aria-label={title}
+            aria-invalid={error !== null}
+            aria-describedby={error ? errorId : undefined}
             value={value}
             placeholder={placeholder}
             autoFocus
@@ -116,7 +123,7 @@ export const PromptDialog = ({
             onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } }}
           />
         )}
-        {error && <p style={errStyle}>{error}</p>}
+        {error && <p id={errorId} role="alert" style={errStyle}>{error}</p>}
         <div style={actions}>
           <button type="button" style={ghostBtn} onClick={onCancel}>{cancelLabel}</button>
           <button type="button" style={primaryBtn} onClick={submit}>{confirmLabel}</button>
@@ -135,9 +142,12 @@ const PromptContext = createContext<PromptFn | null>(null);
    PromptDialog resets its internal field state for each new prompt. */
 export function PromptProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<(PromptOpts & { id: number; resolve: (v: string | null) => void }) | null>(null);
+  const lastPromptId = useRef(0);
   const prompt = useCallback<PromptFn>(
     (opts) => new Promise<string | null>((resolve) => {
-      setState((prev) => { prev?.resolve(null); return { ...opts, id: (prev?.id ?? 0) + 1, resolve }; });
+      lastPromptId.current += 1;
+      const id = lastPromptId.current;
+      setState((prev) => { prev?.resolve(null); return { ...opts, id, resolve }; });
     }),
     [],
   );
