@@ -220,7 +220,8 @@ export function departmentRows(parts: readonly PnlPart[], list: readonly SubDepa
 // Term Income; with several months the columns show the period as one total.
 // Finance books every tenant's rent on 550-0060, an LT or R2R unit's too, so LM is what is left of it once theirs is out
 // (finance, 21 Dec 2026: an R2R unit's rent counted twice, in R2R from its contract and in LM from the ledger). Rent only
-// the ledger has joins its unit's own column; rent the Unit report has from the contract is not added again.
+// the ledger has joins its unit's own column; rent the Unit report has (an R2R unit's from its contract, an LT unit's as
+// the ledger received it: chew, 22 Dec 2026) is not added again.
 
 /** The Unit report's totals for a month or a period, in sen (GET /accounting/reports/rental-split). `cleaning`: the
     cleaning charged to these units, off their income already. `rent`: LT and R2R units' part of 550-0060; `counted`, the
