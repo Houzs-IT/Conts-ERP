@@ -18,6 +18,20 @@ test('a photo taken off leaves the others, in their order', () => {
   assert.equal(files.length, 3);
 });
 
+test('a payment request keeps every receipt picked one at a time, eight at most', () => {
+  const five = Array.from({ length: 5 }, (_, i) => photo(`transfer${i}`)).reduce((kept, next) => addReceipts(kept, [next], 8).files, []);
+  assert.equal(five.length, 5);
+  const { files, refused } = addReceipts(five, Array.from({ length: 4 }, (_, i) => photo(`more${i}`)), 8);
+  assert.equal(files.length, 8);
+  assert.equal(refused, true);
+});
+
+test('a resubmitted request already over the cap takes no new file', () => {
+  const { files, refused } = addReceipts([], [photo('x'), photo('y')], -1);
+  assert.equal(files.length, 0);
+  assert.equal(refused, true);
+});
+
 test('twenty receipts at most: a photo over the cap is refused and not kept', () => {
   const twenty = Array.from({ length: 20 }, (_, i) => photo(`p${i}`));
   const { files, refused } = addReceipts(twenty, [photo('x')], 20);
