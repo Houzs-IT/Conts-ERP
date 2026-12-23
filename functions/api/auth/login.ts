@@ -3,6 +3,7 @@ import { verifyPassword, securitySettings } from '../../_lib/auth';
 import { doorFor, doorRefusal } from '../../_lib/door';
 import { addressRefusal, logLogin, signChallenge, twoFactorAvailable, twoFactorTables } from '../../_lib/twoFactor';
 import { completeSignIn, countFailure, lockedMessage, type SignInUser } from '../../_lib/signIn';
+import { PIN_ROLES } from '../../_lib/fieldPin';
 
 /**
  * POST /api/auth/login { email, password }
@@ -29,6 +30,12 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   if (user?.locked_until && new Date(user.locked_until) > new Date()) {
     await logLogin(env, request, { userId: user.id, email: address, result: 'locked', method: 'password' });
     return fail('ACCOUNT_LOCKED', lockedMessage(settings, user.locked_until), 423);
+  }
+
+  // The PIN sits in password_hash, so without this a field worker's real email plus their PIN would open this door too.
+  if (user && ok && PIN_ROLES.includes(user.role)) {
+    await logLogin(env, request, { userId: user.id, email: address, result: 'wrong_password', method: 'password' });
+    return fail('PIN_SIGN_IN', 'This account signs in with an employee ID and PIN. Open /portal on your phone to sign in.', 403);
   }
 
   if (!user || !ok) {

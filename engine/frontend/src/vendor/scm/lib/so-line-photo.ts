@@ -87,6 +87,8 @@ import {
   fetchPoItemPhotoBlob,
   fetchProductionItemPhotoSignedUrl,
   fetchProductionItemPhotoBlob,
+  fetchRenoLinePhotoBlob,
+  fetchRenoLinePhotoSignedUrl,
   isDirectlyLoadableUrl,
   isProxyPhotoPayload,
   PhotoProxyError,
@@ -101,7 +103,9 @@ import { THUMB_KEY_SUFFIX } from '../../../lib/imagePipeline';
    pair, and the module-level caches stay keyed by the R2 key, which is
    CORRECT to share across sources: same key, same bytes, so a thumb loaded on
    the SO detail is free on the PO detail. */
-export type LinePhotoSource = 'so' | 'po' | 'pro';
+export type LinePhotoSource = 'so' | 'po' | 'pro' | 'reno';
+
+export const RENO_PHOTO_SCOPE = 'quotation';
 
 /* Wrappers, not bare references, ON PURPOSE: a bare reference dereferences the
    sales-order-queries module namespace while THIS module evaluates, and every
@@ -125,6 +129,10 @@ const PHOTO_FETCHERS: Record<LinePhotoSource, {
   pro: {
     signedUrl: (d, i, k) => fetchProductionItemPhotoSignedUrl(d, i, k),
     blob: (d, i, k) => fetchProductionItemPhotoBlob(d, i, k),
+  },
+  reno: {
+    signedUrl: () => fetchRenoLinePhotoSignedUrl(),
+    blob: (d, i, k) => fetchRenoLinePhotoBlob(d, i, k),
   },
 };
 
@@ -448,6 +456,8 @@ export const soLinePhotoLightboxBase = (docNo: string, itemId: string): string =
  *  PO row id rather than a doc_no. */
 export const poLinePhotoLightboxBase = (poId: string, itemId: string): string =>
   `/api/scm/mfg-purchase-orders/${encodeURIComponent(poId)}/items/${encodeURIComponent(itemId)}/photos`;
+
+export const renoLinePhotoLightboxBase = (): string => '/api/scm/renovation/quotations/photos';
 
 /** Production-order twin of poLinePhotoLightboxBase. */
 export const productionLinePhotoLightboxBase = (orderId: string, itemId: string): string =>

@@ -106,6 +106,15 @@ test('October 2026: each listing had its own minimum, so the row pays each its o
   assert.equal(listingsNote(out[0]), '2 listings');
 });
 
+test('an agent\'s part of a rent adds up over the two listings, and is absent when there is none', () => {
+  const rent = (id, agentSen) => row({ unitId: id, code: id, contract: 'LT', group: 'MANAGE', revenue: 400_000, ltGrr: 360_000, ...(agentSen ? { agentSen } : {}) });
+  const [both] = foldListings([rent('a', 5_000), rent('b', 3_000)], new Map([['b', 'a']]));
+  assert.equal(overallFigures(both).agent, 8_000);
+  assert.equal(overallFigures(both).payout, 720_000);
+  const [none] = foldListings([rent('a'), rent('b')], new Map([['b', 'a']]));
+  assert.equal('agentSen' in none, false);
+});
+
 test('the owner base of one unit under two listings, as the statement pays it', () => {
   // One minimum (from November 2026): set against the shares together, topped up only when they fall short.
   assert.equal(foldedOwnerBase('PS', [{ o1: 261_020, ltGrr: 310_000 }, { o1: 79_614, ltGrr: 0 }]), 340_634);
@@ -116,6 +125,7 @@ test('the owner base of one unit under two listings, as the statement pays it', 
   // No minimum: the shares; a fixed rent: the rents.
   assert.equal(foldedOwnerBase('PS', [{ o1: 1_000, ltGrr: 0 }, { o1: 2_000, ltGrr: 0 }]), 3_000);
   assert.equal(foldedOwnerBase('LT', [{ o1: 0, ltGrr: 250_000 }, { o1: 0, ltGrr: 50_000 }]), 300_000);
+  assert.equal(foldedOwnerBase('MANAGE', [{ o1: 0, ltGrr: 250_000 }, { o1: 0, ltGrr: -9_000 }]), 241_000);
   assert.equal(listingsNote({}), '');
 });
 

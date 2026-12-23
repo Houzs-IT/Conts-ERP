@@ -46,6 +46,14 @@ export type PvPdfHeader = {
   checked_at?: string | null;   checked_by?: string | null;
   approved_at?: string | null;  approved_by?: string | null;
 };
+/** The printed status: a DRAFT says how far it has been signed, Prepared or Checked (finance, 22 Dec 2026: a checked
+    voucher still printed "Draft"); every other status prints its own word. */
+export const pvStageLabel = (h: Pick<PvPdfHeader, 'status' | 'submitted_at' | 'checked_at'>): string => {
+  if (h.status !== 'DRAFT') return statusLabel('pv', h.status);
+  if (h.checked_at) return 'Checked';
+  return h.submitted_at ? 'Prepared' : statusLabel('pv', h.status);
+};
+
 /** `target_label`: the unit or project the line names, printed small and grey under its description (finance, 11 Dec 2026). */
 export type PvPdfLine = { description?: string | null; debit_account_code: string; amount_sen: number; target_label?: string | null };
 
@@ -156,7 +164,7 @@ export async function renderPaymentVoucherInto(
           return n ? `${header.credit_account_code} · ${n}` : header.credit_account_code;
         })()],
         ['Currency', isForeign ? `${currency} @ ${rate}` : 'MYR'],
-        ['Status', statusLabel('pv', header.status)],
+        ['Status', pvStageLabel(header)],
       ],
     },
   );

@@ -10,6 +10,7 @@ import { authedFetch } from '../../vendor/scm/lib/authed-fetch';
 import type { RenoLineKind } from '../../vendor/shared/renovation-money';
 import type { PrintFormat } from './print-formats';
 import { setDocLetterhead } from './renovation-doc-theme';
+import type { ContractOutcome } from '../../conts/newContract';
 
 export type Highlight = 'NONE' | 'GREY' | 'PINK';
 
@@ -42,6 +43,7 @@ export interface DocLine {
   fromPackageId?: string | null;
   /** A package line's remark and option picks (migration 0493); they travel onto the order line. */
   remark?: string;
+  photoUrls?: string[];
   variants?: Record<string, unknown>;
   pageBreakBefore: boolean;
   voChange?: 'ADD' | 'OMIT' | null;
@@ -411,6 +413,13 @@ export function useRenoMutation<TVars, TResult = unknown>(fn: (v: TVars) => Prom
 }
 
 /** Strip read-only fields before sending a structure back. */
+/** A line as printed and as every screen but the quotation form shows it: "item - remark". */
+export const descriptionWithRemark = (l: Pick<DocLine, 'description' | 'remark'>): string =>
+  [l.description, l.remark ?? ''].filter((text) => text.trim()).join(' - ');
+
+export const sectionsWithRemarkInItem = (sections: DocSection[]): DocSection[] =>
+  sections.map((s) => ({ ...s, lines: s.lines.map((l) => (l.remark ? { ...l, description: descriptionWithRemark(l), remark: '' } : l)) }));
+
 export function sectionsForSave(sections: DocSection[]): unknown[] {
   return sections.map((s) => ({
     heading: s.heading, bandColor: s.bandColor, lumpSumSen: s.lumpSumSen, pageBreakBefore: s.pageBreakBefore,
@@ -422,6 +431,7 @@ export function sectionsForSave(sections: DocSection[]): unknown[] {
       processingAfterDays: l.processingAfterDays ?? null, deliveryAfterDays: l.deliveryAfterDays ?? null,
       ...(l.fromPackageId ? { fromPackageId: l.fromPackageId } : {}),
       ...(l.remark ? { remark: l.remark } : {}),
+      ...(l.photoUrls?.length ? { photoUrls: l.photoUrls } : {}),
       ...(l.variants && Object.keys(l.variants).length > 0 ? { variants: l.variants } : {}),
       ...(l.voChange ? { voChange: l.voChange, omitTargetLineId: l.omitTargetLineId ?? null, omitQty: l.omitQty ?? null } : {}),
     })),
@@ -439,7 +449,8 @@ export function instalmentsFromTermLines(lines: TermTemplate['lines']): Instalme
   }));
 }
 
-export function saveSoInstalments(docNo: string, rows: Instalment[]): Promise<{ soDocNo: string; instalments: Instalment[] }> {
+/** `contract`: an ordinary order on a renovation project is signed as its contract once its terms are in (22 Dec 2026). */
+export function saveSoInstalments(docNo: string, rows: Instalment[]): Promise<{ soDocNo: string; instalments: Instalment[]; contract?: ContractOutcome }> {
   return renoSend(`/sales-orders/${encodeURIComponent(docNo)}/instalments`, 'PUT', { instalments: instalmentsForSave(rows) });
 }
 

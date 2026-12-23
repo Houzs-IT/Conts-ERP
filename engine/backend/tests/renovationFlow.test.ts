@@ -51,6 +51,12 @@ describe("derived stage: the first stage that is not complete", () => {
   test("first payment received: Design", () => {
     expect(derivedFlowStep(STEPS, paid)).toBe("design");
   });
+  test("first payment recorded but not confirmed by finance yet: Design all the same (chew, 18 Dec 2026)", () => {
+    const f: FlowFacts = { ...paid, receivedSen: 0, paymentWaitingFinance: true };
+    expect(derivedFlowStep(STEPS, f)).toBe("design");
+    const signed = flowStages(STEPS, f, [], []).find((s) => s.key === "signed")!;
+    expect(signed).toMatchObject({ complete: true, waiting: false, state: "First payment recorded, finance to confirm" });
+  });
   test("a payment without a linked order does not pass Sales order", () => {
     expect(derivedFlowStep(STEPS, { ...none, firstPaymentReceived: true })).toBe("signed");
   });

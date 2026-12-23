@@ -40,6 +40,8 @@ export type DocFilesCardProps = {
   onReorder?: (fileIds: string[]) => Promise<unknown>;
   reordering?: boolean;
   openUrl: (fileId: string) => Promise<{ url: string }>;
+  /** The card's heading; "Files" when absent (finance, 18 Dec 2026: a voucher also shows its invoices' files). */
+  title?: string;
 };
 
 const arrowBtn = (off: boolean): CSSProperties => ({
@@ -52,7 +54,7 @@ const fmtSize = (bytes: number): string =>
 
 export const DocFilesCard = ({
   files, canWrite, locked, closed, lockedNote, emptyNote, removeBody, attachAriaLabel, uploading, removing, onUpload, onRemove, openUrl,
-  onReorder, reordering = false,
+  onReorder, reordering = false, title = 'Files',
 }: DocFilesCardProps) => {
   const notify = useNotify();
   const askConfirm = useConfirm();
@@ -117,7 +119,7 @@ export const DocFilesCard = ({
   return (
     <section className={styles.card}>
       <div className={styles.cardHeader}>
-        <h2 className={styles.cardTitle}>Files</h2>
+        <h2 className={styles.cardTitle}>{title}</h2>
         {canWrite && !closed && (
           <label style={{ fontSize: 'var(--fs-12)', color: 'var(--c-orange)', cursor: 'pointer', fontWeight: 600 }}>
             📎 {uploading ? 'Attaching…' : 'Attach file'}

@@ -49,11 +49,19 @@ describe('VO room model', () => {
     expect(e.lines).toEqual([]);
   });
 
-  it('swap takes the new SKU and its price; swapping back clears the edit', () => {
-    let e = swapLine(EMPTY_EDITS, L('ward'), { code: 'WARD-SLIDE', name: 'Sliding wardrobe', sellPriceSen: 460000 });
+  it('swap takes the new SKU at the line\'s own price; swapping back clears the edit', () => {
+    let e = swapLine(EMPTY_EDITS, L('ward'), { code: 'WARD-SLIDE', name: 'Sliding wardrobe' });
     const row = roomsOf(sections, e)[1].rows[0];
-    expect(row).toMatchObject({ kind: 'changed', sku: 'WARD-SLIDE', oldSku: 'WARD', name: 'Sliding wardrobe', oldName: 'Item ward', deltaSen: 60000 });
-    e = swapLine(e, L('ward'), { code: 'WARD', name: 'Item ward', sellPriceSen: 0 });
+    expect(row).toMatchObject({ kind: 'changed', sku: 'WARD-SLIDE', oldSku: 'WARD', name: 'Sliding wardrobe', oldName: 'Item ward', unitPriceSen: 400000, deltaSen: 0 });
+    e = swapLine(e, L('ward'), { code: 'WARD', name: 'Item ward' });
+    expect(e.lines).toEqual([]);
+  });
+
+  it('swap sends the line\'s remark along when its spec is known, and drops it again on swapping back', () => {
+    const spec = { variants: {}, remark: 'Soft close', optionsText: null, group: 'others' };
+    let e = swapLine(EMPTY_EDITS, L('ward'), { code: 'WARD-SLIDE', name: 'Sliding wardrobe' }, spec);
+    expect(e.lines).toEqual([{ soItemId: 'so-ward', itemCode: 'WARD-SLIDE', label: 'Sliding wardrobe', remark: 'Soft close' }]);
+    e = swapLine(e, L('ward'), { code: 'WARD', name: 'Item ward' }, spec);
     expect(e.lines).toEqual([]);
   });
 

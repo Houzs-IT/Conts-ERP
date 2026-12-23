@@ -54,8 +54,9 @@ import { useFabricLibrary } from '../lib/queries';
 import {
   useUploadSoItemPhoto,
   useDeleteSoItemPhoto,
+  uploadRenoLinePhoto,
 } from '../lib/sales-order-queries';
-import { cacheSoLinePhotoSignedUrl, useSoLinePhoto } from '../lib/so-line-photo';
+import { cacheSoLinePhotoSignedUrl, RENO_PHOTO_SCOPE, useScmLinePhoto, type LinePhotoSource } from '../lib/so-line-photo';
 import { feeAmountSen, feeDiscountForAmount, lockedFeeSemantics } from '../lib/delivery-fee-amount';
 import { useDebouncedValue } from '../lib/hooks';
 import { specialOrderSurface } from '../lib/special-order-surface';
@@ -73,7 +74,8 @@ import { DateField } from "./DateField";
 import { DiscountInput } from './DiscountInput';
 import { NumberInput, cleanNumericText } from './NumberInput';
 import { variantCategoryOf } from '../lib/renovationVariantCategory';
-import { CURTAIN_LAYER_OPTIONS, curtainLayerOf } from '../lib/variant-editor-groups';
+import { extraFabricCodesOf } from '../lib/variant-editor-groups';
+import { CurtainExtraFabrics } from './CurtainExtraFabrics';
 import { RenovationPhotoButton, qtyForAmount, renovationLineStyles as compactStyles } from './renovationSoLineCompact';
 
 const SYSTEM_WRITTEN_ITEM_CODES: ReadonlySet<string> = new Set(['RENO-ADJUST', 'RENO-PROGRESS', 'RENO-CREDIT']);
@@ -210,6 +212,7 @@ const SoLineCardInner = ({
   compact = false,
   actions,
   decimalQty = false,
+  quotationPhotos = false,
 }: {
   index:     number;
   draft:     SoLineDraft;
@@ -295,6 +298,7 @@ const SoLineCardInner = ({
   actions?: ReactNode;
   /** Quotation only: Qty takes up to 3 decimals (5.5 FT), saved as the line's measure. SO lines stay whole numbers. */
   decimalQty?: boolean;
+  quotationPhotos?: boolean;
 }) => {
   const notify = useNotify();
   const maintQ   = useMaintenanceConfig('master');
@@ -464,7 +468,22 @@ const SoLineCardInner = ({
   const isSaved = Boolean(docNo) && Boolean(itemId);
   const canShowPhotos = Boolean(draft.itemCode);
   const canMutatePhotos = canShowPhotos && isSaved && isEditing;
-  const canStagePhotos = canShowPhotos && !isSaved && isEditing;
+  const canStagePhotos = canShowPhotos && !isSaved && isEditing && !quotationPhotos;
+  const canKeepPhotoKeys = canShowPhotos && isEditing && quotationPhotos;
+  const [isUploadingPhotoKeys, setIsUploadingPhotoKeys] = useState(false);
+  const uploadPhotoKeys = async (files: File[]) => {
+    setIsUploadingPhotoKeys(true);
+    const uploadedKeys: string[] = [];
+    for (const file of files) {
+      try {
+        uploadedKeys.push((await uploadRenoLinePhoto(file)).photoKey);
+      } catch (err) {
+        void notify({ title: `Photo upload failed for ${file.name}`, body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' });
+      }
+    }
+    setIsUploadingPhotoKeys(false);
+    if (uploadedKeys.length > 0) onChange({ photoUrls: [...photoUrls, ...uploadedKeys] });
+  };
 
   /* Object URL lifecycle: mint a URL per pending File and revoke when
      the file changes or the component unmounts. Keyed by index because
@@ -514,9 +533,12 @@ const SoLineCardInner = ({
          predates the cost/sell split; base_price_sen remains COST and still
          never auto-populates). The server recompute stays authoritative at
          save; sofa module / seat-height pools land their exact figure there. */
-      unitPriceSen: p.sell_price_sen ?? 0,
-      // A seeded price is not a typed one: its 0 must not be claimed as free (BUG-63).
-      priceAuthored:  false,
+      // Swapping the SKU on a line keeps the line's price (and its remark and discount, which this patch never touches).
+      ...(draft.itemCode ? {} : {
+        unitPriceSen: p.sell_price_sen ?? 0,
+        // A seeded price is not a typed one: its 0 must not be claimed as free (BUG-63).
+        priceAuthored:  false,
+      }),
       variants:       seedVariants,
       overriddenKeys: [],
     });
@@ -858,10 +880,12 @@ const SoLineCardInner = ({
             <PhotoThumb
               key={key}
               photoKey={key}
-              docNo={docNo}
-              itemId={itemId}
-              canDelete={canMutatePhotos && !deletePhoto.isPending}
+              docNo={canKeepPhotoKeys ? RENO_PHOTO_SCOPE : docNo}
+              itemId={canKeepPhotoKeys ? RENO_PHOTO_SCOPE : itemId}
+              source={canKeepPhotoKeys ? 'reno' : 'so'}
+              canDelete={canKeepPhotoKeys || (canMutatePhotos && !deletePhoto.isPending)}
               onDelete={() => {
+                if (canKeepPhotoKeys) { onChange({ photoUrls: photoUrls.filter((k) => k !== key) }); return; }
                 if (!docNo || !itemId) return;
                 deletePhoto.mutate({ docNo, itemId, photoKey: key }, {
                   onSuccess: () => {
@@ -898,7 +922,7 @@ const SoLineCardInner = ({
           {/* Hidden file input + Add button. The same input is used
               for both saved (immediate upload) and draft (stage in
               component-state) modes. */}
-          {(canMutatePhotos || canStagePhotos) && (
+          {(canMutatePhotos || canStagePhotos || canKeepPhotoKeys) && (
             <>
               <input
                 ref={fileInputRef}
@@ -909,6 +933,12 @@ const SoLineCardInner = ({
                 onChange={async (e) => {
                   const files = Array.from(e.target.files ?? []);
                   if (files.length === 0) return;
+
+                  if (canKeepPhotoKeys) {
+                    await uploadPhotoKeys(files);
+                    if (fileInputRef.current) fileInputRef.current.value = '';
+                    return;
+                  }
 
                   if (canStagePhotos) {
                     // DRAFT mode — stage Files on the draft. Parent
@@ -958,9 +988,9 @@ const SoLineCardInner = ({
                 type="button"
                 className={styles.photoAddBtn}
                 onClick={() => fileInputRef.current?.click()}
-                disabled={uploadPhoto.isPending}
+                disabled={uploadPhoto.isPending || isUploadingPhotoKeys}
                 title={
-                  uploadPhoto.isPending
+                  uploadPhoto.isPending || isUploadingPhotoKeys
                     ? 'Uploading…'
                     : canStagePhotos
                       ? 'Stage photo (uploads on save)'
@@ -972,7 +1002,7 @@ const SoLineCardInner = ({
             </>
           )}
 
-          {!canMutatePhotos && !canStagePhotos
+          {!canMutatePhotos && !canStagePhotos && !canKeepPhotoKeys
             && photoUrls.length === 0 && pendingFiles.length === 0 && (
             <span className={styles.photoHint}>
               Read-only — photos can be edited in edit mode.
@@ -1457,7 +1487,7 @@ const SoLineCardInner = ({
           <div className={styles.variantsHead}>CURTAIN FABRIC</div>
           <div className={styles.variantsGrid}>
             <FabricColourCombobox
-              label="Fabrics" required={variantsRequired}
+              label="Fabric 1" required={variantsRequired}
               value={String(draft.variants.fabricCode ?? '')}
               disabled={!specOpen}
               pool={allowOpts?.fabrics ?? null}
@@ -1465,12 +1495,21 @@ const SoLineCardInner = ({
               itemCode={draft.itemCode || null}
               onSelect={pickFabricColour}
             />
-            <VariantSelect
-              label="Layers"
-              value={curtainLayerOf(draft.variants)}
-              disabled={!specOpen}
-              options={CURTAIN_LAYER_OPTIONS.map((layer) => ({ value: layer.value, priceSen: 0, display: layer.label }))}
-              onChange={(layer) => setVariant('curtainLayer', layer)}
+            <CurtainExtraFabrics
+              codes={extraFabricCodesOf(draft.variants)}
+              isDisabled={!specOpen}
+              onChangeCodes={(codes) => setVariant('extraFabricCodes', codes)}
+              renderPicker={(code, onPick, label) => (
+                <FabricColourCombobox
+                  label={label}
+                  value={code}
+                  disabled={!specOpen}
+                  pool={allowOpts?.fabrics ?? null}
+                  inactiveCodes={inactiveFabricCodes}
+                  itemCode={draft.itemCode || null}
+                  onSelect={(colour) => onPick(colour.colourId)}
+                />
+              )}
             />
           </div>
         </div>
@@ -1830,15 +1869,16 @@ export function missingRequiredVariants(
    machine through this tile, which is the mount configuration production uses.
    ────────────────────────────────────────────────────────────────────── */
 export const PhotoThumb = ({
-  photoKey, docNo, itemId, canDelete, onDelete,
+  photoKey, docNo, itemId, canDelete, onDelete, source = 'so',
 }: {
   photoKey:  string;
   docNo?:    string;
   itemId?:   string;
   canDelete: boolean;
   onDelete:  () => void;
+  source?:   LinePhotoSource;
 }) => {
-  const { src, error, onImgError } = useSoLinePhoto(photoKey, docNo, itemId);
+  const { src, error, onImgError } = useScmLinePhoto(source, photoKey, docNo, itemId);
 
   return (
     <div className={styles.photoTile}>

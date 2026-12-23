@@ -23,7 +23,7 @@ import { rm, date as fmtDate, dateTime as fmtDateTime, count as fmtCount, plural
 import { phone as fmtPhone } from '../lib/phone';
 import { useWidthAtLeast } from '../lib/useMedia';
 import { downloadTable, type ExportColumn, type ExportCell, type ExportKind } from '../lib/export';
-import { cx } from '../lib/design-tokens';
+import { cx, TONE } from '../lib/design-tokens';
 import { statusOf, type AnyTone, type StatusEntity } from '../lib/status';
 import { errorMessage } from '../lib/api';
 import { useFillHeight } from '../lib/useFillHeight';
@@ -77,6 +77,7 @@ export interface Column<R> {
   render?: (r: R) => ReactNode;
   /** A muted second line under the cell. */
   sub?: (r: R) => ReactNode;
+  alert?: (row: R) => string | null;
   /** status columns: the stored value's entity in src/lib/status.ts; words and colour come from there. */
   entity?: StatusEntity;
   /** status columns that are not a stored status (a flag, a computed state): label and tone. The label is also what is
@@ -853,6 +854,7 @@ export function DataTable<R>(props: DataTableProps<R>) {
                             <div className={cx('flex flex-col gap-px min-w-0', right && 'items-end', c.align === 'center' && 'items-center')}>
                               {cellFace(c, r)}
                               {c.sub && <span className="text-meta text-muted-ink whitespace-nowrap overflow-hidden text-ellipsis max-w-full">{c.sub(r)}</span>}
+                              {c.alert && <AlertLine text={c.alert(r)} />}
                             </div>
                           </td>
                         );
@@ -1023,6 +1025,10 @@ export function DataTable<R>(props: DataTableProps<R>) {
   return <div ref={setRootBox} className="@container/dt relative bg-card border border-solid border-line rounded-card [overflow:clip] shrink-0">{withChips}</div>;
 }
 
+function AlertLine({ text }: { text: string | null }) {
+  return text ? <span className={cx('max-w-full text-meta whitespace-pre-wrap [overflow-wrap:anywhere]', TONE.critical.text)}>{text}</span> : null;
+}
+
 /** A phone card from the columns: title and amount on the first line, the rest as one muted line, status last. */
 function DefaultCard<R>({ columns, r }: { columns: Column<R>[]; r: R }) {
   const role = (c: Column<R>, i: number) => c.phone ?? (i === 0 ? 'title' : typeOf(c) === 'status' ? 'badge' : 'meta');
@@ -1050,6 +1056,7 @@ function DefaultCard<R>({ columns, r }: { columns: Column<R>[]; r: R }) {
         </span>
       )}
       {badge && <span className="pt-[2px]">{cellFace(badge, r)}</span>}
+      {columns.map(column => column.alert && <AlertLine key={column.key} text={column.alert(r)} />)}
       {act != null && act !== false && <span className="pt-2 flex">{act}</span>}
     </span>
   );

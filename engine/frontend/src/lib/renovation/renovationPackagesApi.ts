@@ -5,11 +5,12 @@
 import { useQuery } from '@tanstack/react-query';
 import { renoGet, renoSend, sectionsForSave, type DocLine, type DocSection } from './api';
 
-export type PackageKind = 'PACKAGE' | 'KIT';
+export type PackageKind = 'PACKAGE' | 'KIT' | 'PACKAGE_KIT';
 export type PackageStatus = 'DRAFT' | 'ACTIVE' | 'INACTIVE';
 
-export const KIND_LABEL: Record<PackageKind, string> = { PACKAGE: 'Package', KIT: 'Kit' };
-export const KIND_LONG: Record<PackageKind, string> = { PACKAGE: 'Package (areas, a whole unit)', KIT: 'Kit (a few items together)' };
+export const KIND_LABEL: Record<PackageKind, string> = { PACKAGE: 'Package', KIT: 'Kit', PACKAGE_KIT: 'Package and Kit' };
+export const KIND_LONG: Record<PackageKind, string> = { PACKAGE: 'Package (areas, a whole unit)', KIT: 'Kit (a few items together)', PACKAGE_KIT: 'Package and Kit (some rooms, plus no-room lines)' };
+export const kindHasAreas = (kind: PackageKind): boolean => kind !== 'KIT';
 export const STATUS_LABEL: Record<PackageStatus, string> = { DRAFT: 'Draft', ACTIVE: 'Active', INACTIVE: 'Inactive' };
 
 export interface PackageRow {

@@ -127,7 +127,7 @@ const sectionsA = () => N([
 // Expected: 5323 + 360 + 540 + 300 + 1065 + 3231 - 550 + 0 + 100 = 10369, document discount 69 -> 10300.
 const qa = await tx((d) => M.createQuotation(d, actor, {
   projectId: proj.id, brandId: brand.id, sections: sectionsA(),
-  header: { customerName: 'MR FOO', attention: 'MR FOO', building: 'AVA', unitNo: 'B31-09', preparedBy: 'MK', docDiscountSen: RM(69), docDiscountLabel: 'SHOWROOM DISCOUNT' },
+  header: { customerName: 'MR FOO', customerPhone: '+60123456789', attention: 'MR FOO', building: 'AVA', unitNo: 'B31-09', preparedBy: 'MK', docDiscountSen: RM(69), docDiscountLabel: 'SHOWROOM DISCOUNT' },
 }));
 check('quotation numbered QT-YYMM-NNN', /^QT-\d{4}-\d{3}$/.test(qa.quoteNo), qa.quoteNo);
 let q = await M.getQuotation(db, qa.id, 1);
@@ -185,7 +185,7 @@ let os = await tx((d) => M.setQuotationStatus(d, actor, other.id, 'SENT', ov.quo
 os = await tx((d) => M.setQuotationStatus(d, actor, other.id, 'ACCEPTED', os.version));
 await refusal('one live renovation SO per project', 'project_has_contract', () => tx((d) => M.convertQuotationToSo(d, actor, other.id, { version: os.version })));
 await refusal('lines without a product block convert', 'lines_without_sku', async () => {
-  const x = await tx((d) => M.createQuotation(d, actor, { projectId: proj3.id, sections: N([{ heading: 'X', lines: [{ kind: 'ITEM', description: 'free text', unitPriceSen: 100 }] }]) }));
+  const x = await tx((d) => M.createQuotation(d, actor, { projectId: proj3.id, sections: N([{ heading: 'X', lines: [{ kind: 'ITEM', description: 'free text', unitPriceSen: 100 }] }]), header: { customerName: 'NO SKU', customerPhone: '+60123456789' } }));
   const xv = await M.getQuotation(db, x.id, 1);
   let xs = await tx((d) => M.setQuotationStatus(d, actor, x.id, 'SENT', xv.quotation.version));
   xs = await tx((d) => M.setQuotationStatus(d, actor, x.id, 'ACCEPTED', xs.version));
@@ -294,7 +294,7 @@ check('next instalment catches up: 60% x 5,187 - 3,090 = 22.20', bv.instalments[
 const plan = [{ seq: 1, label: '1ST', pctBp: 1500 }, { seq: 2, label: '2ND', pctBp: 5000 }, { seq: 3, label: '3RD', pctBp: 3000 }, { seq: 4, label: '4TH', pctBp: 500 }];
 const inst = (rows) => { const r = M.normaliseInstalments(rows); if (!r.ok) throw new Error(r.problems.join('; ')); return r.value; };
 async function contractOf(projectId, lines) {
-  const x = await tx((d) => M.createQuotation(d, actor, { projectId, sections: N([{ heading: 'WORKS', lines }]), instalments: inst(plan), header: { customerName: 'VECTOR' } }));
+  const x = await tx((d) => M.createQuotation(d, actor, { projectId, sections: N([{ heading: 'WORKS', lines }]), instalments: inst(plan), header: { customerName: 'VECTOR', customerPhone: '+60123456789' } }));
   const xv = await M.getQuotation(db, x.id, 1);
   let xs = await tx((d) => M.setQuotationStatus(d, actor, x.id, 'SENT', xv.quotation.version));
   xs = await tx((d) => M.setQuotationStatus(d, actor, x.id, 'ACCEPTED', xs.version));

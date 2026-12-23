@@ -114,7 +114,7 @@ describe('stock transfer: a cancel whose stock did not come back can be finished
 
     /* The read works again. The detail offers the finish, and Cancel again moves the stock back. */
     delete missing.inventory_movements;
-    const detail = await app().request('/st-1');
+    const detail = await app().request('/HC-ST-2609-006');
     expect(((await detail.json()) as { stockNotBack?: boolean }).stockNotBack).toBe(true);
     const again = await app().request('/st-1/cancel', { method: 'PATCH' });
     expect(again.status).toBe(200);
@@ -122,7 +122,7 @@ describe('stock transfer: a cancel whose stock did not come back can be finished
     expect(body.resumed).toBe(true);
     expect(body.reversal?.reversed).toBe(2);
     expect(body.reversalErrors).toBeUndefined();
-    const after = await app().request('/st-1');
+    const after = await app().request('/HC-ST-2609-006');
     expect(((await after.json()) as { stockNotBack?: boolean }).stockNotBack).toBe(false);
   });
 });

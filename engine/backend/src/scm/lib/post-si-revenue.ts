@@ -17,9 +17,10 @@
 
 import { todayMyt } from './my-time';
 import { postJournal, reverseJournal } from '../../acc/engine';
-import { resolveRoles, siLines, DEFAULT_ROLE_CODES } from '../../acc/rules';
+import { resolveRoles, siLines, DEFAULT_ROLE_CODES, type Department } from '../../acc/rules';
 import { resolveDebtorRoles } from '../../conts/parties';
-import { splitByItemGroup } from '../../acc/item-group-split';
+import { CLEANING_GROUP, cleaningTeam, loadSubDepartments, salesDepartment } from '../../conts/sub-departments';
+import { splitByItemGroup, type GroupAmount } from '../../acc/item-group-split';
 import { customerPartyCode } from '../../acc/payments';
 import { applyDepositInvoicesBestEffort } from '../../acc/deposit-invoices';
 import { isBeforeLedgerStart, loadLedgerSettings } from '../../acc/ledger-settings';
@@ -42,6 +43,21 @@ export type PostSiResult =
      The invoice stays unposted, by name; bind the group (Accounting → Item
      Groups) or fix the line, and the next create/confirm/resync posts it. */
   | { ok: false; status: 'invoice_not_found' | 'zero_total' | 'no_lines' | 'line_ungrouped' | 'group_unbound' | 'je_insert_failed' | 'lines_insert_failed' | 'post_failed' | 'customer_no_account'; reason?: string };
+
+/** The department and sub-department each group's income belongs to. Conts (owner, 19 Dec 2026): cleaning billed to an
+    outside client is Rental's Cleaning team's. The entry named neither, so it read as the renovation side's and showed on
+    that P&L. With no Cleaning team it reads as Rental (general); every other group names none, as before. */
+async function inTheirTeam(sb: Parameters<typeof loadSubDepartments>[0], companyId: number | null, groups: GroupAmount[]): Promise<
+  { ok: true; groups: Array<GroupAmount & { department: Department | null; subDepartmentId: string | null }> } | { ok: false; reason: string }
+> {
+  let cleaning: string | null = null;
+  if (companyId != null && groups.some((g) => g.groupCode === CLEANING_GROUP)) {
+    const teams = await loadSubDepartments(sb, companyId);
+    if (!teams.ok) return { ok: false, reason: `sub-departments: ${teams.error}` };
+    cleaning = cleaningTeam(teams.list)?.id ?? null;
+  }
+  return { ok: true, groups: groups.map((g) => ({ ...g, department: salesDepartment(g.groupCode), subDepartmentId: g.groupCode === CLEANING_GROUP ? cleaning : null })) };
+}
 
 /**
  * Post (or no-op if already posted) the GL entry for a Sales Invoice.
@@ -123,6 +139,8 @@ export async function postSiRevenue(sb: any, invoiceNumber: string): Promise<Pos
     totalSen,
   });
   if (!split.ok) return { ok: false, status: split.status, reason: split.reason };
+  const credits = await inTheirTeam(sb, companyId, split.groups);
+  if (!credits.ok) return { ok: false, status: 'post_failed', reason: credits.reason };
 
   /* THE CUSTOMER'S CODE on the AR leg (docs/bugs/0830): the debtor code when
      the business keeps one (HOUZS), else the order's customer_id (2990 keeps
@@ -150,7 +168,7 @@ export async function postSiRevenue(sb: any, invoiceNumber: string): Promise<Pos
     sourceType: 'SI',
     sourceDocNo: si.invoice_number,
     narration: `Sales invoice ${si.invoice_number} — ${si.debtor_name}`,
-    lines: siLines(roles, { invoice_number: si.invoice_number, debtor_code: partyCode, debtor_name: si.debtor_name }, split.groups),
+    lines: siLines(roles, { invoice_number: si.invoice_number, debtor_code: partyCode, debtor_name: si.debtor_name }, credits.groups),
   });
 
   if (r.ok) {

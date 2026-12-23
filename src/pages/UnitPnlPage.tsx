@@ -22,7 +22,7 @@ import { useUrlState, FilterSelect, shiftMonth } from './finance/listKit';
 import { ListToolbar } from '../components/ListToolbar';
 import {
   LINE_LABEL, COST_KEYS, pnl, sumPnl, pctOfIncome, bracketMoney, checks, gaps,
-  type CostKey, type LineKey, type Limits, type Pnl, type UnitMonthInput, type Flag, type Gap,
+  type CostKey, type LineKey, type Limits, type Pnl, type UnitMonthInput, type Flag, type Gap, PNL_CONTRACTS, PNL_CONTRACT_LABEL, type PnlContract,
 } from '../lib/unitPnl';
 import { listingsNote } from '../lib/listingFold';
 
@@ -30,7 +30,7 @@ import { listingsNote } from '../lib/listingFold';
  *  month, in two layers — the unit's operating profit, then what the company keeps after the owner's portion — with
  *  the checks that flag numbers that look wrong and the gaps that say a month's data is incomplete. */
 /** listings: a unit let under two listings, shown as one (src/lib/listingFold.ts): both listings' numbers, main first. */
-interface Unit { id: string; building: string; number: string; owner: string; contract: 'LT' | 'PS'; listings?: string[] }
+interface Unit { id: string; building: string; number: string; owner: string; contract: PnlContract; listings?: string[] }
 interface Payload { months: string[]; units: Unit[]; rows: UnitMonthInput[]; lookBack: UnitMonthInput[]; limits: Limits; excluded: number; toDate: string | null }
 type View = 'overview' | 'checks';
 const RANGES = [3, 6, 12];
@@ -89,7 +89,7 @@ export default function UnitPnlPage() {
 
   const header = (
     <PageHeader title={focus ? `Unit P&L · ${unitName(focus, focus.id)}` : 'Unit P&L'}
-      sub={focus ? `${personName(focus.owner)} · ${focus.contract === 'LT' ? 'Fixed rent' : 'Profit share'}` : 'What each unit earned and spent, month by month: the unit’s profit, then what the company keeps.'}
+      sub={focus ? `${personName(focus.owner)} · ${PNL_CONTRACT_LABEL[focus.contract]}` : 'What each unit earned and spent, month by month: the unit’s profit, then what the company keeps.'}
       back={focus ? { label: 'All units', onClick: () => url.set({ unit: null }) } : undefined} />
   );
   const filters = (
@@ -99,7 +99,7 @@ export default function UnitPnlPage() {
         { key: 'building', label: 'Building', value: building, onChange: v => url.set({ building: v }), allLabel: 'All buildings',
           options: buildings.map(b => ({ ...b, count: (data?.units ?? []).filter(u => u.building === b.value).length })) },
         { key: 'contract', label: 'Contract', value: contract, onChange: v => url.set({ contract: v }), allLabel: 'All contracts',
-          options: [{ value: 'PS', label: 'Profit share' }, { value: 'LT', label: 'Fixed rent' }] },
+          options: PNL_CONTRACTS.map(c => ({ value: c, label: PNL_CONTRACT_LABEL[c] })) },
       ]}
       date={{ label: 'Months', value: String(range), def: '6', onChange: v => url.set({ range: v === '6' ? null : v }), presets: RANGES.map(r => ({ value: String(r), label: `Last ${r} months` })) }}
       after={<Segmented label="This month" value={toDate ? '1' : '0'} onChange={v => url.set({ toDate: v === '1' ? '1' : null })}
@@ -157,7 +157,7 @@ function Overview({ rows, months, units, toDate, focus, flags, holes, excluded, 
         <div className="flex flex-wrap items-center gap-2 text-meta text-muted-ink">
           {holes.length > 0 && <button type="button" onClick={onChecks} className="bg-transparent border-0 p-0 cursor-pointer"><StatusBadge tone="warning" label={`${holes.length} data gaps`} /></button>}
           {flags.length > 0 && <button type="button" onClick={onChecks} className="bg-transparent border-0 p-0 cursor-pointer"><StatusBadge tone="danger" label={`${flags.length} checks to look at`} /></button>}
-          {excluded > 0 && !focus && <span>{excluded} long-term lets and master leases are not in this report.</span>}
+          {excluded > 0 && !focus && <span>{excluded} {excluded === 1 ? 'showroom or warehouse is' : 'showrooms and warehouses are'} not in this report: the company uses them itself.</span>}
         </div>
       )}
       <StatRow cols={4}>
@@ -186,21 +186,23 @@ const ROWS: { key: LineKey; kind: 'income' | 'cost' | 'sub' | 'line' | 'result' 
   { key: 'guestPaid', kind: 'income' },
   ...COST_KEYS.map(k => ({ key: k as LineKey, kind: 'cost' as const })),
   { key: 'operating', kind: 'sub' }, { key: 'owner', kind: 'line' },
-  // The company's share of late changes to an earlier, locked month (part 2b): shown only when there is one.
-  { key: 'late', kind: 'line' }, { key: 'company', kind: 'result' },
+  // The company's share of late changes to an earlier, locked month (part 2b), and the costs the company bears itself:
+  // each shown only when there is one.
+  { key: 'late', kind: 'line' }, { key: 'companyPaid', kind: 'line' }, { key: 'company', kind: 'result' },
 ];
 
 function PnlByMonth({ months, byMonth, total, mLabel }: { months: string[]; byMonth: Map<string, Pnl>; total: Pnl; mLabel: (m: string) => string }) {
   const cols = [...months.map(m => ({ key: m, label: mLabel(m), p: byMonth.get(m)! })), { key: 'total', label: 'Total', p: total }];
   const costs = (p: Pnl) => COST_KEYS.reduce((n, k) => n + p[k], 0);
-  const hasLate = cols.some(c => c.p.late !== 0);
+  const hasLate = cols.some(c => c.p.late !== 0), hasPaid = cols.some(c => c.p.companyPaid !== 0);
   function exportExcel() {
     const head: ExportColumn[] = [{ label: 'Line', kind: 'text' }, ...cols.flatMap(c => [{ label: `${c.label} (RM)`, kind: 'money' as const }, { label: `${c.label} %`, kind: 'number' as const }])];
     const line = (label: string, get: (p: Pnl) => number): ExportCell[] => [label, ...cols.flatMap(c => [get(c.p) / 100, pctOfIncome(get(c.p), c.p.guestPaid)])];
     downloadTable('xlsx', 'unit-pnl-by-month', 'P&L by month', head, [
       line(LINE_LABEL.guestPaid, p => p.guestPaid), ...COST_KEYS.map(k => line(LINE_LABEL[k], p => p[k])), line('Total costs', costs),
       line(LINE_LABEL.operating, p => p.operating), line(LINE_LABEL.owner, p => p.owner),
-      ...(hasLate ? [line(LINE_LABEL.late, p => p.late)] : []), line(LINE_LABEL.company, p => p.company),
+      ...(hasLate ? [line(LINE_LABEL.late, p => p.late)] : []), ...(hasPaid ? [line(LINE_LABEL.companyPaid, p => p.companyPaid)] : []),
+      line(LINE_LABEL.company, p => p.company),
     ]);
   }
   // Grid lines between every month and every line; each month has its amount and its % of the guest total side by side.
@@ -235,14 +237,14 @@ function PnlByMonth({ months, byMonth, total, mLabel }: { months: string[]; byMo
             </tr>
           </thead>
           <tbody>
-            {ROWS.filter(r => r.key !== 'late' || hasLate).map(r => (
+            {ROWS.filter(r => (r.key !== 'late' || hasLate) && (r.key !== 'companyPaid' || hasPaid)).map(r => (
               <PnlRow key={r.key} kind={r.kind} label={LINE_LABEL[r.key]} cells={cols.map(c => cell(c.key, c.p, r.key, r.kind !== 'cost'))}
                 extra={r.key === 'misc' ? <PnlRow kind="subtotal" label="Total costs" cells={cols.map(c => cell(c.key, c.p, 'costs', true))} /> : null} />
             ))}
           </tbody>
         </table>
       </div>
-      <p className="m-0 text-meta text-muted-ink">Guest total: what guests paid for the month’s nights. Service fees and taxes: the guest total less what the reservations paid out. Operating profit is the statement’s gross profit; company keeps is what is left after the owner’s portion, plus any late changes, the company’s share of changes to an earlier, locked month (the Monthly Unit report’s gain or loss).</p>
+      <p className="m-0 text-meta text-muted-ink">Guest total: what guests paid for the month’s nights. Service fees and taxes: the guest total less what the reservations paid out. Operating profit is the statement’s gross profit; company keeps is what is left after the owner’s portion, plus any late changes, the company’s share of changes to an earlier, locked month (the Monthly Unit report’s gain or loss), less what the company paid itself: the unit’s costs marked Paid by The Conts, which the owner’s statement leaves out.</p>
     </Section>
   );
 }
@@ -269,7 +271,7 @@ function ByUnit({ rows, units, flags, holes, onUnit }: { rows: UnitMonthInput[];
     for (const r of rows) by.set(r.unitId, [...(by.get(r.unitId) ?? []), r]);
     return [...by.entries()].map(([id, rs]): UnitRow => {
       const u = units.get(id);
-      return { unitId: id, name: unitName(u, id), building: u?.building ?? '', contract: u?.contract === 'LT' ? 'Fixed rent' : 'Profit share',
+      return { unitId: id, name: unitName(u, id), building: u?.building ?? '', contract: u ? PNL_CONTRACT_LABEL[u.contract] : '',
         nights: rs.reduce((n, r) => n + r.nights, 0), days: rs.reduce((n, r) => n + r.days, 0), p: sumPnl(rs.map(pnl)),
         flags: flags.filter(f => f.unitId === id).length, gaps: holes.filter(g => g.unitId === id).length };
     });
@@ -292,6 +294,7 @@ function ByUnit({ rows, units, flags, holes, onUnit }: { rows: UnitMonthInput[];
     // Only when a unit has one: DataTable reads a column's hidden flag once, so a column that comes and goes with the
     // data is left out instead (review finding).
     ...(list.some(r => r.p.late !== 0) ? [{ key: 'late', label: 'Late changes', type: 'money' as const, value: (r: UnitRow) => r.p.late, render: (r: UnitRow) => <Money sen={r.p.late} />, width: 130 }] : []),
+    ...(list.some(r => r.p.companyPaid !== 0) ? [{ key: 'companyPaid', label: 'Paid by the company', type: 'money' as const, value: (r: UnitRow) => r.p.companyPaid, render: (r: UnitRow) => <Money sen={r.p.companyPaid} />, width: 150 }] : []),
     { key: 'company', label: 'Company keeps', type: 'money', value: r => r.p.company, render: r => <Money sen={r.p.company} strong />, width: 140 },
     { key: 'checks', label: 'Checks', value: r => r.flags + r.gaps, width: 150, render: r => (
       <span className="inline-flex gap-1">

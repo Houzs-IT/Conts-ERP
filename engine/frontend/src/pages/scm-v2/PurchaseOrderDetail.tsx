@@ -75,6 +75,8 @@ import {
   type PoPriceMatrix,
 } from '@2990s/shared/mfg-pricing';
 import { PoLineCard, emptyPoLine, type PoLineDraft } from '../../vendor/scm/components/PoLineCard';
+import { PoLineTotalField } from '../../conts/PoLineTotalField';
+import { withTotal } from '../../conts/poLineTotal';
 import { useConfirm } from '../../vendor/scm/components/ConfirmDialog';
 import { useNotify } from '../../vendor/scm/components/NotifyDialog';
 import { SkeletonDetailPage } from '../../vendor/scm/components/Skeleton';
@@ -135,6 +137,8 @@ type HeaderDraft = {
   supplierId: string;
   poDate: string;
   expectedAt: string;
+  /* CONTS-0138 — the delivery date is not known yet; then expectedAt is blank. */
+  expectedAsap: boolean;
   supplierDeliveryDate2: string;
   supplierDeliveryDate3: string;
   supplierDeliveryDate4: string;
@@ -178,6 +182,7 @@ const headerSnapshot = (p: any): HeaderDraft => ({
   supplierId:            p.supplier_id ?? '',
   poDate:                p.po_date ?? '',
   expectedAt:            p.expected_at ?? '',
+  expectedAsap:          p.expected_asap === true,
   supplierDeliveryDate2: p.supplier_delivery_date_2 ?? '',
   supplierDeliveryDate3: p.supplier_delivery_date_3 ?? '',
   supplierDeliveryDate4: p.supplier_delivery_date_4 ?? '',
@@ -594,6 +599,14 @@ export const PurchaseOrderDetail = () => {
 
   const headerView = headerDraft ?? headerSnapshot(po);
 
+  /* CONTS-0138 — ASAP has no date: ticking it blanks the header date and, unless
+     a GRN has locked the lines, every line's delivery date. */
+  const setExpectedAsap = (asap: boolean) => {
+    // Unticking puts back the saved header date, so an untick does not erase it.
+    setHeaderDraft((h) => ({ ...(h ?? headerSnapshot(po)), expectedAsap: asap, expectedAt: asap ? '' : headerSnapshot(po).expectedAt }));
+    if (asap && !lockedDueToChildren) setEditLines((prev) => prev.map((d) => ({ ...d, deliveryDate: undefined })));
+  };
+
   const setHeaderField = (k: keyof HeaderDraft, v: string) => {
     setHeaderDraft((h) => ({ ...(h ?? headerSnapshot(po)), [k]: v }));
     /* Owner 2026-08-20 (§8 GAP-1) — when a GRN exists the LINES are locked
@@ -647,6 +660,10 @@ export const PurchaseOrderDetail = () => {
   /* Patch one editLine by rid (mirrors Create's setLine). */
   const patchLine = (rid: string, patch: Partial<EditLine>) =>
     setEditLines((prev) => prev.map((l) => (l.rid === rid ? { ...l, ...patch } : l)));
+  /* Conts — what the card's boxes change goes through the line's price: a typed total works it out
+     (conts/poLineTotal.ts). */
+  const priceLine = (rid: string, patch: Partial<EditLine>) =>
+    setEditLines((prev) => prev.map((l) => (l.rid === rid ? { ...l, ...withTotal(l, patch) } : l)));
 
   /* Adopt a supplier binding into a line (mirrors Create's pickBinding) — fills
      code + name + SKU + price + category and re-arms supplier-price auto-fill. */
@@ -964,10 +981,10 @@ export const PurchaseOrderDetail = () => {
                 </span>
                 <span>·</span>
                 <span>Ordered {fmtDmy(po.po_date)}</span>
-                {po.expected_at && (
+                {(po.expected_asap || po.expected_at) && (
                   <>
                     <span>·</span>
-                    <span>Expected {fmtDmy(po.expected_at)}</span>
+                    <span>Expected {po.expected_asap ? 'ASAP' : fmtDmy(po.expected_at)}</span>
                   </>
                 )}
                 <span>·</span>
@@ -1293,6 +1310,7 @@ export const PurchaseOrderDetail = () => {
         po={po}
         draft={headerView}
         onField={setHeaderField}
+        onExpectedAsap={setExpectedAsap}
         onApplySupplierDateToAll={applySupplierDateToAll}
         locked={hardLocked}
         identityLocked={lockedDueToChildren}
@@ -1407,7 +1425,11 @@ export const PurchaseOrderDetail = () => {
                     maint={maint}
                     fabrics={fabrics}
                     specialsPools={specialsPools}
-                    onChange={(patch) => patchLine(l.rid, patch)}
+                    totalBox={(
+                      <PoLineTotalField lineNumber={idx + 1} line={l} currency={po.currency} disabled={isLocked}
+                        onTotal={(totalSen) => priceLine(l.rid, { totalSen })} />
+                    )}
+                    onChange={(patch) => priceLine(l.rid, patch)}
                     onPickBinding={(b) => pickBinding(l.rid, b)}
                     onSetVariant={(k, v) => setVariant(l.rid, k, v)}
                     /* Item-first reverse lookup is a Create-only affordance (no
@@ -1574,13 +1596,15 @@ export const PurchaseOrderDetail = () => {
    ════════════════════════════════════════════════════════════════════════ */
 
 const SupplierCard = ({
-  po, draft, onField, onApplySupplierDateToAll, locked, identityLocked = false, isEditing = true,
+  po, draft, onField, onExpectedAsap, onApplySupplierDateToAll, locked, identityLocked = false, isEditing = true,
 }: {
   po: any;
   /** Draft header values (page-owned). In View these mirror the saved PO. */
   draft: HeaderDraft;
   /** Update a single header field on the page draft. */
   onField: (k: keyof HeaderDraft, v: string) => void;
+  /** CONTS-0138 — tick or untick ASAP for the delivery date. */
+  onExpectedAsap: (asap: boolean) => void;
   /** Overwrite this supplier-date slot on EVERY line. Returns the line count. */
   onApplySupplierDateToAll: (k: SupplierDateKey) => number;
   /** Hard lock — Received / Cancelled: every field read-only. */
@@ -1642,7 +1666,7 @@ const SupplierCard = ({
             <InfoCell label="Currency" value={po.currency || null} />
             <div />
             <InfoCell label="PO Date" value={po.po_date || null} />
-            <InfoCell label="Expected Delivery" value={po.expected_at || null} />
+            <InfoCell label="Expected Delivery" value={po.expected_asap ? 'ASAP' : (po.expected_at || null)} />
             {/* Mig 0026 — supplier-revised header delivery dates (shown only
                 when the supplier has pushed a revised date). */}
             {po.supplier_delivery_date_2 && <InfoCell label="Supplier Date 2" value={po.supplier_delivery_date_2} />}
@@ -1721,18 +1745,25 @@ const SupplierCard = ({
             <span className={styles.fieldLabel}>PO Date</span>
             <DateField fullWidth className={styles.fieldInput} value={draft.poDate} disabled={locked} onChange={(iso) => onField('poDate', iso)}/>
           </label>
-          <label className={styles.field}>
+          <div className={styles.field}>
             <span className={styles.fieldLabel}>Expected Delivery</span>
             {/* Commander 2026-05-29 — changing this cascades to every line's
                 Delivery Date (handled in the page's setHeaderField). */}
-            <DateField
-              fullWidth
-              className={styles.fieldInput}
-              value={draft.expectedAt}
-              disabled={locked}
-              onChange={(iso) => onField('expectedAt', iso)}
-            />
-          </label>
+            {draft.expectedAsap
+              ? <input type="text" readOnly aria-label="Expected Delivery" value="ASAP" className={styles.fieldInput} />
+              : <DateField
+                  fullWidth
+                  aria-label="Expected Delivery"
+                  className={styles.fieldInput}
+                  value={draft.expectedAt}
+                  disabled={locked}
+                  onChange={(iso) => onField('expectedAt', iso)}
+                />}
+            {/* CONTS-0138 — the date is not known yet. */}
+            <label className={styles.fieldLabel}>
+              <input type="checkbox" checked={draft.expectedAsap} disabled={locked} onChange={(e) => onExpectedAsap(e.target.checked)} /> ASAP
+            </label>
+          </div>
           {/* Mig 0026 — supplier-revised header delivery dates. Typing one fans
               it down to lines that have NO value in that slot (setHeaderField).
               "Apply to all" (owner 2026-08-03) is the explicit overwrite for a

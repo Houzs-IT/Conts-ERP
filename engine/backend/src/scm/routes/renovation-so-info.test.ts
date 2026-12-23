@@ -19,29 +19,26 @@ describe('the renovation block of a sales order', () => {
   });
 
   test('the server refuses what the owner made required, and invalid numbers first', () => {
-    const r = readRenovationBlock({ propertyType: 'Condo', layoutLabel: 'Odd', bedrooms: '2.5', bathrooms: '1' });
-    const p = renovationSoProblems(r, { customerName: 'Tan', phone: '', address1: '' });
-    expect(p.map((x) => x.field)).toEqual(['Bedrooms', 'Address line 1', 'Built-up sq ft']);
+    const block = readRenovationBlock({ propertyType: 'Condo', layoutLabel: 'Odd', bedrooms: '2.5', bathrooms: '1' });
+    const problems = renovationSoProblems(block, { customerName: 'Tan', phone: '012', address1: '' });
+    expect(problems.map((x) => x.field)).toEqual(['Bedrooms', 'Address line 1', 'Built-up sq ft']);
   });
 });
 
 describe('the create route checks before and stamps after the core', () => {
+  /* What is checked and stamped is routes/renovation-new-order.ts, with its own test. */
   const raw = soRouterSource();
   const start = raw.indexOf("mfgSalesOrders.post('/', async (c) => {");
   const handler = start < 0 ? '' : raw.slice(start, raw.indexOf('\nmfgSalesOrders.', start + 10));
 
   test('the refusal runs before createSalesOrderCore and the stamp after it', () => {
     expect(start).toBeGreaterThan(-1);
-    const refuse = handler.indexOf('renovationSoProblems(renoBlock');
+    const refuse = handler.indexOf('if (reno.refusal) return reno.refusal;');
     const core = handler.indexOf('createSalesOrderCore(');
-    const stamp = handler.indexOf('applyRenovationSoInfo(');
+    const stamp = handler.indexOf('reno.finish(');
     expect(refuse).toBeGreaterThan(-1);
     expect(refuse).toBeLessThan(core);
     expect(stamp).toBeGreaterThan(core);
-  });
-
-  test('a draft is not held to the renovation required fields', () => {
-    expect(handler).toContain("if (peek!.asDraft !== true) {");
   });
 });
 
@@ -72,8 +69,8 @@ describe('click sweep F9: rooms on a renovation contract', () => {
 });
 
 describe('address lines on a renovation SO', () => {
-  const head = { customerName: 'Tan', phone: '', address1: 'A-1' };
-  const block = readRenovationBlock({ propertyType: 'Condo', layoutLabel: 'Studio', builtUpSqft: 500 });
+  const head = { customerName: 'Tan', phone: '012', address1: 'A-1' };
+  const block = readRenovationBlock({ propertyType: 'Condo', layoutLabel: 'Studio', bedrooms: 1, bathrooms: 1, builtUpSqft: 500 });
 
   test('an existing order with blank address lines still saves', () => {
     expect(renovationSoProblems(block, { ...head, isNew: false })).toEqual([]);
@@ -82,5 +79,14 @@ describe('address lines on a renovation SO', () => {
   test('a new order names every blank address line', () => {
     const p = renovationSoProblems(block, { ...head, isNew: true });
     expect(p.map((x) => x.field)).toEqual(['Address line 2', 'State', 'City', 'Postcode']);
+  });
+});
+
+describe('an imported renovation SO saved without a phone', () => {
+  test('PUT /:docNo does not demand a phone the order never had', () => {
+    const start = renoSoInfoSrc.indexOf("renovationSoInfo.put('/:docNo',");
+    const handler = renoSoInfoSrc.slice(start, renoSoInfoSrc.indexOf('\nrenovationSoInfo.', start + 10));
+    expect(start).toBeGreaterThan(-1);
+    expect(handler).toMatch(/isPhoneNeverSaved && problem\.field === 'Phone number'/);
   });
 });

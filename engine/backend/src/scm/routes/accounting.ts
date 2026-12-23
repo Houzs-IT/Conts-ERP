@@ -36,7 +36,11 @@ import { renoProjectsHandler } from '../../acc/reno-projects';
 import { listUnitsHandler } from '../../conts/units-route';
 import { rentalUnitCostsHandler } from '../../acc/rental-unit-costs';
 import { noUnitCostsHandler, subDepartmentSpendHandler } from '../../acc/sub-department-spend';
-import { cleaningPnlHandler } from '../../acc/cleaning-pnl';
+import { cleaningChargeHandler } from '../../acc/cleaning-charge';
+import { cleaningChecksHandler } from '../../acc/cleaning-checks';
+import { maintenanceChargeHandler } from '../../acc/maintenance-charge';
+import { rentalSplitHandler } from '../../conts/pnl-rental-split';
+import { rentalLedgerHandler } from '../../conts/pnl-rental-ledger';
 import { setFinanceChargesHandler } from '../../conts/finance-payments';
 import { chooseJobHandler, maintenanceSpendHandler } from '../../conts/maintenance-spend';
 import {
@@ -67,7 +71,7 @@ import {
 import {
   bankSetup, bankUpload, bankStatements, bankStatementDetail,
   bankRulesList, bankRuleCreate, bankRuleUpdate,
-  bankLineReceipt, bankLineMatch, bankLineIgnore, bankLineUndo, bankLinesMatchGroup, bankStatementPeriod, bankStatementAutoMatch,
+  bankLineReceipt, bankLineMatch, bankLineConfirmReceipt, bankLineIgnore, bankLineUndo, bankLinesMatchGroup, bankStatementPeriod, bankStatementAutoMatch,
   bankStatementRepeats,
 } from './accounting-bank';
 import { bankMonths, bankMonthDetail, bankMonthClosing } from './accounting-bank-months';
@@ -98,6 +102,7 @@ import { approveLimitRequestHandler, createLimitRequestHandler, getLimitSettings
 import { projectsOfPurchaseInvoice } from '../../conts/project-limit';
 import { spreadOverProjects } from '../lib/po-project';
 import * as pettyCash from '../../conts/petty-cash-routes';
+import * as formalInvoice from '../../conts/formal-invoice-routes';
 import { listStaffEmailsHandler, putStaffEmailHandler } from '../../conts/staff-emails';
 import { financeTodoCountHandler, financeTodoHandler, todoSettingsGetHandler, todoSettingsPutHandler } from '../../conts/finance-todo-routes';
 import * as paymentRequests from '../../conts/payment-request-routes';
@@ -112,7 +117,7 @@ import { performanceReport, savePerformanceSettingsHandler } from './accounting-
 import { forecastFiguresHandler, forecastGetHandler, forecastPutHandler } from './accounting-forecast';
 import { dashboardHandler } from './accounting-dashboard';
 import { numberingGet, numberingPut } from './accounting-numbering';
-import { receiptsList, receiptEnsure, receiptFormalise, receiptConfirmBanks } from './accounting-receipts';
+import { receiptsList, receiptEnsure, receiptFormalise, receiptConfirmBanks, receiptDraftEntriesPlan, receiptDraftEntriesRun } from './accounting-receipts';
 import { receiptsCheck } from './accounting-receipts-check';
 import { receiptsBackfillPlan, receiptsBackfillRun } from './accounting-receipts-backfill';
 import { unmatchedBankLinesHandler, unmatchedPaymentsHandler } from './accounting-unmatched-payments';
@@ -246,6 +251,8 @@ accounting.get('/receipts/backfill', receiptsBackfillPlan);
 accounting.get('/receipts/check', receiptsCheck);
 accounting.get('/receipts/banks', receiptConfirmBanks);
 accounting.post('/receipts/backfill', receiptsBackfillRun);
+accounting.get('/receipts/draft-entries', receiptDraftEntriesPlan);
+accounting.post('/receipts/draft-entries', receiptDraftEntriesRun);
 accounting.post('/receipts/:id/formalise', receiptFormalise);
 /* Unmatched payments (ported from Houzs): customer payments not confirmed or not on the bank yet, and the bank lines
    nothing is matched to. Handlers in accounting-unmatched-payments.ts. */
@@ -271,8 +278,20 @@ accounting.get('/rental-unit-costs', rentalUnitCostsHandler);
 /* Spending by sub-department, and a team's costs with no unit (SOP 1.1) — acc/sub-department-spend.ts. */
 accounting.get('/reports/sub-departments', subDepartmentSpendHandler);
 accounting.get('/no-unit-costs', noUnitCostsHandler);
-/* Cleaning P&L: the month's cleans less the Cleaning team's costs (chew 2 Dec 2026) — acc/cleaning-pnl.ts. */
-accounting.get('/reports/cleaning-pnl', cleaningPnlHandler);
+/* Cleaning's income from Rental: each clean at its internal cost, from the records, never booked (chew 22 Dec 2026) —
+   acc/cleaning-charge.ts. */
+accounting.get('/reports/cleaning-charge', cleaningChargeHandler);
+/* What finance checks beside it: cleans with no price or not charged yet, and cleaning costs saved under Rental (general)
+   (from the Cleaning P&L page, chew 22 Dec 2026) — acc/cleaning-checks.ts. */
+accounting.get('/reports/cleaning-checks', cleaningChecksHandler);
+/* Maintenance's income: the technicians' jobs at the Job list's department charge, and contractors' repairs charged to
+   owners, from the records, never booked (chew 22 Dec 2026) — acc/maintenance-charge.ts. */
+accounting.get('/reports/maintenance-charge', maintenanceChargeHandler);
+/* Profit and loss · Rental by contract type: a month from the Unit report, through Property OS (finance, 18 Dec 2026;
+   chew 22 Dec 2026) — conts/pnl-rental-split.ts. */
+accounting.get('/reports/rental-split', rentalSplitHandler);
+/* ...and the ledger's own lines in the same columns, by the unit on each line (chew 22 Dec 2026) — conts/pnl-rental-ledger.ts. */
+accounting.get('/reports/rental-ledger', rentalLedgerHandler);
 /* Maintenance spend: the month's receipt lines for maintenance jobs or on Maintenance (chew 4 Dec 2026) — conts/maintenance-spend.ts. */
 accounting.get('/reports/maintenance-spend', maintenanceSpendHandler);
 /* ...and a no-job line put on one of its unit's jobs there ("就放在到时让他们选job", chew 4 Dec 2026). */
@@ -315,6 +334,10 @@ accounting.put('/petty-cash/receipts/:id/purchase-order', pettyCash.linkReceiptP
 accounting.post('/petty-cash/receipts/:id/write-off', pettyCash.writeOffReceiptHandler);
 accounting.post('/petty-cash/receipts/:id/voucher', pettyCash.receiptVoucherHandler);
 accounting.put('/petty-cash/receipts/:id/recoveries', pettyCash.setReceiptRecoveryHandler);
+/* A formal invoice owed on a claim or petty cash receipt, or on a request (conts/formal-invoice-routes.ts; chew, 18 Dec 2026). */
+accounting.get('/formal-invoices', formalInvoice.financeFormalInvoicesHandler);
+accounting.post('/petty-cash/receipts/:id/formal-invoice', formalInvoice.receiptFormalInvoiceHandler);
+accounting.post('/payment-requests/:id/formal-invoice', formalInvoice.requestFormalInvoiceHandler);
 accounting.get('/petty-cash/overrides', pettyCash.listOverridesHandler);
 accounting.put('/petty-cash/overrides', pettyCash.putOverridesHandler);
 accounting.get('/staff-banks', pettyCash.listStaffBanksHandler);
@@ -387,6 +410,7 @@ accounting.post('/bank/months/:accountCode/:month/unlock', bankMonthUnlock);
 accounting.post('/bank/months/:accountCode/:month/closing', bankMonthClosing);
 accounting.post('/bank/lines/:id/receipt', bankLineReceipt);
 accounting.post('/bank/lines/:id/match', bankLineMatch);
+accounting.post('/bank/lines/:id/confirm-receipt', bankLineConfirmReceipt);
 accounting.post('/bank/lines/:id/ignore', bankLineIgnore);
 accounting.post('/bank/lines/:id/undo', bankLineUndo);
 /* Several movements are one entry, or one movement is several (docs/bugs/0803). */
@@ -1083,6 +1107,10 @@ export const postSiHandler = async (c: AccCtx): Promise<Response> => {
   if (r.status === 'invoice_not_found') return c.json({ error: 'invoice_not_found' }, 404);
   if (r.status === 'zero_total')        return c.json({ error: 'zero_total' }, 400);
   if (r.status === 'customer_no_account') return c.json({ error: 'customer_no_account', message: r.reason }, 409);
+  /* The operator can fix these (bind the group, repair the line): a 400 with the sentence, as /post/pi answers. */
+  if (r.status === 'group_unbound' || r.status === 'no_lines' || r.status === 'line_ungrouped') {
+    return c.json({ error: r.status, message: r.reason }, 400);
+  }
   return c.json({ error: r.status, reason: r.reason }, 500);
 };
 accounting.post('/post/si/:invoiceNumber', postSiHandler);

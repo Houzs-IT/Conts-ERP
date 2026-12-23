@@ -295,7 +295,8 @@ export function buildVariantSummary(
   if (fabric && fabricSupplierCode && fabricSupplierCode !== fabricCodeRaw) {
     fabric = `${fabric} (${fabricSupplierCode})`;
   }
-  if (fabric) segments.push(opts?.labelled ? `Fabric: ${fabric}` : fabric);
+  const allFabrics = [fabric, ...specialsList(variants.extraFabricCodes).map(liveColour)].filter(Boolean).join(' + ');
+  if (allFabrics) segments.push(opts?.labelled ? `Fabric: ${allFabrics}` : allFabrics);
 
   // 2026-06-04 — POS handover sofa lines carry the leg pick as sofaLegHeight
   // (PR #473) and the seat pick as depth; Backend-keyed lines use legHeight /

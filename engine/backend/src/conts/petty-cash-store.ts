@@ -3,6 +3,7 @@
 // petty-cash.ts from the float's events and receipts, so the screens and the top-up agree.
 import { floatBalance, lowBalance, type FloatEvent, type ReceiptStatus } from './petty-cash';
 import { paginateAll } from '../scm/lib/paginate-all';
+import { OFFICIAL_DOC_COLS, markedFormalInvoice, type OfficialDocRow } from './formal-invoice';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client, untyped as in the routes it serves */
 type Db = any;
@@ -17,7 +18,7 @@ export interface FloatRow {
   /** Finance may issue a purchase order from this float's receipts (migration 0483; finance, 11 Dec 2026). */
   can_issue_po?: boolean | null;
 }
-export interface ReceiptRow {
+export interface ReceiptRow extends OfficialDocRow {
   id: string; receipt_no: string; submitter_user_id: string; float_id: string | null; spend_date: string; amount_sen: number;
   vendor_name: string | null; note: string | null; status: ReceiptStatus; reject_reason: string | null; checked_at: string | null;
   checked_by: string | null; topup_pv_id: string | null; payback_pv_id: string | null; replaces_id: string | null; source: string;
@@ -35,7 +36,7 @@ export interface ReceiptLineRow {
   purchase_order_id?: string | null;
 }
 
-export const RECEIPT_COLS = 'id, receipt_no, submitter_user_id, float_id, spend_date, amount_sen, vendor_name, note, status, reject_reason, checked_at, checked_by, topup_pv_id, payback_pv_id, replaces_id, source, created_at, payee_bank_name, payee_account_no, payee_account_name, supplier_id, purchase_order_id';
+export const RECEIPT_COLS = `id, receipt_no, submitter_user_id, float_id, spend_date, amount_sen, vendor_name, note, status, reject_reason, checked_at, checked_by, topup_pv_id, payback_pv_id, replaces_id, source, created_at, payee_bank_name, payee_account_no, payee_account_name, supplier_id, purchase_order_id, ${OFFICIAL_DOC_COLS}`;
 
 export async function floatsOf(sb: Db, companyId: number, opts: { activeOnly?: boolean } = {}): Promise<FloatRow[]> {
   let q = sb.from('petty_cash_floats').select('*').eq('company_id', companyId);
@@ -73,10 +74,12 @@ export async function linesOf(sb: Db, receiptIds: string[]): Promise<Map<string,
   return out;
 }
 
-export async function filesOf(sb: Db, receiptIds: string[]): Promise<Map<string, Array<{ id: string; file_name: string; mime: string }>>> {
-  const out = new Map<string, Array<{ id: string; file_name: string; mime: string }>>();
+/** A receipt's file; official_doc marks one sent later as the formal invoice (0499). */
+export type ReceiptFileRow = { id: string; file_name: string; mime: string; official_doc?: boolean | null };
+export async function filesOf(sb: Db, receiptIds: string[]): Promise<Map<string, ReceiptFileRow[]>> {
+  const out = new Map<string, ReceiptFileRow[]>();
   if (receiptIds.length === 0) return out;
-  for (const f of await inChunks<{ id: string; receipt_id: string; file_name: string; mime: string }>(receiptIds, (ids, fr, t) => sb.from('staff_receipt_files').select('id, receipt_id, file_name, mime').in('receipt_id', ids).order('id').range(fr, t))) out.set(f.receipt_id, [...(out.get(f.receipt_id) ?? []), f]);
+  for (const f of await inChunks<ReceiptFileRow & { receipt_id: string }>(receiptIds, (ids, fr, t) => sb.from('staff_receipt_files').select('id, receipt_id, file_name, mime, official_doc').in('receipt_id', ids).order('id').range(fr, t))) out.set(f.receipt_id, [...(out.get(f.receipt_id) ?? []), f]);
   return out;
 }
 
@@ -91,7 +94,7 @@ export async function departmentNames(sb: Db): Promise<Map<string, string>> {
 }
 
 /** A receipt as the screens show it. */
-export function receiptView(r: ReceiptRow, lines: ReceiptLineRow[], files: Array<{ id: string; file_name: string; mime: string }>, names: Map<string, string>,
+export function receiptView(r: ReceiptRow, lines: ReceiptLineRow[], files: ReceiptFileRow[], names: Map<string, string>,
   poNumbers: Map<string, string> = new Map()) {
   const pos = [...new Set([r.purchase_order_id, ...lines.map(l => l.purchase_order_id)])].flatMap(id => (id ? poNumbers.get(id) ?? [] : [])).sort();
   return {
@@ -104,7 +107,9 @@ export function receiptView(r: ReceiptRow, lines: ReceiptLineRow[], files: Array
     poNumber: (pos.length > 3 ? `${pos.slice(0, 2).join(', ')} and ${pos.length - 2} more` : pos.join(', ')) || null,
     lines: lines.map(l => ({ id: l.id, department: l.department, unitId: l.unit_id, maintenanceIssueId: l.maintenance_issue_id,
       projectId: l.project_id, accountCode: l.account_code, amountSen: Number(l.amount_sen), description: l.description, subDepartmentId: l.sub_department_id ?? null })),
-    files: files.map(f => ({ id: f.id, fileName: f.file_name, mime: f.mime })),
+    files: files.map(f => ({ id: f.id, fileName: f.file_name, mime: f.mime, officialDoc: f.official_doc === true })),
+    /* A formal invoice finance marked as owed, the person sent, or finance accepted (chew, 18 Dec 2026; formal-invoice.ts). */
+    formalInvoice: markedFormalInvoice(r),
   };
 }
 

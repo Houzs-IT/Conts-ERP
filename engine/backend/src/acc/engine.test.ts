@@ -403,6 +403,19 @@ describe('rules — role resolution', () => {
     expect(lines[1]).toMatchObject({ accountCode: '500-0003', creditSen: 300, debitSen: 0 });
     expect(lines[2]).toMatchObject({ accountCode: '500-0001', creditSen: 200, debitSen: 0 });
   });
+
+  it('siLines: a group that names its department and team has its income there, and the customer is debited in each department', () => {
+    const lines = siLines({ ...DEFAULT_ROLE_CODES }, { invoice_number: 'X', debtor_code: 'C1', debtor_name: 'A' }, [
+      { groupCode: 'SOFA', accountCode: '500-0003', myrSen: 300 },
+      { groupCode: 'CLEANING', accountCode: '570-0000', myrSen: 200, department: 'rental', subDepartmentId: 'sd-clean' },
+    ]);
+    expect(lines.map((l) => [l.accountCode, l.debitSen, l.creditSen, l.department, l.subDepartmentId ?? null])).toEqual([
+      ['300-0000', 300, 0, 'supply', null],
+      ['300-0000', 200, 0, 'rental', null],
+      ['500-0003', 0, 300, 'supply', null],
+      ['570-0000', 0, 200, 'rental', 'sd-clean'],
+    ]);
+  });
 });
 
 describe('the ledger start date (Conts, finance 2026-10-21)', () => {

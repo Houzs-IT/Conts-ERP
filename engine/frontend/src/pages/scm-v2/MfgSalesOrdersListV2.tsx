@@ -93,6 +93,8 @@ import { authedFetch } from "../../vendor/scm/lib/authed-fetch";
 import { useNotify } from "../../vendor/scm/components/NotifyDialog";
 import { useChoice } from "../../vendor/scm/components/ChoiceDialog";
 import { useConfirm } from "../../vendor/scm/components/ConfirmDialog";
+import { useConfirmRenovationDraft } from "../../conts/useConfirmRenovationDraft";
+import { useSoInfoLists } from "../projects/renovation/customerPropertyApi";
 import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "../../lib/utils";
 import { convertToLink, transferToLabel } from "../../lib/convertScope";
@@ -1118,6 +1120,7 @@ export function MfgSalesOrdersListV2() {
   // Conts: a failed load says so on the cards, with Retry, instead of "Loading…" for ever.
   const statsFail = { failed: Boolean(error), onRetry: () => void refetch() };
   const updateStatus = useUpdateMfgSalesOrderStatus();
+  const confirmRenovationDraft = useConfirmRenovationDraft();
   const { cancelSo } = useSoCancelAction();
   const setHold = useSetDocumentHold("so");
 
@@ -1229,17 +1232,21 @@ export function MfgSalesOrdersListV2() {
   const goNewSo = () => navigate("/scm/sales-orders/new");
   const goScanOrder = () => setShowScan(true);
   const goSoMaintenance = () => navigate("/scm/sales-orders/maintenance");
-  const goFromQuotation = () => navigate("/scm/sales-orders/new/guided");
+  /* Conts: a renovation order comes from the Quotations page; the guided form asks neither its project nor its terms. */
+  const isRenovation = useSoInfoLists().data?.ready === true;
+  const goFromQuotation = () => navigate(isRenovation ? "/scm/renovation/quotations" : "/scm/sales-orders/new/guided");
   const goImport = () => navigate("/scm/sales-orders/maintenance?tab=import");
   const goEdit = (r: SoRow) => navigate(`/scm/sales-orders/${r.doc_no}?edit=1`);
   const goCopyAsNew = (r: SoRow) => navigate(`/scm/sales-orders/new?copyFrom=${encodeURIComponent(r.doc_no)}`);
   const printDocument = usePrintDocument();
   const goFullPage = (r: SoRow) => navigate(`/scm/sales-orders/${r.doc_no}`);
-  const doConfirm = (r: SoRow) =>
+  const doConfirm = async (r: SoRow) => {
+    if (isRenovation && !(await confirmRenovationDraft(r))) return;
     updateStatus.mutate(
       { docNo: r.doc_no, status: "confirmed", expectedStatus: r.status },
       { onSuccess: () => setSelected(null) }
     );
+  };
   const doDeliver = (r: SoRow) => navigate(convertToLink('soToDo', r.doc_no));
   // Reopen a cancelled SO → CONFIRMED so it can proceed again (2990
   // MfgSalesOrdersList "Reopen SO" parity; reuses the status PATCH endpoint).

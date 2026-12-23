@@ -1,6 +1,7 @@
 import { type Env, all, one, json, fail } from '../../../_lib/db';
 import { requireSession } from '../../../_lib/auth';
 import { unitCode } from '../../../_lib/ownerReport';
+import { incomeKindOf } from '../../../../src/lib/statementTerms';
 
 /** GET /api/statements/:id — one statement with everything behind it: its units (nights, income, deductions,
  *  split, guarantee, adjustments, payout), every line with the booking, expense or adjustment it came from,
@@ -52,7 +53,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
       payout: payout ? { id: payout.id, state: payout.state, amount: payout.amount, paidAt: payout.paid_at, failureReason: payout.failure_reason } : null,
       units: units.map(u => ({
         unitId: u.unit_id, label: `${u.property_name} ${u.unit_number}`, code: unitCode(u.property_name, u.unit_number), package: u.package,
-        basis: u.basis, termsSource: u.terms_source, nights: u.nights, days: u.days, grossIncome: u.gross_income, deductions: u.deductions, netIncome: u.net_income,
+        basis: u.basis, termsSource: u.terms_source, incomeKind: incomeKindOf(u.revenue_model, lines.filter(l => l.unit_id === u.unit_id)), nights: u.nights, days: u.days, grossIncome: u.gross_income, deductions: u.deductions, netIncome: u.net_income,
         ownerPct: u.owner_pct === null ? null : Number(u.owner_pct), operatorShare: u.operator_share, guarantee: u.guarantee, topUp: u.top_up, fixedRent: u.fixed_rent,
         payoutBeforeAdjustments: u.payout_before_adjustments, adjustments: u.adjustments_total, netPayout: u.net_payout,
         /* notes: a plain list of warnings (before 24 Nov 2026), or { warnings, unpaidStays }. */

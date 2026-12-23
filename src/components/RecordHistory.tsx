@@ -11,6 +11,7 @@ import { PAYER_LABEL, CATEGORY_LABEL, MODEL, typeOf, codeName, type ContractType
 import { useContractTypes } from '../lib/useContractTypes';
 import { statusLabel, type StatusEntity } from '../lib/status';
 import { TASK_CATEGORY_LABEL, TASK_FLAG_LABEL, isTaskCategory } from '../lib/maintenanceTaskTypes';
+import { RENT_BY, tenantBillsText } from '../lib/managedRent';
 import { CloseButton } from './CloseButton';
 import { useMedia } from '../lib/useMedia';
 
@@ -98,6 +99,7 @@ const FIELD: Record<string, [string, Kind?]> = {
   contractCode: ['Contract type'], code: ['Code'], revenueModel: ['Income model'], agentPct: ['Agent share', 'pct'], agentName: ['Agent'],
   rent: ['Rent', 'money'], guarantee: ['Monthly minimum', 'money'], yearlyGuarantee: ['Yearly minimum', 'money'], tenantName: ['Tenant'],
   endsOn: ['Ends on', 'date'], notRenewed: ['Not renewed', 'bool'], agreement: ['Agreement'],
+  rentCollectedBy: ['Rent collected by'], tenantPays: ['Bills the tenant pays'],
   countryCode: ['Nationality'], idType: ['ID type'], idNumber: ['ID number'], dateOfBirth: ['Date of birth'], language: ['Language'],
   // A kind of job on the maintenance job list (migration 0459).
   name: ['Name'], deptCharge: ['Department charge', 'money'], techPay: ['Technician pay', 'money'], effectiveFrom: ['From', 'date'],
@@ -134,6 +136,7 @@ function known(k: string, v: string, table: string, types: readonly ContractType
   if (table === 'tasks' && k === 'kind' && CLEAN_KIND[v]) return CLEAN_KIND[v];
   if (table === 'tasks' && (k === 'state' || k === 'status') && v === 'resolved') return 'Done';
   if (k === 'chargeTo') return PAYER_LABEL[v] ?? null;
+  if (k === 'rentCollectedBy') return RENT_BY.find(r => r.value === v)?.label ?? null;
   if (k === 'category' && table === 'maintenance_task_types') return isTaskCategory(v) ? TASK_CATEGORY_LABEL[v] : null;
   if (k === 'category') return (table === 'expenses' ? CATEGORY_LABEL[v] : REPAIR_CATEGORY[v] ?? CATEGORY_LABEL[v]) ?? null;
   if (k === 'assigneeKind') return ASSIGNEE_KIND[v] ?? null;
@@ -166,6 +169,7 @@ function show(k: string, v: unknown, names: Record<string, string>, types: reado
     if (kind === 'text' && /^[a-z]+(_[a-z]+)+$/.test(v)) return humanize(v);
     return v.length > 160 ? `${v.slice(0, 160)}...` : (k === 'owner' || k === 'displayName' ? personName(v) : v);
   }
+  if (k === 'tenantPays' && Array.isArray(v)) return tenantBillsText(v) || 'none';
   if (Array.isArray(v)) return v.map(x => (typeof x === 'string' ? x : JSON.stringify(x))).join(', ') || 'none';
   if (typeof v === 'number') return count(v);
   return JSON.stringify(v);

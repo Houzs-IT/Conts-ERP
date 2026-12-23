@@ -27,6 +27,7 @@ import { claimRequest, RETURNED, takeReturned } from './payment-request-routes';
 import { billRefusal, liveBillOf } from './request-ap-invoice';
 import { requestPayments } from './request-vouchers';
 import type { Staff } from './staff-identity';
+import { syncUtilityCostBestEffort } from './utility-accrual';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- Hono context and PostgREST client, untyped as in the routes they sit beside */
 type Ctx = any;
@@ -149,6 +150,8 @@ export const utilityRequestHandler = async (c: Ctx): Promise<Response> => {
     const fr = await sb.from('payment_request_files').insert(stored.map(s => ({ ...s, request_id: id })));
     if (fr.error) return fail(fr.error.message);
   }
+  /* Sent: its cost stands from now, in the month each bill is for (utility-accrual.ts). */
+  await syncUtilityCostBestEffort(sb, id);
   return c.json({ id, requestNo: row.request_no, amountSen }, 201);
 };
 
@@ -183,6 +186,7 @@ export const resubmitUtilityRequestHandler = async (c: Ctx): Promise<Response> =
   const ins = await sb.from('payment_request_lines').insert(lineRows(r.id, lines, await accrualAccounts(sb, co.companyId)));
   if (ins.error) return c.json({ error: 'save_failed', reason: ins.error.message }, 500);
   if (!(await claimRequest(sb, r.id, String(r.status), { amount_sen: amountSen, wanted_on: earliestDue(lines), status: 'SUBMITTED' }, claim))) return changedElsewhere();
+  await syncUtilityCostBestEffort(sb, r.id);
   return c.json({ id: r.id, requestNo: r.request_no, amountSen }, 200);
 };
 
@@ -220,6 +224,7 @@ export const updateUtilityRequestBillsHandler = async (c: Ctx): Promise<Response
   if (ins.error) return c.json({ error: 'save_failed', reason: ins.error.message }, 500);
   const { error } = await sb.from('payment_requests').update({ amount_sen: amountSen, wanted_on: earliestDue(lines) }).eq('id', r.id).eq('status', 'SUBMITTED');
   if (error) return c.json({ error: 'save_failed', reason: error.message }, 500);
+  await syncUtilityCostBestEffort(sb, r.id);
   return c.json({ id: r.id, requestNo: r.request_no, amountSen, filesAdded: await addFilesIfNone(c, sb, co.companyId, r.id, files.files) }, 200);
 };
 
@@ -243,6 +248,8 @@ export const withdrawUtilityRequestHandler = async (c: Ctx): Promise<Response> =
   const paying = () => c.json({ error: 'not_waiting', message: `Finance has started paying ${r.request_no}, so it is not taken back.` }, 409);
   if (!(await claimRequest(sb, r.id, 'SUBMITTED', { status: 'WITHDRAWN' }))) return paying();
   if ((await pvsOf()).length) { await claimRequest(sb, r.id, 'WITHDRAWN', { status: 'SUBMITTED' }); return paying(); }
+  /* Taken back (the owner paid it): its cost goes, from the month it was in. */
+  await syncUtilityCostBestEffort(sb, r.id);
   return c.json({ id: r.id, requestNo: r.request_no, status: 'WITHDRAWN' }, 200);
 };
 
@@ -284,7 +291,7 @@ function billLines(c: Ctx, raw: unknown): BillLine[] | Response {
   if (!bills.length || bills.length > 500) return c.json({ error: 'validation', message: 'Send the bills to pay (up to 500).' }, 422);
   const lines = bills.map((x, i) => ({
     unitId: String(x.unitId ?? ''), amountSen: Number(x.amountSen), sort: i, kind: String(x.kind ?? ''),
-    /* The day its expense is booked on when it is paid: the end of the bill's period (utility-accrual.ts). */
+    /* The bill's own date, in the month it is for: the day its cost is booked on (utility-accrual.ts). */
     billDate: DAY.test(String(x.billDate ?? '')) ? String(x.billDate) : null,
     dueDate: DAY.test(String(x.dueDate ?? '')) ? String(x.dueDate) : null,
     description: [KIND_LABEL[String(x.kind)] ?? 'Utility', MONTH.test(String(x.billMonth ?? '')) ? String(x.billMonth) : null, x.accountNo ? String(x.accountNo).slice(0, 40) : null].filter(Boolean).join(' '),

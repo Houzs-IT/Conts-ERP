@@ -116,7 +116,7 @@ const PUBLIC = new Set([
   'POST /api/auth/login', 'POST /api/auth/login-pin', 'POST /api/auth/login-2fa', 'POST /api/auth/forgot-password',
   'GET /api/auth/reset-password', 'POST /api/auth/reset-password', 'GET /api/settings/public',
   // Houzs Connect checking a Conts account; the handler checks Connect's key itself.
-  'POST /api/connect/verify-login',
+  'POST /api/connect/verify-login', 'GET /api/connect/users',
   // The AI Connector (MCP) and its OAuth steps, called by Claude / ChatGPT with no cookie: each handler checks the
   // connector token or the OAuth client itself (functions/api/mcp). Its admin page is /api/ai-connector, signed in as usual.
   'GET /api/mcp', 'POST /api/mcp', 'POST /api/mcp/oauth/register', 'GET /api/mcp/oauth/authorize', 'POST /api/mcp/oauth/token',

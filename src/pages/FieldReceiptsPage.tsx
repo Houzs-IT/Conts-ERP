@@ -13,7 +13,12 @@ import { useApi } from '../lib/useApi';
 import { api, errorMessage } from '../lib/api';
 import { rm, todayMyt, buildingName } from '../lib/format';
 import { usePortalText, usePortalDates, wordFor } from '../lib/portalI18n';
-import { bankProblem, postWithFiles, readReceipt, readRequestBill, receiptFileHref, thisMonthMyt, type ClaimBank, type Me, type MyFloat, type PaymentRequest, type Receipt } from '../lib/claims';
+import {
+  bankProblem, postWithFiles, readReceipt, readRequestBill, receiptFileHref, sendFormalInvoice, thisMonthMyt,
+  type ClaimBank, type Me, type MyFloat, type PaymentRequest, type Receipt,
+} from '../lib/claims';
+import { owedFileHref, owedItems, type InvoicesOwed, type OwedItem } from '../lib/invoiceOwed';
+import { smallerPhotos } from '../lib/smallerPhoto';
 
 /* ------------------------------------------------------------------ *
  * Portal > Receipts (finance, 28-29 Oct 2026; SOP 6): a cleaner or technician who paid for something for work hands
@@ -21,7 +26,8 @@ import { bankProblem, postWithFiles, readReceipt, readRequestBill, receiptFileHr
  * default; Direct Claim to Me, paid back by finance to the bank confirmed on the claim; Direct Pay to Supplier, a payment
  * request finance pays to the supplier named on the bill. A job's own claim is handed in on the job (FieldRepairsPage). The person who keeps their department's petty cash also sees the float here: what they should
  * hold, the receipts on it this month, and a way to ask finance for a top-up. Amounts are their own receipts' and,
- * for a keeper, their float's; never a job's quote or cost.
+ * for a keeper, their float's; never a job's quote or cost. A formal invoice finance needs for one of theirs (marked by
+ * finance, or paid on a quotation) is listed first, to be sent from here (chew, 18 Dec 2026).
  * ------------------------------------------------------------------ */
 export default function FieldReceiptsPage() {
   const t = usePortalText();
@@ -31,6 +37,9 @@ export default function FieldReceiptsPage() {
   const mine = useApi<{ receipts: Receipt[] }>('/claims/receipts');
   // Suppliers they asked finance to pay (Direct Pay to Supplier): what became of each, as for their receipts.
   const asked = useApi<{ requests: PaymentRequest[] }>('/claims/requests');
+  // Formal invoices finance needs from them, every month, until finance has checked what was sent.
+  const owed = useApi<InvoicesOwed>('/claims/formal-invoices');
+  const owedList = owedItems(owed.data);
   const [handingIn, setHandingIn] = useState(false);
   return (
     <div className="flex flex-col gap-4">
@@ -41,6 +50,13 @@ export default function FieldReceiptsPage() {
       {me.error && <StaleBanner message={me.error} onRetry={me.reload} />}
       {!handingIn && <Button size="touch" variant="primary" className="w-full" icon={<Icon name="Receipt" size="sm" />} onClick={() => setHandingIn(true)}>{tr.handIn}</Button>}
       {handingIn && me.data && <HandIn me={me.data} onClose={() => setHandingIn(false)} onDone={() => { setHandingIn(false); mine.reload(); asked.reload(); }} />}
+      {owedList.length > 0 && (
+        <section className="flex flex-col gap-2">
+          <h2 className="m-0 text-[16px] font-semibold tracking-[-0.01em]">{tr.owedTitle}</h2>
+          <span className="text-meta text-muted-ink">{tr.owedIntro}</span>
+          {owedList.map(o => <OwedCard key={`${o.kind}:${o.id}`} o={o} onSent={() => { owed.reload(); mine.reload(); asked.reload(); }} />)}
+        </section>
+      )}
       <section className="flex flex-col gap-2">
         <h2 className="m-0 text-[16px] font-semibold tracking-[-0.01em]">{tr.mine}</h2>
         {mine.error && <StaleBanner message={mine.error} onRetry={mine.reload} />}
@@ -77,6 +93,46 @@ function ReceiptCard({ r, by }: { r: Receipt; by?: boolean }) {
           {r.files.map((f, i) => <a key={f.id} className="text-meta underline" href={receiptFileHref(r.id, f.id)} target="_blank" rel="noreferrer">{tr.open}{r.files.length > 1 ? ` ${i + 1}` : ''}</a>)}
         </span>
       )}
+    </div>
+  );
+}
+
+/** One whose formal invoice finance needs: what finance asked for, and the photo or PDF sent from the phone. */
+function OwedCard({ o, onSent }: { o: OwedItem; onSent: () => void }) {
+  const t = usePortalText();
+  const tr = t.receipts;
+  const { short } = usePortalDates();
+  const toast = useToast();
+  const [files, setFiles] = useState<File[]>([]);
+  const [busy, setBusy] = useState(false);
+  const f = o.formalInvoice;
+  const words = f.state === 'RECEIVED' ? tr.owedSent : f.note ? tr.owedAsked(f.note) : f.auto ? tr.owedQuote : tr.owedNeeded;
+  const send = async () => {
+    if (!files.length) { toast({ tone: 'critical', title: tr.owedNeedFile }); return; }
+    setBusy(true);
+    try {
+      await sendFormalInvoice(o, await smallerPhotos(files));
+      toast({ tone: 'success', title: tr.owedDone });
+      setFiles([]);
+      onSent();
+    } catch (e) { toast({ tone: 'critical', title: tr.notSent, body: errorMessage(e) }); } finally { setBusy(false); }
+  };
+  return (
+    <div className="bg-card rounded-card border border-solid border-line px-4 py-3 flex flex-col gap-2" data-testid="owed-card">
+      <span className="flex items-center justify-between gap-2">
+        <span className="text-copy font-semibold [overflow-wrap:anywhere]">{o.from || o.what || o.no}</span>
+        <span className="text-copy font-semibold tabular-nums">{rm(o.amountSen)}</span>
+      </span>
+      <span className="text-meta text-muted-ink">{short(o.on)} · {o.no}</span>
+      <span className={f.state === 'OWED' ? 'text-meta text-warning' : 'text-meta text-muted-ink'}>{words}</span>
+      {o.papers.length > 0 && (
+        <span className="flex flex-wrap gap-3">
+          {o.papers.map((p, i) => <a key={p.id} className="text-meta underline" href={owedFileHref(o, p.id)} target="_blank" rel="noreferrer">{o.quotation ? tr.owedQuoteFile : tr.open}{o.papers.length > 1 ? ` ${i + 1}` : ''}</a>)}
+        </span>
+      )}
+      <FileDropRow compact label={tr.owedPhoto} accept="image/*,application/pdf" multiple disabled={busy}
+        onPick={l => setFiles(x => [...x, ...Array.from(l)].slice(0, 8))} chosen={files.length ? files.map(x => x.name).join(', ') : null} />
+      {files.length > 0 && <Button size="touch" variant="primary" className="w-full" loading={busy} onClick={() => void send()}>{tr.owedSend}</Button>}
     </div>
   );
 }

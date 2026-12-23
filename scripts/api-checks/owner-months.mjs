@@ -172,7 +172,7 @@ async function sixQueries(from, toExclusive, scope = {}) {
     FROM owner_adjustments a WHERE a.state <> 'held' AND a.occurred_on < ? AND a.owner_id IN (SELECT DISTINCT owner_id FROM units WHERE id IN ${list})
     ORDER BY a.occurred_on, a.id`, toExclusive, ids);
   const history = await q(`SELECT c.id, c.unit_id, c.revenue_model, c.model, c.management_fee_pct, c.grr_amount, c.starts_on, c.ends_on, c.minimum_guarantee,
-    c.guarantee_starts_on, c.guarantee_ends_on, c.misc_charges, c.tenant_name, c.agent_fee_pct, c.minimum_guarantee_annual
+    c.guarantee_starts_on, c.guarantee_ends_on, c.misc_charges, c.tenant_name, c.agent_fee_pct, c.minimum_guarantee_annual, c.not_renewed, c.rent_collected_by, c.tenant_pays
     FROM owner_contracts c WHERE c.unit_id IN ${list} ORDER BY c.starts_on DESC, c.created_at DESC`, ids);
   const pieces = stays.length ? await q(`SELECT reservation_id, amount, status, kind, source, note FROM booking_payments WHERE reservation_id IN ${list}`, JSON.stringify(stays.map(s => s.id))) : [];
   const of = (rows, key) => rows.reduce((m, r) => m.set(r[key], [...(m.get(r[key]) ?? []), { ...r }]), new Map());
@@ -189,8 +189,9 @@ async function sixQueries(from, toExclusive, scope = {}) {
     adjustments: adjustments.map(a => ({ ...a, amount: Number(a.amount) })),
   };
 }
-// Costs come in no set order, before or after.
-const costsById = i => ({ ...i, costs: [...i.costs].sort((a, b) => (a.id < b.id ? -1 : 1)) });
+// The four lists the six queries read (the locks and the owners' own stays came into loadInputs later). Costs come in no
+// set order, before or after.
+const costsById = ({ units, stays, costs, adjustments }) => ({ units, stays, adjustments, costs: [...costs].sort((a, b) => (a.id < b.id ? -1 : 1)) });
 for (const [label, scope] of [['every unit', {}], ['one owner', { ownerIds: [ownerOf[U2]] }], ['two units', { unitIds: [U1, U3] }], ['one unit', { unitId: U2 }]]) {
   for (const [from, toEx] of [['2025-11-01', '2026-11-01'], ['2026-02-01', '2026-03-01']]) {
     const before = await sixQueries(from, toEx, scope);

@@ -874,9 +874,9 @@ export const deleteMfgProductHandler = async (c: any) => {
   if (!row)    return c.json(NOT_THIS_COMPANY, 404);
   const code = row.code;
 
-  // (C) Wei Siang 2026-06-08 — lock USED SKUs. If this SKU has been sold on an
-  // SO, ordered on a PO, or moved in stock, block the delete — NOT EVEN by
-  // force. Deleting it would orphan live order lines / wipe stock history.
+  // Lock USED SKUs: if findSkuUsage finds this code on any document it checks,
+  // block the delete, NOT EVEN by force. Deleting it would orphan live order
+  // lines / wipe stock history.
   // Unused SKUs (setup-phase typos) stay deletable.
   const used = await findSkuUsage(supabase, code);
   /* A probe that could not run is NOT "unused". Refusing here costs a retry;

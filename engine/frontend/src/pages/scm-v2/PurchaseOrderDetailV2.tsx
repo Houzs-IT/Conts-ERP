@@ -18,6 +18,9 @@ import { PoPaymentScheduleCard } from "../renovation/PoPaymentScheduleCard";
 import { LazySlot } from "../../components/LazySlot";
 import { ProductionOrderChips, useProductionOrderLinks } from "./ProductionOrderChips";
 import { PoApprovedDrawings } from "../renovation-beta/BetaApprovedDrawings";
+import { AmendmentHistorySection } from "./amendment-history-section";
+import { poAmendmentHistoryRowOf } from "../../vendor/scm/lib/amendment-history-rows";
+import { usePoAmendmentsForOrder } from "../../vendor/scm/lib/po-amendment-queries";
 import { scmListReturnTo } from "../../lib/scmListReturn";
 import { buildVariantSummary, fmtDate, fmtMoneySen, orderLineIdentity, fmtQty } from "@2990s/shared";
 import { formatPhone } from "@2990s/shared/phone";
@@ -443,6 +446,7 @@ function PurchaseOrderDetailV2ReadOnly() {
 
   const detail = usePurchaseOrderDetail(docRef ?? null);
   const id = detail.data?.purchaseOrder.id;
+  const poAmendmentsQ = usePoAmendmentsForOrder(id);
   useDocNumberInAddress(PURCHASE_ORDER_REF, docRef, detail.data);
   /* Renovation mode (mig 0116): the project and each line's room / category copied from the SO. */
   const [projectSaves, setProjectSaves] = useState(0);
@@ -1217,10 +1221,10 @@ function PurchaseOrderDetailV2ReadOnly() {
                 </span>
                 <Divider />
                 <span>PO date {fmtDate(purchaseOrder.po_date)}</span>
-                {purchaseOrder.expected_at && (
+                {(purchaseOrder.expected_asap || purchaseOrder.expected_at) && (
                   <>
                     <Divider />
-                    <span>Expected {fmtDate(purchaseOrder.expected_at)}</span>
+                    <span>Expected {purchaseOrder.expected_asap ? "ASAP" : fmtDate(purchaseOrder.expected_at)}</span>
                   </>
                 )}
                 <Divider />
@@ -1411,11 +1415,13 @@ function PurchaseOrderDetailV2ReadOnly() {
                 <Field
                   label="Expected"
                   value={
-                    purchaseOrder.expected_at
-                      ? fmtDate(purchaseOrder.expected_at)
-                      : "Not set"
+                    purchaseOrder.expected_asap
+                      ? "ASAP"
+                      : purchaseOrder.expected_at
+                        ? fmtDate(purchaseOrder.expected_at)
+                        : "Not set"
                   }
-                  muted={!purchaseOrder.expected_at}
+                  muted={!purchaseOrder.expected_asap && !purchaseOrder.expected_at}
                 />
                 <Field label="Currency" value={purchaseOrder.currency} />
                 <Field
@@ -1499,6 +1505,12 @@ function PurchaseOrderDetailV2ReadOnly() {
                 emptyLabel="No line items"
               />
             </Section>
+            <AmendmentHistorySection
+              rows={(poAmendmentsQ.data ?? []).map(poAmendmentHistoryRowOf)}
+              isLoading={poAmendmentsQ.isLoading}
+              error={poAmendmentsQ.error}
+              contextHeading="From SO amendment"
+            />
             <PoApprovedDrawings poId={purchaseOrder.id} />
             <DocAttachments docType="purchase_order" docId={purchaseOrder.id} canEdit={!isCancelled} />
             {/* Renovation PO payment schedule (Conts, 2026-10-09): Mobilise / Completion / Retention. */}
@@ -1513,8 +1525,8 @@ function PurchaseOrderDetailV2ReadOnly() {
                 <KeyDateRow k="PO date" v={fmtDate(purchaseOrder.po_date)} />
                 <KeyDateRow
                   k="Expected"
-                  v={purchaseOrder.expected_at ? fmtDate(purchaseOrder.expected_at) : "Not set"}
-                  muted={!purchaseOrder.expected_at}
+                  v={purchaseOrder.expected_asap ? "ASAP" : purchaseOrder.expected_at ? fmtDate(purchaseOrder.expected_at) : "Not set"}
+                  muted={!purchaseOrder.expected_asap && !purchaseOrder.expected_at}
                 />
                 {/* Owner 2026-08-06 — supplier-revised dates, mirrored from the
                     PO info card so the aside tells the same story. */}
@@ -1703,7 +1715,7 @@ function PurchaseOrderDetailV2ReadOnly() {
           { label: "PO date", value: fmtDate(purchaseOrder.po_date) },
           {
             label: "Expected",
-            value: purchaseOrder.expected_at ? fmtDate(purchaseOrder.expected_at) : "Not set",
+            value: purchaseOrder.expected_asap ? "ASAP" : purchaseOrder.expected_at ? fmtDate(purchaseOrder.expected_at) : "Not set",
           },
           { label: "Items", value: `${items.length} line${items.length === 1 ? "" : "s"}` },
           {

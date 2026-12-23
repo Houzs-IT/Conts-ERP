@@ -118,7 +118,7 @@ export function InstalmentEditor({ rows, onChange, disabled, terms, totalSen }: 
           cum += r.pctBp;
           return (
             <div key={i} className="grid grid-cols-2 gap-2 rounded-lg border border-border-subtle p-2 md:grid-cols-[110px_80px_1fr_190px_215px_110px_32px] md:items-start">
-              <input aria-label="Instalment label" className={inputCls} disabled={disabled} value={r.label} onChange={(e) => onChange(rows.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))} placeholder={`${i + 1}ST PAYMENT`} />
+              <input aria-label="Payment label" className={inputCls} disabled={disabled} value={r.label} onChange={(e) => onChange(rows.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))} placeholder={`${i + 1}ST PAYMENT`} />
               <PercentInput ariaLabel="Percent" value={r.pctBp} disabled={disabled} onChange={(bp) => onChange(rows.map((x, j) => (j === i ? { ...x, pctBp: bp } : x)))} />
               <textarea aria-label="Description" rows={2} className={cn(inputCls, 'col-span-2 h-auto py-1.5 md:col-span-1')} disabled={disabled} value={r.description} onChange={(e) => onChange(rows.map((x, j) => (j === i ? { ...x, description: e.target.value } : x)))} />
               <select aria-label="Stage" className={inputCls} disabled={disabled} value={r.stageCode ?? ''} onChange={(e) => onChange(rows.map((x, j) => (j === i ? { ...x, stageCode: e.target.value || null } : x)))}>
@@ -132,13 +132,13 @@ export function InstalmentEditor({ rows, onChange, disabled, terms, totalSen }: 
                 <div className="font-semibold text-ink">{rm(Math.round((totalSen * r.pctBp) / 10000))}</div>
                 <div>cum. {pctLabel(cum)}</div>
               </div>
-              {!disabled && <button type="button" aria-label="Remove instalment" onClick={() => onChange(rows.filter((_, j) => j !== i).map((x, j) => ({ ...x, seq: j + 1 })))} className="rounded p-1.5 text-ink-muted hover:text-err md:mt-1"><Trash2 size={15} /></button>}
+              {!disabled && <button type="button" aria-label="Remove payment" onClick={() => onChange(rows.filter((_, j) => j !== i).map((x, j) => ({ ...x, seq: j + 1 })))} className="rounded p-1.5 text-ink-muted hover:text-err md:mt-1"><Trash2 size={15} /></button>}
             </div>
           );
         })}
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        {!disabled && <button type="button" onClick={() => onChange([...rows, { seq: rows.length + 1, label: '', pctBp: Math.max(0, 10000 - sum), description: '', stageCode: null, trigger: 'stage_start' }])} className="inline-flex items-center gap-1 text-[12.5px] font-semibold text-primary max-sm:min-h-11"><Plus size={14} /> Add instalment</button>}
+        {!disabled && <button type="button" onClick={() => onChange([...rows, { seq: rows.length + 1, label: '', pctBp: Math.max(0, 10000 - sum), description: '', stageCode: null, trigger: 'stage_start' }])} className="inline-flex items-center gap-1 text-[12.5px] font-semibold text-primary max-sm:min-h-11"><Plus size={14} /> Add payment</button>}
         <span className={cn('ml-auto text-[12.5px] font-semibold', sum === 10000 ? 'text-synced' : 'text-err')}>Total {pctLabel(sum)}{sum !== 10000 ? ' (must be 100%)' : ''}</span>
       </div>
     </div>

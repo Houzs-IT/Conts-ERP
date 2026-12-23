@@ -320,7 +320,10 @@ function SecondLayer({ label, layer, onPickVariant, skip }: { label: string; lay
 
 /* ---------- The project list's stage filter (owner, 19 Nov 2026) ---------- */
 
-export interface FilterStep { key: string; label: string; count: number }
+/** count null: how many projects are on it is not known (still loading, or the read failed), so it cannot be picked. */
+export interface FilterStep { key: string; label: string; count: number | null }
+
+const countText = (n: number): string => `${n} ${n === 1 ? "project" : "projects"}`;
 
 /** The project page's stage row as a filter: nothing lit until a stage is pressed; the pressed stage lights and the list
     shows the projects on it; pressing it again shows every project. A stage with steps (Design) opens its second layer,
@@ -345,13 +348,13 @@ export function BetaStageFilter({ stages, selected, onSelect, layer }: {
         return (
           <li key={t.key} style={{ position: "relative", display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center" }}>
             {i > 0 && <span aria-hidden="true" style={{ position: "absolute", top: small ? 10.5 : 14, right: `calc(50% + ${size / 2 + 4}px)`, width: `calc(100% - ${size + 8}px)`, height: small ? 3 : 6, borderRadius: 6, background: BETA.stepTrack }} />}
-            <button type="button" aria-pressed={on} onClick={() => onPick(on ? null : t.key)} aria-label={`${t.label}: ${t.count} ${t.count === 1 ? "project" : "projects"}`}
-              style={{ position: "relative", zIndex: 1, display: "flex", flexDirection: "column", alignItems: "center", padding: 0, border: 0, background: "transparent", cursor: "pointer", font: "inherit" }}>
+            <button type="button" aria-pressed={on} disabled={t.count === null} onClick={() => onPick(on ? null : t.key)} aria-label={`${t.label}: ${t.count === null ? "not counted" : countText(t.count)}`}
+              style={{ position: "relative", zIndex: 1, display: "flex", flexDirection: "column", alignItems: "center", padding: 0, border: 0, background: "transparent", cursor: t.count === null ? "default" : "pointer", font: "inherit" }}>
               <motion.span initial={false} animate={{ scale: dotScale }} transition={STAGE_DOT_SPRING} style={{ boxSizing: "border-box", width: size, height: size, borderRadius: "50%", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: (small ? 10.5 : 12) / dotScale, fontWeight: 700, color: on ? "transparent" : BETA.muted, ...dot }}>
                 {on ? <span style={{ width: small ? 8 : 12, height: small ? 8 : 12, borderRadius: "50%", background: "radial-gradient(circle at 35% 30%,#FFFFFF,#FFE3EA)" }} /> : i + 1}
               </motion.span>
               <span style={{ marginTop: small ? 8 : 10, fontSize: small ? 12.5 : 13, fontWeight: on ? 700 : 500, color: BETA.ink, whiteSpace: "nowrap" }}>{t.label}</span>
-              <span style={{ marginTop: 2, fontSize: small ? 11.5 : 12, fontWeight: on ? 600 : 400, color: on ? BETA.stepNow : BETA.muted }}>{t.count} {t.count === 1 ? "project" : "projects"}</span>
+              <span style={{ marginTop: 2, fontSize: small ? 11.5 : 12, fontWeight: on ? 600 : 400, color: on ? BETA.stepNow : BETA.muted }}>{t.count === null ? "–" : countText(t.count)}</span>
             </button>
           </li>
         );
@@ -361,10 +364,10 @@ export function BetaStageFilter({ stages, selected, onSelect, layer }: {
   const picker = (label: string, allLabel: string, list: FilterStep[], pick: string | null, onPick: (k: string | null) => void): ReactElement => (
     <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: BETA.muted }}>
       <span style={{ flex: "none", minWidth: 48 }}>{label}</span>
-      <select aria-label={`${label} filter`} value={pick ?? ""} onChange={(e) => onPick(e.target.value || null)}
+      <select aria-label={`${label} filter`} value={pick ?? ""} disabled={list.some((t) => t.count === null)} onChange={(e) => onPick(e.target.value || null)}
         style={{ flex: 1, minWidth: 0, minHeight: 44, padding: "0 12px", border: `1px solid ${BETA.border}`, borderRadius: 12, background: BETA.field, font: "inherit", fontSize: 14, color: BETA.ink }}>
         <option value="">{allLabel}</option>
-        {list.map((t) => <option key={t.key} value={t.key}>{`${t.label} · ${t.count} ${t.count === 1 ? "project" : "projects"}`}</option>)}
+        {list.map((t) => <option key={t.key} value={t.key}>{t.count === null ? t.label : `${t.label} · ${countText(t.count)}`}</option>)}
       </select>
     </label>
   );

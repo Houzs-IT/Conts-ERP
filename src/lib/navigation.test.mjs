@@ -69,7 +69,7 @@ test('The frame may open a maintenance job and no other page', () => {
 });
 
 test('Maintenance spend opens from Maintenance: Ledger decides who opens it, the menu stays on Maintenance', () => {
-  // chew, 4 Dec 2026: the list belongs on Maintenance. It is the engine's ledger screen, as under Finance > Reports.
+  // chew, 4 Dec 2026: the list belongs on Maintenance. It is the engine's ledger screen, as under Finance > Rental bills.
   const path = '/operations/maintenance/spend';
   assert.equal(ENGINE_PATH[path], '/scm/maintenance-spend');
   assert.equal(areaOfPath(path), 'ledger');
@@ -79,7 +79,7 @@ test('Maintenance spend opens from Maintenance: Ledger decides who opens it, the
   assert.deepEqual(findNav(path), { group: 'Operations', item: 'Maintenance', label: 'Maintenance', page: 'Spend' });
   // Opened from Maintenance it stays there; opened from Finance it is Finance's own screen.
   assert.equal(menuPathFor('/scm/maintenance-spend', path), path);
-  assert.equal(menuPathFor('/scm/maintenance-spend', '/finance/cleaning-pnl'), '/finance/maintenance-spend');
+  assert.equal(menuPathFor('/scm/maintenance-spend', '/finance/department-spend'), '/finance/maintenance-spend');
 });
 
 test('Deductions is a Unit report tab beside Airbnb reconciliation, no longer an Owners tab', () => {
@@ -97,4 +97,66 @@ test('Deductions is a Unit report tab beside Airbnb reconciliation, no longer an
   assert.equal(workspaceOf(path), 'rental');
   const owners = groups.flatMap(group => group.items).find(item => item.key === 'ownerList');
   assert.deepEqual(owners?.children?.map(tab => tab.key), ['owners', 'ownerStatements', 'ownerPayouts', 'contracts', 'ownerBanks', 'ownerPortal']);
+});
+
+test('Profit and loss and Airbnb fold: open on one of their own pages, then as the person leaves them', async () => {
+  const { foldedChildren } = await import('./navigation.ts');
+  const reports = navFor('management', true).flatMap(g => g.items).find(i => i.key === 'finance_reports');
+  const labels = (heads, path) => foldedChildren(reports.children, heads, path).map(c => c.label);
+  // On another page both are closed: one Profit and loss line, the rest of Reports after it.
+  assert.deepEqual(labels({}, '/finance/balance-sheet').slice(0, 2), ['Profit and loss', 'Balance sheet']);
+  // On Cleaning both open, and Cleaning's neighbours show.
+  assert.deepEqual(labels({}, '/finance/profit-and-loss-cleaning').slice(0, 9),
+    ['Profit and loss', 'Overall', 'Airbnb', 'Rental', 'Cleaning', 'Maintenance', 'Renovation', 'Company', 'Balance sheet']);
+  // On Overall, Airbnb stays closed until opened.
+  assert.deepEqual(labels({}, '/finance/profit-and-loss').slice(0, 6), ['Profit and loss', 'Overall', 'Airbnb', 'Renovation', 'Company', 'Balance sheet']);
+  const airbnb = reports.children.find(c => c.heading && c.label === 'Airbnb').key;
+  assert.deepEqual(labels({ [airbnb]: true }, '/finance/profit-and-loss').slice(0, 8), ['Profit and loss', 'Overall', 'Airbnb', 'Rental', 'Cleaning', 'Maintenance', 'Renovation', 'Company']);
+  // Closed by the person on its own page: hidden all the same.
+  const pnl = reports.children.find(c => c.heading && c.label === 'Profit and loss').key;
+  assert.deepEqual(labels({ [pnl]: false }, '/finance/profit-and-loss-rental').slice(0, 2), ['Profit and loss', 'Balance sheet']);
+});
+
+test('Reports holds reports only; the other pages it held have a menu entry elsewhere, once on each side', () => {
+  // Owner, 21 Dec 2026: Reports held too much, move what is not a report to another part of the menu.
+  const everything = navFor('management', true);
+  for (const [side, prefix, s, commissionIn] of [['rental', '/finance', '', 'HR'], ['supply', '/supply/finance', 'Supply', 'HOME']]) {
+    const groups = everything.filter(g => g.workspace === side);
+    const part = key => groups.flatMap(g => g.items).find(i => i.key === `finance_${key}${s}`)?.children ?? [];
+    assert.deepEqual(part('reports').filter(c => !c.path.startsWith(`${prefix}/profit-and-loss`)).map(c => c.label),
+      ['Balance sheet', 'Trial balance', 'Unit P&L', 'Rental unit costs', 'Spending by department', 'Renovation projects'], side);
+    assert.deepEqual(part('books').map(c => c.label), ['Journal entries', 'General ledger'], side);
+    assert.ok(part('rental_bills').some(c => c.path === `${prefix}/maintenance-spend`), side);
+    const groupOf = path => groups.filter(g => g.items.some(i => i.path === path)).map(g => g.label);
+    assert.deepEqual(groupOf(`${prefix}/commission`), [commissionIn], side);
+    assert.deepEqual(groupOf(`${prefix}/ai-usage`), ['SYSTEM'], side);
+    // Each address is in the menu once, and opening it keeps the sidebar on its side.
+    const paths = groups.flatMap(g => g.items.flatMap(i => [i.path, ...(i.children ?? []).filter(c => !c.heading).map(c => c.path)])).filter(Boolean);
+    for (const slug of ['journal-entries', 'general-ledger', 'maintenance-spend', 'commission', 'ai-usage']) {
+      const path = `${prefix}/${slug}`;
+      assert.equal(paths.filter(p => p === path).length, 1, path);
+      assert.equal(workspaceOf(path), side, path);
+    }
+  }
+});
+
+test('The pages moved out of Reports open for the same people as before, and stay off the phone', () => {
+  for (const prefix of ['/finance', '/supply/finance']) {
+    for (const slug of ['journal-entries', 'general-ledger', 'maintenance-spend', 'commission', 'ai-usage']) {
+      assert.equal(areaOfPath(`${prefix}/${slug}`), 'ledger', slug);
+      assert.equal(screenClosed(`${prefix}/${slug}`, { ledger: 'none' }), true, slug);
+    }
+    // Everyone's pay: Full on the Ledger only. AI usage opens with any level on it.
+    assert.equal(screenClosed(`${prefix}/commission`, { ledger: 'edit' }), true);
+    assert.equal(screenClosed(`${prefix}/commission`, { ledger: 'full' }), false);
+    assert.equal(screenClosed(`${prefix}/ai-usage`, { ledger: 'view' }), false);
+  }
+  const shown = access => navFor('operations_staff', true, access).flatMap(g => g.items).map(i => i.path);
+  assert.ok(!shown({ hr: 'full', ledger: 'edit' }).includes('/finance/commission'), 'HR staff do not see everyone\'s pay');
+  assert.ok(!shown({ hr: 'full', ledger: 'none' }).includes('/finance/ai-usage'));
+  assert.ok(shown({ hr: 'none', ledger: 'full' }).includes('/finance/commission'));
+  // Finance is not on the phone (owner, 11 Oct 2026), nor are the two that left it.
+  const moved = navFor('management', true).flatMap(g => g.items).filter(i => /\/(commission|ai-usage)$/.test(i.path ?? ''));
+  assert.equal(moved.length, 4);
+  for (const item of moved) assert.equal(item.phone, false, item.path);
 });

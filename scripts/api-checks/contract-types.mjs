@@ -164,8 +164,15 @@ check('contract: the options of a type in use cannot change', r.status === 409 &
   r = await saveContract(unit3, { ...draft(OWN), ownerPct: 80, managementPct: 20 });
   check('contract: a type with a fixed owner amount needs the amount', r.status === 422 && !!r.json?.error?.fields?.ownerAmount, r.text);
   r = await saveContract(unit3, { ...draft(OWN), ownerPct: 80, managementPct: 20, ownerAmount: 150000 });
-  const saved = (await call(M.contract, 'GET', `/api/units/${unit3}/contract`, { params: { id: unit3 } })).json?.current;
-  check('contract: and reads it back, like MANAGE', r.status === 200 && saved?.contractCode === OWN && saved.ownerAmount === 150000, JSON.stringify(saved));
+  check('contract: … and who collects the rent', r.status === 422 && !!r.json?.error?.fields?.rentCollectedBy && !r.json.error.fields.ownerAmount, r.text);
+  const savedNow = async () => (await call(M.contract, 'GET', `/api/units/${unit3}/contract`, { params: { id: unit3 } })).json?.current;
+  r = await saveContract(unit3, { ...draft(OWN), ownerPct: 80, managementPct: 20, ownerAmount: 150000, rentCollectedBy: 'company', tenantPays: ['water', 'electricity'] });
+  let saved = await savedNow();
+  check('contract: and reads it back, like MANAGE', r.status === 200 && saved?.contractCode === OWN && saved.ownerAmount === 150000
+    && saved.rentCollectedBy === 'company' && JSON.stringify(saved.tenantPays) === '["electricity","water"]', JSON.stringify(saved));
+  r = await saveContract(unit3, { ...draft(OWN), ownerPct: 80, managementPct: 20, ownerAmount: 150000, rentCollectedBy: 'owner', tenantPays: ['water'] });
+  saved = await savedNow();
+  check('contract: when the owner collects the rent, no bills of the tenant are kept', r.status === 200 && saved?.rentCollectedBy === 'owner' && saved.tenantPays?.length === 0, JSON.stringify(saved));
 }
 
 await patchType(CODE, { isActive: false });

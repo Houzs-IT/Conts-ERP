@@ -91,6 +91,7 @@ import { PrintPreviewBatchModal, usePrintPreview } from "../../components/scm-v2
 import type { PdfAction } from "../../vendor/scm/lib/pdf-common";
 import { useStaffLookup } from "../../hooks/useStaffLookup";
 import { purchaseOrderPrintChain } from "../../lib/printChain";
+import { renoInfoFor } from "../../lib/printDocumentPdf";
 
 /** As many POs as one claim takes (backend conts/po-claims.ts). */
 const MAX_CLAIM_POS = 50;
@@ -403,9 +404,9 @@ function CardsGrid({ rows, onOpen }: { rows: PoHeaderRow[]; onOpen: (r: PoHeader
             </div>
             <div className="mt-1 flex items-center gap-2">
               <span className="text-[11.5px] text-ink-muted">{fmtDate(r.po_date)}</span>
-              {r.expected_at && (
+              {(r.expected_asap || r.expected_at) && (
                 <span className="text-[11.5px] text-ink-muted">
-                  · Expected {fmtDate(r.expected_at)}
+                  · Expected {r.expected_asap ? "ASAP" : fmtDate(r.expected_at)}
                 </span>
               )}
             </div>
@@ -511,7 +512,7 @@ function DetailDrawer({
                 <MetaItem k="PO date" v={fmtDate(row.po_date)} />
                 <MetaItem
                   k="Expected"
-                  v={row.expected_at ? fmtDate(row.expected_at) : "—"}
+                  v={row.expected_asap ? "ASAP" : row.expected_at ? fmtDate(row.expected_at) : "—"}
                 />
                 <MetaItem k="Currency" v={row.currency} />
                 <MetaItem k="Lines" v={row.items?.length ?? "—"} />
@@ -1146,7 +1147,7 @@ export function PurchaseOrdersListV2() {
           staleTime: 30_000,
         });
         const po = toPo(d);
-        await pdf.generatePurchaseOrderPdf(po.header as never, po.items as never, { action });
+        await pdf.generatePurchaseOrderPdf(po.header as never, po.items as never, { action, renovation: await renoInfoFor("po", po.header.id) });
         clearSelection();
         return;
       }
@@ -1159,7 +1160,7 @@ export function PurchaseOrdersListV2() {
       });
       if (how == null) return;
       setPrintingDocs(true);
-      const pos: Array<{ header: unknown; items: unknown[] }> = [];
+      const pos: Array<ReturnType<typeof toPo>> = [];
       for (const r of chosen) {
         const d = await queryClient.fetchQuery({
           queryKey: ["mfg-purchase-order-detail", r.id],
@@ -1175,7 +1176,7 @@ export function PurchaseOrdersListV2() {
         });
       } else {
         for (const po of pos)
-          await pdf.generatePurchaseOrderPdf(po.header as never, po.items as never, { action });
+          await pdf.generatePurchaseOrderPdf(po.header as never, po.items as never, { action, renovation: await renoInfoFor("po", po.header.id) });
       }
       clearSelection();
     } catch (e) {
@@ -1345,7 +1346,7 @@ export function PurchaseOrdersListV2() {
         const late = isPastDue(r.expected_at, bucket === "open" || bucket === "partial");
         return (
           <span className={cn("text-[12.5px]", late ? OVERDUE_CLASS : "text-ink-secondary")} title={late ? "Expected date passed, goods not all received" : undefined}>
-            {fmtDate(r.expected_at)}
+            {r.expected_asap ? "ASAP" : fmtDate(r.expected_at)}
           </span>
         );
       },

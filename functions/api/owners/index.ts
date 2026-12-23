@@ -2,7 +2,7 @@ import { maySee, can } from '../../_lib/access';
 import { type Env, all, one, run, json, fail, audit, nowIso } from '../../_lib/db';
 import { requireSession } from '../../_lib/auth';
 import { todayMyt } from '../../_lib/ops';
-import { loadInputs, withYearToDate, computeMonth, statementSettings, type Query, type UnitRow } from '../../_lib/ownerStatement';
+import { loadInputs, withYearToDate, computeMonth, statementSettings, incomeKind, type Query, type UnitRow } from '../../_lib/ownerStatement';
 import { contractView } from '../../_lib/unitContract';
 import { DEDUCTION_WORDS } from '../../_lib/unitCosts';
 import { monthEndExclusive } from '../../_lib/revenue';
@@ -109,7 +109,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
             // model: the two-way split older screens filter on; revenueModel: the five models.
             model: m.terms.model === 'grr' ? 'grr' : 'management', revenueModel: m.terms.model, termsLabel: view.termsLabel,
             contractCode: u.contract_id ? codeOf(types, m.terms.model, codeById.get(u.contract_id)) : null,
-            ...(fixed ? { grrAmount: m.terms.fixedRent } : { feePct: 100 - (m.ownerPct ?? 0) }),
+            ...(fixed ? { grrAmount: m.terms.fixedRent } : { feePct: m.terms.rentFeePct ?? 100 - (m.ownerPct ?? 0) }),
             feeSource: unitPct != null ? 'unit' : ownerDefault != null ? 'owner-default' : 'fallback',
             occupancy: Math.min(100, Math.round(m.occupancy * 100)), adr: m.nights ? Math.round(m.gross / m.nights) : 0,
             gross: m.gross, net: m.netPayout,
@@ -117,6 +117,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
               figures: {
                 income: m.gross, costs: m.deductions, operatorShare: m.operatorShare, guarantee: m.guarantee, topUp: m.topUp, fixedRent: m.terms.model === 'master_lease' ? 0 : m.fixedRent,
                 payoutBeforeAdjustments: m.payoutBeforeAdjustments, adjustments: m.adjustmentsTotal, netPayout: m.netPayout, nights: m.nights,
+                incomeKind: incomeKind(m.terms),
                 costLines: m.deductionGroups.filter(g => g.amount).map(g => ({ label: DEDUCTION_WORDS[g.category] ?? g.label, amount: g.amount })),
               },
             } : {}),

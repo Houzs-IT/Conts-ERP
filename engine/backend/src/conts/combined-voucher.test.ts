@@ -112,6 +112,15 @@ describe('a voucher made on the New voucher form from requests', () => {
     /* Q1 is on that draft now: a second voucher for it is refused. */
     expect(await checkClaimLinks(sb, CO, [{ paymentRequestId: 'Q1' }], 1)).toMatchObject({ ok: false, body: { message: expect.stringContaining('PV9') } });
   });
+
+  /* chew, 17 Dec 2026: finance split claims over projects on their vouchers, and each claim came to its first line. */
+  test('a line naming nothing pays what the line above it pays; one above them all, the first named', async () => {
+    const { checkClaimLinks } = await import('./combined-voucher');
+    const links = async (raw: unknown[]) => { const r = await checkClaimLinks(world(), CO, raw, raw.length); return r.ok ? r.links.map(l => l.paymentRequestId ?? l.staffReceiptId) : r.body; };
+    expect(await links([{ staffReceiptId: 'R1' }, null, { paymentRequestId: null, staffReceiptId: null }])).toEqual(['R1', 'R1', 'R1']);
+    expect(await links([null, { staffReceiptId: 'R1' }, {}, { paymentRequestId: 'Q1' }, {}])).toEqual(['R1', 'R1', 'R1', 'Q1', 'Q1']);
+    expect(await links([null, {}])).toEqual([null, null]);
+  });
 });
 
 /* chew, 16 Dec 2026: KENG hands claims in for others, so the money goes to another person's account. */

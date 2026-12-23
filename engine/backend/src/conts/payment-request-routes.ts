@@ -18,6 +18,8 @@
 //   GET  /accounting/payment-requests/:id/files/:fileId
 //   POST /accounting/payment-requests/:id/ap-invoice  { debitAccountCode?, provisional? }  (raise AP invoices;
 //        request-ap-invoice.ts): the request becomes an AP invoice and is paid against it on the Payment voucher page
+//   POST /accounting/payment-requests/:id/formal-invoice  { action, note? }  a formal invoice owed, accepted, or the mark
+//        taken back (formal-invoice-routes.ts; the person sends it from My claims)
 // A request has at most one draft voucher at a time (a unique index); each voucher pays what is still owed, line by
 // line, and keeps each line's project and unit. A status change claims the row first, and creating a voucher checks
 // afterwards that the request was still open, so a withdraw, reject or close racing a voucher cannot leave money going
@@ -41,6 +43,9 @@ import { balanceRequestHandler, billRefusal, liveBillOf, makeRequestApInvoiceHan
 import { makeCombinedVoucher } from './combined-voucher';
 import { requestPayments, type PvRef } from './request-vouchers';
 import { billDraftVouchers } from './finance-waiting';
+import { billColumns } from './already-booked';
+import { OFFICIAL_DOC_COLS, requestFormalInvoice, type OfficialDocRow } from './formal-invoice';
+import { syncUtilityCostBestEffort } from './utility-accrual';
 
 export { makeRequestApInvoiceHandler };
 
@@ -53,9 +58,9 @@ const forbid = (c: Ctx) => c.json({ error: 'forbidden', message: "You don't have
 const bodyOf = async (c: Ctx): Promise<Record<string, unknown> | null> => { try { return await c.req.json(); } catch { return null; } };
 const now = () => new Date().toISOString();
 const isUniqueClash = (e: { code?: string; message?: string } | null | undefined) => !!e && (e.code === '23505' || /duplicate key/i.test(String(e.message ?? '')));
-export const REQ_COLS = 'id, request_no, type, requester_user_id, supplier_id, payee_name, payee_to_check, purchase_order_id, wanted_on, owes_formal_invoice, note, amount_sen, status, reason, decided_by, decided_at, created_at, source_key, ap_invoice_id, parent_request_id, asked_lines, asked_amount_sen, reno_reviewed_by, reno_reviewed_at';
+export const REQ_COLS = `id, request_no, type, requester_user_id, supplier_id, payee_name, payee_to_check, purchase_order_id, wanted_on, owes_formal_invoice, note, amount_sen, status, reason, decided_by, decided_at, created_at, source_key, ap_invoice_id, parent_request_id, asked_lines, asked_amount_sen, reno_reviewed_by, reno_reviewed_at, ${OFFICIAL_DOC_COLS}`;
 
-export type ReqRow = {
+export type ReqRow = OfficialDocRow & {
   id: string; request_no: string; type: string; requester_user_id: string; supplier_id: string | null; payee_name: string; payee_to_check: boolean;
   purchase_order_id: string | null; wanted_on: string | null; owes_formal_invoice: boolean; note: string | null; amount_sen: number; status: string;
   reason: string | null; decided_by: string | null; decided_at: string | null; created_at: string; source_key?: string | null;
@@ -72,13 +77,15 @@ export async function views(sb: any, companyId: number, rows: ReqRow[]) {
   const parentIds = [...new Set(rows.map(r => r.parent_request_id).filter((x): x is string => !!x))];
   const [lines, files, pvs, names, bills, kids, parents, recovers, pos, billDrafts] = await Promise.all([
     inChunks<ReqLine>(ids, (part, f, t) => sb.from('payment_request_lines').select('*').in('request_id', part).order('id').range(f, t)),
-    inChunks<{ id: string; request_id: string; file_name: string; mime: string }>(ids, (part, f, t) => sb.from('payment_request_files').select('id, request_id, file_name, mime').in('request_id', part).order('id').range(f, t)),
+    /* A file sent later as the formal invoice is flagged (0499). */
+    inChunks<{ id: string; request_id: string; file_name: string; mime: string; official_doc?: boolean | null }>(ids, (part, f, t) => sb.from('payment_request_files').select('id, request_id, file_name, mime, official_doc').in('request_id', part).order('id').range(f, t)),
     /* Its vouchers: one for it alone, or one paying several that names it on a line (0330). */
     requestPayments(sb, ids).then(p => p.vouchers),
     staffNames(sb),
-    /* The AP invoice each is paid through, the balance asked on a deposit, a balance's deposit (chew, 15 Nov 2026). */
-    inChunks<{ id: string; invoice_number: string; status: string; provisional: boolean; total_sen: number; paid_sen: number | null }>(billIds, (part, f, t) => sb.from('ap_invoices').select('id, invoice_number, status, provisional, total_sen, paid_sen').in('id', part).order('id').range(f, t)),
-    inChunks<{ id: string; request_no: string; status: string; parent_request_id: string }>(ids, (part, f, t) => sb.from('payment_requests').select('id, request_no, status, parent_request_id').in('parent_request_id', part).order('id').range(f, t)),
+    /* The AP invoice each is paid through, the balance asked on a deposit, a balance's deposit (chew, 15 Nov 2026); the
+       request a bill was made from, for a formal invoice owed on its quotation (formal-invoice.ts). */
+    inChunks<{ id: string; invoice_number: string; status: string; provisional: boolean; total_sen: number; paid_sen: number | null; payment_request_id: string | null }>(billIds, (part, f, t) => sb.from('ap_invoices').select('id, invoice_number, status, provisional, total_sen, paid_sen, payment_request_id').in('id', part).order('id').range(f, t)),
+    inChunks<{ id: string; request_no: string; status: string; parent_request_id: string; owes_formal_invoice: boolean | null }>(ids, (part, f, t) => sb.from('payment_requests').select('id, request_no, status, parent_request_id, owes_formal_invoice').in('parent_request_id', part).order('id').range(f, t)),
     inChunks<{ id: string; request_no: string }>(parentIds, (part, f, t) => sb.from('payment_requests').select('id, request_no').in('id', part).order('id').range(f, t)),
     /* What each unit's owner pays back (0352). */
     recoveriesOf(sb, ids),
@@ -87,7 +94,7 @@ export async function views(sb: any, companyId: number, rows: ReqRow[]) {
     /* The unposted vouchers paying each bill (Make voucher on a balance request; finance, 10 Dec 2026). */
     billDraftVouchers(sb, billIds),
   ]);
-  const billOf = new Map(bills.map(b => [b.id, b]));
+  const billOf = new Map(bills.filter(b => b.status !== 'CANCELLED').map(b => [b.id, b]));
   const parentNo = new Map(parents.map(p => [p.id, p.request_no]));
   return rows.map(r => ({
     id: r.id, requestNo: r.request_no, type: r.type, requesterUserId: r.requester_user_id, requesterName: names.get(r.requester_user_id) ?? '',
@@ -100,10 +107,14 @@ export async function views(sb: any, companyId: number, rows: ReqRow[]) {
     fromBills: String(r.source_key ?? '').startsWith('utility:'),
     apInvoice: (() => {
       const b = r.ap_invoice_id ? billOf.get(r.ap_invoice_id) : undefined;
-      return b && b.status !== 'CANCELLED'
+      return b
         ? { id: b.id, invoiceNumber: b.invoice_number, status: b.status, provisional: b.provisional === true, totalSen: Number(b.total_sen), paidSen: Number(b.paid_sen ?? 0), draftVouchers: billDrafts.get(b.id) ?? [] }
         : null;
     })(),
+    /* A formal invoice finance marked as owed, the person sent or finance accepted; or owed on a quotation paid in full
+       (chew, 18 Dec 2026; formal-invoice.ts). */
+    formalInvoice: requestFormalInvoice(r, r.ap_invoice_id ? billOf.get(r.ap_invoice_id) : null,
+      kids.some(k => k.parent_request_id === r.id && k.owes_formal_invoice === false)),
     /* A balance request names its deposit; a deposit names the balance asked on it (the newest). */
     parentRequestNo: r.parent_request_id ? parentNo.get(r.parent_request_id) ?? null : null,
     balanceRequests: kids.filter(k => k.parent_request_id === r.id).map(k => ({ id: k.id, requestNo: k.request_no, status: k.status })),
@@ -114,7 +125,7 @@ export async function views(sb: any, companyId: number, rows: ReqRow[]) {
       /* Its id: the account finance chooses for it on Make voucher / Make AP invoice is keyed by it. */
       id: l.id, department: l.department, subDepartmentId: l.sub_department_id ?? null, unitId: l.unit_id, maintenanceIssueId: l.maintenance_issue_id, projectId: l.project_id, accountCode: l.account_code,
       amountSen: Number(l.amount_sen), description: l.description })),
-    files: files.filter(f => f.request_id === r.id).map(f => ({ id: f.id, fileName: f.file_name, mime: f.mime })),
+    files: files.filter(f => f.request_id === r.id).map(f => ({ id: f.id, fileName: f.file_name, mime: f.mime, officialDoc: f.official_doc === true })),
     vouchers: (pvs.get(r.id) ?? []).map(p => ({ id: p.id, pvNumber: p.pv_number, status: p.status })),
     recoveries: recovers.get(r.id) ?? [],
   }));
@@ -221,6 +232,9 @@ export async function readRequestForm(c: Ctx, sb: any, companyId: number, staff:
 export const headerOf = (f: RequestForm, b: Record<string, unknown>) => ({
   type: f.type, supplier_id: f.supplierId, payee_name: f.payeeName.slice(0, 200), payee_to_check: !f.supplierId, purchase_order_id: f.purchaseOrderId,
   wanted_on: f.wantedOn, owes_formal_invoice: f.type === 'DEPOSIT' || b.owesFormalInvoice === true, note: b.note ? String(b.note).slice(0, 500) : null, amount_sen: f.amountSen,
+  /* What the bill says (its number, date and items), for the already-booked check (already-booked.ts, migration 0498);
+     a form that sends none leaves what was kept. */
+  ...billColumns(b),
 });
 
 export const submitRequestHandler = async (c: Ctx): Promise<Response> => {
@@ -274,6 +288,8 @@ export const submitRequestHandler = async (c: Ctx): Promise<Response> => {
   if (fr.error) return fail(fr.error.message);
   const rv = await saveRecoveries(sb, id, form.recover, staff.userId);
   if (rv) return fail(rv);
+  /* A line on a utility accrual is a utility bill: its cost stands from now (utility-accrual.ts). */
+  await syncUtilityCostBestEffort(sb, id);
   return c.json({ id, requestNo: row.request_no, renoReview }, 201);
 };
 
@@ -344,6 +360,7 @@ export const resubmitRequestHandler = async (c: Ctx): Promise<Response> => {
     await sb.from('payment_request_files').delete().in('id', dropped.map(f => f.id));
     await removeFiles(bucket, dropped.map(f => f.r2_key));
   }
+  await syncUtilityCostBestEffort(sb, r.id);
   return c.json({ id: r.id, requestNo: r.request_no, renoReview }, 200);
 };
 
@@ -370,6 +387,7 @@ export const withdrawRequestHandler = async (c: Ctx): Promise<Response> => {
   if (!(await claimRequest(sb, r.id, from, { status: 'WITHDRAWN' }))) return refused();
   /* Claimed; a voucher made in the meantime wins, and the request goes back. */
   if (live(await vouchersOf(sb, co.companyId, r.id)).length > 0) { await claimRequest(sb, r.id, 'WITHDRAWN', { status: from }); return refused(); }
+  await syncUtilityCostBestEffort(sb, r.id);
   return c.json({ ok: true });
 };
 
@@ -481,6 +499,8 @@ export const rejectRequestHandler = async (c: Ctx): Promise<Response> => {
     await claimRequest(sb, r.id, 'REJECTED', { status: 'SUBMITTED', reason: null, decided_by: null, decided_at: null });
     return refused();
   }
+  /* Turned back: a utility bill's cost goes, from the month it was in (utility-accrual.ts). */
+  await syncUtilityCostBestEffort(sb, r.id);
   return c.json({ ok: true });
 };
 

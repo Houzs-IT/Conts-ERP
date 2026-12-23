@@ -40,7 +40,7 @@ import { useSuppliers } from '../../vendor/scm/lib/suppliers-queries';
 import {
   useApInvoicesPaged, useApInvoiceFacets, fetchAllApInvoices, useApInvoiceDetail, useCreateApInvoice, useUpdateApInvoice, usePostApInvoice, useCancelApInvoice,
   useApInvoiceFiles, useUploadApInvoiceFile, useDeleteApInvoiceFile, useReorderApInvoiceFiles, fetchApInvoiceFileBlobUrl,
-  type ApListKind, type ApListRow, type ApInvoiceHeader, type ApInvoiceLine, type ApInvoiceRequest,
+  type ApListKind, type ApListRow, type ApInvoiceHeader, type ApInvoiceLine, type ApInvoiceRequest, type ApInvoicePayment,
 } from '../../vendor/scm/lib/ap-invoice-queries';
 import { fileToBase64, PV_FILE_ACCEPT, useExtractBills, type PvFilePayload, type BillExtraction, type VendorMemory } from '../../vendor/scm/lib/payment-voucher-queries';
 import { requestFileUrl } from '../../conts/claimsQueries';
@@ -634,6 +634,7 @@ export const ApInvoices = () => {
               </tr>
             </tbody>
           </table>
+          <ApInvoicePaymentsCard payments={detail.payments ?? []} paidSen={Number(detail.invoice.paid_sen)} />
           <ApInvoiceFilesCard invoiceId={detail.invoice.id} canWrite={canCreate}
             locked={detail.invoice.status !== 'DRAFT' && detail.invoice.status !== 'CANCELLED'}
             closed={detail.invoice.status === 'CANCELLED'} />
@@ -662,6 +663,52 @@ export const ApInvoices = () => {
     </div>
   );
 };
+
+/* ── Payments card (finance, 21 Dec 2026): the payment vouchers that pay this bill, each opening the voucher itself. */
+export const ApInvoicePaymentsCard = ({ payments, paidSen }: { payments: ApInvoicePayment[]; paidSen: number }) => (
+  <section className={styles.card} aria-label="Payments">
+    <div className={styles.cardHeader}>
+      <h2 className={styles.cardTitle}>Payments</h2>
+      <span style={soft}>
+        {payments.length === 0 ? 'Not paid yet' : `${payments.length} voucher${payments.length === 1 ? '' : 's'} · paid ${fmtSen(paidSen)}`}
+      </span>
+    </div>
+    <div className={styles.cardBody}>
+      {payments.length === 0 ? (
+        <p style={{ ...soft, margin: 0 }}>No payment voucher pays this bill yet.</p>
+      ) : (
+        <table style={{ borderCollapse: 'collapse', width: '100%', fontSize: 'var(--fs-13)' }}>
+          <thead>
+            <tr>
+              <th style={th}>Voucher</th>
+              <th style={th}>Date</th>
+              <th style={th}>Status</th>
+              <th style={{ ...th, textAlign: 'right' }}>Paid on this bill</th>
+              <th style={th} aria-label="Open" />
+            </tr>
+          </thead>
+          <tbody>
+            {payments.map((p) => (
+              <tr key={p.id}>
+                <td style={{ ...td, ...mono }}>
+                  {p.pvNumber}
+                  {p.voucherTotalSen !== p.amountSen && <span style={{ ...soft, display: 'block' }}>voucher total {fmtSen(p.voucherTotalSen)}</span>}
+                </td>
+                <td style={td}>{fmtDateOrDash(p.voucherDate)}</td>
+                <td style={td}>{humaniseStatusKey(p.status)}</td>
+                <td style={{ ...td, ...right }}>{fmtSen(p.amountSen)}</td>
+                <td style={{ ...td, textAlign: 'right' }}>
+                  <Link to={`/scm/payment-vouchers/${encodeURIComponent(p.id)}`} aria-label={`View payment voucher ${p.pvNumber}`}
+                    style={{ color: 'var(--c-orange)', fontWeight: 600 }}>View</Link>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  </section>
+);
 
 /* ── Files card — the supplier's bill behind this AP invoice (mig
    20260906T2100): the voucher's DocFilesCard bound to this document's hooks

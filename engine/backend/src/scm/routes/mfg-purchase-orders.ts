@@ -175,7 +175,7 @@ async function loadSupplierSofaCombos(
      DELETE — the hard delete, whose subject no longer exists afterwards.
    No REVERSE: a PO posts nothing to the ledger, so there is nothing to contra. */
 const PO_AUDIT_FIELDS: Array<[string, string]> = [
-  ['poDate', 'po_date'], ['expectedAt', 'expected_at'], ['currency', 'currency'],
+  ['poDate', 'po_date'], ['expectedAt', 'expected_at'], ['expectedAsap', 'expected_asap'], ['currency', 'currency'],
   ['notes', 'notes'], ['supplierId', 'supplier_id'], ['purchaseLocationId', 'purchase_location_id'],
   ['supplierDeliveryDate2', 'supplier_delivery_date_2'], ['supplierDeliveryDate3', 'supplier_delivery_date_3'],
   ['supplierDeliveryDate4', 'supplier_delivery_date_4'],
@@ -1197,7 +1197,9 @@ export const createMfgPurchaseOrderHandler = async (c: any) => {
   // a blank defaults to today (like po_date) instead of a 400; it still fans out
   // to per-line delivery_date / GRN. Purchase Location stays required (it fans to
   // per-line warehouse = stock location, an integrity field).
-  const expectedAt = dateOrNull(body.expectedAt) ?? todayMyt();
+  // CONTS-0138: ASAP means no date yet, so it is never stamped with today.
+  const expectedAsap = body.expectedAsap === true;
+  const expectedAt = expectedAsap ? null : (dateOrNull(body.expectedAt) ?? todayMyt());
   const purchaseLocationId = body.purchaseLocationId as string | undefined;
   if (!purchaseLocationId) return refuseWithoutWriting(c, { error: 'purchase_location_id_required' }, 400);
 
@@ -1416,6 +1418,7 @@ export const createMfgPurchaseOrderHandler = async (c: any) => {
     submitted_at: asDraft ? null : new Date().toISOString(),
     currency,
     expected_at: expectedAt,
+    expected_asap: expectedAsap,
     /* Migration 0180 — supplier-revised header delivery dates (default NULL). */
     supplier_delivery_date_2: headerD2,
     supplier_delivery_date_3: headerD3,
@@ -2679,6 +2682,14 @@ mfgPurchaseOrders.patch('/:id', async (c) => {
   for (const [from, to] of PO_AUDIT_FIELDS) {
     if (body[from] !== undefined) updates[to] = body[from];
   }
+  /* CONTS-0138 — ASAP and a date exclude each other: ASAP clears the date, a
+     date (even a blank one, which clears it) turns ASAP off. */
+  if (body.expectedAsap === true) {
+    updates.expected_asap = true;
+    updates.expected_at = null;
+  } else if (body.expectedAt !== undefined) {
+    updates.expected_asap = false;
+  }
 
   /* Tier-2 lock — FIELD-LEVEL (owner 2026-08-20, §8 GAP-1; po-identity-lock.ts):
      only GRN-inherited columns freeze once a GRN exists; dates + notes stay
@@ -2919,7 +2930,8 @@ export async function recomputePoExpectedAt(sb: any, poId: string) {
       .sort();
     await sb.from('purchase_orders')
       .update({ expected_at: dates[0] ?? null, updated_at: new Date().toISOString() })
-      .eq('id', poId);
+      .eq('id', poId)
+      .eq('expected_asap', false); // CONTS-0138: an ASAP PO keeps no date, whatever its lines carry
   } catch (e) {
     console.error('[recomputePoExpectedAt] best-effort failed', { poId, error: e });
   }

@@ -15,7 +15,12 @@ vi.mock("../../../hooks/useQuery", () => ({
 }));
 vi.mock("./renovationApi", () => ({ renovationApi: { types: vi.fn(), create: (b: Record<string, unknown>) => create(b) } }));
 vi.mock("./customerPropertyApi", () => ({ projectInfoApi: { lists: vi.fn() } }));
-vi.mock("./PersonSelect", () => ({ PersonSelect: () => null, usePeople: () => ({ data: { data: [] } }) }));
+vi.mock("./PersonSelect", () => ({
+  PersonSelect: ({ label, onChange }: { label: string; onChange: (id: number | null) => void }) => (
+    <input aria-label={label} onChange={(e) => onChange(Number(e.target.value) || null)} />
+  ),
+  usePeople: () => ({ data: { data: [] } }),
+}));
 vi.mock("./ProjectRecords", () => ({ AttendingPicker: () => null }));
 /* The customer block's one field this test needs: the customer's name. */
 vi.mock("./CustomerBlock", () => ({
@@ -33,7 +38,10 @@ vi.mock("../../../lib/renovation/api", () => ({
 
 import { CreateRenovationPanel } from "./CreateRenovationPanel";
 
-const open = () => render(<CreateRenovationPanel onClose={() => {}} onCreated={() => {}} />);
+const open = () => {
+  render(<CreateRenovationPanel onClose={() => {}} onCreated={() => {}} />);
+  fireEvent.change(screen.getByLabelText("Project PIC"), { target: { value: "9" } });
+};
 const pick = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 
 beforeEach(() => create.mockClear());

@@ -6,6 +6,8 @@ export const TERMS = {
   grossIncome: 'Gross Income',
   hospitalityIncome: 'Hospitality Income',
   monthlyRent: 'Monthly Rent',
+  /** Our part of a managed unit's rent when its owner collects it (src/lib/managedRent.ts). */
+  operatorShare: 'Operator Share',
   expenseDeduction: 'Expense Deduction',
   totalDeduction: 'Total Deduction',
   /** The report's line in full; `netIncome` is its short form (the year-to-date page's column). */
@@ -59,6 +61,42 @@ const pctText = (p: number) => `${Number(p.toFixed(2))}%`;
 /** "15% To Operator"; just "To Operator" when the percentage is not known or differs between units. */
 export const toOperator = (operatorPct?: number | null) => (operatorPct == null ? TERMS.toOperator : `${pctText(operatorPct)} ${TERMS.toOperator}`);
 
+/** What a unit's income on a statement is: stays by the night; the month's rent from its tenant (a long-term let, a managed
+ *  unit whose rent we collect); or our fee on a rent the owner collects. */
+export type IncomeKind = 'stays' | 'rent' | 'fee';
+/** Read from the unit's own lines, so a statement keeps the kind it was generated with. */
+export function incomeKindOf(model: string | null | undefined, lines: readonly TermLine[]): IncomeKind {
+  const has = (category: string) => lines.some(l => l.line_type === 'gross' && l.category === category);
+  return has('rent_fee') ? 'fee' : model === 'long_term' || has('long_term_rent') ? 'rent' : 'stays';
+}
+/** The income row on the printed report. */
+export const INCOME_TERM: Record<IncomeKind, string> = {
+  stays: TERMS.hospitalityIncome, rent: `${TERMS.monthlyRent} (long-term tenant)`, fee: `${TERMS.operatorShare} of the Rent (collected by the owner)`,
+};
+/** The gross income row on the staff's screens. */
+export const GROSS_TERM: Record<IncomeKind, string> = {
+  stays: `${TERMS.grossIncome} (reservations)`, rent: `${TERMS.grossIncome} (monthly rent from tenant)`, fee: `${TERMS.grossIncome} (operator share, the owner collects the rent)`,
+};
+/** The operator's row: "15% To Operator". On a rent it is a % of the rent, not of the net income printed above it; our fee
+ *  is all the operator's. */
+export const operatorTerm = (kind: IncomeKind, operatorPct: number | null | undefined): string =>
+  kind === 'fee' ? TERMS.toOperator : kind === 'rent' && operatorPct ? `${toOperator(operatorPct)} (of the rent)` : toOperator(operatorPct);
+
+/** The operator's row over several units: what every one of them says, else "To Operator". */
+export function operatorTermOf(units: readonly { kind: IncomeKind; pct: number | null | undefined }[]): string {
+  const said = [...new Set(units.map(u => operatorTerm(u.kind, u.pct)))];
+  return said.length === 1 ? said[0] : TERMS.toOperator;
+}
+
+const MODEL_NAME: Record<string, string> = {
+  management: 'Profit share', management_guarantee: 'Profit share, minimum guarantee', management_yearly_guarantee: 'Profit share, yearly guarantee', grr: 'Guaranteed rent', master_lease: 'Master lease', long_term: 'Long-term let',
+};
+/** The kind of contract a unit is under, on the owner's all-units page. */
+export function contractTerm(u: { model: string | null; basis: string; incomeKind: IncomeKind }): string {
+  if (u.model === 'management' && u.incomeKind !== 'stays') return u.incomeKind === 'fee' ? 'Listing management, rent collected by the owner' : 'Listing management';
+  return MODEL_NAME[u.model ?? (u.basis === 'share' ? 'management' : 'grr')] ?? String(u.model);
+}
+
 export function deductionTerm(category: string | null | undefined, description?: string | null): string {
   const hit = DEDUCTION_TERMS.find(d => d[0] === category);
   if (hit) return hit[1];
@@ -78,7 +116,7 @@ export interface TermLine { line_type: string; category: string | null; descript
 export function lineTerm(l: TermLine): string {
   const d = String(l.description ?? '');
   switch (l.line_type) {
-    case 'gross': return l.category === 'long_term_rent' ? TERMS.monthlyRent : TERMS.hospitalityIncome;
+    case 'gross': return l.category === 'long_term_rent' ? TERMS.monthlyRent : l.category === 'rent_fee' ? TERMS.operatorShare : TERMS.hospitalityIncome;
     case 'expense': return deductionTerm(l.category, d);
     case 'management_fee': {
       const m = /(\d+(?:\.\d+)?)%/.exec(d);

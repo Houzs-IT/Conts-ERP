@@ -17,10 +17,18 @@ export interface ClaimLine {
   department: LineDepartment; unitId: string | null; maintenanceIssueId: string | null; projectId: number | null; accountCode: string | null; amountSen: number; description: string | null;
   targetLabel?: string | null; subDepartmentId?: string | null;
 }
-export interface ClaimFile { id: string; fileName: string; mime: string }
+/** A paper handed in; `officialDoc` marks one sent later as the formal invoice finance asked for. */
+export interface ClaimFile { id: string; fileName: string; mime: string; officialDoc?: boolean }
+/**
+ * A formal invoice owed on a request or a receipt (chew, 18 Dec 2026; engine conts/formal-invoice.ts): OWED finance asked
+ * for it, saying what is wanted (`note`), or it was paid on a quotation (`auto`); RECEIVED the person sent it and finance
+ * has not checked it yet; CHECKED finance has it.
+ */
+export interface FormalInvoice { state: 'OWED' | 'RECEIVED' | 'CHECKED'; note: string | null; at: string | null; by: string | null; auto: boolean }
 export interface Receipt {
   id: string; receiptNo: string; submitterName: string; floatId: string | null; spendDate: string; amountSen: number; vendorName: string | null;
   note: string | null; status: ReceiptStatus; rejectReason: string | null; lines: ClaimLine[]; files: ClaimFile[]; renoReviewedBy?: string | null; renoReviewedAt?: string | null;
+  formalInvoice?: FormalInvoice | null;
   /** What each unit's owner pays back (0363): charged to the owner as O2 once finance checks the claim (`charged`). */
   recoveries?: { unitId: string; amountSen: number; charged: boolean }[];
   /** The bank given on a Direct Claim to Me (the receipt's payee bank); absent when the engine does not send it. */
@@ -31,6 +39,7 @@ export interface Receipt {
 export interface PaymentRequest {
   id: string; requestNo: string; type: 'PAYMENT' | 'DEPOSIT'; payeeName: string; amountSen: number; status: RequestStatus; reason: string | null;
   createdAt: string; wantedOn: string | null; note: string | null; lines: ClaimLine[]; files: ClaimFile[]; vouchers: { id: string; pvNumber: string; status: string }[];
+  formalInvoice?: FormalInvoice | null;
   /** What each unit's owner pays back (0352): charged to the owner as O2 once the request is paid (`charged`). */
   recoveries?: { unitId: string; amountSen: number; charged: boolean }[];
   /** As asked: the supplier on the list, or the PO, and who decided last (a rejection). */
@@ -88,8 +97,9 @@ export const receiptFileHref = (receiptId: string, fileId: string) => `/api/clai
 export const renoReviewFileHref = (requestId: string, fileId: string) => `/api/claims/reno-review/${requestId}/files/${fileId}`;
 export const requestFileHref = (requestId: string, fileId: string) => `/api/claims/requests/${requestId}/files/${fileId}`;
 
-/** What the photo says: the amount, the date and the shop, or nothing when it cannot be read. */
-export async function readReceipt(files: File[]): Promise<{ amountSen: number | null; date: string | null; vendorName: string | null }> {
+/** What the photo says: the amount, the date and the shop, its own number (a Lalamove order ID too) and its items, or
+ *  nothing when it cannot be read. */
+export async function readReceipt(files: File[]): Promise<{ amountSen: number | null; date: string | null; vendorName: string | null; invoiceNumber?: string | null; items?: string | null }> {
   const form = new FormData();
   form.set('data', '{}');
   for (const f of files) form.append('file', f);
@@ -105,6 +115,20 @@ export async function readRequestBill(files: File[]): Promise<RequestBillRead> {
 }
 export { requestBillFill };
 
+/** A paper already in that looks like this bill (engine conts/already-booked.ts). */
+export type BookedMatch = {
+  source: string; docNo: string; date: string | null; amountSen: number | null; party: string | null; status: string | null;
+  /** The bill's own number on that paper, when it has one. */
+  billNo: string | null;
+  /** What it and this bill have in common: of invoice no., company, amount, date, items. */
+  same: string[];
+};
+/** Has this bill been booked before? Asked before sending (finance, 18 Dec 2026). A check that cannot be made finds
+ *  nothing: it never stops anyone handing a bill in. */
+export async function bookedBefore(ask: { amountSen: number; supplierId?: string; name?: string; date?: string; invoiceNumber?: string | null; items?: string | null; excludeRequestId?: string }): Promise<BookedMatch[]> {
+  try { return (await api.post<{ matches: BookedMatch[] }>('/claims/already-booked', ask)).matches ?? []; } catch { return []; }
+}
+
 export { bankProblem, type ClaimBank };
 /** The person's own saved bank details, to prefill a Direct Claim to Me; null when none are saved or the read fails, and
  *  the person types them. Only read: what is changed on the claim stays on the claim. */
@@ -116,7 +140,8 @@ export async function myBank(): Promise<ClaimBank | null> {
 }
 
 /** Hands a receipt in (or asks finance to pay, or sends a changed request again): the fields as JSON beside the files. */
-export function postWithFiles<T>(path: '/claims/receipts' | '/claims/requests' | `/claims/requests/${string}/resubmit` | `/claims/requests/${string}/balance` | `/claims/reno-review/${string}/send`, data: Record<string, unknown>, files: File[]): Promise<T> {
+export function postWithFiles<T>(path: '/claims/receipts' | '/claims/requests' | `/claims/requests/${string}/resubmit` | `/claims/requests/${string}/balance` | `/claims/reno-review/${string}/send`
+  | `/claims/${'requests' | 'receipts'}/${string}/formal-invoice`, data: Record<string, unknown>, files: File[]): Promise<T> {
   const form = new FormData();
   form.set('data', JSON.stringify(data));
   for (const f of files) form.append('file', f);
@@ -125,3 +150,8 @@ export function postWithFiles<T>(path: '/claims/receipts' | '/claims/requests' |
 
 /** This month in Malaysia, YYYY-MM. */
 export const thisMonthMyt = () => todayMyt().slice(0, 7);
+
+/** Sends the formal invoice finance asked for (chew, 18 Dec 2026; lib/invoiceOwed.ts lists what is owed): it joins the
+ *  request's or receipt's papers and waits for finance. */
+export const sendFormalInvoice = (o: { kind: 'request' | 'receipt'; id: string }, files: File[]) =>
+  postWithFiles<{ ok: true }>(`/claims/${o.kind === 'request' ? 'requests' : 'receipts'}/${o.id}/formal-invoice`, {}, files);

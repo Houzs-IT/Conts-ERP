@@ -58,7 +58,7 @@ export const CATEGORY_LABEL: Record<string, string> = {
 export type ContractCode = string;
 
 export const CONTRACT_TYPE_OPTIONS = [
-  { key: 'hasFixedOwnerAmount', label: 'Owner is paid a fixed amount', short: 'Owner fixed amount', hint: 'An Owner (RM) box instead of Owner %.', fits: isShare },
+  { key: 'hasFixedOwnerAmount', label: 'Owner is paid a fixed amount', short: 'Owner fixed amount', hint: "An Owner (RM) box, the tenant's monthly rent, instead of Owner %, and who collects that rent.", fits: isShare },
   { key: 'hasAgentShare', label: 'An agent takes a share', short: 'Agent share', hint: 'Agent % and Agent name boxes. Without it the agent is saved as 0.', fits: isShare },
   { key: 'hasNoOperatorShare', label: 'No operator share', short: 'No operator share', hint: "The owner gets the tenant's whole rent less costs. Without it an Operator % box is shown.", fits: isTenancy },
   { key: 'hasRentOutGrid', label: 'Rent-out grid', short: 'Rent-out grid', hint: 'Both sides of a rent to rent: what we pay the owner and what we rent it out for, with deposits.', fits: (m: RevenueModel): boolean => m === 'master_lease' },

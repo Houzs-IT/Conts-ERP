@@ -11,6 +11,7 @@ import { syncPassKeyJobs } from './passKeyJobs';
 import { TASK_DAY_SQL } from './reviews';
 import { hasColumn } from './auth';
 import { payerOf } from '../../src/lib/cleanPayer';
+import { isUniqueViolation } from './accessRules';
 
 export const CLEAN_KINDS = ['turnover', 'deep_clean', 'light_clean'] as const;
 export const CLEAN_KINDS_SQL = `('turnover','deep_clean','light_clean')`;
@@ -124,10 +125,18 @@ export async function chargeClean(env: Env, session: Session, task: { id: string
     const id = crypto.randomUUID();
     // A month whose deductions are locked (owner statement close) takes no new owner cost: the charge goes on the next
     // open month (the expenses trigger, migration 0303), as a late bill. One The Conts pays stays in its own month.
-    const row = await one<{ deduct_month: string }>(env, `
-      INSERT INTO expenses (id, unit_id, task_id, category, description, amount, currency, incurred_on, charge_to, created_by, created_at)
-      VALUES (?, ?, ?, 'cleaning', ?, ?, 'MYR', ?, ?, ?, ?) RETURNING deduct_month`,
-      id, task.unit_id, task.id, chargeLabel(task.kind), price.amount, day, chargeTo, session.userId, nowIso());
+    let row: { deduct_month: string } | null;
+    try {
+      row = await one<{ deduct_month: string }>(env, `
+        INSERT INTO expenses (id, unit_id, task_id, category, description, amount, currency, incurred_on, charge_to, created_by, created_at)
+        VALUES (?, ?, ?, 'cleaning', ?, ?, 'MYR', ?, ?, ?, ?) RETURNING deduct_month`,
+        id, task.unit_id, task.id, chargeLabel(task.kind), price.amount, day, chargeTo, session.userId, nowIso());
+    } catch (e) {
+      // Another caller charged this job between the look-up above and this insert (one cleaning charge per job, 0468).
+      if (!isUniqueViolation(e)) throw e;
+      const won = await one<{ amount: number }>(env, `SELECT amount FROM expenses WHERE task_id = ? AND category = 'cleaning' LIMIT 1`, task.id);
+      return { amount: Number(won?.amount ?? price.amount), created: false, reason: 'already charged' };
+    }
     await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'expense.create', entityTable: 'expenses', entityId: id, after: { unitId: task.unit_id, taskId: task.id, category: 'cleaning', amount: price.amount, source: price.source, chargeTo } });
     return { amount: price.amount, created: true, reason: null, rolledTo: row && row.deduct_month !== day.slice(0, 7) ? row.deduct_month : null };
   } catch (e) {

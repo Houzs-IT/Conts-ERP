@@ -718,6 +718,35 @@ export function entryCandidatesFor(
     || a.jeNo.localeCompare(b.jeNo));
 }
 
+/**
+ * The payment vouchers a month's outstanding list does not show but a bank line
+ * of the month may still be: money out, dated in the `days` before the month,
+ * claimed by no bank line, and not already in the list (`shown`). Newest first.
+ *
+ * The list hides everything older than the account's first statement — before
+ * it nothing was reconciled here — and a single movement is offered such a
+ * voucher only when the amounts are equal. A voucher paid as two movements
+ * (owner 2026-12-18: HPV-2610-360, RM 144.20 for October and November's wifi,
+ * paid as two RM 72.10 lines) or two vouchers paid as one movement had no way
+ * to be ticked. This is that way; the match itself is the group match, which
+ * still checks the totals and every claim on the server.
+ */
+export function olderPaymentsWaiting<T extends EntryCandidateSource>(
+  ledger: T[],
+  opts: { periodFrom: string; shown: ReadonlySet<string>; claimed: ReadonlySet<string>; days: number },
+): T[] {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(opts.periodFrom)) return [];
+  const out: T[] = [];
+  for (const e of ledger) {
+    if (opts.shown.has(e.jeNo) || opts.claimed.has(e.jeNo)) continue;
+    if (e.creditSen - e.debitSen <= 0) continue;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(e.entryDate) || e.entryDate >= opts.periodFrom) continue;
+    if (daysBetween(e.entryDate, opts.periodFrom) > opts.days) continue;
+    out.push(e);
+  }
+  return out.sort((a, b) => b.entryDate.localeCompare(a.entryDate) || a.jeNo.localeCompare(b.jeNo));
+}
+
 /** The long numbers in a text — an account number, a bill number — six digits
     or more, each once. A run that opens on a date ("20261105HLBBMYKL…", a
     DuitNow reference) is the day it was sent, shared by every payment that

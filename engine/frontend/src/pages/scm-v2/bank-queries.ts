@@ -103,6 +103,21 @@ export type BankEntryCandidate = {
   who?: string | null;
 };
 
+/** An official receipt still waiting for the bank that this money in could be (finance, 21 Dec 2026): the same amount
+    to the sen, recorded within a week. Confirming it posts its drafted entry on this bank and matches the line. */
+export type BankReceiptCandidate = {
+  id: number;
+  orNumber: string;
+  docNo: string | null;
+  customerName: string | null;
+  amountSen: number;
+  paidAt: string | null;
+  method: string | null;
+  daysApart: number;
+  /** The bank's text carries the customer's name, or the order / receipt number. */
+  named: boolean;
+};
+
 export type BankLine = {
   id: number;
   line_no: number;
@@ -130,6 +145,8 @@ export type BankLine = {
   matches: Array<{ je_no: string; amount_sen: number; match_reason: string | null }>;
   candidates: BankCandidate[];
   entryCandidates: BankEntryCandidate[];
+  /** Receipts waiting for the bank this credit could confirm. Absent from older servers. */
+  receiptCandidates?: BankReceiptCandidate[];
   /** On a DuitNow QR credit only (kind QR). */
   qr_sales?: BankQrSales;
 };
@@ -183,6 +200,8 @@ export type LedgerEntry = {
   /** Posted before this period and still not on any statement — carried
       (owner: 之前 in book 还没有 recon 的也要带下来，因为可能下个月才过钱). */
   carried?: boolean;
+  /** What the voucher was for — the other leg's line ("SKYLINE C10-13 WIFI OCT - NOV26"). */
+  detail?: string | null;
 };
 
 export const useBankSetup = () => useQuery({
@@ -282,6 +301,22 @@ export const useBookBankReceipt = () => {
         `/accounting/bank/lines/${lineId}/receipt`, { method: 'POST', body: JSON.stringify(charge ? { allocations, charge } : { allocations }) },
       ),
     onSuccess: () => invalidateAfterBankPosting(qc),
+  });
+};
+
+/** "This money in is that receipt": the receipt is confirmed on this bank, its entry posts, and the line is matched. */
+export const useConfirmBankReceipt = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ lineId, receiptId }: { lineId: number; receiptId: number }) =>
+      authedFetch<{ ok: boolean; status: 'matched' | 'confirmed'; orNumber: string; jeNo: string | null; note?: string | null }>(
+        `/accounting/bank/lines/${lineId}/confirm-receipt`, { method: 'POST', body: JSON.stringify({ receiptId }) },
+      ),
+    onSuccess: () => {
+      invalidateAfterBankPosting(qc);
+      void qc.invalidateQueries({ queryKey: ['official-receipts'] });
+      void qc.invalidateQueries({ queryKey: ['official-receipts-check'] });
+    },
   });
 };
 
@@ -515,6 +550,10 @@ export type BankMonthDetail = {
   statements: Array<BankStatement & { spanning: boolean }>;
   lines: Array<BankLine & { file_name: string | null }>;
   unmatchedEntries: LedgerEntry[];
+  /** Payment vouchers from the half year before the month that no bank line has
+      taken and the list above does not show (owner 2026-12-18) — ticked with the
+      movements they were paid as. Optional for an older server. */
+  olderEntries?: LedgerEntry[];
   /** This month's movements still to decide that an earlier file of the
       account already recorded, and the files carrying them (owner
       2026-10-14). Optional only for the minute a newer screen reads an older server. */

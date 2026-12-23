@@ -11,11 +11,28 @@ vi.mock("../projects/renovation/customerPropertyApi", () => ({
 vi.mock("../../lib/renovation/api", () => ({
   renoGet: async (path: string) => (path === "/brands"
     ? { brands: [{ brandId: 2, name: "Dream", logoR2Key: "k", companyLines: ["Co"], contactLine: "tel", bankLine: "bank", termsLines: [] }] }
-    : { header: { brandId: 2 }, instalments: [{ label: "Deposit", pctBp: 5000, description: "" }] }),
+    : { header: { brandId: 2 }, instalments: [{ label: "Deposit", pctBp: 5000, description: "" }],
+        sections: [{ heading: "Kitchen", pageBreakBefore: true, lines: [] }, { heading: "Bath", pageBreakBefore: false, lines: [] }] }),
 }));
 vi.mock("../../vendor/scm/lib/sales-order-pdf", () => ({ generateSalesOrderPdf: async (...a: unknown[]) => { h.calls.push(a); } }));
 
-import { downloadSoPdfs } from "./soPdfDownload";
+import { downloadSoPdf, downloadSoPdfs } from "./soPdfDownload";
+
+describe("downloadSoPdf: New page marks on the order's sections", () => {
+  beforeEach(() => { h.calls.length = 0; h.order.length = 0; });
+  it("starts a room marked New page on a new page of the saved PDF", async () => {
+    await downloadSoPdfs([{ docNo: "TC-SO-1", renovation: true }]);
+    expect(h.calls[0]![5]).toMatchObject({ rooms: { order: ["Kitchen"], breakBefore: ["Kitchen"] } });
+  });
+  it("prints the order's own areas with their New page marks", async () => {
+    await downloadSoPdf("TC-SO-1", true, "save", { rooms: { order: ["Kitchen", "Bath"], byItem: { i1: "Kitchen" } }, roomsAreSections: true });
+    expect(h.calls[0]![5]).toMatchObject({ rooms: { breakBefore: ["Kitchen"] } });
+  });
+  it("leaves a category layout unbroken: its names are not the order's sections", async () => {
+    await downloadSoPdf("TC-SO-1", true, "save", { rooms: { order: ["Kitchen"], byItem: { i1: "Kitchen" } }, roomsAreSections: false });
+    expect((h.calls[0]![5] as { rooms: object }).rooms).not.toHaveProperty("breakBefore");
+  });
+});
 
 describe("downloadSoPdfs", () => {
   beforeEach(() => { h.calls.length = 0; h.order.length = 0; });

@@ -240,6 +240,23 @@ describe('receipts and requests', () => {
     expect(await checkVoucherLimit(sb, CO, 'PB')).toEqual({ ok: true });
   });
 
+  test('on a voucher for several receipts too: each counts once, and paying them back is never refused', async () => {
+    const mine = (receipt: string, sen: number): Row => ({ ...line('PB', sen), staff_receipt_id: receipt });
+    /* RM 8,000 already spent on a project whose limit is RM 7,000. */
+    const at = (status: string, receiptStatus: string, more: Row[] = []) => world({
+      staff_receipts: [rc('R1', receiptStatus, 'PB', null), rc('R2', receiptStatus, 'PB', null)],
+      staff_receipt_lines: [rl('R1', 500_000), rl('R2', 300_000)],
+      payment_vouchers: pv('PB', 800_000, { submitted_at: '2026-11-01T00:00:00Z', status }),
+      payment_voucher_lines: [mine('R1', 500_000), mine('R2', 300_000), ...more],
+    });
+    expect(await projectLimit(at('DRAFT', 'CHECKED'), CO, 7)).toMatchObject({ usedSen: 800_000, reservedSen: 0 });
+    expect(await checkVoucherLimit(at('DRAFT', 'CHECKED'), CO, 'PB')).toEqual({ ok: true });
+    expect(await projectLimit(at('POSTED', 'PAID_BACK'), CO, 7)).toMatchObject({ usedSen: 800_000, reservedSen: 0 });
+    /* A payment request beside them is new money, and is held to the limit as ever. */
+    const request: Row = { ...line('PB', 1_000), id: 'PB-q', payment_request_id: 'Q1' };
+    expect(await checkVoucherLimit(at('DRAFT', 'CHECKED', [request]), CO, 'PB')).toMatchObject({ ok: false, over: [{ projectId: 7, overSen: 101_000 }] });
+  });
+
   test('a rejected receipt finance never paid does not count', async () => {
     const sb = world({ staff_receipts: [rc('R1', 'REJECTED', null, null)], staff_receipt_lines: [rl('R1', 5000)] });
     expect(await projectLimit(sb, CO, 7)).toMatchObject({ usedSen: 0 });

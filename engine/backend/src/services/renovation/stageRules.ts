@@ -31,8 +31,10 @@ export interface StageLine { category: string | null; qty: number; delivered: nu
 export interface StageInputs {
   /** A live (not cancelled) sales order of any kind is linked to the project. */
   hasSo: boolean;
-  /** The project's money as the Beta workspace reads it (projectPayments.ts); null when there is no sales order. */
-  payment: { contractSen: number; receivedSen: number; paidInstalments: number } | null;
+  /** The project's money as the Beta workspace reads it (projectPayments.ts); null when there is no sales order. On a
+      renovation contract receivedSen is only money finance has confirmed (chew, 21 Nov 2026); waitingSen is the money
+      recorded on it that finance has not confirmed yet (absent = none). */
+  payment: { contractSen: number; receivedSen: number; waitingSen?: number; paidInstalments: number } | null;
   workTypes: readonly WorkType[];
   /** The first recorded site measure (project_design_records kind site_measure). */
   measuredOn: string | null;

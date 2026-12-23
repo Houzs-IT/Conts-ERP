@@ -11,6 +11,8 @@
 //                    quotation), where finance chooses the supplier and the accounts; paid on the Payment voucher page.
 // Finance also rejects with a reason, or closes a request paid short. A claim has no Check of its own: its accounts are
 // chosen on the voucher (chew, 30 Nov 2026: 选account的动作本来就应该是在pv 还是ap invoice).
+// Formal invoices (chew, 18 Dec 2026): finance marks one with no formal invoice in its detail; the person sends it from
+// My claims, and the Formal invoices tab lists every one owed or sent, petty cash receipts too (FormalInvoiceControl).
 import { useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { PageHeader } from "../components/Layout";
@@ -21,8 +23,9 @@ import { usePrompt } from "../vendor/scm/components/PromptDialog";
 import { useAuth } from "../auth/AuthContext";
 import {
   REQUEST_STATUS, RECEIPT_STATUS, financeReceiptFileUrl, pettyPath, requestFileUrl, requestStatusNote, requestsPath, useFinanceAction, useFinanceReceipts,
-  usePaymentRequests, type PaymentRequest, type Receipt,
+  useFormalInvoices, usePaymentRequests, type PaymentRequest, type Receipt,
 } from "./claimsQueries";
+import { FormalInvoiceControl, fiDay, formalInvoiceLine } from "./FormalInvoiceControl";
 import { FileButtons, Money } from "./ClaimsParts";
 import { recoveryOpen, recoveryUnits } from "./ownerRecovery";
 import { useLineDepartmentLabel } from "./SubDepartmentSelect";
@@ -74,9 +77,15 @@ export const accountNote = (c: Receipt) =>
   (!c.bank?.differsFromSaved ? "" : c.bankSavedFor ? ` · ${c.bankSavedFor}'s saved account` : " · not the saved account");
 const payee = (r: Row) => (r.kind === "request" ? r.q.payeeName : payTo(r.c));
 const amount = (r: Row) => (r.kind === "request" ? r.q.amountSen : r.c.amountSen);
-/** The page's tabs: payment requests, staff claims, and utility bills (requests made from bills). */
-const TABS = ["requests", "claims", "utilities"] as const;
+/** The page's tabs: payment requests, staff claims, utility bills (requests made from bills), and the formal invoices
+ *  still owed or sent (any status, petty cash receipts too). */
+const TABS = ["requests", "claims", "utilities", "formal"] as const;
 type Tab = (typeof TABS)[number];
+const fiOf = (r: Row) => (r.kind === "request" ? r.q.formalInvoice : r.c.formalInvoice) ?? null;
+/** The formal invoice sent first, so the list's one button opens it. */
+const formalFirst = <F extends { officialDoc?: boolean }>(fs: F[]): F[] => [...fs].sort((a, b) => Number(!!b.officialDoc) - Number(!!a.officialDoc));
+/** Nothing is owed on these (the engine's DEAD_REQUEST / DEAD_RECEIPT). */
+const fiClosed = (r: Row) => (r.kind === "request" ? r.q.status === "WITHDRAWN" || r.q.status === "REJECTED" : r.c.status === "REJECTED" || r.c.status === "REPLACED");
 const tabOf = (r: Row): Tab => (r.kind === "claim" ? "claims" : r.q.fromBills ? "utilities" : "requests");
 const waiting = (r: Row) => (r.kind === "request" ? OPEN(r.q) : r.c.status === "HANDED_IN" || r.c.status === "CHECKED");
 
@@ -99,11 +108,11 @@ export const voucherPrefill = (rows: Row[]): ClaimsPrefill => {
     lines: rows.flatMap((r): ClaimsPrefill["lines"] => (r.kind === "request"
       ? r.q.lines.map((l) => ({
         description: [many ? r.q.payeeName : null, l.description ?? r.q.requestNo].filter(Boolean).join(" · "), amountSen: l.amountSen,
-        department: l.department, unitId: l.unitId, projectId: l.projectId, subDepartmentId: l.subDepartmentId ?? null, accountCode: accountOf(r.q, l), paymentRequestId: r.q.id,
+        department: l.department, unitId: l.unitId, projectId: l.projectId, subDepartmentId: l.subDepartmentId ?? null, accountCode: accountOf(r.q, l), paymentRequestId: r.q.id, sourceNo: r.q.requestNo,
       }))
       : r.c.lines.map((l) => ({
         description: [many ? payTo(r.c) : null, l.description ?? r.c.vendorName ?? `Receipt ${r.c.receiptNo}`].filter(Boolean).join(" · "), amountSen: l.amountSen,
-        department: l.department, unitId: l.unitId, projectId: l.projectId, subDepartmentId: l.subDepartmentId ?? null, accountCode: l.accountCode, staffReceiptId: r.c.id,
+        department: l.department, unitId: l.unitId, projectId: l.projectId, subDepartmentId: l.subDepartmentId ?? null, accountCode: l.accountCode, staffReceiptId: r.c.id, sourceNo: r.c.receiptNo,
       })))),
   };
 };
@@ -140,6 +149,7 @@ export function PaymentRequests() {
   const [utilKind, setUtilKind] = useState<UtilKind | "">("");
   const q = usePaymentRequests(serverStatus(status));
   const claimsQ = useFinanceReceipts("");
+  const fiQ = useFormalInvoices();
   /* Each line's sub-department (SOP 1.1), "No unit" on a team's line without one. */
   const deptLabel = useLineDepartmentLabel();
   const lineSummary = (ls: Line[]) => ls.map((l) => [deptLabel(l), l.accountCode, l.description].filter(Boolean).join(" · ")).join("; ");
@@ -163,13 +173,21 @@ export function PaymentRequests() {
     const every: Row[] = [...q.data.requests.map((x) => ({ kind: "request" as const, id: x.id, q: x })), ...claims.map((c) => ({ kind: "claim" as const, id: `claim:${c.id}`, c }))];
     return status === "SUBMITTED" ? every.filter((r) => !proceeded(r)) : status === "PROCEEDED" ? every.filter(proceeded) : every;
   }, [q.data, claimsQ.data, status]);
+  /* Formal invoices: sent ones first (finance checks them), then those owed, the longest waiting first. */
+  const formalRows = useMemo<Row[] | null>(() => {
+    if (!fiQ.data) return null;
+    const every: Row[] = [...fiQ.data.requests.map((x) => ({ kind: "request" as const, id: x.id, q: x })), ...fiQ.data.receipts.map((c) => ({ kind: "claim" as const, id: `claim:${c.id}`, c }))];
+    const sent = (r: Row) => (fiOf(r)?.state === "RECEIVED" ? 0 : 1);
+    return every.sort((a, b) => sent(a) - sent(b) || (fiOf(a)?.at ?? askedOn(a)).localeCompare(fiOf(b)?.at ?? askedOn(b)));
+  }, [fiQ.data]);
   const rows = useMemo<Row[] | null>(() => {
+    if (tab === "formal") return formalRows;
     if (!listed) return null;
     const mine = listed.filter((r) => tabOf(r) === tab && (tab !== "utilities" || !utilKind || (r.kind === "request" && utilKindOf(r.q) === utilKind)));
     /* Utilities: the soonest due first. Otherwise waiting first, oldest first; the rest newest first. */
     if (tab === "utilities") return mine.sort((a, b) => (a.kind === "request" ? a.q.wantedOn ?? "9999" : "9999").localeCompare(b.kind === "request" ? b.q.wantedOn ?? "9999" : "9999"));
     return mine.sort((a, b) => Number(waiting(b)) - Number(waiting(a)) || (waiting(a) ? askedOn(a).localeCompare(askedOn(b)) : askedOn(b).localeCompare(askedOn(a))));
-  }, [listed, tab, utilKind]);
+  }, [listed, tab, utilKind, formalRows]);
   /* Each tab counts what it would list. */
   const countOn = (t: Tab, also: (r: Row) => boolean = () => true) => (listed ?? []).filter((r) => tabOf(r) === t && also(r)).length || undefined;
   const tickedRows = (rows ?? []).filter((r) => ticked.has(r.id));
@@ -291,6 +309,7 @@ export function PaymentRequests() {
           {r.q.askedAmountSen != null && r.q.askedAmountSen !== r.q.amountSen && (
             <span className="block text-xs text-ink-muted">Asked <Money sen={r.q.askedAmountSen} />; now as the invoice</span>
           )}
+          {formalInvoiceLine(fiOf(r)) && <span className="block text-xs text-err">{formalInvoiceLine(fiOf(r))}</span>}
         </span>
       ) : (
         <span>
@@ -298,6 +317,7 @@ export function PaymentRequests() {
           {r.c.rejectReason && <span className="block text-xs text-ink-muted">{r.c.rejectReason}</span>}
           {r.c.overLimit && <span className="block text-xs text-err">Project over its limit</span>}
           {r.c.paybackPvId && <Link className="block text-xs underline" to={`/scm/payment-vouchers/${r.c.paybackPvId}`}>Voucher</Link>}
+          {formalInvoiceLine(fiOf(r)) && <span className="block text-xs text-err">{formalInvoiceLine(fiOf(r))}</span>}
         </span>
       )),
     },
@@ -361,11 +381,54 @@ export function PaymentRequests() {
     },
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the actions read the latest options and permissions through closures
   ], [full, edit, act.isPending, opening, deptLabel, tab]);
+  /* The Formal invoices tab: what it is, who sent it, the supplier or shop the invoice comes from, and where it stands;
+     double-click to accept it or ask again (FormalInvoiceControl, in the detail). */
+  const formalColumns = useMemo<Column<Row>[]>(() => [
+    {
+      key: "no", label: "Request / claim", getValue: no,
+      render: (r) => (
+        <span>
+          <span style={{ fontWeight: 600 }}>{no(r)}</span>
+          <span className="block text-xs text-ink-muted">
+            {r.kind === "request"
+              ? r.q.apInvoice ? `${r.q.apInvoice.invoiceNumber}${r.q.apInvoice.provisional ? " (quotation)" : ""}` : REQUEST_STATUS[r.q.status]
+              : r.c.floatId ? `Petty cash${r.c.floatName ? ` · ${r.c.floatName}` : ""}` : `Claim · ${RECEIPT_STATUS[r.c.status]}`}
+          </span>
+        </span>
+      ),
+    },
+    { key: "on", label: "Asked on", render: askedOn, getValue: askedOn },
+    { key: "by", label: "By", render: by, getValue: by },
+    { key: "from", label: "Invoice from", render: (r) => (r.kind === "request" ? r.q.payeeName : r.c.vendorName ?? "—"), getValue: (r) => (r.kind === "request" ? r.q.payeeName : r.c.vendorName ?? "") },
+    { key: "amount", label: "Amount", align: "right", render: (r) => <Money sen={amount(r)} strong />, getValue: amount },
+    {
+      key: "files", label: "Documents", getValue: (r) => (r.kind === "request" ? r.q.files.length : r.c.files.length),
+      render: (r) => (r.kind === "request"
+        ? <FileButtons compact files={formalFirst(r.q.files)} open={(f, mime) => requestFileUrl(r.q.id, f, mime)} />
+        : <FileButtons compact files={formalFirst(r.c.files)} open={(f, mime) => financeReceiptFileUrl(r.c.id, f, mime)} />),
+    },
+    {
+      key: "fi", label: "Formal invoice", getValue: (r) => fiOf(r)?.state ?? "",
+      searchValue: (r) => [formalInvoiceLine(fiOf(r)), fiOf(r)?.note].filter(Boolean).join(" "),
+      render: (r) => {
+        const f = fiOf(r);
+        if (!f) return null;
+        return (
+          <span>
+            <span className={f.state === "RECEIVED" ? "font-semibold" : "text-err"}>
+              {f.state === "RECEIVED" ? `Sent ${fiDay(f.at)}: check it` : f.auto ? "Owed (paid on a quotation)" : `Owed since ${fiDay(f.at)}`}
+            </span>
+            {f.note && <span className="block text-xs text-ink-muted">Asked for: {f.note}</span>}
+          </span>
+        );
+      },
+    },
+  ], []);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <PageHeader eyebrow="Finance" title="Payment requests" description="What staff ask finance to pay: a supplier or a deposit (Payment requests), or their own spending paid back (Claims). Make the voucher, then check and approve it as usual." />
-      <label className={styles.field} style={{ maxWidth: 220 }}>
+      {tab !== "formal" && <label className={styles.field} style={{ maxWidth: 220 }}>
         <span className={styles.fieldLabel}>Show</span>
         <select className={styles.fieldInput} value={status} onChange={(e) => setStatus(e.target.value)}>
           <option value="SUBMITTED">Waiting for payment</option>
@@ -377,7 +440,7 @@ export function PaymentRequests() {
           <option value="WITHDRAWN">Withdrawn</option>
           <option value="">All</option>
         </select>
-      </label>
+      </label>}
       <TabStrip<Tab>
         value={tab}
         onChange={(t) => { setTab(t); setTicked(new Set()); }}
@@ -385,6 +448,7 @@ export function PaymentRequests() {
           { value: "requests", label: "Payment requests", count: countOn("requests") },
           { value: "claims", label: "Claims", count: countOn("claims") },
           { value: "utilities", label: "Utility bills", count: countOn("utilities") },
+          { value: "formal", label: "Formal invoices", count: formalRows?.length || undefined },
         ]}
       />
       {tab === "utilities" && (
@@ -412,24 +476,38 @@ export function PaymentRequests() {
           <Button className="h-8" variant="ghost" onClick={() => setTicked(new Set())}>Clear</Button>
         </div>
       )}
-      <DataTable<Row>
-        tableId="conts-payment-requests"
-        columns={columns}
-        rows={rows}
-        loading={q.isLoading}
-        error={q.isError ? "The requests did not load." : claimsQ.isError ? "The claims did not load." : null}
-        emptyLabel={tab === "claims" ? "No claims." : tab === "utilities" ? "No utility bills." : "No requests."}
-        getRowKey={(r) => r.id}
-        /* A search under the tabs (owner, 8 Dec 2026): request or claim no., who asked, payee, unit, what for, amount. */
-        clientSearch={{ placeholder: tab === "claims" ? "Search claim, staff, shop, unit…" : tab === "utilities" ? "Search bill, payee, unit, account…" : "Search request, requester, payee, unit…" }}
-        onRowDoubleClick={(r: Row) => navigate(r.kind === "request" ? `/scm/payment-requests/r/${r.q.id}` : `/scm/payment-requests/c/${r.c.id}`)}
-        selection={{
-          selectedIds: ticked,
-          onToggle: (id: string) => setTicked((t) => { const n = new Set(t); if (n.has(id)) n.delete(id); else n.add(id); return n; }),
-          onToggleAll: (keys: string[], all: boolean) => setTicked(all ? new Set() : new Set(keys)),
-          rowLabel: (r: Row) => `Tick ${no(r)}`,
-        }}
-      />
+      {tab === "formal" ? (
+        <DataTable<Row>
+          tableId="conts-formal-invoices"
+          columns={formalColumns}
+          rows={rows}
+          loading={fiQ.isLoading}
+          error={fiQ.isError ? "The formal invoices did not load." : null}
+          emptyLabel="No formal invoice is owed."
+          getRowKey={(r) => r.id}
+          clientSearch={{ placeholder: "Search request, claim, staff, supplier…" }}
+          onRowDoubleClick={(r: Row) => navigate(r.kind === "request" ? `/scm/payment-requests/r/${r.q.id}` : `/scm/payment-requests/c/${r.c.id}`)}
+        />
+      ) : (
+        <DataTable<Row>
+          tableId="conts-payment-requests"
+          columns={columns}
+          rows={rows}
+          loading={q.isLoading}
+          error={q.isError ? "The requests did not load." : claimsQ.isError ? "The claims did not load." : null}
+          emptyLabel={tab === "claims" ? "No claims." : tab === "utilities" ? "No utility bills." : "No requests."}
+          getRowKey={(r) => r.id}
+          /* A search under the tabs (owner, 8 Dec 2026): request or claim no., who asked, payee, unit, what for, amount. */
+          clientSearch={{ placeholder: tab === "claims" ? "Search claim, staff, shop, unit…" : tab === "utilities" ? "Search bill, payee, unit, account…" : "Search request, requester, payee, unit…" }}
+          onRowDoubleClick={(r: Row) => navigate(r.kind === "request" ? `/scm/payment-requests/r/${r.q.id}` : `/scm/payment-requests/c/${r.c.id}`)}
+          selection={{
+            selectedIds: ticked,
+            onToggle: (id: string) => setTicked((t) => { const n = new Set(t); if (n.has(id)) n.delete(id); else n.add(id); return n; }),
+            onToggleAll: (keys: string[], all: boolean) => setTicked(all ? new Set() : new Set(keys)),
+            rowLabel: (r: Row) => `Tick ${no(r)}`,
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -476,6 +554,10 @@ function RowDetail({ r, lineText }: { r: Row; lineText: (l: Line) => string }) {
           {r.c.lines.some((l) => l.unitId && !l.maintenanceIssueId) && field("Owner pays back", <OwnerRecovery r={r} />)}
         </>
       )}
+      {field("Formal invoice", (
+        <FormalInvoiceControl kind={r.kind === "request" ? "request" : "receipt"} id={r.kind === "request" ? r.q.id : r.c.id} no={no(r)} closed={fiClosed(r)}
+          formalInvoice={fiOf(r)} quotation={r.kind === "request" && r.q.apInvoice?.provisional ? r.q.apInvoice : null} />
+      ))}
       <div>
         <div style={{ fontWeight: 600, marginBottom: 6 }}>Lines ({lines.length})</div>
         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5 }}>
@@ -545,11 +627,13 @@ export function PaymentRequestDetail() {
   const { kind, id } = useParams<{ kind: string; id: string }>();
   const q = usePaymentRequests("");
   const claimsQ = useFinanceReceipts("");
+  /* A petty cash receipt owing its formal invoice opens here too, from the Formal invoices tab (chew, 18 Dec 2026). */
+  const fiQ = useFormalInvoices();
   const deptLabel = useLineDepartmentLabel();
   const r: Row | null = kind === "c"
-    ? (() => { const c = claimsQ.data?.receipts.find((x) => x.id === id); return c ? { kind: "claim" as const, id: `claim:${c.id}`, c } : null; })()
+    ? (() => { const c = claimsQ.data?.receipts.find((x) => x.id === id) ?? fiQ.data?.receipts.find((x) => x.id === id); return c ? { kind: "claim" as const, id: `claim:${c.id}`, c } : null; })()
     : (() => { const x = q.data?.requests.find((y) => y.id === id); return x ? { kind: "request" as const, id: x.id, q: x } : null; })();
-  const loading = kind === "c" ? claimsQ.isLoading : q.isLoading;
+  const loading = kind === "c" ? claimsQ.isLoading || fiQ.isLoading : q.isLoading;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <PageHeader back="/scm/payment-requests" eyebrow="Finance" title={r ? no(r) : kind === "c" ? "Claim" : "Payment request"} />

@@ -269,9 +269,9 @@ import {
   findFreeTextSoLines, freeTextSoLineResponse,
 } from '../lib/validate-item-codes';
 import { collectSoConfirmProblems, soConfirmProblemsForDoc } from '../lib/so-confirm-gate';
-import { applyRenovationSoInfo, readRenovationBlock, renovationSoAvailable, renovationSoProblems, stampCreatedProcessingDates, stampCreatedRooms } from './renovation-so-info';
+import { readRenovationBlock } from './renovation-so-info';
 import type { Db as RenoInfoDb } from '../../services/renovation/load';
-import { companyRequiresStockLocation, soLocationProblem, soLocationProblemForDoc, fillSoLocationFromState } from '../lib/so-location-gate';
+import { companyRequiresStockLocation, soLocationProblem, soLocationProblemForDoc, soLocationProblemBeforeConfirm, fillSoLocationFromState } from '../lib/so-location-gate';
 import { collectSoSubmitProblems, soPaymentSubFieldGap } from '../shared/so-submit-problems';
 import { soAgentToStamp, readStaffForStamp, followSalespersonToAgent } from '../lib/so-agent';
 import {
@@ -1592,6 +1592,16 @@ const guarded = (h: (c: any) => Promise<Response>) => async (c: any) => ((await 
 mfgSalesOrders.get('/:docNo/money', guarded(soMoneyHandler));
 mfgSalesOrders.post('/:docNo/money/refund', guarded(soMoneyRefundHandler));
 mfgSalesOrders.get('/:docNo/convert-sources', guarded(soConvertSourcesHandler));
+mfgSalesOrders.get('/:docNo/confirm-problems', async (c) => {
+  const docNo = c.req.param('docNo');
+  const co = requireActiveCompanyId(c); if (!co.ok) return c.json(co.refusal, 409);
+  if (await selfScopedSalesBlocked(c, docNo)) return c.json({ error: 'not_found' }, 404);
+  const sb = c.get('supabase');
+  const { confirmProblems } = await import('./renovation-new-order');
+  const problems = await confirmProblems(c, docNo, await soConfirmProblemsForDoc(sb, docNo));
+  const locationProblem = await soLocationProblemBeforeConfirm(c, docNo);
+  return c.json({ problems: locationProblem ? [...problems, locationProblem] : problems });
+});
 mfgSalesOrders.get('/customer-search', async (c) => {
   const sb = c.get('supabase');
   const q = (c.req.query('name') ?? '').trim();
@@ -2441,10 +2451,11 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
      tampered or direct API caller can't bypass. Normalise ONCE here and reuse
      for both the SO snapshot (phone column) and the customer identity key. A
      non-MY / unparseable number keeps its raw form (normalizePhone → null)
-     rather than being rejected — only an empty phone is blocked. */
+     rather than being rejected — only an empty phone is blocked. A project order's draft may wait for it:
+     confirming asks (lib/renovation-new-order.ts, draftContractProblems). */
   const rawPhone = typeof body.phone === 'string' ? body.phone.trim() : '';
-  const isRenovationCreate = !!body.renovation && typeof body.renovation === 'object';
-  if (!rawPhone && !isRenovationCreate) {
+  const canPhoneWait = body.asDraft === true && !!body.renovation && typeof body.renovation === 'object';
+  if (!rawPhone && !canPhoneWait) {
     return c.json({ error: 'phone_required', reason: 'A phone number is required on every sales order.' }, 400);
   }
   const normPhone = normalizePhone(rawPhone) ?? rawPhone;
@@ -2845,8 +2856,8 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
      change. NOTE: applied on the create path; backend per-line PATCH/override
      re-prices at full sell price (no order context) — re-create to re-apply. */
   /* Owner 2026-06-03 (migration 0144) — resolve the REAL customer identity
-     (find-or-create by name + phone) and stamp it on the SO. Phone is validated
-     above so the key is always complete. Best-effort: an unexpected RPC error
+     (find-or-create by name + phone) and stamp it on the SO. A draft saved
+     without a phone has no key, so it gets no customer yet. Best-effort: an unexpected RPC error
      must not block a paying customer at the counter, so we log it and fall back
      to null (a Phase 2 backfill can repair it). The resolved id flows into the
      SO header (customer_id), the cross-category "same customer" match, and the
@@ -2879,7 +2890,7 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
      no debtor). Best-effort like the customer above: a sale is never refused for it, but an order with no customer
      account posts nothing until finance sets one (chew, 29 Oct 2026). */
   let orderDebtorCode: string | null = String(body.debtorCode ?? body.customerCode ?? '').trim() || null;
-  if (!orderDebtorCode && body._scanShell !== true && customerName) {
+  if (!orderDebtorCode && body._scanShell !== true && customerName && normPhone) {
     const d = await ensureDebtor(sb, casCo.companyId, {
       name: customerName, phone: normPhone, email: typeof body.email === 'string' && body.email.trim() ? body.email.trim() : null,
       customerId: orderCustomerId, orderKind: 'STANDARD',
@@ -4282,7 +4293,7 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
        raw "+60 12 345 6789" — normalize once on the server so the DB never
        holds a half-typed format. Falls back to the raw value if normalize
        returns null (e.g. non-MY international numbers we don't recognise). */
-    phone: normPhone,
+    phone: normPhone || null,
     mattress_sofa_sen: mattressSofa,
     bedframe_sen: bedframe,
     accessories_sen: accessories,
@@ -4922,35 +4933,16 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
    into the core verbatim, so the request path behaves exactly as before the
    factoring. The dynamic-status cast is safe: every core outcome status is a
    contentful JSON status the old inline c.json calls already used. */
-const ADDRESS_FIELD_NAMES: ReadonlySet<string> = new Set(['Address line 1', 'Address line 2', 'State', 'City', 'Postcode']);
-
 mfgSalesOrders.post('/', async (c) => {
   /* Renovation mode (Conts, 14 Oct 2026; mig 0112): the New SO form sends a
-     `renovation` block (project, building, property type, layout, sq ft) in place
-     of Houzs's Order Info. Checked BEFORE the core so a refusal writes nothing;
-     stamped AFTER it (the core's fair link writes project_id last) and written back
-     to the project. routes/renovation-so-info.ts holds the rule. */
-  const peek = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
-  const renoBlock = peek && peek.renovation && typeof peek.renovation === 'object' ? readRenovationBlock(peek.renovation) : null;
-  if (renoBlock) {
-    /* These refusals run before anything is written: release the idempotency claim so the corrected Save goes through. */
-    const avail = await renovationSoAvailable(c.env.DB as unknown as RenoInfoDb);
-    if (!avail.ok) { markIdempotencyNoWrite(c); return c.json(avail.body, avail.status); }
-    /* A project may hold more than one sales order (owner, 26 Nov 2026): picking one that already has an order is fine. */
-    if (peek!.asDraft !== true) {
-      const problems = renovationSoProblems(renoBlock, {
-        customerName: String(peek!.debtorName ?? peek!.customerName ?? ''),
-        phone: String(peek!.phone ?? ''),
-        address1: String(peek!.address1 ?? ''),
-        address2: String(peek!.address2 ?? ''),
-        state: String(peek!.customerState ?? ''),
-        city: String(peek!.city ?? ''),
-        postcode: String(peek!.postcode ?? ''),
-        isNew: true,
-      }).filter((problem) => !(peek!.fillAddressLater === true && ADDRESS_FIELD_NAMES.has(problem.field)));
-      if (problems.length) { markIdempotencyNoWrite(c); return c.json({ error: 'validation_failed', problems }, 422); }
-    }
-  }
+     `renovation` block (project, building, property type, layout, sq ft, payment
+     terms) in place of Houzs's Order Info. Checked BEFORE the core so a refusal
+     writes nothing; saved AFTER it (the core's fair link writes project_id last),
+     and a live order is then signed as a contract (owner, 21 Dec 2026).
+     routes/renovation-new-order.ts holds all of it. */
+  const { startNewOrder } = await import('./renovation-new-order');
+  const reno = await startNewOrder(c, (await c.req.json().catch(() => null)) as Record<string, unknown> | null);
+  if (reno.refusal) return reno.refusal;
   const out = await createSalesOrderCore({
     req: { json: () => c.req.json() },
     /* Forwards every key verbatim — including `sessionOrigin`, which the
@@ -4959,35 +4951,20 @@ mfgSalesOrders.post('/', async (c) => {
     env: c.env,
     json: (b, status) => ({ status: status ?? 200, body: b as Record<string, unknown> }),
   });
-  /* WHICH BRAND IS THIS BILL FOR (owner 2026-09-27) -- asked by the form when
-     nothing on the bill names a brand (a bed frame or accessory bill written at
-     a brand's fair), for the Venture Portal only; branding is untouched. Added
-     here, after the core has answered, so the create itself is exactly as it
-     was. A draft is never asked (the loader says so): that is asked when it is
-     confirmed. lib/vp-brand-ask.ts. */
-  if (renoBlock && out.status === 201 && typeof out.body.docNo === 'string') {
-    const createdDocNo = out.body.docNo;
-    const applied = await applyRenovationSoInfo(c.env.DB as unknown as RenoInfoDb, createdDocNo, { ...renoBlock, roomSections: null }, {
-      companyId: activeCompanyId(c) ?? 1, companySql: activeCompanySql(c, 'p.company_id'),
-      actorId: Number(c.get('houzsUser')?.id ?? 0), newOrder: true,
-    }).then(async (r) => {
-      /* Rooms: the room list and each line's room (body.items[i].room), matched to the inserted lines. */
-      if (r.ok) await stampCreatedRooms(c.env.DB as unknown as RenoInfoDb, createdDocNo, renoBlock.roomSections, peek!.items);
-      if (r.ok) await stampCreatedProcessingDates(c.env.DB as unknown as RenoInfoDb, createdDocNo, activeCompanyId(c) ?? 1, peek!.items);
-      return r;
-    }).catch((e: unknown) => {
-      /* The order is committed; a failed stamp must not read as a failed save. */
-      console.error('[renovation-so-info] stamp after create failed', e);
-      return { ok: false as const, status: 422 as const, body: { error: 'stamp_failed' } };
-    });
-    if (!applied.ok) return c.json({ ...out.body, renovationInfoSaved: false, renovationInfoError: applied.body }, 201);
-  }
   if (out.status === 201 && typeof out.body.docNo === 'string') {
-    const vpBrand = await loadVpBrandAsk({
+    const saved = await reno.finish(out.body.docNo);
+    /* WHICH BRAND IS THIS BILL FOR (owner 2026-09-27) -- asked by the form when
+       nothing on the bill names a brand (a bed frame or accessory bill written at
+       a brand's fair), for the Venture Portal only; branding is untouched. Added
+       here, after the core has answered, so the create itself is exactly as it
+       was. A draft is never asked (the loader says so): that is asked when it is
+       confirmed. Nor is a renovation order: its project names the brand.
+       lib/vp-brand-ask.ts. */
+    const vpBrand = saved.contract || saved.renovationInfoSaved === false ? null : await loadVpBrandAsk({
       sb: c.get('supabase'), db: c.env.DB as unknown as VpBrandDb, companyId: activeCompanyId(c) ?? null,
       companySql: activeCompanySql(c), docNo: out.body.docNo,
     });
-    if (vpBrand) return c.json({ ...out.body, vpBrand }, 201);
+    return c.json({ ...out.body, ...saved, ...(vpBrand ? { vpBrand } : {}) }, 201);
   }
   if (out.noWrite) markIdempotencyNoWrite(c);
   return c.json(out.body, out.status as 201);
@@ -5046,17 +5023,15 @@ mfgSalesOrders.post('/validate', async (c) => {
   /* Renovation mode (mig 0112): the form's renovation block brings its own
      required fields; the customer name and phone are already asked for above. */
   const renoBlock = body.renovation && typeof body.renovation === 'object' ? readRenovationBlock(body.renovation) : null;
-  const renoExtra = renoBlock && !asDraft
-    ? renovationSoProblems(renoBlock, {
-      customerName: str(body.debtorName) || str(body.customerName), phone: str(body.phone), address1: str(body.address1),
-      address2: str(body.address2), state: str(body.customerState), city: str(body.city), postcode: str(body.postcode), isNew: !isEdit,
-    }).filter((p) => p.field !== 'Customer name' && !(fillAddressLater && ADDRESS_FIELD_NAMES.has(p.field)))
+  const renoExtra = renoBlock
+    ? (await import('./renovation-new-order')).renovationFormProblems(body, renoBlock, { live: !asDraft, isNew: !isEdit })
+      .filter((p) => p.field !== 'Customer name' && p.field !== 'Phone number')
     : [];
   /* An edit sends the stored phone as origPhone. The PATCH only refuses blanking a stored phone, so an order
      saved without one (the imported renovation SOs have none) is not blocked here for a value it never had. */
   const phoneSavedBlank = isEdit && typeof body.origPhone === 'string' && body.origPhone.trim() === '';
   const problems = collectSoSubmitProblems({
-    phoneOptional: phoneSavedBlank || !!renoBlock,
+    phoneOptional: phoneSavedBlank,
     renovation: !!renoBlock,
     extra: renoExtra,
     customerName: str(body.debtorName) || str(body.customerName),
@@ -5311,9 +5286,11 @@ export const patchMfgSalesOrderStatusHandler = async (c: any) => {
      of silently passing through. DRAFT→CONFIRMED only — a resume from
      ON_HOLD or a reopen re-enters CONFIRMED on an order that already passed
      (or predates) the gate, and re-gating those would strand legacy orders. */
-  if (fromNorm === 'DRAFT' && toStatus === 'CONFIRMED') {
-    const confirmProblems = await soConfirmProblemsForDoc(sb, docNo);
-    if (confirmProblems.length > 0) return c.json(validationFailedBody(confirmProblems), 422);
+  const confirming = fromNorm === 'DRAFT' && toStatus === 'CONFIRMED';
+  if (confirming) {
+    /* On a renovation install the order becomes a contract here, so it also needs what a contract needs. */
+    const problems = await (await import('./renovation-new-order')).confirmProblems(c, docNo, await soConfirmProblemsForDoc(sb, docNo));
+    if (problems.length > 0) return c.json(validationFailedBody(problems), 422);
   }
   /* ── Stock-location gate on the DRAFT -> live transition (owner 2026-08-13,
      company 1 only) — the SAME invariant the create path enforces. This is the
@@ -5516,7 +5493,7 @@ export const patchMfgSalesOrderStatusHandler = async (c: any) => {
      one row per scan — see scan-sample-review on the missing so_doc_no index),
      and for a draft the operator edited (same header).
      Best-effort — never costs the operator their confirm. */
-  if (fromNorm === 'DRAFT' && toStatus === 'CONFIRMED') {
+  if (confirming) {
     const acceptNote = noteScanDraftAccepted(getSupabaseService(c.env), docNo);
     try { c.executionCtx.waitUntil(acceptNote); }
     catch { /* non-Workers runtime (tests) — let the floating promise run */ }
@@ -5590,6 +5567,10 @@ export const patchMfgSalesOrderStatusHandler = async (c: any) => {
       }
     } catch (e) { /* eslint-disable-next-line no-console */ console.error('[customer-credit] so-reopen contra failed:', e); }
   }
+
+  /* Renovation mode: the confirmed order is signed as a contract (owner, 21 Dec 2026), and the answer says what came
+     of it. */
+  if (confirming) return (await import('./renovation-new-order')).signConfirmed(c, docNo, statusResponse);
 
   // The committed response (incl. any pwpVouchers summary) was built inside the
   // command; the effects above are best-effort and never change it.
@@ -10325,8 +10306,11 @@ mfgSalesOrders.delete('/:docNo/items/:itemId/photos/:photoKey', async (c) => {
   // R2 delete best-effort — if it fails we've already removed the key
   // from the array, so the orphan is invisible to the UI. A future
   // reaper job could sweep for dangling objects.
-  await c.env.SO_ITEM_PHOTOS.delete(photoKey).catch(() => {});
-  await deleteThumbFor(c.env.SO_ITEM_PHOTOS, photoKey);
+  const isSoOwnedPhoto = photoKey.startsWith('so-items/');
+  if (isSoOwnedPhoto) {
+    await c.env.SO_ITEM_PHOTOS.delete(photoKey).catch(() => {});
+    await deleteThumbFor(c.env.SO_ITEM_PHOTOS, photoKey);
+  }
 
   await recordSoAudit(sb, {
     docNo,

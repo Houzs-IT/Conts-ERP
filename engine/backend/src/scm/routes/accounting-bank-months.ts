@@ -30,7 +30,8 @@ import {
 } from '../../acc/bank-month';
 import { lockedRefusal, monthAsDate, monthFromDate } from '../../acc/bank-lock';
 import { reconcileBankStatement, type StatementMovement } from '../../acc/bank-reconcile';
-import { ENTRY_PAID_LATER_DAYS, entryCandidatesFor, withDetail, type EntryCandidate } from '../../acc/bank-match';
+import { ENTRY_PAID_LATER_DAYS, entryCandidatesFor, olderPaymentsWaiting, withDetail, type EntryCandidate } from '../../acc/bank-match';
+import { loadWaitingReceipts, receiptCandidatesFor, receiptWindow, type ReceiptCandidate } from '../../acc/bank-receipt-match';
 import { lineForRepeats, repeatsAmong } from '../../acc/bank-repeats';
 import { withJournalRefs } from '../../acc/journal-refs';
 import {
@@ -590,7 +591,31 @@ export const bankMonthDetail = bankGuard(async (c) => {
       ledger.movements, offerClaimed, { paidLaterDays: ENTRY_PAID_LATER_DAYS },
     ));
   }
-  const details = await loadEntryDetails(sb, co.companyId, accountCode, [...offered.values()].flat().map((e) => e.jeNo));
+  /* And which WAITING RECEIPT a line of customer money could be (finance, 21 Dec 2026): a cash or transfer receipt
+     not confirmed yet has no entry in the books to offer, so it is offered itself; choosing it confirms it on this
+     bank and matches the line to the entry it posts (POST /bank/lines/:id/confirm-receipt). */
+  const openIn = decided.filter((l) => String(l.state) === 'OPEN' && String(l.kind) === 'OTHER' && Number(l.amount_sen ?? 0) > 0);
+  const receiptsOffered = new Map<number, ReceiptCandidate[]>();
+  const rWindow = receiptWindow(openIn.map((l) => dayOf(l.booked_on) ?? ''));
+  if (rWindow) {
+    const waiting = await loadWaitingReceipts(sb, co.companyId, rWindow.from, rWindow.to);
+    if (!waiting.ok) return c.json({ error: 'load_failed', reason: waiting.reason }, 500);
+    for (const l of openIn) {
+      const fits = receiptCandidatesFor({ bookedOn: dayOf(l.booked_on) ?? '', amountSen: Number(l.amount_sen ?? 0), text: `${textOf(l.description) ?? ''} ${textOf(l.reference) ?? ''}` }, waiting.receipts);
+      if (fits.length > 0) receiptsOffered.set(Number(l.id), fits);
+    }
+  }
+  /* The payment vouchers the list below hides because they are older than the
+     first statement — still unpaid as far as any bank line says (owner
+     2026-12-18: HPV-2610-360, RM 144.20 for C10-13's October and November wifi,
+     paid as two RM 72.10 lines on 02/11 — one voucher, two movements, and
+     neither line could reach it). Ticked like the list's own entries. */
+  const shownJes = new Set(unmatchedEntries.map((e) => e.jeNo));
+  const olderEntries = olderPaymentsWaiting(ledger.movements, {
+    periodFrom: assembly.periodFrom, shown: shownJes, claimed: offerClaimed, days: ENTRY_PAID_LATER_DAYS,
+  });
+  const details = await loadEntryDetails(sb, co.companyId, accountCode,
+    [...[...offered.values()].flat().map((e) => e.jeNo), ...olderEntries.map((e) => e.jeNo)]);
   if (!details.ok) return c.json({ error: 'load_failed', reason: details.reason }, 500);
 
   return c.json({
@@ -629,9 +654,11 @@ export const bankMonthDetail = bankGuard(async (c) => {
            as the single-file view, from the same function. */
         entryCandidates: withDetail(offered.get(Number(l.id)) ?? [],
           `${textOf(l.description) ?? ''} ${textOf(l.reference) ?? ''}`, details.detailOf),
+        receiptCandidates: receiptsOffered.get(Number(l.id)) ?? [],
       };
     }),
     unmatchedEntries,
+    olderEntries: olderEntries.map((e) => ({ ...e, detail: details.detailOf.get(e.jeNo) ?? null })),
   });
 });
 
