@@ -93,8 +93,7 @@ import { authedFetch } from "../../vendor/scm/lib/authed-fetch";
 import { useNotify } from "../../vendor/scm/components/NotifyDialog";
 import { useChoice } from "../../vendor/scm/components/ChoiceDialog";
 import { useConfirm } from "../../vendor/scm/components/ConfirmDialog";
-import { confirmDraftQuestion } from "../../conts/newContract";
-import { useCustomerForConfirm } from "../../conts/useCustomerForConfirm";
+import { useConfirmRenovationDraft } from "../../conts/useConfirmRenovationDraft";
 import { useSoInfoLists } from "../projects/renovation/customerPropertyApi";
 import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "../../lib/utils";
@@ -1121,7 +1120,7 @@ export function MfgSalesOrdersListV2() {
   // Conts: a failed load says so on the cards, with Retry, instead of "Loading…" for ever.
   const statsFail = { failed: Boolean(error), onRetry: () => void refetch() };
   const updateStatus = useUpdateMfgSalesOrderStatus();
-  const askCustomerForConfirm = useCustomerForConfirm();
+  const confirmRenovationDraft = useConfirmRenovationDraft();
   const { cancelSo } = useSoCancelAction();
   const setHold = useSetDocumentHold("so");
 
@@ -1242,7 +1241,7 @@ export function MfgSalesOrdersListV2() {
   const printDocument = usePrintDocument();
   const goFullPage = (r: SoRow) => navigate(`/scm/sales-orders/${r.doc_no}`);
   const doConfirm = async (r: SoRow) => {
-    if (isRenovation && !((await askConfirm(confirmDraftQuestion(r.doc_no))) && (await askCustomerForConfirm(r)))) return;
+    if (isRenovation && !(await confirmRenovationDraft(r))) return;
     updateStatus.mutate(
       { docNo: r.doc_no, status: "confirmed", expectedStatus: r.status },
       { onSuccess: () => setSelected(null) }

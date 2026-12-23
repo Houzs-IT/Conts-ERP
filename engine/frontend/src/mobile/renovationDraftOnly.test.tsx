@@ -17,6 +17,7 @@ vi.mock("../vendor/scm/lib/authed-fetch", async (orig) => ({
     if (path === "/mfg-sales-orders/validate") return Promise.resolve({ problems: [] });
     if (path === "/mfg-sales-orders" && method === "POST") return Promise.resolve({ docNo: DOC });
     if (path === `/mfg-sales-orders/${DOC}/status`) return Promise.resolve({ salesOrder: { doc_no: DOC, status: "CONFIRMED" }, version: 2 });
+    if (path === `/mfg-sales-orders/${DOC}/confirm-problems`) return Promise.resolve({ problems: [] });
     if (path === `/mfg-sales-orders/${DOC}`) return Promise.resolve({ salesOrder: draft, items: [] });
     return new Promise(() => undefined);
   }),

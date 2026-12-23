@@ -29,8 +29,7 @@ import {
   type SoAuditFieldChange,
 } from "../vendor/scm/lib/sales-order-queries";
 import { overlaySoLineCoverage } from "../vendor/scm/lib/so-coverage-overlay";
-import { confirmDraftQuestion } from "../conts/newContract";
-import { useCustomerForConfirm } from "../conts/useCustomerForConfirm";
+import { useConfirmRenovationDraft } from "../conts/useConfirmRenovationDraft";
 import { useSoInfoLists } from "../pages/projects/renovation/customerPropertyApi";
 import { buildVariantSummary } from "../vendor/shared/variant-summary";
 import { formatPhone } from "../vendor/shared/phone";
@@ -309,7 +308,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
   const sendAmendment = useSendAmendment();
   const rejectAmendment = useRejectAmendment();
   const withdrawAmendment = useWithdrawAmendment();
-  const askCustomerForConfirm = useCustomerForConfirm();
+  const confirmRenovationDraft = useConfirmRenovationDraft();
   const updateStatus = useUpdateMfgSalesOrderStatus(); const { cancelSo } = useSoCancelAction();
   const deleteDraft = useDeleteMfgSalesOrder();
 
@@ -418,7 +417,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
   const isRenovation = useSoInfoLists().data?.ready === true;
   const confirmDraft = async () => {
     if (!h || busy) return;
-    if (isRenovation && !((await confirm(confirmDraftQuestion(docNo))) && (await askCustomerForConfirm(h)))) return;
+    if (isRenovation && !(await confirmRenovationDraft(h))) return;
     await setStatus("CONFIRMED");
   };
 

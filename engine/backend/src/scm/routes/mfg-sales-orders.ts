@@ -271,7 +271,7 @@ import {
 import { collectSoConfirmProblems, soConfirmProblemsForDoc } from '../lib/so-confirm-gate';
 import { readRenovationBlock } from './renovation-so-info';
 import type { Db as RenoInfoDb } from '../../services/renovation/load';
-import { companyRequiresStockLocation, soLocationProblem, soLocationProblemForDoc, fillSoLocationFromState } from '../lib/so-location-gate';
+import { companyRequiresStockLocation, soLocationProblem, soLocationProblemForDoc, soLocationProblemBeforeConfirm, fillSoLocationFromState } from '../lib/so-location-gate';
 import { collectSoSubmitProblems, soPaymentSubFieldGap } from '../shared/so-submit-problems';
 import { soAgentToStamp, readStaffForStamp, followSalespersonToAgent } from '../lib/so-agent';
 import {
@@ -1592,6 +1592,16 @@ const guarded = (h: (c: any) => Promise<Response>) => async (c: any) => ((await 
 mfgSalesOrders.get('/:docNo/money', guarded(soMoneyHandler));
 mfgSalesOrders.post('/:docNo/money/refund', guarded(soMoneyRefundHandler));
 mfgSalesOrders.get('/:docNo/convert-sources', guarded(soConvertSourcesHandler));
+mfgSalesOrders.get('/:docNo/confirm-problems', async (c) => {
+  const docNo = c.req.param('docNo');
+  const co = requireActiveCompanyId(c); if (!co.ok) return c.json(co.refusal, 409);
+  if (await selfScopedSalesBlocked(c, docNo)) return c.json({ error: 'not_found' }, 404);
+  const sb = c.get('supabase');
+  const { confirmProblems } = await import('./renovation-new-order');
+  const problems = await confirmProblems(c, docNo, await soConfirmProblemsForDoc(sb, docNo));
+  const locationProblem = await soLocationProblemBeforeConfirm(c, docNo);
+  return c.json({ problems: locationProblem ? [...problems, locationProblem] : problems });
+});
 mfgSalesOrders.get('/customer-search', async (c) => {
   const sb = c.get('supabase');
   const q = (c.req.query('name') ?? '').trim();
