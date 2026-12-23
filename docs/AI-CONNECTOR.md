@@ -114,6 +114,12 @@ CLOSED BY THE 23 DEC RULE:
 - `PUT /api/users/:id/category-access`
 - `PUT /api/users/access`
 
+**Reopened as its card lands.** A route leaves that list only by gaining a card that names what goes, never by
+relaxing the rule above. Done so far: `PUT /api/leaves/holidays` (24 Dec 2026), which carries the first whole-set
+card: `RemovalRule.set` in `mcpOpenActions.ts` pairs the rows the read gives with the list the write sends, and
+`removalSetCard` names every row the sent list leaves out, with its own fields. `scope` keeps the rows the handler
+never touches out of it (here, a holiday belonging to one state).
+
 `POST /api/users/:id/security` is shut on its own account as well (owner, 23 Dec 2026): it clears someone's two-step
 verification and puts a temporary password on their account, and that password is masked out of the reply, so it
 reaches nobody and the account is locked with no way to open it from here. Reopening it means one line in

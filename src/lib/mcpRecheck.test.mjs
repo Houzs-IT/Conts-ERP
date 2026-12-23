@@ -249,7 +249,7 @@ test('owner, 23 Dec 2026: an opened route whose handler deletes rows with no car
   const silent = open.filter(e => C.deletesRowsUnallowed(e.method, e.path) && !e.removal);
   assert.deepEqual(silent.map(e => e.id), [], 'every one of these must be excluded, not opened');
   // The worst of them, by name: the national holidays, the owner adjustments, the whole account set.
-  for (const id of ['leaves_holidays_set', 'statements_unlock_final', 'airbnb_recon_undo', 'users_update', 'users_access_set', 'departments_update']) {
+  for (const id of ['statements_unlock_final', 'airbnb_recon_undo', 'users_update', 'users_access_set', 'departments_update']) {
     const e = C.catalogEntry(id);
     assert.equal(e.tier, 'excluded', id);
     assert.equal(e.reason, O.UNCARDED_DELETE_REASON, id);
@@ -261,6 +261,72 @@ test('owner, 23 Dec 2026: an opened route whose handler deletes rows with no car
   const sec = C.catalogEntry('users_security');
   assert.equal(sec.tier, 'excluded');
   assert.ok(!O.openRuleFor('POST', '/api/users/:id/security'), 'it is not opened anywhere');
+});
+
+/* ---------- 11. the whole-set replace: PUT /api/leaves/holidays, reopened with its card ---------- */
+
+const HOLIDAYS = [
+  { id: 'ZZTEST-H1', date: '2027-01-01', name: 'ZZTEST New Year', state: null, staffDayOff: true },
+  { id: 'ZZTEST-H2', date: '2027-05-01', name: 'ZZTEST Labour Day', state: null, staffDayOff: true },
+  { id: 'ZZTEST-H3', date: '2027-08-31', name: 'ZZTEST National Day', state: null, staffDayOff: true },
+  { id: 'ZZTEST-H4', date: '2027-06-02', name: 'ZZTEST Harvest (one state)', state: 'ZZ', staffDayOff: true },
+];
+
+test('the staff holiday list names every day the sent list would delete, and leaves the state days out of it', async () => {
+  const { st, deps } = erp({ '/api/holidays': { data: HOLIDAYS } });
+  // The list sent keeps New Year and renames Labour Day; National Day is not in it, so the handler deletes that day.
+  const sent = [{ date: '2027-01-01', name: 'ZZTEST New Year' }, { date: '2027-05-01', name: 'ZZTEST Labour Day (renamed)' }];
+  const r = await X.proposeChange(deps, { action_id: 'leaves_holidays_set', target: {}, changes: sent });
+  assert.equal(r.ok, true, r.message);
+  assert.equal(r.body.tier, 'high', 'it waits for the person in the ERP');
+  const p = [...st.pending.values()][0].payload;
+  const card = p.removal;
+  assert.ok(card, 'it carries a removal card now');
+  // Exactly the one day that goes, by its own date and name. Not the kept days, not the state day.
+  assert.deepEqual(card.rows.map(x => x.field), ['2027-08-31']);
+  assert.match(card.rows[0].now, /ZZTEST National Day/);
+  assert.equal(card.rows[0].after, R.REMOVED);
+  assert.match(card.takes, /1 row of the staff holiday list/);
+  assert.match(card.afterwards, /cannot be found again/);
+  assert.match(card.afterwards, /one state only/, 'and it says which days it never touches');
+  // The chat says the same, including the list that would be sent.
+  assert.match(r.body.summary, /2027-08-31/);
+  assert.match(r.body.summary, /ZZTEST National Day/);
+  assert.match(r.body.summary, /holds 2 rows/);
+  assert.doesNotMatch(r.body.summary, /ZZTEST Harvest/, 'a state holiday is never at stake here');
+  assert.equal(st.writes.length, 0, 'nothing ran');
+  // The whole set is watched, so a holiday added or changed before the Approve refuses the write.
+  assert.ok(p.watch && Object.keys(p.watch).length, 'the set it read is watched');
+});
+
+test('a holiday list that drops everything says so, day by day, and one that drops nothing says that too', async () => {
+  const { st, deps } = erp({ '/api/holidays': { data: HOLIDAYS } });
+  const r = await X.proposeChange(deps, { action_id: 'leaves_holidays_set', target: {}, changes: [] });
+  assert.equal(r.ok, true, r.message);
+  const card = [...st.pending.values()][0].payload.removal;
+  assert.deepEqual(card.rows.map(x => x.field).sort(), ['2027-01-01', '2027-05-01', '2027-08-31']);
+  assert.match(card.takes, /3 rows/);
+
+  const b = erp({ '/api/holidays': { data: HOLIDAYS } });
+  const keepAll = HOLIDAYS.filter(h => h.state === null).map(h => ({ date: h.date, name: h.name }));
+  const r2 = await X.proposeChange(b.deps, { action_id: 'leaves_holidays_set', target: {}, changes: keepAll });
+  assert.equal(r2.ok, true, r2.message);
+  const card2 = [...b.st.pending.values()][0].payload.removal;
+  assert.deepEqual(card2.rows, []);
+  assert.match(card2.takes, /^nothing:/);
+  assert.match(r2.body.summary, /Nothing is taken away/);
+});
+
+test('the holiday route is open again because it HAS a card, and the catalogue rule is untouched', () => {
+  const e = C.catalogEntry('leaves_holidays_set');
+  assert.equal(e.tier, 'high');
+  assert.ok(e.removal?.set, 'open on the strength of its card');
+  // The rule itself still shuts any opened route that deletes rows with no card: nothing was relaxed for this one.
+  const silent = C.CATALOG.filter(x => x.tier !== 'excluded' && C.deletesRowsUnallowed(x.method, x.path) && !x.removal);
+  assert.deepEqual(silent.map(x => x.id), []);
+  // The summary line agrees with the handler: it replaces the list, it does not only add to it.
+  assert.match(e.summary, /staff holiday list/i);
+  assert.match(e.summary, /replac|set the whole|leaves out/i);
 });
 
 /* ---------- 10. the one-line summary says what the handler does, like the card ---------- */

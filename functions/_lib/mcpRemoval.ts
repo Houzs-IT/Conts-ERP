@@ -64,13 +64,40 @@ export function removalRefusal(x: { removal?: RemovalRule; read?: string | null;
   return null;
 }
 
-const show = (v: unknown) => (v === undefined ? '(not shown)' : v === null || v === '' ? '(empty)' : typeof v === 'string' ? v : JSON.stringify(v));
 
 /**
  * The card for a removal, from the row read before and the body this action sends. Null when the entry is not a
  * removal. A field the body sets shows that value, not "(removed)": the reason written on an attendance record, the
  * guest that is kept. A field the body does not set is removed, or stays where only part of the record goes.
  */
+const show = (v: unknown) => (v === undefined ? '(not shown)' : v === null || v === '' ? '(empty)' : typeof v === 'string' ? v : JSON.stringify(v));
+
+/**
+ * The card for a whole-set replace: the rows of the read that the sent list leaves out are the ones that go, each
+ * named with its own fields. `goes` is computed by the caller, which is the only place that has both lists.
+ */
+export function removalSetCard(removal: RemovalRule, goes: readonly Record<string, unknown>[]): RemovalCard {
+  const rows = goes.map(r => ({
+    field: String(r[removal.set!.key] ?? '(no ' + removal.set!.key + ')'),
+    now: removalFields(r).filter(f => f.field !== removal.set!.key).map(f => `${f.field}: ${show(f.now)}`).join(', ') || '(no other field)',
+    after: REMOVED,
+  }));
+  const none = rows.length === 0;
+  return {
+    takes: none ? `nothing: every row of ${removal.set!.label} is in the list that would be sent` : `${rows.length} row${rows.length === 1 ? '' : 's'} of ${removal.set!.label}, named one by one below`,
+    permanent: removal.permanent,
+    part: true,
+    afterwards: none
+      ? `Nothing is taken away from ${removal.set!.label}: the list that would be sent holds every row it has now.`
+      : [
+        `These ${rows.length} row${rows.length === 1 ? '' : 's'} of ${removal.set!.label} are not in the list that would be sent, so they go.`,
+        removal.permanent ? 'They cannot be found again in the ERP.' : 'They can be found again in the ERP.',
+        removal.set!.scopeNote ? `Not touched: ${removal.set!.scopeNote}` : '',
+      ].filter(Boolean).join(' '),
+    rows,
+  };
+}
+
 export function removalCard(removal: RemovalRule | undefined, before: unknown, body?: unknown): RemovalCard | null {
   if (!removal) return null;
   const part = !!removal.part;

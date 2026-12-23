@@ -159,7 +159,7 @@ test('owner 22 Dec 2026: accounts, access, PINs, bank details and money are OPEN
   // allowance in mcpWriteOverrides.ts, is SHUT again. src/lib/mcpRecheck.test.mjs holds the whole rule.
   for (const id of ['users_create', 'users_update', 'user_access_set', 'users_access_set', 'user_category_access_set',
     'departments_update', 'department_category_access_set', 'housekeeping_cleaners_access',
-    'maintenance_technicians_access', 'reservations_import', 'import_hostplatform_create', 'leaves_holidays_set']) {
+    'maintenance_technicians_access', 'reservations_import', 'import_hostplatform_create']) {
     const e = C.catalogEntry(id);
     assert.equal(e.tier, 'excluded', id);
     assert.equal(e.reason, O.UNCARDED_DELETE_REASON, id);
@@ -1086,7 +1086,9 @@ test('no delete: every handler that runs DELETE FROM or a soft delete is never, 
   // Spot checks: these rewrite rows of their own as they save (holidays, working hours, a job's items). Open since
   // 22 Dec 2026, so each is high and waits for the person's own Approve in the ERP.
   // Owner, 23 Dec 2026: and they are shut again, because nothing on the card says which of those rows disappear.
-  for (const k of ['PUT /api/leaves/holidays', 'PUT /api/working-hours', 'PUT /api/penalties/:id', 'POST /api/maintenance/issues/:id/complete']) {
+  // PUT /api/leaves/holidays is open again since 24 Dec 2026: it now carries a card naming every day the sent list
+  // leaves out (src/lib/mcpRecheck.test.mjs). The rest still have none.
+  for (const k of ['PUT /api/working-hours', 'PUT /api/penalties/:id', 'POST /api/maintenance/issues/:id/complete']) {
     const [m, p] = k.split(' ');
     const e = C.CATALOG.find(x => x.method === m && x.path === p);
     assert.equal(e.tier, 'excluded', k);

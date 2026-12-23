@@ -22,7 +22,8 @@
  * (src/lib/mcpCatalog.test.mjs).
  */
 import { serverFault } from './mcpRedact';
-import { removalCard, removalGoneRefusal, removalRefusal, removalSummaryLines, type RemovalCard } from './mcpRemoval';
+import type { RemovalRule } from './mcpOpenActions';
+import { removalCard, removalGoneRefusal, removalRefusal, removalSetCard, removalSummaryLines, type RemovalCard } from './mcpRemoval';
 import { secretBodyRefusal, secretNoun, typedSecretRefusal, withTypedSecret } from './mcpTypedSecret';
 import {
   CATALOG, MODULE_LABELS, WRITE_MODULES, bodyAllowed, catalogEntry, dailyLimitRefusal, fillPath, isWriteModule,
@@ -173,15 +174,25 @@ async function readRecord(d: Pick<ChangeDeps, 'read'>, plan: { path: string; que
   return { ok: true, rec: rowsOf(r.value).find(x => str(x.id) === plan.pickId) ?? null };
 }
 
+/** The rows of a set the sent list leaves out: the ones a whole-set replace would delete. */
+function rowsLeftOut(rows: Obj[], body: unknown, set: NonNullable<RemovalRule['set']>): Obj[] {
+  const sent = new Set((Array.isArray(body) ? body : []).filter(isObj).map(r => str(r[set.key])));
+  return rows.filter(r => (set.scope ? set.scope(r) : true)).filter(r => !sent.has(str(r[set.key])));
+}
+
 /* ---------- the summary ---------- */
 
 /** Every value in full (security review round 2, item B): a value too large to show is refused at proposal instead. */
 const show = (v: unknown) => (v === undefined ? '(not shown)' : v === null || v === '' ? '(empty)' : typeof v === 'string' ? v : JSON.stringify(v));
 
-export function changeSummary(e: CatalogEntry, x: { path: string; body: unknown; before: Obj | null; label: string; tier: Tier }): string {
+export function changeSummary(e: CatalogEntry, x: { path: string; body: unknown; before: Obj | null; label: string; tier: Tier; goes?: Obj[] | null }): string {
   const lines = [`${e.summary}: ${x.label}`, `Action: ${e.id} (${e.method} ${x.path})`];
-  const card = removalCard(e.removal, x.before, x.body);
-  if (card) lines.push(...removalSummaryLines(card, x.label));
+  const card = e.removal?.set && x.goes ? removalSetCard(e.removal, x.goes) : removalCard(e.removal, x.before, x.body);
+  if (card) {
+    lines.push(...removalSummaryLines(card, x.label));
+    // A whole-set replace also says what the list it sends holds, so the two sides are both on the card.
+    if (e.removal?.set && Array.isArray(x.body)) lines.push(`The list that would be sent holds ${x.body.length} row${x.body.length === 1 ? '' : 's'}: ${show(x.body)}`);
+  }
   else if (e.method === 'DELETE') {
     lines.push(`${x.label}: will be deleted`);
     for (const [k, v] of Object.entries(x.before ? scalarsOf(x.before) : {})) lines.push(`${k}: ${show(v)} -> (deleted)`);
@@ -299,7 +310,15 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
   // import or new list has no single record to read: its card shows exactly what will be sent, and nothing else.
   const plan = e.showsSentOnly ? null : readPlan(e, params);
   let before: Obj | null = null;
-  if (plan) {
+  // A whole-set replace (PUT /api/leaves/holidays): the rows of the read that this list leaves out are the ones that
+  // go, so the card names each of them. Read as the person, so a list their role cannot open stops here.
+  let goes: Obj[] | null = null;
+  if (e.removal?.set && plan) {
+    const r = await d.read(plan.path, Object.keys(plan.query).length ? plan.query : undefined);
+    if (!r.ok) return no(r.status === 404 || r.status === 403 ? 404 : r.status, target, `The list this would replace could not be read: ${r.message}`);
+    goes = rowsLeftOut(rowsOf(r.value), changes, e.removal.set);
+  }
+  if (plan && !e.removal?.set) {
     const r = await readRecord(d, plan);
     if (!r.ok) return no(r.status === 404 || r.status === 403 ? 404 : r.status, target, r.status === 404 || r.status === 403 ? 'That record was not found, or your account cannot see it.' : `The record could not be read: ${r.message}`);
     before = r.rec;
@@ -310,7 +329,7 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
   // company (each is emailed on a change), a reservation being reinstated from cancelled or no-show.
   // A removal is never proposed blind (owner, 22 Dec 2026): the row it would take away must have been read, as the
   // person, and have something to show on the card.
-  const noRow = removalRefusal(e, before);
+  const noRow = e.removal?.set ? (goes === null ? 'Not proposed: the list this would replace could not be read, so what goes could not be shown to you. Do it in the ERP.' : null) : removalRefusal(e, before);
   if (noRow) return no(403, target, noRow);
   // A whole-record edit may rewrite the record's own lines, never drop one (a dropped line is a delete).
   const dropped = ownLinesRefusal(e, changes as Obj | unknown[], before);
@@ -324,7 +343,14 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
   }
   // High: a hash of the record read RAW as the person, compared at approval with the approval page's own raw read.
   let rawHash: string | null = null;
-  if (tier === 'high' && plan) {
+  // A whole-set replace watches the WHOLE set as the person's own raw read gives it: a row added or changed between
+  // the proposal and the Approve refuses it, exactly as a changed record does.
+  if (tier === 'high' && plan && e.removal?.set) {
+    if (!d.readRaw) return no(503, target, 'The list could not be read for the approval check. Do it in the ERP.');
+    const raw = await d.readRaw(plan.path, Object.keys(plan.query).length ? plan.query : undefined);
+    if (!raw.ok) return no(404, target, 'The list could not be read for the approval check. Do it in the ERP.');
+    rawHash = await recordHash({ rows: rowsOf(raw.value).filter(r => (e.removal!.set!.scope ? e.removal!.set!.scope(r) : true)) });
+  } else if (tier === 'high' && plan) {
     if (!d.readRaw) return no(503, target, 'The record could not be read for the approval check. Do it in the ERP.');
     const raw = await readRecord({ read: d.readRaw }, plan);
     if (!raw.ok || !raw.rec) return no(404, target, 'That record was not found, or your account cannot see it. Do it in the ERP.');
@@ -333,11 +359,11 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
   const keys = isObj(changes) ? Object.keys(changes) : [];
   const bigBefore = before ? valueRefusal(Object.fromEntries(keys.map(k => [k, fieldOf(before!, k)]))) : null;
   if (bigBefore) return no(400, target, `Not proposed: the current ${bigBefore}`);
-  const fallbackLabel = Object.values(params).join(' / ') || 'new record';
+  const fallbackLabel = Object.values(params).join(' / ') || e.removal?.set?.label || 'new record';
   // A label carrying hidden or direction characters is not shown; the record's id is.
   const label0 = labelOf(before, fallbackLabel);
   const label = hasUnsafeText(label0) ? fallbackLabel : label0;
-  const summary = changeSummary(e, { path, body: changes, before, label, tier: tier as 'normal' | 'high' });
+  const summary = changeSummary(e, { path, body: changes, before, label, tier: tier as 'normal' | 'high', goes });
   const sendBody = e.method === 'DELETE' && isObj(changes) && !Object.keys(changes).length ? undefined : changes;
   const payload: ChangePayload = {
     entryId: e.id, method: e.method, path, body: sendBody, tier: tier as 'normal' | 'high',
@@ -348,7 +374,7 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
     // A removal's card shows the whole row; a change, the fields it changes.
     before: before ? (e.removal || e.method === 'DELETE' ? scalarsOf(before) : Object.fromEntries(keys.map(k => [k, fieldOf(before!, k) ?? null]))) : null, label,
     entityId: Object.values(params).pop() ?? null,
-    removal: removalCard(e.removal, before, sendBody),
+    removal: e.removal?.set && goes ? removalSetCard(e.removal, goes) : removalCard(e.removal, before, sendBody),
     secret: e.secret ? { kind: e.secret.kind, label: e.secret.label, min: e.secret.min, ...(e.secret.optional ? { optional: true as const } : {}) } : null,
   };
   const row = await d.createPending({ tier: tier as 'normal' | 'high', actionId: e.id, payload, summary });
