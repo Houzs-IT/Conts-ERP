@@ -20,6 +20,7 @@ import { activeCompanySql } from '../lib/companyScope';
 import type { Env, Variables } from '../env';
 import type { Db } from '../../services/renovation/load';
 import { renovationMode } from '../../services/renovation/customerProperty';
+import { projectNameFrom } from '../shared/renovation-property';
 
 type C = Context<{ Bindings: Env; Variables: Variables }>;
 export type RenoDocKind = 'do' | 'si' | 'po' | 'gr' | 'pro';
@@ -35,6 +36,7 @@ export interface RenoDocInfo {
     projectId: number | null;
     projectCode: string | null;
     projectName: string | null;
+    projectTitle: string | null;
     building: string;
     unitNo: string;
     soDocNos: string[];
@@ -125,13 +127,14 @@ export async function readRenoDocInfo(db: Db, kind: RenoDocKind, id: string, com
   const shared = rows.at(0)?.project_id;
   const projectId = shared !== undefined && rows.every((l) => l.project_id === shared) ? shared : head.project_id;
   const project = projectId == null ? null : await db.prepare(
-    `SELECT code, name FROM projects WHERE id = ? AND project_kind = 'renovation'`,
-  ).bind(projectId).first<{ code: string | null; name: string | null }>();
+    `SELECT code, name, building, unit_no FROM projects WHERE id = ? AND project_kind = 'renovation'`,
+  ).bind(projectId).first<{ code: string | null; name: string | null; building: string | null; unit_no: string | null }>();
   const soDocNos = [...new Set([...(head.so_doc_no ? [head.so_doc_no] : []), ...(sos.results ?? []).map((r) => r.doc_no)])].sort();
   const out: RenoDocInfo = {
     ready: true,
     info: {
       projectId: project ? Number(projectId) : null, projectCode: project?.code ?? null, projectName: project?.name ?? null,
+      projectTitle: project ? projectNameFrom(project.building, project.unit_no, project.name) || null : null,
       building: t(head.building), unitNo: t(head.unit_no), soDocNos, poNumbers: (pos.results ?? []).map((r) => r.po_number).sort(),
       categoryGroup: t(head.category_group), subCategory: t(head.sub_category),
     },

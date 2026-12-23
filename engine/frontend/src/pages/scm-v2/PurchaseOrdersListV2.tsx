@@ -91,6 +91,7 @@ import { PrintPreviewBatchModal, usePrintPreview } from "../../components/scm-v2
 import type { PdfAction } from "../../vendor/scm/lib/pdf-common";
 import { useStaffLookup } from "../../hooks/useStaffLookup";
 import { purchaseOrderPrintChain } from "../../lib/printChain";
+import { renoInfoFor } from "../../lib/printDocumentPdf";
 
 /** As many POs as one claim takes (backend conts/po-claims.ts). */
 const MAX_CLAIM_POS = 50;
@@ -1146,7 +1147,7 @@ export function PurchaseOrdersListV2() {
           staleTime: 30_000,
         });
         const po = toPo(d);
-        await pdf.generatePurchaseOrderPdf(po.header as never, po.items as never, { action });
+        await pdf.generatePurchaseOrderPdf(po.header as never, po.items as never, { action, renovation: await renoInfoFor("po", po.header.id) });
         clearSelection();
         return;
       }
@@ -1159,7 +1160,7 @@ export function PurchaseOrdersListV2() {
       });
       if (how == null) return;
       setPrintingDocs(true);
-      const pos: Array<{ header: unknown; items: unknown[] }> = [];
+      const pos: Array<ReturnType<typeof toPo>> = [];
       for (const r of chosen) {
         const d = await queryClient.fetchQuery({
           queryKey: ["mfg-purchase-order-detail", r.id],
@@ -1175,7 +1176,7 @@ export function PurchaseOrdersListV2() {
         });
       } else {
         for (const po of pos)
-          await pdf.generatePurchaseOrderPdf(po.header as never, po.items as never, { action });
+          await pdf.generatePurchaseOrderPdf(po.header as never, po.items as never, { action, renovation: await renoInfoFor("po", po.header.id) });
       }
       clearSelection();
     } catch (e) {
