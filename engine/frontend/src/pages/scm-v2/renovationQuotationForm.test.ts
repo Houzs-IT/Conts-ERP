@@ -171,6 +171,22 @@ describe('a Discount line on the quotation', () => {
     expect(out.sections[0].lines.map((l) => l.itemCode)).toEqual(['RN-DESIGN']);
   });
 
+  test('its remark joins the label, and saving again does not repeat it', () => {
+    const sections = [section('WORKS', [line(), disc({ remark: 'Showroom offer' })])];
+    const first = discountLinesToHeader(sections, { docDiscountSen: 0, docDiscountLabel: 'Year end' });
+    expect(first.docDiscountLabel).toBe('Year end - Showroom offer');
+    expect(discountLinesToHeader(sections, first).docDiscountLabel).toBe('Year end - Showroom offer');
+    expect(discountLinesToHeader(first.sections, first).docDiscountLabel).toBe('Year end - Showroom offer');
+  });
+
+  test('a remark with no label follows Discount, and a short remark inside the label is still kept', () => {
+    const labelAfter = (remark: string, docDiscountLabel: string) =>
+      discountLinesToHeader([section('WORKS', [line(), disc({ remark })])], { docDiscountSen: 0, docDiscountLabel }).docDiscountLabel;
+    expect(labelAfter('Showroom offer', '')).toBe('Discount - Showroom offer');
+    expect(labelAfter('Show', 'Showroom')).toBe('Showroom - Show');
+    expect(labelAfter('x'.repeat(300), 'Year end')).toHaveLength(200);
+  });
+
   test('no Discount line leaves everything as it was', () => {
     const sections = [section('WORKS', [line()]), section('EMPTY', [])];
     const out = discountLinesToHeader(sections, { docDiscountSen: 5000, docDiscountLabel: 'Showroom' });

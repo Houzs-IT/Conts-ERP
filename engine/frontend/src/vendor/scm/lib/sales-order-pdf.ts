@@ -366,6 +366,7 @@ export const ALL_SO_PDF_COLUMNS: SoPdfColumns = { qty: true, unit: true, price: 
 
 /* The header discount row (renovation-so.ts:206, item_code 'RENO-DISCOUNT', total negative). */
 const DOC_DISCOUNT_CODE = 'RENO-DISCOUNT';
+const DISCOUNT_TEXT_COLOR: [number, number, number] = [180, 30, 30];
 
 interface PrintedLine { item: SoItem; rowNumber: number; description: string }
 interface LineColumn { label: string; style: Partial<Styles>; cell: (line: PrintedLine) => string }
@@ -722,7 +723,10 @@ export async function renderSalesOrderInto(
       ? appendPhotoMarker(composed)
       : composed;
     const printedLine: PrintedLine = { item: it, rowNumber: itIdx + 1, description: lines.join('\n') };
-    return columns.map((column) => column.cell(printedLine));
+    const cells = columns.map((column) => column.cell(printedLine));
+    return it.item_code === DOC_DISCOUNT_CODE
+      ? cells.map((content) => ({ content, styles: { textColor: DISCOUNT_TEXT_COLOR, fontStyle: 'bold' as const } }))
+      : cells;
   });
 
   /* Interleave category section header rows (SOFA / BEDFRAME / …) above each
