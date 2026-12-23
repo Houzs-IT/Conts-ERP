@@ -32,6 +32,7 @@ import { authedFetch } from '../lib/authed-fetch';
 import { generateReceiptPdf, type ReceiptPdfData } from '../lib/receipt-pdf';
 import { fetchPaymentSlipUrl, scanPaymentReceipt, type SlipUrlResponse } from '../lib/slip';
 import { SlipUploadField } from './SlipUploadField';
+import { useFilePicture } from '../../../lib/pdfFirstPage';
 import { MoneyInput } from './MoneyInput';
 import { DateField } from './DateField';
 import { RefundsLine } from './RefundsLine';
@@ -531,29 +532,28 @@ const PaymentSlipThumb = ({ docNo, payment, orderSlipUrl, orderSlipType }: {
   });
   const url = payment.slip_key ? (perRowQ.data?.url ?? null) : orderSlipUrl;
   const contentType = payment.slip_key ? (perRowQ.data?.contentType ?? 'image/jpeg') : orderSlipType;
+  const picture = useFilePicture(url, contentType);
   if (!url) return <span className={detailStyles.muted}>—</span>;
-  if (contentType.startsWith('image/')) {
-    /* Owner 2026-07-19 — the slip was a 34x34 crop, which is not enough pixels
-       to read an amount or a reference number off a bank slip; the column
-       existed but was decorative. 72px square with object-fit:contain (not
-       cover) so the whole slip is visible rather than a centre crop of it —
-       a cropped slip loses exactly the edges where the reference number sits.
-       Click still opens the full-size image, as it always did. */
-    return (
-      <a href={url} target="_blank" rel="noreferrer" title="Open payment slip full size">
-        <img
-          src={url}
-          alt="Slip"
-          style={{
-            width: 72, height: 72, objectFit: 'contain',
-            borderRadius: 4, border: '1px solid var(--line)', display: 'block',
-            background: 'var(--bg-subtle, #fff)',
-          }}
-        />
-      </a>
-    );
-  }
-  return <a href={url} target="_blank" rel="noreferrer" style={{ fontSize: 'var(--fs-11)', color: 'var(--c-burnt)' }}>PDF</a>;
+  /* Owner 2026-07-19 — the slip was a 34x34 crop, which is not enough pixels
+     to read an amount or a reference number off a bank slip; the column
+     existed but was decorative. 72px square with object-fit:contain (not
+     cover) so the whole slip is visible rather than a centre crop of it —
+     a cropped slip loses exactly the edges where the reference number sits.
+     Click still opens the full-size image, as it always did. */
+  return (
+    <a
+      href={url} target="_blank" rel="noreferrer" title="Open payment slip full size"
+      style={{
+        width: 72, height: 72, borderRadius: 4, border: '1px solid var(--line)',
+        display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden',
+        background: 'var(--bg-subtle, #fff)', fontSize: 'var(--fs-11)', color: 'var(--c-burnt)',
+      }}
+    >
+      {picture
+        ? <img src={picture} alt="Slip" style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }} />
+        : 'PDF'}
+    </a>
+  );
 };
 
 /* ════════════════════════════════════════════════════════════════════════

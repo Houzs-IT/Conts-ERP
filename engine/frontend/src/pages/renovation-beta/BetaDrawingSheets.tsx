@@ -6,6 +6,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { api } from "../../api/client";
 import { useDialog } from "../../hooks/useDialog";
+import { pdfFirstPageImage } from "../../lib/pdfFirstPage";
 import { errorText } from "../projects/renovation/renovationModel";
 import { simpleApi } from "../projects/renovation/simpleApi";
 import { WS, WsBadge, WsBtn, WsDialog, WsPdfTile, TONE_QUIET, TONE_WAIT } from "./BetaWsUi";
@@ -34,28 +35,9 @@ function pdfThumb(projectId: number, key: string): Promise<string> {
   const hit = pdfThumbs.get(key);
   if (hit) return hit;
   const made = (async () => {
-    const [pdfjs, worker] = await Promise.all([import("pdfjs-dist"), import("pdfjs-dist/build/pdf.worker.min.mjs?url")]);
-    pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
     const url = await api.fetchBlobUrl(simpleApi.fileUrl(projectId, key));
     try {
-      const data = new Uint8Array(await (await fetch(url)).arrayBuffer());
-      const doc = await pdfjs.getDocument({ data }).promise;
-      try {
-        const page = await doc.getPage(1);
-        const vp1 = page.getViewport({ scale: 1 });
-        const vp = page.getViewport({ scale: 420 / Math.max(vp1.width, vp1.height) });
-        const canvas = document.createElement("canvas");
-        canvas.width = Math.ceil(vp.width);
-        canvas.height = Math.ceil(vp.height);
-        const ctx = canvas.getContext("2d");
-        if (!ctx) throw new Error("no canvas");
-        ctx.fillStyle = "#FFFFFF";
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        await page.render({ canvasContext: ctx, viewport: vp }).promise;
-        return canvas.toDataURL("image/png");
-      } finally {
-        await doc.destroy();
-      }
+      return await pdfFirstPageImage(url);
     } finally {
       URL.revokeObjectURL(url);
     }
