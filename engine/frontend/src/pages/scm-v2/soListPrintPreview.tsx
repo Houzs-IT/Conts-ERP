@@ -79,6 +79,7 @@ export function SoListPrintPreview({ docNo, bundle, onClose, run }: {
       {
         ...layout.pdfOpts,
         contract: soPdfContract(contract, brandList.find((b) => b.brandId === contract?.header.brandId)),
+        promoLines: contract?.header.promoLines,
         brand: pickedSoBrand(brandList, textOf(loaded.header.branding)),
       },
     );

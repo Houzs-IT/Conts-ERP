@@ -31,6 +31,7 @@ import {
 import { overlaySoLineCoverage } from "../vendor/scm/lib/so-coverage-overlay";
 import { confirmDraftQuestion } from "../conts/newContract";
 import { useSoInfoLists } from "../pages/projects/renovation/customerPropertyApi";
+import { soPromoLines } from "../lib/renovation/api";
 import { buildVariantSummary } from "../vendor/shared/variant-summary";
 import { formatPhone } from "../vendor/shared/phone";
 import { orderLineIdentity } from "@2990s/shared";
@@ -378,7 +379,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
     }
     try {
       const { generateSalesOrderPdf } = await import("../vendor/scm/lib/sales-order-pdf");
-      await generateSalesOrderPdf(h as never, items as never, payments as never, action, []);
+      await generateSalesOrderPdf(h as never, items as never, payments as never, action, [], { promoLines: await soPromoLines(h) });
     } catch (e) {
       void notifyTop({ title: "Couldn't generate the PDF", body: e instanceof Error ? e.message : "Please try again." });
     }

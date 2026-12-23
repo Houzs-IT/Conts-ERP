@@ -95,6 +95,7 @@ import { useChoice } from "../../vendor/scm/components/ChoiceDialog";
 import { useConfirm } from "../../vendor/scm/components/ConfirmDialog";
 import { confirmDraftQuestion } from "../../conts/newContract";
 import { useSoInfoLists } from "../projects/renovation/customerPropertyApi";
+import { soPromoLines } from "../../lib/renovation/api";
 import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "../../lib/utils";
 import { convertToLink, transferToLabel } from "../../lib/convertScope";
@@ -1347,7 +1348,8 @@ export function MfgSalesOrdersListV2() {
           b.items as never,
           b.payments as never,
           action,
-          b.pwpCodes as never
+          b.pwpCodes as never,
+          { promoLines: await soPromoLines(b.header) }
         );
         clearSelection();
         return;
@@ -1367,12 +1369,14 @@ export function MfgSalesOrdersListV2() {
       const bundles: Array<Awaited<ReturnType<typeof fetchSoBundle>>> = [];
       for (const r of chosen) bundles.push(await fetchSoBundle(r.doc_no));
       if (how === "one") {
+        const promoLinesByOrder = await Promise.all(bundles.map((b) => soPromoLines(b.header)));
         await generateCombinedSalesOrderPdf(
-          bundles.map((b) => ({
+          bundles.map((b, index) => ({
             header: b.header as never,
             items: b.items as never,
             payments: b.payments as never,
             pwpCodes: b.pwpCodes as never,
+            promoLines: promoLinesByOrder[index],
           })),
           { fileName: `sales-orders-${todayMyt()}.pdf`, action }
         );
@@ -1383,7 +1387,8 @@ export function MfgSalesOrdersListV2() {
             b.items as never,
             b.payments as never,
             action,
-            b.pwpCodes as never
+            b.pwpCodes as never,
+            { promoLines: await soPromoLines(b.header) }
           );
       }
       clearSelection();
