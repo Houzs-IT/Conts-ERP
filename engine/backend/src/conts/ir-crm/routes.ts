@@ -97,7 +97,7 @@ irCrmKeyRoutes.post("/handoffs", async (c) => {
   const { data, error } = await scm.from("ir_crm_handoffs")
     .upsert({ quote_ref: handoff.quoteRef, payload: handoff, sent_by: handoff.salesperson, updated_at: new Date().toISOString() }, { onConflict: "quote_ref" })
     .select("id").single();
-  if (error || !data) { console.error("[ir-crm] handoff save", error?.message); return c.json({ error: "save_failed", message: "The quotation could not be kept." }, 500); }
+  if (error) { console.error("[ir-crm] handoff save", error.message); return c.json({ error: "save_failed", message: "The quotation could not be kept." }, 500); }
   const id = (data as { id: string }).id;
   return c.json({ id, url: orderAddress(site, id) });
 });
@@ -117,7 +117,7 @@ irCrmOrderRoutes.get("/:id", async (c) => {
   for (let i = 0; i < codes.length; i += 100) {
     const { data: found, error: skuError } = await scm.from("mfg_products").select("code, uom, category").eq("company_id", COMPANY).eq("status", "ACTIVE").in("code", codes.slice(i, i + 100));
     if (skuError) return c.json({ error: "load_failed", message: "The quotation's SKUs could not be checked." }, 500);
-    for (const s of (found ?? []) as Array<{ code: string; uom: string | null; category: string | null }>) known.set(s.code.toUpperCase(), s);
+    for (const s of found as Array<{ code: string; uom: string | null; category: string | null }>) known.set(s.code.toUpperCase(), s);
   }
   c.header("Cache-Control", "no-store");
   return c.json({ quote: withKnownCodes(row.payload, known), soDocNo: row.so_doc_no });

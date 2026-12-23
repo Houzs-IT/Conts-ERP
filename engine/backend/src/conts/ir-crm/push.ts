@@ -39,7 +39,7 @@ async function push(env: Env): Promise<void> {
     async take(limit) {
       const { data, error } = await scm.from("ir_crm_sku_changes").select("code, seq").order("seq", { ascending: true }).limit(limit);
       if (error) throw new Error(error.message);
-      return (data ?? []) as Array<{ code: string; seq: number }>;
+      return data as Array<{ code: string; seq: number }>;
     },
     async done(codes, upTo) {
       const { error } = await scm.from("ir_crm_sku_changes").delete().in("code", codes).lte("seq", upTo);

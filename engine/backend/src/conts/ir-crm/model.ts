@@ -28,7 +28,7 @@ export interface CategoryNames { groups: ReadonlyMap<string, Shown>; subs: Reado
 
 export function skuToWire(r: SkuRow, photoUrl: (productId: string, key: string) => string, names: CategoryNames): IrSku {
   const model = Array.isArray(r.model) ? r.model[0] : r.model;
-  const photo = [...(r.photos ?? [])].sort((a, b) => Number(b.is_primary === true) - Number(a.is_primary === true) || (a.sort_order ?? 0) - (b.sort_order ?? 0))[0];
+  const photo = [...(r.photos ?? [])].sort((a, b) => Number(b.is_primary === true) - Number(a.is_primary === true) || (a.sort_order ?? 0) - (b.sort_order ?? 0)).at(0);
   const group = names.groups.get(r.category_group ?? ""), of = names.subs.get(`${r.category_group}/${r.sub_category}`);
   const sell = r.sell_price_sen == null ? null : Number(r.sell_price_sen);
   return {
