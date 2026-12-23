@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  COMPARISON_COLUMN, addSplits, cellOf, departmentRows, ledgerComparison, lessLines, periodColumns, planFor, queryString, rentalSplitLines, sideSheet,
-  spanLabel, spanMonths, splitColumns, splitTilesOf, statementSheet, teamOf, tilesOf, viewOf, type PnlPart, type RentalSplit,
+  departmentRows, lessLines, periodColumns, planFor, queryString, spanLabel, spanMonths, statementSheet, teamOf, tilesOf, viewOf, type PnlPart,
 } from "./profitAndLoss";
 import type { SubDepartment } from "./subDepartmentQueries";
 import { mergeColumns, type FlatLine } from "../vendor/scm/lib/report-monthly";
@@ -123,7 +122,7 @@ describe("the period", () => {
 
   it("gives the four figures on top", () => {
     expect(tilesOf([line("tot:tradingIncome", 20_000, "total"), line("tot:costOfSales", 5_000, "total"), line("net:gross", 15_000, "net")]))
-      .toEqual({ grossProfitSen: 15_000, incomeSen: 20_000, costSen: 5_000, marginPct: 75 });
+      .toEqual({ profitSen: 15_000, incomeSen: 20_000, costSen: 5_000, marginPct: 75 });
     expect(tilesOf([]).marginPct).toBeNull();
     // Income below zero (more refunded than taken) is nothing to be a share of.
     expect(tilesOf([line("tot:tradingIncome", -500, "total"), line("net:gross", -500, "net")]).marginPct).toBeNull();
@@ -167,125 +166,10 @@ describe("Overall, by department (finance, 21 Dec 2026)", () => {
   });
 });
 
-describe("Rental by contract type (finance, 18 Dec 2026)", () => {
-  // A month in round figures: PS 100,000.00; LT 80,000.00 less 78,800.00; R2R 0 less 15,000.00; LM 9,000.00 from 550-0060.
-  const SPLIT: RentalSplit = {
-    ps: { income: 10_000_000, units: 40 }, lt: { income: 8_000_000, cost: 7_880_000, units: 30 }, r2r: { income: 0, cost: 1_500_000, units: 3 },
-    cleaning: 0, rent: { lt: 0, r2r: 0, counted: 0 },
-  };
-  const L = (id: string, kind: FlatLine["kind"], amountSen: number, extra: Partial<FlatLine> = {}): FlatLine => ({ id, label: id, kind, depth: 0, amountSen, pct: null, ...extra });
-  // The ledger's Rental P&L for the month: gross 50,000.00; other income 4,000.00; expenses 20,000.00.
-  const LEDGER: FlatLine[] = [
-    L("blk:tradingIncome", "block", 0),
-    L("a:550-0060", "row", 900_000, { code: "550-0060", depth: 1 }),
-    L("tot:tradingIncome", "total", 6_000_000),
-    L("net:gross", "net", 5_000_000),
-    L("blk:otherIncome", "block", 0),
-    L("a:520-0010", "row", 400_000, { code: "520-0010", depth: 1 }),
-    L("tot:otherIncome", "total", 400_000),
-    L("blk:expenses", "block", 0),
-    L("a:900-0010", "row", 2_000_000, { code: "900-0010", depth: 1 }),
-    L("tot:expenses", "total", 2_000_000),
-    L("net:net", "net", 3_400_000),
-  ];
-  const lines = rentalSplitLines(SPLIT, LEDGER);
-  const row = (id: string) => lines.find((l) => l.id === id)!;
-
-  it("puts each contract type's income, cost and gross profit in its own column", () => {
-    expect(row("split:income").cells).toMatchObject({ ps: { amountSen: 10_000_000 }, lt: { amountSen: 8_000_000 }, lm: { amountSen: 900_000 }, r2r: { amountSen: 0 }, total: { amountSen: 18_900_000 } });
-    expect(row("split:cost").cells.ps).toBeUndefined();
-    expect(row("split:cost").cells.lm).toBeUndefined();
-    expect(row("split:cost").cells).toMatchObject({ lt: { amountSen: 7_880_000 }, r2r: { amountSen: 1_500_000 }, total: { amountSen: 9_380_000 } });
-    const gross = row("net:gross").cells;
-    expect(gross.ps).toEqual({ amountSen: 10_000_000, pct: 100 });
-    expect(gross.lt).toEqual({ amountSen: 120_000, pct: 1.5 });
-    expect(gross.r2r).toEqual({ amountSen: -1_500_000, pct: null });
-    expect(gross.total).toEqual({ amountSen: 9_520_000, pct: 50.4 });
-  });
-
-  it("keeps the ledger's lines below Gross profit in Total rental, and Net profit follows the split", () => {
-    expect(lines.map((l) => l.id).slice(5)).toEqual(["blk:otherIncome", "a:520-0010", "tot:otherIncome", "blk:expenses", "a:900-0010", "tot:expenses", "net:net"]);
-    expect(row("a:520-0010").cells).toEqual({ total: { amountSen: 400_000, pct: null } });
-    expect(row("net:net").cells.total!.amountSen).toBe(9_520_000 + 400_000 - 2_000_000);
-    expect(row("tot:tradingIncome")).toBeUndefined();
-    expect(splitTilesOf(lines)).toEqual({ grossProfitSen: 9_520_000, incomeSen: 18_900_000, costSen: 9_380_000, marginPct: 50.4 });
-  });
-
-  it("adds months together and names the period on Total rental", () => {
-    expect(addSplits([SPLIT, SPLIT]).lt).toEqual({ income: 16_000_000, cost: 15_760_000, units: 60 });
-    expect(splitColumns("Sep–Nov 2026").map((c) => c.label)).toEqual(["PS", "LT", "LM", "R2R", "Total rental"]);
-    expect(splitColumns("Sep–Nov 2026")[4]).toMatchObject({ sub: "Sep–Nov 2026", cumulative: true });
-  });
-});
-
-describe("Rental and the ledger (finance, 21 Dec 2026)", () => {
-  // A month in round figures. The ledger's 550-0060 holds 900.00: 100.00 of an LT unit's rent, 50.00 of an R2R unit with
-  // no rent to rent contract, 250.00 of R2R rent the Unit report has from the contract, and 500.00 of listing management.
-  const SPLIT: RentalSplit = {
-    ps: { income: 300_000, units: 4 }, lt: { income: 200_000, cost: 150_000, units: 3 }, r2r: { income: 25_000, cost: 20_000, units: 1 },
-    cleaning: 12_000, rent: { lt: 10_000, r2r: 5_000, counted: 25_000 },
-  };
-  const L = (id: string, kind: FlatLine["kind"], amountSen: number, code?: string): FlatLine =>
-    ({ id, label: id, kind, depth: kind === "row" ? 2 : kind === "category" ? 1 : 0, amountSen, pct: null, ...(code ? { code } : {}) });
-  const LEDGER: FlatLine[] = [
-    L("blk:tradingIncome", "block", 0), L("a:550-0060", "row", 90_000, "550-0060"), L("a:550-0010", "row", 800_000, "550-0010"), L("tot:tradingIncome", "total", 890_000),
-    L("blk:costOfSales", "block", 0), L("c:cost", "category", 640_000, "650-0000"),
-    L("a:650-0010", "row", 40_000, "650-0010"), L("a:650-0080", "row", 30_000, "650-0080"), L("a:651-0000", "row", 565_000, "651-0000"), L("a:653-0000", "row", 5_000, "653-0000"),
-    L("tot:costOfSales", "total", 640_000), L("net:gross", "net", 250_000),
-    L("blk:expenses", "block", 0), L("a:900-0010", "row", 70_000, "900-0010"), L("tot:expenses", "total", 70_000), L("net:net", "net", 180_000),
-  ];
-  const lines = rentalSplitLines(SPLIT, LEDGER);
-  const at = (id: string) => lines.find((l) => l.id === id)!.cells;
-
-  it("counts a tenant's rent once: LM is 550-0060 less the rent of LT and R2R units", () => {
-    expect(at("split:income")).toMatchObject({ lt: { amountSen: 210_000 }, r2r: { amountSen: 30_000 }, lm: { amountSen: 50_000 }, total: { amountSen: 590_000 } });
-    expect(at("net:gross")).toMatchObject({ lt: { amountSen: 60_000 }, r2r: { amountSen: 10_000 }, lm: { amountSen: 50_000 }, total: { amountSen: 420_000 } });
-    expect(at("net:net").total!.amountSen).toBe(350_000);
-  });
-
-  it("adds the months' rent and cleaning too", () => {
-    expect(addSplits([SPLIT, SPLIT])).toMatchObject({ cleaning: 24_000, rent: { lt: 20_000, r2r: 10_000, counted: 50_000 } });
-  });
-
-  it("walks from the page's net profit to the ledger's, line by line", () => {
-    const rows = ledgerComparison(SPLIT, lines, LEDGER);
-    expect(rows.map((r) => [r.id, r.cells.total!.amountSen])).toEqual([
-      ["cmp:page", 350_000], ["cmp:left", -35_000], ["cmp:a:650-0080", -30_000], ["cmp:a:653-0000", -5_000],
-      ["cmp:cleaning", 12_000], ["cmp:other", 180_000 - (350_000 - 35_000 + 12_000)], ["cmp:ledger", 180_000],
-    ]);
-    expect(rows.filter((r) => r.depth === 1).reduce((n, r) => n + r.cells.total!.amountSen, 0)).toBe(180_000 - 350_000);
-  });
-
-  it("leaves nothing out when the ledger has no other cost of sales", () => {
-    const rows = ledgerComparison(SPLIT, lines, LEDGER.filter((l) => l.code !== "650-0080" && l.code !== "653-0000"));
-    expect(rows.map((r) => r.id)).toEqual(["cmp:page", "cmp:left", "cmp:cleaning", "cmp:other", "cmp:ledger"]);
-    expect(Object.is(rows[1]!.cells.total!.amountSen, 0)).toBe(true);
-  });
-
-  it("shows on paper what the page shows: a % on the profits alone, a dash where a contract type has no figure", () => {
-    const [cost, gross, wages] = ["split:cost", "net:gross", "a:900-0010"].map((id) => lines.find((l) => l.id === id)!);
-    expect(cellOf(cost!, "ps")).toEqual({ amountSen: null, text: "–", pct: null });
-    expect(cellOf(gross!, "total")).toEqual({ amountSen: 420_000, text: "", pct: 71.2 });
-    expect(cellOf(wages!, "ps")).toEqual({ amountSen: null, text: "", pct: null });
-    const t = statementSheet(splitColumns("Nov 2026"), [lines[0]!, cost!, gross!, wages!]);
-    expect(t.columns.map((c) => c.label)).toEqual(["PS", "%", "LT", "%", "LM", "%", "R2R", "%", "Total rental", "%"]);
-    expect(t.rows.map((r) => r.cells)).toEqual([
-      [],
-      ["–", "", 150_000, "", "–", "", 20_000, "", 170_000, ""],
-      [300_000, 100, 60_000, 28.6, 50_000, 100, 10_000, 33.3, 420_000, 71.2],
-      ["", "", "", "", "", "", "", "", 70_000, ""],
-    ]);
-  });
-
+describe("the statement on paper", () => {
   it("leaves a month blank where the statement has no such line", () => {
     const merged = mergeColumns([{ key: "2026-11", lines: [line("a:1", 500)] }, { key: "2026-10", lines: [line("a:2", 700)] }]);
     const t = statementSheet(periodColumns("2026-11", 2).slice(1), merged);
     expect(t.rows.map((r) => r.cells)).toEqual([["", "", 700, ""], [500, "", "", ""]]);
-  });
-
-  it("prints a small table beside the statement as amounts alone", () => {
-    const t = sideSheet("Compared with the ledger", [COMPARISON_COLUMN], ledgerComparison(SPLIT, lines, LEDGER));
-    expect(t).toMatchObject({ side: true, title: "Compared with the ledger", columns: [{ label: "Total rental", kind: "amount" }] });
-    expect(t.rows[0]).toMatchObject({ kind: "net", label: "Net profit on this page", cells: [350_000] });
   });
 });

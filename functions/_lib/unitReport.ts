@@ -2,10 +2,10 @@
  *  same income (owner, 19 Nov 2026). */
 import { type Env, all, one } from './db';
 import { hasColumn } from './auth';
-import { unitForMonth, classifyCost, costLabel, type Line, type UnitRow, type UnitMonth, type StayMoved } from './ownerStatement';
+import { unitForMonth, termsFor, loadUnits, classifyCost, costLabel, type Line, type UnitRow, type UnitMonth, type StayMoved } from './ownerStatement';
 import { type RevenueModel, isTenancy } from './revenueModel';
 import { codeOf } from './unitPurpose';
-import type { ContractTypeRow } from './contractTypes';
+import { contractTypes, type ContractTypeRow } from './contractTypes';
 import { monthEndExclusive } from './revenue';
 import { CHANNEL_LABEL } from './hostplatformImport';
 import { unitCode } from './ownerReport';
@@ -30,7 +30,7 @@ export const asTrading = (u: UnitRow): UnitRow => ({
 
 /** The unit's kind on the report that month and its staff code. A unit with no contract for the month is NONE (owner,
  *  19 Nov 2026: list it anyway, its contract is added later), never left out. */
-export function groupOf(types: readonly ContractTypeRow[], u: UnitRow, m: UnitMonth, month: string): { group: ReportGroup; code: string | null } {
+export function groupOf(types: readonly ContractTypeRow[], u: UnitRow, m: Pick<UnitMonth, 'terms'>, month: string): { group: ReportGroup; code: string | null } {
   if (m.terms.source !== 'contract') return { group: 'NONE', code: null };
   // The stored code belongs to the current contract; a month under an earlier one reads its code from that model.
   const stored = unitForMonth(u, month).contract_id === u.contract_id ? u.contract_code : null;
@@ -43,9 +43,20 @@ export function groupOf(types: readonly ContractTypeRow[], u: UnitRow, m: UnitMo
  *  on its own, with its contract's code, so its owner's rent is on the report (chew, 1 Dec 2026: "想要，但分类，就是我
  *  自己的purpose的unit"; the owner workbook pays these rents with the others). With no contract for the month it stays
  *  NONE, like any unit, so nothing is paid on a guess. */
-export function reportGroupOf(types: readonly ContractTypeRow[], u: UnitRow, m: UnitMonth, month: string, ownUse: ReadonlySet<string>): { group: ReportGroup; code: string | null } {
+export function reportGroupOf(types: readonly ContractTypeRow[], u: UnitRow, m: Pick<UnitMonth, 'terms'>, month: string, ownUse: ReadonlySet<string>): { group: ReportGroup; code: string | null } {
   const kind = groupOf(types, u, m, month);
   return ownUse.has(u.id) && kind.group !== 'NONE' ? { group: 'OWN', code: kind.code } : kind;
+}
+
+/** Every unit's kind on the report in each of `months` (yyyy-mm), whether it had anything that month or not: by the same
+ *  rule as its row (reportGroupOf), from its contracts alone, so a year of months is one read. The Profit and loss · Rental
+ *  page puts the ledger's lines and the cleans in the contract types' columns by it (functions/api/supply-chain/
+ *  pnl-rental-split.ts). By month, then by unit id. */
+export async function unitGroups(env: Env, months: readonly string[]): Promise<Record<string, Record<string, ReportGroup>>> {
+  const [units, types, nonRental] = await Promise.all([loadUnits((sql, ...args) => all(env, sql, ...args)), contractTypes(env), nonRentalUnits(env)]);
+  // The default fee (0 here) is a share's %, which no kind depends on.
+  return Object.fromEntries(months.map(month => [month, Object.fromEntries(units.map(u =>
+    [u.id, reportGroupOf(types, u, { terms: termsFor(unitForMonth(u, month), 0) }, month, nonRental).group]))]));
 }
 
 /** Each second listing and its main listing (units.parent_unit_id: A-47-12 (2) of A-47-12) when the two have one owner:

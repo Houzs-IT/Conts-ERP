@@ -1,6 +1,6 @@
 // Conts only (not part of Houzs's code): Profit and loss · Rental, Cleaning and Maintenance have two sets of figures each
 // (chew, 22 Dec 2026), chew's 照记录 (from the records) and 照总账 (from the ledger); the page has a switch between them
-// and opens on the records. Rental's from the records are the Unit report's, by contract type (profitAndLoss.ts). A
+// and opens on the records. Rental's from the records are the Unit report's, by contract type (pnlRental.ts). A
 // team's are the team's own lines in the ledger, with what its work earns inside the company added to its income:
 //   · Cleaning: each clean for Rental at its internal cost. chew, of the internal cost on the cleans: "那个是我们内部的收费
 //     啊，算是cleaning 部门的income啊，他的成本应该就是开销和staff cost" (GET /accounting/reports/cleaning-charge);
@@ -27,7 +27,7 @@ export const BASIS_LABEL: Record<Basis, string> = { records: "Records", ledger: 
 /** The records' side of each view's switch: what pointing at it says, and the line under the page's title. */
 const RECORDS_SIDE: Record<BasisView, { title: string; description: string }> = {
   rental: {
-    title: "From the Unit report, by contract type, with Rental's own lines in the ledger below Gross profit",
+    title: "From the Unit report, by contract type, with Rental's own income and expenses in the ledger below Operator income",
     description: "Split by contract type, from the Unit report: profit sharing, long term, listing management and rent to rent.",
   },
   cleaning: {

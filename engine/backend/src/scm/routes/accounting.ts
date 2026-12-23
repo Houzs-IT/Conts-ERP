@@ -40,6 +40,7 @@ import { cleaningChargeHandler } from '../../acc/cleaning-charge';
 import { cleaningChecksHandler } from '../../acc/cleaning-checks';
 import { maintenanceChargeHandler } from '../../acc/maintenance-charge';
 import { rentalSplitHandler } from '../../conts/pnl-rental-split';
+import { rentalLedgerHandler } from '../../conts/pnl-rental-ledger';
 import { setFinanceChargesHandler } from '../../conts/finance-payments';
 import { chooseJobHandler, maintenanceSpendHandler } from '../../conts/maintenance-spend';
 import {
@@ -286,8 +287,11 @@ accounting.get('/reports/cleaning-checks', cleaningChecksHandler);
 /* Maintenance's income: the technicians' jobs at the Job list's department charge, and contractors' repairs charged to
    owners, from the records, never booked (chew 22 Dec 2026) — acc/maintenance-charge.ts. */
 accounting.get('/reports/maintenance-charge', maintenanceChargeHandler);
-/* Profit and loss · Rental by contract type: the Unit report's totals, from Property OS (finance, 18 Dec 2026). */
+/* Profit and loss · Rental by contract type: a month from the Unit report, through Property OS (finance, 18 Dec 2026;
+   chew 22 Dec 2026) — conts/pnl-rental-split.ts. */
 accounting.get('/reports/rental-split', rentalSplitHandler);
+/* ...and the ledger's own lines in the same columns, by the unit on each line (chew 22 Dec 2026) — conts/pnl-rental-ledger.ts. */
+accounting.get('/reports/rental-ledger', rentalLedgerHandler);
 /* Maintenance spend: the month's receipt lines for maintenance jobs or on Maintenance (chew 4 Dec 2026) — conts/maintenance-spend.ts. */
 accounting.get('/reports/maintenance-spend', maintenanceSpendHandler);
 /* ...and a no-job line put on one of its unit's jobs there ("就放在到时让他们选job", chew 4 Dec 2026). */

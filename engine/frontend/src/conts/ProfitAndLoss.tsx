@@ -27,9 +27,12 @@ import { useSubDepartments } from "./subDepartmentQueries";
 import { shiftMonth, thisMonth } from "./months";
 import { BASIS_LABEL, CHECKS_PATH, LEDGER_TITLE, TEAM_RECORDS, checkLines, recordsSideOf, withRecordsIncome, type Basis, type CheckedLine, type CleaningChecks } from "./pnlRecords";
 import {
-  COMPARISON_COLUMN, LEVELS, MONTH_NAMES, SPANS, addSplits, cellOf, departmentRows, ledgerComparison, lessLines, monthWords, periodColumns, planFor,
-  queryString, rentalSplitLines, sideSheet, spanLabel, spanMonths, splitColumns, splitTilesOf, statementSheet, tilesOf, viewInfo, viewOf,
-  type PnlPart, type PnlQuery, type PnlView, type RentalSplit, type SideColumn, type Span,
+  COMPARISON_COLUMN, addSplits, ledgerComparison, recordsLines, recordsNotes, splitColumns, splitTilesOf, typeLines, typeNotes,
+  type RentalLedger, type RentalSplit,
+} from "./pnlRental";
+import {
+  LEVELS, MONTH_NAMES, SPANS, cellOf, departmentRows, lessLines, monthWords, periodColumns, planFor, queryString, sideSheet, spanLabel, spanMonths,
+  statementSheet, tilesOf, viewInfo, viewOf, type PnlPart, type PnlQuery, type PnlView, type SideColumn, type Span,
 } from "./profitAndLoss";
 
 type PnlResponse = Parameters<typeof pnlLines>[0] & { departments?: PnlPart[] };
@@ -52,6 +55,12 @@ const th: CSSProperties = {
 };
 const td: CSSProperties = { fontSize: 13, borderBottom: `1px solid ${C.rule}`, whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums", textAlign: "right", padding: "8px 6px 8px 12px" };
 const pctTd: CSSProperties = { ...td, padding: "8px 12px 8px 4px", fontSize: 11, color: C.muted };
+
+/** The four figures on top: their names, and what the last three say under theirs. Rental's from the records are its own. */
+const TILES = {
+  ledger: { names: ["GROSS PROFIT", "TOTAL INCOME", "COST OF SALES", "GROSS MARGIN"], says: ["Trading income", "Direct costs", "Gross profit ÷ income"] },
+  split: { names: ["OPERATOR INCOME", "TOTAL INCOME", "DEDUCTIONS AND OWNERS' PART", "OPERATOR MARGIN"], says: ["Income on the Unit report", "With late changes to earlier months", "Operator income ÷ income"] },
+} as const;
 
 const card: CSSProperties = { overflowX: "auto", scrollbarWidth: "thin", paddingBottom: 4, background: C.surface, borderRadius: 14, boxShadow: "0 1px 2px rgba(18,23,20,.06)" };
 const indent = (depth: number): string => `8px 12px 8px ${14 + Math.max(0, depth - 1) * 16 + (depth > 0 ? 16 : 0)}px`;
@@ -158,8 +167,8 @@ export function ProfitAndLoss() {
   const periodColumnsAll = useMemo(() => periodColumns(latest, asked, start), [latest, asked, start]);
   const reads: PnlQuery[] = settings.data && plan && !("missing" in plan) ? [plan.plus, ...plan.minus] : [];
 
-  /* Rental from the records, by contract type (finance, 18 Dec 2026): the Unit report's totals, month by month, added up
-     for the period; the ledger is read for the period alone (its lines below Gross profit, and LM's account). If the Unit
+  /* Rental from the records, by contract type (finance, 18 Dec 2026): the Unit report's figures, month by month, added up
+     for the period; the ledger is read for the period alone (Rental's own lines, below Operator income). If the Unit
      report's figures cannot be had, the page says why and shows the ledger's ordinary Rental statement instead. */
   const split = view === "rental" && onRecords;
   const splitMonths = split && settings.data ? months : [];
@@ -175,6 +184,19 @@ export function ProfitAndLoss() {
   const splitLoading = splitReads.some((r) => r.isLoading);
   const splitOn = split && !splitFailed;
   const columns = splitOn ? periodColumnsAll.slice(0, 1) : periodColumnsAll;
+
+  /* Rental from the ledger, by contract type too (chew, 22 Dec 2026): the period's four columns, in one request. If the Unit
+     report cannot say which unit is on which contract, the page says why and shows the statement without them. */
+  const typesAsked = view === "rental" && !onRecords && reads.length > 0;
+  const typesRead = useQuery({
+    queryKey: ["conts-rental-ledger", columns[0]!.from, columns[0]!.to],
+    queryFn: () => authedFetch<RentalLedger>(`/accounting/reports/rental-ledger?from=${columns[0]!.from}&to=${columns[0]!.to}`),
+    enabled: typesAsked,
+    staleTime: 30_000,
+    retry: false,
+  });
+  const typesFailed = typesAsked && typesRead.isError;
+  const typesOn = typesAsked && !typesFailed;
 
   /* A team from the records: what its work earns inside the company, one request per column, added to the team's own lines
      in the ledger. If it cannot be had, the page says why and shows the ledger alone. */
@@ -207,7 +229,7 @@ export function ProfitAndLoss() {
       staleTime: 30_000,
     }))),
   });
-  const loading = subs.isLoading || settings.isLoading || results.some((r) => r.isLoading) || (splitOn && splitLoading) || (teamOn && teamLoading);
+  const loading = subs.isLoading || settings.isLoading || results.some((r) => r.isLoading) || (splitOn && splitLoading) || (typesOn && typesRead.isLoading) || (teamOn && teamLoading);
   const failed = subs.isError || settings.isError || results.some((r) => r.isError);
   const ledgerColumns: Array<{ key: string; lines: FlatLine[] }> = columns.flatMap((col, i) => {
     const got = reads.map((_, j) => results[i * reads.length + j]?.data);
@@ -220,23 +242,25 @@ export function ProfitAndLoss() {
     const records = teamRecords.get(c.key);
     return records ? [{ key: c.key, lines: withRecordsIncome(c.lines, records.income) }] : [];
   });
+  const period = perColumn.find((c) => c.key === columns[0]!.key);
   const splitData = splitOn && !splitLoading ? splitReads.map((r) => r.data).filter((d): d is RentalSplit => !!d) : [];
-  const periodLines = perColumn.find((c) => c.key === columns[0]!.key)?.lines;
-  const splitSum = splitData.length > 0 && splitData.length === splitMonths.length ? addSplits(splitData) : null;
-  const splitLines = splitSum && periodLines ? rentalSplitLines(splitSum, periodLines) : null;
-  const lines = splitOn ? (splitLines ?? []) : mergeColumns(perColumn);
+  const splitSum = period && splitData.length > 0 && splitData.length === splitMonths.length ? addSplits(splitData) : null;
+  const types = typesOn ? typesRead.data : undefined;
+  /* The period's own column first: it has every line the contract types' have. */
+  const lines = splitOn ? (splitSum && period ? recordsLines(splitSum, period.lines) : [])
+    : typesOn ? (types && period ? mergeColumns([period, ...typeLines(types), ...perColumn.filter((c) => c !== period)]) : [])
+      : mergeColumns(perColumn);
   /* The profits as the design writes them: Gross profit, Net profit (the ledger prints them in capitals). */
   const NET_LABEL: Record<string, string> = { "net:gross": "Gross profit", "net:pbt": "Profit before tax", "net:net": "Net profit" };
   const shown = monthlyLinesAtLevel(lines, level).map((l) => (NET_LABEL[l.id] ? { ...l, label: NET_LABEL[l.id]! } : l));
-  const period = perColumn.find((c) => c.key === columns[0]!.key);
-  const tiles = splitOn ? (splitLines ? splitTilesOf(splitLines) : null) : period ? tilesOf(period.lines) : null;
+  const tiles = splitOn ? (splitSum ? splitTilesOf(splitSum) : null) : period ? tilesOf(period.lines) : null;
   const periodName = columns[0]!.label.replace(/^Total /, "");
-  const tableColumns = splitOn ? splitColumns(periodName) : columns;
+  const tableColumns = splitOn ? splitColumns(periodName) : typesOn ? [...splitColumns(periodName, columns[0]!.key), ...columns.slice(1)] : columns;
 
   /* Beside the statement: Overall's departments, and what sets Rental's profit apart from the ledger's. */
   const parts = view === "overall" ? results[0]?.data?.departments : undefined;
   const byDepartment = parts && subs.data ? departmentRows(parts, subs.data.subDepartments) : null;
-  const comparison = splitSum && splitLines && periodLines ? monthlyLinesAtLevel(ledgerComparison(splitSum, splitLines, periodLines), level) : null;
+  const comparison = splitSum && period ? monthlyLinesAtLevel(ledgerComparison(splitSum, period.lines), level) : null;
 
   /* What finance should check beside a team's figures from the records: what they leave out, then Cleaning's own checks. */
   const periodRecords = teamOn ? teamRecords.get(columns[0]!.key) : undefined;
@@ -245,19 +269,13 @@ export function ProfitAndLoss() {
   const checks = periodRecords ? [...periodRecords.checks, ...(cleaningChecks?.data ? checkLines(cleaningChecks.data) : [])] : [];
 
   const cut = months.length < asked ? `The books start in ${monthWords(startMonth)}, so earlier months are not shown.` : null;
-  const partsNote = "From the ledger, as every page's Ledger figures. Rental, Cleaning and Maintenance open on Records, so their profit there is another figure: Rental's income and owner payout are the Unit report's, and the teams have what their work earns inside the company.";
-  const rent = splitSum?.rent;
+  const partsNote = "From the ledger, as every page's Ledger figures. Rental, Cleaning and Maintenance open on Records, so their profit there is another figure: Rental's income, deductions and owners' part are the Unit report's, and the teams have what their work earns inside the company.";
   const notes: string[] = [
     ...(latest === latestOpen ? [`${monthWords(latest)} is still open: its figures are to date.`] : []),
-    ...(splitOn ? [
-      "PS: the Unit report's Operator share. LT and R2R: their Net Income on the Unit report, less the Owner payout as Rental (Cost). LM: ledger account 550-0060 Long Term Income, without the rent of LT and R2R units.",
-      ...(rent?.lt ? [`LT has RM ${fmtSenPlain(rent.lt)} of its tenants' rent from 550-0060, which the Unit report does not have.`] : []),
-      ...(rent?.r2r ? [`R2R has RM ${fmtSenPlain(rent.r2r)} of its tenants' rent from 550-0060, which the Unit report does not have.`] : []),
-      ...(rent?.counted ? [`RM ${fmtSenPlain(rent.counted)} of LT and R2R rent on 550-0060 is not added again: the Unit report has it already, LT's as received and R2R's from the contracts.`] : []),
-      "Below Gross profit: Rental's own ledger lines, in Total rental.",
-    ] : teamOn ? [team!.note, ...(periodRecords?.notes ?? [])] : team ? [team.ledgerNote] : [
+    ...(splitOn ? (splitSum ? recordsNotes(splitSum, months.length > 1) : []) : teamOn ? [team!.note, ...(periodRecords?.notes ?? [])] : team ? [team.ledgerNote] : [
       "From the ledger: a voucher counts in the department and team it is tagged to.",
       ...(view === "rental" ? ["The Cleaning and Maintenance teams' lines are on their own pages."] : []),
+      ...(types ? typeNotes(types) : []),
       ...(view === "overall" || view === "renovation" ? ["Opening and closing stock come from the stock records, not from vouchers."] : []),
     ]),
   ];
@@ -276,6 +294,7 @@ export function ProfitAndLoss() {
     notes: [
       ...(cut ? [cut] : []),
       ...(splitFailed ? ["The Unit report figures did not load: this is the ledger's ordinary Rental statement."] : []),
+      ...(typesFailed ? ["The contract types did not load: this is Rental's statement without them."] : []),
       ...(teamFailed ? [`The ${team!.name} did not load: this is the ledger alone.`] : []),
       ...(byDepartment ? [partsNote] : []),
       ...checks,
@@ -291,12 +310,13 @@ export function ProfitAndLoss() {
   const firstYear = Number(first.slice(0, 4));
   const years = Array.from({ length: Number(latestOpen.slice(0, 4)) - firstYear + 1 }, (_, i) => String(firstYear + i));
   const outside = (ym: string) => ym > latestOpen || ym < first;
+  const { names, says } = TILES[splitOn ? "split" : "ledger"];
   const stats = tiles ? [
-    { name: "GROSS PROFIT", v: fmtSenPlain(tiles.grossProfitSen), unit: "RM ", note: `${periodName} · ${info.label}`, dark: true },
-    { name: "TOTAL INCOME", v: fmtSenPlain(tiles.incomeSen), unit: "RM ", note: splitOn ? "Unit managing income" : "Trading income" },
-    { name: "COST OF SALES", v: fmtSenPlain(tiles.costSen), unit: "RM ", note: splitOn ? "Rental (cost): owner payout" : "Direct costs" },
-    { name: "GROSS MARGIN", v: tiles.marginPct === null ? "–" : `${tiles.marginPct.toFixed(1)}%`, unit: "", note: tiles.marginPct === null ? "No income in this period" : "Gross profit ÷ income" },
-  ] : [];
+    { name: names[0], v: fmtSenPlain(tiles.profitSen), unit: "RM ", note: `${periodName} · ${info.label}`, dark: true },
+    { name: names[1], v: fmtSenPlain(tiles.incomeSen), unit: "RM ", note: says[0] },
+    { name: names[2], v: fmtSenPlain(tiles.costSen), unit: "RM ", note: says[1] },
+    { name: names[3], v: tiles.marginPct === null ? "–" : `${tiles.marginPct.toFixed(1)}%`, unit: "", note: tiles.marginPct === null ? "No income in this period" : says[2] },
+  ] : names.map((n, i) => ({ name: n, v: loading ? "…" : "–", unit: "", note: " ", dark: i === 0 }));
 
   return (
     /* The room below keeps Net profit's % clear of the back-to-top button. */
@@ -359,7 +379,7 @@ export function ProfitAndLoss() {
       ) : (
         <>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 12 }}>
-            {(stats.length ? stats : ["GROSS PROFIT", "TOTAL INCOME", "COST OF SALES", "GROSS MARGIN"].map((n, i) => ({ name: n, v: loading ? "…" : "–", unit: "", note: " ", dark: i === 0 }))).map((t) => (
+            {stats.map((t) => (
               <div key={t.name} role="group" aria-label={t.name.charAt(0) + t.name.slice(1).toLowerCase()}
                 style={{ borderRadius: 12, padding: "16px 18px", display: "flex", flexDirection: "column", gap: 6, background: t.dark ? C.ink : C.surface, color: t.dark ? C.surface : C.ink }}>
                 <span style={{ fontSize: 11, letterSpacing: ".12em", fontWeight: 600, opacity: t.dark ? 0.8 : 1, color: t.dark ? "inherit" : C.muted }}>{t.name}</span>
@@ -379,6 +399,11 @@ export function ProfitAndLoss() {
           {splitFailed && (
             <div role="alert" style={{ color: C.bad }}>
               The Unit report figures for {periodName} did not load ({splitFailed.error instanceof Error ? splitFailed.error.message : "no answer"}), so this is the ledger's ordinary Rental statement. <button type="button" onClick={retrySplit}>Retry</button>
+            </div>
+          )}
+          {typesFailed && (
+            <div role="alert" style={{ color: C.bad }}>
+              The contract types for {periodName} did not load ({typesRead.error instanceof Error ? typesRead.error.message : "no answer"}), so this is Rental's statement without them. <button type="button" onClick={() => void typesRead.refetch()}>Retry</button>
             </div>
           )}
           {teamFailed && (

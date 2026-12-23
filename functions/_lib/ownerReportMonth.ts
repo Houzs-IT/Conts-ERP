@@ -25,7 +25,8 @@ const some = (items: string[], max = 4) => items.length > max ? `${items.slice(0
 const UTILITIES = new Set(['electricity', 'water', 'internet', 'sewerage']);
 
 
-/** Every unit row of the Unit report for one month (listings folded), and what the report needs beside them. */
+/** Every unit row of the Unit report for one month (listings folded), and what the report needs beside them. `figuresOf`:
+ *  the month a unit's row takes its income and costs from (a traded unit's trading run, else its statement's). */
 export async function ownerReportMonth(env: Env, month: string) {
   const q: Query = (sql, ...args) => all(env, sql, ...args);
   const lockable = month >= LOCK_FROM;
@@ -139,8 +140,7 @@ export async function ownerReportMonth(env: Env, month: string) {
       group, contractCode: code,
       // No contract: the company's part is not claimed until the contract is added, so it reads 0 (the owner's for now).
       contract: share || none ? 'PS' as const : 'LT' as const, revenue: f.gross + rentIn,
-      // Of the revenue, the rent from the tenants (a rent to rent's, a long-term let's): the P&L leaves the same rent in the
-      // ledger out (rentalSplit.ts), so it counts once.
+      // Of the revenue, the rent from the tenants (a rent to rent's, a long-term let's), apart from any stays.
       rentIn,
       cleaning: sum(c => c.startsWith('cleaning')), utilities: sum(c => UTILITIES.has(c)),
       electricity: sum(c => c === 'electricity'), water: sum(c => c === 'water'), internet: sum(c => c === 'internet'), sewerage: sum(c => c === 'sewerage'),
@@ -175,5 +175,5 @@ export async function ownerReportMonth(env: Env, month: string) {
   });
   // One unit under two listings is one row: its occupancy and owner payout are the unit's (chew, 10 Dec 2026).
   const shown = foldListings(rows, parentOf);
-  return { shown, statements, ready, lockable, months, inputs, step, revenue };
+  return { shown, statements, ready, lockable, months, figuresOf, inputs, step, revenue };
 }

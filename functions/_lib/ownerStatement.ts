@@ -798,6 +798,27 @@ export const UNIT_SQL = `
   FROM units u JOIN properties p ON p.id = u.property_id JOIN owners o ON o.id = u.owner_id
   LEFT JOIN owner_contracts c ON c.id = u.contract_id`;
 
+/** A contract as a unit's history keeps it (ContractRow). */
+const CONTRACT_COLS = `c.id, c.unit_id, c.revenue_model, c.model, c.management_fee_pct, c.grr_amount, c.starts_on, c.ends_on, c.minimum_guarantee,
+               c.guarantee_starts_on, c.guarantee_ends_on, c.misc_charges, c.tenant_name, c.agent_fee_pct, c.minimum_guarantee_annual,
+               (to_jsonb(c)->>'not_renewed')::int AS not_renewed, to_jsonb(c)->>'rent_collected_by' AS rent_collected_by, to_jsonb(c)->>'tenant_pays' AS tenant_pays`;
+const contractsByUnit = (rows: readonly ContractRow[]): Map<string, ContractRow[]> => {
+  const of = new Map<string, ContractRow[]>();
+  for (const c of rows) { const l = of.get(c.unit_id); if (l) l.push(c); else of.set(c.unit_id, [c]); }
+  return of;
+};
+
+/** Every unit with its contracts and nothing of any month: enough for unitForMonth, so for what a month's contract alone
+ *  decides (unitReport.ts unitGroups). The months themselves are loadInputs. */
+export async function loadUnits(q: Query): Promise<UnitRow[]> {
+  const [units, contracts] = await Promise.all([
+    q<UnitRow>(UNIT_SQL),
+    q<ContractRow>(`SELECT ${CONTRACT_COLS} FROM owner_contracts c WHERE c.unit_id IS NOT NULL ORDER BY c.starts_on DESC, c.created_at DESC`),
+  ]);
+  const historyOf = contractsByUnit(contracts);
+  return units.map(u => ({ ...u, history: historyOf.get(u.id) ?? [] }));
+}
+
 /** Everything needed for [from, toExclusive), for every unit, some owners' units, some units, or one unit. One query. */
 export async function loadInputs(q: Query, from: string, toExclusive: string, scope: { ownerIds?: string[]; unitIds?: string[]; unitId?: string } = {}): Promise<Inputs> {
   const unitWhere = scope.unitId ? 'WHERE u.id = ?'
@@ -835,9 +856,7 @@ export async function loadInputs(q: Query, from: string, toExclusive: string, sc
         FROM owner_adjustments a
         WHERE a.state <> 'held' AND a.occurred_on < ? AND a.owner_id IN (SELECT owner_id FROM su)) x) AS adjustments,
       (SELECT json_agg(x ORDER BY c.starts_on DESC, c.created_at DESC) FROM owner_contracts c CROSS JOIN LATERAL (
-        SELECT c.id, c.unit_id, c.revenue_model, c.model, c.management_fee_pct, c.grr_amount, c.starts_on, c.ends_on, c.minimum_guarantee,
-               c.guarantee_starts_on, c.guarantee_ends_on, c.misc_charges, c.tenant_name, c.agent_fee_pct, c.minimum_guarantee_annual,
-               (to_jsonb(c)->>'not_renewed')::int AS not_renewed, to_jsonb(c)->>'rent_collected_by' AS rent_collected_by, to_jsonb(c)->>'tenant_pays' AS tenant_pays) x
+        SELECT ${CONTRACT_COLS}) x
         WHERE c.unit_id IN (SELECT id FROM su)) AS history,
       -- The payments recorded against these stays (migration 0091).
       (SELECT json_agg(x) FROM (
@@ -901,8 +920,7 @@ export async function loadInputs(q: Query, from: string, toExclusive: string, sc
       rent: l.frozen.rent ?? null,
     });
   }
-  const historyOf = new Map<string, ContractRow[]>();
-  for (const h of history) { const l = historyOf.get(h.unit_id); if (l) l.push(h); else historyOf.set(h.unit_id, [h]); }
+  const historyOf = contractsByUnit(history);
   const piecesOf = new Map<string, PaymentPiece[]>();
   for (const p of pieces) { const l = piecesOf.get(p.reservation_id); if (l) l.push(p); else piecesOf.set(p.reservation_id, [p]); }
   const moveOf = new Map((loaded.moves ?? []).map(m => [m.reservation_id, m]));

@@ -73,7 +73,7 @@ export function chargeOf(jobs: readonly ChargeJob[]): Omit<CleaningCharge, 'from
 }
 
 /** The finished cleans whose own day is in [from, to]. */
-async function cleansIn(sb: any, from: string, to: string): Promise<ChargeJob[]> {
+export async function cleansIn(sb: any, from: string, to: string): Promise<ChargeJob[]> {
   const r = await paginateAll((f: number, t: number) => sb.schema('public').from('conts_cleaning_jobs')
     .select('id, kind, unit_id, cleaner_pay, stay_channel')
     .gte('job_day', from).lte('job_day', to).order('id').range(f, t));
