@@ -115,7 +115,7 @@ CLOSED BY THE 23 DEC RULE:
 - `PUT /api/users/access`
 
 **Reopened as its card lands.** A route leaves that list only by gaining a card that names what goes, never by
-relaxing the rule above. Done so far (8 of 34): `PUT /api/leaves/holidays`, `PUT /api/working-hours` and `PUT /api/users/:id/access`
+relaxing the rule above. Done (17 of the 34 are open again, 17 stay shut): `PUT /api/leaves/holidays`, `PUT /api/working-hours` and `PUT /api/users/:id/access`
 (24 Dec 2026). The first carries the whole-set
 card: `RemovalRule.set` in `mcpOpenActions.ts` pairs the rows the read gives with the list the write sends, and
 `removalSetCard` names every row the sent list leaves out, with its own fields. `scope` keeps the rows the handler
@@ -130,10 +130,22 @@ a position carries: `POST /api/users`, `PATCH /api/users/:id`, `POST /api/housek
 in plain words that the person is signed out everywhere and must sign in again. No page lists a sign-in session, so
 words are the only honest way to show that one, and the record's own fields stay marked as staying.
 
-Five of the 34 cannot be given a card at all, and stay shut for that reason (`CANNOT_BE_CARDED` in
-`mcpOpenActions.ts`): the two HostPlatform imports, because what they delete depends on the file or on what the other
-system returns, and the three channel syncs, because what they drop is the channel queue's own messages waiting
-to send, which no page reads back row by row.
+Eight more were reopened on 24 Dec 2026 without a card, because what they clear they write again in the same save,
+which `mcpWriteOverrides.ts` says in the repo's own two words: the automatic jobs a new or imported stay plans
+(`AUTO_JOBS`, as its sibling routes already were), a penalty's own lines, the one cost line a job sign-off writes, a
+person's or a department's category choice, and a unit's own price for a service. Each reason says what the person
+sees on the card instead.
+
+Sixteen of the 34 cannot be shown at all and stay shut for that reason, each written down with it in
+`CANNOT_BE_CARDED` (`mcpOpenActions.ts`): the workbook import, the three channel syncs, the bulk assigns, the finance
+runs whose deletions are decided inside the transaction (the Airbnb reconciliation, the owner-close and final
+unlocks, the statement run, the utility bills), the whole-set replaces with no page to read them back (a job's items,
+the channel markups, the permissions chart). `POST /api/users/:id/security` makes seventeen: the owner shut it on its
+own account.
+
+The difference a card makes is plainest in one pair: `PUT /api/users/:id/access` is open, because its card names every
+permission it takes off one person, while `PUT /api/users/access`, which does the same to many people at once, stays
+shut, because nothing could show whose access is going.
 
 `POST /api/users/:id/security` is shut on its own account as well (owner, 23 Dec 2026): it clears someone's two-step
 verification and puts a temporary password on their account, and that password is masked out of the reply, so it

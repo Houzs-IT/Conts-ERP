@@ -180,14 +180,26 @@ export const UNCARDED_DELETE_REASON = 'Its handler deletes rows and there is no 
  * their handlers. They stay shut, and this says why, so nobody re-opens one on the assumption it was merely skipped.
  */
 export const CANNOT_BE_CARDED: readonly (readonly [string, string])[] = [
+  ['PUT /api/maintenance/issues/:id/items', 'it replaces a job\'s items, and no page reads those items back: the job list does not carry them, so a line the new list drops could not be shown first'],
+  ['PUT /api/rates', 'it replaces the markup each channel carries, and no page reads those back, so a channel the new list leaves out would lose its markup unseen'],
+  ['POST /api/pricing/batch', 'the same markup rows, for many units at once, and with no page reading them back there is nothing to put in front of the person first'],
+  ['PUT /api/users/access', 'it changes what many people may see at once, and the card can show the list it sends but not what each of those people holds now, so nobody could see whose access is being taken away. The one-person route, PUT /api/users/:id/access, names every area it takes and is open'],
+  ['POST /api/tasks/bulk-assign', 'it re-assigns many cleaning jobs at once, and the cleaners who come off them are on the jobs themselves, which no single page reads back for a run like this'],
+  ['POST /api/housekeeping/assign-building', // vocab-ok: an address, not prose
+    'the same, for every cleaning job in a building on one day: the cleaners who come off those jobs are on the jobs themselves'],
+  ['POST /api/airbnb-recon/decisions', 'the owner adjustments it rewrites are worked out inside the save itself, from the lines it matches'],
+  ['POST /api/airbnb-recon/undo', 'which owner adjustments go is decided inside the undo, against what the month has already locked'],
+  ['POST /api/owner-close/unlock', 'unlocking works out inside the transaction which of the locked adjustments go back and which are carried forward, and no page reads those rows back'],
+  ['POST /api/statements/unlock-final', 'the same, for a statement that is already final: what the unlock gives back and what it carries forward is worked out inside the transaction'],
+  ['POST /api/statements/generate', 'it remakes the month\'s draft statements, and the lines it clears are rebuilt in the same run from the reservations and costs as they stand; the list it reads is paged, so a card could understate what it touches'],
+  ['POST /api/expenses/utilities', 'the bills and owner shares it replaces are matched inside the save, by unit, kind and account number, against a list no page reads back whole'],
   ['POST /api/import/hostplatform', 'what it deletes (guest records it splits apart, the payments of the last workbook run, the lines of the statements it rewrites) depends entirely on the rows in the file, and nothing can be read before it runs to say which'],
-  ['POST /api/import/hostplatform-api', 're-plans the cleaning and pass-key jobs of whatever stays the other system returns, so which jobs disappear is not known until it has run'],
   ['POST /api/integrations/sync', // vocab-ok: an address, not prose
     'what goes is the channel queue\'s own messages waiting to send and the ones it could not send, and no page reads that queue back row by row'],
   ['POST /api/integrations/:provider/sync', // vocab-ok: an address, not prose
-    'the same queue, for one channel'],
+    'the same queue, for one channel: its messages waiting to send are dropped and queued again, and no page reads them back'],
   ['POST /api/integrations/channex/full-sync', // vocab-ok: an address, not prose
-    'the same queue, plus the old call log it clears as it goes'],
+    'the same queue for every unit, plus the old call log it clears as it goes, none of which a page reads back'],
 ] as const;
 
 export const NO_RECORD_PAGE_REASON = 'It changes one account, its access or its PIN, and no page shows the AI that record, so it could not be read and put in front of you before it ran. Do it in the ERP.';

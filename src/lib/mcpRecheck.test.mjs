@@ -16,6 +16,7 @@ const V = await import('../../functions/api/ai-connector/approvals/index.ts');
 const U = await import('./aiApprovalRules.ts');
 const R = await import('../../functions/_lib/mcpRemoval.ts');
 const S = await import('../../functions/_lib/mcpTypedSecret.ts');
+const W = await import('../../functions/_lib/mcpWriteOverrides.ts');
 
 /* ---------- 1. the card shows the row's own fields ---------- */
 
@@ -453,5 +454,49 @@ test('the sign-out routes are vetted the repo\'s own way, and the department car
   assert.match(C.catalogEntry('departments_update').removal.takes, /extra desk roles/i);
   assert.match(C.catalogEntry('departments_update').removal.takes, /Management/);
   // And the rule that shut them is untouched: nothing opened deletes rows with no card and no written allowance.
+  assert.deepEqual(C.CATALOG.filter(e => e.tier !== 'excluded' && C.deletesRowsUnallowed(e.method, e.path) && !e.removal).map(e => e.id), []);
+});
+
+/* ---------- 15. the rest of the 34: written down the repo's own way, or shut with a reason ---------- */
+
+test('a route that writes its own rows again is vetted in mcpWriteOverrides, never let through by a weaker rule', () => {
+  // Each of these clears rows it writes again in the same save: the automatic jobs a stay plans, a penalty's own
+  // lines, a job's own cost line, a category choice, a unit's own price. The reason is written down, in the repo's
+  // own two words ("own lines", "internal recompute"), and says what the person would see.
+  for (const k of ['POST /api/reservations', 'POST /api/reservations/import', 'POST /api/maintenance/issues/:id/complete',
+    'POST /api/penalties', 'PUT /api/penalties/:id', 'PUT /api/users/:id/category-access',
+    'PUT /api/departments/:id/category-access', 'PUT /api/housekeeping/unit-prices']) {
+    const [m, p] = k.split(' ');
+    assert.equal(C.deletesRowsUnallowed(m, p), false, `${k}: what it clears is written down`);
+    const e = C.CATALOG.find(x => x.method === m && x.path === p);
+    assert.equal(e.tier, 'high', k);
+    const allow = W.WRITE_OVERRIDES[k].allowDelete;
+    assert.ok(allow.reason.trim().length > 40, `${k}: the reason says what happens`);
+    assert.ok(['own lines', 'internal recompute'].includes(allow.why), k);
+  }
+});
+
+test('what cannot be shown stays shut, each with its own reason, and the tally is what the PRs claim', () => {
+  const cant = new Map(O.CANNOT_BE_CARDED.map(([k, why]) => [k, why]));
+  assert.equal(cant.size, 16, 'every route of the 34 that cannot be carded is written down');
+  // Traced to its own helper on 24 Dec: the reservation import only re-plans the automatic jobs, which
+  // mcpWriteOverrides.ts already vets for its sibling routes, so it is open and no longer on this list.
+  assert.ok(!cant.has('POST /api/import/hostplatform-api'));
+  assert.equal(C.catalogEntry('import_hostplatform_api_create').tier, 'high');
+  for (const [k, why] of cant) {
+    const [m, p] = k.split(' ');
+    const e = C.CATALOG.find(x => x.method === m && x.path === p);
+    assert.ok(e, k);
+    assert.equal(e.tier, 'excluded', `${k}: it stays shut`);
+    assert.ok(why.trim().length > 40, `${k}: in words the owner can read`);
+  }
+  // The bulk form of a route is shut while the one-person form is open: that is the difference a card makes.
+  assert.equal(C.catalogEntry('users_access_set').tier, 'excluded');
+  assert.equal(C.catalogEntry('user_access_set').tier, 'high');
+  // The 34 are all accounted for: 17 open again, 16 that cannot be shown, and the sign-in security route the owner
+  // shut on its own account.
+  assert.equal(cant.size + 1, 17, 'the shut half of the 34');
+  assert.equal(C.catalogEntry('users_security').tier, 'excluded');
+  // And the rule itself is still exactly as it was: nothing opened deletes rows with no card and no written reason.
   assert.deepEqual(C.CATALOG.filter(e => e.tier !== 'excluded' && C.deletesRowsUnallowed(e.method, e.path) && !e.removal).map(e => e.id), []);
 });

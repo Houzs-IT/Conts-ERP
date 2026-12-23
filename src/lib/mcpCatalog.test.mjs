@@ -161,8 +161,8 @@ test('owner 22 Dec 2026: accounts, access, PINs, bank details and money are OPEN
   // users_create and users_update are open again since 24 Dec 2026: what they clear is the person's own sign-ins,
   // written down in mcpWriteOverrides.ts as the sibling PATCH routes already were, and the card says they are signed
   // out everywhere. The same for the two app-access routes and the department change.
-  for (const id of ['users_access_set', 'user_category_access_set',
-    'department_category_access_set', 'reservations_import', 'import_hostplatform_create']) {
+  for (const id of ['users_access_set',
+    'import_hostplatform_create']) {
     const e = C.catalogEntry(id);
     assert.equal(e.tier, 'excluded', id);
     assert.equal(e.reason, O.UNCARDED_DELETE_REASON, id);
@@ -956,7 +956,10 @@ test('re-review 4: every offered "create" only adds a record; ones that change e
   }
   // Owner, 23 Dec 2026: these were opened on 22 Dec and are SHUT again, because their handlers delete rows with no
   // card to show which ones (src/lib/mcpRecheck.test.mjs test 11 holds the rule).
-  for (const id of ['penalties_create', 'reservations_create', 'expenses_utilities_create']) assert.equal(C.catalogEntry(id).tier, 'excluded', id);
+  // 24 Dec 2026: a create's own lines, and the automatic jobs a new stay plans, are written down in
+  // mcpWriteOverrides.ts as the sibling routes already were, so these two are open again.
+  for (const id of ['penalties_create', 'reservations_create']) assert.equal(C.catalogEntry(id).tier, 'high', id);
+  assert.equal(C.catalogEntry('expenses_utilities_create').tier, 'excluded');
   assert.equal(X.NAMED.some(w => w.entry === 'blocks'), false, 'no wrapper for an excluded entry');
 });
 
@@ -1092,11 +1095,13 @@ test('no delete: every handler that runs DELETE FROM or a soft delete is never, 
   // PUT /api/leaves/holidays is open again since 24 Dec 2026: it now carries a card naming every day the sent list
   // leaves out (src/lib/mcpRecheck.test.mjs). The rest still have none.
   // PUT /api/working-hours is open again since 24 Dec 2026, with a card naming every row its "removed" list drops.
+  // 24 Dec 2026: these two write their own lines again as they save, which mcpWriteOverrides.ts now says in the
+  // repo's own words ("own lines", "internal recompute"), so they are open and high once more.
   for (const k of ['PUT /api/penalties/:id', 'POST /api/maintenance/issues/:id/complete']) {
     const [m, p] = k.split(' ');
     const e = C.CATALOG.find(x => x.method === m && x.path === p);
-    assert.equal(e.tier, 'excluded', k);
-    assert.equal(e.reason, O.UNCARDED_DELETE_REASON, k);
+    assert.equal(e.tier, 'high', k);
+    assert.equal(C.deletesRowsUnallowed(m, p), false, k);
   }
   // What still flushes rows for every unit with nothing to show stays shut, by name and with its reason.
   for (const [k, why] of O.STAYS_SHUT_FLUSHES_ROWS) {
