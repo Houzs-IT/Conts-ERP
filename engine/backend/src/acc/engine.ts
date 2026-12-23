@@ -30,7 +30,7 @@
 
 import { nextJeNo, jePrefixForCompany } from '../scm/lib/doc-no';
 import { todayMyt } from '../scm/lib/my-time';
-import { dateOrNull } from '../scm/lib/date-coerce';
+import { dateOrNull, dayText } from '../scm/lib/date-coerce';
 import { REVERSAL_SOURCE, CONTROL_ROLES, DEFAULT_DEPARTMENT, isDepartment, resolveRoles } from './rules';
 import { accMastersCompanyId } from './masters-company';
 import { beforeLedgerStartMessage, isBeforeLedgerStart, loadLedgerSettings } from './ledger-settings';
@@ -474,7 +474,7 @@ export async function reverseJournal(sb: any, input: ReverseJournalInput): Promi
     const ls = await loadLedgerSettings(sb, orig.company_id ?? input.companyId ?? null);
     if (!ls.ok) return { ok: false, status: 'reversal_read_failed', reason: 'The ledger settings could not be read.' };
     if (isBeforeLedgerStart(dateOrNull(input.entryDate) ?? todayMyt(), ls.settings)) return { ok: true, status: 'before_ledger_start' };
-    if (isBeforeLedgerStart(orig.entry_date, ls.settings)) return { ok: true, status: 'before_ledger_start' };
+    if (isBeforeLedgerStart(dayText(orig.entry_date), ls.settings)) return { ok: true, status: 'before_ledger_start' };
   }
 
   // A contra tied to THIS original already exists (the flag never stuck) —
@@ -532,7 +532,7 @@ export async function reverseJournal(sb: any, input: ReverseJournalInput): Promi
   // the entry's OWN date. Minting from orig.entry_date put an Aug void into the
   // original's (e.g. Jan) JE-YYMM series while the row itself was dated Aug.
   const contraEntryDate = dateOrNull(input.entryDate)
-    ?? (input.onOriginalDate ? dateOrNull(String(orig.entry_date).slice(0, 10)) : null)
+    ?? (input.onOriginalDate ? dateOrNull(dayText(orig.entry_date)) : null)
     ?? todayMyt();
 
   let revJe: { id: string; je_no: string } | null = null;
