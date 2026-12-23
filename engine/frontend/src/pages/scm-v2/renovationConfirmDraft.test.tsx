@@ -1,6 +1,6 @@
 /* Conts: confirming a renovation draft makes it its project's contract, for good (owner, 21 Dec 2026): it is asked about
    first, on the order and on the list, and a draft without a project offers the card that opens one. */
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,7 +13,7 @@ const h = vi.hoisted(() => ({
   confirm: vi.fn(async (_opts: { title: string; body?: string }) => true),
   missing: [] as string[],
   notify: vi.fn(),
-  prompt: vi.fn(async (_opts: { title: string }): Promise<string | null> => null),
+  prompt: vi.fn(async (_opts: PromptOpts): Promise<string | null> => null),
 }));
 
 vi.mock("../../vendor/scm/lib/authed-fetch", async (orig) => ({
@@ -64,6 +64,7 @@ import { EMPTY_CUSTOMER_PROPERTY } from "../projects/renovation/customerProperty
 import { SalesOrderDetail } from "./SalesOrderDetail";
 import { MfgSalesOrdersListV2 } from "./MfgSalesOrdersListV2";
 import { ToastProvider } from "../../hooks/useToast";
+import type { PromptOpts } from "../../vendor/scm/components/PromptDialog";
 
 const draft = {
   doc_no: DOC, status: "DRAFT", so_date: "2026-12-21", debtor_code: null, debtor_name: "Ada", currency: "MYR", branding: null,
@@ -108,9 +109,18 @@ describe("a renovation draft on its own page", () => {
     await waitFor(() => expect(statusSent()).toBe("CONFIRMED"));
     expect(h.confirm.mock.calls[0]?.[0].body).toContain("It cannot go back to a draft.");
   });
-  it("asks for the customer when it has no phone, saves it, then confirms", async () => {
+  it("asks for the name and phone in one box when it has no phone, saves both, then confirms", async () => {
     h.missing = ["Phone number"];
-    h.prompt.mockResolvedValueOnce(" Lim Mei Hua ").mockResolvedValueOnce("012-345 6789");
+    h.prompt.mockImplementationOnce(async ({ title, renderField, validate }) => {
+      const box = within(render(<>{renderField?.({ value: "", onChange: () => undefined })}</>).container);
+      const nameField = box.getByLabelText<HTMLInputElement>("Customer name");
+      expect([title, nameField.value]).toEqual(["Customer name and phone", "Ada"]);
+      fireEvent.change(nameField, { target: { value: " Lim Mei Hua " } });
+      expect(validate?.("")).toBe("Enter a valid phone number.");
+      fireEvent.change(box.getByLabelText("Phone"), { target: { value: "0123456789" } });
+      expect(validate?.("")).toBeNull();
+      return "";
+    });
     mount();
     fireEvent.click(await screen.findByRole("button", { name: /^Confirm/ }));
     await waitFor(() => expect(statusSent()).toBe("CONFIRMED"));
@@ -128,10 +138,9 @@ describe("a renovation draft on its own page", () => {
   });
   it("stays a draft, with nothing saved, when the phone is not given", async () => {
     h.missing = ["Phone number"];
-    h.prompt.mockResolvedValueOnce("Lim Mei Hua").mockResolvedValueOnce(null);
     mount();
     fireEvent.click(await screen.findByRole("button", { name: /^Confirm/ }));
-    await waitFor(() => expect(h.prompt).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(h.prompt).toHaveBeenCalledTimes(1));
     expect(h.sent).toEqual([]);
   });
   it("offers no project card once it has one", async () => {

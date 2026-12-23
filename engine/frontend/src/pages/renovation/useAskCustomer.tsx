@@ -7,10 +7,10 @@ import { Field, inputCls } from './shared';
 
 export interface CustomerForSo { customerName: string; customerPhone: string }
 
-export function useAskCustomer(): (saved: CustomerForSo, confirmLabel: string) => Promise<CustomerForSo | null> {
+export function useAskCustomer(): (saved: CustomerForSo, confirmLabel: string, options?: { canEditName: boolean }) => Promise<CustomerForSo | null> {
   const prompt = usePrompt();
-  return async (saved, confirmLabel) => {
-    const asksName = !saved.customerName.trim();
+  return async (saved, confirmLabel, { canEditName } = { canEditName: false }) => {
+    const asksName = canEditName || !saved.customerName.trim();
     const asksPhone = !saved.customerPhone.trim();
     let typed = saved;
     const answer = await prompt({
