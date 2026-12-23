@@ -14,6 +14,7 @@ vi.mock("../src/db/pg", async (original) => ({
   },
 }));
 
+import { humanizeError } from "../src/index";
 import renovationProject from "../src/routes/renovationProject";
 import { runScmPgCommand } from "../src/scm/lib/pg-supabase-transaction";
 import { handle } from "../src/scm/routes/renovation";
@@ -61,6 +62,23 @@ describe("renovation order routes", () => {
   it("does not call a save busy once its transaction has run", async () => {
     db.refusals = 0;
     expect(await ask(app, "/lost", ENV, "POST")).toMatchObject({ status: 500, body: { error: "renovation_failed" } });
+  });
+});
+
+describe("a connection lost part-way through any other route", () => {
+  const LOST = new Error("write CONNECTION_CLOSED");
+
+  it("tells a save to check first, in words no screen sends again by itself", () => {
+    for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+      const answer = humanizeError(LOST, method);
+      expect(answer.status).toBe(503);
+      expect(answer.message).toMatch(/may not have gone through/);
+      expect(answer.message).not.toMatch(SENT_AGAIN);
+    }
+  });
+
+  it("still has a read asked again", () => {
+    expect(humanizeError(LOST, "GET")).toMatchObject({ status: 503, message: expect.stringMatching(SENT_AGAIN) });
   });
 });
 

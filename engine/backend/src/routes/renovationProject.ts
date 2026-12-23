@@ -15,7 +15,7 @@
    link / unlink / project from SO, site tasks by category, crew and fulfilment.
    Every read and write is scoped to the active company. */
 
-import { isConnFailure } from "../db/d1-compat";
+import { isConnFailure } from "../db/retryingSql";
 import { MEDIA_TYPES, MEDIA_VIDEO_SINGLE_MAX_BYTES } from "../services/renovation/betaMedia";
 import { Hono, type Context } from "hono";
 import type { Env } from "../types";
