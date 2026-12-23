@@ -17,6 +17,7 @@ vi.mock("../vendor/scm/lib/authed-fetch", async (orig) => ({
     if (path === "/mfg-sales-orders/validate") return Promise.resolve({ problems: [] });
     if (path === "/mfg-sales-orders" && method === "POST") return Promise.resolve({ docNo: DOC });
     if (path === `/mfg-sales-orders/${DOC}/status`) return Promise.resolve({ salesOrder: { doc_no: DOC, status: "CONFIRMED" }, version: 2 });
+    if (path === `/mfg-sales-orders/${DOC}/confirm-problems`) return Promise.resolve({ problems: [] });
     if (path === `/mfg-sales-orders/${DOC}`) return Promise.resolve({ salesOrder: draft, items: [] });
     return new Promise(() => undefined);
   }),
@@ -34,7 +35,7 @@ import { MobileNewSO } from "./MobileNewSO";
 import { MobileSODetail } from "./MobileSODetail";
 
 const draft = {
-  doc_no: DOC, status: "DRAFT", so_date: "2026-12-21", debtor_name: "Ada", phone: null, version: 1, currency: "MYR",
+  doc_no: DOC, status: "DRAFT", so_date: "2026-12-21", debtor_name: "Ada", phone: "+60123456789", version: 1, currency: "MYR",
   local_total_sen: 100_000, balance_sen: 100_000, has_children: false, downstream_fully_frozen: false,
 };
 const mount = (page: React.ReactNode) =>

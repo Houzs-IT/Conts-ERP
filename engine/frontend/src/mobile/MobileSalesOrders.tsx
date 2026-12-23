@@ -468,8 +468,8 @@ export function MobileSalesOrders({ onScan, onOpen, onNew, onNewCase }: { onScan
       try {
         await confirmSoWithFreshVersion(docNo);
         ok += 1;
-      } catch {
-        failures.push(docNo);
+      } catch (error) {
+        failures.push(`${docNo}: ${error instanceof Error ? error.message : "Something went wrong."}`);
       }
       setConfirmProgress((p) => p + 1);
     }
@@ -490,7 +490,7 @@ export function MobileSalesOrders({ onScan, onOpen, onNew, onNewCase }: { onScan
       body:
         m === 0
           ? `${ok} order${ok === 1 ? "" : "s"} confirmed.`
-          : `${ok} confirmed, ${m} failed. The failed order${m === 1 ? "" : "s"} stayed as draft${m === 1 ? "" : "s"} — try again.`,
+          : `${ok} confirmed, ${m} failed. The failed order${m === 1 ? "" : "s"} stayed as draft${m === 1 ? "" : "s"}.\n${failures.join("\n")}`,
       tone: m === 0 ? "info" : "error",
     });
   };

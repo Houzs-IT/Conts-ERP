@@ -139,7 +139,8 @@ export function collectSoSubmitProblems(facts: SoSubmitFacts): SaveProblem[] {
   if (facts.customerName.trim() === '' && !gateWillRestateCustomer) {
     out.push(requiredFieldProblem('Customer name'));
   }
-  if (facts.phone.trim() === '' && !facts.phoneOptional) out.push(requiredFieldProblem('Phone number'));
+  const canPhoneWait = facts.phoneOptional || (facts.asDraft && facts.renovation);
+  if (facts.phone.trim() === '' && !canPhoneWait) out.push(requiredFieldProblem('Phone number'));
   if (!facts.hasNamedLine) out.push(requiredFieldProblem('At least one line item with a product'));
   if (!facts.asDraft && facts.renovation) {
     if (!facts.hasSalesperson) out.push(requiredFieldProblem('Salesperson'));

@@ -41,6 +41,8 @@
 // order-rules.ts' per-company deposit threshold (the established shape for a
 // per-company rule here) — the bigint ids differ between staging and prod.
 // ----------------------------------------------------------------------------
+import type { Context } from 'hono';
+import type { Env, Variables } from '../env';
 import type { SaveProblem } from '../shared/so-save-problems';
 import { activeCompanyId, scopeToCompany } from './companyScope';
 import { deriveSalesLocationFromState } from './sales-doc-derive';
@@ -167,4 +169,18 @@ export async function fillSoLocationFromState(
   } catch {
     /* the location gate that runs next names the problem */
   }
+}
+
+// Read-only: confirm fills a blank location from the State before its gate runs, so a mapped State is no problem here.
+export async function soLocationProblemBeforeConfirm(c: Context<{ Bindings: Env; Variables: Variables }>, docNo: string): Promise<SaveProblem | null> {
+  const sb = c.get('supabase');
+  const companyCode = c.get('companyCode') ?? null;
+  if (!companyRequiresStockLocation(companyCode)) return null;
+  const { data, error } = await scopeToCompany(sb.from('mfg_sales_orders')
+    .select('sales_location, customer_state').eq('doc_no', docNo), c).maybeSingle();
+  if (error) throw new Error(`Could not read the order's location: ${error.message}`);
+  const header = (data ?? {}) as { sales_location?: string | null; customer_state?: string | null };
+  const customerState = header.customer_state ?? null;
+  const salesLocation = header.sales_location?.trim() || (customerState ? await deriveSalesLocationFromState(sb, customerState, c) : null);
+  return soLocationProblem({ companyCode, salesLocation, customerState });
 }
