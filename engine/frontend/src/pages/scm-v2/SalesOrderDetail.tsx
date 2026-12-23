@@ -134,6 +134,7 @@ import { RenovationDocTrail } from './RenovationDocTrail';
 import { useConfirm } from '../../vendor/scm/components/ConfirmDialog';
 import { usePrompt } from '../../vendor/scm/components/PromptDialog';
 import { useNotify } from '../../vendor/scm/components/NotifyDialog';
+import { BuyingNoteBox } from './BuyingNoteBox';
 import { StatusPill } from '../../vendor/scm/components/StatusPill';
 import { AMENDMENT_APPROVER_LABEL, soAmendmentApprover } from '../../vendor/scm/lib/amendment-approver';
 import {
@@ -481,6 +482,8 @@ type SoItem = {
   measure_uom?: string | null;
   measure_rate_sen?: number | null;
   sku_uom?: string | null;
+  /* The designer's buying note (mig 0529), and whether this line's category asks for one. */
+  buying_note?: string | null; needs_buying_note?: boolean;
   qty: number;
   unit_price_sen: number;
   discount_sen: number;
@@ -2432,6 +2435,9 @@ export const SalesOrderDetail = () => {
                        an untouched sofa line dirty, so a header-only save rewrote its options and logged it (F2). */
                     variantsRequired={requireVariants} seedSofaLegDefault={false}
                   />
+                  {(it.needs_buying_note || it.buying_note) && (
+                    <BuyingNoteBox docNo={header.doc_no} itemId={it.id} note={it.buying_note ?? ''} needed={!!it.needs_buying_note} onSaved={() => void detail.refetch()} />
+                  )}
                 </div>
               );
   };

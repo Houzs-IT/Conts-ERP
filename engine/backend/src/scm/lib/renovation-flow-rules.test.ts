@@ -3,6 +3,7 @@ import {
   ADDRESS_FIT_ON_SAVE, SOFA_MIX_RULE_ON, brandingFromLineBrands, buildingTypeFromProperty, customerGoodsCodes,
   deliveredOnTimestamp, doBrandingFromLines, isCustomerGoods, poMissingAxesForSoLine, renovationDoSiteFields, soLineRemarkOf,
   variantCategoryOf,
+  needsBuyingNote,
 } from './renovation-flow-rules';
 import { createMixRefusal, lineMixRefusal, amendmentMixRefusal } from './main-mix';
 import { fitAddressIfTouched } from './so-address-on-save';
@@ -183,5 +184,22 @@ describe('the SKU decides the SO line variant fields', () => {
     expect(variantCategoryOf('SOFT', 'CURTAIN_BLINDS')).toBe('CURTAIN');
     expect(variantCategoryOf('soft', 'curtain_blinds')).toBe('CURTAIN');
     expect(variantCategoryOf('SOFT', 'BED_LINEN')).toBe('SOFT');
+  });
+});
+
+describe('lines the designer confirms with a buying note', () => {
+  it('painting, partition, lighting and furniture with a colour option need one', () => {
+    expect(needsBuyingNote('WORKS', 'PAINTING')).toBe(true);
+    expect(needsBuyingNote('WORKS', 'TEXTURED_PAINTING')).toBe(true);
+    expect(needsBuyingNote('WORKS', 'PARTITION')).toBe(true);
+    expect(needsBuyingNote('LIGHTING', null)).toBe(true);
+    expect(needsBuyingNote('FURNITURE', 'SOFA')).toBe(true);
+    expect(needsBuyingNote('FURNITURE', 'BEDFRAME')).toBe(true);
+  });
+  it('other works, furniture without a colour option and everything else do not', () => {
+    expect(needsBuyingNote('WORKS', 'PLUMBING')).toBe(false);
+    expect(needsBuyingNote('FURNITURE', 'DINING')).toBe(false);
+    expect(needsBuyingNote('APPLIANCE', null)).toBe(false);
+    expect(needsBuyingNote(null, null)).toBe(false);
   });
 });

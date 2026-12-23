@@ -480,6 +480,17 @@ ${e.message}` : ''}`,
       exportValue: (r) => r.remark ?? '',
     },
     {
+      /* What the designer confirmed to buy; a line that needs it and has none only warns (YH, 23 Dec 2026). */
+      key: 'buyingNote', label: 'Buying note', width: 200, sortable: false,
+      accessor: (r) => (r.buyingNote
+        ? <span style={{ whiteSpace: 'pre-wrap' }}>{r.buyingNote}</span>
+        : r.needsBuyingNote
+          ? <span style={{ padding: '2px 8px', borderRadius: 'var(--radius-sm)', background: 'rgb(var(--eng-warning-bg))', color: 'rgb(var(--eng-warning-text))' }}>Designer has not confirmed</span>
+          : <span className={styles.muted}>-</span>),
+      searchValue: (r) => r.buyingNote ?? '',
+      exportValue: (r) => r.buyingNote || (r.needsBuyingNote ? 'Designer has not confirmed' : ''),
+    },
+    {
       key: 'lineStatus', label: 'Stock & orders', width: 320, sortable: false,
       accessor: (r) => <SoLineStatusCell s={lineStatus[r.soItemId]} />,
       searchValue: (r) => soLineStatusText(lineStatus[r.soItemId]),

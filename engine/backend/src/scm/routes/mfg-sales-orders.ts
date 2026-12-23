@@ -192,7 +192,7 @@ import { baseKeyOf, deleteThumbFor, putOptionalThumb, thumbKeyFor } from '../../
 import { photoProxyPath, proxyFallbackPayload, warnSigningFailedOnce, type PhotoUrlPayload } from '../lib/photoProxyFallback';
 import { slipBindings } from '../lib/slip';
 import { amendmentMixRefusal, createMixRefusal, lineMixRefusal, mixesSofaWithOtherMain } from '../lib/main-mix';
-import { SOFA_MIX_RULE_ON, soLineRemarkOf } from '../lib/renovation-flow-rules';
+import { SOFA_MIX_RULE_ON, needsBuyingNote, soLineRemarkOf } from '../lib/renovation-flow-rules';
 import { refuseWithoutWriting } from '../lib/no-write-refusal';
 import {
   loadMaintenanceConfig,
@@ -959,7 +959,7 @@ function gateSoFinance(
 const ITEM =
   'id, doc_no, line_date, debtor_code, debtor_name, agent, item_group, item_code, description, description2, ' +
   'uom, location, qty, unit_price_sen, discount_sen, total_sen, tax_sen, total_inc_sen, balance_sen, ' +
-  'payment_status, venue, branding, remark, cancelled, variants, unit_cost_sen, line_cost_sen, line_margin_sen, ' +
+  'payment_status, venue, branding, remark, buying_note, cancelled, variants, unit_cost_sen, line_cost_sen, line_margin_sen, ' +
   /* PR-E — per-item delivery date + cascade override flag (migration 0074) */
   'line_delivery_date, line_delivery_date_overridden, ' +
   /* PR-F — per-line photo keys (migration 0076) */
@@ -1931,12 +1931,17 @@ mfgSalesOrders.get('/:docNo', async (c) => {
   {
     const codes = [...new Set(itemRows.map((r) => String(r.item_code).trim()).filter(Boolean))];
     if (codes.length > 0) {
-      let uq = sb.from('mfg_products').select('code, uom').in('code', codes);
+      let uq = sb.from('mfg_products').select('code, uom, category, sub_category').in('code', codes);
       const cid = activeCompanyId(c);
       if (cid != null) uq = uq.eq('company_id', cid);
       const { data: uomRows } = await uq;
-      const uomOf = new Map(((uomRows ?? []) as Array<{ code: string; uom: string | null }>).map((p) => [p.code, p.uom]));
-      for (const r of itemRows) (r as Record<string, unknown>).sku_uom = uomOf.get(String(r.item_code).trim()) ?? null;
+      const skuOf = new Map(((uomRows ?? []) as Array<{ code: string; uom: string | null; category: string | null; sub_category: string | null }>).map((p) => [p.code, p]));
+      for (const r of itemRows) {
+        const sku = skuOf.get(String(r.item_code).trim());
+        (r as Record<string, unknown>).sku_uom = sku?.uom ?? null;
+        /* The designer confirms this line with a buying note before it is bought (mig 0529). */
+        (r as Record<string, unknown>).needs_buying_note = needsBuyingNote(sku?.category ?? null, sku?.sub_category ?? null);
+      }
     }
   }
   /* Display branding for the detail view — derive the SAME `first_item_branding`
