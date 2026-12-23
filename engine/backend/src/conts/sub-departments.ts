@@ -54,8 +54,8 @@ export function defaultSubDepartment(list: readonly SubDepartment[], department:
   return s;
 }
 
-/** The ledger's Cleaning sub-department: a rental team named for cleaning. The Cleaning P&L reads its costs, and cleaning
-    billed to an outside client books its income to it (scm/lib/post-si-revenue). */
+/** The ledger's Cleaning sub-department: a rental team named for cleaning. Cleaning billed to an outside client books its
+    income to it (scm/lib/post-si-revenue); the Profit and loss page's Cleaning view finds it the same way. */
 export const cleaningTeam = (list: readonly SubDepartment[]): SubDepartment | null =>
   list.filter((s) => s.department === 'rental' && !s.fixedKey && /\bclean/i.test(s.name)).sort((a, b) => Number(b.active) - Number(a.active) || a.sort - b.sort)[0] ?? null;
 
