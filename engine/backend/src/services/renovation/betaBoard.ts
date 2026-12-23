@@ -2,7 +2,7 @@
    section 10; routes/renovationBeta.ts). Pure rules: input checks for the board writes, the payment label, and the
    grouping that turns one query per data set into the BetaBoard answer. No database here. */
 
-import { BETA_NOTE_MAX, countStepMoney, isIsoDay, secondPaymentMoney, type BetaPayments, type BetaRefusal, type StepMoney } from "./beta";
+import { BETA_NOTE_MAX, countStepMoney, isIsoDay, secondPaymentMoney, stepMoneyOf, type BetaPayments, type BetaRefusal, type StepMoney } from "./beta";
 
 const no = (error: string, message: string): { ok: false; error: string; message: string } => ({ ok: false, error, message });
 type Json = Record<string, unknown>;
@@ -258,7 +258,7 @@ export function paymentLabel(p: BetaPayments): BoardPayment {
   const second = secondPaymentMoney(counts.received, counts.recorded);
   const money = { outstandingSen, paid, ...(second ? { secondPayment: second } : {}) };
   if (paid === p.instalments.length) return { state: "ok", label: "Fully paid", ...money };
-  const next = p.instalments.find((i) => i.status !== "paid");
+  const next = p.instalments.find((i) => i.status !== "paid" && !stepMoneyOf(i));
   if (next?.status === "billed") return { state: "ok", label: `Pending ${ordinal(next.seq)} payment`, ...money };
   return { state: "ok", label: `${paid} of ${p.instalments.length} paid`, ...money };
 }

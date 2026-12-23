@@ -21,7 +21,7 @@ export type GateReason =
 export const GATE_REASON_TEXT: Readonly<Record<GateReason, string>> = {
   so_missing: "No renovation sales order is linked to this project yet.",
   so_not_confirmed: "The sales order is not confirmed.",
-  billing_unavailable: "Customer billing cannot be read yet, so instalment 1 cannot be confirmed as received.",
+  billing_unavailable: "Customer billing cannot be read yet, so instalment 1 cannot be checked.",
   instalment1_unpaid: "Instalment 1 has not been recorded in full.",
   shop_drawings_unsigned: "The customer has not signed off the shop drawings.",
   permit_pending: "The renovation permit is not approved (or skipped with a reason).",

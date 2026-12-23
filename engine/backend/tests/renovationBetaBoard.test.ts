@@ -27,7 +27,7 @@ describe("Beta board: payment label", () => {
   });
   test("the second payment is in once recorded, and stays out of the paid count until finance confirms it", () => {
     const recorded = { ...inst(2, "billed"), waitingSen: 1000 };
-    expect(paymentLabel(ok(inst(1, "paid"), recorded, inst(3, "not_billed")))).toMatchObject({ label: "Pending 2nd payment", paid: 1, secondPayment: "recorded" });
+    expect(paymentLabel(ok(inst(1, "paid"), recorded, inst(3, "not_billed")))).toMatchObject({ label: "1 of 3 paid", paid: 1, secondPayment: "recorded" });
     expect(paymentLabel(ok(inst(1, "paid"), inst(2, "paid"), inst(3, "not_billed")))).toMatchObject({ paid: 2, secondPayment: "received" });
     expect(paymentLabel(ok(inst(1, "paid"), inst(2, "billed")))).not.toHaveProperty("secondPayment");
   });
