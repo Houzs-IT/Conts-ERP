@@ -48,6 +48,9 @@ const dropAll = async () => {
   await db(`DELETE FROM owner_adjustments WHERE owner_id = $1`, OWNER);
   // company_late_changes: the company's share of the locks' late differences (part 2b, migration 0308).
   for (const table of ['company_late_changes', 'owner_report_locks', 'expenses', 'unit_utility_accounts', 'reservations', 'documents']) await db(`DELETE FROM ${table} WHERE unit_id IN (${ofOwner})`, OWNER);
+  // The long-term let's contract (the last check below).
+  await db(`UPDATE units SET contract_id = NULL WHERE owner_id = $1`, OWNER);
+  await db(`DELETE FROM owner_contracts WHERE owner_id = $1`, OWNER);
   await db(`DELETE FROM units WHERE owner_id = $1`, OWNER);
   await db(`DELETE FROM properties WHERE id IN ($1, 'ocs-p0')`, PROP);
   await db(`DELETE FROM owners WHERE id = $1`, OWNER);
@@ -391,6 +394,33 @@ check('without the powers, cleaning and O2 cannot be locked',
   check("the misc charge leaves out the owner's own nights; the unit's nights and income stay the guest's",
     r.status === 200 && dec?.misc === misc(3) && dec?.nights === 3 && dec?.revenue === 30000,
     JSON.stringify({ status: r.status, misc: dec?.misc, want: misc(3), nights: dec?.nights, revenue: dec?.revenue }));
+}
+
+// ── A long-term let's costs are the company's (chew, 21 Dec 2026): its statement deducts none, and its cost lock keeps
+// them as the Unit report shows them, so the locked month still shows them (it kept nothing, and the month read 0) ──
+{
+  const LT = 'ocs-lt';
+  await db(`INSERT INTO units (id, property_id, owner_id, unit_number, base_rate, created_at, updated_at) VALUES ($1, $2, $3, $4, 0, $5, $5)`,
+    LT, PROP, u.owner_id, `${u.unit_number}-lt`, now);
+  await db(`INSERT INTO owner_contracts (id, owner_id, unit_id, management_fee_pct, starts_on, ends_on, created_at, model, revenue_model, grr_amount, minimum_guarantee, misc_charges)
+    VALUES ('ocs-ltc', $1, $2, 10, '2026-01-01', '2026-12-31', $3, 'management', 'long_term', 300000, 0, 0)`, u.owner_id, LT, now);
+  await db(`UPDATE units SET contract_id = 'ocs-ltc' WHERE id = $1`, LT);
+  await db(`INSERT INTO expenses (id, unit_id, category, description, amount, currency, incurred_on, charge_to, created_at)
+    VALUES ('ocs-lt-cl', $1, 'cleaning', 'Check: long-term let clean', 9000, 'MYR', '2026-10-12', 'owner', $2)`, LT, now);
+  const ltRow = async () => ((await call('GET', `/api/portfolio/owner-report?month=${OCT}`)).json?.rows ?? []).find(x => x.unitId === LT);
+  const open = await ltRow();
+  check("a long-term let's row shows its cleaning, and the hover lists it", open?.cleaning === 9000 && open?.hints?.cleaning === '1 clean, RM 90.00.',
+    JSON.stringify({ cleaning: open?.cleaning, hint: open?.hints?.cleaning }));
+  r = await lock('cleaning', [LT]);
+  const kept = (await db(`SELECT frozen FROM owner_report_locks WHERE unit_id = $1 AND month = $2 AND stage = 'cleaning'`, LT, OCT))[0]?.frozen;
+  check('… its cleaning lock keeps that clean', r.status === 201 && (r.json?.locked ?? []).includes(LT)
+    && JSON.stringify((kept?.costs ?? []).map(c => [c.id, Number(c.amount)])) === JSON.stringify([['ocs-lt-cl', 9000]]), `${r.text} ${JSON.stringify(kept)}`);
+  const locked = await ltRow();
+  check('… so the locked month still shows it', locked?.cleaning === 9000 && !!locked?.locks?.cleaning, JSON.stringify({ cleaning: locked?.cleaning, locks: locked?.locks }));
+  await generate(OCT, u.owner_id);
+  const charged = await db(`SELECT l.category, l.amount FROM statement_lines l JOIN owner_statements s ON s.id = l.statement_id
+    WHERE s.owner_id = $1 AND s.period_start = '2026-10-01' AND l.unit_id = $2 AND l.line_type <> 'gross'`, u.owner_id, LT);
+  check("… and the owner's statement still deducts none of it", !charged.some(x => String(x.category).startsWith('cleaning')), JSON.stringify(charged));
 }
 
 // Remove everything the check made.
