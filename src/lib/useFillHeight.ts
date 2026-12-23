@@ -1,5 +1,18 @@
 import { useLayoutEffect, useState } from 'react';
 
+type BoxEdges = { top: number; bottom: number; left: number; right: number };
+
+export function fillRoom({ view, min, box, originTop, contentBottom, otherBoxes }: {
+  view: number; min: number; box: BoxEdges; originTop: number; contentBottom: number; otherBoxes: BoxEdges[];
+}): number {
+  const stackedTops = otherBoxes
+    .filter((other) => other.top >= box.bottom - 1 && other.left < box.right && other.right > box.left)
+    .map((other) => other.top);
+  const below = Math.max(0, Math.min(contentBottom, ...stackedTops) - box.bottom);
+  const room = view - (box.top - originTop) - below;
+  return room < Math.max(min, view * 0.45) ? view - below : room;
+}
+
 /**
  * Sizes a scroll box (a long table, a side list) so it ends exactly at the bottom of the app's scrolling area.
  *
@@ -28,6 +41,7 @@ export function useFillHeight({
       box.style[prop] = fallback;
       return;
     }
+    if (!column) box.dataset.fillBox = '';
     let raf = 0;
     const set = (h: number) => {
       const px = `${Math.max(min, Math.floor(h))}px`;
@@ -58,14 +72,12 @@ export function useFillHeight({
           set(view - shownTop - under - padBottom);
           return;
         }
-        const top = br.top - mr.top + main.scrollTop;
-        let end = 0;
-        for (const c of main.children) end = Math.max(end, c.getBoundingClientRect().bottom - mr.top + main.scrollTop);
-        end += padBottom;
-        const below = Math.max(0, end - (top + br.height));
-        let h = view - top - below;
-        if (h < Math.max(min, view * 0.45)) h = view - below;
-        set(h);
+        let contentBottom = 0;
+        for (const child of main.children) contentBottom = Math.max(contentBottom, child.getBoundingClientRect().bottom);
+        const otherBoxes = [...main.querySelectorAll<HTMLElement>('[data-fill-box]')]
+          .filter((other) => other !== box && other.offsetParent !== null)
+          .map((other) => other.getBoundingClientRect());
+        set(fillRoom({ view, min, box: br, originTop: mr.top - main.scrollTop, contentBottom: contentBottom + padBottom, otherBoxes }));
       });
     };
     fit();
@@ -76,6 +88,7 @@ export function useFillHeight({
     return () => {
       cancelAnimationFrame(raf);
       ro.disconnect();
+      delete box.dataset.fillBox;
       if (column) main.removeEventListener('scroll', fit);
     };
   }, [box, enabled, min, fallback, column, prop]);
