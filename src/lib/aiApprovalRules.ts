@@ -10,7 +10,7 @@ export interface WaitingAction {
   /** Set by the server when the action takes a row away, judged by the route, not by the word DELETE. */
   removes?: boolean;
   removal?: { takes: string; permanent: boolean; afterwards: string } | null;
-  needsSecret?: { kind: string; label: string; min: number } | null;
+  needsSecret?: { kind: string; label: string; min: number; optional?: true } | null;
 }
 
 /** What the person must type before Approve can run, or null when it fits. The server checks it again
@@ -18,7 +18,8 @@ export interface WaitingAction {
 export function secretNotReady(need: WaitingAction['needsSecret'], typed: string): string | null {
   if (!need) return null;
   const noun = need.kind === 'pin' ? 'PIN' : need.kind === 'code' ? 'code' : 'password';
-  if (!typed) return `Type the ${noun} to approve this.`;
+  // Where the route keeps what it has when nothing is sent, an empty box is an answer: leave it as it is.
+  if (!typed) return need.optional ? null : `Type the ${noun} to approve this.`;
   if (/[\r\n\t]/.test(typed)) return `The ${noun} must be on one line.`;
   if (typed.length < need.min) return `The ${noun} must be at least ${need.min} characters.`;
   if (typed.length > 200) return `The ${noun} is too long.`;

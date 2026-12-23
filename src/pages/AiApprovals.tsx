@@ -27,7 +27,7 @@ type Approval = {
   /** A removal: what it takes away, and whether it can be found again in the ERP afterwards. */
   removal: { takes: string; permanent: boolean; afterwards: string } | null;
   /** A password, PIN or door code you type here. The AI never sent one, and Approve waits for it. */
-  needsSecret: { kind: string; label: string; min: number } | null;
+  needsSecret: { kind: string; label: string; min: number; optional?: true } | null;
   /** Some text carries a hidden or control character: shown, never approvable. */
   unsafe: boolean; app: string;
   proposedAt: string; sentAt: string; expiresAt: string; decidedAt: string | null; result: string | null;
@@ -209,7 +209,7 @@ export function AiApprovals({ showEmpty = false }: { showEmpty?: boolean } = {})
             value={secret}
             autoComplete="off"
             onChange={ev => setTyped(t => ({ ...t, [a.id]: ev.target.value }))}
-            help={notReady ?? 'Used for this one action and nothing else.'}
+            help={notReady ?? (a.needsSecret.optional ? 'Leave this empty to keep the one this record has now. Used for this one action and nothing else.' : 'Used for this one action and nothing else.')}
             error={secret && notReady ? notReady : undefined}
           />
           <p className="m-0 text-meta text-muted-ink">The AI app never sent this and never sees it. It is not kept on the waiting action, in the activity trail, or anywhere else.</p>

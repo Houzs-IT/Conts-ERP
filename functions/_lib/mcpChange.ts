@@ -81,7 +81,7 @@ export interface ChangePayload {
   /** A removal (owner, 22 Dec 2026): what it takes away, whether it is permanent, and the row as it was read. */
   removal?: RemovalCard | null;
   /** The route sets a password, PIN or door code: the person types it on the approval card, never the AI. */
-  secret?: { kind: 'password' | 'pin' | 'code'; label: string; min: number } | null;
+  secret?: { kind: 'password' | 'pin' | 'code'; label: string; min: number; optional?: true } | null;
 }
 
 export type ChangeOutcome = { ok: boolean; status: number; target: string; message?: string; body?: Obj };
@@ -180,7 +180,7 @@ const show = (v: unknown) => (v === undefined ? '(not shown)' : v === null || v 
 
 export function changeSummary(e: CatalogEntry, x: { path: string; body: unknown; before: Obj | null; label: string; tier: Tier }): string {
   const lines = [`${e.summary}: ${x.label}`, `Action: ${e.id} (${e.method} ${x.path})`];
-  const card = removalCard(e.removal, x.before);
+  const card = removalCard(e.removal, x.before, x.body);
   if (card) lines.push(...removalSummaryLines(card, x.label));
   else if (e.method === 'DELETE') {
     lines.push(`${x.label}: will be deleted`);
@@ -194,7 +194,10 @@ export function changeSummary(e: CatalogEntry, x: { path: string; body: unknown;
       lines.push(x.before ? `${k}: ${show(fieldOf(x.before, k))} -> ${show(v)}` : `${k}: none -> ${show(v)}`);
     }
   }
-  if (e.secret) lines.push(`The ${secretNoun(e.secret.kind)} ("${e.secret.label}") is not sent by the AI: you type it yourself on the approval card in the ERP.`);
+  if (e.secret) {
+    lines.push(`The ${secretNoun(e.secret.kind)} ("${e.secret.label}") is not sent by the AI: you type it yourself on the approval card in the ERP.`);
+    if (e.secret.optional) lines.push(`Leave that box empty and the ${secretNoun(e.secret.kind)} this record has now is kept.`);
+  }
   if (x.tier === 'high') lines.push(HIGH_NOTE);
   return lines.join('\n');
 }
@@ -345,8 +348,8 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
     // A removal's card shows the whole row; a change, the fields it changes.
     before: before ? (e.removal || e.method === 'DELETE' ? scalarsOf(before) : Object.fromEntries(keys.map(k => [k, fieldOf(before!, k) ?? null]))) : null, label,
     entityId: Object.values(params).pop() ?? null,
-    removal: removalCard(e.removal, before),
-    secret: e.secret ? { kind: e.secret.kind, label: e.secret.label, min: e.secret.min } : null,
+    removal: removalCard(e.removal, before, sendBody),
+    secret: e.secret ? { kind: e.secret.kind, label: e.secret.label, min: e.secret.min, ...(e.secret.optional ? { optional: true as const } : {}) } : null,
   };
   const row = await d.createPending({ tier: tier as 'normal' | 'high', actionId: e.id, payload, summary });
   // A high-risk proposal is in the audit trail from the start: proposed (here), sent for approval, approved or

@@ -41,10 +41,16 @@ export interface RemovalRule {
   readonly takes: string;
   /** true: it cannot be found again in the ERP. false: it is kept and can be found again (a cancel, an archive). */
   readonly permanent: boolean;
+  /** Only part of the record goes and the record itself stays: clearing a clock-out, one price of a service, the way
+   *  a bill is split. The card then marks the row's own fields as staying, never as removed (second recheck,
+   *  23 Dec 2026: the card promised a whole day's attendance was gone where the handler cleared the clock-out). */
+  readonly part?: true;
 }
 
 /** A password, PIN or door code the person types on the approval card. */
 export interface SecretRule {
+  /** The route keeps what it has when this field is not sent, so the person may leave the box empty. */
+  readonly optional?: true;
   readonly kind: 'password' | 'pin' | 'code';
   /** The body key the typed value fills on the one write. */
   readonly key: string;
@@ -137,6 +143,8 @@ export const NO_RECORD_PAGE_REASON = 'It changes one account, its access or its 
 export const isAccountRule = (rule: OpenRule): boolean => rule.why === WHY.accounts || !!rule.secret || !!rule.replySecret;
 
 const removal = (takes: string, permanent: boolean, why: string = WHY.removal): OpenRule => ({ open: true, why, removal: { takes, permanent } });
+/** A removal that takes only part of the record read: the record itself stays, and the card says so. */
+const partOf = (takes: string, permanent: boolean, why: string = WHY.removal): OpenRule => ({ open: true, why, removal: { takes, permanent, part: true } });
 const action = (why: string): OpenRule => ({ open: true, why });
 const run = (why: string): OpenRule => ({ open: true, why, showsSentOnly: true });
 
@@ -149,29 +157,37 @@ export const OPEN_RULES: Readonly<Record<string, OpenRule>> = {
   // cleaning
   // finance
   'DELETE /api/expenses/:id': removal('the expense, and the owner\'s share of it on the statement', PERMANENT),
-  'DELETE /api/expenses/utilities/bills/:id/split': removal('the split of this utility bill, putting it back on one unit', KEPT),
+  // The bill itself stays; each unit's part of it is deleted (functions/api/expenses/utilities/bills/[id]/split.ts).
+  'DELETE /api/expenses/utilities/bills/:id/split': partOf('each unit\'s part of this utility bill, putting the whole bill back on one unit', PERMANENT),
   // growth
   'DELETE /api/messages/saved-replies/:id': removal('the saved reply', PERMANENT),
   'DELETE /api/reviews/guest-rules/:id': removal('the guest review rule', PERMANENT),
   'DELETE /api/reviews/guest-templates/:id': removal('the guest review template', PERMANENT),
   // hr
-  'DELETE /api/attendance/:id': removal('the attendance record for that day (clock in and clock out)', PERMANENT),
+  // The day's row stays with its clock-in: only the clock-out, its photo and its place are cleared, and the reason
+  // the person gives is written on the record (functions/api/attendance/[id].ts onRequestDelete).
+  'DELETE /api/attendance/:id': partOf('the clock-out on that day, with its photo and where it was taken, so the day reads as not clocked out', PERMANENT),
   'DELETE /api/holidays/:id': removal('the public holiday, for everyone', PERMANENT),
   'DELETE /api/payroll/advances/:id': removal('the salary advance, so it is no longer deducted', PERMANENT),
   'DELETE /api/penalties/:id': removal('the penalty, so it is no longer deducted', PERMANENT),
   // maintenance
   'DELETE /api/maintenance/issues/:id': removal('the maintenance job, its items and its costs', PERMANENT),
-  'DELETE /api/maintenance/issues/:id/support': removal('the second technician from this job', KEPT),
+  // The job stays; its open request for support is cleared and marked given (functions/api/maintenance/issues/[id]/support.ts).
+  'DELETE /api/maintenance/issues/:id/support': partOf('this job\'s open request for a second technician, marking it as given', KEPT),
   // The visit window itself is shut (recheck, 23 Dec 2026): windows are their own rows and no page reads one back, so
   // the card could only have shown the job above it. REMOVALS_WITH_NO_READABLE_ROW says so.
-  'DELETE /api/maintenance/task-types/:id/prices': removal('this service\'s own price starting on the date in the request, so it falls back to the standard price', KEPT),
+  // The service stays; one price row of it goes, the one starting on the date in the request
+  // (functions/api/maintenance/task-types/[id]/prices.ts).
+  'DELETE /api/maintenance/task-types/:id/prices': partOf('this service\'s own price starting on the date in the request, so it falls back to the standard price', PERMANENT),
   'DELETE /api/maintenance/issues/:id/documents/:docId': removal('this document from the maintenance job (the file itself is deleted)', PERMANENT),
   // owners
   'DELETE /api/owners/:id': removal('the owner, if no unit or statement still points at them', PERMANENT),
   'DELETE /api/owners/:id/adjustments/:adjId': removal('this adjustment line from the owner\'s statement', PERMANENT),
   'DELETE /api/owners/:id/accounts/:accountId': { ...removal('this owner bank account from the file (its number is never shown or sent)', PERMANENT, WHY.money), replySecret: true },
   // reservations
-  'POST /api/guests/:id/merge': removal('the other guest record, whose stays and messages move onto this one', PERMANENT),
+  // The guest at the address is the DUPLICATE: its stays and messages move onto the guest kept (intoId, shown on the
+  // card), and it is kept, hidden from the list and marked as merged (functions/api/guests/[id]/merge.ts).
+  'POST /api/guests/:id/merge': partOf('this guest as a record of its own: its stays and messages move onto the guest kept, and it is hidden from the list as a duplicate', KEPT),
   'DELETE /api/reservations/:id/late-checkout': removal('the late checkout, and its charge', KEPT),
   'DELETE /api/reservations/:id/payments/:paymentId': removal('this payment from the reservation, so it is owed again', PERMANENT),
   'DELETE /api/reservations/:id/unit-move': removal('the unit move, putting the stay back on its first unit', KEPT),
@@ -224,7 +240,9 @@ export const OPEN_RULES: Readonly<Record<string, OpenRule>> = {
   },
   'PATCH /api/access-credentials/:id': {
     open: true, why: WHY.accounts, replySecret: true,
-    secret: { kind: 'code', key: 'secret', label: 'New door code or pass key', min: 3 },
+    // The handler keeps the code it has when the field is not sent, so the person types one only to change it
+    // (second recheck, 23 Dec 2026: relabelling an entry used to force a new code onto it).
+    secret: { kind: 'code', key: 'secret', label: 'New door code or pass key', min: 3, optional: true },
   },
   'DELETE /api/access-credentials/:id': { ...removal('this access code for the unit (its code is never shown or sent)', PERMANENT, WHY.accounts), replySecret: true },
   'POST /api/housekeeping/cleaners/:id/access': { ...run(WHY.accounts), replySecret: true },
@@ -295,11 +313,13 @@ export const OPEN_RULES: Readonly<Record<string, OpenRule>> = {
   // An owner's bank account number is never sent by the AI: the person types it on the approval card.
   'POST /api/owners/:id/accounts': {
     open: true, why: WHY.money, replySecret: true,
+    // A new account has no number yet, so one must be typed (ownerBank.ts refuses a create without it).
     secret: { kind: 'code', key: 'accountNumber', label: 'Bank account number', min: 5 },
   },
   'PATCH /api/owners/:id/accounts/:accountId': {
     open: true, why: WHY.money, replySecret: true,
-    secret: { kind: 'code', key: 'accountNumber', label: 'Bank account number', min: 5 },
+    // The handler keeps the number it has when the field is not sent, so the person types one only to change it.
+    secret: { kind: 'code', key: 'accountNumber', label: 'New bank account number', min: 5, optional: true },
   },
   'PATCH /api/units/:id/bank-account': action(WHY.money),
   'POST /api/housekeeping/cleaning-invoices': run(WHY.money),

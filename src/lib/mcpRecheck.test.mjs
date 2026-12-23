@@ -14,6 +14,8 @@ const X = await import('../../functions/_lib/mcpChange.ts');
 const O = await import('../../functions/_lib/mcpOpenActions.ts');
 const V = await import('../../functions/api/ai-connector/approvals/index.ts');
 const U = await import('./aiApprovalRules.ts');
+const R = await import('../../functions/_lib/mcpRemoval.ts');
+const S = await import('../../functions/_lib/mcpTypedSecret.ts');
 
 /* ---------- 1. the card shows the row's own fields ---------- */
 
@@ -159,4 +161,83 @@ test('a removal whose page answers with the record itself can be proposed, and s
   assert.equal(st.writes.length, 0, 'proposing writes nothing');
   const card = [...st.pending.values()][0].payload.removal;
   assert.ok(card.rows.some(x => x.field === 'unitNumber' && x.now === 'ZZTEST-A-12-03'));
+});
+
+/* ---------- 7. the card says what the handler does ---------- */
+
+test('a removal that takes only part of a record says the record stays, and shows what it sends', async () => {
+  // The clock-out: functions/api/attendance/[id].ts keeps the row, clears the clock-out, and writes the reason.
+  const day = { id: 'ZZTEST-A1', employeeName: 'ZZTEST Siti', workDate: '2026-12-20', clockInAt: '2026-12-20T01:00:00Z', clockOutAt: '2026-12-20T11:00:00Z', note: null };
+  const { st, deps } = erp({ '/api/attendance/ZZTEST-A1': day });
+  const r = await X.proposeChange(deps, { action_id: 'attendance_delete', target: { id: 'ZZTEST-A1' }, changes: { note: 'ZZTEST clocked out on the wrong unit' } });
+  assert.equal(r.ok, true, r.message);
+  const card = [...st.pending.values()][0].payload.removal;
+  assert.equal(card.part, true, 'the day itself stays');
+  assert.match(card.takes, /clock-out/i);
+  assert.doesNotMatch(card.takes, /clock in and clock out/i, 'the card no longer promises the whole day goes');
+  assert.match(card.afterwards, /record itself stays/i);
+  assert.match(r.body.summary, /record itself stays/i);
+  // Every field of the day is marked as staying, not as removed, and the reason this action writes is shown.
+  const by = Object.fromEntries(card.rows.map(x => [x.field, x]));
+  assert.equal(by.clockInAt.after, R.STAYS);
+  assert.equal(by.workDate.after, R.STAYS);
+  assert.equal(by.note.after, 'ZZTEST clocked out on the wrong unit', 'the reason written on the record is on the card');
+  assert.match(r.body.summary, /ZZTEST clocked out on the wrong unit/);
+  assert.ok(!card.rows.some(x => x.after === R.REMOVED), 'nothing is marked removed on a part removal');
+});
+
+test('merging a guest says which guest is kept, and that this one is kept too', async () => {
+  const guest = { id: 'ZZTEST-G1', fullName: 'ZZTEST Jane Dup', email: 'jane@zztest', phone: '+60111111111' };
+  const { st, deps } = erp({ '/api/guests/ZZTEST-G1': guest });
+  const r = await X.proposeChange(deps, { action_id: 'guests_merge', target: { id: 'ZZTEST-G1' }, changes: { intoId: 'ZZTEST-G2' } });
+  assert.equal(r.ok, true, r.message);
+  const card = [...st.pending.values()][0].payload.removal;
+  // The guest at the address is the duplicate, and it is KEPT (hidden, marked merged): never "gone for good".
+  assert.equal(card.permanent, false);
+  assert.equal(card.part, true);
+  assert.doesNotMatch(card.afterwards, /Gone for good/);
+  assert.match(card.takes, /moves? onto the guest kept|hidden from the list/i);
+  // Which guest survives is on the card and in the chat summary.
+  const into = card.rows.find(x => x.field === 'intoId');
+  assert.ok(into, 'the guest kept is a row of the card');
+  assert.equal(into.after, 'ZZTEST-G2');
+  assert.match(r.body.summary, /ZZTEST-G2/);
+});
+
+test('a price, a support request and a bill split take part of the record, not the record', () => {
+  for (const id of ['maintenance_task_types_prices_delete', 'maintenance_issues_support_delete', 'expenses_utilities_bills_split_delete']) {
+    const e = C.catalogEntry(id);
+    assert.equal(e.removal.part, true, `${id}: the record it reads stays`);
+    const card = R.removalCard(e.removal, { id: 'ZZTEST-1', name: 'ZZTEST row', amount: 50 });
+    assert.ok(card.rows.every(x => x.after === R.STAYS), `${id}: its fields are not marked removed`);
+    assert.match(card.afterwards, /record itself stays/i, id);
+  }
+});
+
+/* ---------- 8. a typed secret that is left empty keeps the one the record has ---------- */
+
+test('where the route keeps what it has, an empty box keeps it: nothing is overwritten', async () => {
+  const rule = { kind: 'code', key: 'secret', label: 'New door code or pass key', min: 3, optional: true };
+  assert.equal(S.typedSecretRefusal(rule, ''), null, 'empty is an answer');
+  assert.equal(S.typedSecretRefusal(rule, undefined), null);
+  assert.equal(U.secretNotReady(rule, ''), null, 'and the Approve button agrees');
+  assert.match(S.typedSecretRefusal(rule, '12'), /at least 3 characters/, 'but a short one is still refused');
+  assert.deepEqual(S.withTypedSecret({ label: 'ZZTEST' }, rule, ''), { label: 'ZZTEST' }, 'the route\'s own key is not sent at all');
+  assert.deepEqual(S.withTypedSecret({ label: 'ZZTEST' }, rule, 'ZZ9'), { label: 'ZZTEST', secret: 'ZZ9' });
+  // The two routes whose handler keeps what it has when the field is not sent.
+  for (const id of ['access_credentials_update', 'owners_accounts_update']) {
+    const e = C.catalogEntry(id);
+    assert.equal(e.secret?.optional, true, `${id}: relabelling must not reset the code or the account number`);
+  }
+  // A new record has nothing to keep, so one must be typed.
+  for (const id of ['access_credentials_create', 'owners_accounts_create']) {
+    assert.notEqual(C.catalogEntry(id).secret?.optional, true, `${id}: a new record needs the value typed`);
+  }
+  // And the person is told the box may be left empty, in the chat and on the card.
+  const cred = { id: 'ZZTEST-C1', label: 'ZZTEST front door', kind: 'code', unitNumber: 'ZZTEST-A-12-03' };
+  const { st, deps } = erp({ '/api/access-credentials': { data: [cred] } });
+  const r = await X.proposeChange(deps, { action_id: 'access_credentials_update', target: { id: 'ZZTEST-C1' }, changes: { label: 'ZZTEST back door' } });
+  assert.equal(r.ok, true, r.message);
+  assert.match(r.body.summary, /Leave that box empty/i);
+  assert.equal([...st.pending.values()][0].payload.secret.optional, true);
 });

@@ -63,7 +63,9 @@ export const secretNoun = (kind: SecretRule['kind']) => (kind === 'pin' ? 'PIN' 
 export function typedSecretRefusal(rule: SecretRule | undefined, typed: unknown): string | null {
   const noun = rule ? secretNoun(rule.kind) : 'password';
   if (!rule) return typeof typed === 'string' && typed !== '' ? 'This action does not take a password, PIN or code.' : null;
-  if (typeof typed !== 'string' || typed === '') return `Type the ${noun} to approve this.`;
+  // Where the route keeps what it has when the field is not sent, an empty box means "leave it as it is" (second
+  // recheck, 23 Dec 2026: relabelling an owner's bank account or a door code used to overwrite the real value).
+  if (typeof typed !== 'string' || typed === '') return rule.optional ? null : `Type the ${noun} to approve this.`;
   if (/[\r\n\t]/.test(typed)) return `The ${noun} must be on one line.`;
   // eslint-disable-next-line no-control-regex
   if (/[\u0000-\u001F\u007F-\u009F\u200B\u200E\u200F\u202A-\u202E\uFEFF]/.test(typed)) return `The ${noun} contains a hidden or control character.`;
@@ -75,6 +77,8 @@ export function typedSecretRefusal(rule: SecretRule | undefined, typed: unknown)
 /** The body for the ONE write, with the typed value under the route's own key. The value goes nowhere else. */
 export function withTypedSecret(body: unknown, rule: SecretRule | undefined, typed: string): unknown {
   if (!rule) return body;
+  // Nothing typed on a route that keeps what it has: its key is not sent at all, so the stored value stays.
+  if (rule.optional && (typeof typed !== 'string' || typed === '')) return body;
   const base = body && typeof body === 'object' && !Array.isArray(body) ? (body as Obj) : {};
   return { ...base, [rule.key]: typed };
 }
