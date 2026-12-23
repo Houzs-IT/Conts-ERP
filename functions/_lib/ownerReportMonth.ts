@@ -5,7 +5,7 @@ import { type Env, all } from './db';
 import { loadInputs, withYearToDate, computeMonth, statementSettings, hasActivity, GRR_MONTHLY_FROM, type Query, type UnitMonth } from './ownerStatement';
 import { unitCode } from './ownerReport';
 import { isTenancy } from './revenueModel';
-import { asTrading, isTraded, reportGroupOf, nonRentalUnits, rentOutIncome, reportItems, secondListings } from './unitReport';
+import { asTrading, isTraded, reportGroupOf, nonRentalUnits, tenantRent, reportItems, secondListings } from './unitReport';
 import { contractTypes } from './contractTypes';
 import { monthEndExclusive } from './revenue';
 import { companyLateFor, finalReadiness, monthSteps } from './ownerLocks';
@@ -30,15 +30,24 @@ const UTILITIES = new Set(['electricity', 'water', 'internet', 'sewerage']);
 export async function ownerReportMonth(env: Env, month: string) {
   const q: Query = (sql, ...args) => all(env, sql, ...args);
   const lockable = month >= LOCK_FROM;
-  const [settings, loaded, types, late, statements, revenue, nonRental, rentOut] = await Promise.all([
+  const [settings, loaded, types, late, statements, revenue, nonRental, rentOf] = await Promise.all([
     statementSettings(q), loadInputs(q, `${month}-01`, monthEndExclusive(month)), contractTypes(env),
     // The company's share of late changes to an earlier, locked month that counts this month (part 2b, choice A).
     companyLateFor(env, null, month, month),
     all<{ id: string; owner_id: string; state: string }>(env, 'SELECT id, owner_id, state FROM owner_statements WHERE period_start = ?', `${month}-01`),
     // Revenue waits while the month's Airbnb reservations are still to confirm (Unit report locks, spec goal 4).
     lockable ? unconfirmedRevenue(env, month) : Promise.resolve({ byUnit: new Map<string, number>(), files: 0 }),
-    nonRentalUnits(env), rentOutIncome(env, [month]),
+    nonRentalUnits(env), tenantRent(env, [month]),
   ]);
+  // The rent from a unit's tenants, part of its revenue: a rent to rent's from its contract (owner, 19 Nov 2026), a
+  // long-term let's as the books have received it (chew, 22 Dec 2026: "A 实际收到的钱").
+  const rentOfUnit = (m: UnitMonth) => rentOf(m.unitId, m.terms.model, month);
+  /** The rent from the tenants in a unit's Revenue, for the hover: a long-term let's receipts, a rent to rent's contract. */
+  const rentHint = (m: UnitMonth): string | null => {
+    const r = rentOfUnit(m);
+    if (r.received?.length) return `Rent received ${rmText(r.amount)} (${r.received.length} ${r.received.length === 1 ? 'receipt' : 'receipts'}).`;
+    return r.amount ? `Rent from the tenant ${rmText(r.amount)}, as the contract says.` : null;
+  };
   const inputs = await withYearToDate(q, loaded, month, settings);
   const dated = computeMonth(month, inputs, settings, 'dated');
   // From October 2026 the report shows O2 as the owner's statement takes it, the set the O2 lock keeps (builder check
@@ -75,7 +84,7 @@ export async function ownerReportMonth(env: Env, month: string) {
     const same = (unitId: string, l: { amount: number; description: string }) => before.has(`${m.ownerId}|${unitId}|${l.amount}|${said(l.description)}`);
     const join = (...parts: (string | null | undefined | false)[]) => parts.filter(Boolean).join(' ');
     return {
-      income: join(`${stays} ${stays === 1 ? 'reservation' : 'reservations'}, ${m.nights} ${m.nights === 1 ? 'night' : 'nights'}.`, notReadyText(toConfirm), m.warnings[0]),
+      income: join(`${stays} ${stays === 1 ? 'reservation' : 'reservations'}, ${m.nights} ${m.nights === 1 ? 'night' : 'nights'}.`, rentHint(m), notReadyText(toConfirm), m.warnings[0]),
       cleaning: join(cleans.length ? `${cleans.length} ${cleans.length === 1 ? 'clean' : 'cleans'}, ${rmText(total(cleans))}.` : 'No cleaning charged.',
         ...cleaningChecks({ checkouts, cleaning: total(cleans) }).map(c => `${c}.`)),
       utilities: join(bills.length ? `${some(bills.map(c => `${BILL[c.category] ?? 'Indah Water'} ${rmText(c.amount)}`))}.` : 'No bills yet. They can still be locked: a bill that comes late goes to the next month.',
@@ -94,8 +103,8 @@ export async function ownerReportMonth(env: Env, month: string) {
     ? computeMonth(month, { ...inputs, units: leased.map(asTrading), adjustments: [] }, settings, 'dated').map(t => [t.unitId, t])
     : []);
   const figuresOf = (m: UnitMonth) => (isTraded(m.terms.model) ? trading.get(m.unitId) ?? m : m);
-  // A rent to rent earns the contract's rent-out amount from its tenant as well as any stays (owner, 19 Nov 2026).
-  const rentInOf = (m: UnitMonth) => (m.terms.model === 'master_lease' ? rentOut.get(`${m.unitId}|${month}`) ?? 0 : 0);
+  // A rent to rent and a long-term let earn their tenants' rent as well as any stays (rentOfUnit above).
+  const rentInOf = (m: UnitMonth) => rentOfUnit(m).amount;
   const active = (m: UnitMonth) => hasActivity(figuresOf(m)) || !!rentInOf(m) || m.adjustmentIds.length > 0 || late.has(`${m.unitId}|${month}`);
   // A unit's second listing (A-47-12 (2)) is folded into its main listing's row (src/lib/listingFold.ts), so the main
   // listing is on the report whenever its second listing is.
@@ -118,7 +127,8 @@ export async function ownerReportMonth(env: Env, month: string) {
       group, contractCode: code,
       // No contract: the company's part is not claimed until the contract is added, so it reads 0 (the owner's for now).
       contract: share || none ? 'PS' as const : 'LT' as const, revenue: f.gross + rentIn,
-      // Of the revenue, a rent to rent's rent from its tenant: the P&L leaves the same rent in the ledger out (rentalSplit.ts).
+      // Of the revenue, the rent from the tenants (a rent to rent's, a long-term let's): the P&L leaves the same rent in the
+      // ledger out (rentalSplit.ts), so it counts once.
       rentIn,
       cleaning: sum(c => c.startsWith('cleaning')), utilities: sum(c => UTILITIES.has(c)),
       electricity: sum(c => c === 'electricity'), water: sum(c => c === 'water'), internet: sum(c => c === 'internet'), sewerage: sum(c => c === 'sewerage'),
@@ -146,7 +156,7 @@ export async function ownerReportMonth(env: Env, month: string) {
       o2: m.adjustmentsTotal, nights: f.nights, days: f.days,
       late: lateOf?.amount ?? 0, lateItems: lateOf?.items ?? [],
       // What is in each amount, for the drawer (chew, 3 Dec 2026): each list adds up to its amount above.
-      items: reportItems(f, m, rentIn, settings.miscMonthly),
+      items: reportItems(f, m, rentIn, settings.miscMonthly, rentOfUnit(m).received),
     }];
   });
   // One unit under two listings is one row: its occupancy and owner payout are the unit's (chew, 10 Dec 2026).

@@ -11,7 +11,8 @@
  *
  *  `rentUnits`: every LT and R2R unit. Finance books any tenant's rent on one ledger account, the one LM reads (550-0060),
  *  so the engine asks whose rent each line is: an LT or R2R unit's is not listing management's. It counts once (finance,
- *  21 Dec 2026): `counted` says the split already has the unit's rent, from its rent to rent contract. */
+ *  21 Dec 2026): `counted` says the split already has the unit's rent: a rent to rent's from its contract, a long-term
+ *  let's from these same ledger lines (functions/_lib/unitReport.ts tenantRent). */
 import { overallFigures, type OverallInput, type ReportGroup } from './ownerOverall';
 
 export interface RentUnit { unitId: string; type: 'lt' | 'r2r'; counted: boolean }
@@ -23,8 +24,9 @@ export interface RentalSplit {
   rentUnits: RentUnit[];
 }
 
-/** What the split reads on a Unit report row. `rentIn`: the part of its revenue that is the tenant's rent by a rent to
- *  rent's contract. `unitIds`: a row standing for one unit's two listings (listingFold.ts). */
+/** What the split reads on a Unit report row. `rentIn`: the part of its revenue that is the rent from its tenants (a rent
+ *  to rent's by its contract, a long-term let's as received). `unitIds`: a row standing for one unit's two listings
+ *  (listingFold.ts). */
 export type SplitRow = OverallInput & { group: ReportGroup; unitId: string; unitIds?: readonly string[]; rentIn?: number };
 
 const TYPE: Partial<Record<ReportGroup, 'lt' | 'r2r'>> = { LT: 'lt', RTR: 'r2r' };

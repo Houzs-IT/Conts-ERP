@@ -1,3 +1,10 @@
+-- APPLIED to production on 23 Dec 2026 (10:00 Malaysian time) as migration 0524_lt_cost_locks_keep_company_costs
+-- (migrate-production.yml, --only=0524_lt_cost_locks_keep_company_costs, the dry run first, which had it as the only one
+-- pending), after #1875 was merged. Kept here, not in migrations-pg: a one-off change of production rows;
+-- public.pos_migrations keeps its row. The run ended green. Checked right after (read only): 129 locks filled with 546
+-- costs, the same as counted just before it ran, none of them entered after its lock. On the Unit report the long-term
+-- units' cleaning, utilities and other costs of October and November add up to their expenses again, and November's
+-- income and owners' rent read the same as before it.
 -- A long-term let's cost locks keep the company's costs, so a locked month still shows them on the Unit report.
 --
 -- The Unit report reads a long-term let (LT) as traded: its cleaning, utilities and Add. ded. are the company's costs

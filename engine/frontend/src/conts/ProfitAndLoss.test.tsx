@@ -249,7 +249,7 @@ describe("profit and loss by department", () => {
     expect(amounts["Cleaning charged to the units: the cleaners' pay is on the Cleaning page"]).toBe("20.00");
     expect(amounts["Rental's net profit in the ledger, as on Overall"]).toBe("450.00");
     expect(screen.getByText(/LT has RM 15\.00 of its tenants' rent from 550-0060/)).toBeTruthy();
-    expect(screen.getByText(/RM 25\.00 of R2R rent on 550-0060 is not added again/)).toBeTruthy();
+    expect(screen.getByText(/RM 25\.00 of LT and R2R rent on 550-0060 is not added again/)).toBeTruthy();
   });
 
   it("exports what the page shows: the same tables, a % on the profits alone, and its notes", async () => {

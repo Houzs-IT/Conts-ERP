@@ -7,7 +7,7 @@ import { monthEndExclusive } from '../../_lib/revenue';
 import { companyLateFor } from '../../_lib/ownerLocks';
 import { spreadGuestPaid, type Limits, type UnitMonthInput, type PnlContract } from '../../../src/lib/unitPnl';
 import { foldPnlRows } from '../../../src/lib/listingFold';
-import { asTrading, isTraded, nonRentalUnits, rentOutIncome, secondListings } from '../../_lib/unitReport';
+import { asTrading, isTraded, nonRentalUnits, secondListings, tenantRent } from '../../_lib/unitReport';
 
 /** GET /api/finance/unit-pnl?from=YYYY-MM&to=YYYY-MM — the unit P&L report (plan
  *  docs/superpowers/plans/2026-10-28-unit-pnl.md). For each month, the owner statement engine's figures for every
@@ -42,8 +42,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const q: Query = (sql, ...args) => all(env, sql, ...args);
   const settings = await statementSettings(q);
   const inputs = await loadInputs(q, `${all6[0]}-01`, monthEndExclusive(to));
-  const [computed, nonRental, rentOut] = await Promise.all([
-    computeMonthsWithYearToDate(q, inputs, all6, settings), nonRentalUnits(env), rentOutIncome(env, all6),
+  const [computed, nonRental, rentOf] = await Promise.all([
+    computeMonthsWithYearToDate(q, inputs, all6, settings), nonRentalUnits(env), tenantRent(env, all6),
   ]);
   // Long-term lets and rent to rent read as the company's trading, month by month, as the Unit report's Monthly and
   // Yearly views read them (functions/_lib/ownerReportMonth.ts, functions/api/finance/yearly-report.ts).
@@ -89,8 +89,9 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       // The figures the row is read from: a long-term let's or rent to rent's trading, else its statement.
       const f = isTraded(m.terms.model) ? trading.get(`${m.unitId}|${month}`) ?? m : m;
       const contract: PnlContract = m.terms.model === 'master_lease' ? 'RTR' : isTenancy(m.terms.model) || m.terms.basis === 'fixed_rent' ? 'LT' : 'PS';
-      // A rent to rent earns the contract's rent-out amount from its tenant as well as any stays (owner, 19 Nov 2026).
-      const rentIn = contract === 'RTR' ? rentOut.get(`${m.unitId}|${month}`) ?? 0 : 0;
+      // The rent from its tenants comes in as well as any stays, as on the Unit report: a rent to rent's by its contract
+      // (owner, 19 Nov 2026), a long-term let's as the books received it (unitReport.ts tenantRent).
+      const rentIn = rentOf(m.unitId, m.terms.model, month).amount;
       const lateHere = late.get(`${m.unitId}|${month}`)?.amount ?? 0;
       const paidHere = companyPaid.get(`${m.unitId}|${month}`) ?? 0;
       if (hasActivity(f) || rentIn || lateHere || paidHere) active.add(m.unitId);
