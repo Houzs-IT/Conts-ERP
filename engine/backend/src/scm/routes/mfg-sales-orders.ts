@@ -2441,9 +2441,11 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
      tampered or direct API caller can't bypass. Normalise ONCE here and reuse
      for both the SO snapshot (phone column) and the customer identity key. A
      non-MY / unparseable number keeps its raw form (normalizePhone → null)
-     rather than being rejected — only an empty phone is blocked. */
+     rather than being rejected — only an empty phone is blocked. A project order's draft may wait for it:
+     confirming asks (lib/renovation-new-order.ts, draftContractProblems). */
   const rawPhone = typeof body.phone === 'string' ? body.phone.trim() : '';
-  if (!rawPhone) {
+  const canPhoneWait = body.asDraft === true && !!body.renovation && typeof body.renovation === 'object';
+  if (!rawPhone && !canPhoneWait) {
     return c.json({ error: 'phone_required', reason: 'A phone number is required on every sales order.' }, 400);
   }
   const normPhone = normalizePhone(rawPhone) ?? rawPhone;
@@ -2844,8 +2846,8 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
      change. NOTE: applied on the create path; backend per-line PATCH/override
      re-prices at full sell price (no order context) — re-create to re-apply. */
   /* Owner 2026-06-03 (migration 0144) — resolve the REAL customer identity
-     (find-or-create by name + phone) and stamp it on the SO. Phone is validated
-     above so the key is always complete. Best-effort: an unexpected RPC error
+     (find-or-create by name + phone) and stamp it on the SO. A draft saved
+     without a phone has no key, so it gets no customer yet. Best-effort: an unexpected RPC error
      must not block a paying customer at the counter, so we log it and fall back
      to null (a Phase 2 backfill can repair it). The resolved id flows into the
      SO header (customer_id), the cross-category "same customer" match, and the
@@ -2860,7 +2862,7 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
      placeholders would spawn a phantom customer (and collide every blank shell
      onto one bogus record), so shells skip the upsert; customer_id stays null
      until the rep fills the real name/phone and re-saves. */
-  if (body._scanShell !== true) {
+  if (body._scanShell !== true && normPhone) {
     const { data: resolvedCustomerId, error: customerErr } = await sb.rpc('upsert_customer_by_name_phone', {
       p_name:  customerName,
       p_phone: normPhone,
@@ -2878,7 +2880,7 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
      no debtor). Best-effort like the customer above: a sale is never refused for it, but an order with no customer
      account posts nothing until finance sets one (chew, 29 Oct 2026). */
   let orderDebtorCode: string | null = String(body.debtorCode ?? body.customerCode ?? '').trim() || null;
-  if (!orderDebtorCode && body._scanShell !== true && customerName) {
+  if (!orderDebtorCode && body._scanShell !== true && customerName && normPhone) {
     const d = await ensureDebtor(sb, casCo.companyId, {
       name: customerName, phone: normPhone, email: typeof body.email === 'string' && body.email.trim() ? body.email.trim() : null,
       customerId: orderCustomerId, orderKind: 'STANDARD',
@@ -4281,7 +4283,7 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
        raw "+60 12 345 6789" — normalize once on the server so the DB never
        holds a half-typed format. Falls back to the raw value if normalize
        returns null (e.g. non-MY international numbers we don't recognise). */
-    phone: normPhone,
+    phone: normPhone || null,
     mattress_sofa_sen: mattressSofa,
     bedframe_sen: bedframe,
     accessories_sen: accessories,
