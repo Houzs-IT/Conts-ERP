@@ -20,8 +20,11 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params, 
   const gate = await connectorGate(request, env, false);
   if (gate.response) return gate.response;
   const { session } = gate;
-  const body = await request.json<{ decision?: unknown }>().catch(() => null);
+  const body = await request.json<{ decision?: unknown; secret?: unknown }>().catch(() => null);
   const decision = body?.decision;
+  // The password, PIN or door code the person typed on the card itself (owner, 22 Dec 2026): used for the one write and
+  // dropped. It never reaches the pending row, the audit trail or the AI app.
+  const typed = typeof body?.secret === 'string' ? body.secret : undefined;
   if (decision !== 'approve' && decision !== 'reject') return fail('VALIDATION', 'Choose Approve or Reject.', 422);
   if (!(await changeReady(env))) return fail('NOT_CONFIGURED', 'AI write actions are not set up on this system yet (migration 0475).', 503);
   const id = String(params.id ?? '');
@@ -63,7 +66,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params, 
     finishPending: (cid, outcome, result) => finishPendingAction(env, cid, outcome, result),
     runNamed: (kind, cid, payload) => runApprovedNamed(runner, { label: session.fullName || session.email }, kind, cid, payload),
   };
-  const o = decision === 'approve' ? await approveChange(d, id) : await rejectChange(d, id);
+  const o = decision === 'approve' ? await approveChange(d, id, typed) : await rejectChange(d, id);
   if (!o.ok) return fail(o.status === 429 ? 'LIMIT' : o.status === 404 ? 'NOT_FOUND' : o.status === 409 ? 'CONFLICT' : o.status === 403 ? 'FORBIDDEN' : 'FAILED', o.message ?? 'Not done.', o.status >= 400 ? o.status : 400);
   return json({ ok: true, message: String(o.body?.message ?? 'Done.') });
 };
