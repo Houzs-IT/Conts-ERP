@@ -45,6 +45,7 @@ import { requestPayments, type PvRef } from './request-vouchers';
 import { billDraftVouchers } from './finance-waiting';
 import { billColumns } from './already-booked';
 import { OFFICIAL_DOC_COLS, requestFormalInvoice, type OfficialDocRow } from './formal-invoice';
+import { syncUtilityCostBestEffort } from './utility-accrual';
 
 export { makeRequestApInvoiceHandler };
 
@@ -287,6 +288,8 @@ export const submitRequestHandler = async (c: Ctx): Promise<Response> => {
   if (fr.error) return fail(fr.error.message);
   const rv = await saveRecoveries(sb, id, form.recover, staff.userId);
   if (rv) return fail(rv);
+  /* A line on a utility accrual is a utility bill: its cost stands from now (utility-accrual.ts). */
+  await syncUtilityCostBestEffort(sb, id);
   return c.json({ id, requestNo: row.request_no, renoReview }, 201);
 };
 
@@ -357,6 +360,7 @@ export const resubmitRequestHandler = async (c: Ctx): Promise<Response> => {
     await sb.from('payment_request_files').delete().in('id', dropped.map(f => f.id));
     await removeFiles(bucket, dropped.map(f => f.r2_key));
   }
+  await syncUtilityCostBestEffort(sb, r.id);
   return c.json({ id: r.id, requestNo: r.request_no, renoReview }, 200);
 };
 
@@ -383,6 +387,7 @@ export const withdrawRequestHandler = async (c: Ctx): Promise<Response> => {
   if (!(await claimRequest(sb, r.id, from, { status: 'WITHDRAWN' }))) return refused();
   /* Claimed; a voucher made in the meantime wins, and the request goes back. */
   if (live(await vouchersOf(sb, co.companyId, r.id)).length > 0) { await claimRequest(sb, r.id, 'WITHDRAWN', { status: from }); return refused(); }
+  await syncUtilityCostBestEffort(sb, r.id);
   return c.json({ ok: true });
 };
 
@@ -494,6 +499,8 @@ export const rejectRequestHandler = async (c: Ctx): Promise<Response> => {
     await claimRequest(sb, r.id, 'REJECTED', { status: 'SUBMITTED', reason: null, decided_by: null, decided_at: null });
     return refused();
   }
+  /* Turned back: a utility bill's cost goes, from the month it was in (utility-accrual.ts). */
+  await syncUtilityCostBestEffort(sb, r.id);
   return c.json({ ok: true });
 };
 

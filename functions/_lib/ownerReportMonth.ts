@@ -62,13 +62,15 @@ export async function ownerReportMonth(env: Env, month: string) {
   const prev = previousMonth(month);
   const before = new Set(inputs.adjustments.filter(a => a.occurred_on.slice(0, 7) === prev).map(a => `${a.owner_id}|${a.unit_id ?? ''}|${Number(a.amount)}|${said(a.description)}`));
   const dayOf = (d: string) => `${Number(d.slice(8, 10))} ${monthLabel(d.slice(0, 7)).slice(0, 3)}`;
-  /** What is in each lockable amount of a unit's month, in a sentence or two (the hover on the Unit report). */
-  const hintsFor = (m: UnitMonth): Partial<Record<Stage, string>> => {
+  /** What is in each lockable amount of a unit's month, in a sentence or two (the hover on the Unit report). `f`: the
+   *  figures its row shows (figuresOf), whose costs the hover lists: a long-term let's are the company's, so its statement
+   *  `m` has none and the hover said "No cleaning charged." beside the cleaning its row shows. */
+  const hintsFor = (m: UnitMonth, f: UnitMonth = m): Partial<Record<Stage, string>> => {
     const total = (cs: { amount: number }[]) => cs.reduce((n, c) => n + Number(c.amount), 0);
     const stays = m.lines.filter(l => l.type === 'gross' && l.category === 'hospitality').length;
     const checkouts = inputs.stays.filter(s => s.unit_id === m.unitId && s.check_out >= start && s.check_out < endEx).length;
     const toConfirm = revenue.byUnit.get(m.unitId) ?? 0;
-    const cleans = m.stageCosts.cleaning, bills = m.stageCosts.utilities, other = m.stageCosts.additional;
+    const cleans = f.stageCosts.cleaning, bills = f.stageCosts.utilities, other = f.stageCosts.additional;
     const o2 = m.lines.filter(l => l.type === 'adjustment' && (l.category === 'owner_credit' || l.category === 'owner_charge'));
     const same = (unitId: string, l: { amount: number; description: string }) => before.has(`${m.ownerId}|${unitId}|${l.amount}|${said(l.description)}`);
     const join = (...parts: (string | null | undefined | false)[]) => parts.filter(Boolean).join(' ');
@@ -116,6 +118,8 @@ export async function ownerReportMonth(env: Env, month: string) {
       group, contractCode: code,
       // No contract: the company's part is not claimed until the contract is added, so it reads 0 (the owner's for now).
       contract: share || none ? 'PS' as const : 'LT' as const, revenue: f.gross + rentIn,
+      // Of the revenue, a rent to rent's rent from its tenant: the P&L leaves the same rent in the ledger out (rentalSplit.ts).
+      rentIn,
       cleaning: sum(c => c.startsWith('cleaning')), utilities: sum(c => UTILITIES.has(c)),
       electricity: sum(c => c === 'electricity'), water: sum(c => c === 'water'), internet: sum(c => c === 'internet'), sewerage: sum(c => c === 'sewerage'),
       additional: sum(c => c === 'additional'), misc: sum(c => c === 'misc'),
@@ -129,7 +133,7 @@ export async function ownerReportMonth(env: Env, month: string) {
       steps: STAGES.filter(s => onStep.get(m.unitId)?.has(s)),
       locks: Object.fromEntries(Object.entries(locks).map(([s, l]) => [s, { by: l!.locked_by_name, at: l!.locked_at }])),
       toConfirm: revenue.byUnit.get(m.unitId) ?? 0,
-      hints: lockable ? hintsFor(m) : {},
+      hints: lockable ? hintsFor(m, f) : {},
       // A long-term let's owner base is the rent its statement pays (by the tenancy's days, as locked); a master lease's, the fixed rent.
       ltGrr: none ? 0 : isTenancy(m.terms.model) ? m.payoutBeforeAdjustments : !share ? f.fixedRent : f.terms.model === 'management_guarantee' ? f.guarantee : 0,
       // A yearly guarantee (PS YGRR): the top-up its tracker pays this month, in its own Top-up column, so Owner payout (and

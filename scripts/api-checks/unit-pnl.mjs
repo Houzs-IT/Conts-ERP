@@ -52,6 +52,35 @@ if (mar && apr) {
       JSON.stringify({ a, gp: b?.gp, ownerBase: b?.ownerBase }));
   }
 }
+// A long-term let and a rent to rent are in the report too, as the company's trading against the owner's rent, read as
+// the Unit report reads them: the costs are the company's, the owner gets the rent, and a rent to rent's tenant's rent is
+// income (chew, 22 Dec 2026). A showroom or warehouse is the company's own use and stays out.
+for (const [model, kind] of [['long_term', 'LT'], ['master_lease', 'RTR']]) {
+  await db(`UPDATE owner_contracts SET revenue_model = $2, grr_amount = 150000, rent_out_amount = $3 WHERE id = $1`, CONTRACT, model, kind === 'RTR' ? 100_000 : 0);
+  const t = await call('GET', '/api/finance/unit-pnl?from=2029-03&to=2029-04');
+  const mine = (t.json?.rows ?? []).filter(x => x.unitId === unit.id);
+  const listed = (t.json?.units ?? []).find(x => x.id === unit.id);
+  check(`${kind}: the unit is in the report as ${kind}`, mine.length === 2 && mine.every(x => x.contract === kind) && listed?.contract === kind,
+    JSON.stringify({ rows: mine.map(x => x.contract), listed: listed?.contract }));
+  const tMar = mine.find(x => x.month === '2029-03');
+  check(`${kind}: its electricity is the company's cost`, tMar?.electricity === 5_000 && tMar?.ownerPct === 0, JSON.stringify(tMar));
+  if (kind === 'RTR') check('RTR: the tenant pays the contract\'s rent-out amount, in the guest total and the income', tMar?.guestPaid === 30_001 + 100_000 && tMar?.gross >= 100_000, JSON.stringify(tMar));
+  for (const m of ['2029-03', '2029-04']) {
+    const o = await call('GET', `/api/portfolio/owner-report?month=${m}`);
+    const ours = mine.find(x => x.month === m), theirs = (o.json?.rows ?? []).find(x => x.unitId === unit.id);
+    const a = ours && pnl(ours), b = theirs && overallFigures(theirs);
+    check(`${kind} ${m}: operating profit, the owner's rent and company result equal the Overall unit report`,
+      !!a && !!b && a.operating === b.gp && a.owner === b.ownerBase && a.company === b.gainLoss, JSON.stringify({ a, gp: b?.gp, ownerBase: b?.ownerBase, gainLoss: b?.gainLoss }));
+  }
+}
+await db(`UPDATE owner_contracts SET revenue_model = 'management', grr_amount = 0, rent_out_amount = 0 WHERE id = $1`, CONTRACT);
+const [{ purpose: purposeBefore } = {}] = await db(`SELECT purpose FROM units WHERE id = $1`, unit.id);
+await db(`UPDATE units SET purpose = 'showroom' WHERE id = $1`, unit.id);
+r = await call('GET', '/api/finance/unit-pnl?from=2029-03&to=2029-04');
+check('a showroom is not in the report, and is counted as left out', r.status === 200 && !(r.json?.rows ?? []).some(x => x.unitId === unit.id)
+  && !(r.json?.units ?? []).some(x => x.id === unit.id) && (r.json?.excluded ?? 0) >= 1, JSON.stringify({ excluded: r.json?.excluded }));
+await db(`UPDATE units SET purpose = $2 WHERE id = $1`, unit.id, purposeBefore ?? 'rental');
+
 const r0 = await call('GET', '/api/finance/unit-pnl?from=2029-03&to=2029-04');
 r = await call('GET', '/api/finance/unit-pnl?from=2028-01&to=2029-04');
 check('the three months before the range come for the checks', Array.isArray(r0.json?.lookBack), JSON.stringify(Object.keys(r0.json ?? {})));

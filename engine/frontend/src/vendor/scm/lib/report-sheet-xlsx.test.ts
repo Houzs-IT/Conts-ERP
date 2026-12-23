@@ -67,6 +67,30 @@ describe('sheetMatrix', () => {
     expect(rowCells({ kind: 'row', depth: 1, label: 'x', cells: [null] }, [{ label: 'T', kind: 'text' }])[1]).toMatchObject({ value: '-' });
   });
 
+  /* Conts: an account's name longer than the column was cut off by the amount beside it. */
+  it('widens the name column for a long name, up to a limit; a heading over the figures and the notes do not count', () => {
+    const named = (label: string, cells: number[] = [100, 5]): ReportSheet => ({ ...sheet, tables: [{ ...sheet.tables[0]!, rows: [{ kind: 'row', depth: 2, label, cells }] }] });
+    expect(columnWidths(named('X'.repeat(50)))[0]).toEqual({ width: 62 });
+    expect(columnWidths(named('X'.repeat(90)))[0]).toEqual({ width: 80 });
+    expect(columnWidths(named('X'.repeat(90), []))[0]).toEqual({ width: 46 });
+  });
+
+  /* Conts: the P&L's statement with a small table under it (By department; Compared with the ledger). */
+  it('titles a side table over its names, keeps every amount in a wide column, and stands a dash to the right', () => {
+    const two: ReportSheet = {
+      ...sheet,
+      tables: [
+        { columns: [{ label: 'Nov 2026', kind: 'amount' }, { label: '%', kind: 'pct', beside: true }, { label: 'Oct 2026', kind: 'amount' }, { label: '%', kind: 'pct', beside: true }], rows: [{ kind: 'row', depth: 1, label: 'Rental (Cost)', cells: ['–', '', 500, ''] }] },
+        { side: true, title: 'By department', columns: [{ label: 'Income', kind: 'amount' }, { label: 'Net profit', kind: 'amount' }], rows: [{ kind: 'net', depth: 0, label: 'Overall', cells: [100, -100] }] },
+      ],
+    };
+    expect(columnWidths(two)).toEqual([{ width: 46 }, { width: 14 }, { width: 14 }, { width: 14 }, { width: 9 }]);
+    const m = sheetMatrix(two);
+    expect(m[4]!.slice(1).map((c) => [c?.value, c?.align])).toEqual([['–', 'right'], ['', 'right'], [5, 'right'], ['', 'right']]);
+    expect(m[6]!.map((c) => c?.value)).toEqual(['By department', 'Income', 'Net profit']);
+    expect(rowCells({ kind: 'row', depth: 0, label: 'x', cells: ['Paid'] }, [{ label: 'T', kind: 'text' }])[1]).not.toHaveProperty('align');
+  });
+
   it('writes a workbook Excel reads back — the values in their cells, the amounts as numbers', async () => {
     const writeXlsxFile = (await import('write-excel-file')).default;
     const blob = await writeXlsxFile(sheetMatrix(sheet), { sheet: sheetName(sheet.title), columns: columnWidths(sheet), stickyRowsCount: 4, stickyColumnsCount: 1 });

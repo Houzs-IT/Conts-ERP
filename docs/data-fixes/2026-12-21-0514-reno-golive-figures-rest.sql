@@ -1,3 +1,12 @@
+-- APPLIED to production on 21 Dec 2026 (19:54 Malaysian time) as migration 0514_reno_golive_figures_rest
+-- (migrate-production.yml, --only, the dry run first, which had it as the only one pending), after #1859 was merged. Kept
+-- here, not in migrations-pg: a one-off change of production rows; public.pos_migrations keeps its row. The run ended green:
+-- "0514: 26 contracts corrected; moved 6, posted 4, taken_back 12". No program file changed, so nothing was deployed.
+-- Confirmed before it ran: the owner, 21 Dec 2026, to the list of the 26, then to merging #1859.
+-- Checked after (read only): the 22 entries are posted and balance, and every contra is paired with its original; 25 accounts
+-- hold exactly what is left to bill of their contract, the 26th that and the variation order its sales order does not have; the
+-- other 151 renovation contracts, their bills and every payment read as before; the app's own code reads all 177 as the trial
+-- did; four live sales orders and Renovation projects show the new figures.
 -- 0514_reno_golive_figures_rest: the 26 old renovation contracts left whose go-live figures do not agree with AutoCount's
 -- books are put right together. The owner, 21 Dec 2026: "一次改完", to the list of the 26.
 --
@@ -27,7 +36,6 @@
 -- not AutoCount's or its own, or does not come to its sales order; when the figures are not the ones checked on production on
 -- 21 Dec 2026 (one fingerprint; a variation order posted since does not matter); or when, at the end, an account does not hold
 -- what is left to bill of its contract. On an empty database it does nothing.
--- A one-off change of production rows: once applied it moves to docs/data-fixes.
 --
 -- REVERSAL, in one transaction, while none of the 26 is billed (what is billed after this carries on from the new figures):
 --   update scm.reno_so_contracts c set billed_before_golive_sen = (h.was->>'billed_before_golive_sen')::bigint,

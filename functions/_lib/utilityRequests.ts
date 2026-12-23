@@ -18,8 +18,9 @@ const HAS_PARTS = 'EXISTS (SELECT 1 FROM expenses p WHERE p.split_of = e.id)';
 const PAY_SEN = `(CASE WHEN ${HAS_PARTS} THEN (SELECT coalesce(sum(${PART_SEN('x')}), 0) FROM expenses x WHERE (x.id = e.id OR x.split_of = e.id) AND NOT coalesce(x.owner_paid, false))
   ELSE coalesce(s.bill_sen, e.amount + coalesce((SELECT -sum(o.amount) FROM owner_adjustments o WHERE o.expense_id = e.id AND o.kind = 'charge'), 0)) END)`;
 
-/** billDate: the day the bill's expense belongs to: the end of its printed period, else its bill date as entered (chew,
- *  16 Nov 2026: the engine books the expense against the accrual on it when the bill is paid). */
+/** billDate: the day the bill's cost is booked on: its own date, in the month the bill is for, not the end of its printed
+ *  period (chew: 水电费的月份就跟回正确的月份，付款就跟回付款的月份; a wifi period running into the next month stays in the bill's month). The
+ *  engine books the cost against the accrual when the bill is sent (engine conts/utility-accrual.ts). */
 export interface RequestBill { expenseId: string; unitId: string; kind: string; billMonth: string; billDate: string | null; dueDate: string | null; accountNo: string | null; amountSen: number }
 
 /** The bills among `expenseIds` still to be sent for payment, by provider: utility bills not paid by the owner, above
@@ -30,7 +31,7 @@ export interface RequestBill { expenseId: string; unitId: string; kind: string; 
 export async function billsToRequest(env: Env, expenseIds: string[], provider?: string): Promise<{ provider: string; bills: RequestBill[] }[]> {
   if (!expenseIds.length) return [];
   const rows = await all<{ id: string; unit_id: string; category: string; incurred_on: string; bill_date: string | null; due_date: string | null; reference: string | null; amount: number; provider: string | null }>(env, `
-    SELECT e.id, e.unit_id, e.category, e.incurred_on, left(coalesce(e.period_to::text, e.incurred_on::text), 10) AS bill_date, left(s.due_date::text, 10) AS due_date, e.reference, ${PAY_SEN} AS amount,
+    SELECT e.id, e.unit_id, e.category, e.incurred_on, left(e.incurred_on::text, 10) AS bill_date, left(s.due_date::text, 10) AS due_date, e.reference, ${PAY_SEN} AS amount,
            coalesce(nullif(s.provider, ''), (SELECT a.provider FROM unit_utility_accounts a WHERE a.unit_id = e.unit_id AND a.kind = e.category AND a.account_no = e.reference
              AND coalesce(a.provider, '') <> '' ORDER BY a.created_at LIMIT 1)) AS provider
     FROM expenses e LEFT JOIN utility_bill_scans s ON s.expense_id = e.id
@@ -72,7 +73,7 @@ export async function requestState(env: Env, requestId: string): Promise<{ id: s
  *  go of the request once it has gone out again. */
 export async function billsOnRequest(env: Env, requestId: string): Promise<{ bills: RequestBill[]; off: string[] }> {
   const rows = await all<{ id: string; unit_id: string; category: string; incurred_on: string; bill_date: string | null; due_date: string | null; reference: string | null; amount: number; owner_paid: boolean; split_of: string | null }>(env, `
-    SELECT e.id, e.unit_id, e.category, e.incurred_on, left(coalesce(e.period_to::text, e.incurred_on::text), 10) AS bill_date, left(s.due_date::text, 10) AS due_date, e.reference, ${PAY_SEN} AS amount, (NOT ${HAS_PARTS} AND e.owner_paid) AS owner_paid, e.split_of
+    SELECT e.id, e.unit_id, e.category, e.incurred_on, left(e.incurred_on::text, 10) AS bill_date, left(s.due_date::text, 10) AS due_date, e.reference, ${PAY_SEN} AS amount, (NOT ${HAS_PARTS} AND e.owner_paid) AS owner_paid, e.split_of
     FROM expenses e LEFT JOIN utility_bill_scans s ON s.expense_id = e.id
     WHERE e.payment_request_id = ? ORDER BY e.incurred_on, e.unit_id, e.category, e.id`, requestId);
   const bills: RequestBill[] = [], off: string[] = [];

@@ -15,8 +15,14 @@ export const LINE_LABEL: Record<LineKey, string> = {
 export const COST_KEYS = ['fees', 'cleaning', 'electricity', 'water', 'internet', 'sewerage', 'other', 'misc'] as const;
 export type CostKey = typeof COST_KEYS[number];
 
+/** The unit's contract that month: profit share (PS), long term (LT: a long-term let, or a fixed rent), or rent to rent
+ *  (RTR). LT and RTR pay the owner a rent and keep what the unit earns. */
+export type PnlContract = 'PS' | 'LT' | 'RTR';
+/** The contracts as the Unit report names its groups (ownerOverall.ts GROUP_NAME). */
+export const PNL_CONTRACT_LABEL: Record<PnlContract, string> = { PS: 'Profit sharing', LT: 'Long term', RTR: 'Rent to rent' };
+
 export interface UnitMonthInput {
-  unitId: string; month: string; contract: 'LT' | 'PS';
+  unitId: string; month: string; contract: PnlContract;
   /** What guests paid for the month's nights; `guestPaidMissing`: a stay had no amount and its payout stood in. */
   guestPaid: number; guestPaidMissing: boolean;
   /** The owner statement's gross: what the stays paid out. */
@@ -29,7 +35,7 @@ export interface UnitMonthInput {
   /** The company's share of late changes to an earlier, locked month that counts this month (part 2b). 0 when absent. */
   late?: number;
   /** A row standing for one unit's two listings: the owner's portion the statement pays for the two together
-   *  (listingFold.ts foldedOwnerBase). Absent: the higher of GP x owner % and the guarantee (PS), or the rent (LT). */
+   *  (listingFold.ts foldedOwnerBase). Absent: the higher of GP x owner % and the guarantee (PS), or the rent (LT, RTR). */
   ownerBaseSen?: number;
 }
 export type Pnl = Record<LineKey, number>;
@@ -38,12 +44,12 @@ export type Pnl = Record<LineKey, number>;
 const roundSen = (x: number): number => Math.sign(x) * Math.round(Number(Math.abs(x).toFixed(6)));
 
 const gpOf = (i: UnitMonthInput): number => i.gross - (i.cleaning + i.electricity + i.water + i.internet + i.sewerage + i.other + i.misc);
-/** PS: GP x owner %; LT: 0. */
+/** PS: GP x owner %; LT and RTR: 0. */
 export const ownerShareOf = (i: UnitMonthInput): number => (i.contract === 'PS' ? roundSen((gpOf(i) * i.ownerPct) / 100) : 0);
 
 export function pnl(i: UnitMonthInput): Pnl {
   const gp = gpOf(i);
-  // PS: the higher of GP x owner % and the guarantee; LT: the fixed rent.
+  // PS: the higher of GP x owner % and the guarantee; LT and RTR: the rent.
   const owner = i.ownerBaseSen ?? (i.contract === 'PS' ? Math.max(ownerShareOf(i), i.ltGrr) : i.ltGrr);
   return {
     guestPaid: i.guestPaid, fees: i.guestPaid - i.gross, cleaning: i.cleaning, electricity: i.electricity, water: i.water,

@@ -18,9 +18,11 @@ import {
 import { monthEndExclusive } from './revenue';
 import { modelOf } from './revenueModel';
 import { finalMonthsFor } from './expenses';
+import { asTrading, isTraded } from './unitReport';
 import {
   type Stage, STAGES, LATE_STAGES, openMonthAfter, planLate, planUnlock, carriedText, companyCarriedText, companyFigure, lateLabel, lateText, monthLabel, lockable,
   lateShares, stageName, notReadyText, type PostedLate, type FinalUnit, LOCK_FROM, finalWaiting, unlockFinalPlan, finalUnlockText, carriesLate, lateFromOf,
+  COST_STAGES,
 } from './stageLocks';
 
 export interface LockRow { id: string; month: string; unit_id: string; stage: Stage; locked_by_name: string; locked_at: string }
@@ -200,6 +202,15 @@ export async function lockStage(env: Env, who: { userId: string; fullName: strin
     // statement being built now would take its owner adjustments (O2).
     const statementOf = new Map(statements.map(s => [s.owner_id, s.id]));
     const rows = stage === 'income' ? [] : computeMonth(month, inputs, settings, stage === 'o2' ? 'open' : 'dated', ownerId => statementOf.get(ownerId) ?? null);
+    // A long-term let deducts none of its costs from the owner, so its statement has none to keep: they are the company's
+    // (chew, 21 Dec 2026: "照理，它的清洁费、水电费全部都是我们公司自己承担"). Its cost lock keeps them as the Unit report
+    // shows them, the unit read as traded (ownerReportMonth.ts, unitReport.ts asTrading), so the locked month still shows
+    // them; it kept nothing before, and a locked month read 0 (migration 0524 fills the locks taken that way). The owner's
+    // statement is the same either way: it never takes a long-term let's costs (ownerStatement.ts computeUnitMonth).
+    const costStage = (COST_STAGES as readonly Stage[]).includes(stage);
+    const traded = costStage ? inputs.units.filter(u => ticked.has(u.id) && rows.some(r => r.unitId === u.id && isTraded(r.terms.model))) : [];
+    const tradingOf = new Map((traded.length ? computeMonth(month, { ...inputs, units: traded.map(asTrading), adjustments: [] }, settings, 'dated') : [])
+      .map(t => [t.unitId, t]));
     const notLockable: string[] = [], final: string[] = [], notReady: { unitId: string; reason: string }[] = [];
     const toLock: { id: string; unit_id: string; frozen: unknown }[] = [];
     for (const u of inputs.units) {
@@ -212,7 +223,7 @@ export async function lockStage(env: Env, who: { userId: string; fullName: strin
       const m = rows.find(r => r.unitId === u.id);
       const frozen = stage === 'income' ? freezeIncome(u.id, month, inputs.stays, terms)
         : stage === 'o2' ? freezeO2(m!, inputs.adjustments)
-        : stage === 'misc' ? freezeMisc(m!) : freezeCosts(m!, stage);
+        : stage === 'misc' ? freezeMisc(m!) : freezeCosts(tradingOf.get(u.id) ?? m!, stage);
       toLock.push({ id: `lock-${crypto.randomUUID()}`, unit_id: u.id, frozen });
     }
     // ON CONFLICT: a unit locked by someone else a moment ago counts as already locked.

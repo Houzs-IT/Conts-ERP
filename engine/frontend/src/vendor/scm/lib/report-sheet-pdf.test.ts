@@ -6,7 +6,7 @@
    page a sheet prints on. */
 import { describe, expect, it } from 'vitest';
 import type { ReportSheet, SheetTable } from './report-sheet';
-import { isLandscape, pageFor, printedColumns, printedStyle, printedTable } from './report-sheet-pdf';
+import { columnRoom, isLandscape, pageFor, printedColumns, printedStyle, printedTable, sideFit } from './report-sheet-pdf';
 
 const monthly: SheetTable = {
   columns: [
@@ -70,5 +70,40 @@ describe('the printed table', () => {
     expect(isLandscape({ ...base, tables: [cols(5)] })).toBe(true);
     /* Two months with a % beside each still print as two columns — upright. */
     expect(isLandscape({ ...base, tables: [monthly] })).toBe(false);
+  });
+
+  /* Conts: the fiscal year to date prints any number of months from one to twelve, a % beside each amount. */
+  it('takes the wider paper from eight columns with a % beside each', () => {
+    const months = (n: number): ReportSheet => ({
+      title: 'P&L', subtitle: '', meta: [], tables: [{ columns: Array.from({ length: n }, () => [monthly.columns[2]!, monthly.columns[3]!]).flat(), rows: [] }],
+    });
+    expect(pageFor(months(7)).format).toBe('a4');
+    expect(pageFor(months(8)).format).toBe('a3');
+  });
+
+  it('lets the names give way to the figures, so that no amount breaks onto a second line', () => {
+    const upright = pageFor({ title: '', subtitle: '', meta: [], tables: [{ columns: Array(4).fill({ label: '', kind: 'amount' }), rows: [] }] });
+    expect(columnRoom(upright, 182, [28, 28, 28, 28])).toEqual({ labelW: 62 });
+    expect(columnRoom(upright, 182, [34, 31, 31, 34])).toEqual({ labelW: 52 });
+    expect(columnRoom(upright, 182, [40, 40, 40, 40])).toEqual({ labelW: 45 });
+    const sideways = pageFor({ title: '', subtitle: '', meta: [], tables: [{ columns: Array(7).fill({ label: '', kind: 'amount' }), rows: [] }] });
+    expect(columnRoom(sideways, 269, Array(7).fill(20))).toEqual({ labelW: 80, figureW: 27 });
+    expect(columnRoom(sideways, 269, [20, 20, 28, 20, 20, 20, 20])).toEqual({ labelW: 73, figureW: 28 });
+  });
+
+  /* Conts: a one-month P&L with By department under it (six figures a row) stays an upright statement. */
+  it('leaves the paper to the report\'s own table, and fits a side table on it with its title over the names', () => {
+    const cols = (n: number): SheetTable => ({ side: true, title: 'By department', columns: Array.from({ length: n }, (_, i) => ({ label: `c${i}`, kind: 'amount' as const })), rows: [] });
+    const sheet: ReportSheet = { title: 'P&L', subtitle: '', meta: [], tables: [monthly, cols(6)] };
+    expect(isLandscape(sheet)).toBe(false);
+    expect(printedTable(cols(1)).head).toEqual(['By department', 'c0']);
+    const portrait = pageFor(sheet);
+    for (const n of [1, 6, 7]) {
+      const fit = sideFit(cols(n), portrait, 182);
+      expect(fit.labelW + n * fit.figureW).toBeCloseTo(182);
+      expect(fit.figureW).toBeGreaterThanOrEqual(20);
+      expect(fit.fontSize).toBe(n > 4 ? 7 : 8.5);
+    }
+    expect(sideFit(cols(1), portrait, 182)).toMatchObject({ figureW: 38, labelW: 144 });
   });
 });
