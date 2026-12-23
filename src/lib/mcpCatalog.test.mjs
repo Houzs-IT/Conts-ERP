@@ -157,7 +157,8 @@ test('owner 22 Dec 2026: accounts, access, PINs, bank details and money are OPEN
   ]) assert.equal(tierOf(m, p), 'high', `${m} ${p}`);
   // Owner, 23 Dec 2026: an opened route whose handler deletes rows, with no card to show which ones and no vetted
   // allowance in mcpWriteOverrides.ts, is SHUT again. src/lib/mcpRecheck.test.mjs holds the whole rule.
-  for (const id of ['users_create', 'users_update', 'user_access_set', 'users_access_set', 'user_category_access_set',
+  // user_access_set is open again since 24 Dec 2026: it carries a card naming each permission it takes off the person.
+  for (const id of ['users_create', 'users_update', 'users_access_set', 'user_category_access_set',
     'departments_update', 'department_category_access_set', 'housekeeping_cleaners_access',
     'maintenance_technicians_access', 'reservations_import', 'import_hostplatform_create']) {
     const e = C.catalogEntry(id);
@@ -1088,7 +1089,8 @@ test('no delete: every handler that runs DELETE FROM or a soft delete is never, 
   // Owner, 23 Dec 2026: and they are shut again, because nothing on the card says which of those rows disappear.
   // PUT /api/leaves/holidays is open again since 24 Dec 2026: it now carries a card naming every day the sent list
   // leaves out (src/lib/mcpRecheck.test.mjs). The rest still have none.
-  for (const k of ['PUT /api/working-hours', 'PUT /api/penalties/:id', 'POST /api/maintenance/issues/:id/complete']) {
+  // PUT /api/working-hours is open again since 24 Dec 2026, with a card naming every row its "removed" list drops.
+  for (const k of ['PUT /api/penalties/:id', 'POST /api/maintenance/issues/:id/complete']) {
     const [m, p] = k.split(' ');
     const e = C.CATALOG.find(x => x.method === m && x.path === p);
     assert.equal(e.tier, 'excluded', k);

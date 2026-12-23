@@ -47,8 +47,10 @@ export interface RemovalRule {
    * each of those rows with its own fields, so the person sees exactly what disappears before approving.
    */
   readonly set?: {
-    /** The field that pairs a read row with a sent one: the date of a holiday, the id of a line. */
+    /** The field that names a row of the read on the card: the date of a holiday, the area of a permission. */
     readonly key: string;
+    /** Whether this row of the read is one the write would take away, judged against the body it would send. */
+    readonly goes: (row: Record<string, unknown>, body: unknown) => boolean;
     /** Only these rows of the read can go; the rest the handler never touches. */
     readonly scope?: (row: Record<string, unknown>) => boolean;
     /** What `scope` leaves out, in plain words, so the card can say what is NOT at stake. */
@@ -133,6 +135,19 @@ function patternCovers(pattern: string, path: string): boolean {
 
 /* ---------- what the owner opened ---------- */
 
+/** The rows of a body, whether it is the list itself or a list under a key. */
+const asRows = (body: unknown, key?: string): Record<string, unknown>[] => {
+  const v = key && body && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>)[key] : body;
+  return Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x)) : [];
+};
+/** A value as plain text, for pairing a read row with a sent one. */
+const str = (v: unknown) => String(v ?? '');
+/** A list of plain ids the body sends under a key ({ removed: ["a", "b"] }). */
+const idsSent = (body: unknown, key: string): string[] => {
+  const v = body && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>)[key] : null;
+  return Array.isArray(v) ? v.map(str) : [];
+};
+
 const PERMANENT = true;
 const KEPT = false;
 /** The six groups of the 22 Dec 2026 decision, for the reason line. */
@@ -159,6 +174,21 @@ const WHY = {
  * properly is its own piece of work; until then the ERP is where they are done. docs/AI-CONNECTOR.md lists them.
  */
 export const UNCARDED_DELETE_REASON = 'Its handler deletes rows and there is no card to show you which ones, so what would disappear could not be put in front of you before it ran. Do it in the ERP.';
+
+/**
+ * Of the 34 shut on 23 Dec 2026, these five cannot be given a card at all, checked one by one on 24 Dec 2026 against
+ * their handlers. They stay shut, and this says why, so nobody re-opens one on the assumption it was merely skipped.
+ */
+export const CANNOT_BE_CARDED: readonly (readonly [string, string])[] = [
+  ['POST /api/import/hostplatform', 'what it deletes (guest records it splits apart, the payments of the last workbook run, the lines of the statements it rewrites) depends entirely on the rows in the file, and nothing can be read before it runs to say which'],
+  ['POST /api/import/hostplatform-api', 're-plans the cleaning and pass-key jobs of whatever stays the other system returns, so which jobs disappear is not known until it has run'],
+  ['POST /api/integrations/sync', // vocab-ok: an address, not prose
+    'what goes is the channel queue\'s own messages waiting to send and the ones it could not send, and no page reads that queue back row by row'],
+  ['POST /api/integrations/:provider/sync', // vocab-ok: an address, not prose
+    'the same queue, for one channel'],
+  ['POST /api/integrations/channex/full-sync', // vocab-ok: an address, not prose
+    'the same queue, plus the old call log it clears as it goes'],
+] as const;
 
 export const NO_RECORD_PAGE_REASON = 'It changes one account, its access or its PIN, and no page shows the AI that record, so it could not be read and put in front of you before it ran. Do it in the ERP.';
 
@@ -240,7 +270,7 @@ export const OPEN_RULES: Readonly<Record<string, OpenRule>> = {
   'POST /api/users': action(WHY.accounts),
   'PATCH /api/users/:id': action(WHY.accounts),
   'PUT /api/users/access': action(WHY.accounts),
-  'PUT /api/users/:id/access': action(WHY.accounts),
+  // 'PUT /api/users/:id/access' is further down, with the card that names each permission it takes away.
   'PUT /api/users/:id/category-access': action(WHY.accounts),
   'PUT /api/users/org-chart': run(WHY.accounts),
   'POST /api/users/:id/resend-invite': { ...run(WHY.accounts), replySecret: true },
@@ -333,6 +363,43 @@ export const OPEN_RULES: Readonly<Record<string, OpenRule>> = {
   'POST /api/penalties': run(WHY.money),
   'POST /api/holidays': run(WHY.money),
   'POST /api/holidays/load': run(WHY.money),
+  // Reopened 24 Dec 2026 with its card. Each area the person holds in their own right is a row of
+  // access_rules; "resetAll" deletes every one of them, and a change with level null deletes that one, putting the
+  // area back on their position or department (functions/api/users/[id]/access.ts). The card names each area that
+  // goes, the level they hold now, and what they would fall back to. Their own PASSWORD, two-step verification and
+  // invites are untouched by this route and stay on the red line.
+  'PUT /api/users/:id/access': {
+    open: true, why: WHY.accounts,
+    removal: {
+      takes: "the permissions this person holds in their own right, which this takes off them",
+      permanent: KEPT,
+      part: true,
+      set: {
+        key: 'label', label: "this person's own permissions",
+        scope: r => r.override !== null && r.override !== undefined,
+        scopeNote: 'an area they get from their position or department, which this never changes',
+        goes: (r, body) => {
+          const b = body && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+          if (b.resetAll === true) return true;
+          return asRows(b, 'changes').some(c => str(c.area) === str(r.key) && (c.level === null || c.level === undefined));
+        },
+      },
+    },
+  },
+
+  // Reopened 24 Dec 2026 with its card. The grid saves what it is sent and DELETES every row whose id is in
+  // "removed" (functions/_lib/workingHours.ts saveHours), so the card names each of those rows: whose hours, which
+  // day, how many. A row the save merely rewrites is not a removal and is not on that list.
+  'PUT /api/working-hours': {
+    open: true, why: WHY.removal,
+    removal: {
+      takes: 'the saved working-hour rows this save removes',
+      permanent: PERMANENT,
+      part: true,
+      set: { key: 'id', label: 'the working-hours grid', goes: (r, body) => idsSent(body, 'removed').includes(str(r.id)) },
+    },
+  },
+
   // Reopened 24 Dec 2026 with its card. The handler keeps the state holidays and sets the all-state ones to exactly
   // the list sent, so every all-state holiday whose date is NOT in that list is deleted
   // (functions/api/leaves/holidays.ts). The card names each of those days with its name, before anyone approves it.
@@ -342,11 +409,16 @@ export const OPEN_RULES: Readonly<Record<string, OpenRule>> = {
       takes: 'the staff holidays this list leaves out',
       permanent: PERMANENT,
       part: true,
-      set: { key: 'date', label: 'the staff holiday list', scope: r => r.state === null || r.state === undefined, scopeNote: 'a holiday that belongs to one state only, which this never changes' },
+      set: {
+        key: 'date', label: 'the staff holiday list',
+        scope: r => r.state === null || r.state === undefined,
+        scopeNote: 'a holiday that belongs to one state only, which this never changes',
+        // Every all-state holiday whose date is not in the list sent is deleted.
+        goes: (r, body) => !asRows(body).some(x => str(x.date) === str(r.date)),
+      },
     },
   },
   'PUT /api/penalties/:id': action(WHY.money),
-  'PUT /api/working-hours': run(WHY.money),
   // An owner's bank account number is never sent by the AI: the person types it on the approval card.
   'POST /api/owners/:id/accounts': {
     open: true, why: WHY.money, replySecret: true,

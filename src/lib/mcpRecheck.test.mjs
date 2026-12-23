@@ -345,3 +345,76 @@ test('the summary the AI picks an action by agrees with its handler', () => {
     if (e.removal.part || !e.removal.permanent) assert.doesNotMatch(e.summary, /cannot be undone|for good/i, e.id);
   }
 });
+
+/* ---------- 12. the working-hours grid names every row its save would drop ---------- */
+
+test('saving the hours grid names each row the "removed" list deletes, and nothing it merely rewrites', async () => {
+  const rows = [
+    { id: 'ZZTEST-W1', employeeName: 'ZZTEST Siti', workDate: '2026-12-20', hours: 8, department: 'ZZTEST Cleaning' },
+    { id: 'ZZTEST-W2', employeeName: 'ZZTEST Ahmad', workDate: '2026-12-20', hours: 6, department: 'ZZTEST Cleaning' },
+    { id: 'ZZTEST-W3', employeeName: 'ZZTEST Siti', workDate: '2026-12-21', hours: 4, department: 'ZZTEST Cleaning' },
+  ];
+  const { st, deps } = erp({ '/api/working-hours': { rows } });
+  const r = await X.proposeChange(deps, {
+    action_id: 'working_hours_set', target: {},
+    changes: { rows: [{ id: 'ZZTEST-W1', hours: 9 }], removed: ['ZZTEST-W2'] },
+  });
+  assert.equal(r.ok, true, r.message);
+  const card = [...st.pending.values()][0].payload.removal;
+  assert.deepEqual(card.rows.map(x => x.field), ['ZZTEST-W2'], 'only the row on the removed list');
+  assert.match(card.rows[0].now, /ZZTEST Ahmad/);
+  assert.match(card.rows[0].now, /2026-12-20/);
+  assert.equal(card.rows[0].after, R.REMOVED);
+  assert.match(r.body.summary, /ZZTEST Ahmad/);
+  assert.doesNotMatch(card.rows.map(x => x.field).join(), /ZZTEST-W1/, 'a row the save rewrites is not a removal');
+  assert.equal(st.writes.length, 0);
+  // Nothing removed: the card says so rather than staying silent.
+  const b = erp({ '/api/working-hours': { rows } });
+  const r2 = await X.proposeChange(b.deps, { action_id: 'working_hours_set', target: {}, changes: { rows: [{ id: 'ZZTEST-W1', hours: 9 }], removed: [] } });
+  assert.equal(r2.ok, true, r2.message);
+  assert.match(r2.body.summary, /Nothing is taken away/);
+});
+
+/* ---------- 13. a person's own permissions: each one named before it is taken off them ---------- */
+
+const ACCESS = {
+  user: { id: 'ZZTEST-U9', fullName: 'ZZTEST Alice' },
+  areas: [
+    { key: 'finance', label: 'Finance', level: 'full', override: 'full', inherited: { level: 'none', origin: 'position' } },
+    { key: 'hr', label: 'HR', level: 'edit', override: 'edit', inherited: { level: 'view', origin: 'department' } },
+    { key: 'units', label: 'Units', level: 'view', override: null, inherited: { level: 'view', origin: 'position' } },
+  ],
+  canEdit: true,
+};
+
+test('taking a permission off someone names the area, what they hold now, and leaves the inherited ones alone', async () => {
+  const { st, deps } = erp({ '/api/users/ZZTEST-U9/access': ACCESS });
+  const r = await X.proposeChange(deps, {
+    action_id: 'user_access_set', target: { id: 'ZZTEST-U9' },
+    changes: { changes: [{ area: 'finance', level: null }, { area: 'hr', level: 'view' }] },
+  });
+  assert.equal(r.ok, true, r.message);
+  assert.equal(r.body.tier, 'high');
+  const card = [...st.pending.values()][0].payload.removal;
+  assert.deepEqual(card.rows.map(x => x.field), ['Finance'], 'only the area set back to nothing');
+  assert.match(card.rows[0].now, /full/);
+  assert.match(card.afterwards, /position or department/, 'it says what they fall back to');
+  assert.equal(card.permanent, false, 'an area can be given back');
+  assert.doesNotMatch(r.body.summary, /Gone for good/);
+  assert.equal(st.writes.length, 0);
+});
+
+test('resetAll names every permission the person holds in their own right, one by one', async () => {
+  const { st, deps } = erp({ '/api/users/ZZTEST-U9/access': ACCESS });
+  const r = await X.proposeChange(deps, { action_id: 'user_access_set', target: { id: 'ZZTEST-U9' }, changes: { resetAll: true } });
+  assert.equal(r.ok, true, r.message);
+  const card = [...st.pending.values()][0].payload.removal;
+  assert.deepEqual(card.rows.map(x => x.field).sort(), ['Finance', 'HR']);
+  assert.doesNotMatch(card.rows.map(x => x.field).join(), /Units/, 'an inherited area is not theirs to lose');
+  assert.match(card.afterwards, /never changes/);
+  // The summary the AI reads says what this route does, not "change permissions" in the abstract.
+  const e = C.catalogEntry('user_access_set');
+  assert.match(e.summary, /own permissions/i);
+  assert.match(e.summary, /position/i);
+  assert.equal(C.catalogEntry('working_hours_set').summary, 'Save the working-hours grid: the rows in "removed" are deleted');
+});

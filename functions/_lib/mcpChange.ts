@@ -174,10 +174,9 @@ async function readRecord(d: Pick<ChangeDeps, 'read'>, plan: { path: string; que
   return { ok: true, rec: rowsOf(r.value).find(x => str(x.id) === plan.pickId) ?? null };
 }
 
-/** The rows of a set the sent list leaves out: the ones a whole-set replace would delete. */
+/** The rows of a set this write would take away: what the card names, one by one. */
 function rowsLeftOut(rows: Obj[], body: unknown, set: NonNullable<RemovalRule['set']>): Obj[] {
-  const sent = new Set((Array.isArray(body) ? body : []).filter(isObj).map(r => str(r[set.key])));
-  return rows.filter(r => (set.scope ? set.scope(r) : true)).filter(r => !sent.has(str(r[set.key])));
+  return rows.filter(r => (set.scope ? set.scope(r) : true)).filter(r => set.goes(r, body));
 }
 
 /* ---------- the summary ---------- */
