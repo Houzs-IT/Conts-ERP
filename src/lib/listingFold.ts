@@ -17,7 +17,7 @@ import { ownerShareOf as yearlyShare, type YearlyRow } from './yearlyReport';
 import { ownerShareOf as pnlShare, type UnitMonthInput } from './unitPnl';
 
 type Lock = { by: string; at: string };
-type Contract = 'PS' | 'LT';
+type Contract = 'PS' | 'LT' | 'RTR';
 
 /** "2 listings" beside a unit that stands for two listings; empty for a unit of one. */
 export const listingsNote = (u: { listings?: readonly string[] }): string => ((u.listings?.length ?? 0) > 1 ? `${u.listings!.length} listings` : '');

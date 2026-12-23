@@ -22,7 +22,7 @@ import { useUrlState, FilterSelect, shiftMonth } from './finance/listKit';
 import { ListToolbar } from '../components/ListToolbar';
 import {
   LINE_LABEL, COST_KEYS, pnl, sumPnl, pctOfIncome, bracketMoney, checks, gaps,
-  type CostKey, type LineKey, type Limits, type Pnl, type UnitMonthInput, type Flag, type Gap,
+  type CostKey, type LineKey, type Limits, type Pnl, type UnitMonthInput, type Flag, type Gap, PNL_CONTRACT_LABEL, type PnlContract,
 } from '../lib/unitPnl';
 import { listingsNote } from '../lib/listingFold';
 
@@ -30,7 +30,7 @@ import { listingsNote } from '../lib/listingFold';
  *  month, in two layers — the unit's operating profit, then what the company keeps after the owner's portion — with
  *  the checks that flag numbers that look wrong and the gaps that say a month's data is incomplete. */
 /** listings: a unit let under two listings, shown as one (src/lib/listingFold.ts): both listings' numbers, main first. */
-interface Unit { id: string; building: string; number: string; owner: string; contract: 'LT' | 'PS'; listings?: string[] }
+interface Unit { id: string; building: string; number: string; owner: string; contract: PnlContract; listings?: string[] }
 interface Payload { months: string[]; units: Unit[]; rows: UnitMonthInput[]; lookBack: UnitMonthInput[]; limits: Limits; excluded: number; toDate: string | null }
 type View = 'overview' | 'checks';
 const RANGES = [3, 6, 12];
@@ -89,7 +89,7 @@ export default function UnitPnlPage() {
 
   const header = (
     <PageHeader title={focus ? `Unit P&L · ${unitName(focus, focus.id)}` : 'Unit P&L'}
-      sub={focus ? `${personName(focus.owner)} · ${focus.contract === 'LT' ? 'Fixed rent' : 'Profit share'}` : 'What each unit earned and spent, month by month: the unit’s profit, then what the company keeps.'}
+      sub={focus ? `${personName(focus.owner)} · ${PNL_CONTRACT_LABEL[focus.contract]}` : 'What each unit earned and spent, month by month: the unit’s profit, then what the company keeps.'}
       back={focus ? { label: 'All units', onClick: () => url.set({ unit: null }) } : undefined} />
   );
   const filters = (
@@ -99,7 +99,7 @@ export default function UnitPnlPage() {
         { key: 'building', label: 'Building', value: building, onChange: v => url.set({ building: v }), allLabel: 'All buildings',
           options: buildings.map(b => ({ ...b, count: (data?.units ?? []).filter(u => u.building === b.value).length })) },
         { key: 'contract', label: 'Contract', value: contract, onChange: v => url.set({ contract: v }), allLabel: 'All contracts',
-          options: [{ value: 'PS', label: 'Profit share' }, { value: 'LT', label: 'Fixed rent' }] },
+          options: (['PS', 'LT', 'RTR'] as const).map(c => ({ value: c, label: PNL_CONTRACT_LABEL[c] })) },
       ]}
       date={{ label: 'Months', value: String(range), def: '6', onChange: v => url.set({ range: v === '6' ? null : v }), presets: RANGES.map(r => ({ value: String(r), label: `Last ${r} months` })) }}
       after={<Segmented label="This month" value={toDate ? '1' : '0'} onChange={v => url.set({ toDate: v === '1' ? '1' : null })}
@@ -157,7 +157,7 @@ function Overview({ rows, months, units, toDate, focus, flags, holes, excluded, 
         <div className="flex flex-wrap items-center gap-2 text-meta text-muted-ink">
           {holes.length > 0 && <button type="button" onClick={onChecks} className="bg-transparent border-0 p-0 cursor-pointer"><StatusBadge tone="warning" label={`${holes.length} data gaps`} /></button>}
           {flags.length > 0 && <button type="button" onClick={onChecks} className="bg-transparent border-0 p-0 cursor-pointer"><StatusBadge tone="danger" label={`${flags.length} checks to look at`} /></button>}
-          {excluded > 0 && !focus && <span>{excluded} long-term lets and master leases are not in this report.</span>}
+          {excluded > 0 && !focus && <span>{excluded} {excluded === 1 ? 'showroom or warehouse is' : 'showrooms and warehouses are'} not in this report: the company uses them itself.</span>}
         </div>
       )}
       <StatRow cols={4}>
@@ -269,7 +269,7 @@ function ByUnit({ rows, units, flags, holes, onUnit }: { rows: UnitMonthInput[];
     for (const r of rows) by.set(r.unitId, [...(by.get(r.unitId) ?? []), r]);
     return [...by.entries()].map(([id, rs]): UnitRow => {
       const u = units.get(id);
-      return { unitId: id, name: unitName(u, id), building: u?.building ?? '', contract: u?.contract === 'LT' ? 'Fixed rent' : 'Profit share',
+      return { unitId: id, name: unitName(u, id), building: u?.building ?? '', contract: u ? PNL_CONTRACT_LABEL[u.contract] : '',
         nights: rs.reduce((n, r) => n + r.nights, 0), days: rs.reduce((n, r) => n + r.days, 0), p: sumPnl(rs.map(pnl)),
         flags: flags.filter(f => f.unitId === id).length, gaps: holes.filter(g => g.unitId === id).length };
     });

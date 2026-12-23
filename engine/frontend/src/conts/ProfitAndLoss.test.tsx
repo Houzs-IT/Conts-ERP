@@ -39,6 +39,12 @@ const SPLIT = {
 };
 let split: typeof SPLIT;
 let splitDown = false;
+// Cleaning's cleans for Rental at their internal cost, from the records (chew, 22 Dec 2026); chargeDown makes it fail.
+const CHARGE = {
+  chargeSen: 30_000, cleans: 4, noCost: 1, ownerStay: 0,
+  kinds: [{ kind: "turnover", label: "Basic clean", cleans: 3, chargeSen: 21_000 }, { kind: "deep_clean", label: "Deep clean", cleans: 1, chargeSen: 9_000 }],
+};
+let chargeDown = false;
 /* Ledger setup: the day the books start and the month the fiscal year ends. */
 let settings: { ledgerStartDate: string | null; fiscalYearEndMonth: number } | null;
 vi.mock("../vendor/scm/lib/authed-fetch", () => ({
@@ -47,6 +53,7 @@ vi.mock("../vendor/scm/lib/authed-fetch", () => ({
     if (url.startsWith("/accounting/sub-departments")) return SUBS;
     if (url === "/accounting/settings/ledger") { if (!settings) throw new Error("no answer"); return settings; }
     if (url.startsWith("/accounting/reports/rental-split")) { if (splitDown) throw new Error("The Unit report could not be reached."); return split; }
+    if (url.startsWith("/accounting/reports/cleaning-charge")) { if (chargeDown) throw new Error("The cleans could not be read."); return CHARGE; }
     if (url.includes("subDepartment=c")) return pnl(0, 20_000, 5_000);
     if (url.includes("department=rental")) return pnl(100_000, 20_000, 60_000);
     return { ...pnl(150_000, 20_000, 70_000), departments: PARTS };
@@ -63,6 +70,7 @@ beforeEach(() => {
   saved.sheets.length = 0;
   split = SPLIT;
   splitDown = false;
+  chargeDown = false;
   settings = { ledgerStartDate: "2020-01-01", fiscalYearEndMonth: 8 };
 });
 afterEach(() => vi.useRealTimers());
@@ -124,6 +132,56 @@ describe("profit and loss by department", () => {
     const table = await screen.findByRole("table", { name: "Profit and loss · Overall (whole company)" });
     await waitFor(() => expect(within(table).getAllByRole("columnheader")).toHaveLength(5));
     expect(within(table).getAllByRole("columnheader")[1]!.textContent).toMatch(/^Total /);
+  });
+
+  it("shows Cleaning from the records: its cleans for Rental at their internal cost, added to its income", async () => {
+    draw("cleaning");
+    expect(screen.getByRole("button", { name: "Records" }).getAttribute("aria-pressed")).toBe("true");
+    const table = await screen.findByRole("table", { name: "Profit and loss · Airbnb › Cleaning" });
+    const row = (label: string) => within(table).getByText(label).closest("tr")!;
+    await waitFor(() => expect(within(row("Cleans for Rental, at internal cost")).getByText("300.00")).toBeTruthy());
+    expect(within(row("Basic clean")).getByText("210.00")).toBeTruthy();
+    expect(within(row("Deep clean")).getByText("90.00")).toBeTruthy();
+    // The ledger's own income 200.00 (570-0000), and 300.00 from the records; the cost of sales 50.00.
+    expect(within(row("Total income")).getByText("500.00")).toBeTruthy();
+    expect(within(row("Gross profit")).getByText("450.00")).toBeTruthy();
+    expect(within(screen.getByRole("group", { name: "Total income" })).getByText("500.00")).toBeTruthy();
+    expect(screen.getByText(/is not booked in the ledger/)).toBeTruthy();
+    expect(screen.getByText(/1 finished clean on a unit has no internal cost/)).toBeTruthy();
+    expect(fetched.some((u) => u.startsWith("/accounting/reports/cleaning-charge?from="))).toBe(true);
+  });
+
+  it("shows Cleaning from the ledger alone when asked, and when the records do not load", async () => {
+    draw("cleaning");
+    fireEvent.click(screen.getByRole("button", { name: "Ledger" }));
+    const table = await screen.findByRole("table", { name: "Profit and loss · Airbnb › Cleaning" });
+    const row = (label: string) => within(table).getByText(label).closest("tr")!;
+    await waitFor(() => expect(within(row("Total income")).getByText("200.00")).toBeTruthy());
+    expect(within(table).queryByText("Cleans for Rental, at internal cost")).toBeNull();
+    expect(screen.getByText(/What Rental pays Cleaning for its cleans is not booked/)).toBeTruthy();
+  });
+
+  it("says so, and shows the ledger alone, when the cleaning records do not load", async () => {
+    chargeDown = true;
+    draw("cleaning");
+    expect(await screen.findByText(/did not load \(The cleans could not be read\.\), so this is the ledger alone/)).toBeTruthy();
+    const table = await screen.findByRole("table", { name: "Profit and loss · Airbnb › Cleaning" });
+    const row = (label: string) => within(table).getByText(label).closest("tr")!;
+    await waitFor(() => expect(within(row("Total income")).getByText("200.00")).toBeTruthy());
+    expect(within(table).queryByText("Cleans for Rental, at internal cost")).toBeNull();
+  });
+
+  it("exports Cleaning from the records, saying where its figures are from, with its notes", async () => {
+    draw("cleaning");
+    const table = await screen.findByRole("table", { name: "Profit and loss · Airbnb › Cleaning" });
+    await waitFor(() => expect(within(table).getByText("Cleans for Rental, at internal cost")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Export" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Excel" }));
+    const { sheet, fileName } = saved.sheets[0] as { sheet: import("../vendor/scm/lib/report-sheet").ReportSheet; fileName: string };
+    expect(fileName).toBe("pnl-cleaning-records-2026-11-to-2026-11.xlsx");
+    expect(sheet.meta).toContainEqual({ label: "Figures from", value: "Records" });
+    expect(sheet.tables[0]!.rows.find((r) => r.label === "Cleans for Rental, at internal cost")!.cells[0]).toBe(30_000);
+    expect(sheet.notes!.some((n) => n.includes("is not booked in the ledger"))).toBe(true);
   });
 
   // The day before the books start holds the opening entry, last year's whole figures: 12 months showed them as August.
