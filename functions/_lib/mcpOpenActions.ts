@@ -41,6 +41,21 @@ export interface RemovalRule {
   readonly takes: string;
   /** true: it cannot be found again in the ERP. false: it is kept and can be found again (a cancel, an archive). */
   readonly permanent: boolean;
+  /**
+   * The write replaces a whole set, and what goes is every row of the read that the sent list leaves out
+   * (PUT /api/leaves/holidays deletes every all-state public holiday whose date is not in the list). The card names
+   * each of those rows with its own fields, so the person sees exactly what disappears before approving.
+   */
+  readonly set?: {
+    /** The field that pairs a read row with a sent one: the date of a holiday, the id of a line. */
+    readonly key: string;
+    /** Only these rows of the read can go; the rest the handler never touches. */
+    readonly scope?: (row: Record<string, unknown>) => boolean;
+    /** What `scope` leaves out, in plain words, so the card can say what is NOT at stake. */
+    readonly scopeNote?: string;
+    /** What to call the set on the card, where the address names no record. */
+    readonly label: string;
+  };
   /** Only part of the record goes and the record itself stays: clearing a clock-out, one price of a service, the way
    *  a bill is split. The card then marks the row's own fields as staying, never as removed (second recheck,
    *  23 Dec 2026: the card promised a whole day's attendance was gone where the handler cleared the clock-out). */
@@ -318,7 +333,18 @@ export const OPEN_RULES: Readonly<Record<string, OpenRule>> = {
   'POST /api/penalties': run(WHY.money),
   'POST /api/holidays': run(WHY.money),
   'POST /api/holidays/load': run(WHY.money),
-  'PUT /api/leaves/holidays': run(WHY.money),
+  // Reopened 24 Dec 2026 with its card. The handler keeps the state holidays and sets the all-state ones to exactly
+  // the list sent, so every all-state holiday whose date is NOT in that list is deleted
+  // (functions/api/leaves/holidays.ts). The card names each of those days with its name, before anyone approves it.
+  'PUT /api/leaves/holidays': {
+    open: true, why: WHY.removal,
+    removal: {
+      takes: 'the staff holidays this list leaves out',
+      permanent: PERMANENT,
+      part: true,
+      set: { key: 'date', label: 'the staff holiday list', scope: r => r.state === null || r.state === undefined, scopeNote: 'a holiday that belongs to one state only, which this never changes' },
+    },
+  },
   'PUT /api/penalties/:id': action(WHY.money),
   'PUT /api/working-hours': run(WHY.money),
   // An owner's bank account number is never sent by the AI: the person types it on the approval card.
