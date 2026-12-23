@@ -115,13 +115,20 @@ CLOSED BY THE 23 DEC RULE:
 - `PUT /api/users/access`
 
 **Reopened as its card lands.** A route leaves that list only by gaining a card that names what goes, never by
-relaxing the rule above. Done so far (3 of 34): `PUT /api/leaves/holidays`, `PUT /api/working-hours` and `PUT /api/users/:id/access`
+relaxing the rule above. Done so far (8 of 34): `PUT /api/leaves/holidays`, `PUT /api/working-hours` and `PUT /api/users/:id/access`
 (24 Dec 2026). The first carries the whole-set
 card: `RemovalRule.set` in `mcpOpenActions.ts` pairs the rows the read gives with the list the write sends, and
 `removalSetCard` names every row the sent list leaves out, with its own fields. `scope` keeps the rows the handler
 never touches out of it (a holiday belonging to one state; an area a person gets from their position). The grid names
 every row its `removed` list drops; the permissions card names each area the person holds in their own right that the
 change takes off them, and says they fall back to their position or department.
+
+Five more were reopened on 24 Dec 2026 because what they clear is the person's own sign-ins, or the extra desk roles
+a position carries: `POST /api/users`, `PATCH /api/users/:id`, `POST /api/housekeeping/cleaners/:id/access`,
+`POST /api/maintenance/technicians/:id/access` and `PATCH /api/departments/:id`. The first four are written down in
+`mcpWriteOverrides.ts` as "internal recompute", exactly as the sibling PATCH routes already were, and each card says
+in plain words that the person is signed out everywhere and must sign in again. No page lists a sign-in session, so
+words are the only honest way to show that one, and the record's own fields stay marked as staying.
 
 Five of the 34 cannot be given a card at all, and stay shut for that reason (`CANNOT_BE_CARDED` in
 `mcpOpenActions.ts`): the two HostPlatform imports, because what they delete depends on the file or on what the other

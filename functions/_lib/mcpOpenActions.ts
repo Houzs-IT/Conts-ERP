@@ -196,6 +196,14 @@ export const NO_RECORD_PAGE_REASON = 'It changes one account, its access or its 
 export const isAccountRule = (rule: OpenRule): boolean => rule.why === WHY.accounts || !!rule.secret || !!rule.replySecret;
 
 const removal = (takes: string, permanent: boolean, why: string = WHY.removal): OpenRule => ({ open: true, why, removal: { takes, permanent } });
+/**
+ * A write that signs someone out, or takes a role off them, while the record itself stays. Nothing of theirs is lost
+ * and they can sign in again, so the card says KEPT and marks every field of the record as staying (24 Dec 2026, the
+ * carding of the 34: a person cannot be shown the rows of a session table, but they can be told in plain words
+ * exactly what ends, and that is what disappears here).
+ */
+const signsOut = (takes: string): OpenRule => ({ open: true, why: WHY.accounts, removal: { takes, permanent: KEPT, part: true } });
+
 /** A removal that takes only part of the record read: the record itself stays, and the card says so. */
 const partOf = (takes: string, permanent: boolean, why: string = WHY.removal): OpenRule => ({ open: true, why, removal: { takes, permanent, part: true } });
 const action = (why: string): OpenRule => ({ open: true, why });
@@ -267,8 +275,13 @@ export const OPEN_RULES: Readonly<Record<string, OpenRule>> = {
   'POST /api/meetings/meetings/:id/cancel': removal('the meeting, and the hub tells everyone invited', KEPT, WHY.messages),
 
   /* ----- 2. accounts, roles, access, PINs and door codes ----- */
+  // Reopened 24 Dec 2026 with its card. Giving an account its sign-in, or changing who a person is, ends every
+  // session they have open (_lib/auth.ts revokeSessions), and changing their position drops the extra desk roles that
+  // came with the old one. Nothing of theirs is lost: they sign in again, and the card says so.
+  // A create has no record to read first, so it carries no card: what it clears is written down in
+  // mcpWriteOverrides.ts instead (a new id can hold no sign-in of anyone's).
   'POST /api/users': action(WHY.accounts),
-  'PATCH /api/users/:id': action(WHY.accounts),
+  'PATCH /api/users/:id': { ...signsOut('every sign-in this person has open right now on their phone and computer, and, where this moves them to another position, the extra desk roles that came with the old one'), why: WHY.accounts },
   'PUT /api/users/access': action(WHY.accounts),
   // 'PUT /api/users/:id/access' is further down, with the card that names each permission it takes away.
   'PUT /api/users/:id/category-access': action(WHY.accounts),
@@ -280,7 +293,9 @@ export const OPEN_RULES: Readonly<Record<string, OpenRule>> = {
   // open it again from here. Do it in the ERP. (Reopening it means one line here, and a way to hand the password over.)
   // 'POST /api/users/:id/security': { ...run(WHY.accounts), replySecret: true },
   'POST /api/departments': action(WHY.accounts),
-  'PATCH /api/departments/:id': action(WHY.accounts),
+  // Reopened 24 Dec 2026 with its card: turning a department into Management drops the extra desk roles held in its
+  // positions and by its people, since Management has Full everywhere (functions/api/departments/[id].ts).
+  'PATCH /api/departments/:id': { ...signsOut('the extra desk roles held in this department\'s positions and by its people, if this change makes the department Management; otherwise nothing'), why: WHY.accounts },
   'DELETE /api/departments/:id': removal('the department, and the access rules written on it', PERMANENT, WHY.accounts),
   'POST /api/departments/:id/positions': action(WHY.accounts),
   'PATCH /api/departments/positions/:id': run(WHY.accounts),
@@ -301,9 +316,9 @@ export const OPEN_RULES: Readonly<Record<string, OpenRule>> = {
     secret: { kind: 'code', key: 'secret', label: 'New door code or pass key', min: 3, optional: true },
   },
   'DELETE /api/access-credentials/:id': { ...removal('this access code for the unit (its code is never shown or sent)', PERMANENT, WHY.accounts), replySecret: true },
-  'POST /api/housekeeping/cleaners/:id/access': { ...run(WHY.accounts), replySecret: true },
+  'POST /api/housekeeping/cleaners/:id/access': { ...signsOut('every sign-in this cleaner has open right now in the phone app'), why: WHY.accounts, replySecret: true },
   'POST /api/employees/renovators/:id/access': { ...run(WHY.accounts), replySecret: true },
-  'POST /api/maintenance/technicians/:id/access': { ...run(WHY.accounts), replySecret: true },
+  'POST /api/maintenance/technicians/:id/access': { ...signsOut('every sign-in this technician has open right now in the phone app'), why: WHY.accounts, replySecret: true },
 
   /* ----- 3. messages to guests and owners ----- */
   'POST /api/statements/send': action(WHY.messages),
