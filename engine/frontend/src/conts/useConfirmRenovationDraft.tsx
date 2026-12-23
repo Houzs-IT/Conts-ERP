@@ -1,11 +1,8 @@
 import { useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { customerPhoneForSo } from "../pages/renovation/customerPhoneForSo";
-import { inputCls } from "../pages/renovation/shared";
+import { useAskCustomer, type CustomerForSo } from "../pages/renovation/useAskCustomer";
 import { useConfirm } from "../vendor/scm/components/ConfirmDialog";
 import { useNotify } from "../vendor/scm/components/NotifyDialog";
-import { PhoneInput } from "../vendor/scm/components/PhoneInput";
-import { usePrompt } from "../vendor/scm/components/PromptDialog";
 import { SaveProblemsList } from "../vendor/scm/components/SaveProblemsList";
 import { authedFetch, type SaveProblem } from "../vendor/scm/lib/authed-fetch";
 import { useUpdateMfgSalesOrderHeader } from "../vendor/scm/lib/sales-order-queries";
@@ -21,32 +18,15 @@ const errorText = (error: unknown): string => (error instanceof Error ? error.me
 export function useConfirmRenovationDraft(): (draft: DraftToConfirm) => Promise<boolean> {
   const queryClient = useQueryClient();
   const askConfirm = useConfirm();
-  const prompt = usePrompt();
+  const askCustomer = useAskCustomer();
   const notify = useNotify();
   const updateHeader = useUpdateMfgSalesOrderHeader();
   const isRunning = useRef(false);
 
-  const askCustomer = async (draft: DraftToConfirm, isPhoneMissing: boolean): Promise<{ customerName: string; phone: string | undefined } | null> => {
-    const typedName = await prompt({
-      title: "Customer name", body: `${draft.doc_no} needs its customer before it can be confirmed.`,
-      defaultValue: draft.debtor_name ?? "", confirmLabel: isPhoneMissing ? "Next" : "Save and confirm",
-      validate: (typed) => (typed.trim() ? null : "Enter the customer name."),
-    });
-    if (typedName === null) return null;
-    const customerName = typedName.trim();
-    if (!isPhoneMissing) return { customerName, phone: draft.phone ?? undefined };
-    const typedPhone = await prompt({
-      title: `Phone for ${customerName}`, body: "The sales order needs a phone number to reach the customer.", confirmLabel: "Save and confirm",
-      validate: (typed) => (customerPhoneForSo(typed) ? null : "Enter a valid phone number."),
-      renderField: ({ value, onChange }) => <PhoneInput className={inputCls} value={value} onChange={onChange} aria-label="Phone" />,
-    });
-    return typedPhone === null ? null : { customerName, phone: customerPhoneForSo(typedPhone) ?? typedPhone };
-  };
-
-  const saveCustomer = async (docNo: string, { customerName, phone }: { customerName: string; phone: string | undefined }): Promise<boolean> => {
+  const saveCustomer = async (docNo: string, { customerName, customerPhone }: CustomerForSo): Promise<boolean> => {
     try {
       const version = await resolveLoadedSoVersion(queryClient, docNo);
-      const saved = await updateHeader.mutateAsync({ docNo, version, debtorName: customerName, phone, recustomer: true });
+      const saved = await updateHeader.mutateAsync({ docNo, version, debtorName: customerName, phone: customerPhone || undefined, recustomer: true });
       rememberSoVersion(queryClient, docNo, saved.version);
       return true;
     } catch (error) {
@@ -69,7 +49,9 @@ export function useConfirmRenovationDraft(): (draft: DraftToConfirm) => Promise<
     }
     if (!(await askConfirm(confirmDraftQuestion(draft.doc_no)))) return false;
     if (problems.length === 0) return true;
-    const customer = await askCustomer(draft, problems.some(({ field }) => field === PHONE_FIELD));
+    const isPhoneMissing = problems.some(({ field }) => field === PHONE_FIELD);
+    const saved = { customerName: draft.debtor_name ?? "", customerPhone: isPhoneMissing ? "" : draft.phone ?? "" };
+    const customer = await askCustomer(saved, "Save and confirm", { canEditName: true });
     return customer !== null && saveCustomer(draft.doc_no, customer);
   };
 
