@@ -12,6 +12,7 @@ import {
   type ContractPosting, type DocHeader, type DocSection, type Instalment, type QuotationView,
 } from '../../lib/renovation/api';
 import { serviceConfirm } from '../../vendor/scm/lib/dialog-service';
+import { useConvertAskingCustomer } from '../renovation/useCustomerForSo';
 import { HeaderForm, InstalmentEditor, totalsOfSections, TotalsCard } from '../renovation/DocParts';
 import { QuotationSoPrint } from './renovationQuotationPrint';
 import { Card, ErrorBanner, todayIso } from '../renovation/shared';
@@ -45,6 +46,7 @@ export function QuotationActions({ view, canQuote, editable, sections, header, i
   const navigate = useNavigate();
   const toast = useToast();
   const brands = useBrands();
+  const convertAskingCustomer = useConvertAskingCustomer();
   const [, setParams] = useSearchParams();
   const [error, setError] = useState<string | null>(null);
   const [printOpen, setPrintOpen] = useState(false);
@@ -71,7 +73,8 @@ export function QuotationActions({ view, canQuote, editable, sections, header, i
   };
   const convert = async () => {
     if (!(await serviceConfirm({ title: 'Convert to the sales order?', body: `Every line of ${revision.docNo} becomes the contract of this project, and the quotation locks.`, confirmLabel: 'Convert' }))) return;
-    const r = await act((version) => renoSend<{ docNo: string; posting?: ContractPosting }>(`/quotations/${quotation.id}/convert`, 'POST', { version, soDate: todayIso() })) as { docNo: string; posting?: ContractPosting } | null;
+    const r = await act((version) => convertAskingCustomer(revision.header, (customer) => (
+      renoSend<{ docNo: string; posting?: ContractPosting }>(`/quotations/${quotation.id}/convert`, 'POST', { version, soDate: todayIso(), ...customer })))) as { docNo: string; posting?: ContractPosting } | null;
     if (!r) return;
     const warning = contractPostingWarning(r.posting);
     if (warning) toast.warning(warning);

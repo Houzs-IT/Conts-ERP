@@ -187,7 +187,9 @@ renovation.post('/quotations/:id/status', handle(PERM.quote, async (c, { tx }) =
 renovation.post('/quotations/:id/convert', handle(PERM.quote, async (c, { tx, sqlRead }) => {
   const b = await json(c);
   const actor = actorOf(c);
-  const out = await tx((db) => convertQuotationToSo(db, actor, param(c, 'id'), { version: intParam(b.version, 'version'), soDate: b.soDate ?? null }));
+  const customer = z.object({ customerName: z.string().max(200).optional(), customerPhone: z.string().max(50).optional() }).safeParse(b);
+  if (!customer.success) throw new RenoError(400, 'invalid_customer', 'Check the customer name and phone.');
+  const out = await tx((db) => convertQuotationToSo(db, actor, param(c, 'id'), { version: intParam(b.version, 'version'), soDate: b.soDate ?? null, ...customer.data }));
   await onRenovationSoLinesChanged(out.docNo, sqlRead);
   const posting = await postContractAfterCommit(c, actor, out.docNo, out.soDate);
   return c.json({ ...out, posting }, 201);
