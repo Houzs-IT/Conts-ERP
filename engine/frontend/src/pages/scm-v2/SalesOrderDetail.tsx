@@ -1497,7 +1497,7 @@ export const SalesOrderDetail = () => {
       setSaveError(e instanceof Error ? e.message : String(e));
       return;
     }
-    const { discountSen } = discount;
+    const { discountSen, discountRemark } = discount;
     const contractWorkSen = items
       .filter((line) => line.item_code !== CONTRACT_DISCOUNT_CODE && !line.cancelled)
       .reduce((sumSen, line) => sumSen + line.total_sen + line.discount_sen, 0);
@@ -1544,7 +1544,7 @@ export const SalesOrderDetail = () => {
       }
       const vo = edits.length || adds.length || discountSen !== undefined
         ? await authedFetch<{ voNo: string; flags: number }>(`/renovation/sales-orders/${encodeURIComponent(header.doc_no)}/line-edits`, {
-          method: 'POST', body: JSON.stringify({ edits, adds, discountSen, title: 'Changed on the sales order' }),
+          method: 'POST', body: JSON.stringify({ edits, adds, discountSen, discountRemark, title: 'Changed on the sales order' }),
         })
         : null;
       /* The rooms, last, after the VO has added or removed its lines. */

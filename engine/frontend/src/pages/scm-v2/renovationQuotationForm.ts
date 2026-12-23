@@ -51,6 +51,8 @@ export function qtyFields(qty: number, uom: string, keepMeasure = false): Pick<D
 
 export const QUOTE_DISCOUNT_CODE = 'RENO-DISCOUNT';
 
+const MAX_DISCOUNT_LABEL_LENGTH = 200;
+
 /** A Discount line added on the quotation is the quotation's document discount, as on the contract SO (PR #1537): the
     server refuses RENO-DISCOUNT as a line, so the line leaves the sections and its amount, as a positive number,
     replaces the Document discount. A section left with nothing but that line goes with it. No such line: unchanged. */
@@ -62,12 +64,14 @@ export function discountLinesToHeader(sections: readonly DocSection[], header: P
   if (found.length === 0) return { sections: [...sections], docDiscountSen: header.docDiscountSen, docDiscountLabel: header.docDiscountLabel };
   const docDiscountSen = found.reduce((sum, l) => sum + Math.abs(l.amountOverrideSen ?? grossSen(formQty(l), l.unitPriceSen)), 0);
   const typed = found.map((l) => l.description.trim()).find((d) => d !== '' && d.toLowerCase() !== 'discount') ?? '';
+  const label = header.docDiscountLabel.trim() || typed;
+  const remarks = [...new Set(found.map((l) => (l.remark ?? '').trim()))].filter((remark) => remark !== '' && !` - ${label} - `.includes(` - ${remark} - `));
   return {
     sections: sections
       .filter((s) => s.lumpSumSen != null || s.lines.length === 0 || s.lines.some((l) => !isDiscount(l)))
       .map((s) => ({ ...s, lines: s.lines.filter((l) => !isDiscount(l)) })),
     docDiscountSen,
-    docDiscountLabel: header.docDiscountLabel.trim() || typed,
+    docDiscountLabel: remarks.length === 0 ? label : [label || 'Discount', ...remarks].join(' - ').slice(0, MAX_DISCOUNT_LABEL_LENGTH),
   };
 }
 

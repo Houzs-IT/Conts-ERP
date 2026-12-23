@@ -156,6 +156,7 @@ describe('the contract discount in a quick VO', () => {
   });
   it('reads the stored change, and nothing from a malformed one', () => {
     expect(discountChangeOf('{"fromSen":897900,"toSen":0,"label":"Discount as per quotation"}')).toEqual({ fromSen: 897900, toSen: 0, label: 'Discount as per quotation' });
+    expect(discountChangeOf('{"fromSen":0,"toSen":100,"label":"Discount","remark":"Showroom offer"}')?.remark).toBe('Showroom offer');
     expect(discountChangeOf(null)).toBeNull();
     expect(discountChangeOf({ fromSen: '1' })).toBeNull();
   });
