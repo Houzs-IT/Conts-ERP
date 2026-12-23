@@ -2,13 +2,15 @@ import { useEffect, useState } from 'react';
 import { api } from './api';
 import type { BadgeKey } from './navigation';
 
+interface UnreadNotices { unread: number; latest: string | null }
+
 export interface NavCounts extends Partial<Record<BadgeKey, number>> {
   channels?: { units: number; lastSentAt: string | null; failed: number };
   /** Whether money actions wait for a second person (Settings > Approvals). */
   approvalsOn?: boolean;
   /** What the bell lists: the same live events that drive the menu counts. */
   alerts?: { key: string; title: string; body: string; target: string; tone: 'critical' | 'warning' | 'info'; count: number }[];
-  notifications?: { unread: number; latest: string | null };
+  notifications?: UnreadNotices;
 }
 
 /**
@@ -21,25 +23,41 @@ let state: NavCounts | null = null;
 let fetchedAt = 0;
 let inflight: Promise<void> | null = null;
 let queued: Promise<void> | null = null;
+let signIn = 0;
 const listeners = new Set<(s: NavCounts | null) => void>();
 
+/** The bell must not go quiet because a menu count failed, so its own count is asked for then. */
+const readCounts = (): Promise<NavCounts> => api.get<NavCounts>('/nav/badges')
+  .catch(async () => ({ ...state, notifications: await api.get<UnreadNotices>('/notifications/count') }));
+
 function load(force = false): Promise<void> {
+  const askedIn = signIn;
   if (inflight) {
     if (!force) return inflight;
-    // The read on its way may have left before the save this refresh is for.
-    queued ??= inflight.then(() => { queued = null; return load(true); });
+    // The read on its way may have left before the save this refresh is for, so its answer is not shown.
+    queued ??= inflight.then(() => { if (askedIn !== signIn) return; queued = null; return load(true); });
     return queued;
   }
   if (!force && Date.now() - fetchedAt < 15_000) return Promise.resolve();
-  inflight = api.get<NavCounts>('/nav/badges')
-    .then(r => { state = r; fetchedAt = Date.now(); listeners.forEach(l => l(state)); })
-    .catch(() => { fetchedAt = Date.now(); })
-    .finally(() => { inflight = null; });
-  return inflight;
+  const read = readCounts()
+    .then(r => { if (askedIn !== signIn || queued) return; state = r; fetchedAt = Date.now(); listeners.forEach(l => l(state)); })
+    .catch(() => { if (askedIn === signIn) fetchedAt = Date.now(); })
+    .finally(() => { if (inflight === read) inflight = null; });
+  inflight = read;
+  return read;
+}
+
+/** The counts are one person's: the next person signing in on this tab starts without them, late answers included. */
+export function forgetNavCounts(): void {
+  signIn += 1;
+  state = null;
+  fetchedAt = 0;
+  inflight = null;
+  queued = null;
 }
 
 let timer: number | undefined;
-const onVisible = () => { if (document.visibilityState === 'visible') void load(); };
+const onVisible = () => { if (document.visibilityState === 'visible') void load(true); };
 export function useNavCounts(path?: string): NavCounts | null {
   const [s, setS] = useState<NavCounts | null>(state);
   useEffect(() => {
@@ -56,11 +74,14 @@ export function useNavCounts(path?: string): NavCounts | null {
   return s;
 }
 
+const PAGE_OPENING_MS = 5_000;
 const OUTSIDE_COUNT_MIN_DELAY_MS = 2_000;
 const OUTSIDE_COUNT_IDLE_TIMEOUT_MS = 5_000;
 
-/** Holds a count from another system back until the page's own reads have had their turn. Returns the cancel. */
-export function afterPageReads(run: () => void): () => void {
+/** Holds a count from another system back until the page's own reads have had their turn; once the page has opened, it
+ *  runs at once (the phone's Menu asks each time it opens). Returns the cancel while it waits. */
+export function afterPageReads(run: () => void): (() => void) | null {
+  if (performance.now() > PAGE_OPENING_MS) { run(); return null; }
   let idleId: number | undefined;
   const timerId = window.setTimeout(() => {
     // Safari has no requestIdleCallback.
