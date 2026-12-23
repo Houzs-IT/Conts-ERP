@@ -1,7 +1,7 @@
 import { type Env, json, nowIso } from '../../../_lib/db';
 import { connectorGate, refuseConnectorSession } from '../../../_lib/aiConnector';
 import { appNameFor } from '../../../_lib/mcpAccess';
-import { catalogEntry, outsideAddresses } from '../../../_lib/mcpCatalog';
+import { catalogEntry, isDeleteRoute, outsideAddresses } from '../../../_lib/mcpCatalog';
 import { approvalTextRefusal } from '../../../_lib/mcpChange';
 import { changeReady, listApprovals } from '../../../_lib/mcpStore';
 
@@ -33,6 +33,14 @@ export function namedMessage(kind: string, payload: unknown) {
   if (kind === 'meeting') return { title: s(p.title), start: s(p.start), end: s(p.end), to: strs(p.guestEmails), attendees: strs(p.attendees), body: s(p.notes) };
   return null;
 }
+
+/**
+ * Whether this action takes a row away, judged by the route itself and not by the word DELETE (recheck, 23 Dec 2026:
+ * an archive, a cancel or a merge takes one away too). The approval page keeps such a row out of any "approve
+ * everything" control: it is read, shown and approved on its own.
+ */
+export const removesRows = (method: string, path: string, hasCard: boolean): boolean =>
+  hasCard || isDeleteRoute(method, path.split('?')[0]);
 
 /** A change as rows of field / now / after (a removal: every field of the row, after "(removed)"). */
 export function changeFields(method: string, before: unknown, after: unknown, removal = false): { field: string; now: unknown; after: unknown }[] | null {
@@ -70,6 +78,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
         fields: named ? null : changeFields(method, p.before, p.body, !!p.removal), list: !named && Array.isArray(p.body) ? p.body : null,
         // A removal: what it takes away, and whether it can be found again afterwards (owner, 22 Dec 2026).
         removal: named ? null : p.removal ?? null,
+        // Whether it takes a row away at all, by the route: an archive or a cancel does, not only a DELETE.
+        removes: named ? false : removesRows(method, s(p.path), !!p.removal),
         // A password, PIN or door code the person types here; the AI never sent one. Approve needs it.
         needsSecret: named ? null : p.secret ?? null,
         // The same fields the card shows and the approval checks (mcpChange.ts approvalTextRefusal).

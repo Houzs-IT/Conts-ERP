@@ -4,6 +4,7 @@ import { PasswordField } from '../components/Field';
 import { useToast } from '../components/Toast';
 import { api, errorMessage } from '../lib/api';
 import { dateTimeShort } from '../lib/format';
+import { bulkApprovable, secretNotReady } from '../lib/aiApprovalRules';
 import { refreshNavCounts } from '../lib/navBadges';
 
 /**
@@ -21,6 +22,8 @@ type Approval = {
   message: Message | null; outside: string[];
   /** A change: one row per field, as it is now and as it would be. */
   fields: { field: string; now: unknown; after: unknown }[] | null; list: unknown[] | null;
+  /** Whether this takes a row away, judged by the route (an archive or a cancel does too, not only a DELETE). */
+  removes: boolean;
   /** A removal: what it takes away, and whether it can be found again in the ERP afterwards. */
   removal: { takes: string; permanent: boolean; afterwards: string } | null;
   /** A password, PIN or door code you type here. The AI never sent one, and Approve waits for it. */
@@ -37,22 +40,8 @@ const STATUS: Record<Approval['status'], string> = {
   failed: 'Approved, but the ERP refused it', running: 'Running',
 };
 
-/** What the person must type before Approve can run, or null when it fits. The server checks it again
- *  (functions/_lib/mcpTypedSecret.ts typedSecretRefusal); these are the same rules, so the button never lies. */
-export function secretNotReady(need: Approval['needsSecret'], typed: string): string | null {
-  if (!need) return null;
-  const noun = need.kind === 'pin' ? 'PIN' : need.kind === 'code' ? 'code' : 'password';
-  if (!typed) return `Type the ${noun} to approve this.`;
-  if (/[\r\n\t]/.test(typed)) return `The ${noun} must be on one line.`;
-  if (typed.length < need.min) return `The ${noun} must be at least ${need.min} characters.`;
-  if (typed.length > 200) return `The ${noun} is too long.`;
-  return null;
-}
-
-/** Whether a row could ever go through a "approve everything" button. A removal, and anything needing a password, PIN
- *  or code, never can: each is read, shown and approved on its own (owner, 22 Dec 2026). This page approves one row at
- *  a time and has no such button; the rule is here so it stays true if one is ever added. */
-export const bulkApprovable = (a: Approval) => a.status === 'waiting' && !a.unsafe && !a.removal && !a.needsSecret;
+/** The rules the button follows, shared with src/lib/aiApprovalRules.ts so they are tested as themselves. */
+export { secretNotReady, bulkApprovable };
 
 /** A value as plain preformatted text in its own bordered box: its line breaks are its own, never a new label. */
 function Val({ v, label }: { v: unknown; label: string }) {

@@ -135,6 +135,9 @@ const labelOf = (rec: Obj | null, fallback: string) => {
   return fallback;
 };
 
+/** Every ":name" a read refers to, wherever it stands: "/api/owners/:id/accounts", "/api/units/detail?unitId=:id". */
+const readParams = (read: string): string[] => [...read.matchAll(/:([A-Za-z_][A-Za-z0-9_]*)/g)].map(m => m[1]);
+
 /** The entry's "before" read for these params: its address, its query, and the id to pick from a list read. */
 export function readPlan(e: CatalogEntry, params: Record<string, string>): { path: string; query: Record<string, string>; pickId: string | null } | null {
   if (!e.read) return null;
@@ -143,18 +146,23 @@ export function readPlan(e: CatalogEntry, params: Record<string, string>): { pat
   if (!path) return null;
   const query: Record<string, string> = {};
   for (const [k, v] of new URLSearchParams(q)) query[k] = v.startsWith(':') ? params[v.slice(1)] ?? '' : v;
-  // A read with no :param of its own is a list: pick the target's row by id.
+  // Which row of the answer is the one being written? The address names it LAST: /owners/:id/accounts/:accountId
+  // writes the account, not the owner (recheck, 23 Dec 2026: it used to take the FIRST, so a removal deep in an address
+  // read, pinned and showed the parent row).
   const ids = paramNames(e.path);
-  const usesParam = e.read.includes(':');
-  let pickId = !usesParam && ids.length ? params[ids[0]] ?? null : null;
-  // A removal of a row inside a record (a payment on a reservation, an account of an owner): the read is that record's
-  // own list, so the row is picked by the id the write adds on top of the read's (owner, 22 Dec 2026: the row that
-  // would go must be the one shown). Only removals, so no other entry's "before" changes shape.
-  if (pickId === null && e.removal) {
-    const readIds = paramNames(e.read ?? '');
+  // The read resolves the record itself when it carries a :param of its own, in its address or in its query
+  // (/api/units/detail?unitId=:id): then the answer IS the record and there is no row to pick.
+  const readIds = readParams(e.read);
+  const usesParam = readIds.length > 0;
+  let pickId = !usesParam && ids.length ? params[ids[ids.length - 1]] ?? null : null;
+  // A row inside a record the read resolves (a payment on a reservation, an account of an owner): pick it by the id
+  // the write adds on top of the read's (owner, 22 Dec 2026: the row that would go must be the one shown).
+  if (pickId === null && usesParam) {
     const extra = ids.filter(n => !readIds.includes(n));
     if (extra.length) pickId = params[extra[extra.length - 1]] ?? null;
   }
+  // An empty reference is not a row: without this, "the first row whose id is empty" was pinned as the target.
+  if (pickId !== null && !pickId.trim()) pickId = null;
   return { path, query, pickId };
 }
 

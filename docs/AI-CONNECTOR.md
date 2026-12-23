@@ -59,11 +59,23 @@ never hold one. The approval card shows the field with its own label, Approve st
 fits, and the typed value fills the route's own key for that one write and goes nowhere else. Where the ERP's own
 answer can carry a PIN, a code or a reset link, the AI app is told the status and the record id only.
 
+## One record, one page to read it first (owner, 23 Dec 2026)
+
+A route that names ONE record and touches an account, its access, its password or its PIN may only be opened when a
+page reads that record back, so the person sees whose account it is before they approve. The check is in the catalog
+itself (`applyWriteRules`, `NO_RECORD_PAGE_REASON`), not in the data file, so it cannot be lifted by adding an entry:
+giving a renovation worker app access or a new PIN, and changing a position inside a department, are shut for exactly
+this reason, because no page lists those rows.
+
+The same rule decides which row a removal card shows: the one the address names LAST. A visit window on a maintenance
+job is its own row with no page of its own, so that removal is shut too, rather than showing the job above it.
+
 ## What stays shut, and why
 
 - Anything on the red line above.
+- An account route that names one record with no page to read it first (above).
 - A removal with no page that reads its row (cancelling a whole run of cleaning jobs, a photo on a job, one position
-  inside a department, a list of employees at once).
+  inside a department, a visit window on a job, a list of employees at once).
 - Setting a unit up on Channex: it also empties the channel queue and the call log for every unit, with nothing that
   can be shown first.
 - Field app routes: the ERP's own handlers refuse anyone but the cleaner or technician whose job it is, so a desk

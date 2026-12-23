@@ -149,7 +149,7 @@ test('owner 22 Dec 2026: accounts, access, PINs, bank details and money are OPEN
     ['PUT', '/api/settings'], ['PUT', '/api/maintenance/approval-rules'],
     ['POST', '/api/departments'], ['PATCH', '/api/departments/:id'], ['DELETE', '/api/departments/:id'], ['PUT', '/api/departments/:id/category-access'],
     ['POST', '/api/access-credentials'], ['PATCH', '/api/access-credentials/:id'], ['POST', '/api/housekeeping/cleaners/:id/access'],
-    ['POST', '/api/maintenance/technicians/:id/access'], ['POST', '/api/employees/renovators/:id/access'],
+    ['POST', '/api/maintenance/technicians/:id/access'],
     ['POST', '/api/owners/:id/invite'], ['POST', '/api/owners/:id/resend-invite'], ['POST', '/api/owners/:id/reset-email'],
     ['POST', '/api/owners/:id/accounts'], ['PATCH', '/api/owners/:id/accounts/:accountId'], ['DELETE', '/api/owners/:id/accounts/:accountId'],
     ['PATCH', '/api/units/:id/bank-account'], ['PUT', '/api/employees'],
@@ -159,6 +159,13 @@ test('owner 22 Dec 2026: accounts, access, PINs, bank details and money are OPEN
     ['POST', '/api/reservations/import'], ['POST', '/api/import/hostplatform'],
   ]) assert.equal(tierOf(m, p), 'high', `${m} ${p}`);
   for (const id of ['user_access_set', 'department_category_access_set']) assert.equal(C.catalogEntry(id)?.tier, 'high', id);
+  // Owner, 23 Dec 2026: an account route that names one record and has no page to read it first stays SHUT. The
+  // before-read check is never stood aside to open one (src/lib/mcpRecheck.test.mjs).
+  for (const id of ['employees_renovators_access', 'departments_positions_update']) {
+    const e = C.catalogEntry(id);
+    assert.equal(e.tier, 'excluded', id);
+    assert.equal(e.reason, O.NO_RECORD_PAGE_REASON, id);
+  }
   // The red line is still never, and no open rule reaches it.
   for (const [m, p] of [['POST', '/api/ai-connector/approvals/:id'], ['POST', '/api/auth/login'], ['POST', '/api/users/:id/security/../../auth/login']]) {
     const e = C.CATALOG.find(x => x.method === m && x.path === p);

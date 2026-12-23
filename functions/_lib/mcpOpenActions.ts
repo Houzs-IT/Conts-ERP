@@ -124,6 +124,18 @@ const WHY = {
   imports: 'Owner, 22 Dec 2026: the imports and bulk runs are opened; the card shows exactly what will be sent.',
 } as const;
 
+/**
+ * Owner, 23 Dec 2026: where a sensitive route has no page the AI can read first, it STAYS SHUT. Resetting a password,
+ * giving app access or a new PIN, changing what a person or a position may see: each names one record, so that record
+ * must be read and put in front of the person before they approve it. The before-read check is never stood aside to
+ * make such a route reachable. mcpCatalog.ts applyWriteRules excludes any such entry that has no read, whatever this
+ * file says about it, so it cannot be opened by accident later.
+ */
+export const NO_RECORD_PAGE_REASON = 'It changes one account, its access or its PIN, and no page shows the AI that record, so it could not be read and put in front of you before it ran. Do it in the ERP.';
+
+/** Whether an opened rule touches an account, its access, its password or its PIN. */
+export const isAccountRule = (rule: OpenRule): boolean => rule.why === WHY.accounts || !!rule.secret || !!rule.replySecret;
+
 const removal = (takes: string, permanent: boolean, why: string = WHY.removal): OpenRule => ({ open: true, why, removal: { takes, permanent } });
 const action = (why: string): OpenRule => ({ open: true, why });
 const run = (why: string): OpenRule => ({ open: true, why, showsSentOnly: true });
@@ -150,8 +162,9 @@ export const OPEN_RULES: Readonly<Record<string, OpenRule>> = {
   // maintenance
   'DELETE /api/maintenance/issues/:id': removal('the maintenance job, its items and its costs', PERMANENT),
   'DELETE /api/maintenance/issues/:id/support': removal('the second technician from this job', KEPT),
-  'DELETE /api/maintenance/issues/:id/windows/:wid': removal('this visit window from the job', KEPT),
-  'DELETE /api/maintenance/task-types/:id/prices': removal('this service\'s own prices, so it falls back to the standard price', KEPT),
+  // The visit window itself is shut (recheck, 23 Dec 2026): windows are their own rows and no page reads one back, so
+  // the card could only have shown the job above it. REMOVALS_WITH_NO_READABLE_ROW says so.
+  'DELETE /api/maintenance/task-types/:id/prices': removal('this service\'s own price starting on the date in the request, so it falls back to the standard price', KEPT),
   'DELETE /api/maintenance/issues/:id/documents/:docId': removal('this document from the maintenance job (the file itself is deleted)', PERMANENT),
   // owners
   'DELETE /api/owners/:id': removal('the owner, if no unit or statement still points at them', PERMANENT),
@@ -348,6 +361,7 @@ export const STAYS_SHUT_FLUSHES_ROWS: ReadonlyArray<readonly [string, string]> =
 ];
 
 export const REMOVALS_WITH_NO_READABLE_ROW: ReadonlyArray<readonly [string, string]> = [
+  ['DELETE /api/maintenance/issues/:id/windows/:wid', 'a visit window is its own row and no page reads one back, so the card could only have shown the job above it'],
   // vocab-ok: the routes' own addresses
   ['POST /api/housekeeping/cancel', 'it takes away a list of cleaning jobs at once, and no page reads those jobs back as one row'],
   // vocab-ok: the route's own address

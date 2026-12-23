@@ -38,7 +38,7 @@
 import { CATALOG as RAW_CATALOG } from './mcpCatalogData';
 import { DELETE_SCAN } from './mcpDeleteScanData';
 import { WRITE_OVERRIDES, type OwnLines } from './mcpWriteOverrides';
-import { mustNeverOpen, openRuleFor, type RemovalRule, type SecretRule } from './mcpOpenActions';
+import { NO_RECORD_PAGE_REASON, isAccountRule, mustNeverOpen, openRuleFor, type RemovalRule, type SecretRule } from './mcpOpenActions';
 import { classifyPath, pathIsCanonical } from './mcpAccess';
 
 export type Tier = 'normal' | 'high' | 'excluded';
@@ -210,6 +210,9 @@ export function applyWriteRules(e: CatalogEntry): CatalogEntry {
     // A removal with nothing to read is never offered, whatever this file says: the row it would take away could not be
     // put in front of the person first (owner, 22 Dec 2026). mcpOpenActions.ts names them all.
     if (rule.removal && !e.read) return { ...rest, tier: 'excluded', reason: NO_READABLE_ROW_REASON };
+    // An account, its access, its password or its PIN, on ONE named record, with no page to read it first: shut, and
+    // the before-read check is never stood aside to open it (owner, 23 Dec 2026).
+    if (isAccountRule(rule) && e.path.includes(':') && !e.read) return { ...rest, tier: 'excluded', reason: NO_RECORD_PAGE_REASON };
     // An opened route with no single record to read before it shows exactly what will be sent, and nothing else.
     const nothingToRead = !(e.path.includes(':') ? !!e.read : !!(e.create || e.read));
     return {
