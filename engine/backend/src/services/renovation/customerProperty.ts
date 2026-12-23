@@ -12,6 +12,7 @@ import {
   STRUCTURED_PROJECT_COLUMNS,
   cleanRoomSections,
   roomsWithLineRooms,
+  bedroomsAsTyped,
   readPropertyInput,
   renoSoRequiredProblems,
   siteAddressFromParts,
@@ -31,8 +32,7 @@ export interface Layout { id: number; label: string; bedrooms: number; bathrooms
    (pg_stat_statements, 19 Nov 2026: the information_schema count below had run 31,510 times at 5.4 ms each). */
 const schemaKnown = { property: false, structured: false, bedroomsText: false };
 
-/** The bedrooms_text columns (migration 0521, CONTS-0127) on the project and the SO. Until both exist the text is not
-    written, so an engine deployed before the SQL keeps saving projects and orders. */
+// An engine can be deployed before the SQL runs: until both columns exist the typed text is not written.
 export async function bedroomsTextReady(db: Db): Promise<boolean> {
   if (schemaKnown.bedroomsText) return true;
   const r = await db.prepare(
@@ -131,6 +131,7 @@ export async function readProjectShared(db: Db, projectId: number, companySql: s
   const row = (typeof r.row === "string" ? JSON.parse(r.row) : r.row) as Record<string, unknown>;
   const shared: Record<string, unknown> = Object.fromEntries(SHARED_FIELDS.map((f) => [f.key, valueOf(f.kind, row[f.project])]));
   const site = s(row.site_address);
+  shared.bedroomsText = bedroomsAsTyped(n(row.bedrooms), row.bedrooms_text);
   /* A project saved before 0115: its single address shows as line 1 / line 2. */
   if (!shared.address1 && site) Object.assign(shared, soAddressFromSite(site));
   return {
@@ -189,7 +190,10 @@ export async function readSoShared(db: Db, docNo: string): Promise<SoShared | nu
   const r = await db.prepare(`SELECT to_jsonb(o) AS row FROM scm.mfg_sales_orders o WHERE o.doc_no = ?`).bind(docNo).first<{ row: Record<string, unknown> | string }>();
   if (!r) return null;
   const row = (typeof r.row === "string" ? JSON.parse(r.row) : r.row) as Record<string, unknown>;
-  return Object.fromEntries(SHARED_FIELDS.map((f) => [f.key, valueOf(f.kind, row[f.so])]));
+  return {
+    ...Object.fromEntries(SHARED_FIELDS.map((f) => [f.key, valueOf(f.kind, row[f.so])])),
+    bedroomsText: bedroomsAsTyped(n(row.bedrooms), row.bedrooms_text),
+  };
 }
 
 /** SO -> project: every filled SO value becomes the project's; an empty one never clears a project field. */
@@ -198,8 +202,9 @@ export async function writeSoToProject(db: Db, projectId: number, so: SoShared, 
   const fields = await projectFields(db);
   /* fillOnly: the project is the master record (owner, 26 Nov 2026: "所有的资料 例如名字不一样 都是以project为主"). An SO
      newly put on a project only fills the project's empty fields; what the project already holds stays. */
+  const emptyWhen = (column: string) => (column === 'bedrooms_text' ? 'bedrooms' : column);
   const sets = fields.map((f) => (opts.fillOnly
-    ? `${f.project} = CASE WHEN ${f.project} IS NULL OR ${f.project}::text = '' THEN coalesce(${castOf(f.kind)}, ${f.project}) ELSE ${f.project} END`
+    ? `${f.project} = CASE WHEN ${emptyWhen(f.project)} IS NULL OR ${emptyWhen(f.project)}::text = '' THEN coalesce(${castOf(f.kind)}, ${f.project}) ELSE ${f.project} END`
     : `${f.project} = coalesce(${castOf(f.kind)}, ${f.project})`));
   const args = fields.map((f) => bindOf(so[f.key]));
   await db.prepare(
@@ -323,7 +328,8 @@ export async function pushProjectToOpenSos(db: Db, projectId: number): Promise<{
   if (!p) return { updated: [], kept: [] };
   /* Every SO column exists; before 0115 the project's structured values are blank (its single address is split
      into lines 1 and 2 by readProjectShared), and a blank never clears the SO's. */
-  const fields = SHARED_FIELDS.filter((f) => f.key !== "salespersonId");
+  const hasBedroomsText = await bedroomsTextReady(db);
+  const fields = SHARED_FIELDS.filter((f) => f.key !== "salespersonId" && (hasBedroomsText || f.key !== "bedroomsText"));
   const sos = await db.prepare(
     `SELECT doc_no, so_kind, status::text AS status, processing_date::text AS processing_date, proceeded_at::text AS proceeded_at
        FROM scm.mfg_sales_orders WHERE project_id = ? AND status::text <> 'CANCELLED' ORDER BY doc_no`,

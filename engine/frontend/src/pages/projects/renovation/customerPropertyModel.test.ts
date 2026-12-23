@@ -145,7 +145,7 @@ describe("the brand a new quotation for a project starts on", () => {
   });
 });
 
-describe("bedrooms typed as 1+1 (CONTS-0127)", () => {
+describe("bedrooms typed as 1+1", () => {
   test("the box keeps the digits and the plus, so 1+1 is not 11", () => {
     expect(cleanBedroomsTyped("1+1")).toBe("1+1");
     expect(cleanBedroomsTyped("1a+1")).toBe("1+1");

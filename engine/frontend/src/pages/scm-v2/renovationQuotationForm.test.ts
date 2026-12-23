@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
-import type { DocLine, DocSection } from '../../lib/renovation/api';
+import type { DocHeader, DocLine, DocSection } from '../../lib/renovation/api';
+import { headerFromParty } from '../renovation/QuotationCustomerCard';
 import { blockFromQuote, discountLinesToHeader, grossSen, packageIntoForm, partyFromBlock, withoutPackageRows, qtyFields, quotationLines, sectionsFromForm, seedQuoteForm } from './renovationQuotationForm';
 
 const line = (p: Partial<DocLine> = {}): DocLine => ({
@@ -84,6 +85,14 @@ describe('a saved quotation on the sales order form', () => {
     const b = blockFromQuote({ customerName: 'A', siteAddress: 'Line 1\nLine 2\nLine 3', building: 'B', unitNo: 'U', bedrooms: 3, builtUpSqft: 1100 } as never, 5);
     expect(b).toMatchObject({ projectId: 5, address1: 'Line 1', address2: 'Line 2\nLine 3', bedrooms: '3', builtUpSqft: '1100' });
     expect(partyFromBlock(b).siteAddress).toBe('Line 1\nLine 2\nLine 3');
+  });
+
+  test('a quotation keeps 1+1 bedrooms when it is opened and saved', () => {
+    const block = blockFromQuote({ customerName: 'A', building: 'B', unitNo: 'U', bedrooms: 1, bedroomsText: '1+1', bathrooms: 1 } as DocHeader, 5);
+    expect(block.bedrooms).toBe('1+1');
+    const { patch, problems } = headerFromParty(partyFromBlock(block));
+    expect(problems).toEqual([]);
+    expect(patch).toMatchObject({ bedrooms: 1, bedroomsText: '1+1' });
   });
 });
 

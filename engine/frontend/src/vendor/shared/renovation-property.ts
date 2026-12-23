@@ -22,7 +22,6 @@ export interface PropertyValue {
   propertyType: string;
   layoutLabel: string;
   bedrooms: number | null;
-  /** The bedrooms as typed: "2", or "1+1" for one bedroom and a study (CONTS-0127). '' when blank. */
   bedroomsText?: string;
   bathrooms: number | null;
   builtUpSqft: number | null;
@@ -109,14 +108,20 @@ export function parseCount(v: unknown): number | null {
   return Number.isInteger(n) && n >= 0 && n <= 20 ? n : Number.NaN;
 }
 
-/** Bedrooms as typed: "2" is a count of 2; "1+1" is a count of 1 (the bedroom) and its text is kept, so it is not 2.
-    shortcut: the count is the bedroom part only, the "+1" study is text, so room sections make one bedroom. */
+// The count is the bedroom part only: "1+1" is one bedroom and a study, so its room sections make one bedroom.
 export function parseBedrooms(v: unknown): { count: number | null; text: string } {
   const s = text(v);
   if (s === '') return { count: null, text: '' };
   const m = /^(\d{1,2})(?:\+(\d{1,2}))?$/.exec(s);
   if (!m || Number(m[1]) > 20 || Number(m[2] || 0) > 20) return { count: Number.NaN, text: '' };
   return { count: Number(m[1]), text: s };
+}
+
+// The count and its text are separate columns: a text left behind by an older count is not believed.
+export function bedroomsAsTyped(count: number | null, typed: unknown): string {
+  if (count === null) return '';
+  const parsed = parseBedrooms(typed);
+  return parsed.count === count ? parsed.text : String(count);
 }
 
 /** Square feet > 0 with at most 2 decimals (commas allowed), null when blank, NaN when invalid. */

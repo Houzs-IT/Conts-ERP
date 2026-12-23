@@ -5,6 +5,7 @@ import {
   missingRoomSections,
   roomsWithLineRooms,
   parseCount,
+  bedroomsAsTyped,
   parseBedrooms,
   projectNameFrom,
   REQUIRED_FIELDS,
@@ -175,7 +176,14 @@ describe('the SO and the project ask for the same fields (owner, 14 Oct 2026)', 
   });
 });
 
-describe('bedrooms typed as 1+1 (CONTS-0127)', () => {
+describe('bedrooms typed as 1+1', () => {
+  test('the typed text is shown only while it matches the count', () => {
+    expect(bedroomsAsTyped(1, '1+1')).toBe('1+1');
+    expect(bedroomsAsTyped(2, '1+1')).toBe('2');
+    expect(bedroomsAsTyped(1, null)).toBe('1');
+    expect(bedroomsAsTyped(null, '1+1')).toBe('');
+  });
+
   test('parseBedrooms splits the typed text into a count and the text', () => {
     expect(parseBedrooms('1+1')).toEqual({ count: 1, text: '1+1' });
     expect(parseBedrooms('2')).toEqual({ count: 2, text: '2' });

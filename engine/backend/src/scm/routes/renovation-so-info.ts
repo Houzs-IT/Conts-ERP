@@ -35,7 +35,7 @@ import {
   writeSoToProject,
   type SoShared,
 } from '../../services/renovation/customerProperty';
-import { cleanRoomName, cleanRoomSections, readPropertyInput, renoSoRequiredProblems, type PropertyProblem } from '../shared/renovation-property';
+import { bedroomsAsTyped, cleanRoomName, cleanRoomSections, readPropertyInput, renoSoRequiredProblems, type PropertyProblem } from '../shared/renovation-property';
 import { canonicalizeVariants } from '../shared/so-variant-rule';
 import { buildVariantSummary } from '../shared/variant-summary';
 import { variantCategoryOf } from '../lib/renovation-flow-rules';
@@ -240,7 +240,7 @@ renovationSoInfo.get('/so/:docNo', async (c: C) => {
       /* The project is the master record: what the order lacks comes from it, so its edit form opens filled in. */
       building: t(r.building) || t(project?.building), unitNo: t(r.unit_no) || t(project?.unitNo),
       propertyType: t(r.property_type) || t(project?.propertyType), layoutLabel: t(r.layout_label) || t(project?.layoutLabel),
-      bedrooms: t(r.bedrooms_text) || t(r.bedrooms) || t(project?.bedroomsText) || t(project?.bedrooms), bathrooms: t(r.bathrooms) || t(project?.bathrooms),
+      bedrooms: bedroomsAsTyped(r.bedrooms == null ? null : Number(r.bedrooms), r.bedrooms_text) || t(project?.bedroomsText), bathrooms: t(r.bathrooms) || t(project?.bathrooms),
       builtUpSqft: t(r.built_up_sqft) || t(project?.builtUpSqft),
       landAreaSqft: t(r.land_area_sqft) || t(project?.landAreaSqft), landSize: t(r.land_size) || t(project?.landSize),
     },

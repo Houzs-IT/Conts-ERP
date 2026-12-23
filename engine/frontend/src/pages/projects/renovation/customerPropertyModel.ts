@@ -34,7 +34,6 @@ export interface ProjectShared {
   propertyType: string;
   layoutLabel: string;
   bedrooms: number | null;
-  /** The bedrooms as typed, "1+1" or "2"; '' or null on a project saved before CONTS-0127. */
   bedroomsText?: string | null;
   bathrooms: number | null;
   builtUpSqft: number | null;
@@ -146,7 +145,6 @@ export function applyLayout(v: CustomerPropertyValue, layout: LayoutOption | nul
   return { ...v, layoutLabel: layout.label, bedrooms: String(layout.bedrooms), bathrooms: String(layout.bathrooms) };
 }
 
-/** The bedrooms box keeps only digits and the plus, so "1+1" is typed as itself, not as 11 (CONTS-0127). */
 export function cleanBedroomsTyped(typed: string): string {
   return typed.replace(/[^\d+]/g, "").slice(0, 5);
 }

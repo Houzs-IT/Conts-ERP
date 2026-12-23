@@ -8,13 +8,14 @@
    applied keeps working with the quotation as it was. */
 
 import type { RenoDb } from './renovation-db';
-import { cleanRoomName, roomsWithLineRooms, soAddressFromSite } from '../shared/renovation-property';
+import { bedroomsAsTyped, cleanRoomName, roomsWithLineRooms, soAddressFromSite } from '../shared/renovation-property';
 
 export interface QuoteProperty {
   siteAddress: string;
   propertyType: string;
   layoutLabel: string;
   bedrooms: number | null;
+  bedroomsText: string;
   bathrooms: number | null;
   builtUpSqft: number | null;
   landAreaSqft: number | null;
@@ -29,12 +30,12 @@ export interface QuoteProperty {
 }
 
 export const EMPTY_QUOTE_PROPERTY: QuoteProperty = {
-  siteAddress: '', propertyType: '', layoutLabel: '', bedrooms: null, bathrooms: null, builtUpSqft: null, landAreaSqft: null, landSize: '',
+  siteAddress: '', propertyType: '', layoutLabel: '', bedrooms: null, bedroomsText: '', bathrooms: null, builtUpSqft: null, landAreaSqft: null, landSize: '',
   salespersonId: '', state: '', city: '', postcode: '', country: '', salesLocation: '',
 };
 
 /* Columns never disappear once a migration is in, so a true answer is kept for the isolate's life. */
-const known = { quote: false, so: false };
+const known = { quote: false, so: false, bedroomsText: false };
 
 /** Migration 0116 (quotation property columns) is in this database. */
 export async function quotePropertyReady(db: RenoDb): Promise<boolean> {
@@ -60,12 +61,22 @@ async function soPropertyReady(db: RenoDb): Promise<boolean> {
   return known.so;
 }
 
+async function bedroomsTextReady(db: RenoDb): Promise<boolean> {
+  if (known.bedroomsText) return true;
+  const found = (await db.q<{ ok: boolean }>(
+    `select count(*) = 2 as ok from information_schema.columns
+      where table_schema = 'scm' and table_name in ('reno_quotation_revisions', 'mfg_sales_orders') and column_name = 'bedrooms_text'`,
+  )).at(0);
+  known.bedroomsText = found?.ok === true;
+  return known.bedroomsText;
+}
+
 const num = (v: unknown): number | null => (v === null || v === undefined || v === '' ? null : Number(v));
 
 export async function readRevisionProperty(db: RenoDb, revisionId: string): Promise<QuoteProperty> {
   if (!(await quotePropertyReady(db))) return { ...EMPTY_QUOTE_PROPERTY };
   const r = (await db.q<Record<string, unknown>>(
-    `select site_address, property_type, layout_label, bedrooms, bathrooms, built_up_sqft::float8 as built_up_sqft,
+    `select site_address, property_type, layout_label, bedrooms, to_jsonb(reno_quotation_revisions)->>'bedrooms_text' as bedrooms_text, bathrooms, built_up_sqft::float8 as built_up_sqft,
             land_area_sqft::float8 as land_area_sqft, land_size, salesperson_id::text as salesperson_id, customer_state, city, postcode, customer_country, sales_location
        from scm.reno_quotation_revisions where id = $1`,
     [revisionId],
@@ -73,7 +84,7 @@ export async function readRevisionProperty(db: RenoDb, revisionId: string): Prom
   if (!r) return { ...EMPTY_QUOTE_PROPERTY };
   return {
     siteAddress: String(r.site_address ?? ''), propertyType: String(r.property_type ?? ''), layoutLabel: String(r.layout_label ?? ''),
-    bedrooms: num(r.bedrooms), bathrooms: num(r.bathrooms), builtUpSqft: num(r.built_up_sqft),
+    bedrooms: num(r.bedrooms), bedroomsText: String(r.bedrooms_text ?? ''), bathrooms: num(r.bathrooms), builtUpSqft: num(r.built_up_sqft),
     landAreaSqft: num(r.land_area_sqft), landSize: String(r.land_size ?? ''),
     salespersonId: String(r.salesperson_id ?? ''), state: String(r.customer_state ?? ''), city: String(r.city ?? ''), postcode: String(r.postcode ?? ''),
     country: String(r.customer_country ?? ''), salesLocation: String(r.sales_location ?? ''),
@@ -90,6 +101,9 @@ export async function writeRevisionProperty(db: RenoDb, revisionId: string, p: P
     [revisionId, v.siteAddress, v.propertyType, v.layoutLabel, v.bedrooms, v.bathrooms, v.builtUpSqft, v.landAreaSqft, v.landSize,
       v.salespersonId, v.state, v.city, v.postcode, v.country, v.salesLocation],
   );
+  if (await bedroomsTextReady(db)) {
+    await db.q(`update scm.reno_quotation_revisions set bedrooms_text = nullif($2, '') where id = $1`, [revisionId, bedroomsAsTyped(v.bedrooms, v.bedroomsText)]);
+  }
 }
 
 export interface ProjectParty extends QuoteProperty {
@@ -106,7 +120,7 @@ export async function readProjectParty(db: RenoDb, projectId: number | null, com
   const hasProperty = await soPropertyReady(db);
   const r = (await db.q<Record<string, unknown>>(
     `select customer_name, customer_phone, customer_email, site_address, building, unit_no
-            ${hasProperty ? ', property_type, layout_label, bedrooms, bathrooms, built_up_sqft::float8 as built_up_sqft, land_area_sqft::float8 as land_area_sqft, land_size' : ''}
+            ${hasProperty ? ', property_type, layout_label, bedrooms, to_jsonb(projects)->>\'bedrooms_text\' as bedrooms_text, bathrooms, built_up_sqft::float8 as built_up_sqft, land_area_sqft::float8 as land_area_sqft, land_size' : ''}
        from public.projects where id = $1 and company_id = $2 and project_kind = 'renovation'`,
     [projectId, companyId],
   )).at(0);
@@ -116,7 +130,7 @@ export async function readProjectParty(db: RenoDb, projectId: number | null, com
     ...EMPTY_QUOTE_PROPERTY,
     customerName: s(r.customer_name), customerPhone: s(r.customer_phone), customerEmail: s(r.customer_email),
     siteAddress: s(r.site_address), building: s(r.building), unitNo: s(r.unit_no),
-    propertyType: s(r.property_type), layoutLabel: s(r.layout_label), bedrooms: num(r.bedrooms), bathrooms: num(r.bathrooms),
+    propertyType: s(r.property_type), layoutLabel: s(r.layout_label), bedrooms: num(r.bedrooms), bedroomsText: bedroomsAsTyped(num(r.bedrooms), r.bedrooms_text), bathrooms: num(r.bathrooms),
     builtUpSqft: num(r.built_up_sqft), landAreaSqft: num(r.land_area_sqft), landSize: s(r.land_size),
   };
 }
@@ -212,6 +226,9 @@ export async function stampContractFromQuotation(
     [docNo, p.building || null, p.unitNo || null, p.propertyType || null, p.layoutLabel || null, p.bedrooms ?? null, p.bathrooms ?? null,
       p.builtUpSqft ?? null, JSON.stringify(rooms.roomSections), p.landAreaSqft ?? null, p.landSize ?? ''],
   );
+  if (await bedroomsTextReady(db)) {
+    await db.q(`update scm.mfg_sales_orders set bedrooms_text = nullif($2, '') where doc_no = $1`, [docNo, bedroomsAsTyped(p.bedrooms, p.bedroomsText)]);
+  }
   if (rooms.itemRooms.length) {
     await db.q(
       `update scm.mfg_sales_order_items i set room = nullif(x.room, '')

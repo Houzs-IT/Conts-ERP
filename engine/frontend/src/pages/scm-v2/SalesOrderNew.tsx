@@ -141,6 +141,7 @@ import {
 } from '../../lib/renovation/api';
 import { useStartingTerms } from '../../lib/renovation/paymentTerms';
 import { contractNotice, type ContractOutcome } from '../../conts/newContract';
+import { parseBedrooms } from '../../vendor/shared/renovation-property';
 import { headerFromParty } from '../renovation/QuotationCustomerCard';
 import { QuotationCards, QuotationNotices } from './renovationQuotationChrome';
 import { blockFromQuote, discountLinesToHeader, grossSen, marksAfterRoomChange, newPageFor, packageIntoForm, partyFromBlock, sectionsFromForm, seedQuoteForm, soFieldsFromBlock, withoutPackageRows, type QuoteSources } from './renovationQuotationForm';
@@ -1697,12 +1698,13 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
       const discounted = formSections ? discountLinesToHeader(formSections, { docDiscountSen: 0, docDiscountLabel: '' }) : null;
       const sections = discounted?.sections;
       const num = (t: string) => (t.trim() === '' || Number.isNaN(Number(t.replace(/,/g, ''))) ? null : Number(t.replace(/,/g, '')));
+      const bedrooms = parseBedrooms(renoInfo.bedrooms);
       const r = await renoSend<{ id: string }>('/quotations', 'POST', {
         projectId: renoInfo.projectId, brandId: quoteBrandId, templateId: quoteTemplateId || null,
         header: {
           customerName: debtorName, customerPhone: phone, customerEmail: email, building: renoInfo.building, unitNo: renoInfo.unitNo,
           siteAddress: [address1, address2].filter(Boolean).join('\n'), propertyType: renoInfo.propertyType, layoutLabel: renoInfo.layoutLabel,
-          bedrooms: num(renoInfo.bedrooms), bathrooms: num(renoInfo.bathrooms), builtUpSqft: num(renoInfo.builtUpSqft),
+          bedrooms: Number.isNaN(bedrooms.count) ? null : bedrooms.count, bedroomsText: bedrooms.text, bathrooms: num(renoInfo.bathrooms), builtUpSqft: num(renoInfo.builtUpSqft),
           landAreaSqft: num(renoInfo.landAreaSqft), landSize: renoInfo.landSize, ...soFieldsFromBlock(blockRef.current),
           ...(discounted && discounted.docDiscountSen > 0 ? { docDiscountSen: discounted.docDiscountSen, docDiscountLabel: discounted.docDiscountLabel } : {}),
         },
