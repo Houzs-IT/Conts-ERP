@@ -30,6 +30,8 @@ export interface DocFile {
   readOnly: boolean;
   /** For a file carried from upstream: where it is kept, e.g. "Sales order SO-2610-0003". */
   from?: string;
+  /** A file the page adds from another document (a voucher's AP invoice): the document that serves it. */
+  home?: { type: DocType; id: string };
 }
 
 export interface LineFiles { id: string; lineNo: number; sku: string; description: string; files: DocFile[] }
@@ -79,6 +81,9 @@ export function docPagePath(type: DocType, id: string): string {
 const base = (type: DocType, id: string) => `${PREFIX[type]}/${encodeURIComponent(id)}/attachments`;
 /** The path api.fetchBlobUrl / MediaLightbox stream a file from (its last segment is the file id). */
 export const filesBaseUrl = (type: DocType, id: string) => `/api/scm${base(type, id)}`;
+
+/** Where one file is served from: the document it is kept on when the page added it from there, else the one shown. */
+export const fileBaseUrl = (f: DocFile, type: DocType, id: string) => (f.home ? filesBaseUrl(f.home.type, f.home.id) : filesBaseUrl(type, id));
 
 export const ACCEPT = 'image/*,video/*,application/pdf,.heic,.heif';
 export const MAX_FILE_MB = 25;

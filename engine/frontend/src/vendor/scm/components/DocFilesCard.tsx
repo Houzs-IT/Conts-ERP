@@ -40,9 +40,14 @@ export type DocFilesCardProps = {
   onReorder?: (fileIds: string[]) => Promise<unknown>;
   reordering?: boolean;
   openUrl: (fileId: string) => Promise<{ url: string }>;
-  /** The card's heading; "Files" when absent (finance, 18 Dec 2026: a voucher also shows its invoices' files). */
-  title?: string;
+  /** Files kept on another document and shown here after this one's own, view only: a voucher's AP invoices' (finance,
+      23 Dec 2026). `from` says where each is kept. */
+  linked?: LinkedDocFile[];
+  /** Said under the list, e.g. when a linked document's files could not be read. */
+  problem?: string | null;
 };
+
+export type LinkedDocFile = { file: PvFile; from: string; openUrl: () => Promise<{ url: string }> };
 
 const arrowBtn = (off: boolean): CSSProperties => ({
   border: '1px solid var(--border)', borderRadius: 4, background: 'none', padding: 2, lineHeight: 0,
@@ -54,7 +59,7 @@ const fmtSize = (bytes: number): string =>
 
 export const DocFilesCard = ({
   files, canWrite, locked, closed, lockedNote, emptyNote, removeBody, attachAriaLabel, uploading, removing, onUpload, onRemove, openUrl,
-  onReorder, reordering = false, title = 'Files',
+  onReorder, reordering = false, linked = [], problem = null,
 }: DocFilesCardProps) => {
   const notify = useNotify();
   const askConfirm = useConfirm();
@@ -80,10 +85,11 @@ export const DocFilesCard = ({
     }
   };
 
-  const view = async (fileId: string, fileName: string) => {
+  const total = files.length + linked.length;
+  const view = async (fileId: string, fileName: string, open: () => Promise<{ url: string }> = () => openUrl(fileId)) => {
     setViewingId(fileId);
     try {
-      const { url } = await openUrl(fileId);
+      const { url } = await open();
       window.open(url, '_blank', 'noopener');
       /* Revoke AFTER the new tab has loaded the blob — immediate revocation
          races the open and shows a blank tab. */
@@ -119,7 +125,7 @@ export const DocFilesCard = ({
   return (
     <section className={styles.card}>
       <div className={styles.cardHeader}>
-        <h2 className={styles.cardTitle}>{title}</h2>
+        <h2 className={styles.cardTitle}>Files</h2>
         {canWrite && !closed && (
           <label style={{ fontSize: 'var(--fs-12)', color: 'var(--c-orange)', cursor: 'pointer', fontWeight: 600 }}>
             📎 {uploading ? 'Attaching…' : 'Attach file'}
@@ -130,13 +136,13 @@ export const DocFilesCard = ({
           </label>
         )}
         <span style={{ fontSize: 'var(--fs-12)', color: 'var(--fg-muted)' }}>
-          {files.length} file{files.length === 1 ? '' : 's'}{locked ? lockedNote : ''}
+          {total} file{total === 1 ? '' : 's'}{locked ? lockedNote : ''}
         </span>
       </div>
       <div className={styles.cardBody}>
-        {shown.length === 0 ? (
+        {total === 0 ? (!problem && (
           <p style={{ color: 'var(--fg-muted)', fontSize: 'var(--fs-13)', margin: 0 }}>{emptyNote}</p>
-        ) : (
+        )) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
             {shown.map((f, i) => (
               <div key={f.id} style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', fontSize: 'var(--fs-13)', padding: '4px 0' }}>
@@ -169,8 +175,21 @@ export const DocFilesCard = ({
                 )}
               </div>
             ))}
+            {linked.map(({ file: f, from, openUrl: open }, i) => (
+              <div key={f.id} style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', fontSize: 'var(--fs-13)', padding: '4px 0' }}>
+                <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--fg-muted)', width: 18, textAlign: 'right' }}>{shown.length + i + 1}</span>
+                <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{f.file_name}</span>
+                <span style={{ color: 'var(--fg-muted)', fontSize: 'var(--fs-12)', whiteSpace: 'nowrap' }}>
+                  from {from} · {f.mime === 'application/pdf' ? 'PDF' : 'image'} · {fmtSize(f.size_bytes)} · {fmtDate(f.created_at)}
+                </span>
+                <Button variant="secondary" size="sm" disabled={viewingId === f.id} onClick={() => void view(f.id, f.file_name, open)}>
+                  {viewingId === f.id ? 'Opening…' : 'View'}
+                </Button>
+              </div>
+            ))}
           </div>
         )}
+        {problem && <p role="alert" style={{ color: 'var(--c-festive-b)', fontSize: 'var(--fs-13)', margin: total > 0 ? '8px 0 0' : 0 }}>{problem}</p>}
       </div>
     </section>
   );

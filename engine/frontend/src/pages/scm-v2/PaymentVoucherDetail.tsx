@@ -41,14 +41,15 @@ import {
 } from '../../vendor/scm/lib/payment-voucher-queries';
 import { useDocNumberInAddress } from '../../lib/docRef';
 import { isRefundPurpose, pvTypeLabel, pvTypeOf } from '../../vendor/scm/lib/pv-type-label';
-import { DocFilesCard } from '../../vendor/scm/components/DocFilesCard';
+import { DocFilesCard, type LinkedDocFile } from '../../vendor/scm/components/DocFilesCard';
 import { LineFilesButton } from '../../components/doc-attachments/DocAttachments';
+import type { DocFile } from '../../components/doc-attachments/docAttachmentsApi';
 import { PrintPreviewModal, useOpenPrintPreviewFromUrl, usePrintPreview } from '../../components/scm-v2/PrintPreviewModal';
 import type { PdfAction } from '../../vendor/scm/lib/pdf-common';
 import { useAccounts, useAccountRoles, postableAccounts, type Account } from '../../vendor/scm/lib/accounting-queries';
 import { useSaveHotkey, SAVE_HOTKEY_HINT } from '../../vendor/scm/lib/use-save-hotkey';
 import { useSupplierPayablePis } from '../../vendor/scm/lib/purchase-invoice-queries';
-import { fetchApInvoiceFileBlobUrl, useApInvoiceFiles, useApInvoices } from '../../vendor/scm/lib/ap-invoice-queries';
+import { fetchApInvoiceFileBlobUrl, useApInvoices, useFilesOfApInvoices } from '../../vendor/scm/lib/ap-invoice-queries';
 import { useSuppliers, useSupplierDetail } from '../../vendor/scm/lib/suppliers-queries';
 import { sortByText } from '../../vendor/scm/lib/sort-options';
 import { useAuth as useHouzsAuth } from '../../auth/AuthContext';
@@ -208,6 +209,8 @@ export const PaymentVoucherDetail = () => {
      printing a voucher quietly missing its bills is the dishonest branch,
      so an unloaded/failed list aborts with a sentence. */
   const filesQ = usePvFiles(id || null);
+  const billFiles = useBillFiles(allocations);
+  const fileCount = (filesQ.data?.files.length ?? 0) + billFiles.linked.length;
   /* Attach or not is the OPERATOR's call per print (owner 2026-09-04: 可以
      选择 exclude pdf) — default ON, the toggle lives in the preview card. */
   const [includeFiles, setIncludeFiles] = useState(true);
@@ -220,6 +223,8 @@ export const PaymentVoucherDetail = () => {
     return (async () => {
       const rows = filesQ.data ? filesQ.data.files : (await filesQ.refetch()).data?.files;
       if (!rows) throw new Error("The voucher's file list could not be loaded — nothing was printed. Try again.");
+      /* The Worker appends the bills' files too, so a voucher with none of its own still prints with them. */
+      const billRows = await billFiles.load();
       const { generatePaymentVoucherPdf, withLineTargets } = await import('../../vendor/scm/lib/payment-voucher-pdf');
       type A = Parameters<typeof generatePaymentVoucherPdf>;
       await generatePaymentVoucherPdf(
@@ -227,7 +232,7 @@ export const PaymentVoucherDetail = () => {
         withLineTargets(lines, detailQ.data?.lineTargets) as unknown as A[1],
         allocations as unknown as A[2],
         accountNameOf,
-        { action, withFilesOf: includeFiles && rows.length > 0 ? id : null },
+        { action, withFilesOf: includeFiles && rows.length + billRows > 0 ? id : null },
       );
     })().catch((e: unknown) => {
       notify({ title: 'PDF generation failed', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
@@ -997,7 +1002,8 @@ export const PaymentVoucherDetail = () => {
                               <span style={{ display: 'block', fontSize: 'var(--fs-12)', color: 'var(--fg-muted)' }}>Pays {detailQ.data.lineSources[String(l.id)]}</span>
                             )}
                           </span>
-                          <LineFilesButton docType="payment_voucher" docId={String(pv.id)} lineId={String(l.id)} canEdit={pv.status !== 'CANCELLED'} />
+                          <LineFilesButton docType="payment_voucher" docId={String(pv.id)} lineId={String(l.id)} canEdit={pv.status !== 'CANCELLED'}
+                            also={pv.purpose === 'SUPPLIER_PAYMENT' ? billFiles.docFiles : undefined} />
                         </div>
                       </td>
                       <td style={{ padding: '6px 8px' }}>
@@ -1239,13 +1245,7 @@ export const PaymentVoucherDetail = () => {
           here). Scan attaches automatically; this card takes manual adds,
           views, and deletes — deleting only until CHECKED: evidence locks
           with the document (server enforces both). */}
-      <PvFilesCard pvId={String(pv.id)} canWrite={canWrite} locked={isApprovedPv || pv.status === 'POSTED'} cancelled={pv.status === 'CANCELLED'} />
-      {/* The bills this voucher pays, with their own files, so the approver need not open each AP invoice (finance,
-          18 Dec 2026: "link the ap invoice attached file to the payment voucher also"). View only: they stay the invoice's. */}
-      {[...new Map(allocations
-        .map((a) => [String(a.apInvoiceId ?? a.ap_invoice_id ?? ''), String(a.invoiceNumber ?? a.invoice_number ?? '')] as const)
-        .filter(([apId]) => apId)).entries()]
-        .map(([apId, no]) => <ApInvoiceFilesCard key={apId} invoiceId={apId} invoiceNo={no || apId} />)}
+      <PvFilesCard pvId={String(pv.id)} canWrite={canWrite} locked={isApprovedPv || pv.status === 'POSTED'} cancelled={pv.status === 'CANCELLED'} linked={billFiles.linked} problem={billFiles.problem} />
 
       {/* ── The advance this voucher holds, and the knock-off that spends it
           (预付挂在 supplier, 2026-09-02). Rendered only when a posted supplier
@@ -1287,13 +1287,13 @@ export const PaymentVoucherDetail = () => {
             label: 'Files',
             /* The exclude toggle (owner 2026-09-04) sits where the decision
                is made — on the card the operator reads before printing. */
-            value: (filesQ.data?.files.length ?? 0) > 0 ? (
+            value: fileCount > 0 ? (
               <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
                 <input type="checkbox" checked={includeFiles}
                   aria-label="Include attached files in the print"
                   onChange={(e) => setIncludeFiles(e.target.checked)}
                   style={{ width: 14, height: 14, accentColor: 'var(--c-orange)' }} />
-                include the {filesQ.data?.files.length} attached file(s) after the voucher page
+                include the {fileCount} attached file(s) after the voucher page
               </label>
             ) : 'none attached',
           },
@@ -1425,27 +1425,32 @@ const AdvanceCard = ({ pvId, supplierId }: { pvId: string; supplierId: string })
   );
 };
 
-/* ── A linked AP invoice's files, view only, on the voucher that pays it (finance, 18 Dec 2026). Nothing is copied: the
-   files stay the invoice's, read through its own reader. An invoice with none shows no card. */
-const ApInvoiceFilesCard = ({ invoiceId, invoiceNo }: { invoiceId: string; invoiceNo: string }) => {
-  const filesQ = useApInvoiceFiles(invoiceId);
-  const files = filesQ.data?.files ?? [];
-  if (files.length === 0) return null;
-  const none = async () => undefined;
-  return (
-    <DocFilesCard
-      title={`Files on AP invoice ${invoiceNo}`}
-      files={files}
-      canWrite={false} locked closed
-      lockedNote=" · attached to the AP invoice"
-      emptyNote=""
-      removeBody=""
-      attachAriaLabel={`Files on AP invoice ${invoiceNo}`}
-      uploading={false} removing={false}
-      onUpload={none} onRemove={none}
-      openUrl={(fileId) => fetchApInvoiceFileBlobUrl(invoiceId, fileId)}
-    />
-  );
+/* ── The files of the AP invoices this voucher pays (finance, 18 and 23 Dec 2026): in its Files card, under its line's
+   paperclip and in its print, so nobody opens each invoice. Nothing is copied: they stay the invoice's, view only. */
+const useBillFiles = (allocations: Array<Record<string, any>>) => {
+  const bills = [...new Map(allocations
+    .map((a) => [String(a.apInvoiceId ?? a.ap_invoice_id ?? ''), String(a.invoiceNumber ?? a.invoice_number ?? '')] as const)
+    .filter(([apId]) => apId)).entries()].map(([apId, no]) => ({ apId, from: `AP invoice ${no || apId}` }));
+  const queries = useFilesOfApInvoices(bills.map((b) => b.apId));
+  const rows = bills.flatMap((b, i) => (queries[i]?.data?.files ?? []).map((file) => ({ ...b, file })));
+  const linked: LinkedDocFile[] = rows.map(({ apId, from, file }) => ({ file, from, openUrl: () => fetchApInvoiceFileBlobUrl(apId, file.id) }));
+  /* The same files as the paperclip's panel takes them; "ev-" is how the invoice's own attachments route names them. */
+  const docFiles: DocFile[] = rows.map(({ apId, from, file }) => ({
+    id: `ev-${file.id}`, name: file.file_name, mime: file.mime, kind: file.mime === 'application/pdf' ? 'pdf' : 'image',
+    size: file.size_bytes, caption: '', source: 'evidence', by: null, at: file.created_at, lineId: null, readOnly: true,
+    from, home: { type: 'ap_invoice', id: apId },
+  }));
+  const unread = bills.filter((_b, i) => queries[i]?.isError).map((b) => b.from);
+  /** How many files the bills have, asking again for any not read yet; refuses rather than print without them. */
+  const load = async (): Promise<number> => {
+    const counts = await Promise.all(bills.map(async (b, i) => {
+      const got = queries[i]?.data ?? (await queries[i]?.refetch())?.data;
+      if (!got) throw new Error(`The files of ${b.from} could not be loaded — nothing was printed. Try again.`);
+      return got.files.length;
+    }));
+    return counts.reduce((n, c) => n + c, 0);
+  };
+  return { linked, docFiles, load, problem: unread.length ? `The files of ${unread.join(', ')} could not be loaded. Reload the page.` : null };
 };
 
 /* ── Files card — the bill pages behind this voucher (mig 0352). The card
@@ -1453,14 +1458,16 @@ const ApInvoiceFilesCard = ({ invoiceId, invoiceNo }: { invoiceId: string; invoi
    the same one); this binds the voucher's hooks and its four-layer rule:
    a CHECKED voucher's evidence stays (remove hidden, server refuses too),
    a CANCELLED one takes no more files. */
-const PvFilesCard = ({ pvId, canWrite, locked, cancelled }: { pvId: string; canWrite: boolean; locked: boolean; cancelled: boolean }) => {
+const PvFilesCard = ({ pvId, canWrite, locked, cancelled, linked, problem }: {
+  pvId: string; canWrite: boolean; locked: boolean; cancelled: boolean; linked: LinkedDocFile[]; problem: string | null;
+}) => {
   const filesQ = usePvFiles(pvId);
   const upload = useUploadPvFile();
   const remove = useDeletePvFile();
   const reorder = useReorderPvFiles();
   return (
     <DocFilesCard
-      files={filesQ.data?.files ?? []}
+      files={filesQ.data?.files ?? []} linked={linked} problem={problem}
       canWrite={canWrite} locked={locked} closed={cancelled}
       lockedNote=" · locked with the approved voucher"
       emptyNote="No files yet. A voucher opened from Scan bills attaches its scans here by itself; use Attach file for anything else."
