@@ -7,7 +7,10 @@ import { describe, expect, it } from 'vitest';
 import type { Db } from '../../services/renovation/load';
 import { readRenoDocInfo, type RenoDocKind } from './renovation-doc-flow';
 
-const PROJECTS: Record<number, { code: string; name: string }> = { 7: { code: 'RN-2612-007', name: 'BLOSSOM' }, 8: { code: 'RN-2612-008', name: 'CEDAR' } };
+const PROJECTS: Record<number, { code: string; name: string; building?: string; unit_no?: string }> = {
+  7: { code: 'RN-2612-007', name: 'BLOSSOM' }, 8: { code: 'RN-2612-008', name: 'CEDAR' },
+  9: { code: 'RN-2612-009', name: 'SO - ASTER HILL B16-15 MR LEE', building: 'ASTER HILL', unit_no: 'B16-15' },
+};
 const line = (id: string, projectId?: number | null) => ({
   id, room: null, category_group: null, sub_category: null,
   ...(projectId === undefined ? {} : { project_id: projectId, project_code: projectId ? PROJECTS[projectId]!.code : null, project_name: projectId ? PROJECTS[projectId]!.name : null }),
@@ -39,6 +42,11 @@ describe('a document’s project', () => {
     expect(out?.info?.projectId).toBe(7);
     expect(Object.values(out!.lines).map((l) => l.project?.code ?? null)).toEqual(['RN-2612-007', 'RN-2612-008', null]);
     expect((await read('po', 7, []))?.info?.projectId).toBe(7);
+  });
+
+  it('is titled by building and unit, or by its name when it has neither', async () => {
+    expect((await read('po', 9, []))?.info).toMatchObject({ projectName: 'SO - ASTER HILL B16-15 MR LEE', projectTitle: 'ASTER HILL B16-15', building: '', unitNo: '' });
+    expect((await read('po', 7, []))?.info?.projectTitle).toBe('BLOSSOM');
   });
 
   it('is its own on a document whose lines carry none', async () => {

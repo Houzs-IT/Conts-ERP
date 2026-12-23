@@ -66,3 +66,13 @@ it('names each line’s project when the PO is for several, and the PO’s once 
   expect(one).toContain('Project ID');
   expect(one).not.toContain('(Project: RN-2612-007');
 });
+
+it('ends the file name with the project, and leaves it out when there is none or several', async () => {
+  const { purchaseOrderFileName } = await import('./purchase-order-pdf');
+  const po = { po_number: 'TC-PO-2612-240', revision: 0 };
+  const line = (id: number) => ({ room: '', categoryGroup: '', subCategory: '', project: { id, code: null, name: null } });
+  const info = { projectId: 9, projectCode: null, projectName: 'SO - ASTER HILL B16-15 MR LEE', projectTitle: 'ASTER HILL B16-15', building: '', unitNo: '', soDocNos: [], poNumbers: [] };
+  expect(purchaseOrderFileName(po, 'CRAFTED FLOORS SDN BHD', { ready: true, info, lines: { l1: line(9) } })).toBe('TC-PO-2612-240-CRAFTED FLOORS SDN BHD (ASTER HILL B16-15).pdf');
+  expect(purchaseOrderFileName(po, 'CRAFTED FLOORS SDN BHD', { ready: true, info, lines: { l1: line(9), l2: line(8) } })).toBe('TC-PO-2612-240-CRAFTED FLOORS SDN BHD.pdf');
+  expect(purchaseOrderFileName(po, 'CRAFTED FLOORS SDN BHD', null)).toBe('TC-PO-2612-240-CRAFTED FLOORS SDN BHD.pdf');
+});

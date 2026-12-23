@@ -76,7 +76,7 @@ import {
 import { isAttachmentKey, loadDocPdfPhotos } from './pdf-doc-photos';
 import { ROW_PHOTO_PX, loadRowSkuPhotos, rowSkuPhotoHooks } from './pdf-row-sku-photos';
 import { fetchPoItemPhotoBlob } from './sales-order-queries';
-import { renoCategoryLabel, renoDetailRows, renoLineProjectNote, type RenoDocInfo } from './renovation-doc-print';
+import { renoCategoryLabel, renoDetailRows, renoLineProjectNote, renoSeveralProjects, type RenoDocInfo } from './renovation-doc-print';
 import { deliverToAddress } from './warehouse-print';
 import { stampWatermark } from '../../../lib/renovation/doc-watermark';
 
@@ -907,6 +907,14 @@ function finalizePoPdf(doc: JsPdf): void {
   }
 }
 
+const PROJECT_FILE_NAME_MAX_LENGTH = 80;
+
+export function purchaseOrderFileName(header: Pick<PoHeader, 'po_number' | 'revision'>, supplierName: string, renovation?: RenoDocInfo | null): string {
+  const projectTitle = renoSeveralProjects(renovation) ? null : renovation?.info?.projectTitle;
+  const projectSuffix = projectTitle ? ` (${safeName(projectTitle, PROJECT_FILE_NAME_MAX_LENGTH)})` : '';
+  return `${poDisplayNumber(header.po_number, header.revision)}-${safeName(supplierName)}${projectSuffix}.pdf`;
+}
+
 /* Single PO → its own file (unchanged behaviour). */
 export async function generatePurchaseOrderPdf(
   header: PoHeader,
@@ -925,7 +933,7 @@ export async function generatePurchaseOrderPdf(
   noteRenderedFrom(header);
   deliverPdf(
     doc,
-    `${poDisplayNumber(header.po_number, header.revision)}-${safeName(supplierName)}.pdf`,
+    purchaseOrderFileName(header, supplierName, opts?.renovation),
     opts?.action,
   );
 }
