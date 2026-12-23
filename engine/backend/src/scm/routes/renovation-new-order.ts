@@ -81,14 +81,19 @@ async function draftWaitingReceipts(c: C, sql: RetryingSql, docNo: string): Prom
 
 /** Signs an ordinary confirmed order on a renovation project now: when its payment terms are saved later (finance, 22
     Dec 2026: the terms of a job are not always known when it is keyed), and from Self-check. Null when this install
-    signs no contracts or the order is not such an order; else what came of it. Never throws. */
+    signs no contracts, the order is not such an order or it could not be read; else what came of it. Never throws. */
 export async function signOrderNow(c: C, docNo: string): Promise<ContractOutcome | null> {
-  const sql = await signsContracts(c) ? sqlFor(c.env) : null;
-  if (!sql) return null;
-  const [o]: Array<{ so_kind: string | null; status: string; project_id: number | null } | undefined> = await renoDbOf(sql).q(
-    'select so_kind, status::text as status, project_id from scm.mfg_sales_orders where company_id = $1 and doc_no = $2', [actorOf(c).companyId, docNo]);
-  if (!o || o.so_kind === 'RENOVATION' || o.project_id === null || !['CONFIRMED', 'READY_TO_SHIP'].includes(o.status)) return null;
-  return signOrder(c, sql, docNo);
+  try {
+    const sql = await signsContracts(c) ? sqlFor(c.env) : null;
+    if (!sql) return null;
+    const [o]: Array<{ so_kind: string | null; status: string; project_id: number | null } | undefined> = await renoDbOf(sql).q(
+      'select so_kind, status::text as status, project_id from scm.mfg_sales_orders where company_id = $1 and doc_no = $2', [actorOf(c).companyId, docNo]);
+    if (!o || o.so_kind === 'RENOVATION' || o.project_id === null || !['CONFIRMED', 'READY_TO_SHIP'].includes(o.status)) return null;
+    return await signOrder(c, sql, docNo);
+  } catch (err) {
+    console.error(`[renovation-new-order] reading ${docNo} to sign it failed:`, err);
+    return null;
+  }
 }
 
 /** Self-check's list of such orders (lib/renovation-new-order ordersToSign); null when this install signs no contracts. */

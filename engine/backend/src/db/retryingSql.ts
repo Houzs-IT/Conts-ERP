@@ -5,10 +5,11 @@
    "Something went wrong" while the rest of the screen loaded (21 Dec 2026).
 
    Nothing is ever written twice: a transaction starts over only while its first line has not run, a read whenever the
-   connection failed, and any other statement only when the pooler refused it, so it never ran. */
+   connection failed, and any other statement only when the pooler refused it, so it never ran. Only a read is given up on
+   when it hangs: a write that has not answered may still go through. */
 
 import type { ParameterOrJSON, Row, Sql } from "postgres";
-import { isConnFailure, isPoolFull, tryAgain } from "./d1-compat";
+import { isConnFailure, isPoolFull, tryAgain, withinFirstAttempt } from "./d1-compat";
 
 /** What such code needs of postgres.js: one statement, or one transaction. */
 export interface RetryingSql {
@@ -20,10 +21,10 @@ const isRead = (text: string): boolean => /^\s*select\b/i.test(text);
 
 export function retryingSql(open: () => Sql): RetryingSql {
   let client = open();
-  async function run<T>(work: (sql: Sql) => PromiseLike<T>, retryable: (e: unknown) => boolean): Promise<T> {
+  async function run<T>(work: (sql: Sql) => PromiseLike<T>, retryable: (e: unknown) => boolean, canTimeOut = false): Promise<T> {
     let used = client;
     try {
-      return await work(used);
+      return await (canTimeOut ? withinFirstAttempt(work(used)) : work(used));
     } catch (e) {
       if (!retryable(e)) throw e;
       return tryAgain(e, () => {
@@ -35,7 +36,10 @@ export function retryingSql(open: () => Sql): RetryingSql {
     }
   }
   return {
-    unsafe: (text, params) => run((sql) => sql.unsafe(text, params), isRead(text) ? isConnFailure : isPoolFull),
+    unsafe: (text, params) => {
+      const canRepeat = isRead(text);
+      return run((sql) => sql.unsafe(text, params), canRepeat ? isConnFailure : isPoolFull, canRepeat);
+    },
     begin: <T>(fn: (tx: Sql) => Promise<T>) => {
       let started = false;
       return run<T>(
