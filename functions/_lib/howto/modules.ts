@@ -31,7 +31,7 @@ export const MODULES: HowToModule[] = [
       { name: 'Guests', path: '/reservations/guests', area: 'guests' },
     ],
     links: ['A reservation plans its cleaning job (OPERATIONS > Cleaning).', 'Its income lands on the owner statement (UNITS > Owners).', 'Dates are held on the channels by themselves.'],
-    guides: ['create-reservation', 'change-or-cancel-reservation', 'record-guest-payment', 'block-dates-calendar'],
+    guides: ['create-reservation', 'change-or-cancel-reservation', 'late-checkout', 'record-guest-payment', 'block-dates-calendar'],
   },
   {
     id: 'operations', section: 'OPERATIONS', company: 'conts',
@@ -56,7 +56,7 @@ export const MODULES: HowToModule[] = [
       { name: 'Commission', path: '/finance/commission', area: 'ledger' },
     ],
     links: ['Cleaners and technicians on the roster are picked on Cleaning and Maintenance jobs.'],
-    guides: [],
+    guides: ['staff-leaves'],
   },
   {
     id: 'units', section: 'UNITS', company: 'conts',
@@ -132,7 +132,7 @@ export const MODULES: HowToModule[] = [
       { name: 'AI usage', path: '/finance/ai-usage', area: 'ledger' },
     ],
     links: ['Permissions decide every screen and every canDo in these guides.'],
-    guides: [],
+    guides: ['staff-leaves'],
   },
   {
     id: 'service-cases', section: 'SERVICE CASES', company: 'dream_crafter',

@@ -71,7 +71,7 @@ export const FLOWS: HowToFlow[] = [
 
 /** First-week reading path per role: guides and flows in order (two a day). */
 export const ONBOARDING: Record<string, { title: string; company: 'conts' | 'dream_crafter' | 'both'; path: string[] }> = {
-  reservations: { title: 'Reservations / front desk (The Conts)', company: 'conts', path: ['flow-reservation-to-owner-payout', 'create-reservation', 'check-in-check-out', 'change-or-cancel-reservation', 'block-dates-calendar', 'review-guest-airbnb', 'reply-mail-center', 'hand-in-claim'] },
+  reservations: { title: 'Reservations / front desk (The Conts)', company: 'conts', path: ['flow-reservation-to-owner-payout', 'create-reservation', 'check-in-check-out', 'late-checkout', 'change-or-cancel-reservation', 'block-dates-calendar', 'review-guest-airbnb', 'reply-mail-center', 'hand-in-claim'] },
   operations: { title: 'Operations, cleaning and maintenance (The Conts)', company: 'conts', path: ['check-in-check-out', 'assign-cleaning-job', 'add-maintenance-job', 'block-dates-calendar', 'flow-new-unit-onboarding', 'record-letting', 'hand-in-claim'] },
   finance: { title: 'Finance (The Conts)', company: 'conts', path: ['flow-reservation-to-owner-payout', 'record-guest-payment', 'add-utility-bill', 'owner-statement-generate', 'owner-payout-run', 'add-owner', 'hand-in-claim'] },
   'renovation-sales': { title: 'Renovation sales (Dream Crafter)', company: 'dream_crafter', path: ['flow-renovation-project', 'dc-create-project', 'dc-create-quotation', 'dc-convert-quotation', 'dc-variation-order', 'dc-collect-payment', 'dc-commission'] },

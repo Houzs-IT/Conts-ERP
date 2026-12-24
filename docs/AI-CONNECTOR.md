@@ -214,6 +214,11 @@ Nothing is on until management turns it on, in System > AI Connector: one switch
 (`mcp.write.<module>`), plus `mcp.write.high` for every high action, plus the main "Allow AI actions". A high action
 needs both its module and the high switch, at proposal and again at Approve.
 
+### How many rows one lookup reads
+
+A lookup with `all_pages` stops at 5,000 rows or 50 pages and says so when it stopped early. The Dream Crafter connector
+stops at 2,000 rows or 40 pages.
+
 ### No daily ceiling on actions (25 Dec 2026)
 
 There is no limit on how many actions a person may confirm in a day, normal or high-risk. It was 30 normal and 10

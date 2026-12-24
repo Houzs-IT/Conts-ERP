@@ -119,6 +119,25 @@ test('how_to ranking: English, Chinese and Malay questions; company resolves to 
   assert.equal(await top('quotation', 'both'), 'dc-create-quotation');
 });
 
+test('drill, 25 Dec 2026: late checkout, a leaver and the connector\'s own refusals have an answer', async () => {
+  const first = async (q, side = 'conts') => (await H.howTo({ question: q }, ORIGIN, yes, side)).value.guides?.[0];
+  for (const q of ['late checkout', '客人要晚点退房', 'tetamu nak lewat checkout', 'guest 要 late checkout 怎么做', 'guest wants to check out late']) assert.equal((await first(q))?.id, 'late-checkout', q);
+  assert.match(JSON.stringify(await first('late checkout')), /does not move when the request is recorded, only when it is marked paid/);
+  // The ordinary checkout question keeps its own guide.
+  assert.equal((await first('客人退房怎么做')).id, 'check-in-check-out');
+  assert.equal((await first('how to check out a guest')).id, 'check-in-check-out');
+  for (const q of ['staff member resigned, close their account', '员工离职要关账号', 'staf berhenti kerja, tutup akaun', 'staff 离职了 account 怎么关']) {
+    for (const side of ['conts', 'dream_crafter']) assert.equal((await first(q, side))?.id, 'staff-leaves', `${side}: ${q}`);
+  }
+  assert.match(JSON.stringify(await first('staff resigned')), /other company systems/);
+  assert.equal((await first('add owner bank account')).id, 'add-owner');
+  for (const [text, id] of [
+    ['Not done: the record changed since this was proposed (someone else edited it). Nothing was changed. Propose it again to see the current values.', 'Not done: the record changed since this was proposed'],
+    ['That confirmation is not open: it was already used or cancelled, lapsed after 10 minutes, or belongs to another connection. Propose it again.', 'That confirmation is not open'],
+    ['That action is not waiting for your approval: it was approved or rejected already, it expired, or it is not yours.', 'That action is not waiting for your approval'],
+  ]) assert.equal(H.explainError({ text }).value.errors[0].message, id);
+});
+
 test('how_to: steps carry ?highlight= links; engine screens say so; topic id returns that guide', async () => {
   const r = await H.howTo({ topic: 'create-reservation' }, ORIGIN, yes, 'conts');
   const g = r.value.guides[0];
