@@ -296,6 +296,17 @@ export const submitRequestHandler = async (c: Ctx): Promise<Response> => {
 
 /** A request its asker may change and send again (resubmitRequestHandler; utility-bill-routes for a utility one). */
 export const RETURNED = new Set(['WITHDRAWN', 'REJECTED']);
+/** A request still waiting for finance: its asker may withdraw it, or change it in one step (resubmitRequestHandler). */
+export const WAITING = new Set(['SUBMITTED', 'RENO_REVIEW']);
+
+/** A waiting request taken back for changing, as Withdraw does: refused once finance has a voucher for it. The row as it
+ *  is now (WITHDRAWN), or null. */
+async function pullBackWaiting(sb: any, companyId: number, id: string, from: string): Promise<{ id: string; status: string; updated_at: string } | null> {
+  if (!(await claimRequest(sb, id, from, { status: 'WITHDRAWN' }))) return null;
+  if (live(await vouchersOf(sb, companyId, id)).length > 0) { await claimRequest(sb, id, 'WITHDRAWN', { status: from }); return null; }
+  const { data } = await sb.from('payment_requests').select('id, status, updated_at').eq('id', id).maybeSingle();
+  return data ?? null;
+}
 
 /** POST /requests/:id/resubmit — the person changes their own withdrawn or rejected request and sends it to finance again
  *  (chew, 13 Nov 2026: "就修改再提交不就行了？"), instead of filling in a new one. The same request and number, checked
@@ -313,7 +324,10 @@ export const resubmitRequestHandler = async (c: Ctx): Promise<Response> => {
   const { data: r } = await sb.from('payment_requests').select('id, request_no, status, source_key, updated_at').eq('company_id', co.companyId).eq('id', c.req.param('id')).eq('requester_user_id', staff.userId).maybeSingle();
   if (!r) return c.json({ error: 'not_found' }, 404);
   if (String(r.source_key ?? '').startsWith('utility:')) return c.json({ error: 'utility_request', message: 'Fix the bills on Utility bills and send them again from there.' }, 409);
-  if (!RETURNED.has(String(r.status))) return c.json({ error: 'not_returned', message: 'Only a withdrawn or rejected request can be changed and sent again.' }, 409);
+  /* Still waiting for finance (staff, 24 Dec 2026: "add an edit before finance approves"): changed in the same step,
+     withdrawn on the server just before the lines are rewritten, so finance never pays it half-changed. */
+  const waiting = WAITING.has(String(r.status));
+  if (!RETURNED.has(String(r.status)) && !waiting) return c.json({ error: 'not_returned', message: 'Only a request finance has not started paying can be changed.' }, 409);
   const liveBill = await liveBillOf(sb, r.id);
   if (liveBill) return billRefusal(c, liveBill);
   const b = await bodyOf(c);
@@ -332,11 +346,21 @@ export const resubmitRequestHandler = async (c: Ctx): Promise<Response> => {
     added = decoded.files;
   }
   if (kept.length + added.length > MAX_FILES) return c.json({ error: 'validation', message: `A request holds up to ${MAX_FILES} files.` }, 422);
-  const claim = await takeReturned(sb, r);
-  if (!claim) return c.json({ error: 'not_returned', message: 'This request was changed somewhere else. Open it again.' }, 409);
+  const wasStatus = String(r.status);
+  let current: { id: string; status: string; updated_at: string } = r;
+  if (waiting) {
+    const pulled = await pullBackWaiting(sb, co.companyId, r.id, wasStatus);
+    if (!pulled) return c.json({ error: 'cannot_change', message: 'Finance has started paying this request, so it can no longer be changed.' }, 409);
+    current = pulled;
+  }
+  /* Any stop from here leaves a request that was waiting as it was: back with finance, unchanged. */
+  const putBack = async () => { if (waiting) await claimRequest(sb, r.id, 'WITHDRAWN', { status: wasStatus }); };
+  const claim = await takeReturned(sb, current);
+  if (!claim) { await putBack(); return c.json({ error: 'not_returned', message: 'This request was changed somewhere else. Open it again.' }, 409); }
 
   let stored: Awaited<ReturnType<typeof storeFiles>> = [];
   try { stored = await storeFiles(bucket, `payment-requests/${co.companyId}/${r.id}`, added); } catch {
+    await putBack();
     return c.json({ error: 'upload_failed', message: 'The files could not be saved. Try again.' }, 502);
   }
   const fail = async (reason: string) => {
@@ -354,7 +378,8 @@ export const resubmitRequestHandler = async (c: Ctx): Promise<Response> => {
     if (fr.error) return fail(fr.error.message);
   }
   const renoReview = await needsRenoReview(sb, co.companyId, form.lines);
-  if (!(await claimRequest(sb, r.id, String(r.status), { ...headerOf(form, b), status: renoReview ? 'RENO_REVIEW' : 'SUBMITTED' }, claim))) {
+  /* `current`: a waiting request was pulled back to WITHDRAWN above, so that is the status it holds now. */
+  if (!(await claimRequest(sb, r.id, current.status, { ...headerOf(form, b), status: renoReview ? 'RENO_REVIEW' : 'SUBMITTED' }, claim))) {
     return c.json({ error: 'not_returned', message: 'This request was changed somewhere else. Open it again.' }, 409);
   }
   if (dropped.length) {
@@ -404,11 +429,53 @@ export const myRequestFileHandler = async (c: Ctx): Promise<Response> => {
   return fileResponse(stored, file.file_name, file.mime);
 };
 
+/** The files finance attached to this request's payment vouchers (the bank slip, the receipt), for its asker to open
+ *  from My claims once paid (staff, 24 Dec 2026: "after payment, how do we get the receipt?"). A voucher's files are
+ *  scm.acc_pv_files (routes/pv-files.ts, bytes in SLIPS); the asker's own papers, copied onto the voucher when it was
+ *  made, are left out (they are under Papers already), and so are cancelled vouchers'. */
+type PaidFile = { id: string; pv_id: string; file_name: string; mime: string; file_key: string; created_at: string; pvNumber: string };
+async function paidFilesOf(c: Ctx, companyId: number): Promise<PaidFile[] | Response> {
+  const sb = c.get('supabase');
+  const { data: request } = await sb.from('payment_requests').select('id').eq('company_id', companyId).eq('id', c.req.param('id')).eq('requester_user_id', (c.get('staff') as Staff).userId).maybeSingle();
+  if (!request) return c.json({ error: 'not_found' }, 404);
+  const pvs = live(await vouchersOf(sb, companyId, request.id)) as PvRef[];
+  if (pvs.length === 0) return [];
+  const { data: files, error } = await sb.from('acc_pv_files').select('id, pv_id, file_name, mime, file_key, created_at').eq('company_id', companyId).in('pv_id', pvs.map((p) => p.id)).order('sort_no');
+  if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
+  const { data: own } = await sb.from('payment_request_files').select('file_name, mime').eq('request_id', request.id);
+  const asked = new Set(((own ?? []) as Array<{ file_name: string; mime: string }>).map((f) => `${f.file_name}|${f.mime}`));
+  const numberOf = new Map(pvs.map((p) => [p.id, p.pv_number]));
+  return ((files ?? []) as Array<Omit<PaidFile, 'pvNumber'>>)
+    .filter((f) => !asked.has(`${f.file_name}|${f.mime}`))
+    .map((f) => ({ ...f, pvNumber: numberOf.get(f.pv_id) ?? '' }));
+}
+
+export const myRequestPaidFilesHandler = async (c: Ctx): Promise<Response> => {
+  const co = requireActiveCompanyId(c);
+  if (!co.ok) return c.json(co.refusal, 409);
+  const got = await paidFilesOf(c, co.companyId);
+  if (got instanceof Response) return got;
+  return c.json({ files: got.map((f) => ({ id: f.id, name: f.file_name, mime: f.mime, pvNumber: f.pvNumber, at: f.created_at })) });
+};
+
+export const myRequestPaidFileHandler = async (c: Ctx): Promise<Response> => {
+  const co = requireActiveCompanyId(c);
+  if (!co.ok) return c.json(co.refusal, 409);
+  const got = await paidFilesOf(c, co.companyId);
+  if (got instanceof Response) return got;
+  const file = got.find((f) => f.id === c.req.param('fileId'));
+  const stored = file ? await c.env?.SLIPS?.get(file.file_key) : null;
+  if (!file || !stored) return c.json({ error: 'not_found' }, 404);
+  return fileResponse(stored, file.file_name, file.mime);
+};
+
 /** Adds the staff request routes to the claims router. */
 export function myRequestRoutes(r: { get: (p: string, h: (c: Ctx) => Promise<Response>) => unknown; post: (p: string, h: (c: Ctx) => Promise<Response>) => unknown }) {
   r.post('/requests', submitRequestHandler);
   r.get('/requests', myRequestsHandler);
   r.get('/requests/:id/files/:fileId', myRequestFileHandler);
+  r.get('/requests/:id/paid-files', myRequestPaidFilesHandler);
+  r.get('/requests/:id/paid-files/:fileId', myRequestPaidFileHandler);
   r.post('/requests/:id/withdraw', withdrawRequestHandler);
   r.post('/requests/:id/resubmit', resubmitRequestHandler);
   r.post('/requests/:id/balance', balanceRequestHandler);

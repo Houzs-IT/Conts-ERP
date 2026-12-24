@@ -727,15 +727,26 @@ describe('a withdrawn or rejected request is changed and sent again, keeping its
     expect(env.SLIPS.m.has(old.r2_key)).toBe(false);
   });
 
-  test('only the person who asked, and only once it is withdrawn or rejected', async () => {
+  test('only the person who asked, while finance has not paid it: waiting, withdrawn or rejected', async () => {
     const sb = world();
     const first = await made(sb);
     const keepFileIds = fileIds(sb);
-    expect((await again(appFor(sb, OPS, 'session'), first.id, { keepFileIds })).status).toBe(409);
+    /* Still waiting: changed in one step and back with finance (staff, 24 Dec 2026). */
+    expect((await again(appFor(sb, OPS, 'session'), first.id, { keepFileIds })).status).toBe(200);
+    expect(sb.tables.payment_requests[0]).toMatchObject({ status: 'SUBMITTED' });
     await post(appFor(sb, OPS, 'session'), `/requests/${first.id}/withdraw`, {});
     expect((await again(appFor(sb, TECH), first.id, { supplierId: undefined, payeeName: 'X', keepFileIds })).status).toBe(404);
     sb.tables.payment_requests[0].status = 'PAID';
     expect((await again(appFor(sb, OPS, 'session'), first.id, { keepFileIds })).status).toBe(409);
+  });
+
+  test('a waiting request finance has a voucher for is not changed: refused, and it stays with finance as it was', async () => {
+    const sb = world();
+    const first = await made(sb, { amountSen: 8_000, lines: [{ amountSen: 8_000, department: 'rental', accountCode: '601-0001' }] });
+    sb.tables.payment_vouchers.push({ id: 'PV9', company_id: CO, status: 'DRAFT', pv_number: 'PV-9', payment_request_id: first.id });
+    const keepFileIds = fileIds(sb);
+    expect((await again(appFor(sb, OPS, 'session'), first.id, { amountSen: 5_000, lines: [{ amountSen: 5_000, department: 'rental', accountCode: '601-0001' }], keepFileIds })).status).toBe(409);
+    expect(sb.tables.payment_requests[0]).toMatchObject({ status: 'SUBMITTED', amount_sen: 8_000 });
   });
 
   test("checked as a new request is: over a project's limit it is refused and stays withdrawn", async () => {

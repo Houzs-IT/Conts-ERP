@@ -50,6 +50,7 @@ import {
   type SpecialAddonRow,
 } from '../lib/mfg-products-queries';
 import { isMeasuredUom } from '../lib/so-line-measure';
+import { pickerDetails } from '../lib/sku-picker-details';
 import { cleanPastedSearchText, exactProductMatch } from '../lib/product-search-text';
 import { useFabricTrackingsLite, useFabricColoursSearch, type FabricLite, type FabricColourRow } from '../lib/fabric-queries';
 import { useFabricLibrary } from '../lib/queries';
@@ -85,6 +86,7 @@ const ICON = { size: 16, strokeWidth: 1.75 } as const;
 const SM_ICON = { size: 14, strokeWidth: 1.75 } as const;
 
 const fmtRm = (centi: number, currency = 'MYR'): string => fmtMoneySen(centi, currency);
+
 
 /* The tallest either portalled picker on this card wants to be. Matches
    `.suggestList { max-height: 460px }` in SoLineCard.module.css, which is now
@@ -405,7 +407,7 @@ const SoLineCardInner = ({
      keeps it quiet until the query is real; enabled only while the picker is open. */
   const trimmedSearch = search.trim();
   const debouncedSearch = useDebouncedValue(trimmedSearch, 250);
-  const productsQuery = useMfgProductSearch({ search: debouncedSearch, enabled: showPicker && trimmedSearch.length >= 2 });
+  const productsQuery = useMfgProductSearch({ search: debouncedSearch, enabled: showPicker && trimmedSearch.length >= 2, withMain: true });
   const settled = debouncedSearch === trimmedSearch && !productsQuery.isPlaceholderData;
   const candidates = useMemo(
     () => (trimmedSearch.length >= 2 && settled ? (productsQuery.data?.products ?? []).filter((product) => !SYSTEM_WRITTEN_ITEM_CODES.has(product.code)) : []),
@@ -1161,8 +1163,17 @@ const SoLineCardInner = ({
                       {multiMode && (
                         <input type="checkbox" readOnly checked={ticked} style={{ pointerEvents: 'none' }} />
                       )}
-                      <div className={styles.suggestItemMeta}>
-                        {p.name}
+                      <div className={styles.suggestItemMeta} style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%' }}>
+                        <span style={{ flex: 1, minWidth: 0 }}>{p.name}</span>
+                        {/* The selling price and main supplier beside the name, the rest behind the "!" (staff, 24 Dec 2026). */}
+                        {typeof p.sell_price_sen === 'number' && p.sell_price_sen > 0 && (
+                          <span style={{ color: 'var(--fg-muted)', fontSize: 11, whiteSpace: 'nowrap' }}>{fmtRm(p.sell_price_sen)}</span>
+                        )}
+                        <span
+                          aria-label={`Details of ${p.name}`}
+                          title={pickerDetails(p)}
+                          style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 16, height: 16, borderRadius: 8, border: '1px solid var(--fg-muted)', color: 'var(--fg-muted)', fontSize: 10, fontWeight: 700, cursor: 'help', flexShrink: 0 }}
+                        >!</span>
                       </div>
                     </li>
                   );
