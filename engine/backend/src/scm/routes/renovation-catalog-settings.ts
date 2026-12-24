@@ -6,8 +6,8 @@
 // here (migration 0348), but a new one is born under Accounting > Item Groups
 // (accounting-item-groups.ts), which extends the category enum and adds it to this
 // list. Sub-categories can be added, renamed, reordered
-// and hidden, never deleted: SKUs, PO/GRN lines and procurement dates store the
-// code. A WORKS sub-category is a site trade; one added here gets its task laid
+// and hidden, and deleted while nothing stores the code (SUB_CATEGORY_USES).
+// A WORKS sub-category is a site trade; one added here gets its task laid
 // out after the built-in trade order. The site-trade services under SERVICE stay
 // fixed (isFixedSub). The list is shared by every company, like the table.
 // Writes need the same permission as editing a SKU (canWriteScmConfig).
@@ -33,7 +33,7 @@ import {
   type UomDef,
 } from '../shared/renovation-catalog';
 import { taskCategoryDef } from '../shared/renovation-stages';
-import type { RenoDb } from '../lib/renovation-db';
+import { renoDbOf, sqlFor, type RenoDb } from '../lib/renovation-db';
 
 type C = Context<{ Bindings: Env; Variables: Variables }>;
 type Sb = Variables['supabase'];
@@ -109,6 +109,54 @@ const cleanLabel = (v: unknown): string | null => {
   const s = typeof v === 'string' ? v.trim().replace(/\s+/g, ' ') : '';
   return s && s.length <= 60 ? s : null;
 };
+
+interface CodeUse { table: string; column: string; one: string; many: string }
+
+const SUB_CATEGORY_USES: readonly CodeUse[] = [
+  { table: 'scm.mfg_products', column: 'sub_category', one: 'SKU', many: 'SKUs' },
+  { table: 'scm.purchase_order_items', column: 'sub_category', one: 'purchase order line', many: 'purchase order lines' },
+  { table: 'scm.grn_items', column: 'sub_category', one: 'goods received line', many: 'goods received lines' },
+  { table: 'scm.production_order_items', column: 'sub_category', one: 'production line', many: 'production lines' },
+  { table: 'public.project_procurement_dates', column: 'sub_code', one: 'project date', many: 'project dates' },
+  { table: 'public.project_trade_tasks', column: 'trade_code', one: 'site task', many: 'site tasks' },
+  { table: 'public.project_task_categories', column: 'trade_code', one: 'site task type', many: 'site task types' },
+  { table: 'scm.acc_sub_category_accounts', column: 'sub_category_code', one: 'account setting', many: 'account settings' },
+];
+
+const SUB_CATEGORY_USES_SQL = `${SUB_CATEGORY_USES
+  .map((use, useIndex) => `select ${use.column} as code, ${useIndex} as use_index, count(*)::int as uses from ${use.table} where ${use.column} is not null group by ${use.column}`)
+  .join(' union all ')} order by use_index`;
+
+async function loadSubCategoryUses(env: Env): Promise<Map<string, string[]>> {
+  const sql = sqlFor(env);
+  if (!sql) throw new Error('what uses the sub-categories could not be read: no database connection');
+  const rows = await renoDbOf(sql).q<{ code: string; use_index: number; uses: number }>(SUB_CATEGORY_USES_SQL);
+  const usesByCode = new Map<string, string[]>();
+  for (const { code, use_index: useIndex, uses } of rows) {
+    const { one, many } = SUB_CATEGORY_USES[useIndex];
+    usesByCode.set(code, [...(usesByCode.get(code) ?? []), `${uses} ${uses === 1 ? one : many}`]);
+  }
+  return usesByCode;
+}
+
+interface DeleteBlock { status: 400 | 409; error: string; message: string; rowText: string }
+
+function subCategoryDeleteBlock(target: SubCategoryDef, all: readonly SubCategoryDef[], uses: readonly string[]): DeleteBlock | null {
+  const usedBy = uses.join(', ');
+  if (isFixedSub(target.group, target.code)) {
+    return { status: 400, error: 'group_fixed', message: `"${target.label}" works as a site trade and cannot be deleted.`, rowText: 'Fixed site trade' };
+  }
+  if (usedBy) return { status: 409, error: 'in_use', message: `"${target.label}" cannot be deleted. It is used by ${usedBy}.`, rowText: `Used by ${usedBy}` };
+  const olderCategories = (target.legacy ?? []).join(', ');
+  if (olderCategories) {
+    return { status: 400, error: 'legacy_mapped', message: `"${target.label}" holds the older ${olderCategories} SKUs and cannot be deleted.`, rowText: `Kept for older ${olderCategories} SKUs` };
+  }
+  const hasOtherShown = all.some((s) => s.group === target.group && s.active !== false && s.code !== target.code);
+  if (target.active !== false && !hasOtherShown) {
+    return { status: 400, error: 'last_one', message: 'A group needs at least one sub-category to pick.', rowText: 'Empty, but the group needs one to pick' };
+  }
+  return null;
+}
 
 interface GroupRow { code: string; label: string; sort_order: number; active?: boolean }
 
@@ -244,6 +292,44 @@ renovationCatalogSettings.patch('/sub-categories/:code', async (c) => {
   if (Object.keys(patch).length === 0) return refuse(c, 400, 'nothing_to_change', 'Nothing to change.');
   const { error } = await sb.from('product_sub_categories').update(patch).eq('code', code);
   if (error) return c.json({ error: 'save_failed', message: error.message }, 500);
+  return c.json({ ok: true });
+});
+
+renovationCatalogSettings.get('/sub-categories/uses', async (c) => {
+  if (!canWriteScmConfig(c)) return refuse(c, 403, 'forbidden', 'You cannot change the catalog.');
+  try {
+    const [all, usesByCode] = await Promise.all([loadSubCategories(c.get('supabase')), loadSubCategoryUses(c.env)]);
+    const uses = Object.fromEntries(all.map((subCategory) => {
+      const block = subCategoryDeleteBlock(subCategory, all, usesByCode.get(subCategory.code) ?? []);
+      return [subCategory.code, { text: block?.rowText ?? 'Empty', canDelete: block === null }];
+    }));
+    return c.json({ uses });
+  } catch (loadError) {
+    return c.json({ error: 'load_failed', message: (loadError as Error).message }, 500);
+  }
+});
+
+renovationCatalogSettings.delete('/sub-categories/:code', async (c) => {
+  if (!canWriteScmConfig(c)) return refuse(c, 403, 'forbidden', 'You cannot change the catalog.');
+  const code = c.req.param('code').toUpperCase();
+  const sb = c.get('supabase');
+  let all: SubCategoryDef[];
+  let usesByCode: Map<string, string[]>;
+  try {
+    [all, usesByCode] = await Promise.all([loadSubCategories(sb), loadSubCategoryUses(c.env)]);
+  } catch (loadError) {
+    return c.json({ error: 'load_failed', message: (loadError as Error).message }, 500);
+  }
+  const target = all.find((s) => s.code === code);
+  if (!target) return refuse(c, 404, 'not_found', 'That sub-category does not exist.');
+  const block = subCategoryDeleteBlock(target, all, usesByCode.get(code) ?? []);
+  if (block) return refuse(c, block.status, block.error, block.message);
+
+  const { error } = await sb.from('product_sub_categories').delete().eq('code', code);
+  if (error) {
+    if (error.code === '23503') return refuse(c, 409, 'in_use', `"${target.label}" cannot be deleted. Something started using it just now.`);
+    return c.json({ error: 'save_failed', message: error.message }, 500);
+  }
   return c.json({ ok: true });
 });
 

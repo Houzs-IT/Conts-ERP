@@ -35,6 +35,11 @@ const T: Record<string, Record<string, unknown>[]> = {
 };
 const sb = fakeSb(T as never);
 
+const usesDb = vi.hoisted(() => ({ rows: [] as Array<{ code: string; use_index: number; uses: number }>, isDown: false }));
+vi.mock('../lib/renovation-db', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/renovation-db')>()),
+  sqlFor: () => (usesDb.isDown ? null : { unsafe: async () => usesDb.rows }),
+}));
 vi.mock('../middleware/auth', () => ({ supabaseAuth: async (_c: unknown, next: () => Promise<void>) => next() }));
 
 const CALLER = { id: '7', email: 'a@conts.test', app_metadata: {}, user_metadata: {}, aud: 'authenticated', created_at: '' } as unknown as User;
@@ -141,6 +146,62 @@ describe('sub-category settings', () => {
     expect((await send('POST', '/sub-categories', { group: 'SERVICE', label: 'Photoshoot' }, [])).status).toBe(403);
     const r = await app([]).request('/');
     expect(await r.json()).toMatchObject({ canEdit: false });
+  });
+});
+
+describe('deleting a sub-category', () => {
+  const readUses = async () =>
+    ((await (await app().request('/sub-categories/uses')).json()) as { uses: Record<string, unknown> }).uses;
+  const hasBedroom = () => sb.tables.product_sub_categories.some((r) => r.code === 'BEDROOM');
+  const withRow = async (row: ReturnType<typeof sub>, run: () => Promise<void>) => {
+    sb.tables.product_sub_categories.push(row);
+    try { await run(); } finally {
+      sb.tables.product_sub_categories = sb.tables.product_sub_categories.filter((r) => r.code !== row.code);
+    }
+  };
+
+  it('deletes an empty one, shown or hidden', async () => {
+    for (const active of [true, false]) {
+      await withRow(sub('WORKS', 'BEDROOM', 'Bedroom', 90, [], active), async () => {
+        expect((await send('DELETE', '/sub-categories/BEDROOM', {})).status).toBe(200);
+        expect(hasBedroom()).toBe(false);
+      });
+    }
+  });
+
+  it('keeps one still in use; the row and the refusal name the same uses', async () => {
+    await withRow(sub('WORKS', 'BEDROOM', 'Bedroom', 90), async () => {
+      usesDb.rows = [{ code: 'BEDROOM', use_index: 0, uses: 3 }, { code: 'BEDROOM', use_index: 1, uses: 1 }];
+      const refused = await send('DELETE', '/sub-categories/BEDROOM', {});
+      const uses = await readUses();
+      usesDb.rows = [];
+      expect(refused.status).toBe(409);
+      expect(await refused.json()).toMatchObject({ error: 'in_use', message: expect.stringContaining('3 SKUs, 1 purchase order line') });
+      expect(uses.BEDROOM).toEqual({ text: 'Used by 3 SKUs, 1 purchase order line', canDelete: false });
+      expect(hasBedroom()).toBe(true);
+    });
+  });
+
+  it('lists an unused one as empty, and deletes nothing when the uses cannot be read', async () => {
+    await withRow(sub('WORKS', 'BEDROOM', 'Bedroom', 90), async () => {
+      expect((await readUses()).BEDROOM).toEqual({ text: 'Empty', canDelete: true });
+      usesDb.isDown = true;
+      const refused = await send('DELETE', '/sub-categories/BEDROOM', {});
+      usesDb.isDown = false;
+      expect(refused.status).toBe(500);
+      expect(hasBedroom()).toBe(true);
+    });
+  });
+
+  it('keeps site-trade services, rows older categories map through, and the last shown one of a group', async () => {
+    expect(await (await send('DELETE', '/sub-categories/CLEANING', {})).json()).toMatchObject({ error: 'group_fixed' });
+    expect(await (await send('DELETE', '/sub-categories/SOFA', {})).json()).toMatchObject({ error: 'legacy_mapped' });
+    expect(await (await send('DELETE', '/sub-categories/DOWNLIGHT', {})).json()).toMatchObject({ error: 'last_one' });
+  });
+
+  it('refuses an unknown code and a caller who cannot edit products', async () => {
+    expect((await send('DELETE', '/sub-categories/NOPE', {})).status).toBe(404);
+    expect((await send('DELETE', '/sub-categories/HACKING', {}, [])).status).toBe(403);
   });
 });
 

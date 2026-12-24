@@ -37,6 +37,7 @@ vi.mock('../../../vendor/scm/lib/authed-fetch', async (orig) => ({
       return { photo: {} };
     }
     if (path === '/renovation-catalog' && h.catalog) return h.catalog;
+    if (path === '/renovation-catalog/sub-categories/uses') return { uses: { DELIVERY: { text: 'Used by 2 SKUs', canDelete: false }, STYLING: { text: 'Empty', canDelete: true } } };
     h.fetched.push(path);
     return { photos: [] };
   },
@@ -129,6 +130,15 @@ describe('RenovationSubCategorySettings', () => {
     // Airbnb setup cannot swap places with a fixed row below it
     expect((screen.getByLabelText('Move Airbnb setup down') as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByLabelText('Move Delivery down') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  test('each row says what uses it, and only an empty one has a bin', async () => {
+    h.catalog = { canEdit: true, subCategories: SUB_CATEGORIES.map((x) => ({ ...x, active: true })) };
+    wrap(<RenovationSubCategorySettings initialGroup="SERVICE" onClose={() => {}} />);
+    expect(await screen.findByText('Used by 2 SKUs')).toBeTruthy();
+    expect(screen.queryByLabelText('Delete Delivery')).toBeNull();
+    fireEvent.click(screen.getByLabelText('Delete Styling'));
+    expect(await screen.findByText('Delete Styling?')).toBeTruthy();
   });
 
   test('Works trades can be renamed, hidden and added to', async () => {
