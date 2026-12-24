@@ -64,9 +64,9 @@ address is set by the `MCP_PUBLIC_URL` var in `engine/backend/wrangler*.toml`. T
    So a change made in Property OS reaches the connector within the hour, even though Property OS does not
    update the engine's `users` table itself.
 
-Tokens are stored only as SHA-256 hashes. Every tool call is logged in `mcp_calls`. Limits are 60 calls in
-any 60 seconds and 3,000 in any 24 hours per person. Each call claims its place before it runs, in one statement on
-`mcp_call_counts` (migration 0477), so calls arriving together cannot pass a limit; a call the database cannot
+Tokens are stored only as SHA-256 hashes. Every tool call is logged in `mcp_calls`. The limit is 60 calls in
+any 60 seconds per person, against a runaway loop; there is no daily limit (owner, 25 Dec 2026). Each call claims its place before it runs, in one statement on
+`mcp_call_counts` (migration 0477), so calls arriving together cannot pass it; a call the database cannot
 count is refused.
 
 ## Tools
@@ -137,8 +137,8 @@ handler reads, and the GET route that reads the record before and after.
   **AI actions** page (`/ai-actions`, their own session; `write-conts/approvals-route.ts`), with the same stale check,
   claimed once. Reject or expiry never runs it. No code, phrase or link reaches the AI app. `cancel_action` drops a
   proposal. A proposal belongs to the person and the token that made it. Values are shown in full (over 4,000
-  characters or binary: refused, never cut). The daily limit (30 normal, 10 high per person per Malaysia day) is taken
-  with one atomic upsert in `mcp_write_counts`.
+  characters or binary: refused, never cut). There is no daily limit on changes (owner,
+  25 Dec 2026; it was 30 normal and 10 high), so `mcp_write_counts` is no longer written.
   Quick actions (`write-conts/wrappers.ts`): `add_service_case_note`, `move_service_case`, `add_project_note`,
   `start_project_stage`, `complete_project_stage`, `set_project_hold`, `clear_project_hold`, `add_project_defect`,
   `close_project_defect`, `start_trade_task`, `complete_trade_task`, `hold_sales_order`, `hold_purchase_order`,
@@ -300,10 +300,8 @@ Portal). The bank screen's "confirm receipt" stays closed too: the card would na
   and id only.
 - **The per-call rate limit is atomic and never looser than before** (`ratelimit.ts` `CLAIM_CALL_SQL`): one
   conditional upsert on the person's row claims the place before the call runs. The row keeps the times of the last
-  60 seconds' calls (the minute rule is an exact sliding 60 seconds) and the calls per clock hour for the current hour
-  and the 24 before it (a call is allowed while those 25 hours hold under 3,000, so never more than 3,000 in any 24
-  hours). Before, `mcp_calls` was counted and the call was logged after it ran, so parallel calls (or a batch) could
-  pass the limits. Each call of a batch claims its own place. Any database error refuses the call.
+  60 seconds' calls (the minute rule is an exact sliding 60 seconds). Before, `mcp_calls` was counted and the call was logged after it ran, so parallel calls (or a batch) could
+  pass the limit. Each call of a batch claims its own place. Any database error refuses the call.
 - **`/register` is atomic** (`store.ts` `REGISTER_SQL`): one statement takes the address's place (10 an hour), then
   the overall place (200 an hour), then inserts the client, each only if the step before succeeded. Counted per clock
   hour in `mcp_register_counts`. Any database error refuses. Idempotent on client_id, so the database layer's retry
@@ -381,5 +379,5 @@ Portal). The bank screen's "confirm receipt" stays closed too: the card would na
   the kept printed documents (SO, PO, SI, DO, GRN, PI) only the delivery order's print draws such a code.
 - Tests: `src/conts/mcp/readhardening.test.ts`, `tests/mcpRateLimit.test.ts`, `tests/mcpOauthRoutes.test.ts`, and
   the real-Postgres race `tests-pg/mcpAtomicLimits.pg.test.ts` (30 parallel calls or registrations one below a
-  limit: exactly one passes; the sliding minute; 3,000 across Malaysia midnight; a retried registration). The engine
+  limit: exactly one passes; the sliding minute; no daily limit; a retried registration). The engine
   CI runs it against a postgres:16 service.

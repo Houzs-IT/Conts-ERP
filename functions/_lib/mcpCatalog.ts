@@ -434,8 +434,8 @@ export const fenceAdmits = (e: CatalogEntry) => !mustNeverOpen(e.path)
 /* ---------- limits ---------- */
 
 /* No ceiling on how many actions a person may confirm in a day (owner, 25 Dec 2026; it was 30 normal and 10 high-risk
- * per 24 hours). Every action still needs its own yes or its own Approve, once, before it lapses. The per-minute and
- * per-day LOOKUP guard is a different rule and stays: mcpMore.ts RATE_PER_MINUTE, RATE_PER_DAY. */
+ * per 24 hours). Every action still needs its own yes or its own Approve, once, before it lapses. The per-minute guard
+ * against a runaway loop is a different rule and stays: mcpMore.ts RATE_PER_MINUTE. */
 
 /* ---------- the switches, said plainly ---------- */
 

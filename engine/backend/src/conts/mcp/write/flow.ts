@@ -1,11 +1,11 @@
 // Confirm first, then do (先确认再做), for every write route in the catalog:
 //
 //   list_write_actions  what this person may do: the catalog, filtered by their gates and the switches.
-//   propose_change      checks the switches, the person's gates, the daily limit and the body; reads the record
+//   propose_change      checks the switches, the person's gates and the body; reads the record
 //                       "before" AS THE PERSON through the app's own GET; stores ONE pending row (10 minutes) and answers
 //                       before -> after per field, every value in full (a value too large to show is refused, never
 //                       cut). It writes no business data.
-//   confirm_action      normal tier: claims the row once, takes one of today's places, re-reads "before" (refuses if it
+//   confirm_action      normal tier: claims the row once, re-reads "before" (refuses if it
 //                       changed), then makes ONE call through the app's own route, in-process, as the person (the
 //                       route's own permission and company checks run again), and audits it.
 //                       High tier (security review round 2, item A): NEVER completed from the chat. confirm_action only
@@ -20,7 +20,6 @@
 import { catalogCounts, checkBody, fillByPosition, fillPattern, parsePattern } from "./catalog";
 import { beforeFingerprint, fieldChanges, fieldOf, wholeFingerprint, type ChangeKind, type FieldChange } from "./diff";
 import { NO_DELETE_REASON, isDeleteAction, isDeleteRoute, keepLinesRefusal } from "./classify";
-import { DAILY_WRITE_LIMIT, dailyLimitRefusal } from "./limits";
 import { grantWritePermit, sha256Hex } from "./permit";
 import {
   APPROVAL_TTL_MS,
@@ -35,10 +34,6 @@ import {
   newConfirmationId,
   PROPOSAL_TTL_MS,
   recordOutcome,
-  releaseDailyPlace,
-  reserveDailyPlace,
-  unclaim,
-  usedToday,
   validConfirmationId,
   type PendingRow,
 } from "./store";
@@ -161,8 +156,6 @@ export async function proposeChange<P extends WritePerson>(ad: WriteAdapter<P>, 
   if (!ad.personMay(caller.person, e.gates)) {
     return refuse(`Your role in ${ad.systemName} may not do this (it needs ${e.permission}). Ask your supervisor or management for the permission.`, 403, tgt, "no permission");
   }
-  const limit = dailyLimitRefusal(e.tier, await usedToday(ad.db, caller.person.id, ad.now()), ad.systemName);
-  if (limit) return refuse(limit, 429, tgt, "daily limit");
   const filled = fillPattern(e.path, args.target);
   if (!filled.ok) return refuse(filled.error, 400, tgt);
   if (isDeleteRoute(e.method, filled.path) || isDeleteAction(args.changes)) return refuse(`This action is never available through the AI connector: ${NO_DELETE_REASON}.`, 403, tgt, "delete");
@@ -459,15 +452,9 @@ export async function confirmAction<P extends WritePerson>(ad: WriteAdapter<P>, 
 const approvalNext = (ad: Pick<WriteAdapter, "approvalPlace">): string =>
   `Nothing has changed yet. This is a high-risk change, so it is never made from the chat: the person approves it themselves in ${ad.approvalPlace} (Approve or Reject), within 24 hours. Tell them exactly that. You cannot approve it.`;
 
-/** The claimed write: today's place, the stale check, the permitted call as the person, the audit. */
+/** The claimed write: the stale check, the permitted call as the person, the audit. */
 async function runClaimed<P extends WritePerson>(ad: WriteAdapter<P>, person: P, row: PendingRow, e: CatalogEntry, approvedInApp: { at: string } | null): Promise<FlowAnswer> {
   const tgt = `${row.actionId} ${row.path}`;
-  const now = ad.now();
-  const tier = row.tier === "high" ? "high" : "normal";
-  if (!(await reserveDailyPlace(ad.db, person.id, tier, DAILY_WRITE_LIMIT[tier], now))) {
-    await unclaim(ad.db, row.id, approvedInApp ? "awaiting" : null);
-    return refuse(dailyLimitRefusal(tier, { normal: DAILY_WRITE_LIMIT.normal, high: DAILY_WRITE_LIMIT.high }, ad.systemName) ?? "Daily limit reached.", 429, tgt, "daily limit");
-  }
   const params = decodeParams(row.path, e.path);
   const readPath = hasBefore(e) ? (e.read ? fillByPosition(e.read, params) : row.path) : null;
   const body = row.body ? (JSON.parse(row.body) as Record<string, unknown>) : null;
@@ -479,7 +466,6 @@ async function runClaimed<P extends WritePerson>(ad: WriteAdapter<P>, person: P,
     const nowHash = r.ok ? await fingerprintFor(e, r.value, body) : `unreadable:${r.status}`;
     if (nowHash !== row.beforeHash) {
       await recordOutcome(ad.db, row.id, "stale", null, "before changed since the proposal");
-      await releaseDailyPlace(ad.db, person.id, tier, now);
       await auditEvent(ad, person, row, e, "stale", "not run: the record changed since the proposal");
       return refuse("The record changed since this was proposed (someone else edited it, or it was removed). Nothing was changed. Read it again and propose the change again.", 409, tgt, "stale");
     }
@@ -490,7 +476,6 @@ async function runClaimed<P extends WritePerson>(ad: WriteAdapter<P>, person: P,
     const lines = readPath ? (keepLinesRefusal(e, body, fresh) ?? replaceAllRefusal(e, body, fresh)) : "the record cannot be read to check that no line is dropped";
     if (lines) {
       await recordOutcome(ad.db, row.id, "stale", null, `drops a line: ${lines}`);
-      await releaseDailyPlace(ad.db, person.id, tier, now);
       await auditEvent(ad, person, row, e, "stale", `not run: ${lines}`);
       return refuse(`Not done: ${lines}. Nothing was changed. Make this change in ${ad.systemName} directly.`, 409, tgt, "drops a line");
     }
@@ -603,7 +588,7 @@ export interface AwaitingView {
 /** In app: the person's high-tier changes waiting for their Approve (expired ones of the last 7 days shown as expired). */
 export async function listAwaitingApprovals<P extends WritePerson>(ad: WriteAdapter<P>, person: P): Promise<AwaitingView[]> {
   const now = ad.now();
-  const rows = await listAwaiting(ad.db, person.id, new Date(now - 7 * 24 * 3600_000).toISOString());
+  const rows = await listAwaiting(ad.db, person.id, new Date(now - 7 * 24 * 3600_000).toISOString(), now);
   return rows.map((row) => {
     const e = entryById(ad, row.actionId);
     const kind = e ? kindOf(e) : "action";

@@ -4,7 +4,7 @@
 // high-tier write the high one too. Same permission as the other Settings switches (settings.manage: management /
 // admin). Every change writes its audit row in the same SQL statement as the switch (./switches.ts).
 //
-//   GET   /api/settings/ai-connector                       the page's switches: { actions, high, modules, dailyLimits }
+//   GET   /api/settings/ai-connector                       the page's switches: { actions, high, modules }
 //   PATCH /api/settings/ai-connector                       { "mcp.write.<module>" | "mcp.write.high" | "mcp.write.enabled": true|false }
 //   POST  /api/settings/ai-connector/all                   { enabled, expected }: Turn all on / Turn all off, all or none, 409
 //                                                          when the switches it would change are not exactly `expected`
@@ -18,7 +18,6 @@ import type { AuthUser } from "../../../services/auth";
 import { requirePermission } from "../../../middleware/auth";
 import { clientIp } from "../../../middleware/rateLimit";
 import { catalogCounts } from "../write/catalog";
-import { DAILY_WRITE_LIMIT } from "../write/limits";
 import { HIGH_SWITCH, moduleSwitch } from "../write/flow";
 import { MCP_PERMIT_HEADER } from "../write/permit";
 import type { WriteDb } from "../write/types";
@@ -44,7 +43,6 @@ async function overview(env: Env) {
       const c = counts.find((x) => x.module === module);
       return { module, key: moduleSwitch(module), label, on: on.has(moduleSwitch(module)), normal: c?.normal ?? 0, high: c?.high ?? 0, excluded: c?.excluded ?? 0 };
     }),
-    dailyLimits: DAILY_WRITE_LIMIT,
   };
 }
 
@@ -97,7 +95,7 @@ const asKeyList = (v: unknown): string[] | null => (Array.isArray(v) && v.every(
 
 // Every switch on the page (main, each module, high-risk) in one statement, and only if the switches it would change
 // are exactly the ones the admin was shown (expected). The person's yes, their own permissions, Approve for high-risk
-// actions and the daily limits are untouched.
+// actions are untouched.
 app.post("/all", requirePermission("settings.manage"), async (c) => {
   const body = (await c.req.json().catch(() => ({}))) as { enabled?: unknown; expected?: unknown };
   const expected = asKeyList(body.expected);

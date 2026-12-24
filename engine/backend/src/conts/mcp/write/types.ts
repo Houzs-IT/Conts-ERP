@@ -2,7 +2,7 @@
 // connector, as the signed-in employee with exactly their permissions and company scope").
 //
 // This folder is the FRAMEWORK: confirm first, then do; one catalog entry per write route; in-app approval for the high
-// tier (never from the chat); switches; daily limits; the write fence's permits. It imports nothing outside this folder, so the Carres engine
+// tier (never from the chat); switches; the write fence's permits. It imports nothing outside this folder, so the Carres engine
 // (a copy of this engine, whose migration 2029 mirrors these tables) can take the folder as it is and plug in its own
 // adapter. Everything one system owns (its catalog, where its switches are stored, how it writes its audit trail, how it
 // re-enters its own app as the person) comes in through `WriteAdapter` below. The Conts adapter is ../write-conts/.

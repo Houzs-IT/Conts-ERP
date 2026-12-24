@@ -1,5 +1,5 @@
 // The pending proposals (table mcp_pending_actions: Conts migrations-pg/0476, schema public; the Carres engine
-// mirrors it under the same name) and the daily write counts (mcp_write_counts). A proposal is stored, never the
+// mirrors it under the same name). A proposal is stored, never the
 // business write. Every state change is ONE conditional UPDATE, so two confirms (or two clicks on Approve) of the same
 // id cannot both run. Timestamps are ISO text written here, as in the connector's other tables (0474), so text order
 // is time order.
@@ -106,14 +106,18 @@ export async function getOwnPending(db: WriteDb, id: string, userId: number): Pr
   return r ? rowOf(r) : null;
 }
 
-/** High-tier changes this person confirmed in the chat and has not yet approved or rejected (expired ones included,
- *  so the screen can show them as expired), newest first. */
-export async function listAwaiting(db: WriteDb, userId: number, sinceIso: string): Promise<PendingRow[]> {
-  const r = await db
-    .prepare(`SELECT ${COLS} FROM mcp_pending_actions WHERE user_id = ? AND outcome = 'awaiting' AND used_at IS NULL AND awaiting_since > ? ORDER BY awaiting_since DESC LIMIT 100`)
-    .bind(userId, sinceIso)
+/** High-tier changes this person confirmed in the chat and has not yet approved or rejected, newest first: EVERY one
+ *  still open (with no daily limit there can be many, and one not shown can never be approved), then the 100 latest
+ *  that expired since `sinceIso`, so the screen can show them as expired. */
+export async function listAwaiting(db: WriteDb, userId: number, sinceIso: string, now: number): Promise<PendingRow[]> {
+  const at = new Date(now).toISOString();
+  const waiting = `SELECT ${COLS} FROM mcp_pending_actions WHERE user_id = ? AND outcome = 'awaiting' AND used_at IS NULL`;
+  const open = await db.prepare(`${waiting} AND expires_at > ? ORDER BY awaiting_since DESC`).bind(userId, at).all<Record<string, unknown>>();
+  const expired = await db
+    .prepare(`${waiting} AND expires_at <= ? AND awaiting_since > ? ORDER BY awaiting_since DESC LIMIT 100`)
+    .bind(userId, at, sinceIso)
     .all<Record<string, unknown>>();
-  return (r.results ?? []).map(rowOf);
+  return [...(open.results ?? []), ...(expired.results ?? [])].map(rowOf);
 }
 
 /** Connector, high tier: proposed -> awaiting in-app approval (24 h). Person and token must match. */
@@ -162,49 +166,7 @@ export async function decideAwaiting(db: WriteDb, id: string, userId: number, no
   return !!r;
 }
 
-/** Give a claimed row back (its daily place was refused before anything ran). */
-export async function unclaim(db: WriteDb, id: string, outcome: string | null): Promise<void> {
-  await db.prepare(`UPDATE mcp_pending_actions SET used_at = NULL, outcome = ?, decided_by = NULL, decided_at = NULL WHERE id = ?`).bind(outcome, id).run();
-}
-
 /** What happened after the claim: 'stale', or 'done' with the route's status. */
 export async function recordOutcome(db: WriteDb, id: string, outcome: string, status: number | null, note: string | null): Promise<void> {
   await db.prepare(`UPDATE mcp_pending_actions SET outcome = ?, status = ?, note = ? WHERE id = ?`).bind(outcome, status, note ? note.slice(0, 2000) : null, id).run();
-}
-
-/** The Malaysia calendar day (UTC+8) the daily limit counts in. */
-export const limitDay = (now: number): string => new Date(now + 8 * 3600_000).toISOString().slice(0, 10);
-
-/**
- * Takes one of today's places for this person and tier, or answers false when the limit is reached. ONE statement:
- * insert the day's row, or add one only while it is under the limit (security review round 2, item C). The row lock
- * makes parallel confirms queue, so they can never together pass the limit.
- */
-export async function reserveDailyPlace(db: WriteDb, userId: number, tier: "normal" | "high", cap: number, now: number): Promise<boolean> {
-  if (cap <= 0) return false;
-  const r = await db
-    .prepare(
-      `INSERT INTO mcp_write_counts (user_id, day, tier, n) VALUES (?, ?, ?, 1)
-       ON CONFLICT (user_id, day, tier) DO UPDATE SET n = mcp_write_counts.n + 1 WHERE mcp_write_counts.n < ?
-       RETURNING n`,
-    )
-    .bind(userId, limitDay(now), tier, cap)
-    .first<Record<string, unknown>>();
-  return !!r;
-}
-
-/** Gives back a place a write did not use (it was stale: nothing ran). */
-export async function releaseDailyPlace(db: WriteDb, userId: number, tier: "normal" | "high", now: number): Promise<void> {
-  await db.prepare(`UPDATE mcp_write_counts SET n = n - 1 WHERE user_id = ? AND day = ? AND tier = ? AND n > 0`).bind(userId, limitDay(now), tier).run();
-}
-
-/** Today's writes of this person, by tier (for the early answer in propose_change; the reservation decides). */
-export async function usedToday(db: WriteDb, userId: number, now: number): Promise<{ normal: number; high: number }> {
-  const r = await db
-    .prepare(`SELECT tier, n FROM mcp_write_counts WHERE user_id = ? AND day = ?`)
-    .bind(userId, limitDay(now))
-    .all<Record<string, unknown>>();
-  const out = { normal: 0, high: 0 };
-  for (const x of r.results ?? []) if (x.tier === "normal" || x.tier === "high") out[x.tier] = Number(x.n) || 0;
-  return out;
 }

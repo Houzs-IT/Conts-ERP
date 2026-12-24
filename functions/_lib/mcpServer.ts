@@ -26,7 +26,7 @@
  * revenue_summary, housekeeping_today, booking_pace, channel_mix, cancellations_summary, reviews_summary,
  * vacancy_summary, company_report, data_gaps; owner_statement_summary takes `owner`; daily_brief reads the Mail Center
  * waiting count (GET /api/supply-chain/mail-waiting). Period tools share one `period` convention (resolvePeriod).
- * Rate limit per person on tools/call only: 60 a minute, 3000 a day, counted from mcp_calls (limitVerdict), each call
+ * Rate limit per person on tools/call only: 60 a minute, no daily limit, counted from mcp_calls (limitVerdict), each call
  * of a JSON-RPC batch counted (batches capped at MAX_BATCH, api/mcp/index.ts); over it the AI app gets a normal tool
  * result with isError, never a 500. When the counts cannot be read the call is refused (fail closed, security review
  * 14 Dec 2026). The admin leak check reads through readEndpoint, never
@@ -60,7 +60,7 @@ import { GET_DOCUMENT_TOOLS, runGetDocumentTool } from './mcpGetDocumentTools';
 import { AUDIT_TRAIL_TOOLS, runAuditTrailTool } from './mcpAuditTrailTool';
 import { HOWTO_TOOLS, SCREEN_TOOLS, SHOW_ME_TOOLS, runHowtoTool } from './mcpHowtoTools';
 import { BAD_MONTH, argRefusal } from './mcpArgs';
-import { LIMIT_UNKNOWN_TEXT, RATE_LIMITED_STATUS, rateDecision, todayStays } from './mcpMore';
+import { LIMIT_UNKNOWN_TEXT, RATE_LIMITED_STATUS, limitVerdict, todayStays } from './mcpMore';
 import {
   FETCH_SPECS, PROMPTS, PROMPT_TOOLS, docTitle, findById, monthEnd, myToday, normaliseMonth, parseFetchId, pickFields, prevMonth, promptText,
   searchResults, summariseReservations, summariseBusiness, summariseToday, validRange,
@@ -390,13 +390,11 @@ async function callTool(request: Request, env: Env, waitUntil: (p: Promise<unkno
   args = stripQuoted(args);
   try {
     const ctx = { request, env, waitUntil, id, token, origin: originOf(request), read };
-    // Counts read at the door with the token (one query), plus the calls this same request already made (a batch);
-    // without them, one count query. A failed count refuses the call (fail closed, security review 14 Dec 2026).
     // Counted and logged in ONE locked step (reserveCall), so parallel calls cannot pass on the same count. A failed
     // count refuses the call (fail closed).
     const reserved = await reserveCall(env, { tokenId: id.tokenId, userId: id.user.id, clientId: id.clientId, tool: name }).catch(e => { console.error('AI Connector rate count failed', e); return null; });
     logId = reserved?.logId ?? null;
-    const over = reserved ? reserved.over : rateDecision(null, 0);
+    const over = reserved ? reserved.over : limitVerdict(null);
     // Round 4c P1: a read tool hidden from this person's tools/list answers "no access" when called directly (the same
     // gate the list uses). Action tools keep their own plain refusals (switched off, the ERP's permission).
     const hidden = !over && !ACTION_NAMES.has(name) && TOOLS.some(t => t.name === name) && !(await (await toolAccess(env, id))(name));

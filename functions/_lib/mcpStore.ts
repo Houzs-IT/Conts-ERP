@@ -15,7 +15,7 @@ import { hasColumn } from './auth';
 import { ACTIONS_SETTING_KEY, ACTION_KINDS, ACTION_TTL_MS, PENDING_SQL, type ActionKind } from './mcpActions';
 import { APPROVAL_TTL_MS, HIGH_SWITCH_KEY, SWITCH_KEYS, WRITE_MODULES, moduleSwitchKey, type WriteModule } from './mcpCatalog';
 import { WRITE_ACTIONS, writeSettingKey, type WriteAction } from './mcpWrite';
-import { RATE_COUNT_SQL, RATE_LIMITED_STATUS, RATE_SQL, limitVerdict } from './mcpMore';
+import { RATE_LIMITED_STATUS, RATE_SQL, limitVerdict } from './mcpMore';
 
 export const MCP_TOKEN_PREFIX = 'ctmcp_';
 export const MCP_REFRESH_PREFIX = 'ctmcpr_';
@@ -178,22 +178,17 @@ export async function refreshTokens(env: Env, refreshToken: string, clientId: st
  *  a desk account, and an admin or approved. One query. Null for anything else, including a database without 0378. */
 export interface McpIdentity {
   tokenId: string; clientId: string; user: { id: string; email: string; fullName: string; role: string };
-  /** With `withCounts`: the person's tool calls in the last minute / 24 hours, read in the same query (rate limit). */
-  recent?: { minute: number; day: number };
 }
-export async function resolveAccessToken(env: Env, token: string, withCounts = false): Promise<McpIdentity | null> {
+export async function resolveAccessToken(env: Env, token: string): Promise<McpIdentity | null> {
   if (!token.startsWith(MCP_TOKEN_PREFIX) || token.length > 200) return null;
   try {
     if (!(await mcpReady(env))) return null;
-    const now = Date.now();
-    // The rate limit's counts ride along in the door's one query (round 3, speed): no second round trip per call.
-    const counts = withCounts ? `, (${RATE_COUNT_SQL('u.id')}) AS minute, (${RATE_COUNT_SQL('u.id')}) AS day` : '';
-    const r = await one<{ id: string; client_id: string; last_used_at: string | null; user_id: string; email: string; full_name: string; role: string; is_active: number; approved: boolean; minute?: number; day?: number }>(env,
+    const r = await one<{ id: string; client_id: string; last_used_at: string | null; user_id: string; email: string; full_name: string; role: string; is_active: number; approved: boolean }>(env,
       `SELECT t.id, t.client_id, t.last_used_at, u.id AS user_id, u.email, u.full_name, u.role, u.is_active,
-              EXISTS (SELECT 1 FROM mcp_access a WHERE a.user_id = u.id) AS approved${counts}
+              EXISTS (SELECT 1 FROM mcp_access a WHERE a.user_id = u.id) AS approved
          FROM mcp_tokens t JOIN users u ON u.id = t.user_id
         WHERE t.access_hash = ? AND t.revoked_at IS NULL AND t.access_expires_at > ?`,
-    ...(withCounts ? [new Date(now - 60_000).toISOString(), new Date(now - 24 * 3600_000).toISOString()] : []), await sha256Hex(token), nowIso());
+      await sha256Hex(token), nowIso());
     if (!r || Number(r.is_active) !== 1 || !isDeskRole(r.role)) return null;
     if (!isMcpAdmin(r) && !r.approved) return null;
     // When it was last used, for the admin page: written at most once a minute per token.
@@ -202,7 +197,6 @@ export async function resolveAccessToken(env: Env, token: string, withCounts = f
     }
     return {
       tokenId: r.id, clientId: r.client_id, user: { id: r.user_id, email: r.email, fullName: r.full_name, role: r.role },
-      ...(withCounts ? { recent: { minute: Number(r.minute ?? 0), day: Number(r.day ?? 0) } } : {}),
     };
   } catch (e) {
     console.error('AI Connector token check failed', e);
@@ -226,14 +220,14 @@ export async function revokeUserTokens(env: Env, userId: string): Promise<number
 export interface CallLog { tokenId: string; userId: string; clientId: string; tool: string; target: string; status: number; ok: boolean; note: string; ms: number }
 
 /** The rate limit counted and the call logged in ONE locked step (independent review of 4ec5f9a7, nit): under a
- *  transaction lock on the person, count their calls in the last minute and day, and write this call's row at once
+ *  transaction lock on the person, count their calls in the last minute, and write this call's row at once
  *  (status 0 = running, or the rate-limited status when over), so parallel calls cannot all pass on the same count.
  *  `over` is the refusal text or null; `logId` is the row logCall finishes. Throws when the count cannot be made. */
 export async function reserveCall(env: Env, c: Pick<CallLog, 'tokenId' | 'userId' | 'clientId' | 'tool'>, now = Date.now()): Promise<{ over: string | null; logId: string }> {
   return transaction(env, async tx => {
     await one(tx, 'SELECT 1 AS x FROM (SELECT pg_advisory_xact_lock(hashtext(?::text))) l', `mcp-rate:${c.userId}`);
-    const r = await one<{ minute: number; day: number }>(tx, RATE_SQL, new Date(now - 60_000).toISOString(), c.userId, new Date(now - 24 * 3600_000).toISOString());
-    const over = limitVerdict({ minute: Number(r?.minute ?? 0), day: Number(r?.day ?? 0) });
+    const r = await one<{ minute: number }>(tx, RATE_SQL, c.userId, new Date(now - 60_000).toISOString());
+    const over = limitVerdict(Number(r?.minute ?? 0));
     const logId = `mcpl_${randomToken(12)}`;
     await run(tx, `INSERT INTO mcp_calls (id, token_id, user_id, client_id, tool, target, status, ok, note, ms, created_at) VALUES (?, ?, ?, ?, ?, '', ?, 0, '', 0, ?)`,
       logId, c.tokenId, c.userId, c.clientId, c.tool.slice(0, 60), over ? RATE_LIMITED_STATUS : 0, new Date(now).toISOString());
@@ -438,14 +432,4 @@ export async function listApprovals(env: Env, userId: string): Promise<ApprovalR
     id: r.id, kind: r.kind, actionId: r.action_id, summary: r.summary, payload: parse(r.payload_json), proposedAt: r.created_at, sentAt: r.armed_at, expiresAt: r.expires_at,
     usedAt: r.used_at, outcome: r.outcome, result: r.result, redirectUris: (parse(r.redirect_uris) as string[] | null) ?? [], redirectUsed: r.redirect_uri, clientId: r.client_id,
   }));
-}
-
-/* ---------- rate limit (round 3; functions/_lib/mcpMore.ts limitVerdict) ---------- */
-
-/** One person's tool calls in the last minute and the last 24 hours (refused-for-limit rows not counted). One range
- *  scan on the mcp_calls (user_id, created_at) index from migration 0378. */
-export async function recentCallCounts(env: Env, userId: string, now = Date.now()): Promise<{ minute: number; day: number }> {
-  const r = await one<{ minute: number; day: number }>(env, RATE_SQL,
-    new Date(now - 60_000).toISOString(), userId, new Date(now - 24 * 3600_000).toISOString());
-  return { minute: Number(r?.minute ?? 0), day: Number(r?.day ?? 0) };
 }

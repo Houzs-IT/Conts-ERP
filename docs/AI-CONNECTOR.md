@@ -230,9 +230,9 @@ What still holds each action back:
 - each yes or Approve does one action, once; a proposal lapses after 10 minutes, an approval after 24 hours
 - the switches, the closed actions, the removal cards and the red line
 
-The lookup limit is a different rule and stays: 60 connector calls a minute and 3,000 in 24 hours per person
+Lookups have no daily limit either (it was 3,000 in 24 hours). One limit stays: 60 connector calls a minute per person
 (`mcpMore.ts`), against a runaway loop. Proposing and confirming are connector calls too, so they count toward it.
-The Dream Crafter connector is separate and has its own limits (`DREAM-CRAFTER-AI-CONNECTOR.md`).
+The Dream Crafter connector is separate and follows the same rule (`DREAM-CRAFTER-AI-CONNECTOR.md`).
 
 ## Bulk actions list the records first (25 Dec 2026)
 

@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import postgres, { type Sql } from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { d1Compat } from "../src/db/d1-compat";
-import { rateHour, rateLimitRefusal, RATE_PER_DAY, RATE_PER_MINUTE } from "../src/conts/mcp/ratelimit";
+import { rateLimitRefusal, RATE_PER_MINUTE } from "../src/conts/mcp/ratelimit";
 import { registerClient, registerHour, REGISTER_GLOBAL, REGISTER_PER_IP, REGISTER_SQL } from "../src/conts/mcp/store";
 
 /* Read hardening (14 Dec 2026): the AI connector's per-call rate limit and /register throttle, RACED on real Postgres
@@ -49,17 +49,17 @@ describePg("AI connector limits on real Postgres", () => {
     expect(rows.map((r) => [r.relname, r.owner, r.rls])).toEqual([["mcp_call_counts", "scm_engine", true], ["mcp_register_counts", "scm_engine", true]]);
   });
 
-  /** A person's row as if they had made calls at these times (ms) and had these counts per clock hour. */
-  const seed = (user: number, recent: number[], hours: Record<string, number>) =>
+  /** A person's row as if they had made calls at these times (ms), with old daily counts still on it. */
+  const seed = (user: number, recent: number[], hours: Record<string, number> = {}) =>
     sql`insert into mcp_call_counts (user_id, recent, hours) values (${user}, ${`{${recent.join(",")}}`}::bigint[], ${JSON.stringify(hours)}::text::jsonb)`;
 
   test(`${N} parallel calls at the minute limit - 1: exactly one runs`, async () => {
-    await seed(7, Array.from({ length: RATE_PER_MINUTE - 1 }, (_, i) => T - 50_000 + i * 100), { [rateHour(T)]: 100 });
+    await seed(7, Array.from({ length: RATE_PER_MINUTE - 1 }, (_, i) => T - 50_000 + i * 100));
     const answers = await Promise.all(Array.from({ length: N }, () => rateLimitRefusal(DB(), 7, T)));
     expect(answers.filter((a) => a === null)).toHaveLength(1);
     expect(answers.filter((a) => a?.note === "rate limited")).toHaveLength(N - 1);
-    const [row] = await sql`select cardinality(recent) as m, (hours ->> ${String(rateHour(T))})::int as h from mcp_call_counts where user_id = 7`;
-    expect([row.m, row.h]).toEqual([RATE_PER_MINUTE, 101]);
+    const [row] = await sql`select cardinality(recent) as m from mcp_call_counts where user_id = 7`;
+    expect(row.m).toBe(RATE_PER_MINUTE);
   });
 
   test("the minute is a sliding 60 seconds, never a clock minute: 60 at 12:00:59 refuse a call at 12:01:30", async () => {
@@ -70,30 +70,16 @@ describePg("AI connector limits on real Postgres", () => {
     expect(await rateLimitRefusal(DB(), 9, t0 + 60_000)).toBeNull();
   });
 
-  test(`${N} parallel calls at the daily limit - 1: exactly one runs`, async () => {
-    const h = rateHour(T);
-    await seed(7, [], { [h - 24]: 1000, [h - 10]: 1000, [h]: RATE_PER_DAY - 2001 });
-    const answers = await Promise.all(Array.from({ length: N }, () => rateLimitRefusal(DB(), 7, T)));
-    expect(answers.filter((a) => a === null)).toHaveLength(1);
-    expect(answers.filter((a) => a !== null).every((a) => a?.message.startsWith("Daily limit"))).toBe(true);
-  });
-
-  test("the day is never looser than 3,000 in 24 hours: 3,000 at 23:30 Malaysia time still refuse at 00:30 and at 23:00 next day", async () => {
-    const lateNight = Date.parse("2026-12-14T15:30:00Z"); // 23:30 in Malaysia
-    await seed(9, [], { [rateHour(lateNight)]: RATE_PER_DAY });
-    expect(await rateLimitRefusal(DB(), 9, lateNight + 3600_000)).toMatchObject({ message: expect.stringContaining("Daily limit") });
-    expect(await rateLimitRefusal(DB(), 9, lateNight + 23.5 * 3600_000)).toMatchObject({ note: "rate limited" });
-    // 25 clock hours later the hour has left the count.
-    expect(await rateLimitRefusal(DB(), 9, lateNight + 25 * 3600_000)).toBeNull();
-    const [row] = await sql`select (select count(*) from jsonb_object_keys(hours))::int as n from mcp_call_counts where user_id = 9`;
-    expect(row.n).toBe(1); // old hours are dropped from the row as it is rewritten
+  test("no daily limit (owner, 25 Dec 2026): thousands of calls already today, and the next one runs", async () => {
+    await seed(9, [], { [Math.floor(T / 3600_000)]: 50_000 });
+    expect(await rateLimitRefusal(DB(), 9, T)).toBeNull();
   });
 
   test(`${N} parallel first calls of a person: all ${N} run and all ${N} are counted`, async () => {
     const answers = await Promise.all(Array.from({ length: N }, () => rateLimitRefusal(DB(), 8, T)));
     expect(answers.every((a) => a === null)).toBe(true);
-    const [row] = await sql`select cardinality(recent) as m, (hours ->> ${String(rateHour(T))})::int as h from mcp_call_counts where user_id = 8`;
-    expect([row.m, row.h]).toEqual([N, N]);
+    const [row] = await sql`select cardinality(recent) as m from mcp_call_counts where user_id = 8`;
+    expect(row.m).toBe(N);
   });
 
   test("a retried registration (same client_id, as the database layer does after a timeout) succeeds once and counts once", async () => {
