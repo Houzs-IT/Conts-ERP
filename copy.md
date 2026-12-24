@@ -107,6 +107,14 @@ SYSTEM          Users and roles · Integrations · Settings
 | `auth.change.sub` | Your invitation used a temporary password. Choose a new one to continue. |
 | `auth.change.field` | New password |
 | `auth.change.submit` | Save and continue |
+| `auth.pin.sub` | Your employee ID and 6-digit PIN. |
+| `auth.pin.forgot` | Forgot your PIN? |
+| `auth.pin.ask.sub` | Enter your employee ID to get a new one. Your ID stays the same. |
+| `auth.pin.ask.submit` | Get a new PIN |
+| `auth.pin.choose.heading` | Choose your PIN |
+| `auth.pin.choose.submit` | Save and sign in |
+| `auth.pin.expired` | Links work once, for 60 minutes. Ask for a new one and use the newest email. |
+| `staff.pin.reset` | Reset PIN |
 | `auth.policy.title` | Password requirements |
 | `auth.policy.length` | At least 8 characters |
 | `auth.policy.upper` | At least 1 uppercase letter |

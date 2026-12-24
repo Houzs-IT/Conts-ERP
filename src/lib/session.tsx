@@ -15,6 +15,8 @@ import { forgetNavCounts } from './navBadges';
 export interface TwoStep { challenge: string; backupOnly: boolean }
 type SignedIn = { home: string; twoStep?: undefined } | { home?: undefined; twoStep: TwoStep };
 
+export type PinHelp = { outcome: 'emailed'; email: string } | { outcome: 'office'; phoneEnding: string | null };
+
 interface SessionCtx {
   user: SessionUser | null;
   loading: boolean;
@@ -25,7 +27,8 @@ interface SessionCtx {
   requestReset: (email: string) => Promise<void>;
   changePassword: (password: string) => Promise<void>;
   resetPassword: (token: string, password: string) => Promise<SignedIn>;
-  checkResetToken: (token: string) => Promise<void>;
+  checkResetToken: (token: string) => Promise<{ employeeId: string | null }>;
+  requestPin: (employeeId: string, toOffice?: boolean) => Promise<PinHelp>;
   can: (resource: string, action: string) => boolean;
   refresh: () => Promise<void>;
 }
@@ -135,9 +138,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   /** Checked the moment a reset link opens, before anyone types a password —
    *  an already-used or expired token otherwise renders an identical form and
    *  only reveals the problem after a submit. Throws (ApiFailure) when invalid. */
-  const checkResetToken = async (token: string) => {
-    await api.get('/auth/reset-password', { token });
-  };
+  const checkResetToken = (token: string) => api.get<{ employeeId: string | null }>('/auth/reset-password', { token });
+
+  const requestPin = (employeeId: string, toOffice?: boolean) => api.post<PinHelp>('/auth/forgot-pin', { employeeId, toOffice });
 
   /**
    * Permission strings arrive from the server as `resource:action` — built from
@@ -150,7 +153,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <Ctx.Provider value={{ user, loading, login, loginPin, verifyCode, logout, requestReset, changePassword, resetPassword, checkResetToken, can, refresh }}>
+    <Ctx.Provider value={{ user, loading, login, loginPin, verifyCode, logout, requestReset, changePassword, resetPassword, checkResetToken, requestPin, can, refresh }}>
       {children}
     </Ctx.Provider>
   );
