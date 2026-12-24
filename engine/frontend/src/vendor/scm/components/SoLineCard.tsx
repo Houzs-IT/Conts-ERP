@@ -1205,6 +1205,11 @@ const SoLineCardInner = ({
           disabled={!isEditing}
           onValueChange={(n) => onChange({ qty: n == null ? 0 : Math.round(n * 1000) / 1000 })}
           onBlur={() => { if (draft.qty <= 0) onChange({ qty: 1 }); }}
+          onDecimalRefused={() => void notify({
+            title: 'Whole numbers only',
+            body: `${draft.description || draft.itemCode || 'This item'} is sold per ${draft.uom || 'UNIT'}, so its qty is a whole number. Only an item sold by length or area (FT, M, SQFT...) takes a qty like 2.5; to sell this one by the foot, change its unit to FT in Products.`,
+            tone: 'info',
+          })}
         />
 
         {/* 5. Unit Price — D4: locked to the SKU Master sell price below admin.

@@ -161,7 +161,7 @@ export function normaliseSections(input: unknown, mode: 'doc' | 'vo' = 'doc', uo
       const measureMilli = parseMeasureMilli(l.measure ?? null);
       if (measureMilli !== null && Number.isNaN(measureMilli)) problems.push(`${at}: measure must be a number with at most 3 decimals.`);
       const measureUom = measureMilli === null ? null : String(l.measureUom ?? 'FT').toUpperCase();
-      if (measureUom !== null && !measureUoms.includes(measureUom)) problems.push(`${at}: measure unit must be one of ${measureUoms.join(', ')}.`);
+      if (measureUom !== null && !measureUoms.includes(measureUom)) problems.push(`${at}: ${l.measure} ${measureUom} cannot be saved. Only an item sold by length or area (${measureUoms.join(', ')}) takes a decimal qty; to sell this one by the foot, change its unit to FT in Products.`);
       const uom = l.uom ? String(l.uom).toUpperCase() : null;
       if (uom !== null && !isUom(uom, uoms)) problems.push(`${at}: unknown unit ${uom}.`);
       const itemCode = l.itemCode ? l.itemCode.trim().toUpperCase() : null;

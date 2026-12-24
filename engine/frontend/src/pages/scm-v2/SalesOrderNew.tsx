@@ -2189,8 +2189,9 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
               <div key={line.rid} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1)' }}>
                 <SoLineCard
                   compact={reno}
-                  /* A quotation, or a SKU sold by length or area (20.5 FT, owner 2 Dec 2026), takes a decimal qty. */
-                  decimalQty={asQuotation || isMeasuredUom(line.uom)}
+                  /* Only a SKU sold by length or area takes a decimal qty (20.5 FT, owner 2 Dec 2026), on a quotation as on
+                     an order: the server refuses 2.5 of a UNIT (CONTS-0149). A quotation line with no unit yet saves as FT. */
+                  decimalQty={isMeasuredUom(line.uom) || (asQuotation && !line.uom.trim())}
                   quotationPhotos={asQuotation}
                   actions={reno ? move : undefined}
                   index={idx}

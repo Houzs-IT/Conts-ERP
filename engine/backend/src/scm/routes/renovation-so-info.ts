@@ -349,7 +349,9 @@ renovationSoInfo.put('/:docNo', async (c: C) => {
   const read = readRenovationBlock(body);
   const input = so.so_kind === 'STANDARD' ? read : { ...read, roomSections: null };
   const isPhoneNeverSaved = (so.phone ?? '').trim() === '';
-  const problems = renovationSoProblems(input, { customerName: so.debtor_name ?? '', phone: so.phone ?? '', address1: so.address1 ?? '', isNew: false })
+  /* A draft saves with what is known so far: confirming it asks for the rest (lib/renovation-new-order
+     draftContractProblems). Only a value that cannot be read stops it. */
+  const problems = (so.status === 'DRAFT' ? input.problems : renovationSoProblems(input, { customerName: so.debtor_name ?? '', phone: so.phone ?? '', address1: so.address1 ?? '', isNew: false }))
     .filter((problem) => !(isPhoneNeverSaved && problem.field === 'Phone number'));
   if (problems.length) return c.json({ error: 'validation_failed', problems }, 422);
   const r = await applyRenovationSoInfo(db, docNo, input, {

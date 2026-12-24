@@ -97,7 +97,8 @@ export function lineAmounts(l: MoneyLine): LineAmounts {
   let overridden = false;
   if (l.isFoc) netSen = 0;
   else if (l.amountOverrideSen !== null && l.amountOverrideSen !== undefined) {
-    overridden = l.amountOverrideSen !== netSen;
+    /* An amount that only settles the percent's rounding (a discount typed in RM) is not a typed amount of its own. */
+    overridden = Math.abs(l.amountOverrideSen - netSen) > Math.ceil(baseSen / 20000);
     netSen = l.amountOverrideSen;
   }
   return { baseSen, netSen, discountSen: baseSen - netSen, overridden, priced: true };

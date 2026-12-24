@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'vitest';
 import type { DocHeader, DocLine, DocSection } from '../../lib/renovation/api';
+import { lineAmounts } from '../../vendor/shared/renovation-money';
 import { headerFromParty } from '../renovation/QuotationCustomerCard';
-import { blockFromQuote, discountLinesToHeader, grossSen, packageIntoForm, partyFromBlock, withoutPackageRows, qtyFields, quotationLines, sectionsFromForm, seedQuoteForm } from './renovationQuotationForm';
+import { blockFromQuote, discountFields, discountLinesToHeader, grossSen, packageIntoForm, partyFromBlock, withoutPackageRows, qtyFields, quotationLines, sectionsFromForm, seedQuoteForm } from './renovationQuotationForm';
 
 const line = (p: Partial<DocLine> = {}): DocLine => ({
   kind: 'ITEM', room: '', itemCode: 'RN-DESIGN', description: 'Design fee', qty: 2, measure: null, measureUom: null, uom: 'UNIT', unitPriceSen: 10000, listPriceSen: 12000,
@@ -48,11 +49,11 @@ describe('a saved quotation on the sales order form', () => {
     expect(grossSen(7.25, 10001)).toBe(72507);
   });
 
-  test('changed money drops the old override and works the discount out again', () => {
+  test('changed money drops the old override and keeps the RM discount to the sen', () => {
     const s = seedOf([section('A', [line({ amountOverrideSen: 15000, discountBp: 0 })])]);
     expect(s.lines[0].discountSen).toBe(5000);
     const out = sectionsFromForm(s.rooms, [{ ...s.lines[0], qty: 3 }], s.lineRoom, s.sources);
-    expect(out[0].lines[0]).toMatchObject({ qty: 3, amountOverrideSen: null, discountBp: 1667, highlight: 'PINK', supplierId: 'sup-1' });
+    expect(out[0].lines[0]).toMatchObject({ qty: 3, amountOverrideSen: 25000, discountBp: 1667, highlight: 'PINK', supplierId: 'sup-1' });
   });
 
   test('a row with no product and nothing saved behind it is left out', () => {
@@ -200,5 +201,40 @@ describe('a Discount line on the quotation', () => {
     const sections = [section('WORKS', [line()]), section('EMPTY', [])];
     const out = discountLinesToHeader(sections, { docDiscountSen: 5000, docDiscountLabel: 'Showroom' });
     expect(out).toEqual({ sections, docDiscountSen: 5000, docDiscountLabel: 'Showroom' });
+  });
+});
+
+describe('a discount typed in RM on a quotation line (CONTS-0150)', () => {
+  const amountsFor = (grossSen: number, discountSen: number) =>
+    lineAmounts({ kind: 'ITEM', qty: 1, measureMilli: null, measureUom: null, uom: 'UNIT', unitPriceSen: grossSen, isFoc: false, ...discountFields(grossSen, discountSen) });
+
+  test('RM 175 off 3 x RM 350 stays RM 175.00, not RM 175.03, and is not marked as a typed amount', () => {
+    const a = amountsFor(105000, 17500);
+    expect(a.discountSen).toBe(17500);
+    expect(a.netSen).toBe(87500);
+    expect(a.overridden).toBe(false);
+  });
+
+  test('a discount the percent gives back exactly keeps no amount of its own', () => {
+    expect(discountFields(100000, 25000)).toEqual({ discountBp: 2500, amountOverrideSen: null });
+  });
+
+  test('no discount, a full discount and an empty line keep no amount', () => {
+    expect(discountFields(105000, 0)).toEqual({ discountBp: 0, amountOverrideSen: null });
+    expect(discountFields(105000, 105000)).toEqual({ discountBp: 10000, amountOverrideSen: null });
+    expect(discountFields(0, 0)).toEqual({ discountBp: 0, amountOverrideSen: null });
+  });
+
+  test('every RM discount from RM 0.01 to RM 50 on RM 333.33 comes back to the sen', () => {
+    for (let d = 1; d <= 5000; d += 1) {
+      const a = amountsFor(33333, d);
+      expect(a.discountSen).toBe(d);
+      expect(a.overridden).toBe(false);
+    }
+  });
+
+  test('an amount typed by hand that is far from the percent is still marked', () => {
+    const a = lineAmounts({ kind: 'ITEM', qty: 1, measureMilli: null, measureUom: null, uom: 'UNIT', unitPriceSen: 105000, isFoc: false, discountBp: 0, amountOverrideSen: 90000 });
+    expect(a.overridden).toBe(true);
   });
 });

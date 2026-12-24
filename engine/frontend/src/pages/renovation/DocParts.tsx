@@ -3,7 +3,7 @@
 
 import { Plus, Trash2 } from 'lucide-react';
 import { RENO_STAGES, STAGE_LABEL } from '../../vendor/shared/renovation-stages';
-import { docTotals, parseMeasureMilli } from '../../vendor/shared/renovation-money';
+import { docTotals, instalmentPreview, parseMeasureMilli } from '../../vendor/shared/renovation-money';
 import type { BrandProfile, DocHeader, DocSection, Instalment, TermTemplate } from '../../lib/renovation/api';
 import { PRINT_FORMAT_LIST, PRINT_FORMATS, type PrintFormat } from '../../lib/renovation/print-formats';
 import { BAND_COLOURS } from './DocEditor';
@@ -103,6 +103,8 @@ export function InstalmentEditor({ rows, onChange, disabled, terms, totalSen }: 
     onChange(t.lines.map((l) => ({ seq: l.seq, label: l.label, pctBp: l.pctBp, description: l.description, stageCode: l.stageCode, trigger: (l.trigger as Instalment['trigger'] | null) ?? 'stage_start' })));
   };
   let cum = 0;
+  /* What each payment will bill: the last one takes the remainder, so they add up to the total to the sen. */
+  const bills = rows.reduce((sum, r) => sum + r.pctBp, 0) === 10000 ? instalmentPreview(rows.map((r, i) => ({ seq: i + 1, pctBp: r.pctBp })), totalSen, new Map()) : null;
   return (
     <div className="space-y-2">
       {!disabled && customer.length > 0 && (
@@ -129,7 +131,7 @@ export function InstalmentEditor({ rows, onChange, disabled, terms, totalSen }: 
                 {TRIGGERS.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
               </select>
               <div className="text-right text-[12px] tabular-nums text-ink-secondary md:pt-2">
-                <div className="font-semibold text-ink">{rm(Math.round((totalSen * r.pctBp) / 10000))}</div>
+                <div className="font-semibold text-ink">{rm(bills ? bills[i].amountSen : Math.round((totalSen * r.pctBp) / 10000))}</div>
                 <div>cum. {pctLabel(cum)}</div>
               </div>
               {!disabled && <button type="button" aria-label="Remove payment" onClick={() => onChange(rows.filter((_, j) => j !== i).map((x, j) => ({ ...x, seq: j + 1 })))} className="rounded p-1.5 text-ink-muted hover:text-err md:mt-1"><Trash2 size={15} /></button>}
