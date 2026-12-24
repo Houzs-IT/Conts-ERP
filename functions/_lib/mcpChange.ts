@@ -22,6 +22,7 @@
  * (src/lib/mcpCatalog.test.mjs).
  */
 import { serverFault } from './mcpRedact';
+import { cardRecord, shownChanges } from './mcpCard';
 import type { RemovalRule } from './mcpOpenActions';
 import { removalCard, removalGoneRefusal, removalRefusal, removalSetCard, removalSummaryLines, type RemovalCard } from './mcpRemoval';
 import { secretBodyRefusal, secretNoun, typedSecretRefusal, withTypedSecret } from './mcpTypedSecret';
@@ -74,6 +75,8 @@ export interface ChangeDeps {
 export interface ChangePayload {
   entryId: string; method: string; path: string; body?: unknown; tier: 'normal' | 'high';
   readPath: string | null; readQuery: Record<string, string>; pickId: string | null; row?: ReadPlan['row'];
+  /** The changes as the card says them (people by name), where that differs from what is sent. Never sent itself. */
+  shown?: unknown;
   /** The fields the stale check compares (the changed ones, plus a record's updatedAt / state where it has them). */
   watch: Obj | null; before: Obj | null; label: string;
   /** The record's id for the audit row (the last :param of the address; a new record's comes from the answer). */
@@ -139,6 +142,14 @@ const labelOf = (rec: Obj | null, fallback: string) => {
 
 /** Every ":name" a read refers to, wherever it stands: "/api/owners/:id/accounts", "/api/units/detail?unitId=:id". */
 const readParams = (read: string): string[] => [...read.matchAll(/:([A-Za-z_][A-Za-z0-9_]*)/g)].map(m => m[1]);
+
+/** A value the route would refuse, said before anything is proposed. */
+function valuesRefusal(e: CatalogEntry, changes: unknown): string | null {
+  for (const [k, allowed] of Object.entries(e.values ?? {})) {
+    if (isObj(changes) && changes[k] !== undefined && changes[k] !== null && !allowed.includes(str(changes[k]))) return `Not proposed: ${k} takes only ${allowed.join(', ')}.`;
+  }
+  return null;
+}
 
 type ReadPlan = { path: string; query: Record<string, string>; pickId: string | null; row?: { list?: string; match?: string } };
 /** The entry's "before" read for these params: its address, its query, and the id to pick from a list read. */
@@ -235,7 +246,7 @@ export async function listWriteActions(d: ChangeDeps, args: Obj): Promise<Change
       switchedOn: { main: sw.main, highRisk: sw.high }, modules,
       actions: entries.map(e => ({
         id: e.id, module: e.module, tier: e.tier, summary: e.summary, method: e.method, path: e.path,
-        fields: e.body, ...(e.query ? { query: e.query } : {}), ...(e.highWhen ? { highRiskWhen: e.highWhen } : {}),
+        fields: e.body, ...(e.query ? { query: e.query } : {}), ...(e.values ? { allowedValues: e.values } : {}), ...(e.highWhen ? { highRiskWhen: e.highWhen } : {}),
       })),
       how: 'propose_change {action_id, target: {<each :name in the path>}, changes: {<fields>}} returns a summary and a confirmationId; nothing is changed until confirm_action. Your own ERP permissions apply.',
     },
@@ -287,6 +298,8 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
     return no(400, target0, `Not allowed: this action takes only these fields: ${allowed}.`);
   }
   if (e.method === 'PATCH' && isObj(changes) && !Object.keys(changes).length) return no(400, target0, 'Name at least one field to change.');
+  const wrong = valuesRefusal(e, changes);
+  if (wrong) return no(400, target0, wrong);
   const big = valueRefusal(changes);
   if (big) return no(400, target0, `Not proposed: ${big}`);
 
@@ -312,7 +325,10 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
 
   // Before, read as the person: a record of another company, or one their role cannot open, stops here. An opened run,
   // import or new list has no single record to read: its card shows exactly what will be sent, and nothing else.
-  const plan = e.showsSentOnly ? null : readPlan(e, params);
+  const bodyId = e.row?.body && isObj(changes) ? str(changes[e.row.body]).trim() : '';
+  if (e.row?.body && !bodyId) return no(400, target, `Say which record: give its ${e.row.body} in changes.`);
+  const plan0 = e.showsSentOnly ? null : readPlan(e, params);
+  const plan = plan0 && bodyId ? { ...plan0, pickId: bodyId } : plan0;
   let before: Obj | null = null;
   // A whole-set replace (PUT /api/leaves/holidays): the rows of the read that this list leaves out are the ones that
   // go, so the card names each of them. Read as the person, so a list their role cannot open stops here.
@@ -361,14 +377,23 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
     rawHash = await recordHash(raw.rec);
   }
   const keys = isObj(changes) ? Object.keys(changes) : [];
+  // What the card shows (mcpCard.ts): the record itself, its real name, and people by name.
+  const card = before ? cardRecord(e.path, before) : null;
+  if (card?.mustName && !card.name && (e.method === 'DELETE' || e.removal)) return no(403, target, 'Not proposed: this record has no name that could be shown to you, so you could not tell what goes. Do it in the ERP.');
+  const shown = await shownChanges(e.id, changes, before, async () => {
+    const r = await d.read('/api/housekeeping/cleaners');
+    return r.ok ? rowsOf(r.value, 'data') : null;
+  });
+  if (!shown.ok) return no(400, target, `Not proposed: ${shown.message}`);
+  const cardBefore = card ? { ...card.rec, ...shown.now } : null;
   const bigBefore = before ? valueRefusal(Object.fromEntries(keys.map(k => [k, fieldOf(before!, k)]))) : null;
   if (bigBefore) return no(400, target, `Not proposed: the current ${bigBefore}`);
   const fallbackLabel = Object.values(params).join(' / ') || e.removal?.set?.label || 'new record';
   // A label carrying hidden or direction characters is not shown; the record's id is.
-  const label0 = labelOf(before, fallbackLabel);
+  const label0 = card?.name ?? labelOf(before, fallbackLabel);
   // An :action in the address (approve, reject, discard) is what the person decides on, so the card says it in words.
   const label = (hasUnsafeText(label0) ? fallbackLabel : label0) + (before && params.action ? ` (${params.action})` : '');
-  const summary = changeSummary(e, { path, body: changes, before, label, tier: tier as 'normal' | 'high', goes });
+  const summary = changeSummary(e, { path, body: shown.body, before: cardBefore, label, tier: tier as 'normal' | 'high', goes });
   const sendBody = e.method === 'DELETE' && isObj(changes) && !Object.keys(changes).length ? undefined : changes;
   const payload: ChangePayload = {
     entryId: e.id, method: e.method, path, body: sendBody, tier: tier as 'normal' | 'high',
@@ -377,9 +402,10 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
     // Normal: the changed fields plus the stored ones that decided its tier (guests, state). High: the raw hash only.
     watch: tier === 'high' ? (rawHash ? { [WHOLE]: rawHash } : null) : before ? watchOf(before, [...keys, ...tierWatchKeys(e)]) : null,
     // A removal's card shows the whole row; a change, the fields it changes.
-    before: before ? (e.removal || e.method === 'DELETE' ? scalarsOf(before) : Object.fromEntries(keys.map(k => [k, fieldOf(before!, k) ?? null]))) : null, label,
-    entityId: (e.row?.param ? params[e.row.param] : Object.values(params).pop()) ?? null,
-    removal: e.removal?.set && goes ? removalSetCard(e.removal, goes) : removalCard(e.removal, before, sendBody),
+    before: cardBefore ? (e.removal || e.method === 'DELETE' ? scalarsOf(cardBefore) : Object.fromEntries(keys.map(k => [k, fieldOf(cardBefore, k) ?? null]))) : null, label,
+    ...(shown.body !== changes ? { shown: shown.body } : {}),
+    entityId: (bodyId || (e.row?.param ? params[e.row.param] : Object.values(params).pop())) ?? null,
+    removal: e.removal?.set && goes ? removalSetCard(e.removal, goes) : removalCard(e.removal, cardBefore, sendBody),
     secret: e.secret ? { kind: e.secret.kind, label: e.secret.label, min: e.secret.min, ...(e.secret.optional ? { optional: true as const } : {}) } : null,
   };
   const row = await d.createPending({ tier: tier as 'normal' | 'high', actionId: e.id, payload, summary });
@@ -469,7 +495,7 @@ export interface ApprovalDeps {
 export function approvalTextRefusal(kind: string, payload: unknown): string | null {
   const p = isObj(payload) ? payload : {};
   if (kind !== 'change') return payloadTextRefusal(payload);
-  const body = valueRefusal(p.body ?? {});
+  const body = valueRefusal(p.body ?? {}) ?? (p.shown === undefined ? null : valueRefusal(p.shown));
   if (body) return body;
   // A removal's card shows the row itself, so that row is checked too (owner, 22 Dec 2026).
   if (p.removal) {
@@ -625,7 +651,7 @@ export const NAMED: readonly NamedWrapper[] = [
   {
     name: 'propose_cleaning_reschedule', entry: 'cleaning_job_update', title: 'Propose moving a cleaning job (needs confirmation)',
     description: 'Move a cleaning job to another time or day.',
-    args: { task_id: { ...S('The cleaning job id.'), target: 'id' }, day: S('YYYY-MM-DD, to move it to another day.'), scheduledFor: S('Start, HH:MM Malaysia time.'), dueAt: S('End, HH:MM Malaysia time.') },
+    args: { task_id: { ...S('The cleaning job id.'), target: 'id' }, day: S('YYYY-MM-DD, to move it to another day.'), scheduledFor: S('Start, HH:MM Malaysia time (give the end too).'), dueAt: S('End, HH:MM Malaysia time (give the start too).') },
     required: ['task_id'],
   },
   {

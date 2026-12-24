@@ -78,8 +78,11 @@ export interface CatalogEntry {
   readonly read?: string | null;
   /** Which row of a list read is the record, where it is not "the row whose id is the address's last :name" (drill, 25
    *  Dec 2026: leave, penalties, banks and others were always "not found"). list: the list's key in the answer; param:
-   *  the :name that identifies the row (an :action never does); match: the row's own field it equals, dots going down. */
-  readonly row?: { readonly list?: string; readonly param?: string; readonly match?: string };
+   *  the :name that identifies the row (an :action never does); match: the row's own field it equals, dots going down; body: the
+   *  field of the changes that holds the reference, for a route with none in its address. */
+  readonly row?: { readonly list?: string; readonly param?: string; readonly match?: string; readonly body?: string };
+  /** The only values the route takes for a field, so the AI is told them and a wrong one is refused before it is proposed. */
+  readonly values?: Readonly<Record<string, readonly string[]>>;
   readonly internal?: readonly string[];
   readonly reason?: string;
   /** Body keys that carry addresses something is sent or invited to: any address outside the company makes the
