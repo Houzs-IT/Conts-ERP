@@ -8,7 +8,7 @@ import { Button } from '../../components/Button';
 import { DocAttachments } from '../../components/doc-attachments/DocAttachments';
 import { useToast } from '../../hooks/useToast';
 import {
-  contractPostingWarning, instalmentsForSave, isQuotationDeletable, refusalOf, renoSend, sectionsForSave, useBrands, useRenoMutation, useTerms,
+  contractPostingWarning, instalmentsForSave, refusalOf, renoSend, sectionsForSave, useBrands, useRenoMutation, useTerms,
   type ContractPosting, type DocHeader, type DocSection, type Instalment, type QuotationView,
 } from '../../lib/renovation/api';
 import { serviceConfirm } from '../../vendor/scm/lib/dialog-service';
@@ -120,7 +120,7 @@ export function QuotationActions({ view, canQuote, editable, sections, header, i
       {current && quotation.status === 'ACCEPTED' && <Button variant="secondary" disabled={busy} onClick={() => status('SENT')}>Undo accept</Button>}
       {current && quotation.status !== 'ACCEPTED' && quotation.status !== 'DRAFT' && <Button variant="secondary" disabled={busy} onClick={newRevision}>New revision R{quotation.currentRev + 1}</Button>}
       {current && quotation.status === 'ACCEPTED' && <Button disabled={busy} onClick={convert}>Convert to sales order</Button>}
-      {current && isQuotationDeletable(quotation) && (
+      {current && quotation.canDelete && (
         <DeleteQuotationButton quotation={quotation} docNo={revision.docNo} onError={setError}
           onDeleted={() => navigate('/scm/renovation/quotations', { replace: true })} />
       )}

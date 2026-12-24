@@ -13,7 +13,7 @@ import { useAuth } from '../../auth/AuthContext';
 import { serviceConfirm } from '../../vendor/scm/lib/dialog-service';
 import { useToast } from '../../hooks/useToast';
 import {
-  contractPostingWarning, instalmentsForSave, isQuotationDeletable, refusalOf, renoSend, sectionsForSave, sectionsWithRemarkInItem, useBrands, useQuotation, useQuotationNumberInAddress, useRenoMutation, useTerms,
+  contractPostingWarning, instalmentsForSave, refusalOf, renoSend, sectionsForSave, sectionsWithRemarkInItem, useBrands, useQuotation, useQuotationNumberInAddress, useRenoMutation, useTerms,
   type ContractPosting, type DocHeader, type DocSection, type Instalment,
 } from '../../lib/renovation/api';
 import { DeleteQuotationButton } from './DeleteRecordButton';
@@ -193,7 +193,7 @@ export function QuotationEditor() {
           {quotation.status !== 'ACCEPTED' && quotation.status !== 'DRAFT' && <Button variant="secondary" onClick={newRevision}>New revision R{quotation.currentRev + 1}</Button>}
           {quotation.status === 'ACCEPTED' && <Button onClick={convert}>Convert to sales order</Button>}
           <Button variant="ghost" icon={<FileDown size={15} />} onClick={() => setIsSavingPackage(true)}>Save as package</Button>
-          {isQuotationDeletable(quotation) && (
+          {quotation.canDelete && (
             <DeleteQuotationButton quotation={quotation} docNo={revision.docNo} onError={setError}
               onDeleted={() => { draft.clear(); navigate('/scm/renovation/quotations', { replace: true }); }} />
           )}

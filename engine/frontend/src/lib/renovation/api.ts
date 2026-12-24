@@ -133,13 +133,8 @@ export type QuotationStatus = 'DRAFT' | 'SENT' | 'ACCEPTED' | 'REJECTED' | 'EXPI
 export interface QuotationHead {
   id: string; quoteNo: string; projectId: number | null; brandId: number | null; status: QuotationStatus; currentRev: number;
   acceptedRev: number | null; convertedSoDocNo: string | null; lockedAt: string | null; templateId: string | null; version: number;
-  createdAt: string; projectName?: string | null;
+  createdAt: string; canDelete: boolean; projectName?: string | null;
 }
-
-const DELETABLE_QUOTATION_STATUSES: readonly QuotationStatus[] = ['DRAFT', 'REJECTED', 'EXPIRED'];
-
-export const isQuotationDeletable = (quotation: Pick<QuotationHead, 'status' | 'lockedAt'>): boolean =>
-  !quotation.lockedAt && DELETABLE_QUOTATION_STATUSES.includes(quotation.status);
 
 export interface QuotationListRow extends QuotationHead {
   docNo: string; customerName: string; building: string; unitNo: string; docDate: string; printFormat: PrintFormat; totalSen: number;

@@ -205,17 +205,20 @@ export async function createQuotation(
 export interface QuotationHead {
   id: string; quoteNo: string; projectId: number | null; brandId: number | null; status: QuotationStatus; currentRev: number;
   acceptedRev: number | null; convertedSoDocNo: string | null; lockedAt: string | null; templateId: string | null; version: number;
-  createdAt: string; projectName?: string | null;
+  createdAt: string; canDelete: boolean; projectName?: string | null;
 }
 
 const Q_COLS = `q.id, q.quote_no, q.project_id, q.brand_id, q.status, q.current_rev, q.accepted_rev, q.converted_so_doc_no, q.locked_at::text as locked_at,
-  q.template_id, q.version, q.created_at::text as created_at`;
+  q.template_id, q.version, q.created_at::text as created_at,
+  exists (select 1 from scm.entity_audit_log a where a.entity_type = 'reno_quotation' and a.entity_id = q.id::text and a.action = 'STATUS'
+    and a.field_changes @> '[{"field": "status", "to": "SENT"}]') as was_sent`;
 
 function headOf(r: Record<string, any>): QuotationHead {
   return {
     id: r.id, quoteNo: r.quote_no, projectId: r.project_id == null ? null : Number(r.project_id), brandId: r.brand_id === null ? null : Number(r.brand_id), status: r.status,
     currentRev: Number(r.current_rev), acceptedRev: r.accepted_rev === null ? null : Number(r.accepted_rev), convertedSoDocNo: r.converted_so_doc_no,
-    lockedAt: r.locked_at, templateId: r.template_id, version: Number(r.version), createdAt: r.created_at, projectName: r.project_name ?? null,
+    lockedAt: r.locked_at, templateId: r.template_id, version: Number(r.version), createdAt: r.created_at,
+    canDelete: r.status === 'DRAFT' && Number(r.current_rev) === 1 && !r.was_sent && !r.locked_at && !r.converted_so_doc_no, projectName: r.project_name ?? null,
   };
 }
 
@@ -338,15 +341,11 @@ export async function setQuotationStatus(db: RenoDb, actor: RenoActor, id: strin
   return { status: to, version: Number(v.version) };
 }
 
-const DELETABLE_STATUSES: readonly QuotationStatus[] = ['DRAFT', 'REJECTED', 'EXPIRED'];
-
 export async function deleteQuotation(db: RenoDb, actor: RenoActor, id: string, version: number): Promise<{ docNo: string }> {
   const quotation = await lockQuotation(db, id, actor.companyId);
   if (quotation.version !== version) throw refuse(409, 'stale_version', 'Someone else saved this quotation first. Reload to see their changes.', { version: quotation.version });
   if (quotation.lockedAt || quotation.convertedSoDocNo) throw refuse(409, 'quotation_locked', 'This quotation has been converted to a sales order and is locked.');
-  if (!DELETABLE_STATUSES.includes(quotation.status)) {
-    throw refuse(409, 'quotation_not_deletable', `This quotation is ${quotation.status.toLowerCase()}. Only a draft, rejected or expired quotation can be deleted.`);
-  }
+  if (!quotation.canDelete) throw refuse(409, 'quotation_not_deletable', 'Only a first draft that was never marked sent can be deleted. This quotation stays on record.');
   const revision = await readRevision(db, await revisionId(db, id, quotation.currentRev));
   await db.q(
     `update scm.doc_attachments set deleted_at = now(), deleted_by = $3, deleted_by_name = $4

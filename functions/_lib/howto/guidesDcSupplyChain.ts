@@ -121,7 +121,7 @@ export const GUIDES: HowToGuide[] = [
     checkBefore: ['Every priced line has a product picked.', 'The payment terms add up and match what was agreed.', 'The right brand / letterhead.'],
     result: 'An accepted quotation (with its revisions kept), ready to convert to a sales order.',
     warnings: ['"Accepted" is the customer\'s yes on that exact revision.', 'Once converted, the quotation is locked.'],
-    undo: '"Undo accept" while it is not converted; "Rejected" for a lost quotation; "Delete" for one made by mistake (draft, rejected or expired only, and it cannot be undone); "Copy as new" to start another one from it.',
+    undo: '"Undo accept" while it is not converted; "Rejected" for a lost quotation; "Delete" for one made by mistake (only a first draft never marked sent, and it cannot be undone); "Copy as new" to start another one from it.',
     commonMistakes: [{ mistake: 'Editing a quotation the customer already has.', fix: 'Use "New revision" so the sent revision stays on record.' }],
     workedExample: "Tan Mei Ling's kitchen and two bedrooms: Quotations > New Quotation > project 'Vertica 12-03' > brand Dream Crafter > rooms Kitchen, Bedroom 1, Bedroom 2 with their lines > payment terms 10/40/40/10 > Save as Draft > Print PDF > send > Mark sent > Accepted.",
     related: ['dc-create-project', 'dc-convert-quotation'],

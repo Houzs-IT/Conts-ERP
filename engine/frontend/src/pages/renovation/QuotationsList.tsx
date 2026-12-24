@@ -17,7 +17,7 @@ import { StatCard } from '../../components/StatCard';
 import { ResizableDetailDrawer } from '../../components/ResizableDetailDrawer';
 import { useAuth } from '../../auth/AuthContext';
 import { useToast } from '../../hooks/useToast';
-import { isQuotationDeletable, refusalOf, useQuotation, useQuotations, type QuotationListRow } from '../../lib/renovation/api';
+import { refusalOf, useQuotation, useQuotations, type QuotationListRow } from '../../lib/renovation/api';
 import { DeleteQuotationButton } from './DeleteRecordButton';
 import { fmtDate, rm, StatusPill } from './shared';
 import { quotationLines } from '../scm-v2/renovationQuotationForm';
@@ -225,7 +225,7 @@ function QuotationDrawer({ row, onClose }: { row: QuotationListRow | null; onClo
           </div>
 
           <div className="flex shrink-0 items-center justify-end gap-2 border-t border-border bg-surface px-5 py-3">
-            {can('scm.renovation.quote') && isQuotationDeletable(row) && (
+            {can('scm.renovation.quote') && row.canDelete && (
               <div className="mr-auto"><DeleteQuotationButton quotation={row} docNo={row.docNo} onDeleted={onClose} onError={toast.error} /></div>
             )}
             <Button variant="primary" icon={<Edit3 size={14} />} onClick={openFull}>{view.data?.editable ? 'Edit quotation' : 'View quotation'}</Button>
