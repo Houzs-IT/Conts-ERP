@@ -26,6 +26,7 @@ import { z } from 'zod';
 import { createClient } from '@supabase/supabase-js';
 import { supabaseAuth } from '../middleware/auth';
 import { findModelUsage, usageCheckFailedBody } from '../lib/sku-usage';
+import { skusAreNeverDeleted } from '../lib/sku-never-deleted';
 import { activeCompanyId, stampCompany, scopeToCompany,
   requireActiveCompanyId, scopeToCompanyId, NOT_THIS_COMPANY } from '../lib/companyScope';
 import { canWriteScmConfig, canViewScmProductCost } from '../lib/houzs-perms';
@@ -1093,6 +1094,12 @@ productModels.delete('/:id', async (c) => {
   if (!co.ok) return c.json(co.refusal, 409);
   const { data: exists } = await scopeToCompanyId(supabase.from('product_models').select('id').eq('id', id), co.companyId).maybeSingle();
   if (!exists) return c.json(NOT_THIS_COMPANY, 404);
+  /* A model with SKUs goes only with them, and a SKU is never deleted here (lib/sku-never-deleted). */
+  if (await skusAreNeverDeleted(c.env)) {
+    const { count, error: countErr } = await supabase.from('mfg_products').select('id', { count: 'exact', head: true }).eq('model_id', id);
+    if (countErr) return c.json(usageCheckFailedBody('model', countErr.message), 409);
+    if ((count ?? 0) > 0) return c.json({ error: 'model_has_skus', reason: `This model has ${count} SKU(s). A SKU cannot be deleted: make them inactive instead.` }, 409);
+  }
   // Lock USED models: if findSkuUsage finds any SKU under this model on a
   // document it checks, block the delete. Unused models stay deletable.
   const used = await findModelUsage(supabase, id);
