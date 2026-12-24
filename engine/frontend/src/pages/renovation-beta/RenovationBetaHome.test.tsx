@@ -1,5 +1,3 @@
-/* Home and Calendar render from a board answer: the words the mockup shows, the step filter and its counts, the row opening a project,
-   the Deadlines groups, and + Add project going to the New project form. */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
@@ -8,9 +6,7 @@ import type { BetaBoard } from "./renovationBetaBoardApi";
 
 const h = vi.hoisted(() => ({
   board: null as unknown, can: true, puts: [] as Array<{ path: string; body: unknown }>,
-  // Per-project overrides of the board row (stage, categories) and the catalog categories the server lists.
   row: {} as Record<number, Record<string, unknown>>, cats: [] as Array<{ code: string; label: string }>,
-  // What reading the board rows (each project's stage) does instead of answering.
   stages: null as null | (() => Promise<unknown>),
 }));
 
@@ -20,7 +16,6 @@ vi.mock("../../api/client", async (importOriginal) => {
     ...actual,
     api: {
       ...actual.api,
-      // The list's stage per project comes from the project board rows; every project here is in Design.
       get: async (path: string) => (String(path).includes("board-rows")
         ? (await h.stages?.()) ?? { data: (h.board as { projects: Array<{ id: number }> }).projects.map((p) => ({ id: p.id, step: { key: "design", label: "Design" }, sla: null, renoPic: { id: null, name: null }, ...(h.row[p.id] ?? {}) })), categories: h.cats }
         : h.board),
@@ -97,14 +92,12 @@ function renderAt(url: string): void {
 }
 
 describe("Beta Home", () => {
-  // Known failure: also fails on main (see PR 1693 body, Known failures).
   it.skip("shows the title, counts, tabs and rows as the mockup does", async () => {
     renderAt("/renovation/projects?brand=Dream%20Crafter");
     expect(await screen.findByRole("heading", { name: "All projects" })).toBeTruthy();
     expect(screen.getAllByText("3 projects").length).toBeGreaterThan(0);
     const row = within(await screen.findByRole("group", { name: "Project stages" })).getAllByRole("button");
     expect(row.map((t) => t.getAttribute("aria-label"))).toEqual(["Sales order: 0 projects", "Design: 3 projects", "Ordering: 0 projects", "Renovation: 0 projects", "Handover: 0 projects", "Closed: 0 projects"]);
-    // No stage is lit until one is picked.
     expect(row.filter((b) => b.getAttribute("aria-pressed") === "true")).toEqual([]);
     expect(screen.getAllByText("Pending").length).toBe(2);
     expect(screen.getByText("Progress")).toBeTruthy();
@@ -129,7 +122,6 @@ describe("Beta Home", () => {
     expect(Array.from(box.options).map((o) => o.textContent)).toEqual(["Newest first", "Oldest first", "Due soonest", "Handover soonest", "Building A-Z"]);
     expect(within(screen.getByRole("table")).getAllByRole("link").map((a) => a.textContent)).toEqual(["Baron C-20-08", "Seri Riana C-12-03", "Bukit Jalil The Park 2"]);
     expect(screen.getByText("3 projects · tap a project to open it")).toBeTruthy();
-    // The creation date is a column of its own, next to the project, so it sorts from its header too.
     const heads = within(screen.getByRole("table")).getAllByRole("columnheader").map((c) => c.textContent ?? "");
     expect(heads.findIndex((t) => t.includes("Created"))).toBe(heads.findIndex((t) => t.includes("Project")) + 1);
   });
@@ -157,7 +149,6 @@ describe("Beta Home", () => {
     expect(screen.getByRole("status").textContent).toBe("2 of 3");
     fireEvent.change(box, { target: { value: "RN-2610-006" } });
     expect(within(screen.getByRole("table")).getAllByRole("link").map((a) => a.textContent)).toEqual(["Bukit Jalil The Park 2"]);
-    // The stage counts follow the search.
     expect(screen.getByRole("button", { name: "Design: 1 project" })).toBeTruthy();
   });
 
@@ -174,7 +165,6 @@ describe("Beta Home", () => {
     await screen.findByRole("heading", { name: "All projects" });
     const names = (): string[] => within(screen.getByRole("table")).getAllByRole("link").map((a) => String(a.textContent));
     const step = (name: RegExp) => screen.getByRole("button", { name });
-    // Pressing Design lights it and opens its second layer; a Design step then filters within it.
     fireEvent.click(await screen.findByRole("button", { name: /^Design:/ }));
     expect(step(/^Design:/).getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(step(/^3D:/));
@@ -201,7 +191,6 @@ describe("Beta Home", () => {
     await screen.findByRole("heading", { name: "All projects" });
     const names = (): string[] => within(screen.getByRole("table")).getAllByRole("link").map((a) => String(a.textContent));
     fireEvent.click(await screen.findByRole("button", { name: "Renovation: 2 projects" }));
-    // Every catalog category is offered, counted by the Renovation projects where it is not complete.
     expect(screen.getByRole("button", { name: "Works: 1 project" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Lighting: 1 project" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Service: 0 projects" })).toBeTruthy();
@@ -223,7 +212,6 @@ describe("Beta Home", () => {
     expect(stageButtons().every((b) => b.disabled && b.getAttribute("aria-label")?.endsWith(": not counted"))).toBe(true);
     expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Stage filter" }).disabled).toBe(true);
     expect(screen.queryByText("0 projects")).toBeNull();
-    // Who is in charge comes with the stages, so it is not known either.
     expect(screen.queryByText("Unassigned")).toBeNull();
   });
 
@@ -261,7 +249,6 @@ describe("Beta Home", () => {
     fireEvent.click(screen.getByRole("button", { name: /^3D:/ }));
     fireEvent.click(screen.getByRole("button", { name: /^Design:/ }));
     expect(heads().some((t) => t.includes("Created"))).toBe(true);
-    // The other steps start from the All projects columns, untouched by 3D.
     fireEvent.click(screen.getByRole("button", { name: /^Design:/ }));
     fireEvent.click(screen.getByRole("button", { name: /^Measure:/ }));
     expect(heads().some((t) => t.includes("Created"))).toBe(true);

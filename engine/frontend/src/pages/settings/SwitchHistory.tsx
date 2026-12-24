@@ -28,8 +28,6 @@ const when = (at: string) => {
 const TH = "px-4 py-2 text-left text-[11px] font-semibold text-ink-muted sm:px-5";
 const TD = "px-4 py-2 align-top text-[12px] text-ink sm:px-5";
 
-/* Conts: "Change history": who turned which AI action switch on or off, newest first, 25 a page (the switch rows of
-   the audit trail, GET /api/settings/ai-connector/switch-history). `tick` reloads it after a change on the page. */
 export function SwitchHistory({ tick }: { tick: number }) {
   const [page, setPage] = useState(1);
   const q = useQuery<HistoryPage>(`${SETTINGS_PATH}/switch-history`, () => api.get(`${SETTINGS_PATH}/switch-history?page=${page}`), [page, tick]);

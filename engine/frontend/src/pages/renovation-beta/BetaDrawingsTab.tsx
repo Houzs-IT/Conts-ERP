@@ -1,9 +1,3 @@
-/* Beta workspace > Drawings, laid out as the owner's mockup (24 Oct 2026): a row of upload actions, the three sections
-   (2D, 3D, Site measure) with their status, and under them the one picked: the new revision waiting for the client
-   with its three steps, what changed, the set as sheet pictures marked Changed / Same against the approved set, the
-   "For site" bar and the two set uploads; the approved set; or the history. 3D is a set of named link cards. Sending
-   and approval write through /api/beta; the upload boxes open the dialogs in BetaDrawingUploads.tsx. */
-
 import { useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { Download, Eye, ExternalLink, MessageCircle } from "lucide-react";
 import { RowActionsMenu, type MenuItem } from "../../components/RowActionsMenu";
@@ -28,7 +22,6 @@ import { BETA, TONES } from "./renovationBetaTheme";
 import { BetaDesignPanel } from "./BetaDesignPanel";
 import { diff } from "./renovationBetaBoard";
 
-/** The Built-in PO as the carpenter gets it, with the approved 2D set behind it, without going to the PO page. */
 function LatestPoButton({ po, many, onError }: { po: BuiltinPo; many: boolean; onError: (m: string) => void }): ReactElement {
   const [busy, setBusy] = useState(false);
   const run = async (): Promise<void> => {
@@ -62,8 +55,6 @@ export function BetaDrawingsTab(p: BetaTabProps): ReactElement {
   const [viewing, setViewing] = useState<ViewedFile | null>(null);
   const [uploading, setUploading] = useState<UploadDialog | null>(null);
   const sheetsQ = useQuery(["renovation-beta", "sheets", p.projectId], () => sheetsApi.list(p.projectId), [p.projectId]);
-  // Only a server that says so falls back to one-file 2D; while the list loads the 2D set upload is offered, or a click
-  // in that moment opened the one-file form and kept just the first of several sheets.
   const sheetsReady = sheetsQ.data?.ready ?? true;
   const canLink = sheetsQ.data?.canLink ?? false;
   const sheets = sheetsQ.data?.sheets ?? [];
@@ -71,7 +62,6 @@ export function BetaDrawingsTab(p: BetaTabProps): ReactElement {
     if (f.external_url) window.open(f.external_url, "_blank", "noopener");
     else if (f.r2_key) setViewing({ key: f.r2_key, name: f.file_name });
   };
-  // The card speaks for the newest measure, the same one shown first below.
   const measureDone = records.measures.filter((m) => m.done_on).sort((a, b) => (b.done_on ?? "").localeCompare(a.done_on ?? "") || b.id - a.id);
   const measureFiles = measureDone[0]?.files?.length ?? 0;
   const upload = p.canWrite ? setUploading : null;
@@ -120,7 +110,6 @@ export function BetaDrawingsTab(p: BetaTabProps): ReactElement {
       </div>
 
       {pick === "m" ? <MeasureDetail measures={records.measures} projectId={p.projectId} onView={setViewing} onUpload={upload} onError={p.onError} />
-        // Keyed on the version count too, so a new upload opens on its own "New revision" view.
         : <KindDetail key={`${pick}-${sets[pick].versions.length}`} kind={pick} p={p} set={sets[pick]} onEdit={(type, v) => setEditing({ type, kind: pick, v })} onOpen={openFile} onUpload={upload}
           sheets={sheets} sheetsReady={sheetsReady} canRemoveSheets={sheetsQ.data?.canRemove ?? false} canLink={canLink} onSheetsChanged={sheetsQ.reload} onView={setViewing} />}
 
@@ -133,8 +122,6 @@ export function BetaDrawingsTab(p: BetaTabProps): ReactElement {
     </>
   );
 }
-
-/* ---------- The section cards ---------- */
 
 function kindBadge(set: ApprovedSet): ReactElement {
   if (set.waiting) return <WsBadge tone={TONE_WAIT}>{set.waiting.review?.sentOn ? "Waiting client" : "Draft"}</WsBadge>;
@@ -207,8 +194,6 @@ function TypeIcon({ kind }: { kind: DrawPick }): ReactElement {
     </svg>
   );
 }
-
-/* ---------- Site measurement ---------- */
 
 const sectionStyle: CSSProperties = { ...cardStyle, gap: 18 };
 const eyebrow: CSSProperties = { fontSize: 12, color: BETA.muted, fontWeight: 600, textTransform: "uppercase", letterSpacing: ".05em" };
@@ -298,8 +283,6 @@ function MeasureDetail({ measures, projectId, onView, onUpload, onError }: {
   );
 }
 
-/* ---------- 3D and 2D ---------- */
-
 function KindDetail({ kind, p, set, onEdit, onOpen, onUpload, sheets, sheetsReady, canRemoveSheets, canLink, onSheetsChanged, onView }: {
   kind: DesignKind; p: BetaTabProps; set: ApprovedSet; onEdit: (type: "send" | "approve", v: VersionInfo) => void; onOpen: (f: DesignFile) => void; onUpload: ((d: UploadDialog) => void) | null;
   sheets: readonly BetaSheet[]; sheetsReady: boolean; canRemoveSheets: boolean; canLink: boolean; onSheetsChanged: () => void; onView: (f: ViewedFile) => void;
@@ -312,12 +295,9 @@ function KindDetail({ kind, p, set, onEdit, onOpen, onUpload, sheets, sheetsRead
   const { approved, waiting } = set;
   const [picked, setView] = useState<View>(waiting ? "waiting" : approved ? "approved" : "history");
   const [comparing, setComparing] = useState(false);
-  // History: the file id of the version whose pages are open, or null for the list.
   const [histId, setHistId] = useState<number | null>(null);
-  // The version list folded under the sheets of the other two views.
   const [histOpen, setHistOpen] = useState(false);
   const replacePicker = useRef<HTMLInputElement>(null);
-  // After a save the picked view can be gone (the waiting version was just approved), so fall back to what exists.
   const view: View = picked === "waiting" && !waiting ? (approved ? "approved" : "history") : picked === "approved" && !approved ? (waiting ? "waiting" : "history") : picked;
   const notes = records.notes.filter((n) => n.kind === kind).sort((a, b) => b.noted_on.localeCompare(a.noted_on) || b.id - a.id);
   const K = kind.toUpperCase();
@@ -343,7 +323,6 @@ function KindDetail({ kind, p, set, onEdit, onOpen, onUpload, sheets, sheetsRead
   const pdfName = (v: VersionInfo): string => `${detail.project.name} ${K} V${v.file.version}.pdf`;
   const setSize = (v: VersionInfo): string | null => sizeText(setOf(v).reduce((n, x) => n + (x.size ?? 0), 0));
 
-  /** First upload, or the requests a later one answered (the same rule as the older design task page). */
   const roundOf = (v: VersionInfo): string => {
     if (!set.versions.some((x) => x.file.version < v.file.version)) return "First submission";
     const n = notes.filter((x) => x.closed_by_file_id === v.file.id).length;
@@ -403,7 +382,6 @@ function KindDetail({ kind, p, set, onEdit, onOpen, onUpload, sheets, sheetsRead
   const shownSet = setOf(shown);
   const viewedV = view === "history" ? set.versions.find((v) => v.file.id === histId) ?? null : null;
   const changed = view === "waiting" && approved ? changedAgainst(shownSet, approvedSet) : null;
-  // A version after the first marks the sheets it changed against the version before it; V1 has nothing to compare with.
   const before = viewedV ? set.versions[set.versions.indexOf(viewedV) + 1] : undefined;
   const versionMarks = viewedV && before ? changedAgainst(setOf(viewedV), setOf(before)) : null;
   const word = is2d ? "sheet" : "link";
@@ -443,7 +421,6 @@ function KindDetail({ kind, p, set, onEdit, onOpen, onUpload, sheets, sheetsRead
       })}
     </ul>
   );
-  // Not overflow hidden here: the "..." menu of the last rows has to open past the box.
   const versionList = (
     <div style={{ ...boxStyle, overflow: "visible" }}>
       <div style={{ padding: "12px 16px", background: WS.head, fontWeight: 600, borderRadius: "10px 10px 0 0" }}>All versions · newest first</div>
@@ -480,7 +457,6 @@ function KindDetail({ kind, p, set, onEdit, onOpen, onUpload, sheets, sheetsRead
       </div>
 
       {is2d && set.versions.length > 1 && (
-        // .vline: on a phone the label sits above the pills and the pills wrap, so every version stays in sight.
         <div className="vline">
           <span style={{ flex: "none", color: BETA.muted, fontWeight: 600 }}>View version</span>
           <div role="group" aria-label="View version" className="vrow">
@@ -555,7 +531,6 @@ function KindDetail({ kind, p, set, onEdit, onOpen, onUpload, sheets, sheetsRead
       </div>
 
       {view !== "history" && (
-        // The same list as the History view, folded under the sheets so a version can be found without leaving the page.
         <div style={{ ...boxStyle, overflow: "visible" }}>
           <button type="button" aria-expanded={histOpen} onClick={() => setHistOpen((o) => !o)}
             style={{ display: "flex", width: "100%", alignItems: "center", justifyContent: "space-between", gap: 10, padding: "12px 16px", background: WS.head, border: 0, font: "inherit", fontWeight: 600, color: BETA.ink, textAlign: "left", cursor: "pointer", borderRadius: histOpen ? "10px 10px 0 0" : 10 }}>
@@ -573,7 +548,6 @@ function KindDetail({ kind, p, set, onEdit, onOpen, onUpload, sheets, sheetsRead
 
       {onUpload && is2d && sheetsReady && (
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 10 }}>
-          {/* The click goes straight to the file picker; the dialog then lists the set so each file can be matched to a sheet. */}
           <BigUpload title="Replace changed pages" sub="Pick the files you changed, then choose which sheet each one replaces." onClick={() => replacePicker.current?.click()} strong />
           <input
             ref={replacePicker} type="file" multiple accept="application/pdf,image/*" className="sr" tabIndex={-1} aria-hidden="true" data-testid="replace-picker"
@@ -631,7 +605,6 @@ function WaitingView({ kind, v, p, busy, onEdit, onRemind, newSet, hasApproved }
   const waitingDays = sentOn ? Math.max(0, diff(today, sentOn)) : 0;
   const is2d = kind === "2d";
   const word = is2d ? "page" : "link";
-  // What this version itself brought: its own sheets or links (a one-file version is one).
   const own = newSet.filter((s) => s.version === v.file.version);
   const ownText = own.length ? `${plural(own.length, word)}: ${own.map((s) => s.name).join(", ")}` : versionLabel(kind, v.file);
   const card = (border: string, bg: string, pad: number): CSSProperties => ({ position: "relative", border, background: bg, borderRadius: 10, padding: pad, display: "flex", flexDirection: "column", gap: 8 });
@@ -691,7 +664,6 @@ function WaitingView({ kind, v, p, busy, onEdit, onRemind, newSet, hasApproved }
   );
 }
 
-/** One PDF of several files (2D set, site measure), built in the browser. */
 function PdfButton({ projectId, parts, outName, label, onError }: { projectId: number; parts: PdfPart[]; outName: string; label: string; onError: (t: string) => void }): ReactElement {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
@@ -715,7 +687,6 @@ function PdfButton({ projectId, parts, outName, label, onError }: { projectId: n
   );
 }
 
-/** Every 3D submission, newest first: links open in a new tab, and Copy puts the link on the clipboard to send the client. */
 function NotesList({ kind, notes, files }: { kind: DesignKind; notes: DesignNote[]; files: DesignFile[] }): ReactElement {
   return (
     <div>
@@ -738,8 +709,6 @@ function NotesList({ kind, notes, files }: { kind: DesignKind; notes: DesignNote
     </div>
   );
 }
-
-/* ---------- Dialogs ---------- */
 
 function SendDialog({ p, editing, onClose }: { p: BetaTabProps; editing: Editing; onClose: () => void }): ReactElement {
   const { kind, v } = editing;

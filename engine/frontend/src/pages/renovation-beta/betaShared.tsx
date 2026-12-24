@@ -1,5 +1,3 @@
-/* Small pieces the Beta workspace tabs share: the props every tab gets, the WhatsApp reminder, the file viewer. */
-
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { api } from "../../api/client";
 import { errorText } from "../projects/renovation/renovationModel";
@@ -13,7 +11,6 @@ import { dayMonthYear, whatsappLink } from "./renovationBetaModel";
 import { BETA } from "./renovationBetaTheme";
 import type { BetaTabKey } from "./renovationBetaTabs";
 
-/** The project as Home and Calendar see it (the board's logic), so the workspace shows the same dates and conditions. */
 export interface BoardView { m: BoardModel; p: DesignProject; raw: BetaBoardProject }
 
 export interface BetaTabProps {
@@ -22,14 +19,11 @@ export interface BetaTabProps {
   workspace: BetaWorkspace;
   records: DesignRecords;
   canWrite: boolean;
-  /** Today in Malaysia time, YYYY-MM-DD. */
   today: string;
-  /** Show a success notice and reload what the page shows. */
   onDone: (text: string) => void;
   onError: (text: string) => void;
   openTab: (tab: BetaTabKey) => void;
   board: BoardView;
-  /** Opens one of the shared Home and Calendar forms (assign, book, amend). */
   openDialog: (dialog: BetaDialog) => void;
 }
 
@@ -52,7 +46,6 @@ export function tradeLabel(trade: string | null): string | null {
 
 export interface ReminderRequest { kind: ReminderKind; text: string; phone: string | null }
 
-/** Opens WhatsApp in a new tab and records the reminder. The tab opens first, in the click itself, so the browser allows it. */
 export async function sendReminder(projectId: number, r: ReminderRequest, onDone: (t: string) => void, onError: (t: string) => void): Promise<void> {
   const text = r.text.slice(0, 1000);
   window.open(whatsappLink(r.phone, text), "_blank", "noopener");
@@ -66,13 +59,11 @@ export async function sendReminder(projectId: number, r: ReminderRequest, onDone
 
 export interface ViewedVersion { version: number; key: string; fileName: string; uploadedOn: string }
 
-/** `versions` (newest first) lets the viewer switch between the versions of one sheet. */
 export interface ViewedFile { key: string; name: string; versions?: ViewedVersion[] }
 
 const IMAGE = /\.(png|jpe?g|webp)$/i;
 const FILE_TYPE: Readonly<Record<string, string | undefined>> = { pdf: "application/pdf", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp" };
 
-/** An image or a PDF shows in place. Any other file is fetched with the sign-in header (a plain link cannot carry it) and offered as a link to the downloaded copy. */
 export function FileDialog({ projectId, file: opened, onClose }: { projectId: number; file: ViewedFile; onClose: () => void }): ReactElement {
   const versions = opened.versions ?? [];
   const [pickedKey, setPickedKey] = useState(opened.key);
@@ -81,7 +72,6 @@ export function FileDialog({ projectId, file: opened, onClose }: { projectId: nu
   const downloadName = picked?.fileName ?? opened.name;
   const path = simpleApi.fileUrl(projectId, file.key);
   const isImage = IMAGE.test(file.key);
-  // A PDF shows in place, as MediaLightbox does; phones have no inline PDF viewer (an empty box), so they keep the link.
   const inlinePdf = /\.pdf$/i.test(file.key) && !/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -118,7 +108,6 @@ export function FileDialog({ projectId, file: opened, onClose }: { projectId: nu
         : !blobUrl ? <p style={{ fontSize: 14, color: BETA.muted }}>Loading the file...</p>
         : (
           <>
-            {/* The fragment asks Chrome's viewer for the plain page at full width: no toolbar, no thumbnail strip. The new-tab link keeps the full viewer. */}
             {inlinePdf && <iframe src={`${blobUrl}#toolbar=0&navpanes=0&view=FitH`} title={file.name} style={{ width: "100%", height: "70vh", border: 0, borderRadius: 8, background: "rgb(var(--eng-surface))", marginBottom: 10 }} />}
             <p style={{ fontSize: 14 }}><a href={blobUrl} target="_blank" rel="noopener" download={downloadName}>{inlinePdf ? "Open in a new tab" : "Open the file"}</a></p>
           </>
@@ -127,7 +116,6 @@ export function FileDialog({ projectId, file: opened, onClose }: { projectId: nu
   );
 }
 
-/** Runs one write at a time: busy is true while it is in flight, and a second press meanwhile does nothing. */
 export function useGuarded(): { busy: boolean; run: (fn: () => Promise<void>) => Promise<void> } {
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);

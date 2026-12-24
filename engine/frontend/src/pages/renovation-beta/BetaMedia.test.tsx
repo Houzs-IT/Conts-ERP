@@ -1,5 +1,3 @@
-/* The shared media grid keeps one 4:3 box for any count and the strip one tile size with "+N", a video is a play tile, a file that fails
-   is a plain tile; the list keeps a row in place after a save; photo cards group by event. */
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
@@ -16,8 +14,6 @@ import type { DesignProject } from "./renovationBetaBoard";
 
 const item = (i: number, kind: MediaItem["kind"] = "image", path = `/p/${i}`): MediaItem => ({ id: `m${i}`, path, kind, name: `file-${i}`, label: i === 0 ? "Before" : null });
 
-
-// These are Dream Crafter screens: dates read day first (YH, 11 Nov 2026).
 
 describe("MediaGrid", () => {
   it.each([

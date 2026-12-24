@@ -1,9 +1,3 @@
-/* Owner 2026-09-15, answering 「我加了新的role 但是title没有」 with option A: the
- * desktop member profile carries a Role picker beside Title, the control the
- * phone's member form and the classic edit panel already had. Pinned here: the
- * field names the member's role, a new role saves as role_id alone, an edit that
- * leaves the role alone never sends one, and a viewer who cannot manage members,
- * or has no role list, cannot change it. */
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
@@ -88,7 +82,6 @@ function mount(over: { canManage?: boolean; roles?: Role[] } = {}) {
 const roleField = () => screen.getByRole("textbox", { name: "Role" }) as HTMLInputElement;
 
 function pickRole(label: string) {
-  // Opening the picker seeds its search with the current role, so type the new one.
   fireEvent.focus(roleField());
   fireEvent.change(roleField(), { target: { value: label } });
   const option = [...document.querySelectorAll("li")].find((li) => li.textContent === label);

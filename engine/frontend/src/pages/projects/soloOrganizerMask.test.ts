@@ -1,12 +1,3 @@
-/* Owner 2026-09-18: on a Sales Order, a solo roadshow's mall management /
- * organizer name is for BD, the Owner and weisiang only — "others only show
- * solo". An exhibition keeps its organizer for everybody.
- *
- * The names below are the SHAPES found on the live database that day, not
- * invented ones: a solo name with an organizer column, a solo name whose
- * organizer column is empty while the slot is still filled, an old solo code
- * that carries the organizer slug, and the one name that fits no shape.
- */
 import { describe, expect, test } from "vitest";
 
 import {

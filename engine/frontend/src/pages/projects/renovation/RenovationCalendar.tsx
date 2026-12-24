@@ -1,8 +1,3 @@
-/* Cross-project task calendar (replaces the owner's Notion task calendar):
-   every trade and template task by planned date range, filterable by contractor
-   and project. Desktop: rows per contractor, drag a bar to move its planned dates
-   (length kept). Phone: a list by day. */
-
 import { useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { ChevronLeft, ChevronRight } from "lucide-react";
@@ -21,7 +16,6 @@ function todayMyt(): string {
   return new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
 }
 
-/** Who does the task: the subcontractor, or the in-house crew picked from the people list. */
 export function doerText(t: Pick<CalendarTask, "fulfilment_kind" | "supplier_name" | "assignees">): string {
   const crew = (t.assignees ?? []).map((a) => a.name).join(", ");
   if (t.fulfilment_kind === "internal") return crew ? `In-house: ${crew}` : "In-house (no crew yet)";
@@ -41,15 +35,12 @@ export function groupByContractor(tasks: readonly CalendarTask[]): Array<{ key: 
   return [...m.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** `embedded`: inside another page (the Project Monitor), without the page header.
-    `initialPersonId`: start filtered to this in-house crew member. */
 export function RenovationCalendar({ canWrite, embedded = false, initialPersonId = null }: { canWrite: boolean; embedded?: boolean; initialPersonId?: number | null }) {
   const [from, setFrom] = useState(() => weekStart(todayMyt()));
   const to = addDays(from, DAYS - 1);
   const [supplierId, setSupplierId] = useState(initialPersonId ? `p:${initialPersonId}` : "");
   const [projectFilter, setProjectFilter] = useState("");
   const [error, setError] = useState<string | null>(null);
-  /* one filter for both: "s:<supplier uuid>" or "p:<person id>" (in-house crew) */
   const q = useQuery(["renovation", "calendar", from, supplierId], () => renovationApi.calendar({
     from, to,
     supplierId: supplierId.startsWith("s:") ? supplierId.slice(2) : undefined,

@@ -26,11 +26,6 @@ import {
 } from "../vendor/scm/lib/localities-queries";
 import { StatePicker } from "../vendor/scm/components/StatePicker";
 
-// ── Projects tab ─────────────────────────────────────────────
-// Lookup management for the project module: organizers, venues, and
-// the default checklist that's cloned into every new project (per
-// event type).
-
 interface OrganizerRow {
   id: number;
   name: string;
@@ -48,13 +43,9 @@ interface VenueRow {
   id: number;
   name: string;
   state: string | null;
-  /* Mig 0178 — optional so pre-mig responses still parse.
-     Mig 0182 — city (optional same reason). */
   country?: string | null;
   postcode?: string | null;
   city?: string | null;
-  /* Mig 0222 — physical venue size, free text (e.g. "12,000 sqft" or "Hall 3").
-     Optional so pre-mig responses still parse. */
   size?: string | null;
   notes: string | null;
   active: number;
@@ -80,23 +71,18 @@ interface ChecklistTemplateItem {
   title: string;
   description: string | null;
   required_perm: string | null;
-  /** mig 085 — display-only owner tag (DRIVER / SALES PIC / BD / PURCHASER). */
   role_label: string | null;
-  /** mig 086 — when 1, every project instantiated from this template
-   *  surfaces this row in the Driver App's Documents card. */
   crew_visible: number;
   due_offset_days: number | null;
   section_id: number | null;
-  requires_review: number; // 0 | 1 — admin-driven flag (mig 050)
+  requires_review: number;
 }
 
 interface ChecklistTemplateSection {
   id: number;
   name: string;
   sort_order: number;
-  /** mig 085 — "list" (default) or "documents" (column-headed layout). */
   display_mode?: "list" | "documents";
-  /** Renovation (mig 0077): the stage this section belongs to; only staged sections clone into a new project. */
   stage_key?: string | null;
 }
 
@@ -109,9 +95,6 @@ export function ProjectMaintenanceView() {
   // section AND must NOT fire the fetch (which would 403). Fail-open when the
   // flag is absent — the backend still enforces.
   const canProjectFinance = !!user?.project_finance_viewer;
-  // Renovation mode: project types and the stage checklist templates; the
-  // exhibition pickers (event types, organizers, venues, contractors, cost
-  // rates) are hidden, not deleted. Brands stay (letterheads).
   const mode = useProjectsMode();
   if (mode === "renovation") {
     return (
@@ -121,10 +104,6 @@ export function ProjectMaintenanceView() {
           title="Project maintenance"
           description="The defaults every project and sales order picks from: property types and layouts, the SLA per step, site crew without a login, and the brands (letterheads)."
         />
-        {/* Owner, 14 Oct 2026: property lists and brands, plus site crew without a login (everyone else is a user
-            account, managed in Property OS). Main steps, site task categories, project types and the default
-            checklist are hidden here, not deleted: their tables and what reads them (step derivation, tasks and
-            types on existing projects) are unchanged. */}
         <div className="space-y-6">
           <PropertyListsManager />
           <SlaDefaultsManager />
@@ -142,10 +121,6 @@ export function ProjectMaintenanceView() {
         title="Project maintenance"
         description="All the picker lists that drive the new-project form: brands, event types, organizers, venues, plus the default checklist that clones into every new project."
       />
-      {/* Picker lists are short — pack them two-up on wide screens to
-          kill the vertical whitespace. Tasklist templates stay
-          full-width because their item rows already pack columns
-          internally. */}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
         <BrandManager />
         <EventTypeManager />
@@ -165,18 +140,8 @@ export function ProjectMaintenanceView() {
   );
 }
 
-// Picker lists collapse to this many rows by default; users hit the
-// expand button to see the rest. Keeps the 2-up grid balanced when one
-// list is much longer than the others.
 const PICKER_PREVIEW_ROWS = 5;
 
-// ── Collapsible section shell ────────────────────────────────
-// Each manager below wraps its body in this. The header (title +
-// count + rotating chevron) toggles the body open/closed. Default:
-// the first section (Brands) is open; the rest start collapsed so
-// the page isn't a single long scroll (owner: "Venues (59)" was
-// always fully expanded). Count shows even when collapsed so admins
-// can see list sizes at a glance.
 function CollapsibleSection({
   title,
   description,
@@ -466,26 +431,15 @@ function ContractorManager() {
   );
 }
 
-/* MY_STATES was the hard-coded fallback list read by VenueManager. Removed
-   2026-07-23 — VenueManager now uses <StatePicker> exclusively, which reads
-   from scm.my_localities. Any future state that needs to appear here (e.g.
-   the CN + SG rows seeded by mig 0181) is added via the Localities
-   Maintenance UI, not a code constant. */
-
 function VenueManager() {
   const toast = useToast();
   const dialog = useDialog();
   const q = useQuery<{ data: VenueRow[] }>("/api/projects/venues", () => api.get("/api/projects/venues"));
   const [name, setName] = useState("");
   const [stateField, setStateField] = useState("");
-  /* Mig 0178 — Country + Postcode on venue. Country back-derives from state
-     via scm.my_localities when the operator picks State first (owner:
-     "只需要填写 State 就会自动带出国家"). Postcode optional per owner.
-     Mig 0182 — City added (same maintenance-only dropdown pattern). */
   const [countryField, setCountryField] = useState("");
   const [cityField, setCityField] = useState("");
   const [postcodeField, setPostcodeField] = useState("");
-  /* Mig 0222 — free-text physical venue size (owner enters sqft or a hall label). */
   const [sizeField, setSizeField] = useState("");
   const [adding, setAdding] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -561,23 +515,6 @@ function VenueManager() {
       count={q.data?.data?.length}
       description="Picker values for the project Venue field. Optionally tag each venue with a state — picking it on a new project will pre-fill the state."
     >
-      {/* Owner spec (task #102, 2026-07-24):
-          - StatePicker lists every seeded state grouped by country (MY first),
-            with type-to-search — no hard-coded MY_STATES, no "Others" toggle.
-          - No `(legacy)` / free-text fallback — a value not in my_localities
-            must be added via the Localities Maintenance UI first.
-          - Country auto-fills from State via StatePicker's derivedCountry
-            callback. City + Postcode are optional and scoped to the picked
-            state. */}
-      {/* grid-cols use minmax(0,1fr) on the name track and min-w-0 on every input
-          so each field shrinks to its own fixed track instead of forcing its
-          ~20ch intrinsic min-width. That intrinsic min-width was the postcode
-          overflow the owner reported: a bare <input> in a fixed 110px grid cell
-          keeps min-width:auto, refuses to shrink below its content box, and
-          spills past the cell. min-w-0 lets it size to the track. */}
-      {/* Conts: the name takes its own row and the rest share three equal columns. The single-row
-          layout needs about 750px for its fixed tracks, but this section sits in a half-width card
-          (about 500px on a laptop), which left the name track at 0px and pushed the row out of the card. */}
       <div className="mb-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
         <input
           value={name}
@@ -665,15 +602,7 @@ function VenueManager() {
           >
             <div className="min-w-0 flex-1">
               <div className="text-[13px] font-medium text-ink">{v.name}</div>
-              {/* Redundant gray state under the name removed (Houzs 2026-06-24)
-                  — the state <select> to the right already shows it; owner
-                  flagged the double-render as clutter. */}
             </div>
-            {/* Inline state re-pick — same maintenance-only source
-                (my_localities) as the Add form's StatePicker. No `(legacy)`
-                fallback: a value not in the seeded set shows blank, forcing
-                the operator to pick a legit state or add it via the
-                Localities Maintenance UI first. */}
             <div className="w-56">
               <StatePicker
                 value={v.state || ""}
@@ -684,10 +613,6 @@ function VenueManager() {
                 }}
               />
             </div>
-            {/* Inline size edit (mig 0222). Free text, committed on blur — not on
-                every keystroke — so the operator can type "12,000 sqft" without a
-                PATCH per character. key includes the saved value so a reload after
-                save re-seeds defaultValue. */}
             <input
               key={`size-${v.id}-${v.size ?? ""}`}
               defaultValue={v.size ?? ""}
@@ -827,8 +752,6 @@ function ChecklistManager() {
   );
 }
 
-// RowActionsMenu and ColorPicker live in ../components for reuse.
-
 function ChecklistItemsEditor({ templateId }: { templateId: number }) {
   const toast = useToast();
   const dialog = useDialog();
@@ -839,17 +762,12 @@ function ChecklistItemsEditor({ templateId }: { templateId: number }) {
     () => api.get(`/api/projects/checklist-templates/${templateId}/items`),
     [templateId]
   );
-  // Per-section quick-add. Tracks which section's "Add task" form is
-  // open + the title being typed.
   const [addInSectionId, setAddInSectionId] = useState<number | null | "_none">(null);
   const [newTitle, setNewTitle] = useState("");
   const [newOffset, setNewOffset] = useState("");
   const [adding, setAdding] = useState(false);
-  // Tracks which section a drag is currently hovering over so we can
-  // tint the drop zone. Null = not dragging into any section.
   const [dragOverSectionKey, setDragOverSectionKey] = useState<string | null>(null);
 
-  // Section management state
   const reno = useProjectsMode() === "renovation";
   const [newSectionStage, setNewSectionStage] = useState<string | null>(null);
   const [newSectionName, setNewSectionName] = useState("");
@@ -923,9 +841,6 @@ function ChecklistItemsEditor({ templateId }: { templateId: number }) {
     }
   }
 
-  // Reorder a section by one slot. The order here propagates to every
-  // project cloned from this template, which drives the stage-chip
-  // progress bar at the top of the project detail page.
   async function moveSection(sectionId: number, delta: -1 | 1) {
     const idx = sections.findIndex((s) => s.id === sectionId);
     if (idx < 0) return;
@@ -944,8 +859,6 @@ function ChecklistItemsEditor({ templateId }: { templateId: number }) {
     }
   }
 
-  // Local order overrides server data while a reorder is in flight, so
-  // the UI feels instant. Reset whenever the server payload changes.
   const [localOrder, setLocalOrder] = useState<ChecklistTemplateItem[] | null>(
     null
   );
@@ -970,8 +883,6 @@ function ChecklistItemsEditor({ templateId }: { templateId: number }) {
       });
       setNewTitle("");
       setNewOffset("");
-      // Keep the form open in the same section so admins can batch-add
-      // multiple tasks per stage without re-clicking.
       q.reload();
       toast.success("Item added");
     } catch (e: any) {
@@ -1009,8 +920,6 @@ function ChecklistItemsEditor({ templateId }: { templateId: number }) {
     }
   }
 
-  // Push the proposed order to the server. The local state has already
-  // been updated; on failure we reload to bring the server's truth back.
   async function persistOrder(next: ChecklistTemplateItem[]) {
     try {
       await api.put(
@@ -1060,17 +969,12 @@ function ChecklistItemsEditor({ templateId }: { templateId: number }) {
     const target = items[targetIdx];
     const next = items.slice();
     const [moved] = next.splice(sourceIdx, 1);
-    // Cross-section drop: inherit the target row's section before
-    // splicing in, so the persisted order + section_id agree.
     const movedNew = { ...moved, section_id: target.section_id };
     const targetIdxAdj =
       sourceIdx < targetIdx ? targetIdx - 1 : targetIdx;
     next.splice(targetIdxAdj, 0, movedNew);
     setLocalOrder(next);
     if (source.section_id !== target.section_id) {
-      // Patch the item's section_id first, then persist the new order.
-      // Sequential awaits since reorder relies on the section move
-      // already being durable.
       (async () => {
         try {
           await api.patch(`/api/projects/checklist-templates/items/${source.id}`, {
@@ -1087,10 +991,6 @@ function ChecklistItemsEditor({ templateId }: { templateId: number }) {
     }
   }
 
-  // Drop on a section block (header or empty area). Moves the dragged
-  // item into this section and parks it at the end of that section's
-  // existing items. Avoids the row-on-row collision when a section is
-  // empty or the user wants to append rather than insert before a row.
   async function onDropOnSection(
     e: React.DragEvent,
     sectionId: number | null
@@ -1104,11 +1004,8 @@ function ChecklistItemsEditor({ templateId }: { templateId: number }) {
     if (sourceIdx < 0) return;
     const source = items[sourceIdx];
     if ((source.section_id ?? null) === sectionId) {
-      // Already in this section — nothing to do at the section level.
       return;
     }
-    // Move the row to just after the last item in the target section
-    // (or to the end if that section is empty).
     const next = items.slice();
     const [moved] = next.splice(sourceIdx, 1);
     moved.section_id = sectionId;
@@ -1140,8 +1037,6 @@ function ChecklistItemsEditor({ templateId }: { templateId: number }) {
 
   return (
     <div>
-      {/* Sections (mig 050) — define stages that group template items.
-          Project-level sections are cloned from these on project create. */}
       <div className="mb-3 rounded-md border border-border bg-bg/40 p-2">
         <div className="mb-1.5 flex items-center justify-between gap-2">
           <span className="text-[10px] font-semibold uppercase tracking-brand text-ink-muted">
@@ -1180,9 +1075,6 @@ function ChecklistItemsEditor({ templateId }: { templateId: number }) {
                 key={s.id}
                 className="group inline-flex items-center gap-1 rounded-full border border-border bg-surface px-2 py-0.5 text-[11px] text-ink-secondary"
               >
-                {/* Reorder arrows — order here propagates to every
-                    project cloned from this template, driving the
-                    stage progress bar's left-to-right order. */}
                 <button
                   onClick={() => moveSection(s.id, -1)}
                   disabled={idx === 0}
@@ -1264,10 +1156,6 @@ function ChecklistItemsEditor({ templateId }: { templateId: number }) {
         </div>
       )}
 
-      {/* Section-keyed blocks. Each block is a drop zone — drop a row
-          onto it to move the row into that section. Reordering within
-          a section uses the row-on-row drop (cross-section drop also
-          works that way; the row inherits the target's section). */}
       {!q.loading &&
         (() => {
           const blocks: Array<{
@@ -1317,7 +1205,6 @@ function ChecklistItemsEditor({ templateId }: { templateId: number }) {
                         : "border-border"
                     )}
                   >
-                    {/* Block header */}
                     <div className="flex items-center gap-2 border-b border-border-subtle bg-bg/60 px-3 py-1.5">
                       <span className="flex-1 text-[10px] font-semibold uppercase tracking-brand text-ink-secondary">
                         {block.name}
@@ -1342,7 +1229,6 @@ function ChecklistItemsEditor({ templateId }: { templateId: number }) {
                       </button>
                     </div>
 
-                    {/* Block rows */}
                     <ul className="divide-y divide-border-subtle">
                       {block.items.length === 0 && !addOpenHere && (
                         <li className="px-3 py-3 text-[10.5px] italic text-ink-muted">
@@ -1382,7 +1268,6 @@ function ChecklistItemsEditor({ templateId }: { templateId: number }) {
                               isRowDropTarget && "bg-accent-soft/40"
                             )}
                           >
-                            {/* Drag handle + arrow controls */}
                             <div className="flex items-center gap-0.5 text-ink-muted">
                               <span
                                 className="cursor-grab rounded p-1 hover:bg-bg/70 active:cursor-grabbing"
@@ -1451,12 +1336,6 @@ function ChecklistItemsEditor({ templateId }: { templateId: number }) {
                               title="Days from project start_date (negative = before)"
                               className="h-7 w-full rounded-md border border-border bg-surface px-2 text-[11px] tabular-nums outline-none focus:border-primary focus:ring-2 focus:ring-primary"
                             />
-                            {/* State strip — visible chips for the
-                                review-required and crew-visible flags
-                                (otherwise hidden inside the kebab menu
-                                and easy to miss across 19 rows). The
-                                same kebab still shows the toggles for
-                                editing. */}
                             <div className="flex items-center justify-end gap-1.5">
                               {!!item.requires_review && (
                                 <span
@@ -1510,7 +1389,6 @@ function ChecklistItemsEditor({ templateId }: { templateId: number }) {
                           </li>
                         );
                       })}
-                      {/* Inline quick-add inside the section */}
                       {addOpenHere && (
                         <li className="grid grid-cols-1 gap-2 bg-bg/30 px-3 py-2 sm:grid-cols-[1fr_140px_auto_auto] sm:items-center">
                           <input
@@ -1576,34 +1454,19 @@ function ChecklistItemsEditor({ templateId }: { templateId: number }) {
   );
 }
 
-// ── Brand manager ────────────────────────────────────────────
-// Brands live in project_brands (migration 044). The calendar now
-// tints by project status (mig 088), so brand colour is unused;
-// the column still exists in the DB for backward compatibility.
-
 export interface BrandRow {
   id: number;
   name: string;
   color: string;
   sort_order: number;
   active: number;
-  /** R2 key of the brand's letterhead logo (migration-pg 0069); null/'' =
-   *  none. The pg driver camelCases result columns, so consumers dual-read
-   *  logo_r2_key ?? logoR2Key. */
   logo_r2_key?: string | null;
   logoR2Key?: string | null;
 }
 
-/** Dual-read the brand logo key (camelCase ?? snake_case — #1 recurring bug). */
 const brandLogoKey = (b: BrandRow): string =>
   (b.logo_r2_key ?? b.logoR2Key ?? "").trim();
 
-// ── Per-row brand logo cell ─────────────────────────────────
-// Thumb + Upload/Replace/Remove, cloning the Settings → Branding company
-// logo uploader (api.postBinary raw-binary upload + fetchBlobUrl preview,
-// because the serve endpoint needs the bearer so <img src> can't hit it
-// directly + in-app dialog.confirm for Remove). The uploaded logo prints
-// on SCM Sales Order PDFs when the SO resolves to this brand.
 export function BrandLogoCell({
   brand,
   onChanged,
@@ -1611,7 +1474,6 @@ export function BrandLogoCell({
 }: {
   brand: BrandRow;
   onChanged: () => void;
-  /** A preview big enough to read, opening the full picture when clicked (SO Maintenance). */
   large?: boolean;
 }) {
   const toast = useToast();
@@ -1621,8 +1483,6 @@ export function BrandLogoCell({
   const [busy, setBusy] = useState(false);
   const key = brandLogoKey(brand);
 
-  // Load / refresh the thumb whenever the stored key changes. Keys carry a
-  // Date.now() stamp, so passing the key as a query param busts stale caches.
   useEffect(() => {
     if (!key) {
       setUrl(null);
@@ -1660,7 +1520,7 @@ export function BrandLogoCell({
     setBusy(true);
     try {
       await api.postBinary(`/api/projects/brands/${brand.id}/logo`, file, file.type);
-      clearBrandLogoCache(); // next SO PDF re-reads the new image
+      clearBrandLogoCache();
       toast.success(`${brand.name} logo uploaded`);
       onChanged();
     } catch (e: any) {
@@ -1754,7 +1614,6 @@ function BrandManager() {
   const [adding, setAdding] = useState(false);
   const [expanded, setExpanded] = useState(false);
 
-  // Drag + arrow ordering replaces the old sort_order number input.
   const reorder = useReorderable(q.data?.data ?? [], async (ids) => {
     try {
       await api.put("/api/projects/brands/reorder", { ids });
@@ -1796,12 +1655,6 @@ function BrandManager() {
     }
   }
 
-  // Owner 2026-07-23: real delete. The old "Hide from picker" only marked
-  // active=0 and left the row in the list — after the branding seed left
-  // duplicates (Happi.S vs Happi.S Mattress, 2990s vs 2990s Mattress) the
-  // owner needed to actually remove them. project_brands.id is not FK'd
-  // (projects.brand is free text), so a hard delete is safe; ?hard=1 tells
-  // the backend to DELETE rather than deactivate.
   async function removePermanently(b: BrandRow) {
     if (
       !(await dialog.confirm({
@@ -1858,16 +1711,11 @@ function BrandManager() {
             {...handlers}
             className={cn(
               "flex flex-wrap items-center gap-2 px-3 py-2 transition-colors",
-              // Owner 2026-07-23: 50% fade made the 3-dots look disabled and
-              // nobody could tell a hidden brand could be re-shown. Softer.
               !b.active && "opacity-75",
               isDragging && "opacity-40",
               isDropTarget && "bg-accent-soft/40"
             )}
           >
-            {/* Drag + arrow controls — replaces the old sort_order
-                number input for visual consistency with the
-                checklist editor. */}
             <div className="flex items-center gap-0.5 text-ink-muted">
               <span
                 className="cursor-grab rounded p-1 hover:bg-bg/70 active:cursor-grabbing"
@@ -1906,9 +1754,6 @@ function BrandManager() {
               }}
               className="flex-1 min-w-[140px] h-8 rounded-md border border-transparent bg-transparent px-2 text-[13px] font-medium text-ink hover:border-border focus:border-primary focus:bg-surface focus:ring-1 focus:ring-primary/20 focus:outline-none"
             />
-            {/* Brand logo (owner 2026-07) — prints on SCM Sales Order PDFs
-                in place of the company letterhead when the SO resolves to
-                this brand. */}
             <BrandLogoCell brand={b} onChanged={() => q.reload()} />
             <span
               className={cn(
@@ -1962,9 +1807,6 @@ function BrandManager() {
     </CollapsibleSection>
   );
 }
-
-// ── Event type manager ──────────────────────────────────────
-// project_event_types has existed since 021; this UI was missing.
 
 function EventTypeManager() {
   const toast = useToast();
@@ -2086,8 +1928,6 @@ function EventTypeManager() {
                 isDropTarget && "bg-accent-soft/40"
               )}
             >
-              {/* Drag + arrow controls — replaces the old sort_order
-                  number input. */}
               <div className="flex items-center gap-0.5 text-ink-muted">
                 <span
                   className="cursor-grab rounded p-1 hover:bg-bg/70 active:cursor-grabbing"
@@ -2126,9 +1966,6 @@ function EventTypeManager() {
                 }}
                 className="flex-1 min-w-[160px] h-8 rounded-md border border-transparent bg-transparent px-2 text-[13px] font-medium text-ink hover:border-border focus:border-primary focus:bg-surface focus:ring-1 focus:ring-primary/20 focus:outline-none"
               />
-              {/* Slug hidden (Houzs 2026-06-24) — owner: the tiny gray machine
-                  code next to each name is unnecessary clutter + misaligned.
-                  Slug stays the stable machine value; just no longer shown. */}
               <span
                 className={cn(
                   "rounded px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider",
@@ -2168,12 +2005,6 @@ function EventTypeManager() {
     </CollapsibleSection>
   );
 }
-
-// ── Cost rates (mig 063) ─────────────────────────────────────
-// Per-brand transport / merchandise / commission rate card. The
-// recompute service runs on every finance edit and on every save
-// here, so changes are visible across all active projects of the
-// brand immediately.
 
 interface CostRateRow {
   brand: string;
@@ -2240,9 +2071,6 @@ function CostRateRowEditor({
   onSaved: () => void;
   onError: (msg: string) => void;
 }) {
-  // Local edit state per numeric field. Empty string saves as NULL
-  // for the optional boost columns; clearing those disables the
-  // boost tier for the brand.
   const [transport, setTransport] = useState(String(row.transport_pct ?? ""));
   const [merchandise, setMerchandise] = useState(String(row.merchandise_pct ?? ""));
   const [normal, setNormal] = useState(String(row.commission_normal_pct ?? ""));

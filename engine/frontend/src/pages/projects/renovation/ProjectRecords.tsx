@@ -1,8 +1,3 @@
-/* The records of a simplified renovation project (owner decisions 11 and 14 Oct
-   2026): the contract (read from the sales order only), the project team (Project
-   PIC and Attending) and the unit key log. Each fact lives once, in its own
-   module; this page only shows it or records it. Design lives in DesignTask.tsx. */
-
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { FileText, KeyRound, Link2, Pencil, Plus, Trash2, Unlink, UserCircle2, Users, X } from "lucide-react";
@@ -108,7 +103,6 @@ function LinkSoDialog({ projectId, onClose, onLinked }: { projectId: number; onC
   );
 }
 
-/** Project PIC (one person) and Attending (several), both from the people master (owner, 14 Oct 2026). */
 export function PeopleCard({ d, canWrite, onDone, onError }: { d: ProjectDetailV2; canWrite: boolean; onDone: OnDone; onError: OnError }) {
   const id = d.project.id;
   const save = async (b: Parameters<typeof simpleApi.setPeople>[1], text: string) => {
@@ -127,8 +121,6 @@ export function PeopleCard({ d, canWrite, onDone, onError }: { d: ProjectDetailV
   );
 }
 
-/* Same look and behaviour as the exhibition "Project team" panel (Projects.tsx
-   ProjectTeamSection): chips with a remove x, a filter box, a ticked list, Add. */
 export function AttendingPicker({ attending, canWrite, onSave }: {
   attending: AttendingPerson[]; canWrite: boolean; onSave: (ids: number[], text: string) => Promise<void>;
 }) {
@@ -139,7 +131,6 @@ export function AttendingPicker({ attending, canWrite, onSave }: {
   const [picking, setPicking] = useState(false);
   const taken = new Set(attending.map((a) => a.id));
   const available = (people.data?.data ?? []).filter((p) => isOffered(p) && !taken.has(p.id));
-  // The chips' position comes from the person's user account, which the people list carries.
   const byId = new Map((people.data?.data ?? []).map((p) => [p.id, p]));
   const q = search.trim().toLowerCase();
   const filtered = q ? available.filter((p) => personLabel(p).toLowerCase().includes(q)) : available;
@@ -217,10 +208,6 @@ export function AttendingPicker({ attending, canWrite, onSave }: {
   );
 }
 
-/** The unit key (owner, 14 Oct 2026): "With X · day N", the latest moves (all on demand, each editable or deletable),
-    and "+ Record key pass", a one-row form (Date / Passed by / Received by) with Passed by prefilled with the
-    current holder. Messages show inside the card: the page banner sits above the fold when this card is in view,
-    which is why a refused Add used to look like nothing happened. */
 export function KeyCard({ d, canWrite, onDone }: { d: ProjectDetailV2; canWrite: boolean; onDone: OnDone; onError?: OnError }) {
   const id = d.project.id;
   const q = useQuery(["renovation", "keys", id], () => simpleApi.keyLog(id), [id]);
@@ -346,7 +333,6 @@ export function KeyCard({ d, canWrite, onDone }: { d: ProjectDetailV2; canWrite:
   );
 }
 
-/** Date, Passed by, Received by: one row of three columns. */
 function KeyFields({ draft, onChange, today, prefix }: { draft: KeyDraft; onChange: (d: KeyDraft) => void; today: string; prefix: string }) {
   return (
     <div className="grid grid-cols-3 gap-1">

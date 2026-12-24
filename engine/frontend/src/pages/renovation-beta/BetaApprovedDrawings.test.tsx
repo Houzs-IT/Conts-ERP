@@ -1,4 +1,3 @@
-/* The approved 2D set on a Built-in PO and line: nothing before approval, and sheets as they are in the set. */
 import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -17,8 +16,6 @@ import { LineApprovedDrawings, PoApprovedDrawings, approvedSheets } from "./Beta
 const FILE = { id: 1, kind: "2d", version: 2, file_name: "Kitchen.png", r2_key: "renovation/7/k.png", external_url: null, content_type: "image/png", size_bytes: 1, submitted_on: null, uploaded_at: "2026-11-01" };
 const wrap = (node: React.ReactNode) => render(<QueryClientProvider client={new QueryClient()}>{node}</QueryClientProvider>);
 
-
-// These are Dream Crafter screens: dates read day first (YH, 11 Nov 2026).
 
 describe("approved 2D", () => {
   it("shows nothing for a PO that is not Built-in, or before approval", () => {

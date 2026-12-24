@@ -1,14 +1,3 @@
-/* docs/bugs/0928-a-sales-director-s-desktop-classic-edit-member-panel-offered.md
- * — the classic desktop Edit Member panel (/team?tab=members) offered a
- * department-scoped Sales Director Email, Email Alias, departments, Position,
- * Role, Company, Reports to and Set password. PATCH /api/users/:id deletes all
- * of them for that caller and still answers ok, so the panel said "Saved" and
- * those fields did not change; its photo, showroom, reset-link and delete writes
- * require users.manage and were refused.
- *
- * Renders the REAL panel for each caller. Faked: `api` (the PATCH body is the
- * assertion) and the toast.
- */
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { readFileSync } from "node:fs";

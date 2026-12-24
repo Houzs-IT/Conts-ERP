@@ -1,6 +1,3 @@
-// Reply box pieces kept out of Thread.tsx (owner 2026-11-21): who else is
-// writing a reply right now, a reply someone sent while you were typing, and
-// editable To / Cc / Bcc. Desktop and phone share the helpers.
 import { useEffect, useRef } from "react";
 import { AlertTriangle, PenLine, Users } from "lucide-react";
 import { api } from "../../api/client";
@@ -10,7 +7,6 @@ import { RecipientSuggestInput } from "./RecipientSuggestInput";
 export type ReplyingPerson = { name: string };
 export type AlreadyReplied = { by: string; at: string };
 
-/** Everyone on the newest message except our own mailboxes and whoever is already on To. */
 export function replyAllCc(
   last: { fromAddress: string; toAddresses: string[]; ccAddresses: string[] } | null,
   to: string,
@@ -28,7 +24,6 @@ export function replyAllCc(
   return out.join(", ");
 }
 
-/** The server's 409 when a colleague replied after the newest message I had seen. */
 export function alreadyRepliedFrom(e: unknown): AlreadyReplied | null {
   const err = e as { status?: number; rawBody?: string } | null;
   if (err?.status !== 409 || !err.rawBody) return null;
@@ -40,7 +35,6 @@ export function alreadyRepliedFrom(e: unknown): AlreadyReplied | null {
   }
 }
 
-/** "2 minutes ago" for a reply that just landed. */
 export function agoLabel(iso: string, now: number): string {
   const mins = Math.max(0, Math.round((now - new Date(iso).getTime()) / 60_000));
   if (mins < 1) return "just now";
@@ -50,14 +44,12 @@ export function agoLabel(iso: string, now: number): string {
   return h === 1 ? "1 hour ago" : `${h} hours ago`;
 }
 
-/** Tells the others "I am writing a reply" every 20 s while the box has text. */
 export function useReplyingHeartbeat(threadId: string | null, drafting: boolean): void {
   const sent = useRef(false);
   useEffect(() => {
     if (!threadId) return;
     const beat = (on: boolean) => {
       sent.current = on;
-      // Best effort: a missed beat only hides the "is writing" note for a moment.
       api.post(`/api/mail-center/threads/${threadId}/replying`, { drafting: on }).catch((e: unknown) => {
         console.warn("[mail] replying heartbeat failed", e);
       });
@@ -133,7 +125,6 @@ export function AlreadyRepliedBox({
 const FIELD =
   "h-8 w-full rounded-md border bg-surface px-2.5 text-[12.5px] text-ink outline-none focus:ring-2 focus:ring-primary/20 disabled:opacity-60";
 
-/** To (prefilled with the customer), Cc and Bcc, and "Reply all" that fills Cc. */
 export function ReplyRecipients({
   to,
   cc,

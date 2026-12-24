@@ -2,28 +2,13 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { ShieldOff, ArrowLeft, Home } from "lucide-react";
 import { Button } from "../components/Button";
 
-/**
- * Generic access-denied / error page. Renders inline (URL unchanged)
- * when a route's PageGuard rejects the user, or when a handler wants
- * to surface a hard "no" without sending them home silently.
- *
- * Three modes via props:
- *   - default                 → "Access denied"
- *   - kind="forbidden"        → 403-flavoured copy
- *   - kind="not-found"        → 404-flavoured copy (use from generic
- *                                error boundaries / catch-all routes)
- */
 export function Forbidden({
   kind = "forbidden",
   page,
   reason,
 }: {
   kind?: "forbidden" | "not-found";
-  /** Page key the guard rejected (e.g. "projects.finances"). Rendered
-   *  as muted detail so admins can debug a misconfigured role from a
-   *  screenshot. */
   page?: string;
-  /** Optional override for the body copy. */
   reason?: string;
 }) {
   const navigate = useNavigate();
@@ -64,7 +49,6 @@ export function Forbidden({
             variant="secondary"
             icon={<ArrowLeft size={14} />}
             onClick={() => {
-              // If we have history, go back; otherwise fall through to /
               if (window.history.length > 1) navigate(-1);
               else navigate("/", { replace: true });
             }}

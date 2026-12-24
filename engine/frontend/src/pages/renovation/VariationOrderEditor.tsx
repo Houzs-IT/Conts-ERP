@@ -1,8 +1,3 @@
-// A variation order on a renovation contract: lines it adds, contract lines it
-// omits (whole, or part of the quantity), printed for the customer's signature.
-// Approving applies it to the contract: the next unbilled instalment catches
-// up the difference, and PO lines that bought omitted work are flagged.
-
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { CheckCircle2, Package, Printer, Save, Send } from 'lucide-react';
@@ -31,13 +26,8 @@ import type { VoEdits } from '../../lib/renovation/api';
 import { ACTION_BUTTON, VoRoomEditor } from './VoRoomEditor';
 import { EMPTY_EDITS, isPreRoomDraft, packageAdds, roomsOf, totalsOf } from './voRoomModel';
 
-/* Packages (owner, 20 Nov 2026): a package or kit picked in the product search or with From package opens its confirm
-   dialog; the ticked lines join the Add part as additions, each remembering the package. A kit with no area goes into
-   the area the user is in. The banner says what came from each package; Change picks reopens the dialog, Remove these
-   lines takes them all out. None of it is printed. */
 interface ConfirmOpen { packageId: string; defaultArea: string; sectionIndex: number | null; lineIndex: number | null; replace: boolean }
 
-/* 16px on phones so iOS does not zoom into the field; cn only joins classes, so the size is swapped, not added. */
 const PHONE_INPUT = inputCls.replace('text-[13px]', 'text-[16px] lg:text-[13px]');
 
 interface OmitPick { lineId: string; omitQty: number | null }
@@ -53,7 +43,6 @@ export function VariationOrderEditor() {
   const { id } = useParams();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
-  /* New VO opens /variation-orders/new?so=<docNo>: nothing is created until the first save with a change. */
   const newSo = id === 'new' ? params.get('so') : null;
   const vo = useVo(newSo ? undefined : id);
   useVoNumberInAddress(newSo ? undefined : id, vo.data);
@@ -66,11 +55,9 @@ export function VariationOrderEditor() {
   const [adds, setAdds] = useState<DocSection[]>([]);
   const [omits, setOmits] = useState<OmitPick[]>([]);
   const [edits, setEdits] = useState<VoEdits>(EMPTY_EDITS);
-  /* A VO built in the Add and Omit layout, and any approved or cancelled VO, keeps that layout. */
   const roomMode = Boolean(newSo) || Boolean(vo.data && vo.data.status !== 'APPROVED' && vo.data.status !== 'CANCELLED'
     && (vo.data.edits || (vo.data.status === 'DRAFT' && vo.data.sections.length === 0)));
   const [dirty, setDirty] = useState(false);
-  /* Saved, and the server's copy is on its way: the form stays shut until it lands, or the refetch would replace what was typed meanwhile. */
   const [settling, setSettling] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [approveOpen, setApproveOpen] = useState(false);
@@ -98,7 +85,6 @@ export function VariationOrderEditor() {
     toast.success(`${a.code} added. Check the lines, then save.`);
   };
   const lastArea = (): string => (roomMode ? edits.adds[edits.adds.length - 1]?.room ?? '' : [...adds].reverse().find((s) => s.heading.trim())?.heading ?? '');
-  /* An old From template link (?template=) still works: the template's sections go into the Add part. */
   const addTemplate = async (templateId: string): Promise<void> => {
     if (!templateId) return;
     try {
@@ -150,7 +136,6 @@ export function VariationOrderEditor() {
     draftValue, dirty, vo.data?.version ?? null,
   );
   const restoreDraft = () => {
-    /* Drafts kept in the browser before the room editor have no `edits`. */
     const offeredDraft: (Omit<typeof draftValue, 'edits'> & { edits?: VoEdits }) | undefined = draft.offered?.v;
     if (offeredDraft && roomMode && isPreRoomDraft(offeredDraft)) {
       setError('That unsaved draft was made in the old Add and Omit layout and cannot be opened here. Make the changes again below.');
@@ -174,7 +159,6 @@ export function VariationOrderEditor() {
   const editable = v.status === 'DRAFT' && can('scm.renovation.quote');
   const locked = !editable || run.isPending || (settling && vo.isFetching);
   const filesEditable = v.status !== 'CANCELLED' && can('scm.renovation.quote');
-  /* Saved: the server's own add and omit lines (a changed line can be an omit plus an add). Unsaved: the editor's estimate. */
   const roomTotals = !roomMode ? null : dirty && contract.data ? totalsOf(roomsOf(contract.data.sections, edits)) : { addSen: v.totals.addSen, omitSen: v.totals.omitSen };
   const addSen = roomTotals ? roomTotals.addSen : adds.reduce((s, sec) => s + sec.lines.reduce((t, l) => t + amountsOf(l).netSen, 0), 0);
   const omitSen = roomTotals ? roomTotals.omitSen : v.status === 'APPROVED' ? v.totals.omitSen : omits.reduce((s, o) => {
@@ -194,13 +178,11 @@ export function VariationOrderEditor() {
     setDirty(true);
   };
   const bodySections = (): unknown[] => {
-    /* The form opens with an empty line to type in: a VO that only omits must not be refused for it. */
     const typed = adds.map((s) => ({ ...s, lines: s.lines.filter((l) => l.kind !== 'ITEM' || l.itemCode || l.description.trim() || amountsOf(l).netSen !== 0) })).filter((s) => s.lines.length > 0);
     const add = sectionsForSave(typed) as Array<{ lines: unknown[] }>;
     const omitLines = omits.map((o) => ({ kind: 'ITEM', voChange: 'OMIT', omitTargetLineId: o.lineId, omitQty: o.omitQty, description: '' }));
     return omitLines.length ? [...add, { heading: 'OMIT', bandColor: null, lumpSumSen: null, pageBreakBefore: false, lines: omitLines }] : add;
   };
-  /* A contract line dragged to a new place saves straight away: the order is layout, not part of the VO. */
   const saveLineOrder = async (ids: string[]): Promise<void> => {
     setError(null);
     try {
@@ -240,7 +222,6 @@ export function VariationOrderEditor() {
   };
   const toggleOmit = (lineId: string, on: boolean) => { setOmits(on ? [...omits, { lineId, omitQty: null }] : omits.filter((o) => o.lineId !== lineId)); setDirty(true); };
   const brand = brands.data?.brands.find((b) => b.brandId === contract.data?.header.brandId);
-  /* Room mode prints the add and omit lines the server rebuilt from the saved edits. */
   const printSections: DocSection[] = roomMode ? v.sections : [
     ...adds,
     ...(omits.length ? [{

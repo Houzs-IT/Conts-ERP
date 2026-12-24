@@ -1,8 +1,3 @@
-/* Beta workspace > VO (owner, 24 Oct 2026). A VO is a sales order amendment: every SO amendment and every renovation
-   variation order on the project's SOs is listed here as VO-01, VO-02, ... Pick one to see exactly what it added and
-   deducted, and where each line goes (PO: we buy it; Client PO: the client buys it). "New VO" opens the VO screen of
-   the project's current SO. No approval step is added here; each VO's own screen keeps its existing flow. */
-
 import { FromPackageButton } from "../renovation/renovationPackagePick";
 import { useEffect, useState, type ReactElement } from "react";
 import { Link } from "react-router-dom";
@@ -18,17 +13,14 @@ import { BETA, type BetaTone } from "./renovationBetaTheme";
 import { signedQty, voChangeKind, voChangeLabels, voPoApi, type VoAnswer, type VoChangeKind, type VoLine, type VoRow } from "./renovationBetaVoPo";
 import { BetaLoading } from "./BetaLoading";
 
-/* Where a line goes: we buy it (PO), the client buys it (Client PO), or it is our own works with no supplier. */
 const GOES_TO_LABEL: Record<VoLine["goesTo"], string> = { po: "PO", client: "Client PO", works: "Our works" };
 const goesToTone = (l: VoLine): BetaTone => (l.goesTo === "client" ? TONE_ACCENT : l.goesTo === "po" && l.change === "deduct" ? TONE_ALERT : TONE_QUIET);
 
-/* Owner, 3 Nov 2026: every VO line says what kind of change it is. */
 const KIND_WORD: Record<VoChangeKind, string> = {
   added: "Added", removed: "Removed", sku: "SKU changed", qty: "Qty changed", price: "Price changed", options: "Options changed", remark: "Remark changed", changed: "Changed",
 };
 const kindTone = (k: VoChangeKind): BetaTone => (k === "added" ? TONE_DONE : k === "removed" ? TONE_ALERT : TONE_WAIT);
 
-/** The change cell: the headline kind as a badge, then what moved ("1 → 2"), one line per facet. */
 function ChangeCell({ l }: { l: VoLine }): ReactElement {
   const k = voChangeKind(l);
   const details = voChangeLabels(l).map((t) => {

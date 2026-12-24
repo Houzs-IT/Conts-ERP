@@ -1,7 +1,3 @@
-/* The Calendar's Week view in renovation mode (owner, 15 Oct 2026): seven days, each with the dated items of the
-   renovation projects as chips ("<project short name> · <what>", coloured by kind), a chip opens its project.
-   Seven columns from tablet width up; a list of days on a phone. Month view keeps the project bars. */
-
 import { cn } from "../../../lib/utils";
 import { getHolidaysOn } from "../../../lib/holidays";
 import { RENO_ITEM_CLASS, RENO_ITEM_KINDS, itemLabel, type RenoCalendarItem } from "./renovationCalendarItems";

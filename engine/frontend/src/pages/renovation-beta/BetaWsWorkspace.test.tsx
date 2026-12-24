@@ -1,4 +1,3 @@
-/* The Beta project workspace renders the mockup's words: the header, the stepper, the tab bar and the Overview cards. */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -170,8 +169,6 @@ function open(url = "/renovation/projects/7"): void {
 afterEach(() => localStorage.clear());
 
 
-// These are Dream Crafter screens: dates read day first (YH, 11 Nov 2026).
-
 describe("Beta project workspace", () => {
   it("shows the mockup's header, stepper and tabs, and remembers the project", async () => {
     open();
@@ -180,12 +177,10 @@ describe("Beta project workspace", () => {
     expect(screen.getByText("(25 days left)")).toBeTruthy();
     const team = screen.getByRole("group", { name: "Project team" });
     expect(within(team).getByText("Design lead")).toBeTruthy();
-    // 3D falls back to the design lead; 2D has its own person on the board.
     expect(within(team).getByText("Yi Xuan")).toBeTruthy();
     expect(within(team).getAllByText("Jia Xin").length).toBeGreaterThanOrEqual(2);
     expect(within(team).getByText("Alex")).toBeTruthy();
     expect(within(team).getByText("Site PIC · Handover lead")).toBeTruthy();
-    // The phone comes from the people list, which loads after the page.
     await waitFor(() => expect(within(team).getByRole("link", { name: /WhatsApp/ }).getAttribute("href")).toContain("wa.me/60123456789"));
     expect(within(team).getByRole("button", { name: "Assign" })).toBeTruthy();
     const steps = screen.getByRole("list", { name: "Project stages" });
@@ -213,9 +208,7 @@ describe("Beta project workspace", () => {
     expect(screen.getByText("At handover")).toBeTruthy();
     const headings = screen.getAllByRole("heading", { level: 2 }).map((x) => x.textContent);
     expect(headings).toEqual(["Payments", "Sales order", "Unit key", "Final drawings", "Client & team", "Design progress", "Needs attention", "Site progress"]);
-    // The same day count as the stepper and the project list (the step SLA), not the site tasks' span.
     expect(screen.getByText("Day 13 of 45 · 1 of 3 steps done")).toBeTruthy();
-    // The step at the hardware stage waits for the unpaid 2nd payment; its PO has two site photos.
     expect(screen.getAllByText("Waits for 2nd payment").length).toBeGreaterThanOrEqual(1);
     expect(await screen.findByRole("button", { name: "2 photos" })).toBeTruthy();
     expect(screen.getByText("Electrical wiring & ceiling frame")).toBeTruthy();
@@ -224,7 +217,6 @@ describe("Beta project workspace", () => {
     expect(screen.getByText("2D · by Yi Xuan")).toBeTruthy();
     expect(screen.getByText("Site briefing · Alex")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Start 3D today" })).toBeTruthy();
-    // Past design the step bar's step leads To do (live run, 24/10/2026); the design and payment rows follow it.
     expect(screen.getByText("Next step · renovation")).toBeTruthy();
     expect(screen.getByText("Next site step: Electrical wiring & ceiling frame")).toBeTruthy();
     expect(screen.getByText("3D not started")).toBeTruthy();
@@ -262,7 +254,6 @@ describe("Beta project workspace", () => {
     try {
       open();
       const team = await screen.findByRole("group", { name: "Project team" });
-      // Two people on a card: one line with the first name and "+1 other", both names under it, two avatars.
       expect(within(team).getByText("Yi Xuan +1 other")).toBeTruthy();
       expect(within(team).getByText("Yi Xuan, Alex")).toBeTruthy();
       expect(within(team).getByText("3D artist · Design")).toBeTruthy();
@@ -271,7 +262,6 @@ describe("Beta project workspace", () => {
       const dialog = await screen.findByRole("dialog", { name: "Assign" });
       const two = within(dialog).getByRole("group", { name: "2D by" });
       fireEvent.click(within(two).getByRole("button", { name: "Change people" }));
-      // Only people linked to an active account are offered, labelled as on the project page, each with a tick box.
       await waitFor(() => expect(within(two).getByRole("checkbox", { name: "Alex · Site supervisor · Projects" })).toBeTruthy());
       expect(within(two).queryByRole("checkbox", { name: /Old Name/ })).toBeNull();
       fireEvent.change(within(two).getByRole("searchbox"), { target: { value: "ale" } });
@@ -316,7 +306,6 @@ describe("Beta project workspace", () => {
     const dlg = await screen.findByRole("dialog", { name: "Cabinet door not aligned" });
     expect(within(dlg).getByRole("button", { name: "Mark complete" }).hasAttribute("disabled")).toBe(true);
     expect(within(dlg).getByLabelText("Photos or videos after the fix")).toBeTruthy();
-    // Before and after each show their photos and videos, labelled.
     expect(within(dlg).getByText("Before · 1")).toBeTruthy();
     expect(within(dlg).getByText("After · 0")).toBeTruthy();
   });
@@ -337,7 +326,6 @@ describe("Beta project workspace", () => {
     const doCard = await screen.findByRole("listitem", { name: "Delivery order DO-001" });
     expect(within(doCard).getByRole("list", { name: "Photos of DO-001: 1 item" })).toBeTruthy();
     expect(within(doCard).getByText("POD")).toBeTruthy();
-    // The PO and delivery date are the PO line's, as the PO tab shows them, not the line's own plan.
     expect(within(doCard).getByText("PO-001")).toBeTruthy();
     expect(within(doCard).getByText("02/11")).toBeTruthy();
     expect(screen.queryByRole("listitem", { name: "Goods receipt GRN-001" })).toBeNull();
@@ -350,7 +338,6 @@ describe("Beta project workspace", () => {
     expect(within(gr).getByRole("list", { name: "Photos of GRN-001: 2 items" })).toBeTruthy();
     expect(within(gr).getByText(/Kabinet Sdn Bhd/)).toBeTruthy();
     expect(within(gr).getByText("PO-001")).toBeTruthy();
-    // A GR names the DO that delivered its lines; a click opens the DO tab on that DO's row.
     fireEvent.click(within(gr).getByRole("button", { name: "DO-001" }));
     const focused = await screen.findByRole("listitem", { name: "Delivery order DO-001" });
     expect(focused.getAttribute("aria-current")).toBe("true");
@@ -365,7 +352,6 @@ describe("Beta project workspace", () => {
       "12:00 pm · DO DO-001 · POD · 1 photo",
       "10:00 am · Defect: Cabinet door not aligned · Before · 1 photo",
     ]);
-    // The left column names each day once, then the time of each event, newest first.
     expect(within(cards[0]).getByText("Today")).toBeTruthy();
     expect(within(cards[1]).getByText("Yesterday")).toBeTruthy();
     const show = screen.getByRole("group", { name: "Show" });
@@ -375,7 +361,6 @@ describe("Beta project workspace", () => {
     fireEvent.click(within(show).getByRole("button", { name: /^All/ }));
     fireEvent.change(screen.getByRole("combobox", { name: "Filter by area" }), { target: { value: "Kitchen" } });
     expect(within(screen.getByRole("list", { name: "Photo timeline" })).getAllByRole("listitem").filter((li) => li.getAttribute("aria-label")).length).toBe(2);
-    // A click opens the gallery with its counter, and Esc closes it.
     fireEvent.click(screen.getAllByRole("button", { name: /^Open video walk\.mp4/ })[0]);
     expect(await screen.findByText("2 / 2")).toBeTruthy();
     fireEvent.keyDown(window, { key: "Escape" });
@@ -414,7 +399,6 @@ describe("Beta project workspace", () => {
     }
   });
 
-  // Known failure: also fails on main (see PR 1693 body, Known failures).
   it.skip("Upload 2D PDF on a set that exists starts a new full set by default, and a sheet may reuse an old name", async () => {
     const { jsPDF } = await import("jspdf");
     const pdf = new File([new jsPDF().output("arraybuffer")], "Layout.pdf", { type: "application/pdf" });
@@ -459,7 +443,6 @@ describe("Beta project workspace", () => {
       expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual(["V1", "V2", "V3 · latest"]);
       fireEvent.click(within(row).getByRole("button", { name: "V2" }));
       expect(await screen.findByText("OLDER VERSION")).toBeTruthy();
-      // V2 changed Ceiling only; Layout is the same as in V1.
       expect(screen.getAllByText("Changed").length).toBe(1);
       expect(screen.getAllByText("Same").length).toBe(1);
       fireEvent.click(within(row).getByRole("button", { name: "V3 · latest" }));
@@ -476,7 +459,6 @@ describe("Beta project workspace", () => {
     const region = screen.getByRole("region", { name: "Timeline" });
     expect(String(region.textContent)).not.toMatch(/INTERNAL:|\bsite_measure\b/);
     expect(within(region).getByText("site measure booked")).toBeTruthy();
-    // A note a person wrote is shown as written.
     expect(within(region).getByText("Client asked about the_wall")).toBeTruthy();
   });
 });

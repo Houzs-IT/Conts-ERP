@@ -1,8 +1,3 @@
-/* Project Maintenance for the simplified renovation project (owner decisions
-   11 Oct 2026): site crew without a login (everyone else comes from the user
-   accounts, 14 Oct 2026), the six main steps (label, order, on/off) and the site
-   task categories (Notion wording). */
-
 import { useState } from "react";
 import { ChevronDown, ChevronUp, Plus } from "lucide-react";
 import { Link } from "react-router-dom";
@@ -24,12 +19,8 @@ function Box({ title, hint, children }: { title: string; hint: string; children:
   );
 }
 
-/* Site crew without a login (owner, 14 Oct 2026). Everyone else is a Property OS user account; site crew and
-   contractors (ZAINAL, MONIR, ATUN TEAM ...) have no email, so they stay here: people not linked to an account, with the
-   site crew role. They are offered as site task crew only. Set one to Not in use instead of deleting, so old tasks keep the name. */
 export function CrewManager() {
   const q = useQuery(["renovation", "people", "all"], () => simpleApi.people());
-  /* Which projects and tasks each crew member is on (owner, 16 Oct 2026). */
   const work = useQuery(["renovation", "crew-assignments"], () => simpleApi.crewAssignments().catch(() => ({ data: [] as CrewAssignment[] })));
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -212,7 +203,6 @@ function CategoryRow({ c, onSave }: { c: TaskCategoryRow; onSave: (b: Partial<{ 
   );
 }
 
-/** A crew member's tasks per project, projects with open tasks first. */
 function byProject(work: readonly CrewAssignment[]) {
   const map = new Map<number, { projectId: number; name: string; tasks: CrewAssignment[]; open: CrewAssignment[] }>();
   for (const w of work) {

@@ -21,7 +21,6 @@ export function readBoardCache<T>(name: string): { data: T; at: number } | null 
   }
 }
 
-// A copy saved by another build may not match this build's list shape, and drawing it blanks the page: only this build's own copy is used.
 function isFreshCopy(parsed: unknown): parsed is { at: number; build: string; data: unknown } {
   if (typeof parsed !== "object" || parsed === null || !("at" in parsed) || !("build" in parsed) || !("data" in parsed)) return false;
   return typeof parsed.at === "number" && Date.now() - parsed.at <= MAX_AGE_MS && parsed.build === BUILD_ID;

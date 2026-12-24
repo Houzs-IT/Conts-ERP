@@ -5,13 +5,6 @@ import { useToast } from "../../hooks/useToast";
 import { api } from "../../api/client";
 import type { Role } from "../../types";
 
-/**
- * "Role settings" drawer — what the inline permission matrix does not cover:
- * the role's name, description and the PIC scope flag. Permission GRANTS are
- * edited on the main matrix; which pages a member sees comes from their Title
- * (Roles & Permissions › Titles). The per-role page matrix that used to live
- * here wrote role_page_access, dropped on 2026-09-17.
- */
 export function RoleSettingsDrawer({
   open,
   role,

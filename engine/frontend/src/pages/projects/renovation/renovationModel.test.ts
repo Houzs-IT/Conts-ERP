@@ -20,7 +20,7 @@ describe("renovation model", () => {
     expect(addDays("2026-10-30", 3)).toBe("2026-11-02");
     expect(daysBetween("2026-10-30", "2026-11-02")).toBe(3);
     expect(dateRange("2026-10-30", "2026-11-01")).toEqual(["2026-10-30", "2026-10-31", "2026-11-01"]);
-    expect(weekStart("2026-10-09")).toBe("2026-10-05"); // Friday -> Monday
+    expect(weekStart("2026-10-09")).toBe("2026-10-05");
     expect(weekStart("2026-10-05")).toBe("2026-10-05");
   });
 

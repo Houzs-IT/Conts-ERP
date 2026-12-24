@@ -1,9 +1,3 @@
-/* Beta workspace > Defects > Handover check (TODO item 17, migration 0296): walk the unit with one of the company's
-   checklists (Projects > Handover checklists). Each item is marked Pass, Fail or N/A; Fail opens the defect report
-   filled from the item, and the defect goes into the To fix column with its photo. The check may stay open with items
-   not yet marked and be carried on later; Finish needs every item marked. It does not stop the handover: only an
-   open defect does. */
-
 import { useState, type ReactElement } from "react";
 import { Check, ClipboardCheck, Minus, X } from "lucide-react";
 import { useQuery } from "../../hooks/useQuery";
@@ -26,7 +20,6 @@ export function BetaHandoverChecklist({ p, areas }: { p: BetaTabProps; areas: re
   const [error, setError] = useState<string | null>(null);
   const { busy, run } = useGuarded();
 
-  // Before migration 0296 the section is simply not shown.
   if (!q.data || !q.data.ready) return null;
   const check = currentCheck(q.data.checks);
   const templates = tq.data && tq.data.ready ? tq.data.templates : [];

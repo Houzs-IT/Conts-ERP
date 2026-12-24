@@ -1,9 +1,3 @@
-/* "Add photos" from the project (owner, 24 Oct 2026): the site team's progress photos by default, or photos of one
-   site step (with "Mark this step done"), or photos attached to one of the project's DOs, GRs or POs. Attached to a
-   document, a file is stored as that document's own photo (scm.doc_attachments, the storage its own screen uses), so
-   it also shows on the DO or GR tab and on the document. Progress and site step photos keep an optional area and note.
-   AreaPick is the area picker Beta uses wherever an area is asked: the project's sales order areas, or "Other...". */
-
 import { useId, useState, type ReactElement } from "react";
 import { renovationApi } from "../projects/renovation/renovationApi";
 import { errorText } from "../projects/renovation/renovationModel";
@@ -20,7 +14,6 @@ export type UploadTarget =
 const OTHER = "__other__";
 const same = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase();
 
-/** The project's areas as a list, with "Other..." for one typed by hand; "" is no area. */
 export function AreaPick({ value, areas, onChange, label = "Area", blank = "No area", required = false }: {
   value: string; areas: readonly string[]; onChange: (v: string) => void; label?: string; blank?: string; required?: boolean;
 }): ReactElement {

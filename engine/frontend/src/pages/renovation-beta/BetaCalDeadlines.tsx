@@ -1,6 +1,3 @@
-/* Calendar > Deadlines: the mockup's renderDeadlines. Late / Next 7 days / In 8-14 days / Later, Waiting for client,
-   Ready to start, and the To book / to do box. */
-
 import type { CSSProperties, ReactElement, ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { BETA, GLASS, TONES, betaDueTone } from "./renovationBetaTheme";
@@ -33,14 +30,11 @@ export interface DeadlineActions {
 interface Props extends DeadlineActions {
   m: BoardModel;
   who: Viewing;
-  /** 3D or 2D rows alone; null shows everything. */
   only?: KindFilter;
   canAssign: boolean;
-  /** Names for the "Viewing" heading. */
   viewingName: string | null;
 }
 
-/** The padding and its negative margin give the one-line name a finger-sized tap area without moving the lines round it. */
 function NameLink({ p }: { p: DesignProject }): ReactElement {
   return (
     <Link to={`/renovation/projects/${p.id}`} onClick={() => rememberLastProject(p.id)}
@@ -63,7 +57,6 @@ function Pill({ ink, bg, children }: { ink: string; bg: string; children: ReactN
   return <span style={{ flex: "none", padding: "4px 10px", borderRadius: 999, background: bg, color: ink, fontSize: 13, fontWeight: 600 }}>{children}</span>;
 }
 
-/** The viewer's own work needs no name on it; someone else's does. */
 const showBy = (who: Viewing, by: PersonRef | null): by is PersonRef => by != null && !(who !== "All" && by.id === who);
 
 function dueRow(m: BoardModel, who: Viewing, x: DueItem): ReactElement {
@@ -133,7 +126,6 @@ export function BetaCalDeadlines({ m, who, only = null, canAssign, viewingName, 
         {canAssign && <button type="button" onClick={act.onAddProject} style={{ ...BTN, minHeight: 40, padding: "0 16px", fontSize: 14 }}>+ Add project</button>}
       </div>
       {who === "All" ? body(who, deadlineGroups(m, who, only)) : (
-        /* One person: their own work as an open card, then a closed card for each person who reports to them (YH, 23 Nov 2026). */
         <div>
           {card(who, viewingName ?? "Mine", true)}
           {reportsOf(m, who).map((x) => card(x.id, x.name))}
@@ -143,7 +135,6 @@ export function BetaCalDeadlines({ m, who, only = null, canAssign, viewingName, 
   );
 }
 
-/** A person's deadlines as a toggle card; the heading counts what they have to do, have due, and wait on. */
 function DeadlineCard({ g, name, open, children }: { g: DeadlineGroups; name: string; open?: boolean; children: ReactNode }): ReactElement {
   const due = g.late.length + g.week.length + g.two.length + g.later.length;
   const count = [[g.todo.length, "to do"], [due, "due"], [g.waiting.length, "waiting"]].filter(([n]) => n).map(([n, t]) => `${n} ${t}`).join(" · ") || "nothing due";
@@ -155,7 +146,6 @@ function DeadlineCard({ g, name, open, children }: { g: DeadlineGroups; name: st
   );
 }
 
-/** One person's (or the team's) to-do box and deadline sections. */
 function DeadlineBody({ m, who, g, canAssign, act }: { m: BoardModel; who: Viewing; g: DeadlineGroups; canAssign: boolean; act: DeadlineActions }): ReactElement {
   const rowsOf = (arr: Array<DueItem | ApptItem>): ReactElement[] => arr.map((x) => (x.type === "appt" ? apptRow(m, who, x) : dueRow(m, who, x)));
   const hasLeft = g.late.length + g.week.length + g.two.length + g.later.length + g.waiting.length + g.ready.length > 0;

@@ -1,7 +1,3 @@
-/* Beta > Calendar: the mockup's Calendar area (markup id="calendarArea"): the title, the SOP line, "Viewing", and the
-   Deadlines / Progress / Calendar switch. Each view is its own file (BetaCalDeadlines, BetaCalProgress, BetaCalMonth);
-   the forms are in BetaForms. Plan: docs/superpowers/plans/2026-10-23-beta-project-workspace.md, section 10. */
-
 import { useMemo, useState, type CSSProperties, type ReactElement } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
@@ -27,10 +23,8 @@ import { BetaMotion, SPRING } from "./betaMotion";
 type CalTab = "design" | "prog" | "mine";
 const TABS: ReadonlyArray<readonly [CalTab, string]> = [["design", "Deadlines"], ["prog", "Progress"], ["mine", "Calendar"]];
 
-/** Where "+ Add project" goes: the Projects list with its New project form open (Projects.tsx reads ?new=1). */
 export const ADD_PROJECT_PATH = "/projects?view=list&new=1";
 
-/** The colours are set before anything else draws, so the loading line and an error already have them. */
 export function RenovationBetaCalendar(): ReactElement {
   useBetaPreload();
   return (
@@ -48,7 +42,6 @@ function CalendarScreen(): ReactElement {
   const [range, setRange] = useState<BoardRange | undefined>(undefined);
   const queryClient = useQueryClient();
   const q = useQuery(boardKey(range), () => boardApi.board(range), [], { keepPreviousData: true });
-  // Each project's Step as the Projects list shows it (same query and key), so a project past Design leaves the deadlines.
   const steps = useQuery(["renovation-beta", "step-sla"], () => simpleApi.boardRows(), []);
   const { toast, show } = useToast();
   const [tab, setTab] = useState<CalTab>("design");
@@ -75,7 +68,6 @@ function CalendarScreen(): ReactElement {
     setRange(rangeFor(m.today, y, mo));
   }
 
-  /* One write from a row button: busy while it runs, the board reloaded after, a failure shown above the view. */
   async function act(fn: () => Promise<void>, okText: string): Promise<void> {
     setBusy(true);
     setActionError(null);
@@ -114,7 +106,6 @@ function CalendarScreen(): ReactElement {
           <h1 style={{ margin: 0, fontSize: 28, fontWeight: 600, letterSpacing: "-.02em" }}>Calendar</h1>
           <div style={{ marginTop: 4, color: MUTED, fontSize: 14 }}>{SOP_LABEL(m)}</div>
         </div>
-        {/* minWidth 0 down to the select: a select is as wide as its longest name, and on a phone it ran off the screen. */}
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10, minWidth: 0, maxWidth: "100%" }}>
           <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: INK_SOFT, minWidth: 0, maxWidth: "100%" }}>
             Viewing

@@ -1,14 +1,9 @@
-/* The building blocks of the Beta project workspace, copied from the owner's mockup ("Renovation Project
-   Workspace", 23 Oct 2026): its card, badge, button, field and dialog styles. The values are the mockup's inline
-   styles, so the workspace looks like the mockup and not like the rest of the engine. */
-
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { motion } from "motion/react";
 import { api } from "../../api/client";
 import { BetaMotion, RISE } from "./betaMotion";
 import { BETA, BETA_SKIN_CSS, GLASS, PILL_CONFIRM, PILL_GLASS, PILL_MAIN, PILL_SELECTED, TONES, type BetaTone } from "./renovationBetaTheme";
 
-/** The mockup's other colours, now all from the shared palette in renovationBetaTheme.ts so both skins reach them. */
 export const WS = {
   text2: BETA.text2,
   rowLine: BETA.lineSoft,
@@ -18,21 +13,17 @@ export const WS = {
   tealSoft: BETA.tealSoft,
   tealLine: TONES.accent.line,
   dash: BETA.dash,
-  /* "Done" and "paid" are the accent green; there is no second green (owner, 24 Oct 2026). */
   green: BETA.accent,
   greenDot: TONES.accent.dot,
   red: TONES.red.ink,
   redDot: TONES.red.dot,
   amber: TONES.amber.ink,
   amberDot: TONES.amber.dot,
-  /* A solid amber under white text, so it stays the same on both skins. */
   amberBtn: BETA.amberFill,
-  /* What was blue (information, deliveries, "waiting for the check") is now the neutral dark grey. */
   blue: TONES.grey.ink,
   blueDot: TONES.grey.dot,
 } as const;
 
-/* Every status pill in Beta takes one of these. */
 export const TONE_PAID: BetaTone = [TONES.accent.ink, TONES.accent.soft];
 export const TONE_DONE: BetaTone = [TONES.accent.ink, TONES.accent.soft];
 export const TONE_ALERT: BetaTone = [TONES.red.ink, TONES.red.strong];
@@ -42,7 +33,6 @@ export const TONE_WAIT_STRONG: BetaTone = [TONES.amber.ink, TONES.amber.strong];
 export const TONE_INFO: BetaTone = [TONES.grey.ink, TONES.grey.soft];
 export const TONE_ACCENT: BetaTone = [TONES.accent.ink, TONES.accent.soft];
 
-/* Hover, focus and the tab bar cannot be inline styles; the rules are the mockup's styles.css. */
 const CSS = `
 .bws{color:${BETA.ink};font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;font-size:14px;line-height:1.4}
 .bws *{box-sizing:border-box}
@@ -111,9 +101,6 @@ export function WsStyle(): ReactElement {
   return <style>{CSS}</style>;
 }
 
-/** The light and dark values of every Beta colour, and the page backdrop. Every Beta screen renders this once, outside its
-    early returns, so a loading line or an error already has its colours. The backdrop goes on while a Beta screen is open
-    (a class on <html>), so the other engine pages keep their own page background. */
 export function BetaSkin(): ReactElement {
   useEffect(() => {
     const root = document.documentElement;
@@ -123,9 +110,6 @@ export function BetaSkin(): ReactElement {
   return <style>{BETA_SKIN_CSS}</style>;
 }
 
-/** Fetches the other staff Beta screens while one is open, so moving between them waits less on a download (opening a
-    project: about 500 ms of loading shapes down to 300 ms on staging, more on a phone network). A failed fetch is left
-    to the real navigation, whose own loader reports it. */
 export function useBetaPreload(): void {
   useEffect(() => {
     for (const load of [() => import("./RenovationBetaHome"), () => import("./RenovationBetaCalendar"), () => import("./RenovationBetaWorkspace")]) {
@@ -133,8 +117,6 @@ export function useBetaPreload(): void {
     }
   }, []);
 }
-
-/* ---------- Cards, headings, badges ---------- */
 
 export const cardStyle: CSSProperties = {
   ...GLASS, borderRadius: 20, padding: 20, display: "flex", flexDirection: "column", gap: 14,
@@ -146,7 +128,6 @@ export const subStyle: CSSProperties = { fontSize: 13, color: BETA.muted };
 interface WsCardProps {
   title: string;
   sub?: ReactNode;
-  /** The sub line sits next to the title (Payments) instead of under it. */
   subInline?: boolean;
   right?: ReactNode;
   gap?: number;
@@ -175,7 +156,6 @@ export function WsBadge({ tone, children, size = 12 }: { tone: BetaTone; childre
   );
 }
 
-/** A page-level section heading (22px) with its sub line and an optional right side, as the Site, Defects and Timeline views open. */
 export function WsPageHead({ title, sub, right }: { title: string; sub?: ReactNode; right?: ReactNode }): ReactElement {
   return (
     <section style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "flex-end", gap: 12 }}>
@@ -192,12 +172,9 @@ export function WsEmpty({ children }: { children: ReactNode }): ReactElement {
   return <div style={{ ...GLASS, padding: 24, textAlign: "center", color: BETA.muted, borderRadius: 20 }}>{children}</div>;
 }
 
-/** The mockup's small tag, for example RECORD. */
 export function WsTag({ children }: { children: ReactNode }): ReactElement {
   return <span style={{ padding: "1px 6px", borderRadius: 4, background: BETA.avatar, color: BETA.onFill, fontSize: 10, fontWeight: 700, letterSpacing: ".04em" }}>{children}</span>;
 }
-
-/* ---------- Buttons ---------- */
 
 export type WsBtnKind = "dark" | "teal" | "confirm" | "outline" | "amber" | "danger";
 export type WsBtnSize = "sm" | "md" | "lg";
@@ -209,7 +186,6 @@ export function btnStyle(kind: WsBtnKind, size: WsBtnSize = "md"): CSSProperties
     minHeight: HEIGHT[size], padding: size === "sm" ? "0 14px" : size === "md" ? "0 16px" : "0 20px", font: "inherit",
     fontSize: size === "sm" ? 13 : 14, fontWeight: 600, cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 8, textDecoration: "none",
   };
-  /* "dark" and "teal" were the filled main buttons; the designs draw every main action as the blue pill. */
   if (kind === "dark" || kind === "teal") return { ...base, ...PILL_MAIN };
   if (kind === "confirm") return { ...base, ...PILL_CONFIRM };
   if (kind === "amber") return { ...base, border: 0, borderRadius: 999, background: WS.amberBtn, color: BETA.onFill };
@@ -231,7 +207,6 @@ export function WsBtn({ kind = "outline", size = "md", disabled, onClick, type =
   return <button type={type} disabled={disabled} onClick={onClick} style={{ ...btnStyle(kind, size), ...style }}>{children}</button>;
 }
 
-/** A pill that filters (All, a room, a category): the chosen one is flat ink. */
 export function WsFilterPill({ on, onClick, children }: { on: boolean; onClick: () => void; children: ReactNode }): ReactElement {
   return (
     <motion.button
@@ -252,8 +227,6 @@ export function WsFilterPill({ on, onClick, children }: { on: boolean; onClick: 
   );
 }
 
-/* ---------- Fields ---------- */
-
 export const inputStyle: CSSProperties = {
   minHeight: 40, border: `1px solid ${BETA.border}`, borderRadius: 10, padding: "0 10px", font: "inherit", fontSize: 14, background: BETA.field, width: "100%", color: BETA.ink,
 };
@@ -263,8 +236,6 @@ export const labelStyle: CSSProperties = { display: "flex", flexDirection: "colu
 export function WsField({ label, children, style }: { label: string; children: ReactNode; style?: CSSProperties }): ReactElement {
   return <label style={{ ...labelStyle, ...style }}>{label}{children}</label>;
 }
-
-/* ---------- Dialog (the mockup's #calModal) ---------- */
 
 interface WsDialogProps { title: string; sub?: string; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean }
 
@@ -315,8 +286,6 @@ export function WsDialog({ title, sub, onClose, children, footer, wide = false }
   );
 }
 
-/* ---------- Small shapes ---------- */
-
 export function WsCheck({ size = 14, stroke = 3 }: { size?: number; stroke?: number }): ReactElement {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={BETA.onFill} strokeWidth={stroke} aria-hidden="true"><path d="M5 12l5 5 9-10" /></svg>
@@ -331,7 +300,6 @@ export function WsAvatar({ text, size = 30, bg = BETA.avatar, color = BETA.onFil
   );
 }
 
-/** The 36px by 44px PDF tile of the mockup's file rows. */
 export function WsPdfTile(): ReactElement {
   return (
     <span aria-hidden="true" style={{ flex: "none", width: 36, height: 44, borderRadius: 4, background: TONES.red.soft, border: `1px solid ${TONES.red.line}`, color: WS.red, fontSize: 10, fontWeight: 700, display: "flex", alignItems: "flex-end", justifyContent: "center", paddingBottom: 6 }}>
@@ -340,7 +308,6 @@ export function WsPdfTile(): ReactElement {
   );
 }
 
-/** Success or error notice under the tabs; the text is announced to a screen reader. */
 export function WsNotice({ tone, children }: { tone: "ok" | "err"; children: ReactNode }): ReactElement {
   const ok = tone === "ok";
   return (
@@ -353,9 +320,6 @@ export function WsNotice({ tone, children }: { tone: "ok" | "err"; children: Rea
   );
 }
 
-/* ---------- Photos ---------- */
-
-/** A photo kept in R2: the browser's img tag cannot carry the sign-in header, so the file is fetched first. A failed load says so. */
 export function WsPhoto({ path, alt, style, onClick }: { path: string; alt: string; style?: CSSProperties; onClick?: () => void }): ReactElement {
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);

@@ -1,9 +1,3 @@
-/* Site tasks of a project, named by the owner's Notion categories. A task is done
-   by a subcontractor or supplier on a purchase order (it completes when the PO is
-   received) or by our own in-house crew picked from the people list (ticked done).
-   Tasks come from the contract's works lines and the project type, or are added
-   here by category; one category may repeat. */
-
 import { useState } from "react";
 import { CalendarDays, Plus, RefreshCw, Users } from "lucide-react";
 import { Button } from "../../../components/Button";
@@ -28,7 +22,6 @@ export function SiteTasksPanel({ projectId, tasks, canWrite, linesAvailable, onA
 }) {
   const [adding, setAdding] = useState(false);
   const [showSkipped, setShowSkipped] = useState(false);
-  /* Done tasks fold away (a finished project listed every task); open ones always show. */
   const [showDone, setShowDone] = useState(false);
   const visible = tasks.filter((t) => (showSkipped || t.status !== "skipped") && (showDone || t.status !== "done"));
   const doneCount = tasks.filter((t) => t.status === "done").length;
@@ -77,7 +70,6 @@ function SiteTaskRow({ t, canWrite, onAct, onSkip }: { t: TaskViewV2; canWrite: 
   const [s, setS] = useState(t.planned_start ?? "");
   const [e, setE] = useState(t.planned_end ?? "");
   const [crewOpen, setCrewOpen] = useState(false);
-  /* Dates open on demand so a project with a dozen tasks stays a short list (owner, 16 Oct 2026). */
   const [datesOpen, setDatesOpen] = useState(false);
   const dirty = s !== (t.planned_start ?? "") || e !== (t.planned_end ?? "");
   const open = t.status !== "skipped" && t.status !== "done";

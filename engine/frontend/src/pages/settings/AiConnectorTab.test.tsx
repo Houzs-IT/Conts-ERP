@@ -1,5 +1,3 @@
-// Settings > AI Connector: the one page layout every system shares (owner, 14 Dec 2026): the four sections in order,
-// Turn all on with the exact list it sends as `expected`, and the single switches disabled while it runs.
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -22,7 +20,6 @@ vi.mock("../../hooks/useQuery", async () => {
 
 import { AiConnectorTab } from "./AiConnectorTab";
 
-// jsdom has <dialog> but not its modal methods.
 HTMLDialogElement.prototype.showModal = function showModal(this: HTMLDialogElement) {
   this.setAttribute("open", "");
 };

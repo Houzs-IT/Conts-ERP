@@ -1,5 +1,3 @@
-/* Owner 2026-11-21: Reply all fills Cc with everyone on the last message except
-   our own mailboxes; a colleague's newer reply is recognised from the server's 409. */
 import { describe, expect, it } from "vitest";
 import { agoLabel, alreadyRepliedFrom, replyAllCc } from "./mail-reply-parts";
 

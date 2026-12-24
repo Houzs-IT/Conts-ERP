@@ -1,8 +1,3 @@
-/* Every "pick a person" field on a renovation project reads the people list, which comes from the company's user
-   accounts (owner, 14 Oct 2026): one person per account, labelled "Name · Position · Department" from the account.
-   People imported from Notion that are not an account keep their name on old records but are not offered.
-   One person, or several (in-house crew of a site task). */
-
 import { X } from "lucide-react";
 import { useQuery } from "../../../hooks/useQuery";
 import { cn } from "../../../lib/utils";
@@ -10,9 +5,6 @@ import { PERSON_ROLE_LABEL } from "../../../vendor/shared/renovation-stages";
 import { simpleApi, type Person, type PersonRole } from "./simpleApi";
 import { inputClass } from "./renovationUi";
 
-/** The position shown after a person's name (owner, 14 Oct 2026): the Position on the person's user account. A person
-    not linked to an account (imported history) has none. Only a server from before migration 0113 (no `offered` on
-    its rows) falls back to the old people master's roles. */
 export function personPosition(p: { roles?: readonly PersonRole[] | null; position?: string | null; offered?: boolean }): string {
   if (p.position?.trim()) return p.position.trim();
   if (p.offered !== undefined) return "";
@@ -25,21 +17,15 @@ export function usePeople(role?: PersonRole) {
 
 export const CREW_LABEL = "Crew (no login)";
 
-/** "Name · Position · Department", skipping what is not set; site crew without a login reads "Name · Crew (no login)". */
 export function personLabel(p: Pick<Person, "name"> & Partial<Pick<Person, "position" | "department" | "crew">>): string {
   return [p.name, p.position || (p.crew ? CREW_LABEL : null), p.department].map((v) => (v ?? "").trim()).filter(Boolean).join(" · ");
 }
 
-/** Whether a person may be picked now: linked to an active user account. A server from before migration 0113 sends
- *  no `offered`, and then the old rule holds (active, of the asked role). */
 export function isOffered(p: Person, role?: PersonRole): boolean {
   if (p.offered !== undefined) return p.offered;
   return p.active && (!role || p.roles.includes(role));
 }
 
-/** People offered, plus the current pick even when it is no longer offered (an old record keeps its name). Accounts
- *  carry no project roles, so `role` only narrows the list on a server from before migration 0113, with one exception:
- *  asked for site crew, the crew without a login (Project Maintenance) are offered too. */
 export function peopleOptions(all: readonly Person[], role: PersonRole | undefined, current: readonly number[]): Person[] {
   const cur = new Set(current);
   return all.filter((p) => cur.has(p.id) || isOffered(p, role) || (role === "site_crew" && p.crew === true));
@@ -66,7 +52,6 @@ export function PersonSelect({ value, onChange, role, label, disabled, placehold
   );
 }
 
-/** Several people: a PersonSelect to add one more, and a chip with a remove x for each picked. */
 export function PersonMultiSelect({ value, onChange, label, placeholder = "Add person", className, disabled }: {
   value: number[]; onChange: (ids: number[]) => void; label: string; placeholder?: string; className?: string; disabled?: boolean;
 }) {

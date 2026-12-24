@@ -1,5 +1,3 @@
-// Mail Center admin pieces kept out of MailboxesTab.tsx (owner 2026-11-21): the
-// Org Chart cell, the access change log, and each mailbox's newest received mail.
 import { Building2, Clock } from "lucide-react";
 import { Badge } from "../components/Badge";
 import { useQuery } from "../hooks/useQuery";
@@ -9,7 +7,6 @@ import { fmtDateTime } from "../vendor/shared/format";
 import type { Department, TeamMember } from "../types";
 import { fetchSyncStatus, type MailboxSync } from "./MailCenter/mail-actions";
 
-/** The Org Chart department whose members read every mailbox (owner 2026-11-21, A). */
 export const MANAGEMENT_DEPARTMENT = "management";
 
 export function departmentIdsOf(u: TeamMember): number[] {
@@ -70,7 +67,6 @@ export function AccessChangeLog() {
   );
 }
 
-/** Newest mail older than this reads as "quiet": the mailbox may have stopped receiving. */
 const QUIET_DAYS = 3;
 
 export function syncState(r: MailboxSync, now: number): "live" | "waiting" | "quiet" | "never" {

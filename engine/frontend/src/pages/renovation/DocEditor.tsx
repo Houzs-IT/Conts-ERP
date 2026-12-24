@@ -1,8 +1,3 @@
-/* The section / line editor shared by quotations, package templates and the
-   add side of a variation order. Desktop: one row per line with a details
-   drawer; phone: one card per line. Amounts come from the shared money module,
-   so the screen and the server agree to the sen. */
-
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, LayoutGrid, Plus, Search, Trash2 } from 'lucide-react';
@@ -29,10 +24,8 @@ function useSeesCost(): boolean {
   return auth ? canViewProductCost(auth.user) : true;
 }
 
-/** Packages in the product search (owner, 20 Nov 2026): given, the search also offers active packages and kits. */
 export type PickPackage = (h: PackageHit, sectionIndex: number, lineIndex: number) => void;
 
-/** Where a line's files live; omitted (templates) means no file buttons. */
 export interface LineFilesTarget { docType: DocType; docId: string; canEdit: boolean }
 
 export const BAND_COLOURS: Array<{ value: string | null; label: string }> = [
@@ -79,7 +72,6 @@ const KIND_LABEL: Record<RenoLineKind, string> = { ITEM: 'Item', CHILD: 'Add-on'
 export function ProductPicker({ value, onPick, disabled, onPickPackage, packageKind, tall }: {
   value: string | null; onPick: (p: ProductPick) => void; disabled?: boolean; onPickPackage?: (h: PackageHit) => void;
   tall?: boolean;
-  /** Offer only packages of this kind (a package's own lines can take a kit, never a whole package). */
   packageKind?: PackageHit['kind'];
 }) {
   const seesCost = useSeesCost();
@@ -91,14 +83,12 @@ export function ProductPicker({ value, onPick, disabled, onPickPackage, packageK
   const packageHits = packageKind ? allPackageHits.filter((h) => h.kind === packageKind) : allPackageHits;
   const ref = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
-  /* The list floats on the page: a room section scrolls sideways, so an absolute list inside it was cut off. */
   const [pos, setPos] = useState<{ left: number; top: number; up: boolean } | null>(null);
   useLayoutEffect(() => {
     if (!open) { setPos(null); return; }
     const place = () => {
       const r = ref.current?.getBoundingClientRect();
       if (!r) return;
-      /* Open upward only when the whole list fits above (phone landscape: it would start off screen). */
       const up = window.innerHeight - r.bottom < 340 && r.top > window.innerHeight - r.bottom && r.top > 340;
       setPos({ left: Math.max(8, Math.min(r.left, window.innerWidth - 348)), top: up ? r.top - 4 : r.bottom + 4, up });
     };
@@ -159,8 +149,6 @@ export function ProductPicker({ value, onPick, disabled, onPickPackage, packageK
   );
 }
 
-/* Units come from SKU Master > Units: measured ones (FT, SQFT, ...) for the
-   measure, the rest for the line's unit. A hidden unit stays on the line that has it. */
 function MeasureInput({ line, onChange, disabled }: { line: DocLine; onChange: (p: Partial<DocLine>) => void; disabled?: boolean }) {
   const measureUnits = useRenovationCatalog().pickableUoms(line.measureUom).filter((u) => u.measure);
   const bad = line.measure ? Number.isNaN(parseMeasureMilli(line.measure)) : false;
@@ -196,7 +184,6 @@ interface LineProps {
   packageCodes?: Record<string, string>;
 }
 
-/** A typed SLA day count: blank is no SLA; anything else a whole number from 0 to 3650. */
 function slaDays(v: string): number | null {
   if (v.trim() === '') return null;
   const n = Math.round(Number(v));
@@ -483,18 +470,13 @@ export function SectionCard({ section, index, count, disabled, showCost, onChang
   );
 }
 
-/** "Generate rooms from layout": the document's layout, or why there is none. */
 export type RoomLayout = { label: string; bedrooms: number; bathrooms: number } | { missing: string };
 
 export function DocEditor({ sections, onChange, disabled, showCost: showCostAsked, allowLumpSum = true, roomLayout, files, onPickPackage, packageCodes }: {
   sections: DocSection[]; onChange: (s: DocSection[]) => void; disabled?: boolean; showCost?: boolean; allowLumpSum?: boolean;
-  /** Given (the VO's Add part): the product search also offers packages and kits; the picked one opens its confirm dialog. */
   onPickPackage?: PickPackage;
-  /** Package id -> code, for the "from PKG-..." tag on an area and the PKG mark on a line. Screen only. */
   packageCodes?: Record<string, string>;
-  /** Paperclip on each saved ITEM / add-on line. */
   files?: LineFilesTarget;
-  /** Omitted: no button (templates, VOs). Given: the button, disabled with the hint when there is no layout. */
   roomLayout?: RoomLayout;
 }) {
   const seesCost = useSeesCost();
@@ -503,7 +485,6 @@ export function DocEditor({ sections, onChange, disabled, showCost: showCostAske
   const suppliers = useMemo(() => (sq.data ?? []).map((s) => ({ id: s.id, code: s.code, name: s.name })), [sq.data]);
   const [roomNote, setRoomNote] = useState<string | null>(null);
   const layout = roomLayout && !('missing' in roomLayout) ? roomLayout : null;
-  /* Changing the layout adds its rooms straight away, the same as the sales order; rooms already here stay. */
   const layoutKey = layout ? `${layout.bedrooms}|${layout.bathrooms}` : '';
   const seenLayout = useRef(layoutKey);
   useEffect(() => {

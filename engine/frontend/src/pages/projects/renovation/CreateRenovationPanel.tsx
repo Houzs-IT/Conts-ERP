@@ -1,13 +1,3 @@
-/* New renovation project (owner, 14 Oct 2026): type, then the customer and property block shared with
-   the sales order (CustomerPropertyFields, migration 0112), planned handover, and
-   the people: Project PIC and Attending (owner, 14 Oct 2026: no Sales / Designer
-   split; a person's roles say what they do). Attending uses the Team card's own
-   picker. No name field: the project is named Building + Unit (else the customer's
-   name), shown as it will be saved; no "Customer is" either. No event type or
-   venue: those belong to exhibitions. The brand — Dream Crafter or The Conts — is
-   chosen here (chew, 10 Nov 2026) for every customer project and an internal
-   Renovation one; it brings the finance type (301 or 302). */
-
 import { useState } from "react";
 import { Button } from "../../../components/Button";
 import { useQuery } from "../../../hooks/useQuery";
@@ -34,13 +24,9 @@ export function CreateRenovationPanel({ onClose, onCreated }: { onClose: () => v
   const [attending, setAttending] = useState<AttendingPerson[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  /* Conts (finance phase 1.5; SOP 3.4): a customer project, or an internal one — the company's own money (a unit to
-     rent out, the showroom) — with its department and budget instead of a customer. */
   const [funding, setFunding] = useState<"customer" | "internal">("customer");
   const [department, setDepartment] = useState<"" | "rental" | "supply">("");
   const [budgetRm, setBudgetRm] = useState("");
-  /* chew, 10 Nov 2026 (SOP 1.1, 2.1): every customer project and an internal Renovation one names its brand when it
-     opens; the server saves the brand's finance type with it. An internal Rental project has none. */
   const brands = useBrands();
   const brandRows = (brands.data?.brands ?? []).filter((b) => b.active);
   const [brandId, setBrandId] = useState<number | null>(null);
@@ -52,7 +38,6 @@ export function CreateRenovationPanel({ onClose, onCreated }: { onClose: () => v
   const propertyReady = lists.data?.ready === true;
   const projectName = projectNameFrom(cp.building, cp.unitNo, cp.customerName);
   const [tried, setTried] = useState(false);
-  /* The same required fields as the sales order (owner, 14 Oct 2026); the server checks them too. */
   const missing = tried && propertyReady && !internal ? missingFields(cp, true) : undefined;
 
   async function submit() {
@@ -75,7 +60,6 @@ export function CreateRenovationPanel({ onClose, onCreated }: { onClose: () => v
         customerPhone: cp.customerPhone || null, customerEmail: cp.customerEmail.trim() || null, building: cp.building.trim() || null,
         unitNo: cp.unitNo.trim() || null, plannedHandoverDate: f.plannedHandoverDate || null,
         renoPicPersonId: picPersonId, attendingPersonIds: attending.map((a) => a.id),
-        /* The whole block, checked and saved with the project in one request. */
         ...(propertyReady && !internal ? { customerInfo: toProjectBody(cp) } : {}),
       });
       onCreated(r.id);
@@ -155,7 +139,6 @@ export function CreateRenovationPanel({ onClose, onCreated }: { onClose: () => v
                 attending={attending}
                 canWrite={!busy}
                 onSave={async (ids) => {
-                  /* Nothing is saved yet: the picked people go with the new project. */
                   const all = people.data?.data ?? [];
                   setAttending(ids.map((pid) => attending.find((a) => a.id === pid)
                     ?? (() => { const p = all.find((x) => x.id === pid)!; return { id: p.id, name: p.name, active: p.active, phone: p.phone ?? null, roles: p.roles }; })()));

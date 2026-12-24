@@ -1,11 +1,3 @@
-/* Project detail, right column: the project's customer and property (owner,
-   14 Oct 2026; migrations 0112, 0115). The same CustomerBlock the sales order
-   uses: read-only here, and the Edit dialog asks for exactly what the SO asks
-   for, with the same required fields. The project is the master record: saving
-   refreshes its sales orders that are still open (rule in
-   vendor/shared/renovation-property.ts). Before 0112 the card shows the
-   customer fields the project already had and offers no Edit. */
-
 import { useState } from "react";
 import { Pencil, UserRound } from "lucide-react";
 import { Button } from "../../../components/Button";
@@ -31,13 +23,11 @@ export function CustomerInfoCard({ d, canWrite, onDone, onError: _onError }: {
   const ready = lists.data?.ready === true && !!info.data;
   const p = info.data?.project ?? null;
   const sos = info.data?.salesOrders ?? [];
-  /* Before 0112 (no customer-info read): what the project row itself has. */
   const shown: CustomerPropertyValue = p ? fromProject(p) : {
     ...EMPTY_CUSTOMER_PROPERTY, customerName: d.project.customer_name ?? "", customerPhone: d.project.customer_phone ?? "",
     customerEmail: d.project.customer_email ?? "", address1: d.project.site_address ?? "", building: d.project.building ?? "", unitNo: d.project.unit_no ?? "",
   };
 
-  /* Nothing but the name the project was opened with counts as empty. */
   const empty = [shown.customerPhone, shown.customerEmail, shown.address1, shown.building, shown.unitNo, shown.propertyType, shown.layoutLabel, shown.builtUpSqft]
     .every((x) => !x.trim());
 

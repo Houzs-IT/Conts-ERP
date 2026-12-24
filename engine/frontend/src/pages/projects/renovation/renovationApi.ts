@@ -1,6 +1,3 @@
-/* Wire types and calls for the renovation project screens (/api/renovation,
-   /api/scm/site-receipts). Shapes mirror engine/backend/src/routes/renovation.ts. */
-
 import { toUploadableImage } from "../../../lib/heicToJpeg";
 import { api } from "../../../api/client";
 import type { StageKey } from "../../../vendor/shared/renovation-stages";
@@ -123,16 +120,13 @@ export interface Prompt {
 export interface ProjectDetail {
   project: {
     id: number; code: string | null; name: string; customer_name: string | null; customer_phone: string | null; customer_email?: string | null; layout_label?: string | null; customer_kind: string | null;
-    /** Conts (finance phase 1.5): RENOVATION / INHOUSE_RENOVATION, or null to follow the quotation's brand. */
     finance_kind?: string | null;
-    /** The brand it is sold under; its sales order carries the same one. */
     brand?: string | null;
     building: string | null; unit_no: string | null; site_address: string | null; planned_handover_date: string | null; works_started_on?: string | null;
     handed_over_at: string | null; salesperson_name: string | null; notes: string | null;
   };
   type: { id: number; name: string; stage_keys: string[] } | null;
   so: { doc_no: string; status: string; so_date: string | null; agent: string | null } | null;
-  /** The first confirmed sales order linked to the project, of any kind: the signed contract. */
   signedSo?: { doc_no: string; status: string; so_date: string | null } | null;
   linesUnavailable: string | null;
   lines: Array<{ soItemId: string; group: string | null; subCategory: string | null; qty: number; room: string | null; description: string | null; itemCode: string | null }> | null;
@@ -176,7 +170,6 @@ export interface CalendarTask {
   planned_start: string | null;
   planned_end: string | null;
   status: TaskStatus;
-  /** in-house crew from the people list (migration 0084) */
   assignees?: Array<{ id: number; name: string }>;
 }
 
@@ -231,8 +224,6 @@ export const renovationApi = {
   addSnag: (id: number, b: { location?: string; description: string; photoR2Key?: string | null }) => api.post<{ id: number }>(`${R}/${id}/snags`, b),
   closeSnag: (defectId: number) => api.post<{ ok: true }>(`${R}/snags/${defectId}/close`),
   handover: (id: number, b: Record<string, unknown>) => api.post<{ ok: true }>(`${R}/${id}/handover`, b),
-  /* The server takes JPEG / PNG / WebP / PDF only: an iPhone HEIC file is converted to JPEG first
-     (throws HeicConversionError, with a message for the screen, when it cannot be). */
   upload: async (id: number, kind: string, blob: Blob) => {
     const body = blob instanceof File ? await toUploadableImage(blob) : blob;
     return api.postBinary<{ key: string }>(`${R}/${id}/files?kind=${encodeURIComponent(kind)}`, body, body.type || "image/jpeg");

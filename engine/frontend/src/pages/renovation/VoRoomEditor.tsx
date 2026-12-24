@@ -25,7 +25,6 @@ const STEP_BUTTON = 'inline-flex h-11 w-11 shrink-0 items-center justify-center 
 export const ACTION_BUTTON = 'inline-flex h-11 items-center justify-center gap-1.5 rounded-md border border-border bg-surface px-3 text-[13px] font-medium text-ink hover:bg-surface-2 disabled:opacity-50 lg:h-8 lg:px-2 lg:text-[12px]';
 const WRAP = 'min-w-0 [overflow-wrap:anywhere]';
 
-/* Not inputCls: cn only joins classes, so its h-9 would beat a 44px phone height. */
 const FIELD = 'w-full min-w-0 rounded-md border border-border bg-surface px-2.5 text-ink focus:border-primary disabled:bg-surface-2 disabled:text-ink-muted h-11 text-[16px] lg:h-8 lg:text-[12.5px]';
 
 const REMARK_FIELD = 'w-full min-w-0 min-h-[88px] rounded-md border border-border bg-surface px-2.5 py-2 text-ink focus:border-primary text-[16px] lg:text-[12.5px]';
@@ -33,12 +32,9 @@ const REMARK_FIELD = 'w-full min-w-0 min-h-[88px] rounded-md border border-borde
 const signed = (sen: number): string => (sen > 0 ? `+${rm(sen)}` : rm(sen));
 
 export function VoRoomEditor({ sections, edits, onChange, disabled, contractError, onRetry, specs, onReorder }: {
-  // null while the contract loads: no row is drawn until it is here, or every saved edit would read as gone.
   sections: DocSection[] | null; edits: VoEdits; onChange: (next: VoEdits) => void; disabled: boolean;
   contractError: string | null; onRetry: () => void;
   specs: Record<string, LineSpec>;
-  /** A contract line dragged to a new place in its room (owner, 1 Dec 2026): every contract line's SO line id, in the
-      new order. The order is layout, so it saves straight away, not with the VO. */
   onReorder?: (soItemIds: string[]) => void;
 }): ReactElement {
   const [isChangesOnly, setIsChangesOnly] = useState(false);
@@ -102,7 +98,6 @@ export function VoRoomEditor({ sections, edits, onChange, disabled, contractErro
   );
 }
 
-/** A line already on the contract (not one this VO adds, not one another VO took away): the ones that can be dragged. */
 const isContractRow = (row: RoomRow): boolean => row.kind !== 'added' && row.kind !== 'gone' && !!row.line && !!row.soItemId;
 
 function RoomCard({ room, edits, onChange, disabled, onReorder }: {
@@ -213,8 +208,6 @@ function RowView({ r, edits, onChange, disabled, drag }: { r: RoomRow; edits: Vo
   const canPickOptions = Boolean(line && spec && hasVariantPickers(spec.group) && r.sku && !isRemoved && !disabled);
   const canRemark = !isRemoved && !disabled;
   const togglePanel = (which: 'options' | 'remark'): void => setPanel((open) => (open === which ? null : which));
-  /* Phone: name, SKU, then qty with the amount, then price with the action. Wide screens: the wrappers dissolve
-     (lg:contents) and lg:order puts each cell in its grid column. */
   return (
     <li className={cn('flex flex-col gap-2 border-b border-border-subtle px-3 py-2.5 last:border-b-0', GRID, ROW_TINT[r.kind], drag?.className)} {...drag?.li}>
       <div className="flex min-w-0 items-start gap-2 lg:order-2">
@@ -247,7 +240,6 @@ function RowView({ r, edits, onChange, disabled, drag }: { r: RoomRow; edits: Vo
           {isRemoved ? (
             <span className="text-[12.5px] font-semibold text-err">Removed ({r.qty})</span>
           ) : r.sizable ? (
-            /* Sold by length or area: the qty is typed and may be a size like 20.5 (owner, 2 Dec 2026). */
             <span className="flex items-center gap-1.5 tabular-nums">
               <NumberInput sign="unsigned" decimal step={1} min={0} aria-label={`Quantity of ${r.name}`} disabled={disabled}
                 className="h-11 w-20 rounded-md border border-border bg-surface px-2 text-right text-[16px] lg:h-8 lg:text-[12.5px]"
@@ -259,7 +251,6 @@ function RowView({ r, edits, onChange, disabled, drag }: { r: RoomRow; edits: Vo
             <span className="text-[12.5px] tabular-nums">{line ? qtyLabel({ qty: line.qty, measureMilli: line.measureMilli ?? null, measureUom: line.measureUom, uom: line.uom }) : r.qty}</span>
           ) : (
             <>
-              {/* An added line stops at 1: taking it out is the Take out button, never a mis-tap on minus. */}
               <button type="button" className={STEP_BUTTON} disabled={disabled || (r.kind === 'added' && r.qty <= 1)} aria-label={`One less ${r.name}`} onClick={() => setQty(r.qty - 1)}><Minus size={15} /></button>
               <span className="min-w-[44px] text-center tabular-nums">
                 <span className="block text-[15px] font-semibold lg:text-[13px]">{r.qty}</span>

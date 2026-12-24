@@ -14,10 +14,6 @@ type Requests = {
 
 const KEY = "/api/mail-center/mail-host/requests";
 
-/* Owner 2026-11-24 (Houzs). Conts: every address is a custom address in Cloudflare Email Routing, and a zone
- * holds a limited number, so a member's claim waits here. Approving makes the
- * mailbox (it then appears under "Waiting to be added in Cloudflare Email Routing");
- * rejecting needs a reason the member sees. */
 export function MailClaimRequests() {
   const toast = useToast();
   const [busy, setBusy] = useState<string | null>(null);
@@ -35,7 +31,6 @@ export function MailClaimRequests() {
       setRejecting(null);
       setReason("");
       reload();
-      // The approved address joins the waiting list and the mailbox table.
       void queryClient.invalidateQueries({
         predicate: (q) => q.queryKey[0] === "uq" && String(q.queryKey[1]).startsWith("/api/mail-center"),
       });

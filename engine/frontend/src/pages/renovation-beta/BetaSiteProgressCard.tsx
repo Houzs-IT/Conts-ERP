@@ -1,7 +1,3 @@
-/* Beta workspace > Overview > Site progress (BRIEF-beta-oct24 section 8): the vertical step list of the mockup. Each
-   live site task with its date, done / in progress / late, the photos on its PO's goods receipts, and "Waits for Nth
-   payment" when its step needs a payment not received yet; the handover at the end. */
-
 import { useState, type ReactElement } from "react";
 import { Camera } from "lucide-react";
 import { useQuery } from "../../hooks/useQuery";
@@ -12,14 +8,11 @@ import { betaSiteApi } from "./renovationBetaSiteApi";
 import { photosByPo, progressDayText, siteStepsPlus, type SiteStepPlus } from "./renovationBetaSiteModel";
 import { BETA, TONES } from "./renovationBetaTheme";
 
-/** The handover always closes the list (the mockup), saying so when its date is not set yet. */
 function withHandover(steps: SiteStep[]): SiteStep[] {
   if (steps.length === 0 || steps.some((s) => s.id === "handover")) return steps;
   return [...steps, { id: "handover", state: "handover", date: null, label: "Handover", sub: "Final payment · keys to client · date not set yet" }];
 }
 
-/** One step in progress is "Today" (the one started last); any other reads "Started" on the day it started, in date
-    order with the rest. The handover stays last. */
 function startedSteps(rows: SiteStepPlus[], tasks: BetaTabProps["detail"]["tasks"]): Array<SiteStepPlus & { started?: boolean }> {
   const startOf = (id: string): string | null => {
     const t = tasks.find((x) => `task-${x.id}` === id);

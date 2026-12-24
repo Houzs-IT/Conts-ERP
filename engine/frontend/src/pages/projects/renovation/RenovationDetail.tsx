@@ -1,14 +1,3 @@
-/* One renovation project, simplified (owner decisions 11 and 14 Oct 2026): the six
-   main steps with the hold flag, what the sales order says (contract, received,
-   VO), design (the main task: onsite, 3D, 2D), procurement details per product
-   category (the documents hub since batch 4: SO, DO with proof of delivery, POs
-   and GRs), the unit key and the project team. The older stage
-   machinery (checklists, gate) still runs underneath on the server; its screen
-   section was replaced by Procurement details, and the billing prompt stays on top
-   when there is something to bill. Snag list and handover form are no longer on
-   this page (their APIs and data are unchanged). Every write goes through
-   /api/renovation and the page reloads from the server afterwards. */
-
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { AlertTriangle, RefreshCw } from "lucide-react";
@@ -34,16 +23,13 @@ import { ProjectDocumentFiles } from "../../../components/doc-attachments/Projec
 export function RenovationDetail({ id, canWrite, embedded = false }: { id: number; canWrite: boolean; embedded?: boolean }) {
   const q = useQuery(["renovation", "detail", id], () => simpleApi.detail(id), [id]);
   const [notice, setNotice] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
-  /* Bumped on every save on this page, so the Timeline picks up the new System entry. */
   const [saved, setSaved] = useState(0);
   const d = q.data;
-  /* Procurement details is the documents hub (mig 0116); the older Documents card shows only before it is applied. */
   const docsReady = useQuery(["renovation", "documents", id], () => simpleApi.documents(id), [id]).data?.ready === true;
 
   const done = (text: string) => { setNotice({ tone: "ok", text }); setSaved((n) => n + 1); q.reload(); };
   const failed = (text: string) => setNotice({ tone: "err", text });
   const [skipping, setSkipping] = useState<{ id: number; label: string } | null>(null);
-  /* Site tasks and their crew (owner, 16 Oct 2026: crew without a login get onto a project by being picked on a task). */
   async function act(fn: () => Promise<unknown>, okText?: string) {
     setNotice(null);
     try { await fn(); if (okText) done(okText); else q.reload(); } catch (e) { failed(errorText(e)); }
@@ -59,7 +45,6 @@ export function RenovationDetail({ id, canWrite, embedded = false }: { id: numbe
         back={embedded ? undefined : "/projects"}
         eyebrow={`Renovation · ${p.code ?? ""}`}
         title={p.name}
-        /* One line under the title (owner, 14 Oct 2026): customer · phone · building unit · layout. */
         description={[p.customer_name, p.customer_phone, [p.building, p.unit_no].filter(Boolean).join(" "), p.layout_label, d.type?.name].filter(Boolean).join(" · ")}
         actions={<Button variant="secondary" icon={<RefreshCw size={16} />} onClick={() => { q.reload(); setSaved((n) => n + 1); }}>Refresh</Button>}
       />
@@ -76,10 +61,6 @@ export function RenovationDetail({ id, canWrite, embedded = false }: { id: numbe
 
       <div className="grid gap-4 lg:grid-cols-3">
         <div className="lg:col-span-2 space-y-4 min-w-0">
-          {/* Left = work (owner, 14 Oct 2026): Design and Procurement details (the documents hub, with each DO's proof
-              of delivery). Right = reference. Site tasks came back on 16 Oct 2026 as "Site tasks and crew": a crew
-              member without a login gets onto a project only by being picked on one of its tasks, and nothing else on
-              this page offered that. The room photo gallery stays off (its data and API are unchanged). */}
           <DesignTaskCard projectId={id} canWrite={canWrite} onDone={(t) => { setNotice({ tone: "ok", text: t }); setSaved((n) => n + 1); }} onError={failed} />
           <ProcurementPanel projectId={id} canWrite={canWrite} onError={failed} showMoney={!d.financeHidden} />
           <RenovationWorksDone projectId={id} />
@@ -93,7 +74,6 @@ export function RenovationDetail({ id, canWrite, embedded = false }: { id: numbe
           <PeopleCard d={d} canWrite={canWrite} onDone={done} onError={failed} />
           <KeyCard d={d} canWrite={canWrite} onDone={done} onError={failed} />
           <ContractCard d={d} canWrite={canWrite} onDone={done} onError={failed} />
-          {/* Timeline sits under the sales order (owner, 20 Oct 2026). */}
           <RenovationTimeline projectId={id} canWrite={canWrite} refreshKey={saved} />
           {!docsReady && <LinkedDocuments d={d} />}
           {d.redFlags.length > 0 && (
@@ -120,7 +100,6 @@ export function RenovationDetail({ id, canWrite, embedded = false }: { id: numbe
   );
 }
 
-/** The facts worth a glance, inside the step card: only those that say something (no row of dashes). */
 function ProjectFacts({ d, canWrite, onDone, onError }: { d: ProjectDetailV2; canWrite: boolean; onDone: (t: string) => void; onError: (t: string) => void }) {
   const facts: Array<[string, ReactNode]> = [];
   const handover = d.handover?.signed_at ?? d.project.handed_over_at;
@@ -133,7 +112,6 @@ function ProjectFacts({ d, canWrite, onDone, onError }: { d: ProjectDetailV2; ca
   if (d.keyHolder?.name) facts.push(["Key with", d.keyHolder.name]);
   if (handover) facts.push(["Handed over", shortDate(handover)]);
   else if (d.flow.current !== "closed" && (canWrite || d.project.planned_handover_date)) {
-    /* Owner, 16 Oct 2026: the planned handover could only be typed when the project was created; set it here. */
     facts.push(["Planned handover", <PlannedHandover projectId={d.project.id} value={d.project.planned_handover_date ?? null} canWrite={canWrite} onDone={onDone} onError={onError} />]);
   }
   /* Conts (finance phase 1.5; chew, 24 Oct 2026): renovation (301-0000) or inhouse renovation (302-0000) — the control
@@ -242,7 +220,6 @@ function LinkedDocuments({ d }: { d: ProjectDetail }) {
   );
 }
 
-/** The planned handover date, set or changed in place (PATCH /api/renovation/:id). */
 function PlannedHandover({ projectId, value, canWrite, onDone, onError }: {
   projectId: number; value: string | null; canWrite: boolean; onDone: (t: string) => void; onError: (t: string) => void;
 }) {

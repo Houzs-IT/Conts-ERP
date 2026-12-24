@@ -1,8 +1,3 @@
-/* Project start date (owner, 20 Nov 2026; replaces the 19 Nov Start project button). Sales order lines from a package
-   carry SLA days (processing and delivery, days after the start). Setting or changing this date dates every such line
-   still on its SLA; a date typed by hand on the SO tab is kept. Lines a VO adds later are dated when it is approved.
-   Backend: routes/renovationProject.ts POST /:id/start (works_started_on = the date). */
-
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { CalendarDays } from "lucide-react";
@@ -12,7 +7,6 @@ import { WS } from "./BetaWsUi";
 import { invalidateBeta } from "./renovationBetaBoardApi";
 import { dayMonthYear } from "./renovationBetaModel";
 
-/** A whole date the picker or typing has finished (a year still being typed, e.g. 0002, is not one). */
 export function isWholeDate(v: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
   const y = Number(v.slice(0, 4));

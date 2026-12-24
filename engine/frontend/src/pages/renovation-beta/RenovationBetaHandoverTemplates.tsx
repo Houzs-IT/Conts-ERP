@@ -26,7 +26,6 @@ export function RenovationBetaHandoverTemplates(): ReactElement {
 }
 
 type Editing = { id: number | null; name: string; active: boolean; rows: TemplateItem[] };
-/* One grid for the heading and every row; on a phone each row stacks and the heading goes. */
 const ROW_CSS = `.bws .hct-row{display:grid;grid-template-columns:minmax(110px,1fr) minmax(160px,2fr) minmax(160px,2fr) 124px;gap:8px;align-items:center}
 @media (max-width:700px){.bws .hct-row{grid-template-columns:1fr}.bws .hct-head{display:none}}`;
 

@@ -1,5 +1,3 @@
-/* The PO tab reads as plain text until Edit; a band sets the date of every line in it; the PO cell is one line; a
-   sofa's or bedframe's variants are picked in Edit mode with the SO line's pickers. */
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -30,7 +28,6 @@ vi.mock("../../vendor/scm/lib/authed-fetch", async (importOriginal) => {
     authedFetch: async (path: string, init?: { body?: string }) => {
       if (path.endsWith("/coverage")) return { coverage: h.coverage };
       h.patches.push([path, init?.body ? JSON.parse(init.body) : null]);
-      // A line a live PO buys: the spec route saves it and flags the PO line.
       if (path.endsWith("/lines/bed/spec")) return { ok: true, changed: true, flags: 1 };
       return {};
     },
@@ -39,7 +36,6 @@ vi.mock("../../vendor/scm/lib/authed-fetch", async (importOriginal) => {
 vi.mock("../scm-v2/soPdfDownload", () => ({ downloadSoPdfs: async (orders: unknown) => { h.pdf.push(orders); } }));
 vi.mock("../scm-v2/ProductionOrderChips", () => ({ ProductionOrderChips: () => null }));
 vi.mock("../../auth/AuthContext", () => ({ useAuth: () => ({ can: () => true, pageAccess: (page: string) => (page === "scm.procurement" ? h.procurement : "full") }) }));
-/* The SO line's pickers have their own test (renovationVariantPicker.test.tsx); here a pick is one button. */
 vi.mock("../../vendor/scm/components/renovationVariantPicker", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../vendor/scm/components/renovationVariantPicker")>();
   return {
@@ -92,14 +88,11 @@ const SITE = {
 };
 
 function renderTab(): void {
-  // jsdom has no ResizeObserver; width 0 keeps the table layout.
   globalThis.ResizeObserver ??= class { observe(): void {} disconnect(): void {} unobserve(): void {} } as unknown as typeof ResizeObserver;
   const props = { projectId: 7, canWrite: true, today: "2026-10-24", onDone: vi.fn(), onError: vi.fn() } as unknown as BetaTabProps;
   render(<QueryClientProvider client={new QueryClient()}><MemoryRouter><BetaPoTab {...props} /></MemoryRouter></QueryClientProvider>);
 }
 
-
-// These are Dream Crafter screens: dates read day first (YH, 11 Nov 2026).
 
 describe("PO tab", () => {
   it("is plain text until Edit, then the fields open and the band can set every line's date", async () => {
@@ -107,28 +100,20 @@ describe("PO tab", () => {
     const region = await screen.findByRole("region", { name: "Sales order lines" });
     expect(within(region).queryAllByRole("textbox")).toHaveLength(0);
     expect(within(region).queryByLabelText(/Starting date/)).toBeNull();
-    // One line PO cell: number and short date.
     expect(within(region).getByText("TC-PO-2610-006")).toBeTruthy();
     expect(within(region).getAllByText("24/10").length).toBeGreaterThan(0);
-    // One band per category with its subcategory under it (owner, 17 Nov 2026): processing differs between the lines
-    // (their span), delivery is set on the PO line only.
     expect(within(region).getAllByText("Downlights").length).toBeGreaterThan(0);
-    // The band and its one subcategory row each show the span (owner, 2 Dec 2026: a subcategory sets its own dates).
     expect(within(region).getAllByText("01/11 - 02/11").length).toBe(2);
     expect(within(region).getAllByText("10/11, 1 not set").length).toBe(2);
-    // DO: the delivery order that carried line a, a link to it; line b has none yet.
     expect(await within(region).findByText("TC-DO-2610-003")).toBeTruthy();
     expect(within(region).getAllByText("Not yet").length).toBeGreaterThan(0);
 
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-    // SKU and qty cannot be changed here (owner, 05/11/2026): the remark and dates can, and (owner, 17/11/2026) the
-    // supplier and receiving warehouse of a line still waiting for its PO; a line on a PO shows its PO's as text.
     expect(within(region).queryByLabelText(/^Qty for/)).toBeNull();
     expect(within(region).queryByRole("button", { name: /^Change SKU/ })).toBeNull();
     expect(within(region).getByRole("columnheader", { name: /^Supplier/ })).toBeTruthy();
     expect(within(region).getByRole("columnheader", { name: /^Receive at/ })).toBeTruthy();
     expect(within(region).getAllByRole("button", { name: /Add a remark to/ }).length).toBe(2);
-    // The PO's own date is changed in the PO: the number opens its editor.
     expect(within(region).queryByLabelText("PO date of TC-PO-2610-006")).toBeNull();
     expect(within(region).getByRole("link", { name: "TC-PO-2610-006" }).getAttribute("href")).toBe("/scm/purchase-orders/po1?edit=1");
 
@@ -137,7 +122,6 @@ describe("PO tab", () => {
     await waitFor(() => expect(h.patches.length + h.puts.length).toBe(2));
     expect(h.patches).toEqual([["/mfg-purchase-orders/po1/items/pl1", { deliveryDate: "2026-11-20" }]]);
     expect(h.puts).toEqual([["/api/beta/projects/7/line-plans", { itemIds: ["b"], deliverOn: "2026-11-20" }]]);
-    // Both lines show the band's date at once, before any reload answers.
     await waitFor(() => expect(within(region).getByLabelText("Ending date for LT-2")).toHaveProperty("value", "2026-11-20"));
     expect(within(region).getByLabelText("Ending date (delivery on TC-PO-2610-006) for LT-1")).toHaveProperty("value", "2026-11-20");
 
@@ -152,7 +136,6 @@ describe("PO tab", () => {
     const region = await screen.findByRole("region", { name: "Sales order lines" });
     expect(within(region).getByText("PC1461-02 / SEAT 24 / LEG DEFAULT")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-    // Two variant buttons: the sofa and the bedframe; the lighting line (no options) stays text.
     expect(within(region).getAllByRole("button", { name: /^Change variants of/ })).toHaveLength(2);
 
     fireEvent.click(within(region).getByRole("button", { name: "Change variants of SOF-GEN-3S" }));
@@ -192,7 +175,6 @@ describe("PO tab", () => {
     renderTab();
     const region = await screen.findByRole("region", { name: "Sales order lines" });
     const heads = (): (string | null)[] => within(region).getAllByRole("columnheader").map((h) => h.textContent);
-    // No SKU column: the description is enough (owner, 17 Nov 2026).
     expect(heads()[0]).toBe("Description");
     fireEvent.pointerDown(within(region).getByRole("columnheader", { name: /^PO/ }));
     const desc = within(region).getByRole("columnheader", { name: /^Description/ });

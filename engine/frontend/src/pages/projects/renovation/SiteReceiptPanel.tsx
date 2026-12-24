@@ -1,6 +1,3 @@
-/* Proof of delivery on a goods receipt that was taken at the customer's unit
-   (renovation site receipt). Renders nothing for an ordinary warehouse receipt. */
-
 import { Link } from "react-router-dom";
 import { MapPin, Printer } from "lucide-react";
 import { fmtDateTime } from "@2990s/shared";

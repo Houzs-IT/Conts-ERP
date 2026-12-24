@@ -15,7 +15,6 @@ import { cn, formatDate } from "../lib/utils";
 import { resolutionLabel } from "../components/StatusDot";
 import type { AssrMetrics } from "../types";
 
-// v3.1 enriched summary (mig 074 stage names + new aggregates)
 type AssrSummaryV31 = {
   total: number;
   by_stage: { stage: string; count: number }[];
@@ -62,8 +61,6 @@ function ncrLabel(k: string) {
   return NCR_LABEL[k] ?? k;
 }
 
-// Drill metric → user-facing panel title. Only metrics listed here
-// (and accepted by the backend /metrics/drill endpoint) are clickable.
 const DRILL_LABELS: Record<string, string> = {
   pending_review: "Pending Review — cases",
   aging: "Aging > 3 days — cases stuck in a stage",
@@ -79,16 +76,9 @@ const DRILL_LABELS: Record<string, string> = {
   over_2_weeks: "Open 14–20 days",
 };
 
-// Drill state — for metric-only drills (e.g. "pending_review") just the
-// metric name is enough. For row-driven drills (Repeat Customers /
-// Items) we also carry the row identity + an override title so the
-// panel header reads the customer's name instead of a generic label.
 type DrillState =
   | { metric: string; title?: string; extra?: Record<string, string> };
 
-// Period filter — calendar-style buckets. Values stay as `since_days`
-// (the API contract) so the labels are just the human framing of each
-// rolling window: 1 month / 1 quarter / half a year / a year.
 const PERIOD_OPTIONS: { value: "30" | "90" | "180" | "365"; label: string }[] = [
   { value: "30", label: "Monthly" },
   { value: "90", label: "Quarterly" },
@@ -102,9 +92,6 @@ const PERIOD_LABEL: Record<string, string> = {
   "365": "Yearly",
 };
 
-// Full-width section divider — bold uppercase title + trailing rule.
-// Groups the dashboard into scannable bands (Live / Period / Trends …)
-// instead of one long flat scroll.
 function SectionHeader({
   icon,
   title,
@@ -128,11 +115,6 @@ function SectionHeader({
   );
 }
 
-// Bordered surface card with a bold icon-led header — the shared chrome
-// for every chart / table panel on this page so they read as one family.
-// `flush` = header gets a bottom border and the body owns its own padding
-// (for tables/lists). `flat` = drop the bottom margin (when laid out in a
-// DashboardPanels grid that supplies its own gap).
 function MetricCard({
   icon,
   title,
@@ -186,11 +168,6 @@ export function ServiceMetrics() {
     [since],
     { enabled: canReadMetrics }
   );
-  // v3.1 — pull the enriched /summary alongside the legacy metrics
-  // payload. Both share the same since_days filter so the pulse row
-  // and Stage Funnel narrow with the dropdown. CSAT trend on the
-  // summary is still a fixed 13-week rolling window (it's a trend
-  // chart, not a window-aware stat).
   const summary = useQuery<AssrSummaryV31>("/api/assr/summary?since_days=:",
     () => api.get(`/api/assr/summary?since_days=${since}`),
     [since],
@@ -212,8 +189,6 @@ export function ServiceMetrics() {
         <FilterPills value={since} onChange={setSince} options={PERIOD_OPTIONS} />
       </div>
 
-      {/* ── Live Status — real-time pulse. "What's wrong NOW" sits above
-          the windowed period aggregates so dispatchers triage first. ── */}
       <SectionHeader
         icon={<Activity size={15} />}
         title="Live status"
@@ -257,7 +232,6 @@ export function ServiceMetrics() {
         )}
       </MetricCard>
 
-      {/* ── This Period — windowed aggregates over the selected range. ── */}
       <SectionHeader
         icon={<Gauge size={15} />}
         title="This period"
@@ -316,8 +290,6 @@ export function ServiceMetrics() {
         />
       </DashboardGrid>
 
-      {/* ── Case Duration — mirrors the legacy Excel "Case Duration" tile.
-          Bucketed by age of OPEN cases since complained_date. ── */}
       <SectionHeader
         icon={<Hourglass size={15} />}
         title="Case duration"
@@ -372,7 +344,6 @@ export function ServiceMetrics() {
         </DashboardGrid>
       </div>
 
-      {/* ── Trends ── */}
       <SectionHeader icon={<LineChart size={15} />} title="Trends" />
       <DashboardPanels cols={2}>
         <MetricCard icon={<Smile size={13} />} title="CSAT — 13-week rolling" flat>
@@ -393,7 +364,6 @@ export function ServiceMetrics() {
         </MetricCard>
       </DashboardPanels>
 
-      {/* ── Breakdowns ── */}
       <SectionHeader icon={<PieChart size={15} />} title="Breakdowns" />
       <DashboardPanels cols={3}>
         <DashboardBreakdown
@@ -415,13 +385,11 @@ export function ServiceMetrics() {
         />
       </DashboardPanels>
 
-      {/* ── Suppliers & Repeat Issues ── */}
       <SectionHeader
         icon={<AlertTriangle size={15} />}
         title="Suppliers & repeat issues"
       />
 
-      {/* Creditor performance */}
       <div className="mb-3 overflow-hidden rounded-lg border border-border bg-surface shadow-stone">
         <div className="flex items-center gap-2 border-b border-border px-5 py-3">
           <CheckCircle2 size={13} className="text-accent" />
@@ -429,8 +397,6 @@ export function ServiceMetrics() {
             Creditor Performance
           </div>
         </div>
-        {/* Batch 4: pure-display report table → DataTable (sort + column
-            show/hide + export on a read-only metrics table). */}
         <DataTable<AssrMetrics["creditor_performance"][number]>
           tableId="service-metrics-creditor"
           layoutFamily="service-metrics-creditor"
@@ -482,7 +448,6 @@ export function ServiceMetrics() {
       </div>
 
       <DashboardPanels cols={2}>
-        {/* Repeat items */}
         <div className="overflow-hidden rounded-lg border border-border bg-surface shadow-stone">
           <div className="flex items-center gap-2 border-b border-border px-5 py-3">
             <AlertTriangle size={13} className="text-err" />
@@ -519,7 +484,6 @@ export function ServiceMetrics() {
           )}
         </div>
 
-        {/* Repeat customers */}
         <div className="overflow-hidden rounded-lg border border-border bg-surface shadow-stone">
           <div className="flex items-center gap-2 border-b border-border px-5 py-3">
             <Clock size={13} className="text-err" />
@@ -570,12 +534,6 @@ export function ServiceMetrics() {
   );
 }
 
-// ── Metric drill-down panel ────────────────────────────────────
-//
-// Fetches `/api/assr/metrics/drill?metric=…` and renders the matching
-// cases. Mounted only when `drill` is set so the fetch fires once per
-// open instead of on every render.
-
 type DrillCase = {
   id: number;
   assr_no: string;
@@ -605,8 +563,6 @@ function DrillPanel({
   const [err, setErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
-  // Serialise `extra` so the effect re-runs when its values change.
-  // String-key form keeps the equality check stable across re-renders.
   const extraKey = drill.extra
     ? Object.entries(drill.extra)
         .map(([k, v]) => `${k}=${v}`)
@@ -722,16 +678,10 @@ function DrillPanel({
   );
 }
 
-// ── Simple trend chart (CSS bar chart, no deps) ─────────────
-
 function Trend({ data }: { data: AssrMetrics["monthly_trend"] }) {
   const max = Math.max(...data.map((d) => Math.max(d.opened, d.closed)), 1);
   return (
     <div className="flex gap-1.5 h-40">
-      {/* Columns: stretched to full parent height (default `items-stretch`)
-          so the bars area below can use `flex-1` to consume all space minus
-          the month label. The earlier `items-end` + child `h-full` combo
-          collapsed bars to 0 because the column had no height to inherit. */}
       {data.map((d) => {
         const openedH = (d.opened / max) * 100;
         const closedH = (d.closed / max) * 100;
@@ -763,14 +713,6 @@ function Trend({ data }: { data: AssrMetrics["monthly_trend"] }) {
   );
 }
 
-// ── Stage funnel — where open cases sit in the pipeline ─────────
-//
-// Each workflow stage is one row. The bar length is the stage's share
-// of the busiest stage (so the fullest stage anchors the scale); within
-// it the on-track vs SLA-breached split is STACKED (not overlaid) so the
-// red segment reads as "of these, N are late". The busiest stage gets a
-// subtle brass tint as the at-a-glance bottleneck marker.
-
 function StageFunnel({ data }: { data: AssrSummaryV31["stage_funnel"] }) {
   const byStage = new Map(data.map((d) => [d.stage, d]));
   const rows = STAGE_FUNNEL_ORDER.map((stage, idx) => {
@@ -789,7 +731,6 @@ function StageFunnel({ data }: { data: AssrSummaryV31["stage_funnel"] }) {
 
   return (
     <div>
-      {/* Summary strip — the takeaway before scanning rows. */}
       <div className="mb-3 flex flex-wrap items-baseline gap-x-4 gap-y-1">
         <span className="text-[11px] text-ink-muted">
           <b className="text-[17px] font-bold text-ink">{totalOpen}</b> open in pipeline
@@ -869,7 +810,6 @@ function StageFunnel({ data }: { data: AssrSummaryV31["stage_funnel"] }) {
         })}
       </div>
 
-      {/* Legend */}
       <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[10px] text-ink-muted">
         <span className="inline-flex items-center gap-1.5">
           <span className="inline-block h-2 w-2 rounded-sm bg-[#3f6b53]/75" /> On track
@@ -888,8 +828,6 @@ function StageFunnel({ data }: { data: AssrSummaryV31["stage_funnel"] }) {
     </div>
   );
 }
-
-// ── CSAT 13-week rolling trend (line chart) ────────────────────
 
 function CsatTrend({ data }: { data: AssrSummaryV31["csat_trend"] }) {
   const max = 5;

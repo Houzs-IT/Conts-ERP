@@ -1,7 +1,3 @@
-/* Project Monitor: wire types for GET /api/renovation/monitor and the pure
-   helpers the page uses (which rows a tile or flag opens, search, role tabs).
-   Queue rules themselves live on the server (services/renovation/monitor.ts). */
-
 import { api } from "../../../api/client";
 import type { BoardRowV2, PersonRole } from "./simpleApi";
 import type { FlowStepKey } from "../../../vendor/shared/renovation-stages";
@@ -27,7 +23,6 @@ export interface MonitorRow extends BoardRowV2 {
   scheduledTasks: number;
   overdueTasks: number;
   openTasks: number;
-  /** "Works started before: ..." when site works began ahead of the hardware gate items (a warning, never a block) */
   worksBeforeGateText: string | null;
   crewIds: number[];
   openQuotation: { id: string; quoteNo: string; count: number } | null;
@@ -69,7 +64,6 @@ export function isMonitorRole(x: string | null | undefined): x is MonitorRole {
   return ROLE_TABS.some((t) => t.key === x);
 }
 
-/** The tab a person most likely wants first, from their roles in the people list. */
 export function roleTabFor(roles: readonly PersonRole[] | null | undefined): MonitorRole | null {
   if (!roles || roles.length === 0) return null;
   if (roles.includes("boss")) return "boss";
@@ -80,7 +74,6 @@ export function roleTabFor(roles: readonly PersonRole[] | null | undefined): Mon
   return null;
 }
 
-/** What the list under the tiles is showing: a queue, a red flag, a step, a hold, or everything. */
 export type MonitorSelection =
   | { kind: "all" }
   | { kind: "queue"; key: QueueKey }
@@ -112,7 +105,6 @@ export function matchesSelection(r: Pick<MonitorRow, "queues" | "flags" | "step"
   }
 }
 
-/** Every search word must appear in building, unit, project, customer, SO or the people on it. */
 export function matchesSearch(r: Pick<MonitorRow, "code" | "name" | "building" | "unitNo" | "customerName" | "soDocNo" | "sales" | "designer" | "renoPic">, q: string): boolean {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) return true;
@@ -129,7 +121,6 @@ export function selectionLabel(s: MonitorSelection, d: Pick<MonitorData, "queues
   return s.key === "in_defect" ? "In defect" : "On hold";
 }
 
-/** Short reasons a row is in the selected queue, shown on the card / row. */
 export function rowReasons(r: MonitorRow, normPct: Record<FlowStepKey, number> | undefined): string[] {
   const out: string[] = [];
   if (r.queues.includes("sales_payment_behind") && normPct) out.push(`Received ${r.receivedPct ?? 0}% (usual ${normPct[r.step.key]}% at ${r.step.label})`);

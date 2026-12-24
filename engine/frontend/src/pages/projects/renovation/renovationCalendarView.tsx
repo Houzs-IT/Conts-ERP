@@ -1,10 +1,3 @@
-/* Projects > Calendar in renovation mode, laid out like the team's Notion calendar (owner, 16 Oct 2026).
-   Month: a Sunday-first grid, each day holding coloured task cards, a multi-day item one wide card across its
-   days, "+N more" opening the day. Week: one row, taller cards with every detail. Cards are coloured by
-   department (legend = the department chips) and filtered by department, person, my tasks, project and status;
-   every filter and the period live in the URL. On a phone: a list by day with the same cards, filters in a sheet.
-   Data: GET /api/projects/calendar/events?items=1 (renoItems, renoMe). */
-
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { CalendarDays, Check, ChevronLeft, ChevronRight, Circle, SlidersHorizontal } from "lucide-react";
@@ -47,7 +40,6 @@ import {
 
 const EMPTY_ITEMS: RenoCalendarItem[] = [];
 const EMPTY_IDS: number[] = [];
-/** Month view draws this many cards per day before "+N more". */
 const MONTH_LANES = 3;
 
 function useNarrow(): boolean {
@@ -97,10 +89,8 @@ export function RenovationNotionCalendar() {
   const me = q.data?.renoMe ?? EMPTY_IDS;
   const items = useMemo(() => applyRenoFilters(all, filters, me), [all, filters, me]);
 
-  // Names of everyone seen, so a picked person stays named in a period where they have nothing.
   const known = useRef(new Map<number, RenoPerson>());
   for (const i of all) for (const p of i.people ?? []) known.current.set(p.id, p);
-  // Pickers count what the OTHER filters leave, so a choice never hides its own options.
   const people = useMemo(() => peopleOnItems(applyRenoFilters(all, { ...filters, people: [], mine: false }, me)), [all, filters, me]);
   const deptCounts = useMemo(() => {
     const m = new Map<RenoDepartment, number>();
@@ -143,7 +133,6 @@ export function RenovationNotionCalendar() {
     <div>
       <PageHeader eyebrow="Operations · Projects" title="Calendar" dense />
 
-      {/* Toolbar: "October 2026  < Today >", Month / Week, a date jump */}
       <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-2">
         <h2 className="mr-1 min-w-[150px] font-display text-[20px] font-bold leading-tight tracking-tight text-ink" aria-live="polite">{win.label}</h2>
         <div className="inline-flex items-center gap-1">
@@ -329,7 +318,6 @@ function WeekRow({ week, items, byDate, mode, month, today, showHolidays, onOpen
   );
 }
 
-/** Phone: the period as a list of days, each with its cards; empty days left out of a month. */
 function AgendaList({ win, byDate, today, showHolidays, loading, onOpen }: {
   win: ReturnType<typeof renoWindow>;
   byDate: Map<string, RenoCalendarItem[]>;

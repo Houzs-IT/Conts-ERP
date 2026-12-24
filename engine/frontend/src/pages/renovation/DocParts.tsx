@@ -1,6 +1,3 @@
-/* Header form, payment-term (instalment) editor and totals panel shared by the
-   quotation, template and contract screens. */
-
 import { Plus, Trash2 } from 'lucide-react';
 import { RENO_STAGES, STAGE_LABEL } from '../../vendor/shared/renovation-stages';
 import { docTotals, parseMeasureMilli } from '../../vendor/shared/renovation-money';
@@ -26,7 +23,6 @@ export function totalsOfSections(sections: DocSection[], docDiscountSen: number)
 export function HeaderForm({ header, onChange, disabled, brands, brandId, onBrand, hideCustomer, priceLocked, partyElsewhere }: {
   header: DocHeader; onChange: (p: Partial<DocHeader>) => void; disabled?: boolean; brands: BrandProfile[]; brandId: number | null;
   onBrand?: (id: number | null) => void; hideCustomer?: boolean; priceLocked?: boolean;
-  /** The customer, building and unit are edited in the quotation's Customer and property card (mig 0116). */
   partyElsewhere?: boolean;
 }) {
   const set = (k: keyof DocHeader) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => onChange({ [k]: e.target.value } as Partial<DocHeader>);

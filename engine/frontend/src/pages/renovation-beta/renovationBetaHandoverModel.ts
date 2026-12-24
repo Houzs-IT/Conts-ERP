@@ -1,11 +1,8 @@
-/* Pure rules for the handover checklist and the defect queue (TODO item 17). */
-
 import { defectDaysLate } from "./renovationBetaModel";
 import type { CheckItem, HandoverCheck, QueueCheck, QueueDefect, TemplateItem } from "./renovationBetaHandoverApi";
 
 export interface AreaGroup { area: string; items: CheckItem[] }
 
-/** The items under their area, in the template's order; an item with no area sits under "General". */
 export function itemsByArea(items: readonly CheckItem[]): AreaGroup[] {
   const out: AreaGroup[] = [];
   for (const i of items) {
@@ -17,22 +14,18 @@ export function itemsByArea(items: readonly CheckItem[]): AreaGroup[] {
   return out;
 }
 
-/** The open check (at most one), else the newest finished one. */
 export function currentCheck(checks: readonly HandoverCheck[]): HandoverCheck | null {
   return checks.find((k) => !k.completedAt) ?? checks[0] ?? null;
 }
 
-/** "12 of 20 checked · 2 failed" */
 export function progressLine(p: { total: number; checked: number; failed: number }): string {
   return `${p.checked} of ${p.total} checked${p.failed > 0 ? ` · ${p.failed} failed` : ""}`;
 }
 
-/** What a Fail prefills in the defect report: the item and its area. */
 export function failPrefill(i: Pick<CheckItem, "area" | "item" | "note">): { location: string; description: string } {
   return { location: i.area ?? "", description: i.note ? `${i.item}: ${i.note}` : i.item };
 }
 
-/** The rows the template editor sends: blank rows dropped, text trimmed. */
 export function cleanRows(rows: readonly TemplateItem[]): TemplateItem[] {
   const t = (s: string | null): string | null => (s && s.trim() ? s.trim() : null);
   return rows
@@ -40,7 +33,6 @@ export function cleanRows(rows: readonly TemplateItem[]): TemplateItem[] {
     .filter((r) => r.item || r.area || r.criteria);
 }
 
-/** Moves row i up (-1) or down (+1); out of range leaves the list as it is. */
 export function moveRow<T>(rows: readonly T[], i: number, by: -1 | 1): T[] {
   const j = i + by;
   if (i < 0 || i >= rows.length || j < 0 || j >= rows.length) return [...rows];
@@ -48,8 +40,6 @@ export function moveRow<T>(rows: readonly T[], i: number, by: -1 | 1): T[] {
   [out[i], out[j]] = [out[j]!, out[i]!];
   return out;
 }
-
-/* ---------- The defect queue ---------- */
 
 export type QueueTab = "all" | "to_fix" | "check" | "overdue" | "unassigned";
 
@@ -78,7 +68,6 @@ export function tabCounts(defects: readonly QueueDefect[], today: string): Recor
   return out;
 }
 
-/** Words typed in the search box each match on their own: project, customer, area, what is wrong, who fixes it. */
 export function matchesSearch(d: QueueDefect, q: string): boolean {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) return true;
@@ -86,7 +75,6 @@ export function matchesSearch(d: QueueDefect, q: string): boolean {
   return words.every((w) => hay.includes(w));
 }
 
-/** Most overdue first, then the earliest fix-by date (none last), then the oldest. */
 export function sortQueue(defects: readonly QueueDefect[], today: string): QueueDefect[] {
   return [...defects].sort((a, b) =>
     queueDaysLate(b, today) - queueDaysLate(a, today)
@@ -96,7 +84,6 @@ export function sortQueue(defects: readonly QueueDefect[], today: string): Queue
 
 export interface QueueProject { projectId: number; label: string; defects: QueueDefect[]; check: QueueCheck | null }
 
-/** The queue under each project, the project with the most overdue defect first; a project with only an open check is listed too. */
 export function queueByProject(defects: readonly QueueDefect[], checks: readonly QueueCheck[], today: string): QueueProject[] {
   const map = new Map<number, QueueProject>();
   const label = (code: string | null, name: string | null): string => [code, name].filter(Boolean).join(" · ") || "Project";

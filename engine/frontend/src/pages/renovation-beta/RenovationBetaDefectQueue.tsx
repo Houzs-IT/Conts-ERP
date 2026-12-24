@@ -1,8 +1,3 @@
-/* Projects > Defects (TODO item 17, after Hookka's QC pending queue): every open defect of every renovation project in
-   one list, under its project, most overdue first, with the handover checks still open. Tabs: All open, To fix,
-   To check (fixed, waiting for someone to check and close), Overdue, No one named. A row opens the project's Defects
-   tab, where the ticket is worked as before. */
-
 import { useMemo, useState, type ReactElement } from "react";
 import { Link } from "react-router-dom";
 import { CalendarDays, ChevronRight, ClipboardCheck, MapPin, Search, User } from "lucide-react";
@@ -35,7 +30,6 @@ function QueueScreen(): ReactElement {
   const counts = useMemo(() => tabCounts(defects, today), [defects, today]);
   const shown = useMemo(() => defects.filter((d) => inTab(d, tab, today) && matchesSearch(d, search)), [defects, tab, search, today]);
   const checks = q.data?.checks ?? [];
-  // Open checks show with every tab but To check and Overdue, which are about defects only.
   const showChecks = (tab === "all" || tab === "to_fix") && !search.trim();
   const groups = useMemo(() => queueByProject(shown, showChecks ? checks : [], today), [shown, checks, showChecks, today]);
 

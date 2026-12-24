@@ -1,10 +1,3 @@
-/* Project Monitor (/projects?view=monitor): one page instead of the team's Notion
-   panels. Role tabs (Sales, Design, Renovation, Admin, Boss) show tiles that count
-   each queue; a tile or a red flag narrows the project list below; the person
-   filter narrows everything to "my" projects. The site-task calendar sits at the
-   bottom. Everything is read from GET /api/renovation/monitor, one request.
-   State lives in the URL (tab, person, show) so a view can be shared. */
-
 import { createContext, useContext, useMemo, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { AlertTriangle, LayoutList, X } from "lucide-react";
@@ -43,8 +36,6 @@ function Tile({ label, hint, count, active, tone, onClick }: { label: string; hi
 
 const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
 
-/* On the phone app (MobileApp) the desktop document screens are not routes, so
-   source documents show as plain text there; the row still opens the project. */
 const DocLinks = createContext(true);
 
 function DocLink({ to, title, className, children }: { to: string; title?: string; className?: string; children: ReactNode }) {
@@ -182,9 +173,6 @@ function Section({ title, children, actions }: { title: string; children: ReactN
   );
 }
 
-/** `embedded`: inside another screen (the phone app), without the page header;
-    `onOpenProject` replaces navigation to /projects/:id; `docLinks` false shows
-    SO / VO / quotation numbers as text. */
 export function ProjectMonitor({ canWrite, embedded = false, onOpenProject, docLinks = true }: {
   canWrite: boolean; embedded?: boolean; onOpenProject?: (id: number) => void; docLinks?: boolean;
 }) {
