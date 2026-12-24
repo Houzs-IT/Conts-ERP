@@ -94,7 +94,7 @@ export function RenovationPackageEditor(): ReactElement {
           <div className="flex flex-wrap items-center gap-2">
             <KindPill kind={p.kind} /><PackageStatusPill status={p.status} />
             {canEdit && (
-              <DeleteRecordButton recordNo={p.code} noun="package" consequence={`${p.name} and its lines are deleted.`}
+              <DeleteRecordButton recordNo={p.code} noun="package" consequence={`${p.name} and its lines will be deleted.`}
                 path={`/packages/${encodeURIComponent(p.id)}`} onError={setError}
                 onDeleted={() => { draft.clear(); navigate('/scm/renovation/packages', { replace: true }); }} />
             )}

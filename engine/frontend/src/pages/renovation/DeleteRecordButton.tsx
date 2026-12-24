@@ -50,13 +50,16 @@ export function DeleteRecordButton({ recordNo, noun, consequence, path, onDelete
 }
 
 export function DeleteQuotationButton({ quotation, docNo, onDeleted, onError }: {
-  quotation: Pick<QuotationHead, 'id' | 'version'>;
+  quotation: Pick<QuotationHead, 'id' | 'version' | 'currentRev'>;
   docNo: string;
   onDeleted: () => void;
   onError: (message: string) => void;
 }): ReactElement {
+  const consequence = quotation.currentRev > 1
+    ? `All ${quotation.currentRev} revisions will be deleted, including any the customer already received.`
+    : 'This quotation and its lines will be deleted.';
   return (
-    <DeleteRecordButton recordNo={docNo} noun="quotation" consequence="Every revision, line and payment term of this quotation is deleted."
+    <DeleteRecordButton recordNo={docNo} noun="quotation" consequence={consequence}
       path={`/quotations/${quotation.id}?version=${quotation.version}`} onDeleted={onDeleted} onError={onError} />
   );
 }
