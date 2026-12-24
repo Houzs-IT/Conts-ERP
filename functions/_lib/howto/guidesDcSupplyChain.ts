@@ -141,6 +141,7 @@ export const GUIDES: HowToGuide[] = [
     prerequisites: [
       // scm/lib/renovation-so.ts:163,168,173 — accepted, payment terms, every priced line has a product
       'The quotation is "Accepted", has payment terms, and every priced line has a product.',
+      'The full delivery address: address line 1, address line 2, state, city and postcode. It can be on the quotation, on its project, or typed when converting.',
     ],
     who: 'Sales.',
     // engine/backend/src/scm/routes/renovation.ts:170 POST /quotations/:id/convert — PERM.quote (Sales order at edit)
@@ -149,7 +150,7 @@ export const GUIDES: HowToGuide[] = [
     sidebar: 'SUPPLY CHAIN > Sales order > Quotations',
     steps: [
       { do: 'Open SUPPLY CHAIN > Sales order > Quotations and open the accepted quotation.' },
-      { do: 'Click "Convert to sales order".', highlight: 'Convert to sales order', then: 'If anything else is missing, a list shows all of it. If only the customer name or phone is missing, one box asks for what is missing. The sales order is then created from the accepted revision; the quotation is locked and shows the sales order number. Finance\'s journal for the contract is posted after it.' },
+      { do: 'Click "Convert to sales order".', highlight: 'Convert to sales order', then: 'If anything else is missing, a list shows all of it. If only the customer name, phone or delivery address is missing, one box asks for what is missing. The sales order is then created from the accepted revision; the quotation is locked and shows the sales order number. Finance\'s journal for the contract is posted after it.' },
       { do: 'Open the sales order: it lists "Progress billing" (the instalments from the payment terms) and "Variation orders".', page: '/sales/orders' },
     ],
     checkBefore: ['It is the revision the customer signed.', 'The contract total equals the quotation total.'],

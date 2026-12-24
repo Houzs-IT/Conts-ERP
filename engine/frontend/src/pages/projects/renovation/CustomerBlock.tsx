@@ -191,6 +191,7 @@ export interface CustomerBlockProps {
   /** A new sales order: it becomes the project's contract, so it must name the project. */
   isProjectRequired?: boolean;
   isCustomerRequired?: boolean;
+  isAddressRequired?: boolean;
   /** Before migration 0112: no property lists, so the property fields are left out. */
   hideProperty?: boolean;
   /** "columns": Customer and Delivery address on the left, Order information on the right (wide pages). */
@@ -201,7 +202,7 @@ export interface CustomerBlockProps {
 
 export function CustomerBlock({
   mode, value, onChange, lists, project, onPickProject, missing, disabled, lockedKeys, readOnly = false,
-  canChangeSalesperson = true, isNew = false, isProjectRequired = false, isCustomerRequired = true, hideProperty = false, arrangement = "stack", orderInfoFooter,
+  canChangeSalesperson = true, isNew = false, isProjectRequired = false, isCustomerRequired = true, isAddressRequired = true, hideProperty = false, arrangement = "stack", orderInfoFooter,
 }: CustomerBlockProps) {
   const uid = useId();
   const id = (k: string) => `${uid}-${k}`;
@@ -326,21 +327,21 @@ export function CustomerBlock({
   const address = (
     <Section title="Delivery address" fill={arrangement === "columns"}>
       <div className="grid grid-cols-1 gap-x-3 gap-y-3 sm:grid-cols-2">
-        <Cell label={ADDRESS_LINE_1_LABEL} required missing={miss("Address line 1")} className="sm:col-span-2" htmlFor={id("a1")}>
+        <Cell label={ADDRESS_LINE_1_LABEL} required={isAddressRequired} missing={miss("Address line 1")} className="sm:col-span-2" htmlFor={id("a1")}>
           <input id={id("a1")} className={cn(input, miss("Address line 1") && ring)} value={value.address1} disabled={off("address1")}
             placeholder={ADDRESS_LINE_1_PLACEHOLDER} onChange={(e) => set({ address1: e.target.value })} />
         </Cell>
-        <Cell label={ADDRESS_LINE_2_LABEL} required={isNew} missing={miss("Address line 2")} className="sm:col-span-2" htmlFor={id("a2")}>
+        <Cell label={ADDRESS_LINE_2_LABEL} required={isNew && isAddressRequired} missing={miss("Address line 2")} className="sm:col-span-2" htmlFor={id("a2")}>
           <input id={id("a2")} className={cn(input, miss("Address line 2") && ring)} value={value.address2} disabled={off("address2")}
             placeholder={ADDRESS_LINE_2_PLACEHOLDER} onChange={(e) => set({ address2: e.target.value })} />
         </Cell>
-        <Cell label="State" required={isNew} missing={miss("State")}>
+        <Cell label="State" required={isNew && isAddressRequired} missing={miss("State")}>
           <div className={cn(miss("State") && "rounded-md ring-2 ring-err/30")}>
             <StatePicker value={value.state} selectClassName={input} disabled={off("state")}
               onChange={(next) => onChange({ ...value, ...pickState(next), postcode: value.postcode })} />
           </div>
         </Cell>
-        <Cell label="City" required={isNew} missing={miss("City")}>
+        <Cell label="City" required={isNew && isAddressRequired} missing={miss("City")}>
           <div className={cn(miss("City") && "rounded-md ring-2 ring-err/30")}>
             <SearchableSelect className={input} value={value.city} disabled={off("city") || loc.isLoading} ariaLabel="City"
               placeholder={loc.isLoading ? "Loading..." : cityPlaceholder(value.state)}
@@ -348,7 +349,7 @@ export function CustomerBlock({
               onChange={(c) => onChange({ ...value, ...pickCity(rows, triple, c), postcode: value.postcode })} />
           </div>
         </Cell>
-        <Cell label="Postcode" required={isNew} missing={miss("Postcode")} htmlFor={id("postcode")}>
+        <Cell label="Postcode" required={isNew && isAddressRequired} missing={miss("Postcode")} htmlFor={id("postcode")}>
           <input id={id("postcode")} className={cn(input, miss("Postcode") && ring)} value={value.postcode} disabled={off("postcode")} inputMode="numeric"
             autoComplete="postal-code" placeholder="e.g. 05000" onChange={(e) => set({ postcode: e.target.value })} />
         </Cell>

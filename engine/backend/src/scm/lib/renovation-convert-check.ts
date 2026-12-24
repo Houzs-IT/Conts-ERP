@@ -4,6 +4,12 @@ import { RenoError, type RenoDb } from './renovation-db';
 
 export interface ConvertProblem { code: string; message: string }
 
+export interface DeliveryAddress { address1: string; address2: string; state: string; city: string; postcode: string; country: string }
+
+const REQUIRED_ADDRESS_PARTS = [
+  ['address1', 'address line 1'], ['address2', 'address line 2'], ['state', 'state'], ['city', 'city'], ['postcode', 'postcode'],
+] as const satisfies ReadonlyArray<readonly [keyof DeliveryAddress, string]>;
+
 export interface ConvertFacts {
   instalmentCount: number;
   pricedLines: ReadonlyArray<{ itemCode: string | null; description: string }>;
@@ -53,6 +59,11 @@ export function customerProblem(name: string, phone: string): ConvertProblem | n
   if (name && phone) return null;
   const missing = name ? 'phone' : phone ? 'name' : 'name and phone';
   return { code: 'customer_details_missing', message: `Add the customer ${missing}.` };
+}
+
+export function addressProblem(address: DeliveryAddress): ConvertProblem | null {
+  const missingParts = REQUIRED_ADDRESS_PARTS.filter(([part]) => !address[part].trim()).map(([, label]) => label);
+  return missingParts.length ? { code: 'delivery_address_missing', message: `Add the delivery address: ${missingParts.join(', ')}.` } : null;
 }
 
 export function convertChecklist(problems: readonly ConvertProblem[]): string {

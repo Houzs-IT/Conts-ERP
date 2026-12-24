@@ -77,7 +77,7 @@ if (!supplierId) {
 }
 r = await call('POST', `${S}/quotations`, {
   projectId,
-  header: { customerName: `TEST Customer ${run}`, customerPhone: '+60123456789', building: 'TEST Skyline', unitNo: 'A-1-1' },
+  header: { customerName: `TEST Customer ${run}`, customerPhone: '+60123456789', building: 'TEST Skyline', unitNo: 'A-1-1', siteAddress: 'A-1-1 TEST Skyline\nJalan Ampang', state: 'Selangor', city: 'Ampang', postcode: '68000' },
   sections: [
     { heading: 'ELECTRICAL', lines: [{ kind: 'ITEM', itemCode: 'RN-ELECTRICAL', description: 'WIRING WHOLE UNIT', room: 'Living', qty: 1, unitPriceSen: 1_000_000, supplierId, unitCostSen: 600_000 }] },
     { heading: 'STYLING', lines: [{ kind: 'ITEM', itemCode: 'RN-STYLING', description: 'STYLING AND SET UP', room: 'Living', qty: 1, unitPriceSen: 200_000 }] },
