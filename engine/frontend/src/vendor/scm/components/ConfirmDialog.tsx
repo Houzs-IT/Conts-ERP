@@ -52,7 +52,7 @@ const btnBase: CSSProperties = {
   padding: 'var(--space-2) var(--space-4)', borderRadius: 'var(--radius-md)', cursor: 'pointer',
 };
 const ghostBtn: CSSProperties = { ...btnBase, border: '1px solid var(--line)', background: 'var(--c-paper)', color: 'var(--c-ink)' };
-const primaryBtn: CSSProperties = { ...btnBase, border: '1px solid var(--c-orange)', background: 'var(--c-orange)', color: '#fff' };
+const primaryBtn: CSSProperties = { ...btnBase, border: '1px solid var(--c-orange)', background: 'var(--c-orange)', color: 'var(--fg-on-orange)' };
 const dangerBtn: CSSProperties = { ...btnBase, border: '1px solid var(--c-danger, #c0392b)', background: 'var(--c-danger, #c0392b)', color: '#fff' };
 
 export type ConfirmOpts = {

@@ -43,6 +43,7 @@ import { resolveSizeInfo } from '../../vendor/scm/lib/size-info';
 import styles from './ProductModelDetail.module.css';
 import { SkeletonDetailPage } from '../../vendor/scm/components/Skeleton';
 import { useConfirm } from '../../vendor/scm/components/ConfirmDialog';
+import { deactivateSkuConfirm } from './products/deactivateSkuConfirm';
 import { useNotify } from '../../vendor/scm/components/NotifyDialog';
 import { sortByText } from '../../vendor/scm/lib/sort-options';
 import { PhotoGallery as ProductModelPhotoGallery } from '../../components/scm-v2/PhotoGallery';
@@ -749,7 +750,11 @@ export const ProductModelDetail = ({
                     className={`${styles.statusPill} ${sku.status === 'ACTIVE' ? styles.active : styles.inactive}`}
                     style={{ cursor: 'pointer', border: '1px solid rgb(var(--eng-border))' }}
                     disabled={statusMut.isPending}
-                    onClick={() => statusMut.mutate({ id: sku.id, status: sku.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE' })}
+                    onClick={async () => {
+                      const isActive = sku.status === 'ACTIVE';
+                      if (isActive && !(await askConfirm(deactivateSkuConfirm(sku.code)))) return;
+                      statusMut.mutate({ id: sku.id, status: isActive ? 'INACTIVE' : 'ACTIVE' });
+                    }}
                     title={sku.status === 'ACTIVE'
                       ? 'Click to deactivate · removes from SO/PO picker'
                       : 'Click to activate · returns to SO/PO picker'}

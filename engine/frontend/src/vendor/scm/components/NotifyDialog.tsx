@@ -47,7 +47,7 @@ const btnBase: CSSProperties = {
   fontFamily: 'var(--font-button)', fontSize: 'var(--fs-13)', fontWeight: 700,
   padding: 'var(--space-2) var(--space-4)', borderRadius: 'var(--radius-md)', cursor: 'pointer',
 };
-const primaryBtn: CSSProperties = { ...btnBase, border: '1px solid var(--c-orange)', background: 'var(--c-orange)', color: '#fff' };
+const primaryBtn: CSSProperties = { ...btnBase, border: '1px solid var(--c-orange)', background: 'var(--c-orange)', color: 'var(--fg-on-orange)' };
 
 export type NotifyOpts = {
   title: string;

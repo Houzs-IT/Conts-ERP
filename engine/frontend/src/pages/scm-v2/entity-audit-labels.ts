@@ -152,3 +152,8 @@ export const STOCK_ADJUSTMENT_AUDIT_LABELS: AuditLabelDictionary = {
   fields: { ...STOCK_ADJUSTMENT_FIELDS, unitCostSen: 'Unit cost' },
   moneyFields: new Set(['unitCostSen']),
 };
+
+export const SKU_AUDIT_LABELS: AuditLabelDictionary = {
+  actions: { CREATE: 'Created SKU', UPDATE: 'Changed status' },
+  fields: { status: 'Status' },
+};
