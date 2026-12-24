@@ -253,7 +253,7 @@ export function SaveAsPackageDialog({ docNo, defaultName, sections, open, onClos
         await queryClient.invalidateQueries({ queryKey: pkgKeys.one(target.id) });
         onSaved(target.id, target.code, openIt, true);
       } else {
-        const created = await createPackage({ kind, code: code.trim(), name: name.trim(), status: 'DRAFT', sections: packageSectionsToSave(live, ticked, kind), fromSoDocNo: docNo });
+        const created = await createPackage({ kind, code: code.trim(), name: name.trim(), status: 'ACTIVE', sections: packageSectionsToSave(live, ticked, kind), fromSoDocNo: docNo });
         await queryClient.invalidateQueries({ queryKey: pkgKeys.list });
         onSaved(created.id, created.code, openIt, false);
       }
@@ -280,7 +280,7 @@ export function SaveAsPackageDialog({ docNo, defaultName, sections, open, onClos
             </button>
           ))}
         </div>
-        <p className="text-[12.5px] text-ink-secondary">Tick the areas and lines to keep. Quantities, options, remarks and SLA days are copied; prices are not kept (each line takes the SKU Master price when it is used).{isReplace ? '' : ' It is saved as a draft.'}</p>
+        <p className="text-[12.5px] text-ink-secondary">Tick the areas and lines to keep. Quantities, options, remarks and SLA days are copied; prices are not kept (each line takes the SKU Master price when it is used).{isReplace ? '' : ' It is ready to add to a quotation straight away.'}</p>
         <ErrorBanner error={error} />
         {isReplace ? (
           <div className="space-y-2">
@@ -321,7 +321,8 @@ export function SaveAsPackageDialog({ docNo, defaultName, sections, open, onClos
                         <td className="pl-2"><input type="checkbox" aria-label={`Keep ${l.itemCode}`} checked={Boolean(ticked[`${si}_${li}`])} onChange={(e) => setTicked({ ...ticked, [`${si}_${li}`]: e.target.checked })} /></td>
                         <td className="py-1.5 font-mono text-[12px] font-semibold">{l.itemCode}</td>
                         <td>{l.description}</td>
-                        <td className="pr-3 text-right tabular-nums">{l.qty}</td>
+                        {/* A measured line is 1 piece of its size: show the size it keeps (2.5 FT), not the 1. */}
+                        <td className="pr-3 text-right tabular-nums">{l.measure ? `${Number(l.measure)} ${l.measureUom ?? ''}`.trim() : l.qty}</td>
                       </tr>
                     ))}
                   </SectionRows>

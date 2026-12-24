@@ -2527,7 +2527,7 @@ export const SalesOrderDetail = () => {
                 <Button variant="secondary" icon={<FileDown size={14} />} onClick={() => setIsSavingPackage(true)}>Save as package</Button>
                 <SaveAsPackageDialog docNo={contractQ.data.docNo} defaultName={`${contractQ.data.header.building || contractQ.data.debtorName} ${contractQ.data.header.unitNo}`.trim()}
                   sections={contractQ.data.sections} open={isSavingPackage} onClose={() => setIsSavingPackage(false)}
-                  onSaved={(id, code, openIt, replaced) => { setIsSavingPackage(false); if (openIt) navigate(`/scm/renovation/packages/${id}`); else void notify({ title: replaced ? `Lines in ${code} replaced` : `${code} saved as a draft package`, tone: 'info' }); }} />
+                  onSaved={(id, code, openIt, replaced) => { setIsSavingPackage(false); if (openIt) navigate(`/scm/renovation/packages/${id}`); else void notify({ title: replaced ? `Lines in ${code} replaced` : `${code} saved as a package, ready to use`, tone: 'info' }); }} />
               </>
             )}
             {isEditing ? (

@@ -23,11 +23,13 @@ export function totalsOfSections(sections: DocSection[], docDiscountSen: number)
   })), docDiscountSen);
 }
 
-export function HeaderForm({ header, onChange, disabled, brands, brandId, onBrand, hideCustomer, priceLocked, partyElsewhere }: {
+export function HeaderForm({ header, onChange, disabled, brands, brandId, onBrand, hideCustomer, priceLocked, partyElsewhere, discountAsLine }: {
   header: DocHeader; onChange: (p: Partial<DocHeader>) => void; disabled?: boolean; brands: BrandProfile[]; brandId: number | null;
   onBrand?: (id: number | null) => void; hideCustomer?: boolean; priceLocked?: boolean;
   /** The customer, building and unit are edited in the quotation's Customer and property card (mig 0116). */
   partyElsewhere?: boolean;
+  /** The quotation editor types the total discount as a Discount line, so it has no field of its own here. */
+  discountAsLine?: boolean;
 }) {
   const set = (k: keyof DocHeader) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => onChange({ [k]: e.target.value } as Partial<DocHeader>);
   return (
@@ -52,10 +54,12 @@ export function HeaderForm({ header, onChange, disabled, brands, brandId, onBran
           {PRINT_FORMAT_LIST.map((f) => <option key={f} value={f}>{PRINT_FORMATS[f].label}</option>)}
         </select>
       </Field>
-      <Field label="Document discount" hint={priceLocked ? 'Changed through a variation order' : 'e.g. showroom discount'}>
-        <MoneyInput value={header.docDiscountSen} disabled={disabled || priceLocked} onChange={(v) => onChange({ docDiscountSen: v ?? 0 })} />
-      </Field>
-      <Field label="Discount label"><input className={inputCls} disabled={disabled} value={header.docDiscountLabel} onChange={set('docDiscountLabel')} placeholder="SHOW ROOM DISCOUNT" /></Field>
+      {!discountAsLine && (<>
+        <Field label="Total discount" hint={priceLocked ? 'Changed through a variation order' : 'Taken off the whole total, e.g. showroom discount'}>
+          <MoneyInput value={header.docDiscountSen} disabled={disabled || priceLocked} onChange={(v) => onChange({ docDiscountSen: v ?? 0 })} />
+        </Field>
+        <Field label="Discount label"><input className={inputCls} disabled={disabled} value={header.docDiscountLabel} onChange={set('docDiscountLabel')} placeholder="SHOW ROOM DISCOUNT" /></Field>
+      </>)}
       <Field label="Intro sentence" className="sm:col-span-2 lg:col-span-4">
         <input className={inputCls} disabled={disabled} value={header.intro ?? ''} onChange={(e) => onChange({ intro: e.target.value || null })} placeholder="Letterhead default" />
       </Field>
@@ -154,7 +158,7 @@ export function TotalsCard({ sections, docDiscountSen, extra }: { sections: DocS
       <dl className="space-y-1.5 text-[13px]">
         <div className="flex justify-between"><dt className="text-ink-secondary">List total</dt><dd className="tabular-nums">{rm(t.listSen)}</dd></div>
         <div className="flex justify-between"><dt className="text-ink-secondary">Line discounts / FOC</dt><dd className="tabular-nums">{rm(t.listSen - t.netSen)}</dd></div>
-        {t.docDiscountSen > 0 && <div className="flex justify-between"><dt className="text-ink-secondary">Document discount</dt><dd className="tabular-nums">- {rm(t.docDiscountSen)}</dd></div>}
+        {t.docDiscountSen > 0 && <div className="flex justify-between"><dt className="text-ink-secondary">Total discount</dt><dd className="tabular-nums">- {rm(t.docDiscountSen)}</dd></div>}
         <div className="flex justify-between border-t border-border-subtle pt-1.5 text-[15px] font-semibold"><dt>Final total</dt><dd className="tabular-nums">{rm(t.finalSen)}</dd></div>
         {t.overriddenLines > 0 && <div className="rounded bg-warning-bg px-2 py-1 text-[12px] text-warning-text">{t.overriddenLines} line(s) carry a typed amount that differs from measure x rate (marked *).</div>}
         {extra}

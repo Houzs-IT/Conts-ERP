@@ -123,7 +123,7 @@ export function QuotationActions({ view, canQuote, editable, sections, header, i
       {error && <div className="basis-full"><ErrorBanner error={error} onClose={() => setError(null)} /></div>}
       <SaveAsPackageDialog docNo={revision.docNo} defaultName={`${header.building || header.customerName} ${header.unitNo}`.trim()} sections={sections}
         open={isSavingPackage} onClose={() => setIsSavingPackage(false)}
-        onSaved={(id, code, openIt, replaced) => { setIsSavingPackage(false); toast.success(replaced ? `Lines in ${code} replaced.` : `${code} saved as a draft package.`); if (openIt) navigate(`/scm/renovation/packages/${id}`); }} />
+        onSaved={(id, code, openIt, replaced) => { setIsSavingPackage(false); toast.success(replaced ? `Lines in ${code} replaced.` : `${code} saved as a package, ready to use.`); if (openIt) navigate(`/scm/renovation/packages/${id}`); }} />
       <QuotationSoPrint open={printOpen} onClose={() => setPrintOpen(false)} docNo={revision.docNo} status={quotation.status} header={header} sections={sections}
         instalments={instalments} brand={brand} />
     </>
@@ -161,7 +161,7 @@ export function QuotationCards({ view, canQuote, editable, sections, header, onH
     <div className="grid grid-cols-1 gap-3 xl:grid-cols-[1fr_300px]">
       <div className="min-w-0 space-y-3">
         <Card title="Quotation details">
-          <HeaderForm header={header} disabled={!editable} brands={[]} brandId={brandId} partyElsewhere onChange={onHeader} />
+          <HeaderForm header={header} disabled={!editable} brands={[]} brandId={brandId} partyElsewhere discountAsLine onChange={onHeader} />
         </Card>
         <Card title="Payment terms">
           <InstalmentEditor rows={instalments} disabled={!editable} terms={(terms.data?.templates ?? []).filter((t) => t.brandId == null || t.brandId === brandId)}

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import type { DocHeader, DocLine, DocSection } from '../../lib/renovation/api';
 import { lineAmounts } from '../../vendor/shared/renovation-money';
 import { headerFromParty } from '../renovation/QuotationCustomerCard';
-import { blockFromQuote, discountFields, discountLinesToHeader, grossSen, packageIntoForm, partyFromBlock, withoutPackageRows, qtyFields, quotationLines, sectionsFromForm, seedQuoteForm } from './renovationQuotationForm';
+import { blockFromQuote, discountFields, discountIntoForm, discountLinesToHeader, grossSen, packageIntoForm, partyFromBlock, withoutPackageRows, qtyFields, quotationLines, sectionsFromForm, seedQuoteForm } from './renovationQuotationForm';
 
 const line = (p: Partial<DocLine> = {}): DocLine => ({
   kind: 'ITEM', room: '', itemCode: 'RN-DESIGN', description: 'Design fee', qty: 2, measure: null, measureUom: null, uom: 'UNIT', unitPriceSen: 10000, listPriceSen: 12000,
@@ -236,5 +236,30 @@ describe('a discount typed in RM on a quotation line (CONTS-0150)', () => {
   test('an amount typed by hand that is far from the percent is still marked', () => {
     const a = lineAmounts({ kind: 'ITEM', qty: 1, measureMilli: null, measureUom: null, uom: 'UNIT', unitPriceSen: 105000, isFoc: false, discountBp: 0, amountOverrideSen: 90000 });
     expect(a.overridden).toBe(true);
+  });
+});
+
+describe('the total discount reopens as its Discount line (staff, 24 Dec 2026)', () => {
+  let n = 0;
+  const rid = () => `d${++n}`;
+  const emptySeed = { rooms: ['Living hall'], lineRoom: {}, lines: [] };
+
+  test('a saved total discount comes back as a Discount line in the last room, and saves back to the same discount', () => {
+    const seeded = discountIntoForm(emptySeed, { docDiscountSen: 25000, docDiscountLabel: 'SHOWROOM DISCOUNT' }, rid);
+    expect(seeded.lines).toHaveLength(1);
+    expect(seeded.lines[0]).toMatchObject({ itemCode: 'RENO-DISCOUNT', description: 'SHOWROOM DISCOUNT', qty: 1, unitPriceSen: -25000 });
+    expect(seeded.lineRoom[seeded.lines[0].rid]).toBe('Living hall');
+    const sections = sectionsFromForm(seeded.rooms, seeded.lines, seeded.lineRoom, { lines: {}, openedDiscountSen: {}, rooms: {} });
+    const back = discountLinesToHeader(sections, { docDiscountSen: 0, docDiscountLabel: '' });
+    expect([back.docDiscountSen, back.docDiscountLabel]).toEqual([25000, 'SHOWROOM DISCOUNT']);
+  });
+
+  test('removing the Discount line removes the discount', () => {
+    const back = discountLinesToHeader([], { docDiscountSen: 0, docDiscountLabel: '' });
+    expect(back.docDiscountSen).toBe(0);
+  });
+
+  test('no total discount adds no line', () => {
+    expect(discountIntoForm(emptySeed, { docDiscountSen: 0, docDiscountLabel: '' }, rid)).toBe(emptySeed);
   });
 });

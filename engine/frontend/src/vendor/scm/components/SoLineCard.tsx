@@ -45,9 +45,11 @@ import {
   useModelAllowedOptionsByCode,
   useSkuCategoryByCode,
   useSkuPhotoThumbByCode,
+  useSkuUomByCode,
   type MfgProductRow,
   type SpecialAddonRow,
 } from '../lib/mfg-products-queries';
+import { isMeasuredUom } from '../lib/so-line-measure';
 import { cleanPastedSearchText, exactProductMatch } from '../lib/product-search-text';
 import { useFabricTrackingsLite, useFabricColoursSearch, type FabricLite, type FabricColourRow } from '../lib/fabric-queries';
 import { useFabricLibrary } from '../lib/queries';
@@ -212,6 +214,7 @@ const SoLineCardInner = ({
   compact = false,
   actions,
   decimalQty = false,
+  followSkuUnit = false,
   quotationPhotos = false,
 }: {
   index:     number;
@@ -298,6 +301,9 @@ const SoLineCardInner = ({
   actions?: ReactNode;
   /** Quotation only: Qty takes up to 3 decimals (5.5 FT), saved as the line's measure. SO lines stay whole numbers. */
   decimalQty?: boolean;
+  /** A line picked while its SKU sold per UNIT keeps that unit; once the SKU sells by length or area, its qty takes a
+      decimal and the line moves to the SKU's unit (staff, 24 Dec 2026: changed to FT in Products, still "whole numbers"). */
+  followSkuUnit?: boolean;
   quotationPhotos?: boolean;
 }) => {
   const notify = useNotify();
@@ -424,6 +430,9 @@ const SoLineCardInner = ({
      right configurator the moment it's opened — not only future lines. */
   const skuCategoryQ = useSkuCategoryByCode(draft.itemCode || undefined);
   const skuPhotoThumbUrl = useSkuPhotoThumbByCode(draft.itemCode || undefined).data ?? null;
+  const skuUomNow = useSkuUomByCode(followSkuUnit ? draft.itemCode || undefined : undefined).data ?? null;
+  const skuNowMeasured = followSkuUnit && !isMeasuredUom(draft.uom) && isMeasuredUom(skuUomNow);
+  const qtyTakesDecimal = decimalQty || skuNowMeasured;
   const resolvedCategory = String((picked ? variantCategoryOf(picked.category, picked.sub_category) : '') || (skuCategoryQ.data ?? '')).toLowerCase();
   const category = resolvedCategory || draft.itemGroup.toLowerCase();
 
@@ -1197,17 +1206,20 @@ const SoLineCardInner = ({
              beside it is typed (Houzs DEV-62). */}
         <NumberInput
           sign="unsigned"
-          decimal={decimalQty}
+          decimal={qtyTakesDecimal}
           step={1}
           min={1}
           className={styles.numericInput}
           value={draft.qty === 0 ? null : draft.qty}
           disabled={!isEditing}
-          onValueChange={(n) => onChange({ qty: n == null ? 0 : Math.round(n * 1000) / 1000 })}
+          onValueChange={(n) => {
+            const qty = n == null ? 0 : Math.round(n * 1000) / 1000;
+            onChange({ qty, ...(skuNowMeasured && skuUomNow && !Number.isInteger(qty) ? { uom: skuUomNow } : {}) });
+          }}
           onBlur={() => { if (draft.qty <= 0) onChange({ qty: 1 }); }}
           onDecimalRefused={() => void notify({
             title: 'Whole numbers only',
-            body: `${draft.description || draft.itemCode || 'This item'} is sold per ${draft.uom || 'UNIT'}, so its qty is a whole number. Only an item sold by length or area (FT, M, SQFT...) takes a qty like 2.5; to sell this one by the foot, change its unit to FT in Products.`,
+            body: `${draft.description || draft.itemCode || 'This item'} is sold per ${skuUomNow || draft.uom || 'UNIT'}, so its qty is a whole number. Only an item sold by length or area (FT, M, SQFT...) takes a qty like 2.5; to sell this one by the foot, change its unit to FT in Procurement > Products (open the item, Unit).`,
             tone: 'info',
           })}
         />
