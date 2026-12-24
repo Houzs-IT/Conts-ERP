@@ -1,0 +1,42 @@
+# Reports who can reach which tables (row-level security, public API roles, views, login roles), run by hand from the
+# Actions tab. Read-only: scripts/check-rls-posture.mjs sends one SELECT over the catalogue and changes nothing.
+# These logs are public, so the report is printed sealed. Make a key first and paste the public half it prints:
+#   node scripts/check-rls-posture.mjs --new-key=<private key file, kept out of the repository>
+# then read the report with:
+#   gh run view <run id> --log | node scripts/check-rls-posture.mjs --open=<private key file>
+# Green means the check ran, whatever it found. Red means there is no report.
+name: Check database access
+on:
+  workflow_dispatch:
+    inputs:
+      database:
+        description: which database to check
+        required: true
+        default: production
+        type: choice
+        options: [production, staging]
+      report_key:
+        description: public key the report is sealed to
+        required: true
+permissions:
+  contents: read
+concurrency: check-database-access
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Its own step, so package install scripts never see the connection string.
+      - run: npm ci --no-audit --no-fund
+      - name: Check
+        env:
+          DATABASE_URL: ${{ inputs.database == 'staging' && secrets.STAGING_DB_URL || secrets.PROD_DB_URL }}
+          REF: ${{ inputs.database == 'staging' && 'ecgyrmblqfxvbfjlqkdq' || 'cweomoenhsjvsxfsmiiw' }}
+          REPORT_KEY: ${{ inputs.report_key }}
+        run: |
+          case "$DATABASE_URL" in *"$REF"*) ;; *) echo "::error::The connection string is not set, or is not the project chosen"; exit 1;; esac
+          node scripts/check-rls-posture.mjs
