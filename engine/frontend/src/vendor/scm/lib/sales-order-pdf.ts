@@ -534,7 +534,7 @@ export async function renderSalesOrderInto(
      ask: the owner should see what was taken off the whole). */
   const docDiscountLines = timetable ? [] : listed.filter((it) => it.item_code === DOC_DISCOUNT_CODE);
   const itemRows = listed.filter((it) => it.item_code !== DOC_DISCOUNT_CODE);
-  const docDiscountSen = -docDiscountLines.reduce((sum, it) => sum + Number(it.total_sen ?? 0), 0);
+  const docDiscountSen = -docDiscountLines.reduce((sum, it) => sum + Number(it.total_sen), 0);
   const orderedItems = rooms
     ? roomOrdered(itemRows, rooms)
     : orderSofaModuleRowsWithinBuilds(
