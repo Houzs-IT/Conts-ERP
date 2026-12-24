@@ -2660,6 +2660,11 @@ export const SalesOrderDetail = () => {
               </Button>
               <Button variant="primary"
                 onClick={async () => {
+                  /* Confirm checks the saved order, not this form: while editing, what is on screen may not be saved. */
+                  if (isEditing) {
+                    void notify({ title: 'Save your changes first', body: editBlockingProblems.length > 0 ? 'The order cannot be saved yet. Tap the red "Can\'t save" button to see what to fix, press Save, then confirm.' : 'Press Save, then confirm the order.', tone: 'error' });
+                    return;
+                  }
                   if (!(printLayoutState.renoMode ? await confirmRenovationDraft(header) : await askConfirm({
                     title: `Confirm ${header.doc_no}?`,
                     body: 'This turns the draft into a live, confirmed sales order — it will appear in MRP / PO / DO flows and KPIs.',
