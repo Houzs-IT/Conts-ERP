@@ -22,6 +22,7 @@ import { escapeForOr } from '../lib/postgrest-search';
 import { paginateAll } from '../lib/paginate-all';
 import { findSkuUsage, usageCheckFailedBody } from '../lib/sku-usage';
 import { SKU_NEVER_DELETED, skusAreNeverDeleted } from '../lib/sku-never-deleted';
+import { applyCompanySides, parseCompanySide, writeCompanySide } from '../lib/sku-company-side';
 import { productToBindingPatch, type ProductSeatCost } from '../lib/cost-anchor-sync';
 import { autoDeriveEnabled, mergeRetailOntoDerivedSeatGrid } from '../lib/auto-derive-cost';
 import { resolveProductCostAnchor, comparableCostSen, type SupplierBindingCost } from '../lib/derive-product-cost-from-suppliers';
@@ -333,6 +334,10 @@ export const listMfgProductsHandler = async (c: AppContext) => {
      commander price edit shows within a minute. Follows the existing
      `private, max-age` header convention used elsewhere in this router. */
   // The SKU Master's all-status view changes as people edit it: never cached.
+  /* SKUs by company (lib/sku-company-side): each row says its company, and a caller on one company does not see the
+     other company's. A read that fails leaves the list as it is: the limit is about what is offered, not a secret. */
+  let shown: Array<Record<string, unknown>> = products;
+  try { shown = await applyCompanySides(c, activeCompanyId(c) ?? null, products); } catch (e) { console.error('[mfg-products] company side', e); }
   c.header('cache-control', allStatuses ? 'no-store' : 'private, max-age=60');
   /* Multi-company (fix/so-product-company-scope): the 60s PRIVATE cache is keyed
      by URL only, but the ACTIVE company travels in the X-Company-Id REQUEST header
@@ -345,7 +350,7 @@ export const listMfgProductsHandler = async (c: AppContext) => {
      stale one. Vary partitions the private cache per active company so a switch
      misses and refetches the correct list. See BUG-HISTORY.md 2026-07-19. */
   c.header('vary', 'X-Company-Id');
-  return c.json(pickLimit != null ? { products, more, ...(wantTotal ? { total: count ?? products.length } : {}) } : { products });
+  return c.json(pickLimit != null ? { products: shown, more, ...(wantTotal ? { total: (count ?? products.length) - (products.length - shown.length) } : {}) } : { products: shown });
 };
 mfgProducts.get('/', listMfgProductsHandler);
 
@@ -1062,6 +1067,8 @@ export const patchMfgProductHandler = async (c: AppContext) => {
     pieces?: unknown;
     seatHeightPrices?: Array<{ height: string; priceSen: number; tier?: 'PRICE_1' | 'PRICE_2' | 'PRICE_3'; sellingPriceSen?: number }>;
     branding?: string | null;
+    /** The company the SKU belongs to (lib/sku-company-side): 'conts', 'dream_crafter', or null for both. */
+    companySide?: string | null;
     /** PR #87 — per-SKU active toggle. Commander uses this from the Model
         detail "SKU variants" table to mark individual SKUs as no longer sold
         without having to delete the row (preserves stock + history). */
@@ -1298,6 +1305,14 @@ export const patchMfgProductHandler = async (c: AppContext) => {
   const touchesSellingSetup = priceChanges.length > 0 || body.includedAddons !== undefined || body.defaultFreeGifts !== undefined;
   if (!isConfigWriter && touchesSellingSetup) return c.json(SKU_PRICE_REFUSAL, 403);
 
+  if (body.companySide !== undefined) {
+    const side = parseCompanySide(body.companySide);
+    if (side === 'invalid') return c.json({ error: 'invalid_company', reason: 'Company must be The Conts, Dream Crafter or both.' }, 400);
+    if (!(await writeCompanySide(c, co.companyId, String(id), side))) {
+      return c.json({ error: 'company_not_ready', reason: 'Choosing a company for a SKU is not switched on yet: the database update for it has not been applied.' }, 409);
+    }
+    if (Object.keys(updates).length === 1) return c.json({ ok: true, changed: 1 });
+  }
   if (Object.keys(updates).length === 1) {
     // only updated_at — nothing meaningful to write
     return c.json({ ok: true, changed: 0 });

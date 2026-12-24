@@ -15,7 +15,7 @@
  */
 import { AREAS } from './access';
 import { ACTIONS_SETTING_KEY, ACTION_TTL_MS } from './mcpActions';
-import { CATALOG, DAILY_LIMITS, HIGH_SWITCH_KEY, MODULE_LABELS, WRITE_MODULES, moduleSwitchKey, type WriteModule } from './mcpCatalog';
+import { CATALOG, HIGH_SWITCH_KEY, MODULE_LABELS, WRITE_MODULES, moduleSwitchKey, type WriteModule } from './mcpCatalog';
 import { MCP_ACTION_HEADER, MCP_INNER_HEADER } from './mcpInner';
 import { WRITE_ACTIONS, WRITE_ACTION_LABELS, writeSettingKey, type WriteAction } from './mcpWrite';
 
@@ -107,14 +107,13 @@ export interface Readiness { actions: boolean; named: boolean; catalog: boolean 
 export const availableSwitches = (r: Readiness): SwitchDef[] =>
   !r.actions ? [] : SWITCHES.filter(s => s.group === 'main' || (s.group === 'named' ? r.named : r.catalog));
 
-/** The overview's `actions`: the main switch, the daily limits and one row per write switch. */
+/** The overview's `actions`: the main switch and one row per write switch. There is no daily ceiling to report
+ *  (owner 25 Dec 2026): what the page states instead is the confirmation and the approval, which did not change. */
 export function actionsState(r: Readiness, on: ReadonlySet<string>) {
   const list = availableSwitches(r).filter(s => s.group !== 'main');
   return {
     ready: r.actions,
     enabled: r.actions && on.has(MAIN_SWITCH_KEY),
-    perDay: DAILY_LIMITS.normal,
-    perDayHigh: DAILY_LIMITS.high,
     confirmMinutes: ACTION_TTL_MS / 60_000,
     list: list.map(s => ({ key: s.key, label: s.label, name: s.name, changes: s.changes, needs: s.needs, isHighRisk: s.isHighRisk, enabled: on.has(s.key) })),
   };

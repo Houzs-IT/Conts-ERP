@@ -166,6 +166,8 @@ export type MfgProductRow = {
   photoCount?: number;
   mainSupplierId?: string | null;
   mainSupplierName?: string | null;
+  /** The company the SKU belongs to; null or absent: both companies. */
+  companySide?: 'conts' | 'dream_crafter' | null;
   mainCostSen?: number | null;
   supplierCount?: number;
   /** withMain only: every bound supplier's own SKU code for this item. */
@@ -285,17 +287,20 @@ export const SKU_PICKER_LIMIT = 50;
    code order, plus whether there are more, instead of the whole catalogue loading into every picker. The same
    fields as matchesProductQuery (code, name, description, barcode). Disabled until there is something to ask:
    a search of 2+ characters, or a category. */
-export function useMfgProductSearch(opts: { search: string; category?: string; enabled?: boolean; limit?: number }) {
+export function useMfgProductSearch(opts: { search: string; category?: string; enabled?: boolean; limit?: number; withMain?: boolean }) {
   const search = opts.search.trim();
   const category = opts.category ?? '';
   const limit = opts.limit ?? SKU_PICKER_LIMIT;
   const ready = search.length >= 2 || category !== '';
+  const withMain = opts.withMain === true;
   return useQuery({
-    queryKey: ['mfg-products', activeCompanyKey(), 'picker', category || 'all', search, limit],
+    queryKey: ['mfg-products', activeCompanyKey(), 'picker', category || 'all', search, limit, withMain ? 'main' : ''],
     queryFn: async ({ signal }) => {
       const params = new URLSearchParams({ limit: String(limit) });
       if (search.length >= 2) params.set('search', search);
       if (category) params.set('category', category);
+      /* The main supplier rides along for the SO picker's details (staff, 24 Dec 2026); its cost only reaches cost viewers. */
+      if (withMain) params.set('withMain', '1');
       return authedFetch<{ products: MfgProductRow[]; more?: boolean }>(`/mfg-products?${params.toString()}`, { signal });
     },
     enabled: (opts.enabled ?? true) && ready,
@@ -342,6 +347,8 @@ export type MfgProductCatalogPatch = {
   status?: 'ACTIVE' | 'INACTIVE';
   name?: string;
   description?: string;
+  /** The company the SKU belongs to: 'conts', 'dream_crafter', or null for both (staff list 24 Dec 2026). */
+  companySide?: 'conts' | 'dream_crafter' | null;
 };
 export function useUpdateMfgProductCatalog() {
   const qc = useQueryClient();

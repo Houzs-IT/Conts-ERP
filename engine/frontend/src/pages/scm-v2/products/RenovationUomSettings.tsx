@@ -30,7 +30,7 @@ export function RenovationUomSettings({ onClose }: { onClose: () => void }) {
   const units = catalog.uoms;
   const busy = add.isPending || update.isPending || remove.isPending;
 
-  const patch = (code: string, p: { label?: string; sortOrder?: number; active?: boolean }) =>
+  const patch = (code: string, p: { label?: string; printLabel?: string; sortOrder?: number; active?: boolean }) =>
     update.mutateAsync({ code, ...p }).catch((e) => { setError(errText(e)); throw e; });
 
   const rename = (u: UomDef, label: string) => {
@@ -38,6 +38,14 @@ export function RenovationUomSettings({ onClose }: { onClose: () => void }) {
     if (!next || next === u.label) return;
     setError(null);
     void patch(u.code, { label: next }).catch(() => {});
+  };
+
+  /* The word printed beside the qty on quotations and orders (owner, 24 Dec 2026). */
+  const reprint = (u: UomDef, printed: string) => {
+    const next = printed.trim();
+    if (!next || next === u.printLabel) return;
+    setError(null);
+    void patch(u.code, { printLabel: next }).catch(() => {});
   };
 
   const move = async (i: number, dir: -1 | 1) => {
@@ -80,7 +88,7 @@ export function RenovationUomSettings({ onClose }: { onClose: () => void }) {
         <div className={`${styles.drawerBody} space-y-4`}>
           <p className="text-[12px] text-ink-secondary">
             {editable
-              ? 'Hidden units stay on the SKUs and quotation lines that already have them, but cannot be picked for new ones. A unit you added can be deleted while nothing uses it.'
+              ? 'The short box is the word printed beside the qty on quotations and orders (for example LS for a lump sum); change it here and every print follows. Hidden units stay on the SKUs and quotation lines that already have them, but cannot be picked for new ones. A unit you added can be deleted while nothing uses it.'
               : 'You can view this list. Changing it needs permission to edit products.'}
           </p>
           {catalog.query.error && (
@@ -95,7 +103,20 @@ export function RenovationUomSettings({ onClose }: { onClose: () => void }) {
               return (
                 <li key={u.code} className={`flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 ${hidden ? 'bg-surface-2' : ''}`}>
                   <div className="flex w-[72px] shrink-0 flex-col items-start gap-1">
-                    <span className="font-money text-[12px] font-semibold" title="What prints on documents">{u.printLabel}</span>
+                    {editable ? (
+                      <input
+                        aria-label={`Printed word for ${u.label}`}
+                        title="What prints beside the qty on quotations and orders"
+                        defaultValue={u.printLabel}
+                        key={u.printLabel}
+                        maxLength={12}
+                        className={`${styles.fieldInput} w-[72px] font-money text-[12px] font-semibold`}
+                        onBlur={(e) => reprint(u, e.target.value)}
+                        onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
+                      />
+                    ) : (
+                      <span className="font-money text-[12px] font-semibold" title="What prints on documents">{u.printLabel}</span>
+                    )}
                     {u.measure && <span className="rounded-full bg-primary-soft px-2 py-0.5 text-[11px] font-semibold text-primary">Measured</span>}
                     {hidden && <span className="rounded-full bg-surface px-2 py-0.5 text-[11px] font-semibold text-ink-secondary">Hidden</span>}
                   </div>

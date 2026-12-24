@@ -32,6 +32,8 @@ export interface RemovalCard {
   readonly afterwards: string;
   /** The row as it is now, and what each field becomes: removed, staying, or the value this action sends. */
   readonly rows: readonly { readonly field: string; readonly now: unknown; readonly after: unknown }[];
+  /** A whole-set replace: what the same write saves, beside what it takes away. */
+  readonly saves?: readonly { readonly field: string; readonly now: unknown; readonly after: unknown }[];
 }
 
 export const PERMANENT_LINE = 'Gone for good: once this is approved it cannot be found again in the ERP.';
@@ -76,7 +78,7 @@ const show = (v: unknown) => (v === undefined ? '(not shown)' : v === null || v 
  * The card for a whole-set replace: the rows of the read that the sent list leaves out are the ones that go, each
  * named with its own fields. `goes` is computed by the caller, which is the only place that has both lists.
  */
-export function removalSetCard(removal: RemovalRule, goes: readonly Record<string, unknown>[]): RemovalCard {
+export function removalSetCard(removal: RemovalRule, goes: readonly Record<string, unknown>[], saves: RemovalCard['saves'] = []): RemovalCard {
   const rows = goes.map(r => ({
     field: String(r[removal.set!.key] ?? '(no ' + removal.set!.key + ')'),
     now: removalFields(r).filter(f => f.field !== removal.set!.key).map(f => `${f.field}: ${show(f.now)}`).join(', ') || '(no other field)',
@@ -95,6 +97,7 @@ export function removalSetCard(removal: RemovalRule, goes: readonly Record<strin
         removal.set!.scopeNote ? `Not touched: ${removal.set!.scopeNote}` : '',
       ].filter(Boolean).join(' '),
     rows,
+    ...(saves.length ? { saves } : {}),
   };
 }
 
@@ -122,6 +125,7 @@ export function removalSummaryLines(card: RemovalCard, label: string): string[] 
     `This takes away: ${card.takes} (${label}).`,
     card.afterwards,
     ...card.rows.map(r => `${r.field}: ${show(r.now)} -> ${show(r.after)}`),
+    ...(card.saves?.length ? ['And this saves:', ...card.saves.map(r => `${r.field}: ${show(r.now)} -> ${show(r.after)}`)] : []),
   ];
 }
 

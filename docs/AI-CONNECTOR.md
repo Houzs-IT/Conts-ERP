@@ -212,8 +212,47 @@ over the whole catalogue rather than for these three by name.
 
 Nothing is on until management turns it on, in System > AI Connector: one switch per module
 (`mcp.write.<module>`), plus `mcp.write.high` for every high action, plus the main "Allow AI actions". A high action
-needs both its module and the high switch, at proposal and again at Approve. Each person has a daily limit of 30
-normal and 10 high actions.
+needs both its module and the high switch, at proposal and again at Approve.
+
+### How many rows one lookup reads
+
+A lookup with `all_pages` stops at 5,000 rows or 50 pages and says so when it stopped early. The Dream Crafter connector
+stops at 2,000 rows or 40 pages.
+
+### No daily ceiling on actions (25 Dec 2026)
+
+There is no limit on how many actions a person may confirm in a day, normal or high-risk. It was 30 normal and 10
+high-risk per person per 24 hours; the owner asked for it to go. It is removed, not set to a very high number.
+
+What still holds each action back:
+
+- the person's yes in the chat, every time; Approve in the ERP for every high-risk action and anything sent outside
+- each yes or Approve does one action, once; a proposal lapses after 10 minutes, an approval after 24 hours
+- the switches, the closed actions, the removal cards and the red line
+
+Lookups have no daily limit either (it was 3,000 in 24 hours). One limit stays: 60 connector calls a minute per person
+(`mcpMore.ts`), against a runaway loop. Proposing and confirming are connector calls too, so they count toward it.
+The Dream Crafter connector is separate and follows the same rule (`DREAM-CRAFTER-AI-CONNECTOR.md`).
+
+## Bulk actions list the records first (25 Dec 2026)
+
+Some opened actions work out for themselves what they write (a payout, a payroll run, a cleaning plan, a new price for
+many units), so their card could only say what was sent. For 20 of them (`PREVIEWED`, `functions/_lib/mcpCatalog.ts`)
+the connector now does a trial run first: the action's own handler runs as the person, inside one database transaction
+that is always rolled back, and the card lists every record it would change, before and after, in the chat and on the
+approval page. At Approve it is worked out again, and the real run is kept only when it changes exactly those records.
+
+- It opens nothing. An action that was shut stays shut.
+- During a trial run nothing can leave: calls to other systems, storage, emails and messages are refused.
+- Where the list cannot be made (the action reaches another system or sends something, or it changes more than 200
+  records) the card says why and shows what is sent, as before.
+- If the ERP refuses, or nothing would change, or rows would be deleted that nobody vetted, it is not proposed.
+- Amounts, bank numbers and guest contacts in the list are masked for the person's role, as in every reading.
+
+`get_file` also gives the screens' own exports (`report:reservations`, `report:expenses_report`, `report:statement`)
+to a person whose role sees the amounts and guest contacts in them. The payouts bank file is blocked.
+
+Checked by `src/lib/mcpPreview.test.mjs` and, on a throwaway database, `scripts/api-checks/mcp-preview.mjs`.
 
 ## Where the code is
 
@@ -240,3 +279,14 @@ Migration 0536 adds `mcp_feedback` (one row per report) and four call-log fields
 `error_class` and `client_version`. Tokens, emails, IC, phone and account numbers and amounts are removed from the
 question before it is stored; a name typed into a question or search is not. The text is cleared after 180 days by the
 daily job. Until 0536 is applied the log is written as before and the tool says it is not set up yet.
+
+## The drill (26 Dec 2026)
+
+`src/lib/mcpDrillMatrix.test.mjs` (The Conts) and `engine/backend/tests/mcpDrillMatrix.test.ts` (Dream Crafter) take
+every open action from the catalogue through each way it can go wrong: no permission, a switched-off part, a record that
+is gone or was changed meanwhile, a second yes, a late yes, a refusal by the ERP, a failure half-way, wrong or missing
+fields. A stand-in answers; nothing real is read, written or sent. An action added later is drilled at once, and one the
+test cannot drive fails it: give it a sample in `SAMPLES` rather than leaving it out.
+
+A whole-list replace (`removal.set`) names its list with `list`, the rows it is asked to remove with `named`, and what it
+saves with `saves`. The card shows both what goes and what is saved, and refuses a row it cannot show.

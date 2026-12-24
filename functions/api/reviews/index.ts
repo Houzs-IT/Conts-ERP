@@ -34,6 +34,9 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   if (reply === 'needs_reply') where.push('v.reply IS NULL');
   else if (reply === 'replied') where.push('v.reply IS NOT NULL');
   else if (reply === 'not_posted') where.push(`v.reply_push_state = 'failed'`);
+  // One review, however old (the AI Connector's card).
+  const id = url.searchParams.get('id');
+  if (id) { where.push('v.id = ?'); args.push(id); }
   const channel = url.searchParams.get('channel');
   if (channel && CHANNELS.includes(channel)) { where.push('v.channel = ?'); args.push(channel); }
   const unitId = url.searchParams.get('unitId');

@@ -325,14 +325,13 @@ test('xlsx: a valid zip with the workbook parts, header, numbers and RM', async 
   assert.equal(Object.keys(unzip(bytes)).length, 6);
 });
 
-test('rate limit: per minute, per day, and the count query', () => {
-  assert.equal(M.RATE_PER_DAY, 3000);
+test('rate limit: 60 a minute, no daily limit (owner, 25 Dec 2026), closed when the count is unknown', () => {
   assert.equal(M.RATE_PER_MINUTE, 60);
-  assert.equal(M.limitVerdict({ minute: 59, day: 2999 }), null);
-  assert.match(M.limitVerdict({ minute: 60, day: 100 }), /^Too many requests — wait a minute/);
-  assert.match(M.limitVerdict({ minute: 0, day: 3000 }), /^Daily limit reached: 3000/);
-  assert.match(M.limitVerdict({ minute: 61, day: 3000 }), /^Daily limit reached/);
-  assert.equal(M.limitVerdict({ minute: 2, day: 2 }, 2, 10) !== null, true);
+  assert.equal(M.MAX_BATCH, 20);
+  assert.equal(M.limitVerdict(59), null, 'the 60th call goes');
+  assert.match(M.limitVerdict(60), /^Too many requests — wait a minute/, 'the 61st does not');
+  assert.equal(M.limitVerdict(null), M.LIMIT_UNKNOWN_TEXT, 'fail closed');
+  assert.equal(M.RATE_PER_DAY, undefined);
   assert.match(M.RATE_SQL, /status IS DISTINCT FROM 429/);
 });
 
@@ -354,20 +353,8 @@ test('rate limit count on a real Postgres (PGlite) with the 0378 table and index
   await add('u1', 5_000, 429); // a refused-for-limit call is not counted
   await add('u2', 1_000, 200);
   const q = M.RATE_SQL.replace(/\?/g, (() => { let i = 0; return () => `$${++i}`; })());
-  const r = (await pg.query(q, [at(60_000), 'u1', at(24 * 3600_000)])).rows[0];
-  assert.deepEqual({ minute: Number(r.minute), day: Number(r.day) }, { minute: 3, day: 5 });
-  // The door's version: both counts as scalar subqueries in one statement (mcpStore resolveAccessToken withCounts).
-  const door = (await pg.query(`SELECT (${M.RATE_COUNT_SQL("'u1'").replace('?', '$1')}) AS minute, (${M.RATE_COUNT_SQL("'u1'").replace('?', '$2')}) AS day`, [at(60_000), at(24 * 3600_000)])).rows[0];
-  assert.deepEqual({ minute: Number(door.minute), day: Number(door.day) }, { minute: 3, day: 5 });
+  const r = (await pg.query(q, ['u1', at(60_000)])).rows[0];
+  assert.equal(Number(r.minute), 3);
   await pg.close();
 });
 
-test('rate limit: 60 a minute, 3000 a day per person, each call of a batch counted, closed when the counts are unknown (security review)', () => {
-  assert.equal(M.RATE_PER_MINUTE, 60);
-  assert.equal(M.RATE_PER_DAY, 3000);
-  assert.equal(M.MAX_BATCH, 20);
-  assert.equal(M.rateDecision({ minute: 40, day: 100 }, 19), null, 'the 60th call goes');
-  assert.match(M.rateDecision({ minute: 40, day: 100 }, 20), /Too many requests/, 'the 61st, inside one batch, does not');
-  assert.match(M.rateDecision({ minute: 0, day: 2990 }, 10), /Daily limit/);
-  assert.equal(M.rateDecision(null, 0), M.LIMIT_UNKNOWN_TEXT, 'fail closed');
-});

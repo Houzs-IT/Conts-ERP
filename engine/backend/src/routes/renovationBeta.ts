@@ -324,6 +324,21 @@ app.post("/defects/:defectId/close", requirePermission("projects.write"), (c) =>
 
 // ── Drawings: sent to the customer, approved by the customer ─────────────
 
+/* One drawing with its sent and approval record as it is now (AI connector gap brief, 16 Dec 2026: shown before "sent"
+   or "approved" and checked again at approval). The same page access and company as the project workspace. */
+app.get("/design-files/:fileId", requirePageAccess("projects.list"), async (c) => {
+  const fileId = parseId(c.req.param("fileId"));
+  if (!fileId) return c.json({ error: "invalid_id" }, 400);
+  const f = await designFileOf(c, fileId);
+  if (!f) return c.json({ error: "not_found" }, 404);
+  const review = await db(c).prepare(
+    `SELECT sent_on::text AS sent_on, resent_on::text AS resent_on, due_on::text AS due_on, approved_on::text AS approved_on, approved_by_name, approval_note,
+            ${TS("updated_at")} AS updated_at
+       FROM project_design_file_reviews WHERE file_id = ?`,
+  ).bind(fileId).first();
+  return c.json({ file: { ...f, review } });
+});
+
 app.post("/design-files/:fileId/sent", requirePermission("projects.write"), async (c) => {
   const fileId = parseId(c.req.param("fileId"));
   if (!fileId) return c.json({ error: "invalid_id" }, 400);

@@ -90,7 +90,7 @@ export function TurnAllSwitches({ a, busy, onWorking, reload }: { a: ActionsStat
             ))}
           </ul>
           {turningOn ? (
-            <p className="mt-3">High-risk actions still need Approve on this page. Every action still uses the person's own permissions, needs their yes, and counts toward the daily limits.</p>
+            <p className="mt-3">High-risk actions still need Approve on this page. Every action still uses the person's own permissions, and needs their yes.</p>
           ) : (
             <p className="mt-3">The AI can then only look things up.</p>
           )}

@@ -26,7 +26,7 @@ function ModuleRow({ row, isMainOn, disabled, onSet }: { row: ActionSwitch; isMa
   );
 }
 
-/* Conts: card 1 "Allow AI actions" (main switch, Turn all on / off, the daily limits) and card 2 "AI write actions" (one
+/* Conts: card 1 "Allow AI actions" (main switch, Turn all on / off) and card 2 "AI write actions" (one
    row per module, then High-risk actions). Every single switch is disabled while one is saving or Turn all runs. */
 export function AiActionSwitches({ a, reload }: { a: ActionsState; reload: () => void }) {
   const toast = useToast();
@@ -49,7 +49,7 @@ export function AiActionSwitches({ a, reload }: { a: ActionsState; reload: () =>
     <>
       <Section
         title="Allow AI actions"
-        sub={`The main switch. While it is off, the AI can only look things up. Off by default. Each change is shown to the person first (before and after) and needs their yes; one confirmation does one change, valid ${a.confirmMinutes} minutes. At most ${a.perDay} confirmed actions per person a day, ${a.perDayHigh} of them high-risk. Every action is in the lookups list and in the Audit trail as AI Connector.`}
+        sub={`The main switch. While it is off, the AI can only look things up. Off by default. Each change is shown to the person first (before and after) and needs their yes; one confirmation does one change, valid ${a.confirmMinutes} minutes. Every action is in the lookups list and in the Audit trail as AI Connector.`}
         right={
           <div className="flex flex-wrap items-start justify-end gap-3">
             <Switch label="Allow AI actions" checked={a.enabled} disabled={busy} onChange={(enabled) => void setSwitch(MAIN_SWITCH, enabled)} />

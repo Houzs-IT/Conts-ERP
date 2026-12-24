@@ -763,6 +763,17 @@ async function runQuickVo(
 
 renovation.get('/sales-orders/:docNo/po-flags', handle(null, async (c, { sqlRead }) => c.json({ flags: await listPoFlags(sqlRead, param(c, 'docNo')) })));
 
+/* One flag as it is now, this company only (AI connector gap brief, 16 Dec 2026: shown before "resolve" and checked again
+   at approval). The same open read as the order's flag list above. */
+renovation.get('/po-flags/:id', handle(null, async (c, { sqlRead }) => {
+  const flag = (await sqlRead.q(
+    `select id, action, new_qty, status, note, created_at::text as created_at, resolved_at::text as resolved_at, resolved_by
+       from scm.reno_po_line_flags where id = $1 and company_id = $2`,
+    [param(c, 'id'), actorOf(c).companyId],
+  )).at(0);
+  return flag ? c.json({ flag }) : c.json({ error: 'flag_not_found', message: 'That flag does not exist.' }, 404);
+}));
+
 renovation.post('/po-flags/:id/resolve', handle(PERM.poSplit, async (c, { tx }) => {
   await tx((db) => resolvePoFlag(db, actorOf(c), param(c, 'id')));
   return c.json({ ok: true });
@@ -783,6 +794,19 @@ renovation.put('/purchase-orders/:poId/schedule', handle(PERM.poSplit, async (c,
 renovation.post('/purchase-orders/:poId/schedule/default', handle(PERM.poSplit, async (c, { tx }) => {
   await tx((db) => applyDefaultPoSchedule(db, actorOf(c), param(c, 'poId')));
   return c.json({ ok: true }, 201);
+}));
+
+/* One instalment as the PO's schedule shows it now, with its PO (AI connector gap brief, 16 Dec 2026: shown before
+   "release" or "record a payment" and checked again at approval). The same read, permission and company as the
+   schedule above; an instalment of another company is not found. */
+renovation.get('/po-instalments/:id', handle(null, async (c, { sqlRead }) => {
+  const companyId = actorOf(c).companyId;
+  const inst = (await sqlRead.q<{ purchase_order_id: string }>(
+    `select purchase_order_id from scm.reno_po_instalments where id = $1 and company_id = $2`, [param(c, 'id'), companyId])).at(0);
+  if (!inst) return c.json({ error: 'instalment_not_found', message: 'That instalment does not exist.' }, 404);
+  const view = await readPoSchedule(sqlRead, inst.purchase_order_id, companyId);
+  const instalment = view.instalments.find((i) => i.id === param(c, 'id'));
+  return instalment ? c.json({ po: view.po, instalment }) : c.json({ error: 'instalment_not_found', message: 'That instalment does not exist.' }, 404);
 }));
 
 renovation.post('/po-instalments/:id/release', handle(PERM.bill, async (c, { tx }) => {

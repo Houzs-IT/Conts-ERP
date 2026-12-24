@@ -698,8 +698,8 @@ function documentDeps(k: InnerCaller, token: string, portal: string, who: McpIde
 async function writeTool(k: InnerCaller, id: McpIdentity, token: string, name: string, args: Record<string, unknown>): Promise<Outcome> {
   const ad = contsWriteAdapter({
     env: k.env,
-    read: async (path): Promise<ReadResult> => {
-      const v = await readAs(k, token, path, undefined);
+    read: async (path, query): Promise<ReadResult> => {
+      const v = await readAs(k, token, path, query);
       return v.ok ? { ok: true, status: v.status, value: v.value } : { ok: false, status: v.status, message: v.message };
     },
     write: (method, path, body, permitId) => innerWrite(k, token, method, path, body, permitId),

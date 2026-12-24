@@ -179,11 +179,13 @@ export function RenovationSkuDrawer({ row, onClose, onOpenSuppliers }: { row: Mf
   const [group, setGroup] = useState<CatalogGroup>(storedGroup);
   const [sub, setSub] = useState<string | null>(row.sub_category ?? null);
   const [uom, setUom] = useState(row.uom ?? 'UNIT');
+  const [side, setSide] = useState<'conts' | 'dream_crafter' | null>(row.companySide ?? null);
   const [error, setError] = useState<string | null>(null);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
 
   const catChanged = group !== storedGroup || (sub ?? null) !== (row.sub_category ?? null);
-  const dirty = name.trim() !== row.name || catChanged || uom !== (row.uom ?? 'UNIT');
+  const sideChanged = side !== (row.companySide ?? null);
+  const dirty = name.trim() !== row.name || catChanged || uom !== (row.uom ?? 'UNIT') || sideChanged;
 
   const run = (patch: MfgProductCatalogPatch & { id: string }, done: string) => {
     setError(null);
@@ -202,6 +204,7 @@ export function RenovationSkuDrawer({ row, onClose, onOpenSuppliers }: { row: Mf
         // A legacy category moves to the group code only when the user changes the pick.
         ...(catChanged ? { category: group as MfgCategory, subCategory: sub } : {}),
         ...(uom !== (row.uom ?? 'UNIT') ? { uom } : {}),
+        ...(sideChanged ? { companySide: side } : {}),
       },
       `${row.code} saved.`,
     );
@@ -238,6 +241,15 @@ export function RenovationSkuDrawer({ row, onClose, onOpenSuppliers }: { row: Mf
             <label className={styles.field}>
               <span className={styles.fieldLabel}>Unit</span>
               <UomSelect value={uom} onChange={setUom} keep={row.uom} />
+            </label>
+            {/* Who is offered this SKU: staff on the other company do not see it (staff list 24 Dec 2026). */}
+            <label className={styles.field}>
+              <span className={styles.fieldLabel}>Company</span>
+              <select aria-label="Company" className={styles.fieldInput} value={side ?? ''} onChange={(e) => setSide(e.target.value === 'conts' || e.target.value === 'dream_crafter' ? e.target.value : null)}>
+                <option value="">Both companies</option>
+                <option value="conts">The Conts only</option>
+                <option value="dream_crafter">Dream Crafter only</option>
+              </select>
             </label>
           </section>
           {error && <p role="alert" className="text-[12px] text-red-700">{error}</p>}

@@ -7,7 +7,7 @@
  * stripping). The only writes are confirm_action's, through the ERP's own endpoints as the person, fenced by the
  * write catalog entry a single-use permit names (mcpCatalog.ts, mcpActions.ts, mcpInner.ts, functions/api/_middleware.ts).
  */
-import { seesFrom, serverFault } from './mcpRedact';
+import { SEES_NOTHING, type Sees, redactForRole, seesFrom, serverFault } from './mcpRedact';
 import { type Env, audit } from './db';
 import { sessionState } from './auth';
 import { accessFor, levelAt, refusalFor } from './access';
@@ -17,16 +17,18 @@ import { scmEngineConfigured } from './scmEngine';
 import {
   ACTIONS_OFF, NAMED_ENTRY, conflictText, outsideRecipients, proposeEmail, proposeMeeting, reservationFlow,
   statementFlow, stayMonths, unitOwner, validConfirmationId, type EmailPayload, type MeetingDirectory, type MeetingPayload,
+  NOT_OPEN_TEXT, settledAnswer,
 } from './mcpActions';
 import { parseFetchId } from './mcpQuick';
 import {
-  actionsEnabled, armPending, catalogSwitches, cancelPendingAction, changeReady, confirmedInLastDay, consumePendingChange, createPendingChange, peekPending, consumePendingAction, createPendingAction, finishPendingAction, mcpActionsReady,
+  actionsEnabled, armPending, catalogSwitches, cancelPendingAction, changeReady, consumePendingChange, createPendingChange, peekPending, consumePendingAction, settledAction, createPendingAction, finishPendingAction, mcpActionsReady,
   peekPendingKind, writeKindsReady, writeSwitches, type McpIdentity,
 } from './mcpStore';
 import { confirmWrite, proposeWrite, runMailReply, type WriteDeps } from './mcpWrite';
-import { OUTSIDE_APPROVAL_NOTE, RELAYED_REASON, approvalReplyText, catalogEntry, fenceAdmits, dailyLimitRefusal, payloadTextRefusal, switchRefusal } from './mcpCatalog';
+import { OUTSIDE_APPROVAL_NOTE, RELAYED_REASON, approvalReplyText, catalogEntry, fenceAdmits, payloadTextRefusal, switchRefusal } from './mcpCatalog';
 import { CHANGE_TOOL_NAMES, confirmChange, runChangeTool, type ChangeDeps, type ChangeOutcome } from './mcpChange';
 import { BAD_PART, filePart, partArg, safeName, type FileItem } from './mcpFileParts';
+import { dryRun } from './mcpPreview';
 import { TEXT_TOO_LARGE, scrubTextFile } from './mcpGetDocument';
 
 /** A tool's content: text, or a file itself (mcpFileParts.ts): an image item, or a resource with its bytes as a blob. */
@@ -53,13 +55,23 @@ const enc = encodeURIComponent;
 
 /** One request through the API in-process as the person (mcpDispatch.ts). A write carries the action id the middleware
  *  needs a permit for; nothing else can make one. */
-async function inner(c: ToolCtx, method: string, path: string, o: { body?: unknown; actionId?: string } = {}): Promise<Response> {
+async function inner(c: ToolCtx, method: string, path: string, o: { body?: unknown; actionId?: string; env?: Env } = {}): Promise<Response> {
   const headers: Record<string, string> = {
     authorization: `Bearer ${c.token}`, [MCP_INNER_HEADER]: mcpInnerSecret(), accept: 'application/json', 'user-agent': 'Conts AI Connector',
   };
   if (o.actionId) { headers[MCP_ACTION_HEADER] = o.actionId; headers['idempotency-key'] = `mcp-${o.actionId}`; }
   if (o.body !== undefined) headers['content-type'] = 'application/json';
-  return dispatchRequest(new Request(c.origin + path, { method, headers, body: o.body === undefined ? undefined : JSON.stringify(o.body) }), c.env, c.waitUntil);
+  // A dry run (mcpPreview.ts) passes its own env, the rolled-back transaction, and keeps no work for after the answer.
+  return dispatchRequest(new Request(c.origin + path, { method, headers, body: o.body === undefined ? undefined : JSON.stringify(o.body) }), o.env ?? c.env, o.env ? () => {} : c.waitUntil);
+}
+
+/** What the person sees (mcpRedact.ts seesFrom); levels that cannot be read see nothing extra. */
+export async function seesOf(c: ToolCtx): Promise<Sees> {
+  const gate = gateFor(c.env, c.id.user.id);
+  try {
+    const [f, g] = await Promise.all([gate.level('finance'), gate.level('guests')]);
+    return seesFrom(c.id.user.role, f, g);
+  } catch (e) { console.error('AI Connector: levels could not be read; masking', e); return SEES_NOTHING; }
 }
 
 /** Who a named action runs as, and how: the connector (its token, a single-use permit per call) or, for an action
@@ -295,7 +307,6 @@ export function writeDeps(c: ToolCtx): WriteDeps {
     peekPending: id => peekPendingKind(c.env, id, c.id.tokenId, uid),
     consumePending: id => consumePendingAction(c.env, id, c.id.tokenId, uid),
     finishPending: (id, outcome, result) => finishPendingAction(c.env, id, outcome, result),
-    confirmedToday: () => confirmedInLastDay(c.env, uid),
     write: async (actionId, req) => {
       grantActionPermit(actionId, { userId: uid, entryId: NAMED_ENTRY[req.fence], method: req.method, path: req.path, fence: req.fence });
       const res = await inner(c, req.method, req.path, { body: req.body, actionId });
@@ -331,7 +342,6 @@ export function changeDeps(c: ToolCtx): ChangeDeps {
     arm: id => armPending(c.env, id, c.id.tokenId, uid),
     consumePending: id => consumePendingChange(c.env, id, c.id.tokenId, uid),
     finishPending: (id, outcome, result) => finishPendingAction(c.env, id, outcome, result),
-    confirmedToday: () => confirmedInLastDay(c.env, uid),
     write: async (actionId, req) => {
       grantActionPermit(actionId, { userId: uid, entryId: req.entryId, method: req.method, path: req.path });
       const res = await inner(c, req.method, req.path, { body: req.body, actionId });
@@ -339,10 +349,20 @@ export function changeDeps(c: ToolCtx): ChangeDeps {
     },
     audit: row => audit(c.env, { actorId: uid, actorLabel: c.id.user.fullName, ...row, source: 'ai_connector' }),
     origin: c.origin,
+    // The same permit and in-process call as the write, in a transaction that is rolled back. The rows are masked for
+    // the person's role as every read is; the key is of the rows as they are.
+    preview: async (req, commitKey) => {
+      const r = await dryRun(c.env, env => {
+        const actionId = `preview-${crypto.randomUUID()}`;
+        grantActionPermit(actionId, { userId: uid, entryId: req.entryId, method: req.method, path: req.path });
+        return inner(c, req.method, req.path, { body: req.body, actionId, env });
+      }, commitKey);
+      return r.ok ? { ...r, changes: redactForRole(r.changes, await seesOf(c), req.path).value as typeof r.changes } : r;
+    },
   };
 }
 
-const changeOutcome = (o: ChangeOutcome): Outcome => (o.ok ? done(o.body ?? {}, o.target) : refuse(o.message ?? 'Not done.', o.status, o.target, o.status === 403 ? 'action off' : o.status === 429 ? 'daily limit' : ''));
+const changeOutcome = (o: ChangeOutcome): Outcome => (o.ok ? done(o.body ?? {}, o.target) : refuse(o.message ?? 'Not done.', o.status, o.target, o.status === 403 ? 'action off' : o.status === 429 ? 'rate limited' : ''));
 
 async function proposeWriteTool(c: ToolCtx, name: 'propose_mail_reply' | 'propose_note', args: Record<string, unknown>): Promise<Outcome> {
   if (!(await mcpActionsReady(c.env))) return refuse('AI actions are not set up on this system yet (its database update, migration 0380, has not been applied).', 503, name, 'not set up');
@@ -354,6 +374,14 @@ async function confirmTool(c: ToolCtx, args: Record<string, unknown>): Promise<O
   const cid = String(args.confirmationId ?? '').trim();
   const target = `confirm ${cid.slice(0, 40)}`;
   if (!validConfirmationId(cid)) return refuse('Give the confirmationId a propose_ tool returned.', 400, target, 'invalid');
+  // Used before by this same person on this same connection: the stored outcome, never a second run.
+  if (await mcpActionsReady(c.env)) {
+    const past = await settledAction(c.env, cid, c.id.tokenId, c.id.user.id);
+    if (past) {
+      const a = settledAnswer(past);
+      return a.ok ? done({ done: true, alreadyConfirmed: true, message: a.message }, target) : refuse(a.message, 409, target, 'confirmed before');
+    }
+  }
   // A catalog change (mcpChange.ts): its switches, tier and fence; a high-risk one only goes for approval in the ERP. Null: a named action.
   if (await mcpActionsReady(c.env)) {
     const ch = await confirmChange(changeDeps(c), cid);
@@ -372,17 +400,14 @@ async function confirmTool(c: ToolCtx, args: Record<string, unknown>): Promise<O
     if (peek && (peek.kind === 'meeting' || peek.kind === 'email') && peek.tier === 'high') {
       if (peek.armed) return refuse('This already waits for approval in the ERP. Nothing more can be done from the chat: the person approves or rejects it on System > AI Connector, "AI actions waiting for your approval".', 409, target, 'awaiting approval');
       const expiresAt = await armPending(c.env, cid, c.id.tokenId, c.id.user.id);
-      if (!expiresAt) return refuse('That confirmation is not open: it was already used or cancelled, lapsed after 10 minutes, or belongs to another connection. Propose it again.', 404, target, 'not open');
+      if (!expiresAt) return refuse(NOT_OPEN_TEXT, 404, target, 'not open');
       await auditNamed(c.env, c.id.user.id, c.id.user.fullName, 'ai_connector.sent_for_approval', cid, { kind: peek.kind, expiresAt, ...namedFacts(peek.kind, peek.payload) });
       const message = approvalReplyText(c.origin, expiresAt, 'it goes outside the company');
       return done({ done: false, awaitingApproval: true, expiresAt, message }, `sent for approval ${target}`);
     }
   }
-  const limit = dailyLimitRefusal('normal', await confirmedInLastDay(c.env, c.id.user.id));
-  if (limit) return refuse(limit, 429, target, 'daily limit');
   const row = await consumePendingAction(c.env, cid, c.id.tokenId, c.id.user.id);
-  if (row === 'limit') return refuse(dailyLimitRefusal('normal', { normal: Infinity, high: Infinity }) ?? 'Daily limit reached.', 429, target, 'daily limit');
-  if (!row) return refuse('That confirmation is not open: it was already used or cancelled, lapsed after 10 minutes, or belongs to another connection. Propose it again.', 404, target, 'not open');
+  if (!row) return refuse(NOT_OPEN_TEXT, 404, target, 'not open');
   const first = row.summary.split('\n')[0].slice(0, 120);
   const t = `confirm ${row.kind}: ${row.kind === 'email' ? targetOfEmail(row.payload as EmailPayload) : first}`;
   let r: { ok: boolean; message: string };

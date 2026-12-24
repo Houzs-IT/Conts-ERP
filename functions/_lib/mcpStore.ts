@@ -13,9 +13,9 @@
 import { type Env, all, one, run, nowIso, transaction } from './db';
 import { hasColumn } from './auth';
 import { ACTIONS_SETTING_KEY, ACTION_KINDS, ACTION_TTL_MS, PENDING_SQL, type ActionKind } from './mcpActions';
-import { APPROVAL_TTL_MS, DAILY_LIMITS, HIGH_SWITCH_KEY, SWITCH_KEYS, WRITE_MODULES, moduleSwitchKey, type WriteModule } from './mcpCatalog';
+import { APPROVAL_TTL_MS, HIGH_SWITCH_KEY, SWITCH_KEYS, WRITE_MODULES, moduleSwitchKey, type WriteModule } from './mcpCatalog';
 import { WRITE_ACTIONS, writeSettingKey, type WriteAction } from './mcpWrite';
-import { RATE_COUNT_SQL, RATE_LIMITED_STATUS, RATE_SQL, limitVerdict } from './mcpMore';
+import { RATE_LIMITED_STATUS, RATE_SQL, limitVerdict } from './mcpMore';
 import type { FeedbackStore } from './mcpWrongAnswer';
 
 export const MCP_TOKEN_PREFIX = 'ctmcp_';
@@ -179,22 +179,17 @@ export async function refreshTokens(env: Env, refreshToken: string, clientId: st
  *  a desk account, and an admin or approved. One query. Null for anything else, including a database without 0378. */
 export interface McpIdentity {
   tokenId: string; clientId: string; user: { id: string; email: string; fullName: string; role: string };
-  /** With `withCounts`: the person's tool calls in the last minute / 24 hours, read in the same query (rate limit). */
-  recent?: { minute: number; day: number };
 }
-export async function resolveAccessToken(env: Env, token: string, withCounts = false): Promise<McpIdentity | null> {
+export async function resolveAccessToken(env: Env, token: string): Promise<McpIdentity | null> {
   if (!token.startsWith(MCP_TOKEN_PREFIX) || token.length > 200) return null;
   try {
     if (!(await mcpReady(env))) return null;
-    const now = Date.now();
-    // The rate limit's counts ride along in the door's one query (round 3, speed): no second round trip per call.
-    const counts = withCounts ? `, (${RATE_COUNT_SQL('u.id')}) AS minute, (${RATE_COUNT_SQL('u.id')}) AS day` : '';
-    const r = await one<{ id: string; client_id: string; last_used_at: string | null; user_id: string; email: string; full_name: string; role: string; is_active: number; approved: boolean; minute?: number; day?: number }>(env,
+    const r = await one<{ id: string; client_id: string; last_used_at: string | null; user_id: string; email: string; full_name: string; role: string; is_active: number; approved: boolean }>(env,
       `SELECT t.id, t.client_id, t.last_used_at, u.id AS user_id, u.email, u.full_name, u.role, u.is_active,
-              EXISTS (SELECT 1 FROM mcp_access a WHERE a.user_id = u.id) AS approved${counts}
+              EXISTS (SELECT 1 FROM mcp_access a WHERE a.user_id = u.id) AS approved
          FROM mcp_tokens t JOIN users u ON u.id = t.user_id
         WHERE t.access_hash = ? AND t.revoked_at IS NULL AND t.access_expires_at > ?`,
-    ...(withCounts ? [new Date(now - 60_000).toISOString(), new Date(now - 24 * 3600_000).toISOString()] : []), await sha256Hex(token), nowIso());
+      await sha256Hex(token), nowIso());
     if (!r || Number(r.is_active) !== 1 || !isDeskRole(r.role)) return null;
     if (!isMcpAdmin(r) && !r.approved) return null;
     // When it was last used, for the admin page: written at most once a minute per token.
@@ -203,7 +198,6 @@ export async function resolveAccessToken(env: Env, token: string, withCounts = f
     }
     return {
       tokenId: r.id, clientId: r.client_id, user: { id: r.user_id, email: r.email, fullName: r.full_name, role: r.role },
-      ...(withCounts ? { recent: { minute: Number(r.minute ?? 0), day: Number(r.day ?? 0) } } : {}),
     };
   } catch (e) {
     console.error('AI Connector token check failed', e);
@@ -242,14 +236,14 @@ const extraFields = (c: CallLog): (string | null)[] => [
 ];
 
 /** The rate limit counted and the call logged in ONE locked step (independent review of 4ec5f9a7, nit): under a
- *  transaction lock on the person, count their calls in the last minute and day, and write this call's row at once
+ *  transaction lock on the person, count their calls in the last minute, and write this call's row at once
  *  (status 0 = running, or the rate-limited status when over), so parallel calls cannot all pass on the same count.
  *  `over` is the refusal text or null; `logId` is the row logCall finishes. Throws when the count cannot be made. */
 export async function reserveCall(env: Env, c: Pick<CallLog, 'tokenId' | 'userId' | 'clientId' | 'tool'>, now = Date.now()): Promise<{ over: string | null; logId: string }> {
   return transaction(env, async tx => {
     await one(tx, 'SELECT 1 AS x FROM (SELECT pg_advisory_xact_lock(hashtext(?::text))) l', `mcp-rate:${c.userId}`);
-    const r = await one<{ minute: number; day: number }>(tx, RATE_SQL, new Date(now - 60_000).toISOString(), c.userId, new Date(now - 24 * 3600_000).toISOString());
-    const over = limitVerdict({ minute: Number(r?.minute ?? 0), day: Number(r?.day ?? 0) });
+    const r = await one<{ minute: number }>(tx, RATE_SQL, c.userId, new Date(now - 60_000).toISOString());
+    const over = limitVerdict(Number(r?.minute ?? 0));
     const logId = `mcpl_${randomToken(12)}`;
     await run(tx, `INSERT INTO mcp_calls (id, token_id, user_id, client_id, tool, target, status, ok, note, ms, created_at) VALUES (?, ?, ?, ?, ?, '', ?, 0, '', 0, ?)`,
       logId, c.tokenId, c.userId, c.clientId, c.tool.slice(0, 60), over ? RATE_LIMITED_STATUS : 0, new Date(now).toISOString());
@@ -396,14 +390,15 @@ const pendingOf = (r: PendingRow): PendingAction => {
 
 /** Single use: the UPDATE claims the proposal for this token and person, while it has not lapsed and was never used.
  *  A second confirm, another person's or another connection's id, or a lapsed one finds nothing. */
-export async function consumePendingAction(env: Env, id: string, tokenId: string, userId: string): Promise<PendingAction | 'limit' | null> {
-  // The day's limit in the claim itself, one person at a time (security review round 2, item C).
-  const since = new Date(Date.now() - 24 * 3600_000).toISOString();
-  const sql = (await changeReady(env)) ? PENDING_SQL.consumeLimitedTiers : PENDING_SQL.consumeLimited;
-  const r = await claimLocked(env, userId, sql, [nowIso(), id, tokenId, userId, nowIso(), userId, since, DAILY_LIMITS.normal]);
-  if (r) return pendingOf(r);
-  return (await confirmedInLastDay(env, userId)).normal >= DAILY_LIMITS.normal ? 'limit' : null;
+export async function consumePendingAction(env: Env, id: string, tokenId: string, userId: string): Promise<PendingAction | null> {
+  const sql = (await changeReady(env)) ? PENDING_SQL.consumeTiers : PENDING_SQL.consume;
+  const r = await claimLocked(env, userId, sql, [nowIso(), id, tokenId, userId, nowIso()]);
+  return r ? pendingOf(r) : null;
 }
+
+/** What came of a proposal this person already used on this connection; null when there is none. Reads only. */
+export const settledAction = (env: Env, id: string, tokenId: string, userId: string) =>
+  one<{ outcome: string | null; result: string | null }>(env, PENDING_SQL.settled, id, tokenId, userId);
 
 /** Marks a proposal cancelled (unused only). Returns whether one was. */
 export async function cancelPendingAction(env: Env, id: string, tokenId: string, userId: string): Promise<boolean> {
@@ -414,18 +409,6 @@ export async function cancelPendingAction(env: Env, id: string, tokenId: string,
 export async function finishPendingAction(env: Env, id: string, outcome: 'done' | 'failed', result: string): Promise<void> {
   try { await run(env, PENDING_SQL.finish, outcome, result.slice(0, 500), id); }
   catch (e) { console.error('AI Connector action result not saved', id, e); }
-}
-
-/** Confirmed actions (done or failed) of one person in the last 24 hours, normal and high apart, for the one daily
- *  rule (mcpCatalog.ts DAILY_LIMITS). Before migration 0475 every action is normal. */
-export async function confirmedInLastDay(env: Env, userId: string): Promise<{ normal: number; high: number }> {
-  const since = new Date(Date.now() - 24 * 3600_000).toISOString();
-  if (await changeReady(env)) {
-    const r = await one<{ normal: number; high: number }>(env, PENDING_SQL.countDayTiers, userId, since);
-    return { normal: Number(r?.normal ?? 0), high: Number(r?.high ?? 0) };
-  }
-  const r = await one<{ n: number }>(env, PENDING_SQL.countDay, userId, since);
-  return { normal: Number(r?.n ?? 0), high: 0 };
 }
 
 /* ---------- the write catalog (migration 0475; functions/_lib/mcpCatalog.ts, mcpChange.ts) ---------- */
@@ -476,8 +459,8 @@ export async function armPending(env: Env, id: string, tokenId: string, userId: 
   return r ? String(r.expires_at) : null;
 }
 
-/** One person's claims, one at a time (a transaction-scoped lock on their id), so the daily limit counted inside the
- *  claim statement cannot be passed by parallel confirms (security review round 2, item C). */
+/** One person's claims, one at a time (a transaction-scoped lock on their id; security review round 2, item C). Single
+ *  use does not depend on it: the claim is one UPDATE that only takes a row whose used_at is still empty. */
 async function claimLocked(env: Env, userId: string, sql: string, args: unknown[]): Promise<PendingRow | null> {
   return transaction(env, async tx => {
     await one(tx, 'SELECT 1 AS x FROM (SELECT pg_advisory_xact_lock(hashtext(?::text))) l', `mcp-claim:${userId}`);
@@ -485,21 +468,17 @@ async function claimLocked(env: Env, userId: string, sql: string, args: unknown[
   });
 }
 
-/** Claims a normal catalog proposal once, the day's normal count in the same statement: the row, 'limit', or null. */
-export async function consumePendingChange(env: Env, id: string, tokenId: string, userId: string): Promise<PendingAction | 'limit' | null> {
-  const since = new Date(Date.now() - 24 * 3600_000).toISOString();
-  const r = await claimLocked(env, userId, PENDING_SQL.consumeChange, [nowIso(), id, tokenId, userId, nowIso(), userId, since, DAILY_LIMITS.normal]);
-  if (r) return pendingOf(r);
-  return (await confirmedInLastDay(env, userId)).normal >= DAILY_LIMITS.normal ? 'limit' : null;
+/** Claims a normal catalog proposal once (no daily ceiling, 25 Dec 2026): the row, or null. */
+export async function consumePendingChange(env: Env, id: string, tokenId: string, userId: string): Promise<PendingAction | null> {
+  const r = await claimLocked(env, userId, PENDING_SQL.consumeChange, [nowIso(), id, tokenId, userId, nowIso()]);
+  return r ? pendingOf(r) : null;
 }
 
-/** The person's own high-risk proposal, approved in the ERP: claimed once with the day's high count: row, 'limit', null. */
-export async function approvePendingHigh(env: Env, id: string, userId: string): Promise<(PendingAction & { actionId: string | null }) | 'limit' | null> {
+/** The person's own high-risk proposal, approved in the ERP: claimed once (no daily ceiling): the row, or null. */
+export async function approvePendingHigh(env: Env, id: string, userId: string): Promise<(PendingAction & { actionId: string | null }) | null> {
   // Any kind sent for approval: a catalog change, or an email / meeting / Mail Center reply going outside.
-  const since = new Date(Date.now() - 24 * 3600_000).toISOString();
-  const r = await claimLocked(env, userId, PENDING_SQL.approveHigh, [nowIso(), id, userId, nowIso(), userId, since, DAILY_LIMITS.high]);
-  if (r) return { ...pendingOf(r), actionId: (r as { action_id?: string | null }).action_id ?? null };
-  return (await confirmedInLastDay(env, userId)).high >= DAILY_LIMITS.high ? 'limit' : null;
+  const r = await claimLocked(env, userId, PENDING_SQL.approveHigh, [nowIso(), id, userId, nowIso()]);
+  return r ? { ...pendingOf(r), actionId: (r as { action_id?: string | null }).action_id ?? null } : null;
 }
 
 export async function rejectPendingHigh(env: Env, id: string, userId: string): Promise<boolean> {
@@ -510,22 +489,12 @@ export interface ApprovalRow {
   id: string; kind: string; actionId: string | null; summary: string; payload: unknown; proposedAt: string; sentAt: string; expiresAt: string;
   usedAt: string | null; outcome: string | null; result: string | null; redirectUris: string[]; redirectUsed: string | null; clientId: string | null;
 }
-/** The person's high-risk actions sent for approval, newest first (System > AI Connector). */
+/** The person's high-risk actions sent for approval: every waiting one and the latest 50, newest first (System > AI Connector). */
 export async function listApprovals(env: Env, userId: string): Promise<ApprovalRow[]> {
-  const rows = await all<{ id: string; kind: string; action_id: string | null; summary: string; payload_json: string; created_at: string; armed_at: string; expires_at: string; used_at: string | null; outcome: string | null; result: string | null; redirect_uris: string | null; redirect_uri: string | null; client_id: string | null }>(env, PENDING_SQL.listApprovals, userId);
+  const rows = await all<{ id: string; kind: string; action_id: string | null; summary: string; payload_json: string; created_at: string; armed_at: string; expires_at: string; used_at: string | null; outcome: string | null; result: string | null; redirect_uris: string | null; redirect_uri: string | null; client_id: string | null }>(env, PENDING_SQL.listApprovals, userId, nowIso(), userId);
   const parse = (t: string | null) => { try { return JSON.parse(t ?? '') as unknown; } catch { return null; } };
   return rows.map(r => ({
     id: r.id, kind: r.kind, actionId: r.action_id, summary: r.summary, payload: parse(r.payload_json), proposedAt: r.created_at, sentAt: r.armed_at, expiresAt: r.expires_at,
     usedAt: r.used_at, outcome: r.outcome, result: r.result, redirectUris: (parse(r.redirect_uris) as string[] | null) ?? [], redirectUsed: r.redirect_uri, clientId: r.client_id,
   }));
-}
-
-/* ---------- rate limit (round 3; functions/_lib/mcpMore.ts limitVerdict) ---------- */
-
-/** One person's tool calls in the last minute and the last 24 hours (refused-for-limit rows not counted). One range
- *  scan on the mcp_calls (user_id, created_at) index from migration 0378. */
-export async function recentCallCounts(env: Env, userId: string, now = Date.now()): Promise<{ minute: number; day: number }> {
-  const r = await one<{ minute: number; day: number }>(env, RATE_SQL,
-    new Date(now - 60_000).toISOString(), userId, new Date(now - 24 * 3600_000).toISOString());
-  return { minute: Number(r?.minute ?? 0), day: Number(r?.day ?? 0) };
 }

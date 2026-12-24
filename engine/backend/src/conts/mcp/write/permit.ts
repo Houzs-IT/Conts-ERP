@@ -80,6 +80,8 @@ export function writePermitDecision(x: {
   // No delete, ever (owner rule, 15 Dec 2026), again at the door whatever the catalog says; and only a known, offered route.
   if (isDeleteRoute(method, x.path) || isDeleteAction(x.body)) return "refuse";
   const hits = entriesMatching(x.catalog, method, norm(x.path));
-  if (!hits.length || hits.some((e) => !x.offered(e) || isDeleteRoute(e.method, e.path))) return "refuse";
+  // A route that is only another offered entry's dry run (its `preview.path`) takes that entry's preview permit.
+  const isPreviewOf = (e: CatalogEntry) => x.catalog.some((o) => o.preview && "path" in o.preview && o.preview.path === e.path && o.method === e.method && x.offered(o));
+  if (!hits.length || hits.some((e) => (!x.offered(e) && !isPreviewOf(e)) || isDeleteRoute(e.method, e.path))) return "refuse";
   return "write";
 }

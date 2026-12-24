@@ -29,5 +29,5 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
     entityTable: 'owners', entityId: id, urgent: false,
   });
   await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'owner.notify', entityTable: 'owners', entityId: id, after: { unit: b.unitLabel ?? null, delivery: res.state } });
-  return json({ ok: true, delivery: res.state });
+  return json({ ok: true, delivery: res.state, reason: res.reason });
 };

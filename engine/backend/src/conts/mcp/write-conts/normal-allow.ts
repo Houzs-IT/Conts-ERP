@@ -79,6 +79,11 @@ export const NORMAL_ALLOW: ReadonlySet<string> = new Set([
   // Production time logs.
   "POST /api/scm/production-orders/:id/hours/start",
   "POST /api/scm/production-orders/:id/hours/stop",
+  // The person's own saved screen layouts (gap brief follow-up, 16 Dec 2026): their own rows; nothing shared, no data.
+  // The /api/table-layouts prefix stays excluded in rules.ts; these three are let through there by name.
+  "POST /api/table-layouts/:tableKey/layouts",
+  "PATCH /api/table-layouts/:tableKey/layouts/:id",
+  "PUT /api/table-layouts/:tableKey/layouts/:id",
 ]);
 
 const isCustomer = (v: unknown): boolean => typeof v === "string" && v.trim().toLowerCase() === "customer";

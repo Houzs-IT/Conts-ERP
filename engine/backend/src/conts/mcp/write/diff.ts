@@ -1,6 +1,7 @@
 // Before -> after, per field, for the person to read before they say yes; and the fingerprint confirm_action compares
 // to refuse a change made in between ("stale"). Pure.
 import { sha256Hex } from "./permit";
+import type { CatalogEntry, IdField, ReadResult } from "./types";
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
@@ -26,6 +27,54 @@ export function fieldChanges(kind: ChangeKind, before: unknown, body: Obj | null
     const b = kind === "create" ? { found: false, value: undefined } : fieldOf(before, k);
     return { field: k, before: kind === "create" ? "(none)" : b.found ? b.value : "(not shown on the record)", after: body![k] };
   });
+}
+
+/** What the stale check compares besides the fields sent: the record's own keys for an id it holds under another name
+ *  (driver1Id is driver_1_id on a delivery order). */
+export function comparedKeys(e: Pick<CatalogEntry, "ids">, body: Obj | null): Obj | null {
+  if (!body || !e.ids) return body;
+  const out: Obj = { ...body };
+  for (const k of Object.keys(body)) { const b = (e.ids[k] as IdField | undefined)?.before; if (b) out[b[0]] = true; }
+  return out;
+}
+
+/**
+ * The card's lines with names in place of ids, or why nothing is proposed: an id that is not on its list would store a
+ * blank name. `read` is a GET as the person; a list their role cannot open leaves the id, and says so.
+ */
+export async function namedChanges(
+  e: Pick<CatalogEntry, "ids">, before: unknown, body: Obj | null, changes: FieldChange[], read: (path: string) => Promise<ReadResult>,
+): Promise<{ ok: true; changes: FieldChange[] } | { ok: false; error: string }> {
+  if (!e.ids || !body) return { ok: true, changes };
+  const seen = new Map<string, Promise<ReadResult>>();
+  const get = (path: string) => seen.get(path) ?? (seen.set(path, read(path)), seen.get(path)!);
+  const out: FieldChange[] = [];
+  for (const c of changes) {
+    const f = e.ids[c.field] as IdField | undefined;
+    if (!f) { out.push(c); continue; }
+    const oldId = f.before ? fieldOf(before, f.before[0]) : fieldOf(before, c.field);
+    const oldName = f.before ? fieldOf(before, f.before[1]).value : undefined;
+    const was = !oldId.found ? "(not shown on the record)" : oldId.value ? (oldName ?? oldId.value) : "(none)";
+    const id = c.after === null || c.after === undefined ? "" : String(c.after).trim();
+    if (!id) { out.push({ field: c.field, before: was, after: "(none)" }); continue; }
+    const one = f.from.includes("{id}");
+    const r = await get(f.from.replace("{id}", encodeURIComponent(id)));
+    if (!r.ok && !(one && r.status === 404)) { out.push({ field: c.field, before: was, after: `${id} (its name could not be read)` }); continue; }
+    const row = r.ok ? rowWithId(r.value, id) : null;
+    if (!row) return { ok: false, error: `No ${f.what} in use has the id ${id} (${c.field}), so nothing was proposed. Look it up first: ${one ? f.from.replace("/{id}", "") : f.from}.` };
+    out.push({ field: c.field, before: was, after: f.name.map((k) => row[k]).filter((v) => v !== null && v !== undefined && v !== "").join(" ") || id });
+  }
+  return { ok: true, changes: out };
+}
+
+/** The row with this id in an answer: the record itself, or in the list or object the route wraps it in. */
+function rowWithId(v: unknown, id: string): Obj | null {
+  const all = isObj(v) ? [v, ...Object.values(v)] : [v];
+  for (const x of all) {
+    if (Array.isArray(x)) { const hit = x.find((r) => isObj(r) && String(r.id) === id); if (hit) return hit as Obj; }
+    else if (isObj(x) && String(x.id) === id) return x;
+  }
+  return null;
 }
 
 /** Keys that tell a record changed even when the fields being set did not. */
@@ -56,4 +105,10 @@ export async function beforeFingerprint(before: unknown, body: Obj | null): Prom
   }
   const basis = Object.keys(picked).length ? picked : before;
   return sha256Hex(JSON.stringify(stable(basis)));
+}
+
+/** The fingerprint of a whole answer (a dry run's): every value but the ones that change on every read. */
+export async function wholeFingerprint(v: unknown): Promise<string> {
+  if (v === undefined || v === null) return "";
+  return sha256Hex(JSON.stringify(stable(v)));
 }

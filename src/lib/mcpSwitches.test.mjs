@@ -68,7 +68,8 @@ test('the page rows: main switch, the named actions, every module, then High-ris
   assert.equal(state.list.at(-1).name, 'High-risk actions');
   assert.ok(state.list.every(r => r.name && r.changes && r.needs), 'every row has its name, what it changes and the permission it needs');
   assert.equal(state.list.filter(r => r.isHighRisk).length, 1);
-  assert.deepEqual([state.perDay, state.perDayHigh, state.confirmMinutes], [30, 10, 10]);
+  assert.equal(state.confirmMinutes, 10);
+  assert.ok(!('perDay' in state) && !('perDayHigh' in state), 'no daily ceiling on actions to state (25 Dec 2026)');
   assert.equal(S.switchName('mcp.actionsEnabled'), 'Allow AI actions');
   assert.equal(S.switchName(moduleSwitchKey('finance')), 'Finance');
   assert.match(S.moduleNeedsText('hr'), /^Employees \(Edit\)/);

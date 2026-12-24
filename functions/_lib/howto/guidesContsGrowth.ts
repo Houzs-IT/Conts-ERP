@@ -14,7 +14,7 @@ export const GUIDES: HowToGuide[] = [
   {
     id: 'set-nightly-prices',
     title: "Set a unit's nightly, weekend and holiday prices",
-    keywords: ['set price', 'nightly price', 'weekend price', 'holiday price', 'pricing', 'rate', 'change price', 'channel price', '定价', '改价格', '房价', '周末价', '假日价', 'harga', 'tukar harga'],
+    keywords: ['set price', 'nightly price', 'weekend price', 'holiday price', 'pricing', 'rate', 'change price', 'channel price', '定价', '改价格', '房价', '周末价', '假日价', 'harga', 'tukar harga', 'price'],
     module: 'Pricing',
     companies: ['conts'],
     purpose: 'Set what a unit sells for per night on the direct site and on each channel; the channels are updated by themselves.',
@@ -58,7 +58,7 @@ export const GUIDES: HowToGuide[] = [
   {
     id: 'review-guest-airbnb',
     title: 'Review a guest on Airbnb after checkout',
-    keywords: ['review guest', 'guest review', 'write a review', 'airbnb review', 'bad guest', 'reviews', '评价客人', '写评价', '差评客人', 'ulasan tetamu'],
+    keywords: ['review guest', 'guest review', 'write a review', 'airbnb review', 'bad guest', 'reviews', '评价客人', '写评价', '给客人评价', '差评客人', 'ulasan tetamu'],
     module: 'Reviews',
     companies: ['conts'],
     purpose: "Write (or approve) The Conts' review of an Airbnb guest within Airbnb's review window, or hold a bad guest's review.",
@@ -90,7 +90,38 @@ export const GUIDES: HowToGuide[] = [
     undo: 'Before it is sent: "Edit" or "Drop". After it is sent: not possible.',
     commonMistakes: [{ mistake: 'Waiting too long: the window closes.', fix: 'Review within Airbnb\'s window; "Auto rules" can write good reviews by themselves.' }],
     workedExample: "Jane Tan checked out yesterday: Reviews > Review guests > her reservation > Write a review > Public review 'Jane left the unit spotless.' > send.",
-    related: ['check-in-check-out'],
+    related: ['check-in-check-out', 'reply-guest-review'],
+    contact: 'Operations manager.',
+  },
+  // Drill, 26 Dec 2026: "how do I reply to a review" used to get the guide for reviewing a guest, a different job.
+  {
+    id: 'reply-guest-review',
+    title: 'Reply to a review a guest left',
+    keywords: ['reply review', 'respond review', 'answer review', 'bad review', '回复评价', '回评价', 'review 怎么回', '差评怎么回', 'balas ulasan', 'jawab ulasan'],
+    module: 'Reviews',
+    companies: ['conts'],
+    purpose: 'Answer a guest\'s review in public, from the review itself.',
+    prerequisites: ['A review with no reply yet: a reply that was posted cannot be written again from here.'],
+    who: 'Operations and management.',
+    // functions/api/reviews/[id]/reply.ts:16
+    permission: ['POST /api/reviews/:id/reply'],
+    page: '/performance/reviews?tab=all',
+    sidebar: 'GROWTH > Reviews',
+    steps: [
+      { do: 'Open GROWTH > Reviews and choose "All reviews" (or "Bad reviews").', highlight: 'All reviews' },
+      {
+        do: 'On the review click "Respond" and write the reply, or click "Draft reply" for a suggestion to edit.',
+        highlight: 'Respond',
+        then: 'For a review from a channel the button reads Post to and the channel\'s name; otherwise it is "Save response".',
+      },
+    ],
+    checkBefore: ['The wording: everyone can read it. No guest details, no promise of money.'],
+    result: 'The reply shows under the review.',
+    warnings: ['If it says "Saved here, not posted to" a channel, guests do not see it yet: click "Retry" on the review.'],
+    undo: 'Not possible here once it is posted.',
+    commonMistakes: [{ mistake: 'Looking for the reply box under "Review guests".', fix: 'That tab is where The Conts reviews the guest. Replies are on the review itself.' }],
+    workedExample: "Jane Tan wrote that the lift was slow: Reviews > All reviews > her review > Respond > 'Thank you, Jane. We have told the building.' > post.",
+    related: ['review-guest-airbnb'],
     contact: 'Operations manager.',
   },
 
@@ -179,5 +210,50 @@ export const GUIDES: HowToGuide[] = [
     workedExample: "You paid RM 86.40 at Mr DIY for unit supplies: My claims > Hand in > Claim to me > add the receipt photo > Date 2026-11-26 > Amount 86.40 > Shop 'Mr DIY Mid Valley' > line > Hand in.",
     related: ['reply-mail-center'],
     contact: 'Finance.',
+  },
+
+  // ─────────────────────────────────────────────────────────────────
+  {
+    id: 'staff-leaves',
+    title: 'Someone resigned: close their account',
+    keywords: [
+      'resigned', 'resign', 'staff left', 'staff leaving', 'last day', 'close account', 'switch off account', 'disable account', 'deactivate user', 'remove access', 'ex staff',
+      '离职', '辞职', '辞工', '停用账号', '关闭账号', '关掉账号', '关账号', '停掉账号', '取消权限',
+      'berhenti kerja', 'letak jawatan', 'tutup akaun', 'staf berhenti',
+    ],
+    module: 'System',
+    companies: ['conts', 'dream_crafter'],
+    purpose: 'Stop a person who left from signing in, without losing their records.',
+    prerequisites: ['Their last working day.', 'Who takes over their open jobs, reservations and approvals.'],
+    who: 'Management, for office accounts. HR and operations, for cleaners and technicians.',
+    // functions/api/users/[id].ts PATCH {isActive}; the AI Connector never changes accounts (mcpCatalog)
+    permission: ['PATCH /api/users/x', 'area:users:full'],
+    page: '/system/users',
+    sidebar: 'SYSTEM > Users and roles',
+    steps: [
+      { do: 'Office staff: open SYSTEM > Users and roles and find the person.', check: 'The name and the email: two people can have the same name.' },
+      { do: 'Open their row menu, click "Switch off account" and confirm with "Switch off".', highlight: 'Switch off account', then: 'They are signed out at once on every device and cannot sign in. Nothing is deleted.' },
+      {
+        do: 'Cleaner, technician or anyone on the employee list: open HR > Employees, the "Employee Master" tab, click "Edit" on their row and set the status to "Resigned".',
+        page: '/hr/employees',
+        fields: [{ label: 'Last working day', required: true, value: 'The last day they work; payroll goes by it.', example: "'2026-12-31'" }],
+        check: 'This keeps the record but does not stop their sign-in.',
+      },
+      { do: 'On the same row click "Switch off".', page: '/hr/employees', then: 'Their app sign-in stops and no new jobs can go to them. Jobs already assigned stay with them: give those to someone else.' },
+    ],
+    checkBefore: ['It is the right person.', 'Their open work has a new person.'],
+    result: 'The person shows as switched off and cannot sign in. Their history and records stay.',
+    warnings: [
+      'This closes The Conts ERP only. They may still have an account in other company systems (Houzs ERP, HRIS, company email, WhatsApp): ask IT Support to close each one.',
+      'The AI cannot open or close an account. A person does it on these screens.',
+    ],
+    undo: 'Users and roles: "Switch account back on". Employees: "Switch on". Their old password still works.',
+    commonMistakes: [
+      { mistake: 'Setting the status to "Resigned" and stopping there.', fix: 'The sign-in still works until you also click "Switch off".' },
+      { mistake: 'Resetting the password instead.', fix: 'Switch the account off: that also signs them out everywhere.' },
+    ],
+    workedExample: "Office staff member 'Lina' leaves on 31 December: that evening, Users and roles > Lina > Switch off account > Switch off. Then ask IT Support to close Lina's other accounts.",
+    related: ['hand-in-claim'],
+    contact: 'Management, or IT Support for the other systems.',
   },
 ];

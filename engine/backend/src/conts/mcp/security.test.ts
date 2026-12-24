@@ -255,7 +255,9 @@ describe("round 2 (engine): accounts and access never offered; approvals are hig
     ]) {
       // High; or never when the route deletes rows (no delete, ever: owner rule, 15 Dec 2026).
       const e = WRITE_CATALOG.find((x) => x.method === m && x.path === p);
-      expect(tierOf(m, p) === "high" || (tierOf(m, p) === "excluded" && !!e?.deletesRows && !e.deletesRows.allowed), `${m} ${p}: ${tierOf(m, p)}`).toBe(true);
+      // Or never when it makes a link someone outside opens (gap brief, 16 Dec 2026: nothing new leaves the company).
+      const outside = tierOf(m, p) === "excluded" && /leaves the company/.test(e?.reason ?? "");
+      expect(tierOf(m, p) === "high" || outside || (tierOf(m, p) === "excluded" && !!e?.deletesRows && !e.deletesRows.allowed), `${m} ${p}: ${tierOf(m, p)}`).toBe(true);
     }
   });
   it("a write reply carrying a token, invite URL or reset link comes back as status and id only", () => {
@@ -286,6 +288,7 @@ const NORMAL_LIST: readonly string[] = [
   "PATCH /api/scm/mfg-purchase-orders/:id/hold",
   "PATCH /api/scm/mfg-sales-orders/:docNo/hold",
   "PATCH /api/scm/production-orders/:id/hold",
+  "PATCH /api/table-layouts/:tableKey/layouts/:id",
   "POST /api/assr/:id/logistics",
   "POST /api/assr/:id/notes",
   "POST /api/assr/:id/notes/:noteId/correct",
@@ -329,6 +332,7 @@ const NORMAL_LIST: readonly string[] = [
   "POST /api/scm/production-orders/:id/hours/start",
   "POST /api/scm/production-orders/:id/hours/stop",
   "POST /api/scm/trips/:id/location",
+  "POST /api/table-layouts/:tableKey/layouts",
   "PUT /api/beta/design-notes/:noteId/days",
   "PUT /api/beta/projects/:id/appointments/:kind",
   "PUT /api/renovation/trade-tasks/:taskId/assignees",
@@ -337,6 +341,7 @@ const NORMAL_LIST: readonly string[] = [
   "PUT /api/scm/delivery-planning-row-order",
   "PUT /api/scm/mfg-sales-orders/:docNo/line-delivery-dates",
   "PUT /api/scm/mfg-sales-orders/:docNo/line-processing-dates",
+  "PUT /api/table-layouts/:tableKey/layouts/:id",
 ];
 
 describe("independent review of 8cbe2dde", () => {
@@ -373,9 +378,9 @@ describe("independent review of 8cbe2dde", () => {
     expect(pos.length).toBeGreaterThanOrEqual(3);
     for (const e of pos) expect(e.tier, `${e.method} ${e.path}`).toBe("excluded");
   });
-  it("item 4: a high entry is offered only with a read route; every offered high entry has one", () => {
-    for (const e of WRITE_CATALOG.filter((x) => x.tier === "high")) expect(offered(e), e.id).toBe(!!e.read);
-    expect(WRITE_CATALOG.filter((x) => x.tier === "high" && offered(x)).every((x) => x.read)).toBe(true);
+  it("item 4: a high entry is offered only with a read route (or as a reviewed create, nothing before it); every offered high entry has one", () => {
+    for (const e of WRITE_CATALOG.filter((x) => x.tier === "high")) expect(offered(e), e.id).toBe(!!e.read || e.create === true || !!e.each || !!e.preview);
+    expect(WRITE_CATALOG.filter((x) => x.tier === "high" && offered(x)).every((x) => x.read || x.each || x.preview || (x.create && x.method === "POST" && !x.path.includes(":")))).toBe(true);
   });
   it("nit: a credential-shaped key is refused at any depth", () => {
     expect(forbiddenKeyIn({ a: { b: [{ c: 1 }, { user_password: "x" }] } })).toBe("user_password");

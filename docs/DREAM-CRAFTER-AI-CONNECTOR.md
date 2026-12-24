@@ -64,9 +64,9 @@ address is set by the `MCP_PUBLIC_URL` var in `engine/backend/wrangler*.toml`. T
    So a change made in Property OS reaches the connector within the hour, even though Property OS does not
    update the engine's `users` table itself.
 
-Tokens are stored only as SHA-256 hashes. Every tool call is logged in `mcp_calls`. Limits are 60 calls in
-any 60 seconds and 3,000 in any 24 hours per person. Each call claims its place before it runs, in one statement on
-`mcp_call_counts` (migration 0477), so calls arriving together cannot pass a limit; a call the database cannot
+Tokens are stored only as SHA-256 hashes. Every tool call is logged in `mcp_calls`. The limit is 60 calls in
+any 60 seconds per person, against a runaway loop; there is no daily limit (owner, 25 Dec 2026). Each call claims its place before it runs, in one statement on
+`mcp_call_counts` (migration 0477), so calls arriving together cannot pass it; a call the database cannot
 count is refused.
 
 ## Tools
@@ -78,7 +78,7 @@ count is refused.
 | `fetch` | One record by an id that `search` returned. |
 | `get_document` | One record by its exact number or code. It returns: the key data; a link to the page on Property OS; the list of the record's files (the document's own files, its lines' files, a project's document files, a service case's photos, a product's photos); and the server printout where there is one. |
 | `get_file` | One listed file, by its `fileId`. The record is re-opened as the person first, and only a file that is still on its list is served. |
-| `list_modules`, `list_endpoints`, `erp_get` | Any readable GET endpoint, optionally with `fields` and `all_pages`. |
+| `list_modules`, `list_endpoints`, `erp_get` | Any readable GET endpoint, optionally with `fields` and `all_pages`. `all_pages` stops at 2,000 rows or 40 pages (The Conts connector: 5,000 rows or 50 pages) and says so when it stopped early. |
 | `how_to`, `where_is`, `explain_screen`, `show_me` | Help over the engine's own screens. |
 | `get_pdf` | A document's PDF by its number (see Live-test fixes). |
 | `list_write_actions`, `propose_change`, `confirm_action`, `cancel_action` and the quick actions | Changes, confirm first (above). |
@@ -137,8 +137,8 @@ handler reads, and the GET route that reads the record before and after.
   **AI actions** page (`/ai-actions`, their own session; `write-conts/approvals-route.ts`), with the same stale check,
   claimed once. Reject or expiry never runs it. No code, phrase or link reaches the AI app. `cancel_action` drops a
   proposal. A proposal belongs to the person and the token that made it. Values are shown in full (over 4,000
-  characters or binary: refused, never cut). The daily limit (30 normal, 10 high per person per Malaysia day) is taken
-  with one atomic upsert in `mcp_write_counts`.
+  characters or binary: refused, never cut). There is no daily limit on changes (owner,
+  25 Dec 2026; it was 30 normal and 10 high), so `mcp_write_counts` is no longer written.
   Quick actions (`write-conts/wrappers.ts`): `add_service_case_note`, `move_service_case`, `add_project_note`,
   `start_project_stage`, `complete_project_stage`, `set_project_hold`, `clear_project_hold`, `add_project_defect`,
   `close_project_defect`, `start_trade_task`, `complete_trade_task`, `hold_sales_order`, `hold_purchase_order`,
@@ -219,6 +219,26 @@ Tests are in `engine/backend/src/conts/mcp/*.test.ts` (light suite).
 - Server-drawn printouts not covered: the service case print and a project's delivery and completion note are HTML
   printouts made on the server, returned as files already (with the cost check of security item 3).
 
+## Coverage gaps closed (25 Dec 2026)
+
+Carries the two reviewed changes of 16 Dec 2026 onto today's code. A high-tier action is offered only when the approval
+page has something to show first, so most of the work is giving each action its "before" (`write-conts/rules.ts`):
+
+- **From a list** (`CONTS_READ_PICKS`): the record is picked from the person's own list. Not found, or found twice:
+  nothing is proposed.
+- **A new record** (`CONTS_CREATES`): each handler was read, and only adds a record. Every field is shown.
+- **Several records** (`CONTS_EACH`, up to 50): each one is read and listed, and all are read again at approval.
+- **A whole run** (`CONTS_PREVIEWS`): the route's own dry run is shown, and must give the same answer at approval.
+- **A whole set** (`CONTS_REPLACE_ALL`): a field left out is refused by name, since it would be reset.
+
+Counts, of 1,248 write routes: offered 356 -> 517, nothing to show yet 353 -> 109, closed 539 -> 622.
+
+**28 actions that were offered are closed.** The delete scan (`scripts/mcp-delete-scan.ts`) now follows handlers made
+by a wrapper, and found 22 that remove rows without the card saying so (renovation quotations, packages, templates,
+variation orders, instalment terms and procurement; bank and settlement matching; a sales order refund). The other 6
+send something out of the company (four service case links, the purchase order email, new products to the Venture
+Portal). The bank screen's "confirm receipt" stays closed too: the card would name the receipt by number only.
+
 ## Independent review of 8cbe2dde (14 Dec 2026)
 
 - Tiers are inverted: a write is normal ONLY when it is on the reviewed low-risk list
@@ -280,10 +300,8 @@ Tests are in `engine/backend/src/conts/mcp/*.test.ts` (light suite).
   and id only.
 - **The per-call rate limit is atomic and never looser than before** (`ratelimit.ts` `CLAIM_CALL_SQL`): one
   conditional upsert on the person's row claims the place before the call runs. The row keeps the times of the last
-  60 seconds' calls (the minute rule is an exact sliding 60 seconds) and the calls per clock hour for the current hour
-  and the 24 before it (a call is allowed while those 25 hours hold under 3,000, so never more than 3,000 in any 24
-  hours). Before, `mcp_calls` was counted and the call was logged after it ran, so parallel calls (or a batch) could
-  pass the limits. Each call of a batch claims its own place. Any database error refuses the call.
+  60 seconds' calls (the minute rule is an exact sliding 60 seconds). Before, `mcp_calls` was counted and the call was logged after it ran, so parallel calls (or a batch) could
+  pass the limit. Each call of a batch claims its own place. Any database error refuses the call.
 - **`/register` is atomic** (`store.ts` `REGISTER_SQL`): one statement takes the address's place (10 an hour), then
   the overall place (200 an hour), then inserts the client, each only if the step before succeeded. Counted per clock
   hour in `mcp_register_counts`. Any database error refuses. Idempotent on client_id, so the database layer's retry
@@ -361,7 +379,7 @@ Tests are in `engine/backend/src/conts/mcp/*.test.ts` (light suite).
   the kept printed documents (SO, PO, SI, DO, GRN, PI) only the delivery order's print draws such a code.
 - Tests: `src/conts/mcp/readhardening.test.ts`, `tests/mcpRateLimit.test.ts`, `tests/mcpOauthRoutes.test.ts`, and
   the real-Postgres race `tests-pg/mcpAtomicLimits.pg.test.ts` (30 parallel calls or registrations one below a
-  limit: exactly one passes; the sliding minute; 3,000 across Malaysia midnight; a retried registration). The engine
+  limit: exactly one passes; the sliding minute; no daily limit; a retried registration). The engine
   CI runs it against a postgres:16 service.
 
 ## Reporting a wrong number (`report_wrong_answer`)

@@ -4,8 +4,6 @@
 import Database from "better-sqlite3";
 import { beforeEach, describe, expect, test } from "vitest";
 import { approveInApp, confirmAction, cancelAction, HIGH_SWITCH, MAIN_SWITCH, listAwaitingApprovals, listWriteActions, MAX_VALUE_CHARS, moduleSwitch, offered, proposeChange, rejectInApp } from "../src/conts/mcp/write/flow";
-import { reserveDailyPlace } from "../src/conts/mcp/write/store";
-import { DAILY_WRITE_LIMIT } from "../src/conts/mcp/write/limits";
 import { sha256Hex, takeWritePermit, writePermitDecision } from "../src/conts/mcp/write/permit";
 import type { CatalogEntry, WriteAdapter, WriteAuditRow, WriteDb, WritePerson } from "../src/conts/mcp/write/types";
 import { callWriteTool, writeToolDefs } from "../src/conts/mcp/write/tools";
@@ -15,8 +13,7 @@ const DDL = `CREATE TABLE mcp_pending_actions (
   tier text not null check (tier in ('normal','high')), method text not null, path text not null, body text,
   before_json text, before_hash text not null default '', summary text, app_name text,
   created_at text not null, expires_at text not null, used_at text, outcome text, status integer, note text,
-  awaiting_since text, decided_by bigint, decided_at text);
-CREATE TABLE mcp_write_counts (user_id bigint not null, day text not null, tier text not null, n integer not null default 0, primary key (user_id, day, tier))`;
+  awaiting_since text, decided_by bigint, decided_at text)`;
 
 function sqliteDb(): WriteDb & { raw: Database.Database } {
   const raw = new Database(":memory:");
@@ -151,7 +148,7 @@ describe("normal tier", () => {
     expect(String(r.value.refused)).toContain("ZZTEST refused");
     expect((await proposeChange(ad, caller(ALICE), { action_id: "zz_note_patch", target: "ZZTEST1", changes: { note: "fine" } })).ok).toBe(true);
   });
-  test("propose writes nothing; confirm runs once; the same id again is refused", async () => {
+  test("propose writes nothing; confirm runs once; the same id again writes nothing more", async () => {
     const ad = adapter();
     const p = await proposeChange(ad, caller(ALICE), { action_id: "zz_note_patch", target: "ZZTEST1", changes: { note: "new" } });
     expect(p.ok).toBe(true);
@@ -163,7 +160,7 @@ describe("normal tier", () => {
     expect(writes).toBe(1);
     expect(records.get("ZZTEST1")!.note).toBe("new");
     const c2 = await confirmAction(ad, caller(ALICE), { confirmationId: cid(p.value) });
-    expect(c2.ok).toBe(false);
+    expect(c2.value.alreadyConfirmed).toBe(true);
     expect(writes).toBe(1);
   });
   test("audit row: the person, before, after, via ai_connector", async () => {
@@ -213,7 +210,30 @@ describe("normal tier", () => {
     const c = await confirmAction(failing, caller(ALICE), { confirmationId: cid(p.value) });
     expect(c.ok).toBe(false);
     expect(JSON.stringify(c.value)).not.toMatch(/relation|pg\.ts/);
-    expect(String(c.value.refused)).toContain("something went wrong on the server");
+    // Never "nothing was changed": a handler that writes in steps may have saved part of it (drill, 25 Dec 2026).
+    expect(String(c.value.refused)).toContain("not known whether the change was made");
+    expect(JSON.stringify(c.value)).not.toMatch(/nothing was changed|did not make the change/i);
+    expect(JSON.stringify(c.value.recordNow)).toContain("old");
+  });
+  // An app that lost the reply confirms the same id again (drill, 25 Dec 2026): the first outcome, never a second write.
+  test("confirming the same id twice returns what came of the first and writes once", async () => {
+    const ad = adapter();
+    const p = await proposeChange(ad, caller(ALICE), { action_id: "zz_note_patch", target: "ZZTEST1", changes: { note: "new" } });
+    expect((await confirmAction(ad, caller(ALICE), { confirmationId: cid(p.value) })).ok).toBe(true);
+    const again = await confirmAction(ad, caller(ALICE), { confirmationId: cid(p.value) });
+    expect(again.ok).toBe(true);
+    expect(again.value.alreadyConfirmed).toBe(true);
+    expect(writes).toBe(1);
+    expect((await confirmAction(ad, caller(CAROL), { confirmationId: cid(p.value) })).status).toBe(404);
+  });
+  test("confirmed twice after a server error: not known, check first, and the server's own text stays inside", async () => {
+    const failing = { ...adapter(), invoke: async () => ({ status: 500, value: { error: 'relation "scm.zz" does not exist' } }) };
+    const p = await proposeChange(failing, caller(ALICE), { action_id: "zz_note_patch", target: "ZZTEST1", changes: { note: "new" } });
+    await confirmAction(failing, caller(ALICE), { confirmationId: cid(p.value) });
+    const again = await confirmAction(failing, caller(ALICE), { confirmationId: cid(p.value) });
+    expect(again.ok).toBe(false);
+    expect(String(again.value.refused)).toContain("not known whether");
+    expect(JSON.stringify(again.value)).not.toContain("relation");
   });
   test("someone else's confirmationId reads as not found", async () => {
     const ad = adapter();
@@ -241,15 +261,14 @@ describe("normal tier", () => {
     expect((await confirmAction(ad, caller(ALICE), { confirmationId: cid(p.value) })).ok).toBe(false);
     expect(writes).toBe(0);
   });
-  test("daily limit hit -> refused", async () => {
+  // Owner, 25 Dec 2026: no limit on how many. It was 30 normal and 10 high a day; each still needs its own yes.
+  test("no daily limit: the 31st change of the day runs like the first", async () => {
     const ad = adapter();
-    for (let i = 0; i < DAILY_WRITE_LIMIT.normal; i++) {
+    for (let i = 0; i < 31; i++) {
       const p = await proposeChange(ad, caller(ALICE), { action_id: "zz_note_patch", target: "ZZTEST1", changes: { note: `n${i}` } });
       expect((await confirmAction(ad, caller(ALICE), { confirmationId: cid(p.value) })).ok).toBe(true);
     }
-    const r = await proposeChange(ad, caller(ALICE), { action_id: "zz_note_patch", target: "ZZTEST1", changes: { note: "one more" } });
-    expect(r.status).toBe(429);
-    expect(writes).toBe(DAILY_WRITE_LIMIT.normal);
+    expect(writes).toBe(31);
   });
 });
 
@@ -329,14 +348,11 @@ describe("security review round 2", () => {
     const bin = await proposeChange(ad, caller(ALICE), { action_id: "zz_note_patch", target: "ZZTEST1", changes: { note: "data:image/png;base64,AAAA" } });
     expect(String(bin.value.refused)).toContain("binary");
   });
-  test("C: the daily place is taken in one atomic step; parallel confirms cannot pass the limit", async () => {
+  test("no daily limit: every waiting approval is listed, past 100, and none runs without its Approve", async () => {
     const ad = adapter();
-    for (let i = 0; i < DAILY_WRITE_LIMIT.normal - 1; i++) expect(await reserveDailyPlace(db, ALICE.id, "normal", DAILY_WRITE_LIMIT.normal, now)).toBe(true);
-    const a = await proposeChange(ad, caller(ALICE), { action_id: "zz_note_patch", target: "ZZTEST1", changes: { note: "a" } });
-    const b = await proposeChange(ad, caller(ALICE), { action_id: "zz_note_patch", target: "ZZTEST1", changes: { note: "b" } });
-    const [ra, rb] = await Promise.all([confirmAction(ad, caller(ALICE), { confirmationId: cid(a.value) }), confirmAction(ad, caller(ALICE), { confirmationId: cid(b.value) })]);
-    expect([ra.status, rb.status].sort()).toEqual([200, 429]);
-    expect(writes).toBe(1);
+    for (let i = 0; i < 120; i++) await sendForApproval(ad);
+    expect(await listAwaitingApprovals(ad, ALICE)).toHaveLength(120);
+    expect(writes).toBe(0);
   });
   test("MED: a proposal is bound to the token that made it", async () => {
     const ad = adapter();
