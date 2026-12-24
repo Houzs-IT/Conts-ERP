@@ -215,6 +215,26 @@ describe("normal tier", () => {
     expect(JSON.stringify(c.value)).not.toMatch(/relation|pg\.ts/);
     expect(String(c.value.refused)).toContain("something went wrong on the server");
   });
+  // An app that lost the reply confirms the same id again (drill, 25 Dec 2026): the first outcome, never a second write.
+  test("confirming the same id twice returns what came of the first and writes once", async () => {
+    const ad = adapter();
+    const p = await proposeChange(ad, caller(ALICE), { action_id: "zz_note_patch", target: "ZZTEST1", changes: { note: "new" } });
+    expect((await confirmAction(ad, caller(ALICE), { confirmationId: cid(p.value) })).ok).toBe(true);
+    const again = await confirmAction(ad, caller(ALICE), { confirmationId: cid(p.value) });
+    expect(again.ok).toBe(true);
+    expect(again.value.alreadyConfirmed).toBe(true);
+    expect(writes).toBe(1);
+    expect((await confirmAction(ad, caller(CAROL), { confirmationId: cid(p.value) })).status).toBe(404);
+  });
+  test("confirmed twice after a server error: not known, check first, and the server's own text stays inside", async () => {
+    const failing = { ...adapter(), invoke: async () => ({ status: 500, value: { error: 'relation "scm.zz" does not exist' } }) };
+    const p = await proposeChange(failing, caller(ALICE), { action_id: "zz_note_patch", target: "ZZTEST1", changes: { note: "new" } });
+    await confirmAction(failing, caller(ALICE), { confirmationId: cid(p.value) });
+    const again = await confirmAction(failing, caller(ALICE), { confirmationId: cid(p.value) });
+    expect(again.ok).toBe(false);
+    expect(String(again.value.refused)).toContain("not known whether");
+    expect(JSON.stringify(again.value)).not.toContain("relation");
+  });
   test("someone else's confirmationId reads as not found", async () => {
     const ad = adapter();
     const p = await proposeChange(ad, caller(ALICE), { action_id: "zz_note_patch", target: "ZZTEST1", changes: { note: "new" } });

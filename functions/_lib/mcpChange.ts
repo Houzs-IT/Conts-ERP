@@ -21,6 +21,7 @@
  * Pure over ChangeDeps (the real I/O is in mcpActionTools.ts changeDeps), so it is unit-tested with stand-ins
  * (src/lib/mcpCatalog.test.mjs).
  */
+import { NOT_OPEN_TEXT } from './mcpActions';
 import { serverFault } from './mcpRedact';
 import type { RemovalRule } from './mcpOpenActions';
 import { removalCard, removalGoneRefusal, removalRefusal, removalSetCard, removalSummaryLines, type RemovalCard } from './mcpRemoval';
@@ -36,7 +37,6 @@ const str = (v: unknown) => (v === null || v === undefined ? '' : String(v));
 const cut = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
 
 export const NOT_SET_UP = 'AI write actions are not set up on this system yet (its database update, migration 0475, has not been applied).';
-const NOT_OPEN = 'That confirmation is not open: it was already used or cancelled, lapsed after 10 minutes, or belongs to another connection. Propose it again.';
 const CONFIRM_NOTE = 'Show this summary to the person word for word and ask them to confirm. Only call confirm_action after they explicitly say yes. It lapses in 10 minutes.';
 const HIGH_NOTE = 'High risk: this is never done from the chat. After the person says yes, confirm_action sends it to them for approval in the ERP (System > AI Connector, "AI actions waiting for your approval", or the link given), where they click Approve within 24 hours.';
 const approveText = (origin: string, expiresAt: string) => approvalReplyText(origin, expiresAt);
@@ -416,14 +416,14 @@ export async function confirmChange(d: ChangeDeps, cid: string): Promise<ChangeO
     // Never done from the chat: sent once for the person's own approval in the ERP. Nothing else, and no secret back.
     if (peek.armed) return no(409, target, 'This high-risk action already waits for approval in the ERP. Nothing more can be done from the chat: the person approves or rejects it on System > AI Connector, "AI actions waiting for your approval".');
     const expiresAt = await d.arm(cid);
-    if (!expiresAt) return no(404, target, NOT_OPEN);
+    if (!expiresAt) return no(404, target, NOT_OPEN_TEXT);
     const p = peek.payload as Partial<ChangePayload> | null;
     await d.audit({ action: 'ai_connector.sent_for_approval', entityTable: e.path.split('/')[2] ?? e.module, entityId: str(p?.entityId) || '-', before: null, after: { confirmationId: cid, actionId: e.id, tier, label: str(p?.label), expiresAt, via: 'ai_connector' } });
     return { ok: true, status: 202, target: `sent for approval ${target}`, body: { done: false, awaitingApproval: true, expiresAt, message: approveText(d.origin ?? '', expiresAt) } };
   }
 
   const row = await d.consumePending(cid);
-  if (!row || row.kind !== 'change') return no(404, target, NOT_OPEN);
+  if (!row || row.kind !== 'change') return no(404, target, NOT_OPEN_TEXT);
   const p = row.payload as ChangePayload;
   let outcome: ChangeOutcome;
   try {

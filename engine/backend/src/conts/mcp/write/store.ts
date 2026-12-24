@@ -37,6 +37,9 @@ export interface PendingRow {
   awaitingSince: string | null;
   decidedBy: number | null;
   decidedAt: string | null;
+  /** The route's status and, for a refusal or a stale record, why. Set once it ran. */
+  status: number | null;
+  note: string | null;
 }
 
 export function newConfirmationId(): string {
@@ -69,11 +72,13 @@ function rowOf(r: Record<string, unknown>): PendingRow {
     awaitingSince: s(r, "awaiting_since"),
     decidedBy: r.decided_by === null || r.decided_by === undefined ? null : Number(r.decided_by),
     decidedAt: s(r, "decided_at"),
+    status: r.status === null || r.status === undefined ? null : Number(r.status),
+    note: s(r, "note"),
   };
 }
 
 const COLS =
-  "id, user_id, token_id, app_name, action_id, tier, method, path, body, before_json, before_hash, summary, created_at, expires_at, used_at, outcome, awaiting_since, decided_by, decided_at";
+  "id, user_id, token_id, app_name, action_id, tier, method, path, body, before_json, before_hash, summary, created_at, expires_at, used_at, outcome, awaiting_since, decided_by, decided_at, status, note";
 
 export async function insertPending(
   db: WriteDb,

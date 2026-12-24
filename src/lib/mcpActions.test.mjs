@@ -199,12 +199,39 @@ test('pending-action lifecycle on real SQL: single use, lapse, wrong owner, canc
   assert.equal((await q(A.PENDING_SQL.consume, iso(NOW), 'a2', 't1', 'u1', iso(NOW))).length, 0, 'lapsed');
   await q(A.PENDING_SQL.finish, 'done', 'Booked', 'a1');
 
+  // The same id confirmed again: the first outcome for the same person on the same connection, nothing for anyone else
+  // (drill, 25 Dec 2026).
+  const past = async (id, t, u) => (await q(A.PENDING_SQL.settled, id, t, u))[0];
+  assert.deepEqual(await past('a1', 't1', 'u1'), { outcome: 'done', result: 'Booked' });
+  assert.equal(await past('a1', 't9', 'u1'), undefined, 'another connection');
+  assert.equal(await past('a1', 't1', 'u2'), undefined, 'another person');
+  assert.equal(await past('a3', 't1', 'u1'), undefined, 'still waiting: not settled');
+  assert.equal(await past('a2', 't1', 'u1'), undefined, 'lapsed unused: not settled');
+
   assert.equal((await q(A.PENDING_SQL.cancel, iso(NOW), 'a3', 't1', 'u1')).length, 1);
   assert.equal((await q(A.PENDING_SQL.consume, iso(NOW), 'a3', 't1', 'u1', iso(NOW))).length, 0, 'cancelled cannot be confirmed');
   assert.equal((await q(A.PENDING_SQL.cancel, iso(NOW), 'a3', 't1', 'u1')).length, 0, 'cancel twice');
 
   await assert.rejects(() => q("INSERT INTO mcp_pending_actions (id, token_id, user_id, kind, payload_json, summary, created_at, expires_at) VALUES ('z', 't', 'u1', 'order', '{}', 's', 'x', 'y')"), /check/i);
   await db.close();
+});
+
+test('confirming the same id twice says what came of the first, and never "propose it again" (drill, 25 Dec 2026)', () => {
+  const done = A.settledAnswer({ outcome: 'done', result: 'Booked' });
+  assert.equal(done.ok, true);
+  assert.match(done.message, /not run again.*Booked/);
+  const failed = A.settledAnswer({ outcome: 'failed', result: 'It is not known whether it was done.' });
+  assert.equal(failed.ok, false);
+  assert.match(failed.message, /not run again.*not known/);
+  // Claimed, and the worker stopped before the result was saved.
+  assert.match(A.settledAnswer({ outcome: null, result: null }).message, /not known whether it was done/);
+  assert.match(A.settledAnswer({ outcome: 'cancelled', result: null }).message, /nothing was done/);
+  assert.match(A.NOT_OPEN_TEXT, /The Conts ERP/);
+  assert.doesNotMatch(A.NOT_OPEN_TEXT, /Propose it again/);
+  // Asked before anything is claimed or sent.
+  const src = fs.readFileSync(new URL('../../functions/_lib/mcpActionTools.ts', import.meta.url), 'utf8');
+  const confirm = src.slice(src.indexOf('async function confirmTool'));
+  assert.ok(confirm.indexOf('settledAction(') > 0 && confirm.indexOf('settledAction(') < confirm.indexOf('confirmChange('));
 });
 
 test('propose_email marks every recipient outside the company and counts them (security review)', () => {
