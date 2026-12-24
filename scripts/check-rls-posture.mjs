@@ -1,14 +1,15 @@
 // Who can reach which tables in the Supabase database: row-level security, the public API roles, views, login roles.
 // Read-only: one SELECT over the Postgres catalogue. It reads no business rows and changes nothing.
 //
-//   node scripts/check-rls-posture.mjs --new-key=<file>   make a key pair: private key to <file>, public key printed
+//   node scripts/check-rls-posture.mjs --new-key="$HOME/.conts-db-access.pem"
+//       make a key pair: the private key goes to that file (keep it out of any checkout), the public key is printed
 //   DATABASE_URL=... REPORT_KEY=<public key> node scripts/check-rls-posture.mjs     check, print the report sealed
 //   gh run view <run id> --log | node scripts/check-rls-posture.mjs --open=<file>   read a sealed report
 //   DATABASE_URL=... node scripts/check-rls-posture.mjs --plain                     check, print it (own machine only)
 //
 // This repository is public, so its Actions logs are too: there the report is only ever printed sealed to REPORT_KEY.
 // Every answer exits 0, because the report is the result. Exit 1 means there is no report: the database could not be
-// reached or read, or the key or connection string is missing or wrong.
+// reached or read, the key or connection string is missing or wrong, or there was nothing to judge (see nothingChecked).
 import { createCipheriv, createDecipheriv, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { gunzipSync, gzipSync } from 'node:zlib';
@@ -28,14 +29,32 @@ export function seal(text, publicKeyText) {
   return MARK + [from, iv, cipher.getAuthTag(), body].map((b) => b.toString('base64')).join('.');
 }
 
-/** Finds the sealed report anywhere in `log` (a saved Actions log is fine) and opens it. */
+/** Opens every report in `log` (a saved Actions log is fine) that was sealed to this key. */
 export function open(log, privateKeyPem) {
-  const found = log.match(new RegExp(`${MARK}([A-Za-z0-9+/=]+(?:\\.[A-Za-z0-9+/=]+){3})`));
-  if (!found) throw new Error('There is no sealed report in that text.');
-  const [from, iv, tag, body] = found[1].split('.').map((s) => Buffer.from(s, 'base64'));
-  const cipher = createDecipheriv('aes-256-gcm', secret(createPrivateKey(privateKeyPem), readKey(from.toString('base64')), from), iv);
-  cipher.setAuthTag(tag);
-  return gunzipSync(Buffer.concat([cipher.update(body), cipher.final()])).toString('utf8');
+  const found = [...log.matchAll(new RegExp(`${MARK}([A-Za-z0-9+/=]+(?:\\.[A-Za-z0-9+/=]+){3})`, 'g'))];
+  if (!found.length) throw new Error('There is no sealed report in that text.');
+  const key = createPrivateKey(privateKeyPem);
+  const opened = found.flatMap((m) => {
+    const [from, iv, tag, body] = m[1].split('.').map((s) => Buffer.from(s, 'base64'));
+    try {
+      const cipher = createDecipheriv('aes-256-gcm', secret(key, readKey(from.toString('base64')), from), iv);
+      cipher.setAuthTag(tag);
+      return [gunzipSync(Buffer.concat([cipher.update(body), cipher.final()])).toString('utf8')];
+    } catch { return []; }
+  });
+  if (!opened.length) throw new Error('This private key opens none of the sealed reports in that text.');
+  return opened.join('\n');
+}
+
+const API_ROLES = ['anon', 'authenticated'];
+
+/** Why a report proves nothing, or null. Every exposure count is taken over the public API roles, so without them (or
+    without tables) the counts are all zero and would read as a clean database. */
+export function nothingChecked(report) {
+  const missing = API_ROLES.filter((r) => !report.api_roles_found?.includes(r));
+  if (missing.length) return `Nothing was checked: this database has no role named ${missing.join(' or ')}, so nothing can be said about what is open to the public.`;
+  if (!(report.relations_examined > 0)) return 'Nothing was checked: no tables or views of ours were found in this database.';
+  return null;
 }
 
 // Supabase's own schemas are counted apart: we do not manage their access.
@@ -79,6 +98,9 @@ logins as (
   select r.oid, r.rolname, r.rolsuper, r.rolbypassrls, r.rolsuper or r.rolbypassrls as bypasses from pg_roles r where r.rolcanlogin
 )
 select json_build_object(
+  'checked', json_build_object('database', current_database(), 'as_role', current_user, 'at', now(), 'server', version()),
+  'api_roles_found', (select json_agg(rolname order by rolname) from api),
+  'relations_examined', (select count(*) from rel where not managed),
   'tables', (select json_build_object(
     'total', count(*), 'rls_off', count(*) filter (where not rls),
     'rls_off_granted_select', count(*) filter (where not rls and granted_read),
@@ -145,6 +167,11 @@ async function main() {
   try { [{ report }] = await sql.unsafe(POSTURE_SQL); }
   catch (e) { throw new Error(plain ? e.message : `The database could not be reached or read (${e.code ?? 'no code'}).`); }
   finally { await sql.end({ timeout: 5 }); }
+  const nothing = nothingChecked(report);
+  if (nothing) throw new Error(nothing);
+  // Every Supabase database is called "postgres": the project ref in the address is what tells them apart.
+  const project = url.match(/postgres\.([a-z0-9]{20})\b/)?.[1] ?? url.match(/db\.([a-z0-9]{20})\.supabase\.co/)?.[1] ?? 'not a Supabase address';
+  report.checked = { target: process.env.CHECK_TARGET || 'not given', project, ...report.checked };
   const text = JSON.stringify(report, null, 1);
   if (plain) console.log(text);
   else console.log(`Checked. The report is sealed: read it with --open and the private key.\n${seal(text, key)}`);
