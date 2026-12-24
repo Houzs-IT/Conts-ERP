@@ -4,6 +4,7 @@ import { doorFor } from '../../../_lib/door';
 import { twoFactorTables } from '../../../_lib/twoFactor';
 import { signsInWithPin, tempPin } from '../../../_lib/fieldPin';
 import { endEngineAccess } from '../../../_lib/engineAccessEnd';
+import { clearPinRequest } from '../../../_lib/pinRequests';
 
 const ACTIONS = ['reset_email', 'temp_password', 'revoke_sessions', 'unlock', 'reset_2fa'] as const;
 type Action = typeof ACTIONS[number];
@@ -49,6 +50,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
     const temp = (await signsInWithPin(env, id)) ? tempPin() : tempPassword();
     await run(env, 'UPDATE users SET password_hash = ?, must_change_password = 1, failed_attempts = 0, locked_until = NULL, updated_at = ? WHERE id = ?',
       await hashPassword(temp), nowIso(), id);
+    await clearPinRequest(env, id);
     const revoked = await revokeSessions(env, id);
     result = { tempPassword: temp, signedOut: revoked };
   } else if (action === 'revoke_sessions') {

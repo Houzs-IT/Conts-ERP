@@ -7,6 +7,8 @@
 //   Make voucher     opens the New voucher form filled in from one or several ticked (any payees, requests and claims
 //                    together), where finance chooses each line's account (Apply to all sets every line); each line
 //                    remembers what it pays, and a claim handed in is checked by its voucher (chew, 30 Nov 2026);
+//                    A petty cash top-up instead asks only for the bank and makes the float's own top-up, on its own, for
+//                    what the float needs now (finance, 24 Dec 2026: an ordinary voucher left the float empty);
 //   Make AP invoice  (requests only) opens the New AP invoice form filled in, one per request (a deposit's is its
 //                    quotation), where finance chooses the supplier and the accounts; paid on the Payment voucher page.
 // Finance also rejects with a reason, or closes a request paid short. A claim has no Check of its own: its accounts are
@@ -26,9 +28,10 @@ import {
   useFormalInvoices, usePaymentRequests, type PaymentRequest, type Receipt,
 } from "./claimsQueries";
 import { FormalInvoiceControl, fiDay, formalInvoiceLine } from "./FormalInvoiceControl";
-import { FileButtons, Money } from "./ClaimsParts";
+import { FileButtons, Money, useChooseBank, usePettyOptions } from "./ClaimsParts";
 import { recoveryOpen, recoveryUnits } from "./ownerRecovery";
 import { useLineDepartmentLabel } from "./SubDepartmentSelect";
+import { fmtSenPlain } from "../vendor/shared/format";
 import type { ClaimsPrefill } from "../pages/scm-v2/PaymentVoucherNew";
 import type { RequestForBill } from "../pages/scm-v2/ApInvoices";
 import styles from "../pages/scm-v2/SalesOrderDetail.module.css";
@@ -42,7 +45,7 @@ const OPEN = (r: PaymentRequest) => r.status === "SUBMITTED" || r.status === "PA
 const canVoucher = (r: PaymentRequest) => OPEN(r) && !r.apInvoice && !r.vouchers.some((v) => v.status === "DRAFT");
 /** Make AP invoice: a payment while nothing pays it yet; a deposit while open or once paid (its quotation). Never a
  *  utility request: those are paid by voucher against their accrual (chew, 16 Nov 2026). */
-const canBill = (r: PaymentRequest) => !r.fromBills && !r.apInvoice && (r.type === "DEPOSIT" ? OPEN(r) || r.status === "PAID" : OPEN(r) && r.vouchers.every((v) => v.status === "CANCELLED"));
+const canBill = (r: PaymentRequest) => !r.topUp && !r.fromBills && !r.apInvoice && (r.type === "DEPOSIT" ? OPEN(r) || r.status === "PAID" : OPEN(r) && r.vouchers.every((v) => v.status === "CANCELLED"));
 /** A claim paid back now: handed in or checked, no voucher on it yet (the voucher checks it; chew, 30 Nov 2026). */
 const claimPayable = (c: Receipt) => (c.status === "HANDED_IN" || c.status === "CHECKED") && !c.paybackPvId;
 
@@ -76,7 +79,11 @@ const payTo = (c: Receipt) => c.payTo ?? c.submitterName;
 export const accountNote = (c: Receipt) =>
   (!c.bank?.differsFromSaved ? "" : c.bankSavedFor ? ` · ${c.bankSavedFor}'s saved account` : " · not the saved account");
 const payee = (r: Row) => (r.kind === "request" ? r.q.payeeName : payTo(r.c));
-const amount = (r: Row) => (r.kind === "request" ? r.q.amountSen : r.c.amountSen);
+/** What a top-up not on a voucher yet needs now, when that is not what was asked; null for everything else. */
+const topUpNow = (r: Row): number | null =>
+  (r.kind === "request" && r.q.topUp && canVoucher(r.q) && r.q.topUp.toPaySen !== r.q.amountSen ? r.q.topUp.toPaySen : null);
+const amount = (r: Row) => (r.kind === "request" ? topUpNow(r) ?? r.q.amountSen : r.c.amountSen);
+const isTopUp = (r: Row) => r.kind === "request" && !!r.q.topUp;
 /** The page's tabs: payment requests, staff claims, utility bills (requests made from bills), and the formal invoices
  *  still owed or sent (any status, petty cash receipts too). */
 const TABS = ["requests", "claims", "utilities", "formal"] as const;
@@ -134,6 +141,8 @@ export const floatWarningText = (k: NonNullable<Receipt["keepsFloat"]>): string 
   return `${float} Last topped up ${rm} by ${t.pvNumber}${on}${t.status === "POSTED" ? "" : " (not posted yet)"}. Check this claim is not the same spending.`;
 };
 
+const rm = (sen: number) => `${sen < 0 ? "−" : ""}RM ${fmtSenPlain(Math.abs(sen))}`;
+
 /* The row's buttons in fixed places and widths, so every row lines up (chew, 16 Nov 2026). */
 const actionGrid: React.CSSProperties = { display: "grid", gridTemplateColumns: "repeat(3, 128px)", gap: 6, alignItems: "center" };
 const slotBtn = "h-8 w-full justify-center";
@@ -188,17 +197,39 @@ export function PaymentRequests() {
     if (tab === "utilities") return mine.sort((a, b) => (a.kind === "request" ? a.q.wantedOn ?? "9999" : "9999").localeCompare(b.kind === "request" ? b.q.wantedOn ?? "9999" : "9999"));
     return mine.sort((a, b) => Number(waiting(b)) - Number(waiting(a)) || (waiting(a) ? askedOn(a).localeCompare(askedOn(b)) : askedOn(b).localeCompare(askedOn(a))));
   }, [listed, tab, utilKind, formalRows]);
+  /* The banks a top-up is paid from, read only when one is listed. */
+  const banks = usePettyOptions(full && (listed ?? []).some((r) => isTopUp(r) && r.kind === "request" && canVoucher(r.q)));
+  const chooseBank = useChooseBank();
   /* Each tab counts what it would list. */
   const countOn = (t: Tab, also: (r: Row) => boolean = () => true) => (listed ?? []).filter((r) => tabOf(r) === t && also(r)).length || undefined;
   const tickedRows = (rows ?? []).filter((r) => ticked.has(r.id));
+  const topUpWithOthers = tickedRows.length > 1 && tickedRows.some(isTopUp);
   const tickedRequests = tickedRows.flatMap((r) => (r.kind === "request" ? [r.q] : []));
 
   const run = async (path: string, body: unknown, method: "POST" | "PATCH" = "POST") => {
     setNote(null);
     try { return await act.mutateAsync({ path, body, method }); } catch (e) { setNote(e instanceof Error ? e.message : "Not saved."); return null; }
   };
+  /* A petty cash top-up: only the bank is chosen; the engine works the amount out again and ties the voucher to the float
+     (petty-cash-routes.ts raiseTopUp), as Top up on Petty cash does. */
+  const topUpVoucher = async (x: PaymentRequest, t: NonNullable<PaymentRequest["topUp"]>) => {
+    setNote(null);
+    if (t.toPaySen <= 0) { setNote(`${x.requestNo}: the float is already at its amount, so there is nothing to top up.`); return; }
+    const list = banks.data?.banks ?? (await banks.refetch()).data?.banks ?? [];
+    if (list.length === 0) { setNote("The banks could not be read. Please try again."); return; }
+    const bank = await chooseBank(list, `Top up ${x.payeeName}'s petty cash from which bank?`, [
+      [t.departmentName, t.accountCode].filter(Boolean).join(" · "),
+      `Float should be: ${rm(t.floatSen)}`, `Balance now: ${rm(t.balanceSen)}`, `To pay ${x.payeeName}: ${rm(t.toPaySen)}`,
+      "Choosing a bank makes the draft voucher.",
+    ].filter(Boolean).join("\n"));
+    if (!bank) return;
+    const made = await run(`${requestsPath}/${x.id}/voucher`, { bankAccountCode: bank });
+    if (made?.pvId) { setTicked(new Set()); navigate(`/scm/payment-vouchers/${String(made.pvId)}`); }
+  };
   /* Paid exactly as the forms say: the accounts (and a payee's supplier) are chosen there (chew, 16 Nov 2026). */
   const openVoucher = async (rs: Row[]) => {
+    const one = rs.length === 1 && rs[0]!.kind === "request" ? rs[0]!.q : null;
+    if (one?.topUp) { await topUpVoucher(one, one.topUp); return; }
     let rows = rs;
     /* A claim goes to its PO's project until a voucher pays it (chew, 16 Dec 2026): read again, as this list may be from
        before the PO was given one. */
@@ -281,7 +312,12 @@ export function PaymentRequests() {
       /* The search reads what the cell shows: a claim's shop and its lines. */
       searchValue: (r) => (r.kind === "request" ? lineSummary(r.q.lines) : [r.c.vendorName, lineSummary(r.c.lines)].filter(Boolean).join(" — ")),
     },
-    { key: "amount", label: "Amount", align: "right", render: (r) => <Money sen={amount(r)} strong />, getValue: amount },
+    { key: "amount", label: "Amount", align: "right", getValue: amount, render: (r) => (
+      <span>
+        <Money sen={amount(r)} strong />
+        {r.kind === "request" && topUpNow(r) != null && <span className="block text-xs text-ink-muted">Asked for <Money sen={r.q.amountSen} /></span>}
+      </span>
+    ) },
     { key: "wanted", label: tab === "utilities" ? "Due" : "Wanted by", render: (r) => (r.kind === "request" ? r.q.wantedOn ?? "—" : "—"), getValue: (r) => (r.kind === "request" ? r.q.wantedOn ?? "" : "") },
     {
       key: "files", label: "Documents", getValue: (r) => (r.kind === "request" ? r.q.files.length : r.c.files.length),
@@ -380,7 +416,7 @@ export function PaymentRequests() {
       },
     },
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the actions read the latest options and permissions through closures
-  ], [full, edit, act.isPending, opening, deptLabel, tab]);
+  ], [full, edit, act.isPending, opening, deptLabel, tab, banks.data]);
   /* The Formal invoices tab: what it is, who sent it, the supplier or shop the invoice comes from, and where it stands;
      double-click to accept it or ask again (FormalInvoiceControl, in the detail). */
   const formalColumns = useMemo<Column<Row>[]>(() => [
@@ -466,14 +502,16 @@ export function PaymentRequests() {
       {tickedRows.length > 0 && (
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           <span style={{ fontWeight: 600 }}>{tickedRows.length} ticked · <Money sen={tickedRows.reduce((n, r) => n + amount(r), 0)} /></span>
-          {full && <Button className="h-8" disabled={act.isPending || opening} onClick={() => void openVoucher(tickedRows)}>Make one voucher</Button>}
+          {full && <Button className="h-8" disabled={act.isPending || opening || topUpWithOthers} title={topUpWithOthers ? "Pay the petty cash top-up on its own: untick it, or untick the others." : undefined} onClick={() => void openVoucher(tickedRows)}>Make one voucher</Button>}
           {edit && tab === "requests" && (
-            <Button className="h-8" variant="secondary" disabled={act.isPending || tickedRequests.length !== tickedRows.length || tickedRequests.some((r) => r.fromBills)}
+            <Button className="h-8" variant="secondary" disabled={act.isPending || tickedRequests.length !== tickedRows.length || tickedRequests.some((r) => r.fromBills || r.topUp)}
               title={tickedRequests.length !== tickedRows.length ? "A claim is paid back by voucher, not an AP invoice: untick the claims."
+                : tickedRequests.some((r) => r.topUp) ? "A petty cash top-up is paid by voucher, not an AP invoice: untick it."
                 : tickedRequests.some((r) => r.fromBills) ? "Utility bills are paid by voucher against their accrual: untick them." : undefined}
               onClick={() => openBills(tickedRequests)}>Make AP invoices</Button>
           )}
           <Button className="h-8" variant="ghost" onClick={() => setTicked(new Set())}>Clear</Button>
+          {topUpWithOthers && <span className="text-xs text-err">Pay the petty cash top-up on its own.</span>}
         </div>
       )}
       {tab === "formal" ? (

@@ -32,6 +32,7 @@ export interface AllowDelete {
 export interface WriteOverride { readonly allowDelete: AllowDelete }
 
 const SESSIONS = 'Deactivating the person signs them out (their sign-in sessions end); no record of theirs is removed.';
+const PIN_REQUEST = 'Their waiting request for a new PIN is cleared, because this gives them one.';
 const CATEGORY_CHOICE = 'The categories this person or department may see are kept as rows: saving writes them again from the choice sent, which the card shows in full, before and after.';
 const AUTO_JOBS = 'The automatic pass-key and cleaning jobs the reservation made are re-planned from it: only one nobody has touched (open, no cleaner or technician, not started, no photo) is removed, and a job someone is on is kept.';
 
@@ -40,10 +41,10 @@ export const WRITE_OVERRIDES: Readonly<Record<string, WriteOverride>> = {
   // Carding the 34, 24 Dec 2026: these end the person's own sign-ins exactly as the three PATCH routes below do, and
   // were shut only because nobody had written them down here. Their cards say in plain words that the person is
   // signed out everywhere and must sign in again.
-  'POST /api/users': { allowDelete: { tables: ['user_sessions'], why: 'internal recompute', reason: `${SESSIONS} A new account has none yet: the call is made all the same, so the id can never carry an old one.` } },
+  'POST /api/users': { allowDelete: { tables: ['pin_requests', 'user_sessions'], why: 'internal recompute', reason: `${SESSIONS} ${PIN_REQUEST} A new account has neither yet: the call is made all the same, so the id can never carry an old one.` } },
   'PATCH /api/users/:id': { allowDelete: { tables: ['user_roles', 'user_sessions'], why: 'internal recompute', reason: `${SESSIONS} The extra desk roles are written again from the position this saves.` } },
-  'POST /api/housekeeping/cleaners/:id/access': { allowDelete: { tables: ['user_sessions'], why: 'internal recompute', reason: SESSIONS } },
-  'POST /api/maintenance/technicians/:id/access': { allowDelete: { tables: ['user_sessions'], why: 'internal recompute', reason: SESSIONS } },
+  'POST /api/housekeeping/cleaners/:id/access': { allowDelete: { tables: ['pin_requests', 'user_sessions'], why: 'internal recompute', reason: `${SESSIONS} ${PIN_REQUEST}` } },
+  'POST /api/maintenance/technicians/:id/access': { allowDelete: { tables: ['pin_requests', 'user_sessions'], why: 'internal recompute', reason: `${SESSIONS} ${PIN_REQUEST}` } },
   'PATCH /api/employees/renovators/:id': { allowDelete: { tables: ['user_sessions'], why: 'internal recompute', reason: SESSIONS } },
   'PATCH /api/housekeeping/cleaners/:id': { allowDelete: { tables: ['user_sessions'], why: 'internal recompute', reason: SESSIONS } },
   'PATCH /api/maintenance/technicians/:id': { allowDelete: { tables: ['user_sessions'], why: 'internal recompute', reason: SESSIONS } },
