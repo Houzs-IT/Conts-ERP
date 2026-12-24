@@ -17,7 +17,7 @@ import type { Outcome, ReadValue, ToolCtx } from './mcpActionTools';
 import { myToday } from './mcpQuick';
 import { addDays } from './mcpMore';
 import {
-  LIVE_STATES, MIX_CHANNELS, PERIODS, companyKey, portfolioPeriods, resolvePeriod, summariseCancellations, summariseChannelMix,
+  LIVE_STATES, MIX_CHANNELS, companyKey, portfolioPeriods, resolvePeriod, summariseCancellations, summariseChannelMix,
   summariseContsReport, summariseDreamCrafterReport, summariseGaps, summariseHousekeeping, summariseLeases, summarisePace,
   summariseRevenue, summariseReviews, summariseUnit, summariseVacancy, unitHits, type ContsReportInput, type PaceInput, type Period,
 } from './mcpConts4';
@@ -316,7 +316,7 @@ const RO = { readOnlyHint: true, openWorldHint: false };
 const NO_ARGS = { type: 'object', properties: {}, additionalProperties: false };
 /** The `period` convention (mcpConts4.ts resolvePeriod). */
 export const PERIOD_PROPS = {
-  period: { type: 'string', enum: [...PERIODS], description: 'today | week (Mon-Sun) | month | last_month | quarter | year | custom (from + to). Compared with the period before. Default: this month.' },
+  period: { type: 'string', description: 'today | week (Mon-Sun) | month | last_month | quarter | year | custom (from + to), or one month, quarter or year: 2026-11, 2026-q3, 2026. Compared with the period before. Default: this month.' },
   month: { type: 'string', description: 'YYYY-MM: that month.' },
   quarter: { type: 'string', description: 'YYYY-qN, e.g. 2026-q3: that quarter.' },
   year: { type: 'string', description: 'YYYY.' },
