@@ -1,8 +1,3 @@
-// Conts only (not part of Houzs's code): one customer's or supplier's ledger (finance phase 1.5; SOP 2.1: "每个顾客看得
-// 到欠款、所有往来和余额"). Every posted line naming the party on a customer control (SDC) or a supplier control (SCC):
-// the balance brought forward, then each line of the period with a running balance — a customer's as what they owe
-// (debit), a supplier's as what is owed to them (credit). Mounted under /accounting, behind the Ledger guard.
-//   GET /accounting/party-ledger?kind=debtor|creditor&code=&from=&to=
 import { canReadBooks } from '../scm/lib/houzs-perms';
 import { requireActiveCompanyId } from '../scm/lib/companyScope';
 import { paginateAll } from '../scm/lib/paginate-all';
@@ -41,11 +36,8 @@ export const partyLedgerHandler = async (c: Ctx): Promise<Response> => {
   if (!found) return c.json({ error: 'not_found', message: `${code} is not a ${kind === 'debtor' ? 'customer' : 'supplier'}.` }, 404);
   const f0 = found as { code: string; name: string; control_account: string | null; customer_id?: string | null };
   const party = { code: f0.code, name: f0.name, control_account: f0.control_account };
-  /* A customer's lines carry their debtor code — or, on an order that named none, the order's customer id
-     (acc/payments.ts customerPartyCode): both are theirs. */
   const partyCodes = f0.customer_id ? [code, String(f0.customer_id)] : [code];
 
-  /* The controls the party's lines can sit on: every customer control for a customer, every supplier control for a supplier. */
   const { data: ctl, error: cErr } = await sb.from('accounts').select('account_code')
     .eq('company_id', co.companyId).eq('special_type', kind === 'debtor' ? 'SDC' : 'SCC');
   if (cErr) return c.json({ error: 'load_failed', reason: cErr.message }, 500);
@@ -57,7 +49,6 @@ export const partyLedgerHandler = async (c: Ctx): Promise<Response> => {
     .eq('company_id', co.companyId).in('party_code', partyCodes).in('account_code', controls).lte('entry_date', to)
     .order('line_id').range(f, t));
   if (read.error) return c.json({ error: 'load_failed', reason: String((read.error as { message?: string }).message ?? read.error) }, 500);
-  /* A reversed entry and its contra cancel out: neither is shown, as the general ledger does by default. */
   const lines = ((read.data ?? []) as Line[]).filter((l) => !isReversalPair(l));
   const sign = (l: Line) => (kind === 'debtor' ? 1 : -1) * (Number(l.debit_sen) - Number(l.credit_sen));
 

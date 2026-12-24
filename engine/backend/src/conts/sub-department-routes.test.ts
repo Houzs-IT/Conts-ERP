@@ -1,8 +1,3 @@
-/* Finance keeps the sub-department list (SOP 1.1; chew 4 Nov 2026). Pinned:
-     · anyone with the Ledger reads it; changing it needs the ledger post key;
-     · a new one needs a name, unique in its department; its department never changes afterwards;
-     · a built-in one is renamed, never retired; a retired one comes back;
-     · the staff departments it can map to are Property OS's. */
 import { Hono } from 'hono';
 import { describe, expect, test } from 'vitest';
 import { fakeSb, publicTablesOnly } from '../scm/lib/fake-postgrest';

@@ -85,7 +85,6 @@ function deps(s: Store, fetched: string[] = []): GetDocumentDeps {
   };
 }
 
-/** The reply as the AI app receives it, checked for any address that hands out the file (a download, a signed URL). */
 const noFileLink = (r: GetDocumentReply): void => {
   const all = JSON.stringify(r);
   expect(all).not.toMatch(/download|signed|X-Amz|[?&](sig|token|expires)=/i);

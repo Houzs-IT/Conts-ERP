@@ -1,6 +1,3 @@
-// Finance's To do — the built-in rules (ported from Houzs acc/finance-todo.test.ts, filled with Conts' items): which
-// facts raise which job, whose desk it is on, how long it has waited, and the month's checklist.
-
 import { describe, it, expect } from 'vitest';
 import { addDays, bankName, buildFinanceTodo, raiseJobs, BUILT_IN_RULES, type TodoFacts, type TodoViewer } from './finance-todo';
 

@@ -16,14 +16,12 @@ type Db = any;
 export const TOP_UP_KEY = 'pettycash-topup:';
 const OPEN = ['SUBMITTED', 'PART_PAID'];
 
-/** The float a request tops up, or null when it is not a top-up request. Key: pettycash-topup:<floatId>:<when asked>. */
 export function topUpFloatOf(sourceKey: string | null | undefined): string | null {
   const k = String(sourceKey ?? '');
   if (!k.startsWith(TOP_UP_KEY)) return null;
   return k.slice(TOP_UP_KEY.length).split(':')[0] || null;
 }
 
-/** The open top-up request of each float. */
 export async function openTopUpRequests(sb: Db, companyId: number, floatIds: string[]): Promise<Map<string, { id: string; requestNo: string }>> {
   const out = new Map<string, { id: string; requestNo: string }>();
   if (floatIds.length === 0) return out;
@@ -40,8 +38,6 @@ export type AskTopUpResult =
   | { ok: true; created: boolean; id: string; requestNo: string; amountSen: number }
   | { ok: false; status: 409 | 500; error: string; message?: string };
 
-/** The keeper asks finance to top the float up: a payment request for what brings it back to its amount. Asking again
- *  while one is open answers with that one. */
 export async function askTopUp(sb: Db, companyId: number, keeperUserId: string, f: FloatRow): Promise<AskTopUpResult> {
   const open = (await openTopUpRequests(sb, companyId, [f.id])).get(f.id);
   if (open) {
@@ -78,8 +74,6 @@ export async function askTopUp(sb: Db, companyId: number, keeperUserId: string, 
   return { ok: true, created: true, id, requestNo: row.request_no, amountSen: amount };
 }
 
-/** A top-up voucher just raised for the float pays its open request: the request takes the voucher's amount (the float
- *  may have moved since it was asked) and the voucher names it, so posting the voucher pays the request. */
 export async function linkTopUpRequest(sb: Db, companyId: number, floatId: string, pvId: string, amountSen: number): Promise<void> {
   const open = (await openTopUpRequests(sb, companyId, [floatId])).get(floatId);
   if (!open) return;

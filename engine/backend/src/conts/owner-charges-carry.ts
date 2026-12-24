@@ -13,12 +13,9 @@ export type ChargeMove = { from: string; to: string };
 type Row = Record<string, unknown>;
 type JournalLine = { id: string; line_no: number | string; account_code: string; debit_sen: number | string | null };
 
-/* Before 0440: no charges anywhere. */
 const notThere = (e: unknown): boolean => ['42P01', '42703', 'PGRST205'].includes(String((e as { code?: unknown } | null)?.code ?? ''));
 const newId = (): string => crypto.randomUUID();
 
-/** The entry's charged lines matched to the rebuilt rows: the same account and amount, the same line number first.
- *  When there is any, every rebuilt row is given its id, so the charges can be moved onto it. */
 export async function carryOwnerCharges(sb: Db, jeId: string, rows: Row[]):
   Promise<{ ok: true; rows: Row[]; moves: ChargeMove[] } | { ok: false; message: string }> {
   const lines = await sb.from('journal_entry_lines').select('id, line_no, account_code, debit_sen').eq('journal_entry_id', jeId);

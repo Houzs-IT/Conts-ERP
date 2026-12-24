@@ -19,19 +19,13 @@ type Db = Env["DB"];
 export const RATE_PER_MINUTE = 60;
 export const RATE_PER_DAY = 3000;
 export const RATE_WINDOW_MS = 60_000;
-/** Clock hours a daily count spans: the current one and the 24 before it. */
 export const RATE_DAY_HOURS = 25;
 export const RATE_LIMITED_NOTE = "rate limited";
 export const TOO_MANY_PER_MINUTE = "Too many requests. Wait a minute and try again.";
 export const DAILY_LIMIT_REACHED = "Daily limit reached: the AI connector allows 3,000 lookups per person in 24 hours. Try again later, or use Dream Crafter ERP directly.";
 
-/** The clock hour (hours since 1970, UTC) a call is counted in. */
 export const rateHour = (now: number): number => Math.floor(now / 3600_000);
 
-/**
- * Check and claim in one statement. ?1 person, ?2 now (ms), ?3 this hour as text (the key in `hours`), ?4 this hour as a
- * number, ?5 the minute limit, ?6 the daily limit. RETURNING a row = the call may run; no row = a limit is reached.
- */
 export const CLAIM_CALL_SQL = `INSERT INTO mcp_call_counts AS t (user_id, recent, hours)
 VALUES (?1, ARRAY[?2::bigint], jsonb_build_object(?3::text, 1))
 ON CONFLICT (user_id) DO UPDATE SET
@@ -42,13 +36,11 @@ WHERE (SELECT count(*) FROM unnest(t.recent) AS x WHERE x > ?2::bigint - ${RATE_
   AND (SELECT COALESCE(sum(e.v::int), 0) FROM jsonb_each_text(t.hours) AS e(k, v) WHERE e.k::bigint > ?4::bigint - ${RATE_DAY_HOURS}) < ?6::int
 RETURNING t.user_id`;
 
-/** For the refusal's message only (the refusal itself was decided by the claim): this person's counts now. */
 export const CALL_COUNTS_SQL = `SELECT
   (SELECT count(*) FROM unnest(t.recent) AS x WHERE x > ?2::bigint - ${RATE_WINDOW_MS})::int AS minute_n,
   (SELECT COALESCE(sum(e.v::int), 0) FROM jsonb_each_text(t.hours) AS e(k, v) WHERE e.k::bigint > ?3::bigint - ${RATE_DAY_HOURS})::int AS day_n
 FROM mcp_call_counts AS t WHERE t.user_id = ?1`;
 
-/** Takes this call's place, or answers which limit refused it. Throws when the database cannot answer. */
 export async function claimCall(db: Db, userId: number, now: number): Promise<{ ok: true } | { ok: false; message: string }> {
   const hour = rateHour(now);
   const row = await db.prepare(CLAIM_CALL_SQL).bind(userId, now, String(hour), hour, RATE_PER_MINUTE, RATE_PER_DAY).first<Record<string, unknown>>();
@@ -65,7 +57,6 @@ export async function claimCall(db: Db, userId: number, now: number): Promise<{ 
 export const RATE_CHECK_FAILED = "The AI connector could not check how many requests you have made just now, so this one was not run. Try again in a moment.";
 export const RATE_CHECK_FAILED_NOTE = "rate check failed";
 
-/** At most this many JSON-RPC messages in one batch (security review 2). */
 export const MAX_BATCH = 20;
 
 /**

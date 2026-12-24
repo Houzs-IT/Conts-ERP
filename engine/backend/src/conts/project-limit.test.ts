@@ -1,11 +1,3 @@
-/* The project limit (Conts, finance phase 1.5; SOP 3.4). Pinned with the SOP's own example — limit RM 7,000:
-   A asks RM 3,000 → 4,000 left; B asks RM 2,500 → 1,500 left; C asks RM 2,000 → over by RM 500, refused; B is
-   rejected → 4,000 left; C asks again → 2,000 left. And:
-     · a customer project's limit is 70% (the company's share, or the project's own) of what the customer paid;
-     · an approved extra amount adds to it; an internal project spends against its budget;
-     · lines on an everyday-expense account (rent, utilities) do not count;
-     · a voucher paying one project's bills names that project; one paying bills of two projects names none and is
-       split over them, each bill's amount by its lines (chew 11 Nov 2026). */
 import { describe, expect, test } from 'vitest';
 import { withPoLineProjects } from '../scm/lib/fake-po-line-projects';
 import { fakeSb, publicTablesOnly, type Row } from '../scm/lib/fake-postgrest';
@@ -28,7 +20,6 @@ const world = (over: Record<string, Row[]> = {}) => publicTablesOnly(fakeSb({
   ],
   mfg_sales_orders: [{ doc_no: 'SO-1', company_id: CO, project_id: 7, status: 'RENO_IN_PROGRESS' }],
   mfg_sales_order_payments: [{ id: 'p1', company_id: CO, so_doc_no: 'SO-1', amount_sen: 1_000_000, method: 'transfer' }],
-  /* Finance confirmed p1 against the bank (SOP 4.2): only confirmed money counts. */
   acc_official_receipts: [{ id: 1, company_id: CO, payment_source: 'SOPAY', payment_id: 'p1', status: 'FORMAL', channel_account_code: '310-0010' }],
   sales_invoices: [], sales_invoice_payments: [],
   payment_vouchers: [], payment_voucher_lines: [],
@@ -54,7 +45,6 @@ describe('a project’s limit', () => {
     expect(await checkVoucherLimit(sb, CO, 'C')).toEqual({ ok: true });
   });
 
-  /* chew 4 Nov 2026: customer payments are not all in yet, so the limit can be switched off; the figures still show. */
   test('switched off, a voucher over the limit goes through, and the limit left still shows', async () => {
     const sb = world({
       acc_company_settings: [{ company_id: CO, project_limit_pct_bp: 7000, project_limit_check: false }],
@@ -83,7 +73,6 @@ describe('a project’s limit', () => {
     expect(await projectLimit(sb, CO, 7)).toMatchObject({ limitSen: 800_000 });
   });
 
-  /* SOP 4.2/4.5: 财务核对银行确实收到 → 才算已收，项目额度才增加. Refunds and money moved between orders count as they stand. */
   test('a payment counts only once finance confirms it; a refund and money moved count as they stand', async () => {
     const sb = world({
       mfg_sales_order_payments: [
@@ -95,7 +84,6 @@ describe('a project’s limit', () => {
       sales_invoices: [{ id: 'si-1', company_id: CO, so_doc_no: 'SO-1', status: 'SENT' }],
       sales_invoice_payments: [{ id: 'sp1', company_id: CO, sales_invoice_id: 'si-1', amount_sen: 300_000, method: 'transfer' }],
     });
-    /* p2 (cash, still a draft receipt) and sp1 (no receipt confirmed) wait. */
     expect(await projectLimit(sb, CO, 7)).toMatchObject({ receivedSen: 1_100_000, limitSen: 770_000 });
     sb.tables.acc_official_receipts.push(
       { id: 2, company_id: CO, payment_source: 'SOPAY', payment_id: 'p2', status: 'FORMAL', channel_account_code: '310-0010' },
@@ -176,7 +164,6 @@ describe('the project a voucher pays', () => {
 });
 
 describe('a payment over bills of two projects, split (chew 11 Nov 2026)', () => {
-  // TC-API-2611-004: RM 180 + RM 90 for one project, RM 42 for another.
   const bill = (sen: number) => ({ sen, lines: [{ projectId: 175, sen: 18_000 }, { projectId: 175, sen: 9_000 }, { projectId: 324, sen: 4_200 }] });
 
   test('paid in full: each project its lines', () => {
@@ -204,7 +191,6 @@ describe('a new project’s funding', () => {
   test('customer by default; internal needs its department and budget', async () => {
     const { fundingFrom } = await import('./project-limit');
     expect(fundingFrom({})).toEqual({ ok: true, funding: 'customer', department: null, budgetSen: null, financeKind: null });
-    /* SOP 1.1 (chew 4 Nov 2026): an internal Renovation project names its brand; an internal Rental one has none. */
     expect(fundingFrom({ funding: 'internal', internalDepartment: 'supply', budgetSen: 5_000_000 })).toEqual({ ok: false, error: 'brand_required' });
     expect(fundingFrom({ funding: 'internal', internalDepartment: 'supply', budgetSen: 5_000_000, financeKind: 'INHOUSE_RENOVATION' })).toEqual({ ok: true, funding: 'internal', department: 'supply', budgetSen: 5_000_000, financeKind: 'INHOUSE_RENOVATION' });
     expect(fundingFrom({ funding: 'internal', internalDepartment: 'supply', budgetSen: 5_000_000, financeKind: 'OTHER' })).toEqual({ ok: false, error: 'brand_required' });
@@ -215,8 +201,6 @@ describe('a new project’s funding', () => {
   });
 });
 
-/* Staff receipts and payment requests (design 2026-10-28 §4.5-4.6): a receipt counts as used from the moment it is
-   handed in, until its own pay-back voucher takes over; a request reserves only what its vouchers do not yet carry. */
 describe('receipts and requests', () => {
   const rc = (id: string, status: string, payback: string | null = null, floatId: string | null = 'F1'): Row => ({ id, company_id: CO, status, payback_pv_id: payback, float_id: floatId });
   const rl = (receipt: string, sen: number, account = '601-0001'): Row => ({ id: `${receipt}-l`, receipt_id: receipt, project_id: 7, amount_sen: sen, account_code: account });
@@ -242,7 +226,6 @@ describe('receipts and requests', () => {
 
   test('on a voucher for several receipts too: each counts once, and paying them back is never refused', async () => {
     const mine = (receipt: string, sen: number): Row => ({ ...line('PB', sen), staff_receipt_id: receipt });
-    /* RM 8,000 already spent on a project whose limit is RM 7,000. */
     const at = (status: string, receiptStatus: string, more: Row[] = []) => world({
       staff_receipts: [rc('R1', receiptStatus, 'PB', null), rc('R2', receiptStatus, 'PB', null)],
       staff_receipt_lines: [rl('R1', 500_000), rl('R2', 300_000)],
@@ -252,7 +235,6 @@ describe('receipts and requests', () => {
     expect(await projectLimit(at('DRAFT', 'CHECKED'), CO, 7)).toMatchObject({ usedSen: 800_000, reservedSen: 0 });
     expect(await checkVoucherLimit(at('DRAFT', 'CHECKED'), CO, 'PB')).toEqual({ ok: true });
     expect(await projectLimit(at('POSTED', 'PAID_BACK'), CO, 7)).toMatchObject({ usedSen: 800_000, reservedSen: 0 });
-    /* A payment request beside them is new money, and is held to the limit as ever. */
     const request: Row = { ...line('PB', 1_000), id: 'PB-q', payment_request_id: 'Q1' };
     expect(await checkVoucherLimit(at('DRAFT', 'CHECKED', [request]), CO, 'PB')).toMatchObject({ ok: false, over: [{ projectId: 7, overSen: 101_000 }] });
   });

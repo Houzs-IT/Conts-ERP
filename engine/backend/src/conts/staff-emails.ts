@@ -1,8 +1,3 @@
-// Conts only (not part of Houzs's code): Staff emails — finance's own record of each staff member's email (finance,
-// 11 Dec 2026: "a setup for staff email for us to refer", shown on Payment vouchers beside the requester; 0467).
-// Saved here, it is used before the email the person signs in with.
-//   GET /accounting/staff-emails            every active staff member, the email and where it is from (Ledger full)
-//   PUT /accounting/staff-email/:userId     { email }  save it; an empty email goes back to the sign-in one (Ledger full)
 import { hasHouzsPerm } from '../scm/lib/houzs-perms';
 import { requireActiveCompanyId } from '../scm/lib/companyScope';
 import { FULL_KEY } from './petty-cash-routes';
@@ -15,7 +10,6 @@ export type StaffEmail = { email: string; source: 'finance' | 'login' };
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const forbid = (c: Ctx) => c.json({ error: 'forbidden', message: "You don't have permission to do this." }, 403);
 
-/** Each staff member's email, by user id: finance's own (scm.staff_emails), else the one they sign in with. */
 export async function staffEmailsOf(sb: Db, companyId: number): Promise<Map<string, StaffEmail>> {
   const [{ data: staff }, { data: own }] = await Promise.all([
     sb.schema('public').from('conts_staff').select('id, email'),

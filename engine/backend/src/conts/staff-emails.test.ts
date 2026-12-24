@@ -1,4 +1,3 @@
-// Staff emails (finance, 11 Dec 2026; 0467): finance's own email for a staff member comes before their sign-in email.
 import { Hono } from 'hono';
 import { describe, expect, test } from 'vitest';
 import { fakeSb, publicTablesOnly } from '../scm/lib/fake-postgrest';

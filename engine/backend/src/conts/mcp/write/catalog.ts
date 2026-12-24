@@ -1,11 +1,8 @@
-// The write catalog's pure helpers: route patterns, filling a pattern with the person's target, and the ratchet that
-// holds the catalog to the routes the app really registers. No system-specific code (see ./types.ts).
 import type { CatalogEntry, WriteMethod } from "./types";
 import { WRITE_METHODS } from "./types";
 
 export type PatternSeg = { kind: "static"; text: string } | { kind: "param"; name: string; re: RegExp | null };
 
-/** "/api/x/:id{[0-9]+}/y" -> segments. A param's {regex} is kept and anchored. */
 export function parsePattern(pattern: string): PatternSeg[] {
   return pattern
     .split("/")
@@ -29,17 +26,12 @@ export function parsePattern(pattern: string): PatternSeg[] {
 export const paramNames = (pattern: string): string[] =>
   parsePattern(pattern).flatMap((s) => (s.kind === "param" ? [s.name] : []));
 
-/** One path value the person gives: no slash, no "..", no control or query characters, at most 120 characters. */
 /** A path value that needs no percent-encoding (security review 1: a filled path never carries a '%', so the write
  *  fence compares exactly the path the router runs). Document numbers, ids, uuids and stage keys all fit. */
 const SAFE_VALUE = /^[A-Za-z0-9_~-][A-Za-z0-9._~-]{0,119}$/;
 
 export type FillResult = { ok: true; path: string; params: string[] } | { ok: false; error: string };
 
-/**
- * The real path for a pattern and the person's target: a string or number for a one-parameter route, or an object
- * naming each parameter. Values are checked against the route's own {regex} and URL-encoded.
- */
 export function fillPattern(pattern: string, target: unknown): FillResult {
   const segs = parsePattern(pattern);
   const names = segs.flatMap((s) => (s.kind === "param" ? [s.name] : []));
@@ -65,7 +57,6 @@ export function fillPattern(pattern: string, target: unknown): FillResult {
   return { ok: true, path: "/" + out.join("/"), params };
 }
 
-/** The read pattern filled with the write's parameter values, by position (the generator keeps them in order). */
 export function fillByPosition(pattern: string, values: readonly string[]): string | null {
   const names = paramNames(pattern);
   if (names.length > values.length) return null;
@@ -75,7 +66,6 @@ export function fillByPosition(pattern: string, values: readonly string[]): stri
 
 export const routeKey = (method: string, path: string): string => `${method.toUpperCase()} ${path}`;
 
-/** The non-GET routes of an app's route list, de-duplicated (Hono lists a route once per handler). */
 export function writeRoutesOf(routes: readonly { method: string; path: string }[]): { method: WriteMethod; path: string }[] {
   const seen = new Set<string>();
   const out: { method: WriteMethod; path: string }[] = [];
@@ -90,7 +80,6 @@ export function writeRoutesOf(routes: readonly { method: string; path: string }[
   return out;
 }
 
-/** The catalog entries whose pattern a real path fits (method and every segment; a param's {regex} when it has one). */
 export function entriesMatching(catalog: readonly CatalogEntry[], method: string, path: string): CatalogEntry[] {
   const m = method.toUpperCase();
   const segs = path.split("?")[0].split("/").filter(Boolean);
@@ -101,7 +90,6 @@ export function entriesMatching(catalog: readonly CatalogEntry[], method: string
   });
 }
 
-/** The ratchet: registered write routes missing from the catalog, and catalog entries no route backs any more. */
 export function catalogDrift(catalog: readonly CatalogEntry[], routes: readonly { method: string; path: string }[]): { missing: string[]; stale: string[] } {
   const have = new Set(catalog.map((e) => routeKey(e.method, e.path)));
   const live = new Set(writeRoutesOf(routes).map((r) => routeKey(r.method, r.path)));
@@ -110,7 +98,6 @@ export function catalogDrift(catalog: readonly CatalogEntry[], routes: readonly 
 
 export type ModuleCount = { module: string; total: number; normal: number; high: number; excluded: number };
 
-/** Counts per module and in total (the PR body and list_write_actions without a module). */
 export function catalogCounts(catalog: readonly CatalogEntry[]): { total: ModuleCount; modules: ModuleCount[] } {
   const by = new Map<string, ModuleCount>();
   const total: ModuleCount = { module: "all", total: 0, normal: 0, high: 0, excluded: 0 };
@@ -125,8 +112,6 @@ export function catalogCounts(catalog: readonly CatalogEntry[]): { total: Module
   return { total, modules: [...by.values()].sort((a, b) => a.module.localeCompare(b.module)) };
 }
 
-/** Plain body checks every write gets: a JSON object, not too big, no credential-shaped key, and (strict entries)
- *  only the keys the route reads. */
 export const FORBIDDEN_BODY_KEY = /(password|passwd|secret|token|api_?key|pin_?hash|pin_?code|totp|otp|private_?key)/i;
 export const MAX_BODY_CHARS = 20_000;
 

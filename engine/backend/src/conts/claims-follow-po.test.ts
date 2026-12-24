@@ -1,12 +1,3 @@
-/* A claim nobody pays yet goes with its purchase order when the PO, or a line of it, moves to another project (chew, 16
-   Dec 2026: seven claims were handed in before their POs named one, and paid as they stood they would have been the
-   company's own cost). Driven through the PO page's own saves and the PO's line editor. Pinned:
-     · it takes the PO's project, and its department when its own does not fit; what it comes to and says stays;
-     · a PO for several projects splits it as a new claim would be, and one project is one line again;
-     · only what it paid on that PO, and not a line a person put on a unit, a job or another project;
-     · not one on a voucher, checked on a float, paid or turned down;
-     · two people changing the PO at once: the second starts from what the first saved;
-     · the PO, its goods receipts and the claims are saved together or not at all. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import type { User } from '@supabase/supabase-js';
@@ -61,10 +52,8 @@ const send = async (method: string, path: string, body: Row) => {
   const res = await app.request(path, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   return { status: res.status, reason: (await res.json() as Row).reason };
 };
-/** Chooses a project for a PO, or for one of its lines. */
 const choose = (poId: string, projectId: number | null, itemId?: string) => send('PUT', `/${poId}${itemId ? `/items/${itemId}` : ''}/project`, { projectId });
 const OK = { status: 200, reason: undefined };
-/** Hands in a claim, by default on the trips' PO, as the buyer's own for no project. */
 const claim = (no: string, over: Row = {}, ...lines: Row[]) => {
   sb.tables.staff_receipts!.push({ id: no, company_id: 1, receipt_no: no, status: 'HANDED_IN', float_id: null, payback_pv_id: null, submitter_user_id: 'buyer', purchase_order_id: TRIPS, amount_sen: 44_330, ...over });
   sb.tables.staff_receipt_lines!.push(...(lines.length ? lines : [{}]).map((l, sort) => ({
@@ -75,7 +64,6 @@ const claim = (no: string, over: Row = {}, ...lines: Row[]) => {
 const linesOf = (no: string) => sb.tables.staff_receipt_lines!.filter((l) => l.receipt_id === no).sort((a, b) => Number(a.sort) - Number(b.sort));
 const split = (no: string) => linesOf(no).map((l) => [l.project_id, l.amount_sen]);
 const notes = () => sb.tables.entity_audit_log!.filter((r) => r.entity_id !== null).map((r) => r.note);
-/** What another person saves after this save has read the claims on the PO, and before it holds them. */
 const meanwhile = (change: () => void) => {
   const real = sb.from;
   sb.from = (table) => {

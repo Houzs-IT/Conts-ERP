@@ -1,10 +1,3 @@
-/* What finance corrects on a voucher goes back to the requests and claims it pays (chew, 16 Nov 2026). Pinned:
-     · a request alone on the voucher takes its payee; a request paid by this voucher alone takes its lines and total,
-       keeping what was first asked;
-     · on a voucher to several payees the line's payee prefix is not carried back; a claim takes its lines and total;
-     · a part-paid request paid by an earlier voucher too keeps its lines; a cancelled voucher carries nothing;
-     · a claim split over projects on its voucher keeps its whole amount, and each part the PO its money paid for (chew,
-       17 Dec 2026: CLM-2612-056 came to its first line alone); one taken off the draft waits to be paid again. */
 import { describe, expect, test } from 'vitest';
 import { fakeSb } from '../scm/lib/fake-postgrest';
 import { cameFrom, syncFromVoucherBestEffort } from './voucher-sync';
@@ -68,7 +61,6 @@ describe('the line each line came from', () => {
   test('one split, the rest added below it or at the end: each part the one split', () => {
     expect(from([l(400, 'PO-A'), l(600), B], [A, B])).toEqual([0, 0, 1]);
     expect(from([l(400, 'PO-A'), B, l(600)], [A, B])).toEqual([0, 1, 0]);
-    /* The part typed like the next line, down to its amount, is still the line above's. */
     expect(from([l(500, 'PO-A'), l(500, 'PO-B'), B], [A, B])).toEqual([0, 0, 1]);
   });
   test('both split, the parts added at the end in any order', () => {

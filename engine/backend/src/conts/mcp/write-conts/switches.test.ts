@@ -1,7 +1,3 @@
-// The AI action switches on Settings > AI Connector (owner, 14 Dec 2026; houzs-hub docs/ai-connector-page-spec.md):
-// Turn all on / off and the single switch, each ONE statement with its audit rows, `expected` and the 409, who may
-// call it, and Change history. Synthetic users only. The database is an in-memory stand-in that answers the two switch
-// statements the way Postgres does; tests-pg/mcpSwitchesAll.pg.test.ts runs the real statement on Postgres.
 import { Hono } from "hono";
 import { describe, expect, test } from "vitest";
 import type { Env } from "../../../types";
@@ -45,7 +41,6 @@ function fakeDb({ on = [] as string[], failAudit = false, failSwitchWrite = fals
             const ok = !hasExpected || JSON.stringify(diff) === JSON.stringify(expected);
             const row = { ok, would_change: JSON.stringify(diff), changed: "[]" };
             if (!ok || !diff.length) return row as T;
-            // ONE statement: a failing part takes every switch change down with it.
             if (failAudit) throw new Error("audit_events insert failed");
             if (failSwitchWrite) throw new Error("app_settings write failed");
             for (const k of diff) audits.push({ actorId, key: k, before: !target, value: target, note });
@@ -63,7 +58,6 @@ function fakeDb({ on = [] as string[], failAudit = false, failSwitchWrite = fals
       };
     },
   };
-  // readSwitches (./adapter.ts) reads every mcp.write.% row through the same prepare().all().
   const read = {
     prepare: (sql: string) => {
       if (/FROM app_settings WHERE key LIKE/.test(sql)) return { all: async () => ({ results: [...settings].map(([key, value]) => ({ key, value })) }), bind: () => ({ all: async () => ({ results: [...settings].map(([key, value]) => ({ key, value })) }) }) };

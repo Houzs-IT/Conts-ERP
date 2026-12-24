@@ -91,7 +91,6 @@ const decide = (to: 'APPROVED' | 'REJECTED') => async (c: Ctx): Promise<Response
   if (!req) return c.json({ error: 'not_found' }, 404);
   const r = req as { status: string; requested_by: string; requested_by_id: string | null; kind: string; pct_bp: number | null; project_id: number };
   if (r.status !== 'PENDING') return c.json({ error: 'decided', message: `This request is ${r.status.toLowerCase()} already.` }, 409);
-  /* Nobody approves their own spending (SOP 3.4). */
   const mine = r.requested_by_id != null && whoId(c) != null ? r.requested_by_id === whoId(c) : r.requested_by === who(c);
   if (to === 'APPROVED' && mine) return c.json({ error: 'own_request', message: 'Someone else must approve your own request.' }, 409);
   const { data: done, error: uErr } = await sb.from('project_limit_requests')
@@ -99,7 +98,6 @@ const decide = (to: 'APPROVED' | 'REJECTED') => async (c: Ctx): Promise<Response
     .eq('company_id', co.companyId).eq('id', id).eq('status', 'PENDING').select('*').maybeSingle();
   if (uErr) return c.json({ error: 'save_failed', reason: uErr.message }, 500);
   if (!done) return c.json({ error: 'decided', message: 'This request was decided a moment ago.' }, 409);
-  /* A higher percentage is the project's own share from now on. */
   if (to === 'APPROVED' && r.kind === 'pct' && r.pct_bp != null) {
     const { error: pErr } = await sb.schema('public').from('projects').update({ limit_pct_bp: r.pct_bp }).eq('company_id', co.companyId).eq('id', r.project_id);
     if (pErr) return c.json({ error: 'save_failed', reason: pErr.message }, 500);
@@ -109,13 +107,10 @@ const decide = (to: 'APPROVED' | 'REJECTED') => async (c: Ctx): Promise<Response
 export const approveLimitRequestHandler = decide('APPROVED');
 export const rejectLimitRequestHandler = decide('REJECTED');
 
-/** GET /accounting/projects — the projects a voucher can pay: id, code, name, funding. */
 export const listProjectsHandler = async (c: Ctx): Promise<Response> => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
   const sb = c.get('supabase');
-  /* The voucher's project picker (chew 2 Nov 2026) sorts and labels by these: the customer, the contract's status (its
-     sales order: the project's own status column is not kept up), the handover, and whether it is done. */
   const { data, error } = await sb.schema('public').from('projects')
     .select('id, code, name, funding, internal_department, customer_name, planned_handover_date, handed_over_at, closed_at, created_at, finance_kind, brand')
     .eq('company_id', co.companyId).order('id', { ascending: false }).limit(2000);
@@ -127,13 +122,11 @@ export const listProjectsHandler = async (c: Ctx): Promise<Response> => {
     const { data: sos, error: sErr } = await sb.from('mfg_sales_orders').select('project_id, status, doc_no')
       .eq('company_id', co.companyId).in('project_id', ids).order('doc_no');
     if (sErr) return c.json({ error: 'load_failed', reason: sErr.message }, 500);
-    /* A cancelled order does not hide a live one on the same project. */
     for (const s of (sos ?? []) as Array<{ project_id: number; status: string }>) {
       const was = statusOf.get(Number(s.project_id));
       if (!was || /CANCEL/.test(was)) statusOf.set(Number(s.project_id), String(s.status));
     }
   }
-  /* Its brand (SOP 1.1): a renovation sub-department's picker lists its own brand's projects. */
   const brandKinds = await loadBrandKinds(sb, co.companyId);
   return c.json({
     projects: rows.map((p) => {
@@ -154,9 +147,7 @@ export const listEverydayExpenseHandler = async (c: Ctx): Promise<Response> => {
   return c.json({ accounts: ((data ?? []) as Array<Record<string, unknown>>).filter((a) => a.is_active !== false) });
 };
 
-/** PUT /accounting/everyday-expense { accountCode, on } — finance marks an expense account (the chart's key). */
 export const setEverydayExpenseHandler = async (c: Ctx): Promise<Response> => {
-  /* It changes what every project's limit counts, past spending included: the limit's own key. */
   if (!hasHouzsPerm(c, APPROVE_KEY)) return c.json({ error: "You don't have permission to change which expenses count against a project limit." }, 403);
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
@@ -170,7 +161,6 @@ export const setEverydayExpenseHandler = async (c: Ctx): Promise<Response> => {
   return c.json({ account: data });
 };
 
-/** GET /accounting/project-limit-settings — is the limit checked, and the company's share of what a customer paid. */
 export const getLimitSettingsHandler = async (c: Ctx): Promise<Response> => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
@@ -179,10 +169,7 @@ export const getLimitSettingsHandler = async (c: Ctx): Promise<Response> => {
   return c.json({ checked: st.checked, pctBp: st.pctBp });
 };
 
-/** PUT /accounting/project-limit-settings { checked, pctBp } — finance keeps the limit (chew 4 Nov 2026): switched off
-    while customer payments are not all in; the share every customer project without its own uses. */
 export const setLimitSettingsHandler = async (c: Ctx): Promise<Response> => {
-  /* It changes every project's limit at once: the limit's own key. */
   if (!hasHouzsPerm(c, APPROVE_KEY)) return c.json({ error: "You don't have permission to change the project limit." }, 403);
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);

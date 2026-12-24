@@ -10,13 +10,11 @@ import type { LineRow } from './claims-lines';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client, untyped as in the routes it serves */
 export type Recovery = { unitId: string; amountSen: number; charged: boolean };
-/** Where a recovery is kept: on a payment request, or on a staff claim (receipt). */
 export type RecoveryOf = 'request' | 'receipt';
 const STORE: Record<RecoveryOf, { table: string; key: string }> = {
   request: { table: 'payment_request_recoveries', key: 'request_id' },
   receipt: { table: 'staff_receipt_recoveries', key: 'receipt_id' },
 };
-/** A claim's states in which the owner is charged (0363): finance accepted the cost, and its pay-backs after. */
 export const RECEIPT_CHARGED_STATUSES: ReadonlySet<string> = new Set(['CHECKED', 'TOPPED_UP', 'PAID_BACK']);
 
 /** The amounts the person asked to recover, from the lines as sent (`recoverSen` on a line) against the lines as built
@@ -39,7 +37,6 @@ export function readRecoveries(raw: unknown, lines: LineRow[]): { ok: true; byUn
   return { ok: true, byUnit };
 }
 
-/** The request's (or claim's) recoveries replaced with these (a new request or claim, or one sent again). */
 export async function saveRecoveries(sb: any, id: string, byUnit: Map<string, number>, by: string, of: RecoveryOf = 'request'): Promise<string | null> {
   const { table, key } = STORE[of];
   const gone = await sb.from(table).delete().eq(key, id);
@@ -49,7 +46,6 @@ export async function saveRecoveries(sb: any, id: string, byUnit: Map<string, nu
   return ins.error ? ins.error.message : null;
 }
 
-/** Each request's (or claim's) recoveries, for the screens. */
 export async function recoveriesOf(sb: any, ids: string[], of: RecoveryOf = 'request'): Promise<Map<string, Recovery[]>> {
   const { table, key } = STORE[of];
   const out = new Map<string, Recovery[]>();
@@ -65,15 +61,12 @@ export async function recoveriesOf(sb: any, ids: string[], of: RecoveryOf = 'req
   return out;
 }
 
-/** What each unit's recovery may be at most: the unit's lines that are not a maintenance job's. */
 export function unitCaps(lines: Array<{ unit_id: string | null; maintenance_issue_id: string | null; amount_sen: number }>): Map<string, number> {
   const out = new Map<string, number>();
   for (const l of lines) if (l.unit_id && !l.maintenance_issue_id) out.set(l.unit_id, (out.get(l.unit_id) ?? 0) + Number(l.amount_sen));
   return out;
 }
 
-/** Recoveries brought within the lines finance ends a check with (a claim's lines are rewritten then): a unit no longer
- *  on a line (or only on a job's) loses its recovery, one more than its lines comes down to them. Only the changes. */
 export function fitRecoveries(recoveries: Recovery[], lines: Array<{ unit_id: string | null; maintenance_issue_id: string | null; amount_sen: number }>):
   { drop: string[]; lower: Array<{ unitId: string; amountSen: number }> } {
   const caps = unitCaps(lines);

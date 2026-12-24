@@ -12,7 +12,6 @@
 // and claims match both; only the in-app approval (the person's own signed-in session, no token) matches the person.
 import type { Tier, WriteDb, WriteMethod } from "./types";
 
-/** A proposal lapses after 10 minutes. */
 export const PROPOSAL_TTL_MS = 10 * 60_000;
 /** A high-tier change waits this long for the in-app Approve, then lapses (shown as expired, never run). */
 export const APPROVAL_TTL_MS = 24 * 3600_000;
@@ -89,7 +88,6 @@ export async function insertPending(
     .run();
 }
 
-/** The connector's view: this person's proposal made through THIS token (any other reads as not found). */
 export async function getPending(db: WriteDb, id: string, userId: number, tokenId: string): Promise<PendingRow | null> {
   const r = await db.prepare(`SELECT ${COLS} FROM mcp_pending_actions WHERE id = ? AND user_id = ? AND token_id = ?`).bind(id, userId, tokenId).first<Record<string, unknown>>();
   return r ? rowOf(r) : null;
@@ -101,8 +99,6 @@ export async function getOwnPending(db: WriteDb, id: string, userId: number): Pr
   return r ? rowOf(r) : null;
 }
 
-/** High-tier changes this person confirmed in the chat and has not yet approved or rejected (expired ones included,
- *  so the screen can show them as expired), newest first. */
 export async function listAwaiting(db: WriteDb, userId: number, sinceIso: string): Promise<PendingRow[]> {
   const r = await db
     .prepare(`SELECT ${COLS} FROM mcp_pending_actions WHERE user_id = ? AND outcome = 'awaiting' AND used_at IS NULL AND awaiting_since > ? ORDER BY awaiting_since DESC LIMIT 100`)
@@ -134,7 +130,6 @@ export async function claimPending(db: WriteDb, id: string, userId: number, toke
   return !!r;
 }
 
-/** Connector: cancel an open proposal (proposed or awaiting). Person and token must match. */
 export async function cancelPending(db: WriteDb, id: string, userId: number, tokenId: string, now: number): Promise<boolean> {
   const iso = new Date(now).toISOString();
   const r = await db
@@ -144,7 +139,6 @@ export async function cancelPending(db: WriteDb, id: string, userId: number, tok
   return !!r;
 }
 
-/** In app: the proposer's click on Approve ('running') or Reject ('rejected'), once, while it has not lapsed. */
 export async function decideAwaiting(db: WriteDb, id: string, userId: number, now: number, outcome: "running" | "rejected"): Promise<boolean> {
   const iso = new Date(now).toISOString();
   const r = await db
@@ -157,17 +151,14 @@ export async function decideAwaiting(db: WriteDb, id: string, userId: number, no
   return !!r;
 }
 
-/** Give a claimed row back (its daily place was refused before anything ran). */
 export async function unclaim(db: WriteDb, id: string, outcome: string | null): Promise<void> {
   await db.prepare(`UPDATE mcp_pending_actions SET used_at = NULL, outcome = ?, decided_by = NULL, decided_at = NULL WHERE id = ?`).bind(outcome, id).run();
 }
 
-/** What happened after the claim: 'stale', or 'done' with the route's status. */
 export async function recordOutcome(db: WriteDb, id: string, outcome: string, status: number | null, note: string | null): Promise<void> {
   await db.prepare(`UPDATE mcp_pending_actions SET outcome = ?, status = ?, note = ? WHERE id = ?`).bind(outcome, status, note ? note.slice(0, 2000) : null, id).run();
 }
 
-/** The Malaysia calendar day (UTC+8) the daily limit counts in. */
 export const limitDay = (now: number): string => new Date(now + 8 * 3600_000).toISOString().slice(0, 10);
 
 /**
@@ -188,12 +179,10 @@ export async function reserveDailyPlace(db: WriteDb, userId: number, tier: "norm
   return !!r;
 }
 
-/** Gives back a place a write did not use (it was stale: nothing ran). */
 export async function releaseDailyPlace(db: WriteDb, userId: number, tier: "normal" | "high", now: number): Promise<void> {
   await db.prepare(`UPDATE mcp_write_counts SET n = n - 1 WHERE user_id = ? AND day = ? AND tier = ? AND n > 0`).bind(userId, limitDay(now), tier).run();
 }
 
-/** Today's writes of this person, by tier (for the early answer in propose_change; the reservation decides). */
 export async function usedToday(db: WriteDb, userId: number, now: number): Promise<{ normal: number; high: number }> {
   const r = await db
     .prepare(`SELECT tier, n FROM mcp_write_counts WHERE user_id = ? AND day = ?`)

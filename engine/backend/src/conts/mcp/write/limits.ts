@@ -1,6 +1,3 @@
-// ONE daily rule for writes (owner, 13 Dec 2026): per person, per day (Malaysia calendar day), 30 normal and 10
-// high-tier writes. Counted in mcp_write_counts, where a write takes its place with one atomic conditional upsert
-// (./store.ts reserveDailyPlace), so parallel confirms cannot pass it. There is no other per-tool write limit.
 import type { Tier } from "./types";
 
 export const DAILY_WRITE_LIMIT: Readonly<Record<"normal" | "high", number>> = { normal: 30, high: 10 };

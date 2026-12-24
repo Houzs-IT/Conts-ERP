@@ -1,20 +1,3 @@
-// Conts only (ported from Houzs scm/routes/accounting-aging.ts on 21 Nov 2026): GET /accounting/ar-aging and
-// GET /accounting/ap-aging — the formal debtor and creditor aging, built from the control accounts' own lines so it
-// always ties to the general ledger. The rules are acc/aging.ts; the reading is conts/aging-load.ts; this is the door.
-// Mounted in scm/routes/accounting.ts on the two paths the old view-backed aging used, so the Ledger guard stands in
-// front and the Reports › AR aging / AP aging entries open it unchanged.
-//
-// Query (every part optional):
-//   asOf        YYYY-MM-DD, the day the aging is as at (default today, Malaysia)
-//   basis       invoice | due — age by the bill's date (default) or its due date (a bill with none ages by its date)
-//   buckets     month | day — This month · 1 · 2 · 3 · 4 months + (default), or 0–30 · 31–60 · 61–90 · 91–120 · 120+
-//   control     all | trade | other | an account code — every customer (SDC) or supplier (SCC) control, the trade
-//               controls (all but Other Debtors / Other Creditors), the Other one alone, or one control
-//   department  rental | supply | shared — that department's lines only (a line names one, as on the trial balance)
-// Answer: { asOf, basis, buckets, control, department, accounts, rows, totals, controls, differenceSen, outside,
-//           opening }. Each row is a debtor or creditor: its balance, its open bills in the five columns, its 未冲,
-// and both lists. `controls` are the control accounts' balances as at the date and `differenceSen` what the rows miss
-// of them — zero, by construction. `opening` says how much of the OPENING journal the opening documents explain.
 import { requireActiveCompanyId } from '../scm/lib/companyScope';
 import { todayMyt } from '../scm/lib/my-time';
 import { BAD_DEPARTMENT, departmentQuery, type Department } from '../acc/rules';

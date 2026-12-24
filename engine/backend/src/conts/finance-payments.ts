@@ -1,26 +1,3 @@
-// ----------------------------------------------------------------------------
-// Conts only (not part of Houzs's code): Maintenance spend's second kind, what finance paid itself (chew, 4 Dec 2026:
-// "Spent List 那边可能需要分类：1. 他们从maintaince task list 上面submit上来的 2. 我这边直接做付款的"), and Charge owner on
-// it ("那边他们会计算要 charge 多少，或者说直接fully cover by owner").
-//
-//   GET (in maintenance-spend.ts)  the month's payments, as `finance`
-//   PUT /accounting/reports/maintenance-spend/finance-lines/:lineId/charges   { charges: [{ unitId, amountSen, placement }] }
-//
-// A payment is a debit on 650-0120 (upkeep and maintenance of the homestay premises, claimable) of a payment voucher
-// (PV), an AP invoice (API) or an AutoCount document brought in as a journal (ACJ), dated from November 2026. Until
-// October, what owners paid back was settled in AutoCount and the owner workbook. A voucher that pays a staff claim is
-// the first kind's (the claim is listed there), so it is left out. A journal reversed after a charge stays listed while
-// it carries the charge, so it can be removed.
-//
-// Charge owner (migration 0440): finance chooses which units' owners pay how much of a line; one line paid for several
-// units is split between them. The owners may pay more than the line, a markup (chew: "这个我要可以markup", 0444). Each
-// charge goes on the owner's statement as finance chooses (chew, 4 Dec 2026: "每笔让财务自己选"): 'o2', the owner's alone after
-// the split, or 'deduction', an additional deduction before the split. It lands in the payment's month, or the next
-// month not closed for the owner. A unit whose owner already pays the line's payment request back (0352) is not charged
-// again. The database writes the charge and takes it back (scm.set_ledger_owner_charges): the engine cannot write
-// Property OS.
-// ----------------------------------------------------------------------------
-
 import { requireActiveCompanyId } from '../scm/lib/companyScope';
 import { fieldChange, compactChanges, recordEntityAudit, type AuditActor } from '../scm/lib/entity-audit';
 import { hasHouzsPerm } from '../scm/lib/houzs-perms';
@@ -37,26 +14,21 @@ type Ctx = any;
 
 /** The account finance's maintenance payments are booked on. 650-0050 and 650-0110 are not charged to owners. */
 export const FINANCE_ACCOUNT = '650-0120';
-/** The first month listed: until October 2026, AutoCount and the owner workbook settled what owners paid back. */
 export const FINANCE_FROM = '2026-11';
-/** Finance's own payments: a voucher, an AP invoice, an AutoCount document. A staff claim posts as CLM. */
 export const FINANCE_SOURCES = ['PV', 'API', 'ACJ'] as const;
 export type FinanceSource = (typeof FINANCE_SOURCES)[number];
 export type Placement = 'o2' | 'deduction';
 export const PLACEMENTS: readonly Placement[] = ['o2', 'deduction'];
-/** The most units one line is split between. */
 export const MAX_CHARGES = 20;
 
 export type FinanceCharge = {
   unitId: string; unitLabel: string | null; amountSen: number; placement: Placement;
-  /** The statement month it went on (YYYY-MM). */
   landsIn: string | null;
   setBy: string | null; setAt: string | null;
 };
 export type FinanceRow = {
   lineId: string; date: string; source: FinanceSource; docNo: string; jeNo: string;
   what: string | null; paidTo: string | null; unitId: string | null; unitLabel: string | null; amountSen: number;
-  /** Its journal was reversed after a charge: listed only for its charges, which can be removed. */
   reversed: boolean;
   /** The units whose owner already pays the line's payment request back (0352): not charged again here. */
   requestRecoveries: Array<{ unitId: string; unitLabel: string | null; amountSen: number; charged: boolean }>;
@@ -64,9 +36,7 @@ export type FinanceRow = {
 };
 export type FinancePayments = {
   account: string; listedFrom: string;
-  /** False for a month before FINANCE_FROM: nothing is listed. */
   listed: boolean;
-  /** False before 0440: the payments are listed, and nothing can be charged yet. */
   ready: boolean;
   rows: FinanceRow[];
   totals: { lines: number; amountSen: number; chargedSen: number };
@@ -80,18 +50,14 @@ type ChargeRow = { line_id: string; unit_id: string; amount_sen: number | string
 const GL_COLS = 'line_id, je_no, entry_date, source_type, source_doc_no, account_code, debit_sen, notes, reversed, company_id';
 const CHARGE_COLS = 'line_id, unit_id, amount_sen, placement, lands_in, set_by, set_at';
 
-/** A table or column PostgREST does not have yet: before 0440 is applied. */
 const notThere = (e: unknown): boolean => ['42P01', '42703', 'PGRST205'].includes(String((e as { code?: string } | null)?.code ?? ''));
 
-/** What a line paid for: its description, without the " — <number>" a voucher's line ends with (rules.ts pvLines). */
 export function whatOf(notes: string | null | undefined, docNo: string | null | undefined): string | null {
   let t = String(notes ?? '').trim();
   const tail = docNo ? ` — ${docNo}` : null;
   if (tail && t.endsWith(tail)) t = t.slice(0, -tail.length).trim();
   return t || null;
 }
-/** Who was paid, from the journal's narration: "Payment voucher X — PAYEE", "AP invoice X — SUPPLIER", or AutoCount's
- *  "AutoCount X: BANK · PARTY". */
 export function paidToOf(narration: string | null | undefined): string | null {
   const n = String(narration ?? '').trim();
   const m = / — (.+)$/.exec(n) ?? / · ([^·]+)$/.exec(n);
@@ -99,7 +65,6 @@ export function paidToOf(narration: string | null | undefined): string | null {
   return who || null;
 }
 
-/** The payments' documents: which vouchers pay a staff claim, and the payment requests behind each document. */
 async function documentsOf(sb: Db, companyId: number, rows: GlRow[]): Promise<{ claimVouchers: Set<string>; requestsOf: Map<string, string[]> }> {
   const pvNos = [...new Set(rows.filter((r) => r.source_type === 'PV' && r.source_doc_no).map((r) => String(r.source_doc_no)))];
   const apNos = [...new Set(rows.filter((r) => r.source_type === 'API' && r.source_doc_no).map((r) => String(r.source_doc_no)))];
@@ -135,7 +100,6 @@ async function documentsOf(sb: Db, companyId: number, rows: GlRow[]): Promise<{ 
   return { claimVouchers, requestsOf };
 }
 
-/** The units whose owner already pays a document's payment requests back (0352), with the amounts. */
 async function requestRecoveriesOf(sb: Db, requestsOf: Map<string, string[]>): Promise<Map<string, Array<{ unitId: string; amountSen: number; charged: boolean }>>> {
   const ids = [...new Set([...requestsOf.values()].flat())];
   const byRequest = ids.length ? await recoveriesOf(sb, ids, 'request') : new Map();
@@ -151,16 +115,13 @@ async function unitLabels(sb: Db, ids: Array<string | null | undefined>): Promis
   const want = [...new Set(ids.filter((x): x is string => !!x))];
   const units = await inChunks<{ id: string; building: string; unit_number: string; unit_code: string | null }>(want, (part, f, t) =>
     sb.schema('public').from('conts_units').select('id, building, unit_number, unit_code').in('id', part).order('id').range(f, t));
-  /* The code the unit is shown by in Property OS ("A-12-01"), else the number it was imported with (0350). */
   return new Map(units.map((u) => [String(u.id), `${u.building} ${u.unit_code || u.unit_number}`]));
 }
 
-/** The charges on some lines; `ready` false before 0440. */
 async function chargesOf(sb: Db, lineIds: string[]): Promise<{ ready: boolean; byLine: Map<string, ChargeRow[]> }> {
   const byLine = new Map<string, ChargeRow[]>();
   for (let i = 0; i < Math.max(lineIds.length, 1); i += 150) {
     const part = lineIds.slice(i, i + 150);
-    /* One read even with no line: it says whether 0440 is in. */
     const r = await paginateAll<ChargeRow>((f, t) => sb.from('ledger_owner_charges').select(CHARGE_COLS).in('line_id', part.length ? part : ['-'])
       .order('line_id').order('unit_id').range(f, t));
     if (r.error) {
@@ -175,7 +136,6 @@ async function chargesOf(sb: Db, lineIds: string[]): Promise<{ ready: boolean; b
 const debitOf = (r: GlRow): number => Number(r.debit_sen ?? 0);
 const isSource = (s: string): s is FinanceSource => (FINANCE_SOURCES as readonly string[]).includes(s);
 
-/** The month's payments on 650-0120 that an owner may pay back, with their charges. */
 export async function financePayments(sb: Db, companyId: number, month: string): Promise<FinancePayments> {
   const range = monthRange(month);
   if (!range) throw new Error('finance payments: month must be YYYY-MM');
@@ -193,7 +153,6 @@ export async function financePayments(sb: Db, companyId: number, month: string):
     inChunks<{ je_no: string; narration: string | null }>([...new Set(gl.map((r) => String(r.je_no)))], (part, f, t) =>
       sb.from('journal_entries').select('id, je_no, narration').eq('company_id', companyId).in('je_no', part).order('id').range(f, t)),
   ]);
-  /* A staff claim's voucher is the first kind's; a reversed journal stays only for a charge still on it. */
   const kept = gl.filter((r) => !(r.source_type === 'PV' && docs.claimVouchers.has(String(r.source_doc_no)))
     && (!r.reversed || (charges.byLine.get(String(r.line_id)) ?? []).length > 0));
   const recoveries = await requestRecoveriesOf(sb, docs.requestsOf);
@@ -238,7 +197,6 @@ type SetResult = { ok: true; lineId: string; charges: FinanceCharge[] } | { ok: 
 const refuse = (status: 404 | 409 | 422, error: string, message: string): SetResult => ({ ok: false, status, error, message });
 const rm = (sen: number) => `RM ${(sen / 100).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-/** The charges as a line of the audit log: "C-15-13 RM 251.85 O2; A-40-05 RM 100.00 deduction". */
 const chargesText = (list: Array<{ unitId: string; amountSen: number; placement: string }>, labels: Map<string, string>): string | null =>
   list.length ? [...list].sort((a, b) => a.unitId.localeCompare(b.unitId))
     .map((c) => `${labels.get(c.unitId) ?? c.unitId} ${rm(c.amountSen)} ${c.placement === 'o2' ? 'O2' : 'deduction'}`).join('; ') : null;
@@ -292,13 +250,11 @@ export async function setFinanceCharges(sb: Db, companyId: number, lineId: strin
   });
   if (error) {
     if (isMissingRpc(error)) return refuse(409, 'not_ready', 'Owners cannot be charged here yet: the database update for it is not in. Try again later.');
-    /* The database's own refusals are written for the person (0440): a closed statement, a lock, no owner. */
     if ((error as { code?: string }).code === 'P0001') return refuse(409, 'refused', String((error as { message?: string }).message ?? 'Not saved.'));
     throw new Error(`charge owner: save: ${(error as { message?: string }).message ?? 'failed'}`);
   }
   const saved = ((data ?? []) as ChargeRow[]).map((c) => ({ unitId: String(c.unit_id), amountSen: Number(c.amount_sen), placement: String(c.placement) }));
   const labels = await unitLabels(sb, [...before, ...saved].map((c) => c.unitId));
-  /* Who charged which owners how much, or took it back (best effort: the charges are saved either way). */
   const from = chargesText(before, labels), to = chargesText(saved, labels);
   if (from !== to) {
     await recordEntityAudit(sb, {
@@ -334,8 +290,6 @@ export function readCharges(raw: unknown): { ok: true; charges: ChargeInput[] } 
   return { ok: true, charges: out };
 }
 
-/** Behind the Ledger guard (scm/index.ts: /accounting/*), with Petty cash's edit (EDIT_KEY), as setting what an owner
- *  pays back on a claim or a payment request is. */
 export const setFinanceChargesHandler = async (c: Ctx): Promise<Response> => {
   if (!hasHouzsPerm(c, EDIT_KEY)) return c.json({ error: 'forbidden', message: "You don't have permission to do this." }, 403);
   const co = requireActiveCompanyId(c);
@@ -347,7 +301,6 @@ export const setFinanceChargesHandler = async (c: Ctx): Promise<Response> => {
   const read = readCharges(body?.charges);
   if (!read.ok) return c.json({ error: 'validation', message: read.message }, 422);
   const sb = c.get('supabase');
-  /* Who charged: the staff member signed in (best effort; the audit log names the user either way). */
   const email = (c.get('user') as { email?: string } | undefined)?.email;
   const staff = email ? await staffByEmail(sb, email).catch(() => null) : null;
   try {

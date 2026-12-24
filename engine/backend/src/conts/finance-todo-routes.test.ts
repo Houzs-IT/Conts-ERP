@@ -1,9 +1,3 @@
-/* Finance's To do, read from the books (Conts; ported from Houzs accounting-todo). Pinned:
-     · a payment request waits on the same rule as the Payment requests menu count: started on (a live voucher or AP
-       invoice) it is no longer finance's job; utility bills wait by their due date;
-     · claims, vouchers, supplier bills, limit requests, draft receipts and e-invoices each raise their job;
-     · a read that fails is named, never shown as nothing waiting; the badge counts the caller's jobs;
-     · the rule switches: read back, refused without Ledger full, an unknown rule refused, a switched-off rule silent. */
 import { Hono } from 'hono';
 import { describe, expect, test } from 'vitest';
 import { fakeSb, publicTablesOnly } from '../scm/lib/fake-postgrest';
@@ -37,7 +31,6 @@ const world = () => publicTablesOnly(fakeSb({
   suppliers: [{ id: 'S1', company_id: CO, name: 'ACE HARDWARE' }],
   staff_receipts: [
     { id: 'C1', company_id: CO, receipt_no: 'CL-1', submitter_user_id: 'u-tech', float_id: 'F1', amount_sen: 500, status: 'HANDED_IN', created_at: '2026-11-01T02:00:00Z', checked_at: null, payback_pv_id: null },
-    /* A claim to me handed in is paid back by its voucher, no Check first (chew, 30 Nov 2026). */
     { id: 'C4', company_id: CO, receipt_no: 'CL-4', submitter_user_id: 'u-tech', float_id: null, amount_sen: 500, status: 'HANDED_IN', created_at: '2026-11-01T02:00:00Z', checked_at: null, payback_pv_id: null },
     { id: 'C2', company_id: CO, receipt_no: 'CL-2', submitter_user_id: 'u-tech', float_id: null, amount_sen: 800, status: 'CHECKED', created_at: '2026-11-01T02:00:00Z', checked_at: '2026-11-01T03:00:00Z', payback_pv_id: null },
     { id: 'C3', company_id: CO, receipt_no: 'CL-3', submitter_user_id: 'u-tech', float_id: null, amount_sen: 800, status: 'CHECKED', created_at: '2026-11-01T02:00:00Z', checked_at: '2026-11-01T03:00:00Z', payback_pv_id: 'PV9' },
@@ -75,7 +68,6 @@ describe("Finance's To do", () => {
     const p = await page(app(world(), FULL));
     expect(p.problems).toEqual([]);
     const byRule = Object.fromEntries((p.mine as any[]).map((j) => [j.rule, j]));
-    /* R2 has a voucher: finance started on it. R3 is a utility bill due in two days. */
     expect(byRule.requests).toMatchObject({ title: 'Pay 1 payment request', detail: 'ACE HARDWARE', amountSen: 10_000 });
     expect(byRule.utilities).toMatchObject({ title: expect.stringMatching(/^Pay 1 utility bill due by /), amountSen: 5_000 });
     expect(byRule['claims-check']).toMatchObject({ title: 'Check 1 staff claim', detail: 'Handed in by Ah Wai' });
