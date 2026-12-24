@@ -19,7 +19,7 @@ type Me = { allowed: boolean; isAdmin: boolean; pendingRequest: { id: string; cr
 type Person = { userId: string; name: string; position: string };
 type Overview = {
   connectorUrl: string;
-  /** The four-section page: the main switch, the daily limits and one row per write switch. */
+  /** The four-section page: the main switch and one row per write switch. */
   actions?: ActionsState;
   writeActions?: { ready: boolean; list: { key: string; label: string; enabled: boolean }[] };
   writeCatalog?: { ready: boolean; high: boolean; modules: { key: string; label: string; enabled: boolean; normal: number; high: number }[] };

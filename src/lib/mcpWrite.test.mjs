@@ -119,10 +119,9 @@ function erp({ role = 'manager', opened = true, main = true, switches = { mail_r
     pendingTier: async (id) => { const p = st.pending.get(id); return p && !p.used ? { tier: p.tier, armed: p.armed } : null; },
     arm: async (id) => { const p = st.pending.get(id); if (!p || p.used || p.armed || p.tier !== 'high') return null; p.armed = true; return new Date(NOW + 24 * 3600_000).toISOString(); },
     peekPending: async (id) => (st.pending.get(id) && !st.pending.get(id).used ? st.pending.get(id).kind : null),
-    // As PENDING_SQL.consumeLimitedTiers: a high one (outside the company) is never claimed from the chat.
+    // As PENDING_SQL.consumeTiers: a high one (outside the company) is never claimed from the chat.
     consumePending: async (id) => { const p = st.pending.get(id); if (!p || p.used || p.tier === 'high') return null; p.used = true; return p; },
     finishPending: async (id, outcome, result) => { st.pending.get(id).outcome = outcome; st.pending.get(id).result = result; },
-    confirmedToday: async () => ({ normal: [...st.pending.values()].filter(p => p.used).length, high: 0 }),
     write: async (actionId, req) => {
       st.writes.push({ actionId, ...req });
       // The ERP's own session middleware: View refuses writes.

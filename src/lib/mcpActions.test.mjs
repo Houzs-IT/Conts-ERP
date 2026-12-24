@@ -203,8 +203,6 @@ test('pending-action lifecycle on real SQL: single use, lapse, wrong owner, canc
   assert.equal((await q(A.PENDING_SQL.consume, iso(NOW), 'a3', 't1', 'u1', iso(NOW))).length, 0, 'cancelled cannot be confirmed');
   assert.equal((await q(A.PENDING_SQL.cancel, iso(NOW), 'a3', 't1', 'u1')).length, 0, 'cancel twice');
 
-  const [{ n }] = await q(A.PENDING_SQL.countDay, 'u1', iso(NOW - 24 * 3600_000));
-  assert.equal(n, 1, 'only the confirmed one counts toward the daily limit');
   await assert.rejects(() => q("INSERT INTO mcp_pending_actions (id, token_id, user_id, kind, payload_json, summary, created_at, expires_at) VALUES ('z', 't', 'u1', 'order', '{}', 's', 'x', 'y')"), /check/i);
   await db.close();
 });

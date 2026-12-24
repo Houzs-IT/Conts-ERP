@@ -8,11 +8,11 @@
  *                    another company, or one their role cannot open, is refused here) and stores the proposal for
  *                    10 minutes: field by field "before -> after" (a new record: before none; a delete: after deleted),
  *                    the tier, a confirmationId. It writes no business data.
- *   confirm_action   the switches and the daily limit again. A high-risk proposal is NEVER done from the chat (security
+ *   confirm_action   the switches again. A high-risk proposal is NEVER done from the chat (security
  *                    review round 2, 14 Dec 2026): confirm_action only sends it for approval (24 hours) and says where;
  *                    the person approves or rejects it in the ERP, signed in as themselves (approveChange below, from
  *                    api/ai-connector/approvals). No code or phrase reaches the AI app. A normal one (or an approved
- *                    high-risk one) is claimed once, with the daily limit in the same SQL step, the record read again (changed since: refused, propose again),
+ *                    high-risk one) is claimed once, the record read again (changed since: refused, propose again),
  *                    and ONE in-process call made through the ERP's own route as the person (its permission and
  *                    company checks run again, and the session middleware admits only this entry: mcpActions.ts
  *                    connectorDecision). The audit trail gets a row with before, after, the confirmationId and the
@@ -26,7 +26,7 @@ import type { RemovalRule } from './mcpOpenActions';
 import { removalCard, removalGoneRefusal, removalRefusal, removalSetCard, removalSummaryLines, type RemovalCard } from './mcpRemoval';
 import { secretBodyRefusal, secretNoun, typedSecretRefusal, withTypedSecret } from './mcpTypedSecret';
 import {
-  CATALOG, MODULE_LABELS, WRITE_MODULES, bodyAllowed, catalogEntry, dailyLimitRefusal, fillPath, isWriteModule,
+  CATALOG, MODULE_LABELS, WRITE_MODULES, bodyAllowed, catalogEntry, fillPath, isWriteModule,
   approvalReplyText, hasBeforeRead, hasUnsafeText, isDeleteAction, normaliseBreaks, ownLinesRefusal, paramNames, payloadTextRefusal, switchRefusal, tierFor, tierWatchKeys, tierWithBefore, valueRefusal, type CatalogEntry, type Tier,
 } from './mcpCatalog';
 
@@ -60,12 +60,11 @@ export interface ChangeDeps {
   peekPending: (id: string) => Promise<{ kind: string; tier: 'normal' | 'high' | null; armed: boolean; actionId: string | null; payload: unknown } | null>;
   /** Sends a high-risk proposal for approval in the ERP (once): its new expiry, or null when it is not open. */
   arm: (id: string) => Promise<string | null>;
-  /** Claims a normal proposal once, the daily limit checked in the same SQL step: the row, 'limit', or null. */
-  consumePending: (id: string) => Promise<{ id: string; kind: string; payload: unknown; summary: string } | 'limit' | null>;
+  /** Claims a normal proposal once (single use; no daily ceiling): the row, or null. */
+  consumePending: (id: string) => Promise<{ id: string; kind: string; payload: unknown; summary: string } | null>;
   /** The ERP's address, for the approval link. */
   origin?: string;
   finishPending: (id: string, outcome: 'done' | 'failed', result: string) => Promise<void>;
-  confirmedToday: () => Promise<{ normal: number; high: number }>;
   /** THE one write: a single-use permit for this catalog entry, method, address and body, then the in-process call. */
   write: (confirmationId: string, req: { entryId: string; method: string; path: string; body?: unknown }) => Promise<{ status: number; body: unknown }>;
   audit: (row: { action: string; entityTable: string; entityId: string; before: unknown; after: unknown }) => Promise<void>;
@@ -423,10 +422,7 @@ export async function confirmChange(d: ChangeDeps, cid: string): Promise<ChangeO
     return { ok: true, status: 202, target: `sent for approval ${target}`, body: { done: false, awaitingApproval: true, expiresAt, message: approveText(d.origin ?? '', expiresAt) } };
   }
 
-  const limit = dailyLimitRefusal(tier, await d.confirmedToday());
-  if (limit) return no(429, target, limit);
   const row = await d.consumePending(cid);
-  if (row === 'limit') return no(429, target, dailyLimitRefusal(tier, { normal: Infinity, high: Infinity }) ?? 'Daily limit reached.');
   if (!row || row.kind !== 'change') return no(404, target, NOT_OPEN);
   const p = row.payload as ChangePayload;
   let outcome: ChangeOutcome;
@@ -450,9 +446,9 @@ export interface ApprovalDeps {
   /** The one write as the signed-in person, through the ERP's own route. */
   write: ChangeDeps['write'];
   audit: ChangeDeps['audit'];
-  /** Claims the proposal once if it is the person's own, sent for approval, not expired, with the high daily limit in
-   *  the same SQL step: the row, 'limit', or null. */
-  claim: (id: string) => Promise<{ id: string; kind: string; payload: unknown; summary: string; actionId: string | null } | 'limit' | null>;
+  /** Claims the proposal once if it is the person's own, sent for approval and not expired, single use, in
+   *  the same SQL step: the row, or null. */
+  claim: (id: string) => Promise<{ id: string; kind: string; payload: unknown; summary: string; actionId: string | null } | null>;
   /** Rejects it once (the person's own, waiting): whether it was. */
   reject: (id: string) => Promise<boolean>;
   finishPending: ChangeDeps['finishPending'];
@@ -486,7 +482,6 @@ const NOT_WAITING = 'That action is not waiting for your approval: it was approv
 export async function approveChange(d: ApprovalDeps, id: string, typed?: string): Promise<ChangeOutcome> {
   const target = `approve ${id.slice(0, 40)}`;
   const row = await d.claim(id);
-  if (row === 'limit') return no(429, target, dailyLimitRefusal('high', { normal: Infinity, high: Infinity }) ?? 'Daily limit reached.');
   if (!row) return no(404, target, NOT_WAITING);
   if (row.kind !== 'change') {
     let o: ChangeOutcome;

@@ -151,7 +151,6 @@ function erp({ switches = ALL_ON, can = true, records } = {}) {
     arm: async (id) => { const p = st.pending.get(id); if (!p || p.used || p.armed || p.tier !== 'high') return null; p.armed = true; p.expiresAt = NOW + C.APPROVAL_TTL_MS; return new Date(p.expiresAt).toISOString(); },
     consumePending: async (id) => { const p = st.pending.get(id); if (!p || p.used || p.tier === 'high') return null; p.used = true; return { id, kind: p.kind, payload: p.payload, summary: p.summary }; },
     finishPending: async (id, outcome) => { st.pending.get(id).outcome = outcome; },
-    confirmedToday: async () => ({ normal: 0, high: 0 }),
     write: async (cid, req) => { st.writes.push({ cid, ...req }); return { status: 200, body: { ok: true, id: 'ZZTEST-NEW1', pin: '9999' } }; },
     audit: async (row) => { st.audits.push(row); },
     origin: 'https://zztest.example',

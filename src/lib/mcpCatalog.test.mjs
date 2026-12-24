@@ -253,7 +253,7 @@ const ALL_ON = { main: true, modules: Object.fromEntries(C.WRITE_MODULES.map(m =
 /** A stand-in ERP: two companies' reservations (the person sees only company A's), the session middleware's gate
  *  (`can`), the route's own permission check (`routeRefuses`), and the pending-action store as mcp_pending_actions
  *  keeps it (single use, high-risk only once armed). */
-function erp({ switches = ALL_ON, can = true, routeRefuses = false, doneToday = { normal: 0, high: 0 } } = {}) {
+function erp({ switches = ALL_ON, can = true, routeRefuses = false } = {}) {
   const st = {
     reservations: {
       'ZZTEST-R1': { id: 'ZZTEST-R1', externalRef: 'ZZTESTHM1', company: 'A', state: 'confirmed', staffNotes: '', updatedAt: '2026-12-13T01:00:00Z' },
@@ -281,19 +281,14 @@ function erp({ switches = ALL_ON, can = true, routeRefuses = false, doneToday = 
     },
     peekPending: async (id) => { const p = st.pending.get(id); return p && !p.used ? { kind: p.kind, tier: p.tier, armed: p.armed, actionId: p.actionId, payload: p.payload } : null; },
     arm: async (id) => { const p = st.pending.get(id); if (!p || p.used || p.armed || p.tier !== 'high') return null; p.armed = true; p.expiresAt = st.clock() + C.APPROVAL_TTL_MS; return new Date(p.expiresAt).toISOString(); },
-    // As PENDING_SQL.consumeChange: a normal one only, the day's count in the same step.
+    // As PENDING_SQL.consumeChange: a normal one only, once.
     consumePending: async (id) => {
       const p = st.pending.get(id);
       if (!p || p.used || p.tier === 'high') return null;
       p.used = true;
-      if ((await deps.confirmedToday()).normal > C.DAILY_LIMITS.normal) { p.used = false; return 'limit'; }
       return { id, kind: p.kind, payload: p.payload, summary: p.summary };
     },
     finishPending: async (id, outcome) => { st.pending.get(id).outcome = outcome; },
-    confirmedToday: async () => {
-      const used = [...st.pending.values()].filter(p => p.used);
-      return { normal: doneToday.normal + used.filter(p => p.tier !== 'high').length, high: doneToday.high + used.filter(p => p.tier === 'high').length };
-    },
     write: async (cid, req) => {
       st.writes.push({ cid, ...req });
       if (routeRefuses) return { status: 403, body: { error: { code: 'FORBIDDEN', message: 'Your access to Reservations is view only.' } } };
@@ -313,7 +308,6 @@ function erp({ switches = ALL_ON, can = true, routeRefuses = false, doneToday = 
       if (!p || p.used || p.tier !== 'high' || !p.armed || p.user !== userId || p.expiresAt <= st.clock()) return null;
       // (named kinds are stored the same way: see the Connect rule test)
       p.used = true; // one SQL statement in the real store: nothing runs between the check and the claim
-      if ((await deps.confirmedToday()).high > C.DAILY_LIMITS.high) { p.used = false; return 'limit'; }
       return { id, kind: p.kind, payload: p.payload, summary: p.summary, actionId: p.actionId };
     },
     runNamed: async (kind, id, payload) => { st.sent.push({ kind, id, payload }); return { ok: true, status: 200, message: `Sent ${kind}` }; },
@@ -484,21 +478,31 @@ test('high: rejected or expired never runs; a stale "before" is refused at appro
   assert.equal(s.st.writes.length, 0);
 });
 
-test('daily limit: normal and high counted apart; hit -> refused', async () => {
-  const full = erp({ doneToday: { normal: C.DAILY_LIMITS.normal, high: 0 } });
-  const p = await propose(full.deps, { state: 'checked_in' });
-  const c = await X.confirmChange(full.deps, p.body.confirmationId);
-  assert.equal(c.ok, false);
-  assert.equal(c.status, 429);
-  assert.equal(full.st.writes.length, 0);
-  const h = erp({ doneToday: { normal: C.DAILY_LIMITS.normal, high: C.DAILY_LIMITS.high } });
-  const hp = await propose(h.deps, { state: 'cancelled', reason: 'x' });
-  assert.equal((await X.confirmChange(h.deps, hp.body.confirmationId)).status, 202, 'sending for approval is not an action');
-  assert.equal((await X.approveChange(h.approval(), hp.body.confirmationId)).status, 429, 'the approval is counted against the high limit');
-  assert.equal(h.st.writes.length, 0);
-  assert.equal(C.DAILY_LIMITS.normal, 30);
-  assert.equal(C.DAILY_LIMITS.high, 10);
-  assert.equal(A.MAX_CONFIRMED_PER_DAY, C.DAILY_LIMITS.normal, 'the named actions use the same rule');
+test('no daily ceiling (owner, 25 Dec 2026): past the old 30 normal and 10 high, and each still needs its own yes', async () => {
+  const { st, deps, approval } = erp();
+  // 35 normal ones by the same person: each is proposed (nothing written), confirmed once, and cannot be confirmed twice.
+  for (let i = 1; i <= 35; i++) {
+    st.reservations['ZZTEST-R1'].state = 'confirmed';
+    const p = await propose(deps, { state: 'checked_in' });
+    assert.equal(st.writes.length, i - 1, `normal ${i}: nothing is written before the yes`);
+    const c = await X.confirmChange(deps, p.body.confirmationId);
+    assert.equal(c.ok, true, `normal ${i} runs: ${c.message ?? ''}`);
+    assert.equal(st.writes.length, i);
+    assert.equal(await X.confirmChange(deps, p.body.confirmationId), null, `normal ${i}: one yes, one action`);
+    assert.equal(st.writes.length, i);
+  }
+  // 15 high-risk ones: the yes in the chat only sends each for approval; only its own Approve in the ERP writes.
+  for (let i = 1; i <= 15; i++) {
+    st.reservations['ZZTEST-R1'].state = 'confirmed';
+    const p = await propose(deps, { state: 'cancelled', reason: 'x' });
+    assert.equal((await X.approveChange(approval(), p.body.confirmationId)).status, 404, `high ${i}: no Approve before the yes`);
+    assert.equal((await X.confirmChange(deps, p.body.confirmationId)).status, 202, `high ${i}: sent for approval`);
+    assert.equal(st.writes.length, 35 + i - 1, `high ${i}: the chat wrote nothing`);
+    const o = await X.approveChange(approval(), p.body.confirmationId);
+    assert.equal(o.ok, true, `high ${i} runs on Approve: ${o.message ?? ''}`);
+    assert.equal(st.writes.length, 35 + i);
+    assert.equal((await X.approveChange(approval(), p.body.confirmationId)).status, 404, `high ${i}: one Approve, one action`);
+  }
 });
 
 test('a switch turned off after the proposal stops the confirm too', async () => {
@@ -513,7 +517,7 @@ test('a switch turned off after the proposal stops the confirm too', async () =>
 
 /* ---------- migration 0475 on real SQL ---------- */
 
-test('migration 0475 on real SQL: change proposals, arming, single use, per-tier counts, and the audit source', async () => {
+test('migration 0475 on real SQL: change proposals, arming, single use, no daily ceiling, and the audit source', async () => {
   const { PGlite } = await import('@electric-sql/pglite');
   const db = new PGlite();
   await db.exec('CREATE SCHEMA pos; SET search_path = pos, public;');
@@ -545,10 +549,9 @@ test('migration 0475 on real SQL: change proposals, arming, single use, per-tier
   await ins('h1', 'high');
   await assert.rejects(() => ins('bad', 'extreme'), /check/i);
   const now = iso(NOW + 1000);
-  const since = iso(NOW - 24 * 3600_000);
   const day = iso(NOW + 1000 + C.APPROVAL_TTL_MS);
-  const consume = (id, tok = 't1', at = now, max = C.DAILY_LIMITS.normal) => q(A.PENDING_SQL.consumeChange, at, id, tok, 'u1', at, 'u1', since, max);
-  const approve = (id, user = 'u1', at = now, max = C.DAILY_LIMITS.high) => q(A.PENDING_SQL.approveHigh, at, id, user, at, user, since, max);
+  const consume = (id, tok = 't1', at = now) => q(A.PENDING_SQL.consumeChange, at, id, tok, 'u1', at);
+  const approve = (id, user = 'u1', at = now) => q(A.PENDING_SQL.approveHigh, at, id, user, at);
   assert.deepEqual((await q(A.PENDING_SQL.peekFull, 'h1', 't1', 'u1', now)).map(r => [r.kind, r.tier, r.armed_at, r.action_id]), [['change', 'high', null, 'reservation_status']]);
   assert.equal((await consume('h1')).length, 0, 'high: never claimed from the chat');
   assert.equal((await approve('h1')).length, 0, 'high: not approvable before it is sent for approval');
@@ -560,7 +563,6 @@ test('migration 0475 on real SQL: change proposals, arming, single use, per-tier
   assert.equal((await approve('h1', 'u2')).length, 0, 'only the proposer approves');
   assert.equal((await q(A.PENDING_SQL.rejectHigh, now, 'h1', 'u2')).length, 0, 'only the proposer rejects');
   assert.equal((await approve('h1', 'u1', iso(NOW + 1000 + C.APPROVAL_TTL_MS + 1))).length, 0, 'expired: never runs');
-  assert.equal((await approve('h1', 'u1', now, 0)).length, 0, 'the high limit is in the claim itself');
   assert.equal((await approve('h1')).length, 1);
   assert.equal((await approve('h1')).length, 0, 'claimed once (double click)');
   await ins('h2', 'high');
@@ -568,17 +570,30 @@ test('migration 0475 on real SQL: change proposals, arming, single use, per-tier
   assert.equal((await q(A.PENDING_SQL.rejectHigh, now, 'h2', 'u1')).length, 1);
   assert.equal((await approve('h2')).length, 0, 'rejected: never runs');
   assert.equal((await consume('n1', 't1', iso(NOW + A.ACTION_TTL_MS + 1))).length, 0, 'lapsed');
-  assert.equal((await consume('n1', 't1', now, 0)).length, 0, 'the normal limit is in the claim itself');
   assert.equal((await consume('n1')).length, 1);
   assert.equal((await consume('n1')).length, 0, 'single use');
-  // The older named actions count as normal, limited in the claim the same way.
+  // The older named actions are claimed once, the same way.
   await q(A.PENDING_SQL.insert, 'm1', 't1', 'u1', 'meeting', '{}', 's', iso(NOW), iso(NOW + A.ACTION_TTL_MS));
-  assert.equal((await q(A.PENDING_SQL.consumeLimitedTiers, now, 'm1', 't1', 'u1', now, 'u1', since, 1)).length, 0, 'one normal already today, limit 1');
-  assert.equal((await q(A.PENDING_SQL.consumeLimitedTiers, now, 'm1', 't1', 'u1', now, 'u1', since, 30)).length, 1);
-  assert.deepEqual((await q(A.PENDING_SQL.countDayTiers, 'u1', iso(NOW - 1000)))[0], { normal: 2, high: 1 }, 'a rejected one is not counted');
+  assert.equal((await q(A.PENDING_SQL.consumeTiers, now, 'm1', 't1', 'u1', now)).length, 1);
+  assert.equal((await q(A.PENDING_SQL.consumeTiers, now, 'm1', 't1', 'u1', now)).length, 0, 'single use');
+  // No daily ceiling in the claims themselves (25 Dec 2026; it was 30 normal and 10 high): each row still once only.
+  await db.exec("INSERT INTO users VALUES ('u3')");
+  for (let i = 0; i < 35; i++) {
+    await ins(`many-n${i}`, 'normal', 'u3');
+    const claim = () => q(A.PENDING_SQL.consumeChange, now, `many-n${i}`, 't1', 'u3', now);
+    assert.equal((await claim()).length, 1, `normal ${i + 1} is claimed`);
+    assert.equal((await claim()).length, 0, `normal ${i + 1} is single use`);
+  }
+  for (let i = 0; i < 15; i++) {
+    await ins(`many-h${i}`, 'high', 'u3');
+    assert.equal((await approve(`many-h${i}`, 'u3')).length, 0, `high ${i + 1} waits until it is sent for approval`);
+    await q(A.PENDING_SQL.arm, now, day, `many-h${i}`, 't1', 'u3', now);
+    assert.equal((await approve(`many-h${i}`, 'u3')).length, 1, `high ${i + 1} is claimed on Approve`);
+    assert.equal((await approve(`many-h${i}`, 'u3')).length, 0, `high ${i + 1} is single use`);
+  }
   // The Connect rule: a named action going outside is high tier; never claimed from the chat, approved by the proposer.
   await q(A.PENDING_SQL.insertNamedHigh, 'x1', 't1', 'u1', 'email', '{"to":["zztest@example.com"]}', 's', iso(NOW), iso(NOW + A.ACTION_TTL_MS));
-  assert.equal((await q(A.PENDING_SQL.consumeLimitedTiers, now, 'x1', 't1', 'u1', now, 'u1', since, 30)).length, 0, 'an outside email is never claimed from the chat');
+  assert.equal((await q(A.PENDING_SQL.consumeTiers, now, 'x1', 't1', 'u1', now)).length, 0, 'an outside email is never claimed from the chat');
   assert.equal((await approve('x1')).length, 0, 'not before it is sent for approval');
   await q(A.PENDING_SQL.arm, now, day, 'x1', 't1', 'u1', now);
   assert.equal((await approve('x1', 'u2')).length, 0);
@@ -586,12 +601,26 @@ test('migration 0475 on real SQL: change proposals, arming, single use, per-tier
   // The approval list: the person's own, with the AI app's return address.
   await db.exec(`INSERT INTO mcp_tokens (id, client_id, redirect_uri) VALUES ('t1', 'c1', 'https://claude.ai/api/mcp/auth_callback');
     UPDATE mcp_oauth_clients SET redirect_uris = '["https://claude.ai/api/mcp/auth_callback"]' WHERE client_id = 'c1';`);
-  const list = await q(A.PENDING_SQL.listApprovals, 'u1');
+  const list = await q(A.PENDING_SQL.listApprovals, 'u1', now, 'u1');
   assert.deepEqual(list.map(r => [r.id, r.kind, r.outcome]).sort(), [['h1', 'change', null], ['h2', 'change', 'cancelled'], ['x1', 'email', null]]);
   assert.equal(list[0].redirect_uris, '["https://claude.ai/api/mcp/auth_callback"]');
   assert.equal(list[0].redirect_uri, 'https://claude.ai/api/mcp/auth_callback', 'the return address the sign-in actually used');
   assert.equal(list[0].client_id, 'c1');
-  assert.equal((await q(A.PENDING_SQL.listApprovals, 'u2')).length, 0);
+  assert.equal((await q(A.PENDING_SQL.listApprovals, 'u2', now, 'u2')).length, 0);
+  // With no daily ceiling a person can have over 50 in a day: one still waiting is never pushed off the page by newer
+  // finished ones, and the finished ones stay at the latest 50.
+  await db.exec("INSERT INTO users VALUES ('u4')");
+  await ins('old-waiting', 'high', 'u4');
+  await q(A.PENDING_SQL.arm, now, day, 'old-waiting', 't1', 'u4', now);
+  for (let i = 0; i < 60; i++) {
+    const at = iso(NOW + 2000 + i);
+    await ins(`done-${i}`, 'high', 'u4');
+    await q(A.PENDING_SQL.arm, at, day, `done-${i}`, 't1', 'u4', at);
+    assert.equal((await approve(`done-${i}`, 'u4', at)).length, 1);
+  }
+  const busy = (await q(A.PENDING_SQL.listApprovals, 'u4', now, 'u4')).map(r => r.id);
+  assert.ok(busy.includes('old-waiting'), 'the waiting one is still on the page');
+  assert.equal(busy.filter(id => id.startsWith('done-')).length, 50);
 
   // Row triggers: a write stamped with app.via says so; the others stay 'row' (a person) and 'system' (no one).
   await db.exec(`CREATE TABLE zztest_things (id TEXT PRIMARY KEY, label TEXT);
