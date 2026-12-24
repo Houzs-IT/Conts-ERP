@@ -73,7 +73,7 @@ export interface ChangeDeps {
 /** What a 'change' proposal stores: everything confirm_action needs, nothing read again from the AI app. */
 export interface ChangePayload {
   entryId: string; method: string; path: string; body?: unknown; tier: 'normal' | 'high';
-  readPath: string | null; readQuery: Record<string, string>; pickId: string | null;
+  readPath: string | null; readQuery: Record<string, string>; pickId: string | null; row?: ReadPlan['row'];
   /** The fields the stale check compares (the changed ones, plus a record's updatedAt / state where it has them). */
   watch: Obj | null; before: Obj | null; label: string;
   /** The record's id for the audit row (the last :param of the address; a new record's comes from the answer). */
@@ -90,7 +90,9 @@ const no = (status: number, target: string, message: string): ChangeOutcome => (
 /* ---------- reading the record ---------- */
 
 const LIST_KEYS = ['data', 'items', 'rows', 'results', 'list'];
-function rowsOf(v: unknown): Obj[] {
+function rowsOf(v: unknown, list?: string): Obj[] {
+  // A named list is the only one looked in: a missing one is no rows, never another list's.
+  if (list) return isObj(v) && Array.isArray(v[list]) ? (v[list] as unknown[]).filter(isObj) : [];
   if (Array.isArray(v)) return v.filter(isObj);
   if (!isObj(v)) return [];
   for (const k of LIST_KEYS) if (Array.isArray(v[k])) return (v[k] as unknown[]).filter(isObj);
@@ -129,7 +131,7 @@ function watchOf(rec: Obj, keys: string[]): Obj {
   for (const k of [...keys, ...WATCH_ALSO]) { const v = fieldOf(rec, k); if (v !== undefined) w[k] = v; }
   return w;
 }
-const LABEL_KEYS = ['externalRef', 'reference', 'code', 'confirmationCode', 'number', 'docNo', 'name', 'fullName', 'title', 'unitNumber'];
+const LABEL_KEYS = ['externalRef', 'reference', 'code', 'confirmationCode', 'number', 'docNo', 'name', 'fullName', 'title', 'unitNumber', 'penaltyNo', 'guestName'];
 const labelOf = (rec: Obj | null, fallback: string) => {
   for (const k of LABEL_KEYS) { const v = rec ? fieldOf(rec, k) : undefined; if (typeof v === 'string' && v.trim()) return v.trim(); }
   return fallback;
@@ -138,8 +140,9 @@ const labelOf = (rec: Obj | null, fallback: string) => {
 /** Every ":name" a read refers to, wherever it stands: "/api/owners/:id/accounts", "/api/units/detail?unitId=:id". */
 const readParams = (read: string): string[] => [...read.matchAll(/:([A-Za-z_][A-Za-z0-9_]*)/g)].map(m => m[1]);
 
+type ReadPlan = { path: string; query: Record<string, string>; pickId: string | null; row?: { list?: string; match?: string } };
 /** The entry's "before" read for these params: its address, its query, and the id to pick from a list read. */
-export function readPlan(e: CatalogEntry, params: Record<string, string>): { path: string; query: Record<string, string>; pickId: string | null } | null {
+export function readPlan(e: CatalogEntry, params: Record<string, string>): ReadPlan | null {
   if (!e.read) return null;
   const [p, q = ''] = e.read.split('?');
   const path = fillPath(p, params);
@@ -161,16 +164,19 @@ export function readPlan(e: CatalogEntry, params: Record<string, string>): { pat
     const extra = ids.filter(n => !readIds.includes(n));
     if (extra.length) pickId = params[extra[extra.length - 1]] ?? null;
   }
+  if (e.row?.param) pickId = params[e.row.param] ?? null;
   // An empty reference is not a row: without this, "the first row whose id is empty" was pinned as the target.
   if (pickId !== null && !pickId.trim()) pickId = null;
-  return { path, query, pickId };
+  return { path, query, pickId, ...(e.row ? { row: { ...(e.row.list ? { list: e.row.list } : {}), ...(e.row.match ? { match: e.row.match } : {}) } } : {}) };
 }
+/** A row's own value for the field that identifies it. */
+const rowKey = (r: Obj, match = 'id'): unknown => match.split('.').reduce<unknown>((x, k) => (isObj(x) ? x[k] : undefined), r);
 
-async function readRecord(d: Pick<ChangeDeps, 'read'>, plan: { path: string; query: Record<string, string>; pickId: string | null }): Promise<{ ok: true; rec: Obj | null } | { ok: false; status: number; message: string }> {
+async function readRecord(d: Pick<ChangeDeps, 'read'>, plan: ReadPlan): Promise<{ ok: true; rec: Obj | null } | { ok: false; status: number; message: string }> {
   const r = await d.read(plan.path, Object.keys(plan.query).length ? plan.query : undefined);
   if (!r.ok) return r;
   if (plan.pickId === null) return { ok: true, rec: recordOf(r.value) };
-  return { ok: true, rec: rowsOf(r.value).find(x => str(x.id) === plan.pickId) ?? null };
+  return { ok: true, rec: rowsOf(r.value, plan.row?.list).find(x => str(rowKey(x, plan.row?.match)) === plan.pickId) ?? null };
 }
 
 /** The rows of a set this write would take away: what the card names, one by one. */
@@ -360,18 +366,19 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
   const fallbackLabel = Object.values(params).join(' / ') || e.removal?.set?.label || 'new record';
   // A label carrying hidden or direction characters is not shown; the record's id is.
   const label0 = labelOf(before, fallbackLabel);
-  const label = hasUnsafeText(label0) ? fallbackLabel : label0;
+  // An :action in the address (approve, reject, discard) is what the person decides on, so the card says it in words.
+  const label = (hasUnsafeText(label0) ? fallbackLabel : label0) + (before && params.action ? ` (${params.action})` : '');
   const summary = changeSummary(e, { path, body: changes, before, label, tier: tier as 'normal' | 'high', goes });
   const sendBody = e.method === 'DELETE' && isObj(changes) && !Object.keys(changes).length ? undefined : changes;
   const payload: ChangePayload = {
     entryId: e.id, method: e.method, path, body: sendBody, tier: tier as 'normal' | 'high',
-    readPath: plan?.path ?? null, readQuery: plan?.query ?? {}, pickId: plan?.pickId ?? null,
+    readPath: plan?.path ?? null, readQuery: plan?.query ?? {}, pickId: plan?.pickId ?? null, ...(plan?.row ? { row: plan.row } : {}),
     // High risk: the stale check compares the WHOLE record as read, so any change since the proposal refuses it.
     // Normal: the changed fields plus the stored ones that decided its tier (guests, state). High: the raw hash only.
     watch: tier === 'high' ? (rawHash ? { [WHOLE]: rawHash } : null) : before ? watchOf(before, [...keys, ...tierWatchKeys(e)]) : null,
     // A removal's card shows the whole row; a change, the fields it changes.
     before: before ? (e.removal || e.method === 'DELETE' ? scalarsOf(before) : Object.fromEntries(keys.map(k => [k, fieldOf(before!, k) ?? null]))) : null, label,
-    entityId: Object.values(params).pop() ?? null,
+    entityId: (e.row?.param ? params[e.row.param] : Object.values(params).pop()) ?? null,
     removal: e.removal?.set && goes ? removalSetCard(e.removal, goes) : removalCard(e.removal, before, sendBody),
     secret: e.secret ? { kind: e.secret.kind, label: e.secret.label, min: e.secret.min, ...(e.secret.optional ? { optional: true as const } : {}) } : null,
   };
@@ -534,7 +541,7 @@ export async function rejectChange(d: ApprovalDeps, id: string): Promise<ChangeO
 async function runChange(d: Pick<ChangeDeps, 'read' | 'write' | 'audit'>, e: CatalogEntry, cid: string, p: ChangePayload, target: string, typed?: string): Promise<ChangeOutcome> {
   // Stale: the record changed since the proposal (or is gone) -> refused, nothing written.
   if (p.readPath && p.watch) {
-    const now = await readRecord(d, { path: p.readPath, query: p.readQuery, pickId: p.pickId });
+    const now = await readRecord(d, { path: p.readPath, query: p.readQuery, pickId: p.pickId, row: p.row });
     if (!now.ok || !now.rec) return no(409, target, 'Not done: the record is gone or no longer visible to you since this was proposed. Nothing was changed.');
     // A removal reads its row again and refuses if it is no longer there to take away (owner, 22 Dec 2026).
     const gone = removalGoneRefusal(e.removal, now.rec);
@@ -559,7 +566,7 @@ async function runChange(d: Pick<ChangeDeps, 'read' | 'write' | 'audit'>, e: Cat
   if (e.method === 'DELETE') after = 'deleted';
   else if (e.removal) after = 'removed';
   else if (p.readPath && (p.pickId !== null || p.watch)) {
-    const r = await readRecord(d, { path: p.readPath, query: p.readQuery, pickId: p.pickId });
+    const r = await readRecord(d, { path: p.readPath, query: p.readQuery, pickId: p.pickId, row: p.row });
     after = r.ok && r.rec ? Object.fromEntries((keys.length ? keys : Object.keys(watchOf(r.rec, []))).map(k => [k, fieldOf(r.rec!, k) ?? null])) : p.body;
   } else after = p.body ?? null;
   await d.audit({

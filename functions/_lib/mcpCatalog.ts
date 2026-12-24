@@ -76,6 +76,10 @@ export interface CatalogEntry {
   readonly query?: readonly string[];
   readonly highWhen?: Readonly<Record<string, readonly unknown[] | 'any'>>;
   readonly read?: string | null;
+  /** Which row of a list read is the record, where it is not "the row whose id is the address's last :name" (drill, 25
+   *  Dec 2026: leave, penalties, banks and others were always "not found"). list: the list's key in the answer; param:
+   *  the :name that identifies the row (an :action never does); match: the row's own field it equals, dots going down. */
+  readonly row?: { readonly list?: string; readonly param?: string; readonly match?: string };
   readonly internal?: readonly string[];
   readonly reason?: string;
   /** Body keys that carry addresses something is sent or invited to: any address outside the company makes the
