@@ -7,13 +7,14 @@
    Clicking a row opens the SKU: name, group / sub-category, unit, active, photos,
    and the suppliers drawer the Houzs page already has. */
 import { useMemo, useState } from 'react';
-import { Plus, Ruler, Search, Settings2, Truck, Upload, X } from 'lucide-react';
+import { History, Plus, Ruler, Search, Settings2, Truck, Upload, X } from 'lucide-react';
 import { Button } from '../../../components/Button';
 import { DataTable } from '../../../components/DataTable';
 import { Pagination } from '../../../components/Pagination';
 import { RowActionsMenu } from '../../../components/RowActionsMenu';
 import { useDebouncedValue } from '../../../vendor/scm/lib/hooks';
 import { useNotify } from '../../../vendor/scm/components/NotifyDialog';
+import { useConfirm } from '../../../vendor/scm/components/ConfirmDialog';
 import {
   SKU_MASTER_PAGE_SIZE,
   useRenovationSkus,
@@ -24,6 +25,9 @@ import {
 } from '../../../vendor/scm/lib/mfg-products-queries';
 import { categoryGroupOf, isCatalogGroup, type CatalogGroup } from '../../../vendor/shared/renovation-catalog';
 import { useRenovationCatalog } from '../../../vendor/scm/lib/renovation-catalog-queries';
+import { EntityHistoryPanel } from '../EntityHistoryPanel';
+import { SKU_AUDIT_LABELS } from '../entity-audit-labels';
+import { deactivateSkuConfirm } from './deactivateSkuConfirm';
 import { CatalogChips } from './CatalogChips';
 import { CatalogCategoryPicker } from './CatalogCategoryPicker';
 import { RenovationNewSku } from './RenovationNewSku';
@@ -63,10 +67,14 @@ export function RenovationSkuMaster({
   const { label: subLabel, uomPrint } = useRenovationCatalog();
   const notify = useNotify();
   const statusSave = useUpdateMfgProductCatalog();
-  const setStatus = (r: MfgProductRow, status: 'ACTIVE' | 'INACTIVE'): void => statusSave.mutate({ id: r.id, status }, {
-    onSuccess: () => void notify({ title: status === 'ACTIVE' ? `${r.code} is active.` : `${r.code} is inactive.` }),
-    onError: (e) => void notify({ title: 'Status not changed', body: e instanceof Error ? e.message : 'Could not save.', tone: 'error' }),
-  });
+  const confirm = useConfirm();
+  const setStatus = async (sku: MfgProductRow, status: 'ACTIVE' | 'INACTIVE'): Promise<void> => {
+    if (status === 'INACTIVE' && !(await confirm(deactivateSkuConfirm(sku.code)))) return;
+    statusSave.mutate({ id: sku.id, status }, {
+      onSuccess: () => void notify({ title: status === 'ACTIVE' ? `${sku.code} is active.` : `${sku.code} is inactive.` }),
+      onError: (cause) => void notify({ title: 'Status not changed', body: cause instanceof Error ? cause.message : 'Could not save.', tone: 'error' }),
+    });
+  };
   /* Edit and Deactivate on the row itself: behind the row click the owner could not find them (5 Nov 2026). */
   const columns = useMemo(() => [
     ...renovationSkuColumns({ showCost, subLabel, uomPrint }),
@@ -78,12 +86,12 @@ export function RenovationSkuMaster({
           <span className="inline-flex items-center gap-3 whitespace-nowrap text-[12.5px] font-semibold" onClick={(e) => e.stopPropagation()}>
             <button type="button" aria-label={`Edit ${r.code}`} className="text-primary hover:underline" onClick={() => setOpenId(r.id)}>Edit</button>
             <button type="button" aria-label={`${active ? 'Deactivate' : 'Activate'} ${r.code}`} className={active ? 'text-err hover:underline' : 'text-primary hover:underline'}
-              onClick={() => setStatus(r, active ? 'INACTIVE' : 'ACTIVE')}>{active ? 'Deactivate' : 'Activate'}</button>
+              onClick={() => void setStatus(r, active ? 'INACTIVE' : 'ACTIVE')}>{active ? 'Deactivate' : 'Activate'}</button>
           </span>
         );
       },
     },
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- setStatus only reads the stable mutate and notify
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- setStatus only reads the stable mutate, notify and confirm
   ], [showCost, subLabel, uomPrint]);
   const openRow = openId ? (rows ?? []).find((r) => r.id === openId) ?? null : null;
   const count = q.data ? `${total.toLocaleString('en-MY')} SKU${total === 1 ? '' : 's'}` : 'Loading…';
@@ -162,6 +170,7 @@ export function RenovationSkuMaster({
 
 export function RenovationSkuDrawer({ row, onClose, onOpenSuppliers }: { row: MfgProductRow; onClose: () => void; onOpenSuppliers: () => void }) {
   const notify = useNotify();
+  const confirm = useConfirm();
   const catalog = useRenovationCatalog();
   const save = useUpdateMfgProductCatalog();
   const derived = row.category_group ?? categoryGroupOf(row.category) ?? 'WORKS';
@@ -171,6 +180,7 @@ export function RenovationSkuDrawer({ row, onClose, onOpenSuppliers }: { row: Mf
   const [sub, setSub] = useState<string | null>(row.sub_category ?? null);
   const [uom, setUom] = useState(row.uom ?? 'UNIT');
   const [error, setError] = useState<string | null>(null);
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
 
   const catChanged = group !== storedGroup || (sub ?? null) !== (row.sub_category ?? null);
   const dirty = name.trim() !== row.name || catChanged || uom !== (row.uom ?? 'UNIT');
@@ -196,11 +206,14 @@ export function RenovationSkuDrawer({ row, onClose, onOpenSuppliers }: { row: Mf
       `${row.code} saved.`,
     );
   };
-  const toggleActive = () =>
-    run(
-      { id: row.id, status: row.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE' },
-      row.status === 'ACTIVE' ? `${row.code} is inactive.` : `${row.code} is active.`,
-    );
+  const toggleActive = async (): Promise<void> => {
+    if (row.status === 'ACTIVE' && !(await confirm(deactivateSkuConfirm(row.code)))) return;
+    setError(null);
+    save.mutate({ id: row.id, status: row.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE' }, {
+      onSuccess: () => void notify({ title: row.status === 'ACTIVE' ? `${row.code} is inactive.` : `${row.code} is active.` }),
+      onError: (cause) => void notify({ title: 'Status not changed', body: cause instanceof Error ? cause.message : 'Could not save.', tone: 'error' }),
+    });
+  };
 
   return (
     <div className={styles.drawerBackdrop} onClick={onClose}>
@@ -241,15 +254,34 @@ export function RenovationSkuDrawer({ row, onClose, onOpenSuppliers }: { row: Mf
             </p>
             <Button variant="secondary" onClick={onOpenSuppliers}><Truck size={14} strokeWidth={1.75} /> Suppliers and cost</Button>
           </section>
+
+          <section className="space-y-2">
+            <h3 className="text-[11px] font-bold uppercase tracking-wider text-ink-secondary">Status</h3>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="secondary" onClick={() => void toggleActive()} disabled={save.isPending}>
+                {row.status === 'ACTIVE' ? 'Make inactive' : 'Make active'}
+              </Button>
+              <Button variant="secondary" onClick={() => setIsHistoryOpen(true)}><History size={14} strokeWidth={1.75} /> Status history</Button>
+            </div>
+          </section>
         </div>
         <footer className={styles.drawerFooter}>
-          <Button variant="secondary" onClick={toggleActive} disabled={save.isPending}>
-            {row.status === 'ACTIVE' ? 'Make inactive' : 'Make active'}
-          </Button>
+          <Button variant="secondary" onClick={onClose}>Close</Button>
           <Button variant="primary" onClick={saveDetails} disabled={!dirty || save.isPending}>
             {save.isPending ? 'Saving…' : 'Save'}
           </Button>
         </footer>
+        {isHistoryOpen && (
+          <EntityHistoryPanel
+            entityType="MFG_PRODUCT"
+            entityId={row.id}
+            recordLabel={row.code}
+            entityName="SKU"
+            labels={SKU_AUDIT_LABELS}
+            statusDocType="sku"
+            onClose={() => setIsHistoryOpen(false)}
+          />
+        )}
       </aside>
     </div>
   );

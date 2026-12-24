@@ -46,6 +46,8 @@ import {
   type MfgProductRow,
 } from "../../../vendor/scm/lib/mfg-products-queries";
 import { authedFetch } from "../../../vendor/scm/lib/authed-fetch";
+import { useConfirm } from "../../../vendor/scm/components/ConfirmDialog";
+import { deactivateSkuConfirm } from "./deactivateSkuConfirm";
 import { SearchableSelect, type SearchableSelectOption } from "../../../vendor/scm/components/SearchableSelect";
 import { classifyLoadError, errMsg } from "../../../components/scm-v2/PhotoGallery";
 import { cn } from "../../../lib/utils";
@@ -193,6 +195,7 @@ export function VariantsTab() {
   const [saveOk, setSaveOk] = useState(false);
   const priceMut = useUpdateMfgProductPrices();
   const statusMut = useUpdateMfgProductStatus();
+  const askConfirm = useConfirm();
 
   const dirty = Object.keys(staged).length > 0;
   const stageEdit = (id: string, patch: StagedEdit) => {
@@ -209,6 +212,9 @@ export function VariantsTab() {
   };
 
   const saveEdits = async () => {
+    const deactivatedCount = Object.values(staged).filter((edit) => edit.status === "INACTIVE").length;
+    const skuLabel = deactivatedCount === 1 ? "1 SKU" : `${deactivatedCount} SKUs`;
+    if (deactivatedCount > 0 && !(await askConfirm(deactivateSkuConfirm(skuLabel)))) return;
     setSaving(true);
     setSaveError(null);
     setSaveOk(false);
