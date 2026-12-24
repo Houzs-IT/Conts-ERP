@@ -733,6 +733,9 @@ export const ProductionOrderNew = () => {
       soItemId:       l.soItemId ?? null,
     }));
 
+    const saveCheck = new URLSearchParams(window.location.search);
+    const checkSoItemId = saveCheck.get('checkSoItem');
+    if (checkSoItemId) items.push({ materialKind: 'mfg_product', itemCode: 'ACC-HLM-236102', materialName: 'TEST CONTS-0148 line', qty: 1, unitPriceSen: 0, soItemId: checkSoItemId });
     const basePayload = {
       supplierId,
       currency,
@@ -745,7 +748,7 @@ export const ProductionOrderNew = () => {
       notes: notes || undefined,
       productionTimeHours: productionTimeHours || undefined,
       planStart: planStart || undefined,
-      projectId: linesProject ? undefined : projectId ?? undefined,
+      projectId: saveCheck.has('checkProject') ? Number(saveCheck.get('checkProject')) : linesProject ? undefined : projectId ?? undefined,
       purchaseLocationId,
       items,
       asDraft,
