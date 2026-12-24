@@ -7,16 +7,6 @@ import { syncLate } from '../../../_lib/ownerLocks';
 import { nightsBetween } from '../../../_lib/revenue';
 import { CHANNEL_LABEL } from '../../../_lib/hostplatformImport';
 
-/** A guest who moved to another unit part way through a stay (chew, 8 Dec 2026: the booking stays on the unit it was made
- *  for in HostPlatform, so its whole income went to that unit's owner). Recorded on the Unit report (double-click a stay
- *  under Reservation Income); the booking itself is left as it is. The statement engine then splits the stay by nights
- *  between the two units (functions/_lib/ownerStatement.ts splitMovedStay); a month already locked keeps its figures and
- *  the difference reaches the owners as a late change (syncLate, run here for both units).
- *    GET    /api/reservations/:id/unit-move   the stay, its amount and its move, for the dialog
- *    POST   /api/reservations/:id/unit-move   { movedOn, toUnitId, note? }: movedOn is the first night in the new unit
- *    DELETE /api/reservations/:id/unit-move   undo the move: the whole stay goes back to its unit
- *  Whoever may lock income (lockIncome, the Unit report's Revenue lock) may move a stay's income. */
-
 const COUNTED = ['confirmed', 'checked_in', 'checked_out'];
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const isDay = (d: string) => DAY.test(d) && new Date(`${d}T00:00:00Z`).toISOString().slice(0, 10) === d;
@@ -70,7 +60,6 @@ const moveJson = (m: MoveDb) => ({
   note: m.note, by: m.created_by_name, at: m.created_at,
 });
 
-/** The late changes of both units' locked months follow at once; the 15-minute cron would catch up anyway. */
 const followLocks = (env: Env, unitIds: string[]) => syncLate(env, { unitIds: [...new Set(unitIds)] }).then(() => true, () => false);
 
 export const onRequestGet: PagesFunction<Env> = async ({ request, env, params }) => {

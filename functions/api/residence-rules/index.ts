@@ -6,7 +6,6 @@ import { strOrNull, intOrNull, flag, genId } from '../../_lib/scm-util';
 
 const COLS = 'id, building_type, service_duration_minutes, earliest_delivery_time, latest_delivery_time, requires_lift_booking, requires_registration, notes, is_active';
 
-/** GET /api/residence-rules?active=&search= */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -20,7 +19,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   return json({ generatedAt: nowIso(), data: rows.map(toResRulePayload) });
 };
 
-/** POST /api/residence-rules — create a per-building-type rule. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

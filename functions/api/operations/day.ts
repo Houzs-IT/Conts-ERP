@@ -5,13 +5,9 @@ import { CLEAN_KINDS_SQL, LIVE_STAY_SQL, windowsOnDay, mytToday, isDay } from '.
 import { hasAssigneeUser, jobPlaceJoin } from '../../_lib/maintenance';
 import { hasPassKeyJobs } from '../../_lib/passKeyJobs';
 
-// The last time the booking was moved into a state, from the audit trail: when the guest was recorded in or out.
 const MOVED_AT = (state: string) => `(SELECT a.occurred_at FROM audit_log a WHERE a.entity_table = 'reservations' AND a.entity_id = r.id
   AND a.action = 'reservation.status' AND a.after_state LIKE '%"state":"${state}"%' ORDER BY a.occurred_at DESC LIMIT 1)`;
 
-/** GET /api/operations/day?date= — the Today screen, in the same terms as Cleaning: guests arriving (with the
- *  state of their unit's clean, and when they were recorded in), guests leaving (and when they left), the day's
- *  cleans by status, maintenance to watch that day, and the units with nobody staying that night. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -91,7 +87,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   });
 };
 
-/** Where a job is, in the words of the Maintenance screen (its statusOf). */
 function progressOf(m: any): string {
   if (m.state === 'resolved') return 'done';
   if (m.owner_approval_required && !m.owner_approved_at && m.charge_to === 'owner') return 'awaiting_owner';
@@ -101,15 +96,9 @@ function progressOf(m: any): string {
   return 'reported';
 }
 
-/** Maintenance to watch on a day: a repair visit booked that day, urgent or unit-blocking jobs still open (and those
- *  finished that day, so the screen shows them done), and jobs past due: marked overdue, a visit already over with the
- *  repair not finished, or a repair block meant to end by that day. */
 async function maintenanceOnDay(env: Env, date: string, today: string) {
   const from = `${date}T00:00:00+08:00`, to = `${date}T23:59:59+08:00`;
-  // A visit counts as missed once it is over: up to now for today and later days (a visit later today is not missed
-  // yet), up to the start of the day for a past day.
   const cutoff = date >= today ? new Date().toISOString() : from;
-  // Migration 0105 may not be applied yet; without the column the screen failed to load at all.
   const assignee = (await hasAssigneeUser(env)) ? 'm.assignee_user_id' : 'NULL AS assignee_user_id';
   const placeJoin = await jobPlaceJoin(env);
   const rows = await all<any>(env, `
@@ -145,8 +134,6 @@ async function maintenanceOnDay(env: Env, date: string, today: string) {
   }).sort((a, b) => Number(a.progress === 'done') - Number(b.progress === 'done') || rank[a.why] - rank[b.why]);
 }
 
-/** Units with nobody staying the night of `date`, and whether each can take a guest: ready, needs a clean first (a guest
- *  leaves that day, or it is dirty or being cleaned now), or blocked for repair. */
 async function availableOnNight(env: Env, date: string, today: string) {
   const when = MYT_DATE('COALESCE(t.scheduled_for, t.due_at, t.created_at)');
   const rows = await all<any>(env, `

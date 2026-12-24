@@ -10,10 +10,8 @@ import { mcpReady, isMcpAdmin } from './mcpStore';
 import { originOf } from './mcpDiscovery';
 import { MCP_ACTION_HEADER, MCP_INNER_HEADER } from './mcpInner';
 
-/** The address people paste into Claude or ChatGPT. */
 export const connectorUrl = (request: Request) => `${originOf(request)}/api/mcp`;
 
-/** Signed in, a database with migration 0378, and for `admin` management. The refusal is ready to return. */
 export async function connectorGate(request: Request, env: Env, admin: boolean): Promise<{ session: Session; response?: undefined } | { session?: undefined; response: Response }> {
   const { session, response } = await requireSession(request, env);
   if (!session) return { response: response! };
@@ -36,5 +34,4 @@ export const APPROVALS_PATH = /^\/api\/ai-connector\/approvals(\/|$)/;
 /** The AI action switches (one, every one) and their Change history: a connector token never reaches them. */
 export const SWITCHES_PATH = /^\/api\/ai-connector\/admin\/(settings|switch-history)(\/|$)/;
 
-/** "Name" for the audit log. */
 export const actorOf = (s: Session) => ({ actorId: s.userId, actorLabel: s.fullName || s.email });

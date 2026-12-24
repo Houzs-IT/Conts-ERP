@@ -2,8 +2,6 @@ import { type Env, json, fail } from '../../../../_lib/db';
 import { requireSession } from '../../../../_lib/auth';
 import { hubFor, relay, askHub, readForm, auditSent, REQUEST_CODE } from '../../../../_lib/itHub';
 
-/** GET /api/it-support/tickets/:code — one of the signed-in person's own IT requests (session.userId) with what IT
- *  has said on it. Opening it marks it read, so its count leaves the menu. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

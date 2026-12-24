@@ -3,8 +3,6 @@ import { can } from '../../_lib/access';
 import { requireSession } from '../../_lib/auth';
 import { issue, toDoc, DOC_SQL, DocRefused, type DocType } from '../../_lib/guestDocuments';
 
-/** GET /api/guest-documents?type=invoice|receipt&status=live|void&month=YYYY-MM&q=&page=&pageSize=
- *  Every invoice and official receipt issued, newest first. Counts per type and status come with every page. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -21,7 +19,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
 
   const base: string[] = [], args: unknown[] = [];
   if (month) {
-    // issued_at is UTC; the month is Malaysia's.
     base.push(`to_char((d.issued_at::timestamptz AT TIME ZONE 'Asia/Kuala_Lumpur'), 'YYYY-MM') = ?`); args.push(month);
   }
   if (q) {
@@ -51,8 +48,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   });
 };
 
-/** POST /api/guest-documents { type: 'invoice'|'receipt', reservationId, paymentId? (receipt) } — issues the next
- *  number and freezes what is printed. 201 with the document. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

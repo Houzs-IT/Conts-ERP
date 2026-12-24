@@ -6,16 +6,12 @@ import { TABLE_KEY, WORKING_NAME, cleanLayout, cleanName, isReservedName, maySha
 const COLS = 'id, table_key, user_id, name, is_default, layout, created_by, updated_at';
 const RESERVED = 'A view name cannot start with two underscores.';
 
-/** GET /api/table-layouts?table=bookings — the signed-in person's own views of that table and the company's,
- *  each list default first then by name; `canShare` says whether this person may save company views.
- *  `columns` / `columnsAt`: their own column order for the table and when it was kept (columns.ts), or null. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (!mayUseViews(session.role)) return fail('FORBIDDEN', 'Saved views are not available on this account.', 403);
   const table = new URL(request.url).searchParams.get('table') ?? '';
   if (!TABLE_KEY.test(table)) return fail('VALIDATION', 'Say which table.', 422);
-  // A missing seed must never stop someone's own views from loading.
   await seedCompanyViews(env, table).catch(() => {});
   const rows = await all<ViewRow>(env, `SELECT ${COLS} FROM table_layouts WHERE table_key = ? AND (user_id = ? OR user_id IS NULL)
     ORDER BY is_default DESC, lower(name)`, table, session.userId);
@@ -28,8 +24,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   });
 };
 
-/** POST /api/table-layouts { table, name, layout, scope: 'mine' | 'company', isDefault }
- *  Saving under a name that already exists in that scope replaces that view's layout (same id). */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

@@ -5,10 +5,6 @@ import { twoFactorTables } from '../../_lib/twoFactor';
 const RESULTS = ['success', 'wrong_password', 'locked', '2fa_failed', 'inactive'];
 const SIZES = [25, 50, 100];
 
-/**
- * GET /api/users/sign-ins?user=&result=&from=YYYY-MM-DD&to=YYYY-MM-DD&page=&pageSize= — management only.
- * Every sign-in attempt, newest first (login_events, migration 0098). Dates are Malaysia days.
- */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -25,7 +21,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     if (!RESULTS.includes(result)) return fail('VALIDATION', 'Unknown result filter.', 422);
     where.push('e.result = ?'); args.push(result);
   }
-  // Malaysia is UTC+8 all year; a day there starts at 16:00 UTC the day before.
   const day = (d: string | null, add: number) => d && /^\d{4}-\d{2}-\d{2}$/.test(d) ? new Date(Date.parse(`${d}T00:00:00+08:00`) + add * 864e5).toISOString() : null;
   const from = day(q.get('from'), 0), to = day(q.get('to'), 1);
   if (from) { where.push('e.at >= ?'); args.push(from); }

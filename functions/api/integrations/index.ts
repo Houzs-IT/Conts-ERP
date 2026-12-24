@@ -4,8 +4,7 @@ import { requireSession } from '../../_lib/auth';
 import { channexConfigured } from '../../_lib/channex';
 import { hostplatformConfigured } from '../../_lib/hostplatform';
 
-const MANAGE = ['management']; // everyone else follows the area's level (mayWork / maySee / mayRun)
-/** Same key the scheduled pull writes (cronJobs.ts HP_SYNCED_KEY). */
+const MANAGE = ['management'];
 const HP_SYNCED_KEY = 'hostplatform.synced_at';
 const HP_STALE_MS = 30 * 60e3;
 const OTA_PROVIDERS = ['airbnb', 'booking_com', 'agoda'];
@@ -20,8 +19,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     FROM integrations i ORDER BY i.provider`);
 
 
-  // Airbnb, Booking.com and Agoda are connected per unit through Channex, so their cards are worked out from
-  // the real connections (channex_channels) and the outbox, never from the stored sample status.
   const configured = channexConfigured(env);
   const linked = await all<{ ota: string; n: number }>(env, 'SELECT ota, count(*)::int AS n FROM channex_channels GROUP BY ota');
   const failed = await all<{ ota: string; n: number }>(env, `
@@ -38,8 +35,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     };
   };
 
-  // Email and WhatsApp: whether the key is set on this environment, and what the message log says, never the
-  // seeded "connected" rows (UI audit A21). The bank has no connection at all: payouts are made at the bank by hand.
   const e = env as unknown as Record<string, string | undefined>;
   const sends = await all<{ channel: string; last_sent: string | null; failed: number; last_error: string | null }>(env, `
     SELECT channel, max(sent_at) FILTER (WHERE state = 'sent') AS last_sent,
@@ -60,8 +55,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     };
   };
 
-  // HostPlatform: whether its keys are set here, and when the 5-minute pull last finished a whole run. A pull that has
-  // not finished for 30 minutes (six runs) is shown as slow, so a silent failure of the job does not read as healthy.
   const hpConfigured = hostplatformConfigured(env);
   const hpAt = (await one<{ value: string }>(env, 'SELECT value FROM settings WHERE key = ?', HP_SYNCED_KEY))?.value ?? null;
   const hpAgeMs = hpAt ? Date.now() - Date.parse(hpAt) : Infinity;
@@ -92,8 +85,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   });
 };
 
-/** PATCH — record a reconnection. The OAuth round-trip happens elsewhere; this
- *  only moves the state once the provider has confirmed. */
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

@@ -3,8 +3,6 @@ import { requireSession } from '../../../_lib/auth';
 import { demoAllowed, demoAsked } from '../../../_lib/demo';
 import { createReservation, type ReservationInput } from '../../../_lib/demoRecords';
 
-/** POST /api/demo/reservations { unitId, guestName, channel, checkIn, checkOut, guestsCount, grossBookingValue, state?, notes? }
- *  A sample reservation, saved in schema demo and shown in Demo mode only. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

@@ -16,25 +16,17 @@ import type { SecretRule } from './mcpOpenActions';
 
 type Obj = Record<string, unknown>;
 
-/** A body key whose value could open an account or a door: never sent by an AI app, at any depth. */
 export const SECRET_BODY_KEY = /(^|[^a-z])(password|passcode|passphrase|pin|pincode|secret|token|otp|totp|code|credential|apikey|api_key|private_key)([^a-z]|$)/i;
-/** Keys that only look like one: an invoice code, a country code, a status code (checked before SECRET_BODY_KEY). */
 const NOT_A_SECRET = /^(code|contractCode|countryCode|currencyCode|invoiceCode|postCode|postcode|stateCode|unitCode|zipCode|statusCode|errorCode|bankCode|refCode|promoCode)$/;
 
-/** Whether one key names something secret (the camelCase and snake_case words of it). */
 export function isSecretKey(key: string): boolean {
   if (NOT_A_SECRET.test(key)) return false;
   const words = key.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[-_.]+/g, ' ');
-  // Also the run-together spelling, so api_key, apiKey and private_key are all caught.
   const flat = key.replace(/[-_. ]+/g, '').toLowerCase();
   return SECRET_BODY_KEY.test(` ${words} `)
     || /(password|passcode|passphrase|pincode|apikey|privatekey|publickey|accesstoken|refreshtoken|sessiontoken|credential)/.test(flat);
 }
 
-/**
- * Null when a proposal body carries no password, PIN or code; else why it is refused. `secretKey` is the route's own
- * key, named so the refusal can say where it will be typed instead. Walks nested objects and lists.
- */
 export function secretBodyRefusal(body: unknown, rule?: SecretRule, depth = 0): string | null {
   if (depth > 8 || !body || typeof body !== 'object') return null;
   if (Array.isArray(body)) {
@@ -53,13 +45,8 @@ export function secretBodyRefusal(body: unknown, rule?: SecretRule, depth = 0): 
   return null;
 }
 
-/** What the field is called in a refusal and on the card. */
 export const secretNoun = (kind: SecretRule['kind']) => (kind === 'pin' ? 'PIN' : kind === 'code' ? 'code' : 'password');
 
-/**
- * Null when the value the person typed on the approval card fits; else why Approve cannot run yet. The same rule the
- * card's Approve button applies, so the two can never disagree.
- */
 export function typedSecretRefusal(rule: SecretRule | undefined, typed: unknown): string | null {
   const noun = rule ? secretNoun(rule.kind) : 'password';
   if (!rule) return typeof typed === 'string' && typed !== '' ? 'This action does not take a password, PIN or code.' : null;
@@ -74,10 +61,8 @@ export function typedSecretRefusal(rule: SecretRule | undefined, typed: unknown)
   return null;
 }
 
-/** The body for the ONE write, with the typed value under the route's own key. The value goes nowhere else. */
 export function withTypedSecret(body: unknown, rule: SecretRule | undefined, typed: string): unknown {
   if (!rule) return body;
-  // Nothing typed on a route that keeps what it has: its key is not sent at all, so the stored value stays.
   if (rule.optional && (typeof typed !== 'string' || typed === '')) return body;
   const base = body && typeof body === 'object' && !Array.isArray(body) ? (body as Obj) : {};
   return { ...base, [rule.key]: typed };

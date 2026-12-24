@@ -17,7 +17,6 @@ import { changeReady, listApprovals } from '../../../_lib/mcpStore';
  * recipients as a list; the subject; the body as its own block), never from the proposal's free-text summary, and a row
  * whose text carries a hidden or control character is marked `unsafe` (no Approve button; the approval refuses it too).
  */
-/** The named actions that wait here when they go outside the company (the Connect rule). */
 const NAMED: Record<string, string> = { email: 'Send an email outside the company', meeting: 'Invite people outside the company to a meeting', mail_reply: 'Reply in Mail Center outside the company' };
 
 type Obj = Record<string, unknown>;
@@ -25,7 +24,6 @@ const obj = (v: unknown): Obj => (v && typeof v === 'object' && !Array.isArray(v
 const strs = (v: unknown): string[] => (Array.isArray(v) ? v.map(x => String(x ?? '')) : v === undefined || v === null || v === '' ? [] : [String(v)]);
 const s = (v: unknown) => (v === undefined || v === null ? '' : String(v));
 
-/** An email, invitation or reply as separate fields: every recipient on its own, the subject, the body. */
 export function namedMessage(kind: string, payload: unknown) {
   const p = obj(payload);
   if (kind === 'email') return { from: s(p.fromAddress), to: strs(p.to), cc: strs(p.cc), bcc: strs(p.bcc), subject: s(p.subject), body: s(p.text) };
@@ -42,13 +40,11 @@ export function namedMessage(kind: string, payload: unknown) {
 export const removesRows = (method: string, path: string, hasCard: boolean): boolean =>
   hasCard || isDeleteRoute(method, path.split('?')[0]);
 
-/** The rows a removal's own card holds, or null when it has none to give (an older waiting row). */
 const cardRows = (removal: { rows?: { field: string; now: unknown; after?: unknown }[] } | null | undefined) =>
   removal?.rows?.length && removal.rows.every(r => r.after !== undefined)
     ? removal.rows.map(r => ({ field: r.field, now: r.now, after: r.after }))
     : null;
 
-/** A change as rows of field / now / after (a removal: every field of the row, after "(removed)"). */
 export function changeFields(method: string, before: unknown, after: unknown, removal = false): { field: string; now: unknown; after: unknown }[] | null {
   const b = before && typeof before === 'object' && !Array.isArray(before) ? before as Obj : null;
   if (removal) return Object.entries(b ?? {}).map(([field, now]) => ({ field, now, after: '(removed)' }));
@@ -81,18 +77,12 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
         id: r.id, kind: r.kind, status, action: named ?? e?.summary ?? r.actionId ?? 'Unknown action', actionId: r.actionId,
         target: named ? '' : s(p.label), request: named ? '' : `${method} ${s(p.path)}`.trim(),
         message, outside: message ? outsideAddresses(message.to, 'cc' in message ? message.cc : [], 'bcc' in message ? message.bcc : []) : [],
-        // A removal's rows come from the card stored at the proposal, so this page says exactly what the chat said:
-        // what each field becomes, including the values this action sends (the guest kept, the reason written down).
-        // An older waiting row, stored before the card carried that, falls back to the fields as they were built then.
         fields: named ? null : (cardRows(p.removal) ?? changeFields(method, p.before, p.body, !!p.removal)),
         list: !named && Array.isArray(p.body) ? p.body : null,
-        // A removal: what it takes away, and whether it can be found again afterwards (owner, 22 Dec 2026).
         removal: named ? null : p.removal ?? null,
-        // Whether it takes a row away at all, by the route: an archive or a cancel does, not only a DELETE.
         removes: named ? false : removesRows(method, s(p.path), !!p.removal),
         // A password, PIN or door code the person types here; the AI never sent one. Approve needs it.
         needsSecret: named ? null : p.secret ?? null,
-        // The same fields the card shows and the approval checks (mcpChange.ts approvalTextRefusal).
         unsafe: approvalTextRefusal(r.kind, r.payload) !== null,
         app: appNameFor(r.redirectUsed, r.redirectUris, r.clientId ?? ''), proposedAt: r.proposedAt, sentAt: r.sentAt, expiresAt: r.expiresAt,
         decidedAt: r.usedAt, result: r.result,

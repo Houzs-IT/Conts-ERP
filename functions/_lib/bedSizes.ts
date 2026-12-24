@@ -2,8 +2,6 @@ import { type Env, all, one } from './db';
 import { hasColumn } from './auth';
 import type { Bed } from './unitPurpose';
 
-/** The bed size list (King, Queen, ...) a unit's Beds and mattresses pick from, kept by staff on Units > Unit settings
- *  (owner, 4 Nov 2026; migration 0210). Before 0210 it is the fixed list below. units.beds holds the key. */
 export interface BedSizeRow { key: string; label: string; sortOrder: number; isActive: boolean }
 
 export const BUILT_IN_BED_SIZES: readonly BedSizeRow[] = [
@@ -13,7 +11,6 @@ export const BUILT_IN_BED_SIZES: readonly BedSizeRow[] = [
 
 export const bedSizesReady = (env: Env): Promise<boolean> => hasColumn(env, 'unit_bed_sizes', 'key');
 
-/** Every size, hidden ones too (a unit may still have one), in the order staff set. */
 export async function bedSizes(env: Env): Promise<BedSizeRow[]> {
   if (!(await bedSizesReady(env))) return [...BUILT_IN_BED_SIZES];
   const rows = await all<{ key: string; label: string; sort_order: number; is_active: boolean }>(env,
@@ -21,7 +18,6 @@ export async function bedSizes(env: Env): Promise<BedSizeRow[]> {
   return rows.map(r => ({ key: r.key, label: r.label, sortOrder: Number(r.sort_order), isActive: r.is_active === true }));
 }
 
-/** A bed size that is not on the list, or hidden and not already on this unit, or null. */
 export async function invalidBedSizes(env: Env, beds: Bed[] | undefined, unitId?: string): Promise<{ field: string; message: string } | null> {
   if (!beds?.length) return null;
   const sizes = await bedSizes(env);

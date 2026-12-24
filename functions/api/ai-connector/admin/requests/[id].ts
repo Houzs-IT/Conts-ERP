@@ -1,8 +1,6 @@
 import { type Env, audit, fail, json, nowIso, one, run } from '../../../../_lib/db';
 import { actorOf, connectorGate } from '../../../../_lib/aiConnector';
 
-/** POST /api/ai-connector/admin/requests/:id { decision: 'approve' | 'reject' }: management decides one waiting
- *  request. Approve turns the AI Connector on for that person. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }) => {
   const gate = await connectorGate(request, env, true);
   if (gate.response) return gate.response;

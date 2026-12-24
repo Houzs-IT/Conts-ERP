@@ -19,14 +19,12 @@ const ENTITY_AREA: Record<string, string> = {
 const isDay = (d: string | null): d is string => !!d && /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d));
 const parse = (s: string | null) => { if (!s) return null; try { return JSON.parse(s); } catch { return s; } };
 
-/** person: someone signed in did it. import: a file import or a migration wrote it. system: Channex, the scheduled job, ... */
 export function actorKind(r: { actor_id: string | null; action: string; source: string | null }): 'person' | 'import' | 'system' {
   if (/^import/.test(r.source ?? '') || r.action.startsWith('import.')) return 'import';
   if (!r.actor_id || r.source === 'system' || r.source === 'cron') return 'system';
   return 'person';
 }
 
-/** Whether a field account (housekeeper, technician) may read this record's history: only work that is theirs. */
 async function fieldOwns(env: Env, userId: string, table: string, id: string) {
   if (table === 'tasks') {
     return !!(await one(env, `
@@ -34,8 +32,6 @@ async function fieldOwns(env: Env, userId: string, table: string, id: string) {
       WHERE t.id = ? AND (t.assignee_id = ? OR t.completed_by = ? OR c.user_id = ?)`, id, userId, userId, userId)) || await isOnTask(env, id, userId);
   }
   if (table === 'maintenance_issues') {
-    // A job assigned since migration 0105 names its technician's account; older jobs (and a database without the
-    // column) are matched by the technician's name, as before.
     const byId = await hasColumn(env, 'maintenance_issues', 'assignee_user_id');
     const named = 'lower(m.vendor_name) = (SELECT lower(full_name) FROM users WHERE id = ?)';
     return !!(await one(env, `
@@ -46,16 +42,6 @@ async function fieldOwns(env: Env, userId: string, table: string, id: string) {
   return false;
 }
 
-/** GET /api/audit — who did what, when, before and after.
- *    ?entityTable=reservations&entityId=..   one record's history (the History panel on every detail view)
- *    &also=units:abc,owners:def              more records shown in the same history (optional)
- *    &alsoActions=reservation.status         only these actions from the `also` records (optional)
- *    &page=1&pageSize=25                     newest first
- *    &rows=1                                 also every field the database saw change (migration 0473's row
- *                                            trigger, source 'row'): the AI Connector's audit_trail asks for them
- *    &from=2026-12-01&to=2026-12-13          only what happened on those Kuala Lumpur days (optional, either end)
- *  Without a record it is the whole trail, for management and finance only. One record's history follows the
- *  role's access to that kind of record; housekeepers and technicians see only their own cleans and repairs. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -80,7 +66,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     mayRead = (t, id) => fieldOwns(env, session.userId, t, id);
   } else {
     const levels = await levelsFor(env, session);
-    // The whole trail, and records that belong to no area, follow System health (management and the finance and operations manager rules).
     mayRead = async t => { const area = ENTITY_AREA[t]; return levels[area ?? 'health'] !== 'none'; };
   }
   if (!main) {
@@ -94,7 +79,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const alsoActions = (url.searchParams.get('alsoActions') ?? '').split(',').map(s => s.trim()).filter(Boolean).slice(0, 20);
   const where: string[] = [], args: unknown[] = [];
   if (entities.length) {
-    // The record itself shows everything; an `also` record only the actions asked for, when a list is given.
     const filter = alsoActions.length ? ` AND a.action IN (${alsoActions.map(() => '?').join(', ')})` : '';
     where.push(`(${entities.map((_, i) => `(a.entity_table = ? AND a.entity_id = ?${i > 0 ? filter : ''})`).join(' OR ')})`);
     entities.forEach(([t, id], i) => { args.push(t, id); if (i > 0) args.push(...alsoActions); });
@@ -102,7 +86,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   if (actorId) { where.push('a.actor_id = ?'); args.push(actorId); }
   if (url.searchParams.get('rows') !== '1') where.push("a.source <> 'row'");
   const from = url.searchParams.get('from'), to = url.searchParams.get('to');
-  // Kuala Lumpur days: occurred_at is UTC, so a day starts at 16:00 UTC the day before.
   const dayStart = (d: string, plus: number) => new Date(Date.parse(d) + plus * 86400e3 - 8 * 3600e3).toISOString();
   if (isDay(from)) { where.push('a.occurred_at >= ?'); args.push(dayStart(from, 0)); }
   if (isDay(to)) { where.push('a.occurred_at < ?'); args.push(dayStart(to, 1)); }
@@ -128,8 +111,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   return json({ generatedAt: new Date().toISOString(), page, pageSize, total: total?.n ?? 0, names: await namesFor(env, data), data });
 };
 
-/** Ids inside before / after (assigneeId, cleanerId, unitId, ownerId ...) as the names people know, so the history
- *  reads "Assigned to: Aina" rather than an id. Only ids that are in this page are looked up. */
 async function namesFor(env: Env, data: { before: unknown; after: unknown }[]): Promise<Record<string, string>> {
   const ids = new Set<string>();
   const collect = (o: unknown) => {

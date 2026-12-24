@@ -17,8 +17,6 @@ const CHANNEL: Record<string, string> = {
 const KIND: Record<string, string> = { guest_payment: 'guest payment', ota_payout: 'host payout', refund: 'refund' };
 const MAX_ROWS = 50000;
 
-/** GET /api/reservations/export — the same tab, card, filters and searches as the list, every matching row, as CSV:
- *  the money breakdown, what the platform took, what we expect and have received, each payment, and nationality. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -77,7 +75,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       (pays.get(x.id) ?? []).join('; '),
     ].map(esc).join(',')),
   ];
-  // The BOM makes Excel read the file as UTF-8, so guest names in other scripts survive.
   return new Response('﻿' + lines.join('\r\n'), {
     headers: {
       'content-type': 'text/csv; charset=utf-8',

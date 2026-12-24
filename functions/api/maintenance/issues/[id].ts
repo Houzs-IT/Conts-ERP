@@ -11,8 +11,6 @@ import { hasServicePrices, serviceBook } from '../../../_lib/servicePrices';
 import { layoutKey } from '../../../_lib/cleaningPrices';
 import { releaseRepairBlocks } from '../../../_lib/repairBlocks';
 
-/** The money follow-up a finished job still takes (migration 0108): when it is billed, when the payer's money came in,
- *  what the technician or contractor is owed and when accounts paid them. */
 const MONEY_KEYS = ['billingDate', 'collectedAt', 'contractorAmount', 'contractorPaidAt'] as const;
 
 /** PATCH /api/maintenance/issues/:id — any of:
@@ -59,7 +57,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   const before: Record<string, unknown> = {}, after: Record<string, unknown> = {};
   const put = (col: string, key: string, v: unknown) => { sets.push(`${col} = ?`); args.push(v); before[key] = cur[col]; after[key] = v; };
 
-  // The kind from Maintenance > Job list (0461): read first, as it decides who may do the job.
   let kind: { id: string; name: string; direct_outsource: number } | null = null;
   if (b?.taskTypeId !== undefined) {
     if (!(await hasJobKind(env))) return fail('NOT_CONFIGURED', 'A job from the job list needs a database update (migration 0461) that is not applied yet.', 501);
@@ -77,7 +74,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
     if (row.id !== cur.task_type_id) { put('task_type_id', 'taskTypeId', row.id); after.taskType = row.name; }
     if (value.title !== cur.title) {
       put('title', 'title', value.title);
-      // The words the job had (a cleaner's report, say) stay with it, in its notes.
       if (b.detail === undefined) put('detail', 'detail', [cur.title, cur.detail].filter(Boolean).join('\n').slice(0, 2000));
     }
     if (value.category !== cur.category) put('category', 'category', value.category);
@@ -89,12 +85,10 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
     if (!name.trim()) return fail('VALIDATION', 'Pick the technician or contractor.', 422, { assigneeName: 'Pick who does the job.' });
     const who = await pickAssignee(env, session, name);
     if (typeof who === 'string') return fail('VALIDATION', who, 422, { assigneeName: who });
-    // Arrange a contractor (stage 4): a name picked there that turns out to be one of our technicians is not a contractor.
     if (b.outsource === true && who.kind !== 'contractor') {
       const msg = `${who.name} is one of our technicians. Pick a contractor.`;
       return fail('VALIDATION', msg, 422, { assigneeName: msg });
     }
-    // A job of a kind sent straight to a contractor (Pest control, migration 0461) has no technician.
     if (who.kind !== 'contractor' && (kind || cur.task_type_id)) {
       const direct = kind ? (kind.direct_outsource ? kind : null)
         : await one<{ name: string }>(env, 'SELECT name FROM maintenance_task_types WHERE id = ? AND direct_outsource = 1', cur.task_type_id);
@@ -112,7 +106,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
     ? { vendor_name: String(after.assignee ?? ''), assignee_kind: String(after.assigneeKind ?? '') }
     : { vendor_name: cur.vendor_name, assignee_kind: cur.assignee_kind, task_type_id: kind?.id ?? cur.task_type_id, office_reason: kind ? null : cur.office_reason });
   const mayPrice = contractorJob ? mayPriceOutsource(session) : moneyRole;
-  // With a kind, the kind sets the category and title.
   if (b?.category !== undefined && !kind) {
     if (!CATEGORIES.includes(b.category)) return fail('VALIDATION', 'Pick a category.', 422, { category: 'Pick a category.' });
     put('category', 'category', b.category);
@@ -122,7 +115,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   if (cur.source === 'booking' && cur.job_type === 'pass_key' && b?.jobType !== undefined && b.jobType !== 'pass_key') {
     return fail('VALIDATION', 'A Pass key job from a reservation stays a Pass key job. Use Urgency to make it urgent.', 422, { jobType: 'Keep it a Pass key job.' });
   }
-  // A job added from the job list (0461) is that kind of job; Pass key is a kind of its own, with its own form.
   if ((cur.task_type_id || kind) && b?.jobType === 'pass_key' && cur.job_type !== 'pass_key') {
     return fail('VALIDATION', 'A job from the job list cannot become a Pass key job. Add a Pass key job instead.', 422, { jobType: 'Normal or Urgent.' });
   }
@@ -143,7 +135,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   } else if (b?.urgency !== undefined) {
     if (!URGENCIES.includes(b.urgency)) return fail('VALIDATION', 'Normal or urgent.', 422, { urgency: 'Normal or urgent.' });
     put('urgency', 'urgency', b.urgency);
-    // Urgency from an older screen moves the type with it; a Pass key job stays one.
     if (cols && cur.job_type !== 'pass_key' && (b.urgency === 'urgent' || cur.job_type === 'urgent')) put('job_type', 'jobType', b.urgency === 'urgent' ? 'urgent' : 'normal');
   }
   if (b?.severity !== undefined || b?.needsParts !== undefined || b?.partsArrived !== undefined || b?.dueOn !== undefined) {
@@ -180,7 +171,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   if (b?.skuId !== undefined) {
     if (b.skuId !== null && !(await one(env, 'SELECT 1 AS x FROM maintenance_skus WHERE id = ?', String(b.skuId)))) return fail('NOT_FOUND', 'That catalog item does not exist.', 404, { skuId: 'Pick an item from the catalog, or Other.' });
     put('sku_id', 'skuId', b.skuId === null ? null : String(b.skuId));
-    // A newly picked item fills a quote and an internal cost not yet set, from its prices in force today.
     if (b.skuId !== null && mayPrice && cur.unit_id && await hasServicePrices(env)) {
       const u = await one<{ layout_type: string | null; bedrooms: number | null }>(env, 'SELECT * FROM units WHERE id = ?', cur.unit_id);
       const a = (await serviceBook(env, [cur.unit_id])).amounts(String(b.skuId), cur.unit_id, layoutKey(u?.layout_type, u?.bedrooms), mytToday());
@@ -197,7 +187,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
 
   const money = MONEY_KEYS.filter(k => b?.[k] !== undefined);
   if (money.length) {
-    // What we pay a contractor follows the contractor job's rule; the dates stay with finance view.
     if (b?.contractorAmount !== undefined && contractorJob && !mayPrice) return fail('FORBIDDEN', OUTSOURCE_MONEY_ONLY, 403);
     if (!moneyRole && !(contractorJob && money.every(k => k === 'contractorAmount'))) return fail('FORBIDDEN', 'Only operations managers, finance and management can record billing and payments.', 403);
     if (!(await hasBilling(env))) return fail('NOT_CONFIGURED', 'Billing dates and payments need a database update (migration 0108) that is not applied yet.', 501);
@@ -211,11 +200,9 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
       put('contractor_amount', 'contractorAmount', b.contractorAmount);
     }
   }
-  // A report waiting for the office (0462) is sorted once it is a job from the job list or someone is named.
   if (cur.office_reason && (kind || name !== undefined)) put('office_reason', 'officeReason', null);
   if (!sets.length) return fail('VALIDATION', 'Nothing to change.', 422);
 
-  // A finished job's expense follows its billing date into the right month.
   let moved: { id: string; from: string; to: string } | null = null;
   if (b?.billingDate !== undefined && cur.state === 'resolved') {
     const exp = await one<{ id: string; incurred_on: string }>(env, 'SELECT id, incurred_on FROM expenses WHERE maintenance_id = ? ORDER BY created_at LIMIT 1', id);
@@ -239,8 +226,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
     // Management's approval rules: a change of category, severity, quote or payer can make a job need the owner's approval
     // before anyone has started or approved it. Rules only ever add the wait; taking a job off it is the payer's change above.
     const touched = ['category', 'severity', 'quotedAmount', 'chargeTo'].some(k => k in after);
-    // A job from the job list (0461) is priced on the list, so the rules (about a repair's cost) leave it alone; so is a
-    // report still waiting for the office (0462) to make it a job.
     const stillWaiting = !!cur.office_reason && !('officeReason' in after);
     if (cols && touched && payer === 'owner' && !cur.task_type_id && !kind && !stillWaiting && !cur.owner_approval_required && !cur.owner_approved_at && !cur.started_at
       && ruleNeedsApproval(await approvalRules(env), String(after.category ?? cur.category), String(after.severity ?? cur.severity), (after.quotedAmount ?? cur.quoted_amount) as number | null)) {
@@ -276,7 +261,6 @@ export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params
     'SELECT job_type, state, title, unit_id, blocks_unit FROM maintenance_issues WHERE id = ?', id);
   if (!job) return fail('NOT_FOUND', 'That job no longer exists. Refresh the list.', 404);
   if (job.state === 'resolved') return fail('CONFLICT', 'That job is done. A finished job stays in History.', 409);
-  // A Pass key job reopened after it charged the owner its pass key fee keeps that charge, so it stays too.
   if (await one(env, 'SELECT 1 AS x FROM expenses WHERE maintenance_id = ? OR invoice_maintenance_id = ? LIMIT 1', id, id)) return fail('CONFLICT', 'This job has a cost on the books, so it cannot be deleted.', 409);
 
   if (job.job_type === 'pass_key') {
@@ -301,7 +285,6 @@ export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params
   return json({ ok: true });
 };
 
-// The rows are gone first, so a failed storage delete leaves an unseen file, never a broken thumbnail.
 async function dropFiles(env: Env, keys: string[]): Promise<void> {
   for (const key of keys) {
     try { await env.MEDIA?.delete(key); } catch (e) { console.error('maintenance job storage delete failed', key, e); }

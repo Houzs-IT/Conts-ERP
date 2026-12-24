@@ -10,25 +10,16 @@ const MANAGE = ['management'];
 
 type Field = { def: string | number | boolean; legacy?: string; kind: 'text' | 'longtext' | 'email' | 'phone' | 'choice' | 'number' | 'bool' | 'time' | 'roles' | 'departments'; min?: number; max?: number; integer?: boolean; options?: string[]; required?: boolean };
 
-/** Every setting, its default, and how to check a saved value. Stored as one row per setting, keyed "section.name".
- *  Only settings something reads are listed (owner, 11 Oct 2026). Language, timezone, currency, date format, cleaning
- *  window, linen sets, photo-to-mark-ready and the statement cycle, auto-generate and payout method were saved and shown
- *  but read by nothing, so they were taken off; their stored rows are left as they were. */
 const SPEC: Record<string, Record<string, Field>> = {
   company: {
     legalName: { def: 'The Conts Sdn. Bhd.', legacy: 'org.legal_name', kind: 'text', required: true },
     companyNumber: { def: '202301027399 (1521322-V)', legacy: 'org.company_number', kind: 'text', required: true },
-    // As printed on the owner's report; the address keeps its line breaks on every letterhead (letterhead.ts).
     address: { def: COMPANY_DEFAULTS.address, legacy: 'org.address', kind: 'longtext' },
     supportPhone: { def: COMPANY_DEFAULTS.phone, legacy: 'org.support_phone', kind: 'phone' },
     supportEmail: { def: COMPANY_DEFAULTS.email, kind: 'email' },
   },
-  // Statements use the fee for a unit whose contract has none (functions/_lib/ownerStatement.ts).
   locale: {
     managementFeePct: { def: 25, legacy: 'finance.default_fee_pct', kind: 'number', min: 0, max: 100 },
-    // What each booking site keeps (shown as what is left for us) and, until a unit sets its own rule, how much above the
-    // direct price each site sells at, in percent (owner, 24 Nov 2026; functions/_lib/unitPricing.ts applyPricingDefaults).
-    // Changing an uplift changes the prices sent to the booking sites for every unit on the default rule.
     airbnbCommission: { def: 15, kind: 'number', min: 0, max: 50 },
     bookingComCommission: { def: 15, kind: 'number', min: 0, max: 50 },
     agodaCommission: { def: 18, kind: 'number', min: 0, max: 50 },
@@ -37,17 +28,12 @@ const SPEC: Record<string, Record<string, Field>> = {
     agodaUplift: { def: 16, kind: 'number', min: 0, max: 100 },
   },
   operations: {
-    // The housekeeping board's standard times (functions/api/housekeeping/board.ts).
     checkIn: { def: '15:00', legacy: 'ops.check_in', kind: 'time' },
     checkOut: { def: '11:00', legacy: 'ops.check_out', kind: 'time' },
-    // Sen. A repair the owner pays above this waits for the owner's approval (functions/_lib/maintenance.ts).
     maintenanceApprovalThreshold: { def: 30000, kind: 'number', min: 0, max: 10_000_000, integer: true },
-    // Sen. What a clean costs a unit with no price of its own (functions/_lib/cleaning.ts cleanPrice).
     cleaningPriceStandard: { def: 8000, kind: 'number', min: 0, max: 1_000_000, integer: true },
     cleaningPriceDeep: { def: 13800, kind: 'number', min: 0, max: 1_000_000, integer: true },
   },
-  // The Owner Income Report (functions/_lib/ownerReport.ts) and statement generation (miscChargeMonthly, sen,
-  // deducted each month from units whose contract has miscellaneous charges). Terms are one per line.
   report: {
     paymentTerms: { def: '7th every month', kind: 'text', required: true },
     monthlyTerms: { def: DEFAULT_MONTHLY_TERMS, kind: 'longtext' },
@@ -63,8 +49,6 @@ const SPEC: Record<string, Record<string, Field>> = {
     financeAdminLimit: { def: 200000, kind: 'number', min: 0, max: 100_000_000, integer: true },
   },
   security: {
-    // Staff stay signed in through a normal work week; the owner portal is a brief,
-    // occasional check-in so it times out sooner — see functions/_lib/auth.ts securitySettings().
     staffInactivityTimeoutMins: { def: 10080, kind: 'number', min: 15, max: 43200 },
     ownerInactivityTimeoutMins: { def: 480, kind: 'number', min: 15, max: 43200 },
     absoluteTimeoutHours: { def: 720, kind: 'number', min: 1, max: 720 },
@@ -74,8 +58,6 @@ const SPEC: Record<string, Record<string, Field>> = {
     require2faDepartments: { def: '', kind: 'departments' },
     // Owners have no department, so they are switched on here (functions/_lib/auth.ts twoStepRequired).
     require2faOwners: { def: false, kind: 'bool' },
-    // The setting from before departments: still read until require2faDepartments is saved once (migration 0146
-    // copies it across). Nothing writes it any more.
     require2faRoles: { def: '', kind: 'roles' },
   },
 };
@@ -87,7 +69,6 @@ function decode(f: Field, raw: string | undefined) {
   return raw;
 }
 
-/** The first problem with one value, or null. */
 function problem(f: Field, v: unknown): string | null {
   if (f.kind === 'number' && f.integer && !Number.isInteger(v)) return 'Enter a whole number.';
   if (f.kind === 'number') return typeof v === 'number' && Number.isFinite(v) && v >= (f.min ?? -Infinity) && v <= (f.max ?? Infinity) ? null : `Enter a number from ${f.min} to ${f.max}.`;
@@ -103,14 +84,12 @@ function problem(f: Field, v: unknown): string | null {
   return null;
 }
 
-/** The departments the old two-step role list stands for (the mapping lives in twoStepLegacy.ts). */
 async function legacyDepartments(env: Env, roles: string[]): Promise<string> {
   const rows = await all<{ id: string; name: string; kind: string }>(env, 'SELECT id, name, kind FROM departments ORDER BY sort, lower(name)');
   const departments: DepartmentRef[] = rows.flatMap(r => (isKind(r.kind) ? [{ id: r.id, name: r.name, kind: r.kind }] : []));
   return departmentsForLegacyRoles(roles, departments).join(',');
 }
 
-/** GET /api/settings — the settings by section, with defaults for anything never saved. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -123,8 +102,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     out[section] = {};
     for (const [name, f] of Object.entries(fields)) out[section][name] = decode(f, map.get(`${section}.${name}`) ?? (f.legacy ? map.get(f.legacy) : undefined));
   }
-  // Until two-step is saved by department, show the departments and the owners switch the old role list stands for,
-  // as sign-in reads them.
   const oldRoles = parseList(map.get('security.require2faRoles'));
   if (!map.has('security.require2faDepartments') && oldRoles.length) out.security.require2faDepartments = await legacyDepartments(env, oldRoles);
   if (!map.has('security.require2faOwners') && oldRoles.length) out.security.require2faOwners = legacyRolesIncludeOwners(oldRoles);

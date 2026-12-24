@@ -3,11 +3,9 @@ import { requireSession, hasColumn } from '../../_lib/auth';
 import { maySee, can } from '../../_lib/access';
 import { invalidLetting, REMIND_DAYS, type LettingInput } from '../../_lib/lettings';
 
-const READ = ['management']; // everyone else follows the area's level (mayWork / maySee / mayRun)
+const READ = ['management'];
 const ready = (env: Env) => hasColumn(env, 'unit_lettings', 'id');
 
-/** GET /api/lettings[?unitId=] — every Agent-to-let record (or one unit's), latest change first, with the unit and
- *  owner, and whether a rented unit's agreement ends within REMIND_DAYS (time to find next year's tenant). */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -37,7 +35,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   });
 };
 
-/** POST /api/lettings { unitId, status, tenantName, tenantPhone, startsOn, endsOn, monthlyRent, agentFee, notes } */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

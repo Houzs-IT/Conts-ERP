@@ -9,8 +9,6 @@ import { bedsLabel } from '../../_lib/unitPurpose';
 import { repricePlan, applyReprice } from '../../_lib/cleanReprice';
 import { planReprice, repriceSummary, type RepricePreview } from '../../../src/lib/cleanReprice';
 
-/** A unit's own prices that are not history: each item's row in force today (unless it means the list price) and every
- *  row still to come. The unit's Scheduled changes panel. */
 async function unitChanges(env: Env, unitId: string) {
   const rows = await all<any>(env, `SELECT o.item_id, s.name, s.domain, s.clean_kind, o.effective_from, o.owner_price, o.internal_cost
     FROM unit_service_prices o JOIN service_items s ON s.id = o.item_id WHERE o.unit_id = ? ORDER BY o.effective_from DESC`, unitId);
@@ -24,9 +22,6 @@ async function unitChanges(env: Env, unitId: string) {
     ownerPrice: r.owner_price, internalCost: r.internal_cost, scheduled: r.effective_from > today }));
 }
 
-/** GET /api/housekeeping/unit-prices — every unit with its layout and, per clean type, the cleaner's pay and the charge
- *  per clean that apply today (its own override, else the price table), and where they come from. `?unitId=` answers for
- *  that one unit only (the unit's Details tab), and for management with its own prices now and to come. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -38,7 +33,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const units = await all<any>(env, `
     SELECT u.id, COALESCE(NULLIF(u.unit_code, ''), u.unit_number) AS unit_number, u.bedrooms, ${layout} AS layout_type, ${beds} AS beds, p.id AS property_id, p.name AS property_name
     FROM units u JOIN properties p ON p.id = u.property_id ${only ? 'WHERE u.id = ?' : ''} ORDER BY p.name, u.unit_number`, ...(only ? [only] : []));
-  // Since Service prices (0127) a unit's own figures are per item: the cleaning item of each clean type.
   const dated = await hasDatedUnitPrices(env);
   const guestReady = await hasGuestPrices(env);
   type Own = { unit_id: string; kind: string; internal_cost: number | null; external_charge: number | null; guest_charge: number | null };
@@ -51,8 +45,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     : await all<Own>(env,
       'SELECT unit_id, kind, internal_cost, external_charge, NULL::int AS guest_charge FROM unit_cleaning_prices');
   const ownAt = new Map(own.map(o => [`${o.unit_id}:${o.kind}`, o]));
-  // The unit's old cleaning price (its costs, unit_expenses): what it was charged before the price table, and what a
-  // clean still falls back to when the table has no price for it (no beds recorded). Shown beside the new one.
   const oldRows = await all<{ unit_id: string; category: string; amount: number }>(env, `
     SELECT DISTINCT ON (unit_id, category) unit_id, category, amount FROM unit_expenses
     WHERE category IN ('cleaning', 'cleaning_deep') AND amount > 0 ${only ? 'AND unit_id = ?' : ''}
@@ -71,12 +63,10 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       const key = layoutKey(u.layout_type, u.bedrooms), unitBeds = parseBeds(u.beds);
       return {
         unitId: u.id, unitNumber: u.unit_number, propertyName: u.property_name, buildingId: u.property_id, layout: key,
-        // Priced by number of beds, the count is the one the price is read from: floor mattresses and sofa beds left out.
         beds: bedsLabel(unitBeds, sizes) || null, bedCount: bedPricing === 'count' ? countedBeds(unitBeds) : unitBeds.reduce((total, bed) => total + bed.quantity, 0),
         prices: Object.fromEntries(PRICE_KINDS.map(k => {
           const p = price(u.id, k, key), o = ownAt.get(`${u.id}:${k}`);
           return [k, { internalCost: p.internal, externalCharge: p.external, guestCharge: p.guest ?? null, oldCharge: oldAt.get(`${u.id}:${k}`) ?? null, source: p.source,
-            // All empty is a dated row that went back to the list price: no override.
             override: o && (o.internal_cost != null || o.external_charge != null || o.guest_charge != null)
               ? { internalCost: o.internal_cost ?? null, externalCharge: o.external_charge ?? null, guestCharge: o.guest_charge ?? null } : null }];
         })),
@@ -132,7 +122,6 @@ export const onRequestPut: PagesFunction<Env> = async ({ request, env }) => {
       const before = was ? { internalCost: was.internal_cost, externalCharge: was.owner_price, guestCharge: was.guest_price ?? undefined } : {};
       return priceFromBegunDay(env, session, { unitId: b.unitId, kind: b.kind, itemId: item.id, from: from as string, today, guestReady, figures, before, dryRun });
     }
-    // All empty from a date is a row of its own: the list price from then on. Without a date it is simply no row.
     if (empty && from == null) await run(env, `DELETE FROM unit_service_prices WHERE unit_id = ? AND item_id = ? ${dated ? 'AND effective_from <= ?' : ''}`, b.unitId, item.id, ...(dated ? [today] : []));
     else {
       await run(env, `INSERT INTO unit_service_prices (unit_id, item_id, ${dated ? 'effective_from, ' : ''}owner_price, internal_cost, ${guestReady ? 'guest_price, ' : ''}updated_at, updated_by)
@@ -161,8 +150,6 @@ export const onRequestPut: PagesFunction<Env> = async ({ request, env }) => {
   return json({ ok: true });
 };
 
-/** DELETE /api/housekeeping/unit-prices?unitId=&itemId=&effectiveFrom= — cancel a price still to come. One already in
- *  force stays: jobs may have been priced from it. Needs Set cleaning prices, or Full on Maintenance. */
 export const onRequestDelete: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -179,20 +166,14 @@ export const onRequestDelete: PagesFunction<Env> = async ({ request, env }) => {
   return json({ ok: true });
 };
 
-/** Thrown to undo the work of priceFromBegunDay's transaction: a preview, or a change a locked month refuses. */
 class Undo extends Error { constructor(readonly preview: RepricePreview) { super('undo'); } }
 
-/** A clean type's own figures from a day that has begun (PUT above): written as a row dated that day, the unit's own rows
- *  dated after it up to today removed (the figures run from that day; rows still to come stay), then the cleans already
- *  charged from that day repriced (functions/_lib/cleanReprice.ts). All in one transaction, worked out on the prices as
- *  they are once written: a preview, or a month whose Cleaning is locked, undoes it. */
 async function priceFromBegunDay(env: Env, session: { userId: string; fullName: string }, c: {
   unitId: string; kind: string; itemId: string; from: string; today: string; guestReady: boolean; dryRun: boolean;
   figures: { externalCharge: number | null; internalCost: number | null; guest: number | null };
   before: Record<string, unknown>;
 }): Promise<Response> {
   const book = await serviceBook(env, []);
-  // The clean types this item prices (each type has its own item; serviceBook.itemForKind).
   const kinds = PRICE_KINDS.filter(k => book.itemForKind(k)?.id === c.itemId);
   try {
     const preview = await transaction(env, async tx => {

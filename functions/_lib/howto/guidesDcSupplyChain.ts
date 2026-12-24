@@ -1,42 +1,14 @@
-/**
- * howto/guidesDcSupplyChain.ts: process help for Dream Crafter, the RENOVATION business on this system (owner, 27 Nov
- * 2026). Its screens are the supply chain engine's (Houzs's code run as its own site, embedded in the ERP: scmEngine.ts
- * ENGINE_PATH maps each menu address to the engine screen). Written from the engine's real screens:
- *   engine/frontend/src/pages/renovation-beta/* (Projects: All projects, the project workspace, Defects, Hand over)
- *   engine/frontend/src/pages/projects/renovation/CreateRenovationPanel.tsx (New renovation project)
- *   engine/frontend/src/pages/renovation/QuotationsList.tsx + scm-v2/SalesOrderNew.tsx (asQuotation) +
- *     scm-v2/renovationQuotationChrome.tsx (Mark sent / Accepted / Convert to sales order)
- *   engine/frontend/src/pages/renovation/RenovationSalesOrder.tsx (Progress billing, Bill, New VO) +
- *     renovation/VariationOrderEditor.tsx (VO)
- *   engine/frontend/src/pages/scm-v2/{Suppliers,PurchaseOrderNew,PurchaseOrdersListV2,PurchaseInvoicesListV2,
- *     PaymentVouchers,PaymentVoucherNew,SalesOrderDetail}.tsx, vendor/scm/components/PaymentsTable.tsx
- *   engine/frontend/src/conts/Commission.tsx (Commission, My commission)
- * and the engine's rules (engine/backend/src/services/renovation/flow.ts stages, projectBrand.ts brands,
- * scm/lib/renovation-so.ts convert, scm/lib/renovation-billing.ts instalments, scm/shared/renovation-commission.ts).
- *
- * Permissions: the engine opens its screens from the levels The Conts sends at sign-on
- * (engine/backend/src/conts/access.ts contsPermissions): quoting and VOs need Sales order at edit, approving a VO
- * Sales order at full; POs need Procurement at edit; billing needs Invoices and payments at edit (or Sales order at edit
- * for one's own contracts); payment vouchers need the Ledger at edit; projects need Projects at edit. So canDo here is
- * the person's level on that area ("area:<key>:<level>").
- *
- * Brands (the "project brand side"): a renovation project and its quotation carry a brand, Dream Crafter or The Conts
- * (in-house renovation of The Conts' own units); the brand picks the letterhead and the finance type. Both brands work
- * in these same screens, so the brand is a variant, not a separate guide.
- */
 import type { HowToGuide } from './types';
 
 const BRAND_VARIANT = {
   case: 'The Conts brand (in-house renovation of a unit The Conts manages)',
   companies: ['dream_crafter' as const],
   differences: [
-    // engine/backend/src/services/renovation/projectBrand.ts — Dream Crafter → RENOVATION, The Conts → INHOUSE_RENOVATION
     'Pick "The Conts" as the brand instead of Dream Crafter: the documents print under The Conts\' letterhead and the money counts as in-house renovation. The brand can change until there is a contract.',
   ],
 };
 
 export const GUIDES: HowToGuide[] = [
-  // ───────────────────────────────────────────────────────────────────────────
   {
     id: 'dc-create-project',
     title: 'Open a new renovation project',
@@ -46,8 +18,6 @@ export const GUIDES: HowToGuide[] = [
     purpose: 'Open the project that the quotation, contract, design, purchases, site work, defects and handover of one renovation all hang on.',
     prerequisites: ['The customer (or owner) name and the property: building and unit, or the site address.'],
     who: 'Sales, project coordinators and management.',
-    // engine/frontend/src/pages/renovation-beta/RenovationBetaHome.tsx:266 — "+ New project" needs projects.write
-    // (engine/backend/src/conts/access.ts:118 — Projects at edit)
     permission: ['area:projects:edit'],
     page: '/projects/list',
     sidebar: 'PROJECTS > Projects',
@@ -57,14 +27,10 @@ export const GUIDES: HowToGuide[] = [
         do: 'Fill the project.',
         fields: [
           { label: 'Project type', required: true, value: 'Pick the kind of renovation (the list kept under Project settings).', example: "'Full renovation'" },
-          // CreateRenovationPanel.tsx:56 — customer or internal
           { label: 'Funding', required: true, value: '"Customer project", or "Internal (our own money)" for a unit to rent out or the showroom.', example: "'Customer project'" },
-          // CreateRenovationPanel.tsx:57 — internal needs "Counts to" and a budget
           { label: 'Counts to', required: false, value: 'Internal only: "Rental (a unit to rent out)" or "Renovation (showroom)".', example: "'Rental (a unit to rent out)'" },
-          // CreateRenovationPanel.tsx:59 — every customer project names its brand
           { label: 'Brand', required: true, value: 'Dream Crafter or The Conts (not asked for an internal Rental project).', example: "'Dream Crafter'" },
           { label: 'Budget (RM)', required: false, value: 'Internal only: required, above 0.', example: "'45,000.00'" },
-          // CreateRenovationPanel.tsx:60-61 — customer name and the required property fields
           { label: 'Customer name', required: true, value: 'The customer or owner (customer projects); the property fields the form marks are required too.', example: "'Tan Mei Ling'" },
           { label: 'Project PIC', required: false, value: 'The person in charge.', example: "'Jason Lee'" },
           { label: 'Planned handover', required: false, value: 'The date you promise the keys back.', example: "'2027-03-31'" },
@@ -84,7 +50,6 @@ export const GUIDES: HowToGuide[] = [
     variants: [BRAND_VARIANT],
   },
 
-  // ───────────────────────────────────────────────────────────────────────────
   {
     id: 'dc-create-quotation',
     title: 'Make a renovation quotation and get it accepted',
@@ -94,7 +59,6 @@ export const GUIDES: HowToGuide[] = [
     purpose: 'Price the renovation room by room for the customer, send it, and record their acceptance so it can become the contract (sales order).',
     prerequisites: ['The project exists (or pick the customer in the quotation).', 'The products / packages you quote are in the catalog.'],
     who: 'Sales / designers.',
-    // engine/backend/src/scm/routes/renovation.ts:129 POST /quotations — PERM.quote = scm.renovation.quote (Sales order at edit)
     permission: ['area:scSales:edit'],
     page: '/sales/quotations',
     sidebar: 'SUPPLY CHAIN > Sales order > Quotations',
@@ -107,14 +71,12 @@ export const GUIDES: HowToGuide[] = [
           { label: 'Description', required: true, value: 'Each priced line needs a product picked (use the generic RN- product for free text).', example: "'Kitchen cabinet, top and bottom, 12 ft'" },
           { label: 'Qty', required: true, value: 'Quantity; decimals allowed on a quotation.', example: "'12'" },
         ],
-        // SalesOrderNew.tsx:1638 — "Choose the letterhead": a quotation prints under one brand
         check: 'Choose the letterhead (brand): a quotation prints under one brand.',
       },
       { do: 'Click "Save as Draft".', highlight: 'Save as Draft', then: 'The quotation is saved with its number as a draft; you can "Print PDF" it.' },
       {
         do: 'When you have sent it to the customer, open it and click "Mark sent". When they agree, click "Accepted" and confirm.',
         highlight: 'Accepted',
-        // scm/lib/renovation-quotation.ts:328 — only allowed status moves
         check: 'A draft must be marked sent first; a change after sending is a "New revision", not an edit.',
       },
     ],
@@ -130,7 +92,6 @@ export const GUIDES: HowToGuide[] = [
     variants: [BRAND_VARIANT],
   },
 
-  // ───────────────────────────────────────────────────────────────────────────
   {
     id: 'dc-convert-quotation',
     title: 'Convert an accepted quotation into the sales order (the contract)',
@@ -139,11 +100,9 @@ export const GUIDES: HowToGuide[] = [
     companies: ['dream_crafter'],
     purpose: 'Turn the accepted quotation into the renovation sales order: the contract that billing, purchasing, VOs, commission and the project stages run on.',
     prerequisites: [
-      // scm/lib/renovation-so.ts:163,168,173 — accepted, payment terms, every priced line has a product
       'The quotation is "Accepted", has payment terms, and every priced line has a product.',
     ],
     who: 'Sales.',
-    // engine/backend/src/scm/routes/renovation.ts:170 POST /quotations/:id/convert — PERM.quote (Sales order at edit)
     permission: ['area:scSales:edit'],
     page: '/sales/quotations',
     sidebar: 'SUPPLY CHAIN > Sales order > Quotations',
@@ -155,7 +114,6 @@ export const GUIDES: HowToGuide[] = [
     checkBefore: ['It is the revision the customer signed.', 'The contract total equals the quotation total.'],
     result: 'A live renovation sales order linked to the project; the project stays at "Signed" until the first payment comes in.',
     warnings: [
-      // scm/lib/renovation-so.ts:162 — already converted
       'A quotation converts once; a second try says it is already that sales order.',
       'From now on, changes to the contract are variation orders (VO), not edits.',
     ],
@@ -167,7 +125,6 @@ export const GUIDES: HowToGuide[] = [
     contact: 'Sales manager.',
   },
 
-  // ───────────────────────────────────────────────────────────────────────────
   {
     id: 'dc-variation-order',
     title: 'Record a variation order (VO) on a renovation contract',
@@ -177,7 +134,6 @@ export const GUIDES: HowToGuide[] = [
     purpose: 'Add or omit work on a signed contract with the customer\'s signature, so the contract sum, billing, purchasing and commission follow.',
     prerequisites: ['A live renovation sales order.'],
     who: 'Sales records it; someone with Full on Sales order approves and applies it.',
-    // renovation.ts:509 create — PERM.quote (edit); :561 approve — PERM.voApply = scm.renovation.vo.apply (Sales order at full)
     permission: ['area:scSales:edit'],
     page: '/sales/orders',
     sidebar: 'SUPPLY CHAIN > Sales order > Sales orders',
@@ -210,7 +166,6 @@ export const GUIDES: HowToGuide[] = [
     contact: 'Sales manager.',
   },
 
-  // ───────────────────────────────────────────────────────────────────────────
   {
     id: 'dc-project-stages',
     title: 'Move a renovation project through its stages (Signed to Closed)',
@@ -220,14 +175,12 @@ export const GUIDES: HowToGuide[] = [
     purpose: 'Know what moves a project from one stage to the next, so the board shows where each renovation really is.',
     prerequisites: ['The project exists.'],
     who: 'Project coordinators and managers.',
-    // services/renovation/flow.ts — stages derived from the facts; projects.write (Projects at edit) to change project data
     permission: ['area:projects:edit'],
     page: '/projects/list',
     sidebar: 'PROJECTS > Projects',
     steps: [
       {
         do: 'Open PROJECTS > Projects and click the project. The bar at the top ("Project stages") shows Signed, Design, Ordering, Renovation, Handover, Closed.',
-        // flow.ts:4-11 — what completes each stage
         then: 'Signed completes when a sales order is linked; the project moves to Design only after the FIRST payment on that order.',
       },
       { do: 'Set the "Project start date" on the project (it schedules the package lines and their production days).' },
@@ -246,7 +199,6 @@ export const GUIDES: HowToGuide[] = [
     contact: 'Project manager.',
   },
 
-  // ───────────────────────────────────────────────────────────────────────────
   {
     id: 'dc-defects-handover',
     title: 'Report a defect, get it fixed and hand the project over',
@@ -256,7 +208,6 @@ export const GUIDES: HowToGuide[] = [
     purpose: 'Track every defect found on site from report to fix to check, then hand the keys over with the customer\'s signature.',
     prerequisites: ['The project is on site (Renovation / Handover stage).'],
     who: 'Site supervisors and project coordinators.',
-    // engine Defects tab writes with projects.write; the Defects page is its own area (projectDefects)
     permission: ['area:projects:edit'],
     page: '/projects/list',
     sidebar: 'PROJECTS > Projects (project) > Defects; all defects: PROJECTS > Defects',
@@ -265,7 +216,6 @@ export const GUIDES: HowToGuide[] = [
       {
         do: 'Add photos, say what is wrong, who fixes it and by when, then click "Add to “To fix”".',
         fields: [
-          // BetaDefectsTab.tsx:195-196 — a photo or video and the description are required
           { label: 'Photos or videos of the problem', required: true, value: 'At least one photo or video.', example: "'IMG_2041.jpg'" },
           { label: "What's wrong", required: true, value: 'One line.', example: "'cabinet door not aligned'" },
           { label: 'Who fixes it', required: false, value: 'The contractor or staff member.', example: "'Ah Hock Carpentry'" },
@@ -276,7 +226,6 @@ export const GUIDES: HowToGuide[] = [
       {
         do: 'When every defect is closed, click "Hand over", type "Signed by" and "Keys handed over", get the "Customer signature" and confirm with "Hand over".',
         highlight: 'Hand over',
-        // BetaDefectsTab.tsx:123 — disabled until every defect is closed ("Close every defect first")
         check: '"Hand over" stays disabled until every defect is closed.',
         then: 'The project shows Handed over on <date>; tasks not finished stay open.',
       },
@@ -291,7 +240,6 @@ export const GUIDES: HowToGuide[] = [
     contact: 'Project manager.',
   },
 
-  // ───────────────────────────────────────────────────────────────────────────
   {
     id: 'dc-bill-instalment',
     title: 'Bill the next instalment of a renovation contract (sales invoice)',
@@ -301,7 +249,6 @@ export const GUIDES: HowToGuide[] = [
     purpose: 'Raise the sales invoice for the next payment of the contract, at least what the schedule asks and at most the rest of the contract.',
     prerequisites: ['A live renovation sales order with payment terms.'],
     who: 'Finance, or the salesperson for their own contracts.',
-    // renovation.ts:478 — scm.renovation.bill (Invoices and payments at edit) or bill_own (Sales order at edit, own contracts)
     permission: [],
     permissionAny: ['area:scInvoices:edit', 'area:scSales:edit'],
     page: '/sales/orders',
@@ -312,10 +259,8 @@ export const GUIDES: HowToGuide[] = [
         do: 'Click "Bill" on that instalment (on a phone: "Bill this instalment").',
         highlight: 'Bill',
         fields: [
-          // renovation-billing.ts:404,408 — at least the schedule, at most the rest of the contract
           { label: 'Amount', required: true, value: 'Pre-filled with what the schedule asks; you may bill more, up to the rest of the contract, never less.', example: "'25,600.00'" },
         ],
-        // renovation-billing.ts:386 — instalments are billed in order
         check: 'Instalments are billed in order; if a VO changed the contract since you opened the screen, the new amount is shown and you bill again.',
         then: 'The sales invoice (or, for a negative instalment after an omission, a credit note) is created and its journal posted. Click "Done".',
       },
@@ -331,7 +276,6 @@ export const GUIDES: HowToGuide[] = [
     contact: 'Finance lead.',
   },
 
-  // ───────────────────────────────────────────────────────────────────────────
   {
     id: 'dc-collect-payment',
     title: "Record a customer's payment on a renovation sales order",
@@ -341,7 +285,6 @@ export const GUIDES: HowToGuide[] = [
     purpose: 'Record money the customer paid against the contract; the first payment moves the project from Signed to Design and payments release commission.',
     prerequisites: ['The renovation sales order exists.'],
     who: 'Finance and sales.',
-    // SalesOrderDetail.tsx:2405 — Collect payment is offered by the payments ledger's own gate (Sales order at edit)
     permission: ['area:scSales:edit'],
     page: '/sales/orders',
     sidebar: 'SUPPLY CHAIN > Sales order > Sales orders',
@@ -368,7 +311,6 @@ export const GUIDES: HowToGuide[] = [
     contact: 'Finance lead.',
   },
 
-  // ───────────────────────────────────────────────────────────────────────────
   {
     id: 'dc-add-supplier',
     title: 'Add a supplier or contractor',
@@ -378,7 +320,6 @@ export const GUIDES: HowToGuide[] = [
     purpose: 'Create the supplier or contractor record that purchase orders, purchase invoices and payment vouchers are made out to.',
     prerequisites: ['The company name; ideally TIN and registration numbers for e-invoicing.'],
     who: 'Procurement staff.',
-    // engine/backend/src/scm/routes/suppliers.ts:582 POST / — the Procurement area at edit (engine page scm.procurement)
     permission: ['area:scProcurement:edit'],
     page: '/procurement/suppliers',
     sidebar: 'SUPPLY CHAIN > Procurement > Suppliers',
@@ -387,7 +328,6 @@ export const GUIDES: HowToGuide[] = [
       {
         do: 'Fill the supplier.',
         fields: [
-          // suppliers.ts:495 — name required
           { label: 'Company Name *', required: true, value: 'The registered name.', example: "'Ah Hock Carpentry Sdn Bhd'" },
           { label: 'Supplier Type', required: false, value: 'e.g. contractor or material supplier.', example: "'Contractor'" },
           { label: 'TIN Number', required: false, value: 'Tax number, for e-invoices.', example: "'C2345678901'" },
@@ -409,7 +349,6 @@ export const GUIDES: HowToGuide[] = [
     contact: 'Procurement lead.',
   },
 
-  // ───────────────────────────────────────────────────────────────────────────
   {
     id: 'dc-purchase-order',
     title: 'Raise a purchase order to a supplier or contractor',
@@ -419,7 +358,6 @@ export const GUIDES: HowToGuide[] = [
     purpose: 'Order materials or contract work for a renovation from one supplier, so the goods receipt, purchase invoice and payment are matched against it.',
     prerequisites: ['The supplier exists (dc-add-supplier).'],
     who: 'Procurement staff.',
-    // engine/backend/src/conts/access.ts:126 — POs with Procurement at edit
     permission: ['area:scProcurement:edit'],
     page: '/procurement/purchase-orders',
     sidebar: 'SUPPLY CHAIN > Procurement > Purchase orders',
@@ -439,7 +377,6 @@ export const GUIDES: HowToGuide[] = [
     contact: 'Procurement lead.',
   },
 
-  // ───────────────────────────────────────────────────────────────────────────
   {
     id: 'dc-purchase-invoice',
     title: "Record a supplier's purchase invoice",
@@ -449,7 +386,6 @@ export const GUIDES: HowToGuide[] = [
     purpose: 'Record what the supplier billed, against the PO / goods receipt, so it can be paid and the project cost is right.',
     prerequisites: ['The supplier exists; ideally the goods were received against a PO.'],
     who: 'Finance / procurement.',
-    // engine/backend/src/conts/access.ts:41 INVOICE_PAGES — scm.procurement.pi follows Invoices and payments
     permission: ['area:scInvoices:edit'],
     page: '/procurement/purchase-invoices',
     sidebar: 'SUPPLY CHAIN > Procurement > Purchase invoices',
@@ -468,7 +404,6 @@ export const GUIDES: HowToGuide[] = [
     contact: 'Finance lead.',
   },
 
-  // ───────────────────────────────────────────────────────────────────────────
   {
     id: 'dc-pay-supplier',
     title: 'Pay a supplier or contractor with a payment voucher',
@@ -478,7 +413,6 @@ export const GUIDES: HowToGuide[] = [
     purpose: 'Record a payment to a supplier or contractor (against their invoices) so the payables and the bank are right.',
     prerequisites: ['The supplier and their invoice exist.'],
     who: 'Finance; checking, approving and posting vouchers is for Full on the Ledger.',
-    // engine/backend/src/conts/ledger-access.ts:17 — Ledger at edit creates vouchers; full checks / approves / posts
     permission: ['area:ledger:edit'],
     page: '/supply/finance/payment-vouchers',
     sidebar: 'FINANCE > Suppliers > Payment vouchers',
@@ -498,7 +432,6 @@ export const GUIDES: HowToGuide[] = [
     contact: 'Finance lead.',
   },
 
-  // ───────────────────────────────────────────────────────────────────────────
   {
     id: 'dc-commission',
     title: 'See and pay sales commission on renovation contracts',
@@ -508,7 +441,6 @@ export const GUIDES: HowToGuide[] = [
     purpose: 'Salespeople see what they earned and can claim; management records the payouts. Worked out from the contracts, their VOs and the money collected; nothing to type for the amounts.',
     prerequisites: ['A commission scheme for the brand (Settings on the Commission page).'],
     who: 'Salespeople (their own share); management (everyone, and payouts).',
-    // engine/frontend/src/App.tsx:839 — /scm/commission management only (Full on the Ledger menu); /scm/my-commission own share
     permission: ['area:myCommission:view'],
     page: '/supply/my-commission',
     sidebar: 'HOME > My commission (salesperson); HOME > Commission (management)',
@@ -526,7 +458,6 @@ export const GUIDES: HowToGuide[] = [
     ],
     checkBefore: ['The collected money is confirmed by finance.'],
     result: 'Commission paid is shown under "Paid" for the person and the order.',
-    // scm/shared/renovation-commission.ts:6-15 — tiers by month, manager rate, release in stages as the customer pays
     warnings: [
       "The salesperson's rate is the tier their sales reach in the month; a VO counts in the month it is dated.",
       'Commission is released in stages as the customer pays, from money finance has confirmed.',

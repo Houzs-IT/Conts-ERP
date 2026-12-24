@@ -7,7 +7,6 @@ const COLS = `id, code, name, status, contact_person, attention, phone, mobile, 
               address, area, postcode, state, country, payment_terms, credit_limit_sen, currency, statement_type,
               aging_basis, supplier_type, category, business_nature, tin_number, business_reg_no, rating, notes`;
 
-/** GET /api/suppliers/:id */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -16,7 +15,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
   return json({ data: toSupplierPayload(row) });
 };
 
-/** PATCH /api/suppliers/:id — only the fields present in the body change. */
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -67,7 +65,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   return json({ id });
 };
 
-/** DELETE /api/suppliers/:id */
 export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

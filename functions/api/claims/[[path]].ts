@@ -28,13 +28,11 @@ import { fileToUpload, forwardClaims } from '../../_lib/claimsForward';
  *    POST reno-review/:id/send (JSON `{}`, or multipart `data` and `file` when the reviewer changed the request: it goes
  *         on to finance as edited), reno-review/:id/reject (JSON `reason`)                                              (Review renovation claims) */
 const GET_ANYONE = /^(me|my-bank|receipts|receipts\/[^/]+\/files\/[^/]+|requests|requests\/[^/]+\/files\/[^/]+|float|jobs|units|accounts|projects|sub-departments|formal-invoices)$/;
-/** The formal invoice finance asked for, sent by the person (chew, 18 Dec 2026; engine conts/formal-invoice-routes.ts). */
 const POST_FORMAL_INVOICE = /^(requests|receipts)\/[^/]+\/formal-invoice$/;
 const GET_RENO_REVIEW = /^reno-review(\/[^/]+\/files\/[^/]+)?$/;
 const POST_RENO_REVIEW = /^reno-review\/[^/]+\/(send|reject)$/;
 const GET_OFFICE = /^(suppliers|purchase-orders|payees)$/;
 const MAX_FILES = 8;
-/** A claim for several POs brings a receipt for each (chew, 16 Dec 2026; engine conts/claims-files.ts MAX_CLAIM_FILES). */
 const MAX_CLAIM_FILES = 20;
 const MAX_BYTES = 25 * 1024 * 1024;
 
@@ -51,7 +49,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
   return forwardClaims(env, session, 'GET', `/${path}${search}`);
 };
 
-/** The files and the JSON `data` field of a multipart post. */
 async function readForm(request: Request, most = MAX_FILES): Promise<{ data: Record<string, unknown>; files: File[] } | Response> {
   const form = await request.formData().catch(() => null);
   if (!form) return fail('VALIDATION', 'Send the form with its files.', 422);

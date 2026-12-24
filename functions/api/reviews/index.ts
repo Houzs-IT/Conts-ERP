@@ -9,16 +9,6 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 const CHANNELS = ['airbnb', 'booking_com', 'agoda', 'direct'];
 
-/** GET /api/reviews — guest reviews across every channel, with the host's reply where there is one.
- *    ?page=1&pageSize=50       newest first
- *    &rating=1..5              one star rating (rounded, as the stars show it)
- *    &reply=needs_reply|replied|not_posted   not_posted: replied here, but the post to the channel failed
- *    &channel=airbnb|booking_com|agoda|direct   &unitId=<unit>   &propertyId=<building>   &q=<guest, unit or text>
- *    &matched=no               reviews no booking was matched to
- *    &bad=1                    bad reviews only (BAD_REVIEW_MAX stars or fewer)   &from=&to=yyyy-mm-dd   review date
- *    &hidden=1                 Airbnb reviews hidden until the host reviews the guest   &tag=<code>   reviews with that tag
- *    &lowClean=1               cleanliness under LOW_CLEANLINESS_BELOW out of 5   &cleaner=<cleaner id>  stays that cleaner readied
- *  `summary`, `average` and `units` are over every review, whatever the filters, so the header does not change with them. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -59,7 +49,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     where.push(`(COALESCE(g.full_name, v.guest_name, '') ILIKE ? OR COALESCE(v.comment, '') ILIKE ? OR COALESCE(v.reply, '') ILIKE ? OR concat_ws(' ', u.unit_number, u.unit_code) ILIKE ? OR COALESCE(p.name, '') ILIKE ? OR COALESCE(r.external_ref, '') ILIKE ?)`);
     args.push(like, like, like, like, like, like);
   }
-  // Demo mode reads the sample reviews with the real ones (functions/_lib/demo.ts).
   const demo = await demoOn(env, request, session);
   const t = tablesFor(demo);
   const REVIEW_FROM = reviewFrom(t);
@@ -90,7 +79,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     generatedAt: new Date().toISOString(), demo,
     average: avg === null || avg === undefined ? null : Number(avg),
     summary: { total: sum?.n ?? 0, replied: sum?.replied ?? 0, notPosted: sum?.failed ?? 0, unmatched: sum?.unmatched ?? 0, bad: sum?.bad ?? 0, hidden: sum?.hidden ?? 0 },
-    // Each channel on its own scale: Airbnb out of 5 stars, Booking.com out of 10. `average` above is both, out of 5.
     byChannel: {
       airbnb: { reviews: sum?.air_n ?? 0, average: sum?.air == null ? null : Number(sum.air), max: 5 },
       booking_com: { reviews: sum?.bdc_n ?? 0, average: sum?.bdc == null ? null : Number(sum.bdc), max: 10 },

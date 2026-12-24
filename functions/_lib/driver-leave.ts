@@ -1,6 +1,3 @@
-/** Driver Leave, ported from 2990's SCM. Dated leave periods per driver (drivers-only —
- *  Conts has no helpers module). */
-
 export interface DriverLeaveRow {
   id: string; driver_id: string; start_date: string; end_date: string; reason: string | null;
   driver_code?: string | null; driver_name?: string | null;

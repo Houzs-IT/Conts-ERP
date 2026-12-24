@@ -20,10 +20,6 @@ const rowOf = (t: AirbnbTxn, payoutKey: string | null, fileId: string, at: strin
   payout_key: payoutKey, created_at: at,
 });
 
-/** POST /api/airbnb-recon/upload { month, files: [{ name, rows }] } — Airbnb transaction CSVs, read in the browser into
- *  rows keyed by their header line. Every file is checked first and nothing is kept if one cannot be read. A line
- *  already uploaded (in this file, another file, or before) is not recorded again (chew: "duplicate 的不要录到两次"):
- *  the answer says how many lines were new and how many were already there. Uploading changes no reservation. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUntil }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -53,7 +49,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUnti
     return fail('VALIDATION', `Upload at most ${MAX_LINES.toLocaleString('en-MY')} lines at a time.`, 422, { files: `Upload at most ${MAX_LINES.toLocaleString('en-MY')} lines at a time.` });
   }
 
-  // A line in two of these files is recorded from the first; the database skips lines uploaded before.
   const at = nowIso();
   const seen = new Set<string>();
   const plan = read.map(f => {
@@ -63,7 +58,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUnti
     const fresh = rows.filter(r => (seen.has(r.dedupe_key) ? false : (seen.add(r.dedupe_key), true)));
     return { id: fileId, name: f.name, lines: f.txns.length, rows: fresh, links: rows.filter(r => r.payout_key).map(r => ({ dedupe_key: r.dedupe_key, payout_key: r.payout_key })) };
   });
-  // Migration 0502: until it runs, lines are kept without their payout, as before.
   const linked = await hasColumn(env, 'airbnb_transactions', 'payout_key');
   const cols = linked ? COLS : COLS.filter(c => c !== 'payout_key');
   const record = cols.map(c => `${c} ${INT_COLS.has(c) ? 'integer' : 'text'}`).join(', ');
@@ -78,7 +72,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUnti
         SELECT ${cols.join(', ')} FROM jsonb_to_recordset(?::text::jsonb) AS x(${record})
         ON CONFLICT (dedupe_key) DO NOTHING RETURNING file_id)
       SELECT file_id, count(*)::int AS n FROM ins GROUP BY file_id`, JSON.stringify(plan.flatMap(p => p.rows)));
-    // A line uploaded before its payout was kept (before migration 0502) learns it now; one that knows it keeps it.
     if (linked) {
       await run(tx, `
         UPDATE airbnb_transactions t SET payout_key = x.payout_key
@@ -100,10 +93,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUnti
     return result;
   });
 
-  // Which months the lines are dated in, so the page can open the right one.
   const byMonth: Record<string, number> = {};
   for (const t of read.flatMap(f => f.txns)) byMonth[t.txnDate.slice(0, 7)] = (byMonth[t.txnDate.slice(0, 7)] ?? 0) + 1;
-  // A payout settled already (nothing in it to confirm) goes into the books (finance, 21 Dec 2026), after the answer.
   void afterResponse(waitUntil, async () => { for (const m of Object.keys(byMonth).sort()) await postSettledPayouts(env, session, m); });
   return json({
     files: done, added: done.reduce((n, f) => n + f.added, 0), duplicates: done.reduce((n, f) => n + f.duplicates, 0),

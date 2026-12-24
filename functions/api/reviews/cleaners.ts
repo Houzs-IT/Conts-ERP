@@ -3,10 +3,6 @@ import { requireSession, isFieldRole } from '../../_lib/auth';
 import { cleanlinessByCleaner } from '../../_lib/reviewStats';
 import { LOW_CLEANLINESS_BELOW } from '../../../src/lib/reviewRules';
 
-/** GET /api/reviews/cleaners?months=6&propertyId=&unitId= — Cleanliness by cleaner: the average cleanliness score
- *  (out of 5, Airbnb and Booking.com together) of the stays each cleaner readied, over how many reviews, and how many
- *  of those were under LOW_CLEANLINESS_BELOW. A stay is credited to every cleaner on the clean jobs between the
- *  previous checkout and its check-in. Lowest average first. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

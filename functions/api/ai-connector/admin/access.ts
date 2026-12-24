@@ -2,8 +2,6 @@ import { type Env, audit, fail, json, nowIso, one, run } from '../../../_lib/db'
 import { actorOf, connectorGate } from '../../../_lib/aiConnector';
 import { isDeskRole, isMcpAdmin } from '../../../_lib/mcpStore';
 
-/** POST /api/ai-connector/admin/access { userId }: management turns the AI Connector on for a desk account without
- *  waiting for a request (any request of theirs still waiting is marked approved). */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const gate = await connectorGate(request, env, true);
   if (gate.response) return gate.response;

@@ -3,9 +3,6 @@ import { type Env, one, json, fail, audit } from '../../../../_lib/db';
 import { requireSession } from '../../../../_lib/auth';
 import { hasServicePrices, checkPriceRows, writePrices, priceGrids, gridOf } from '../../../../_lib/servicePrices';
 
-/** POST /api/operations/service-prices/:id/prices { effectiveFrom, note?, rows: [{ layout, ownerPrice, internalCost }] }
- *  A price change from a date (the same date again replaces it). Jobs on earlier days keep the prices they had; a job
- *  already finished keeps the amounts it was charged at. Needs Set cleaning prices, or Full on Maintenance. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

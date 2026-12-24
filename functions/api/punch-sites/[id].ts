@@ -4,10 +4,8 @@ import { requireSession } from '../../_lib/auth';
 import { hasPunchSiteToggle } from '../../_lib/attendance';
 import { activeInput, radiusInput, toSite, SITE_COLS, NOT_MIGRATED_SITES, type PunchSiteRow } from '../../_lib/punchSites';
 
-const MANAGE = ['management']; // everyone else follows their level in HR (functions/_lib/access.ts)
+const MANAGE = ['management'];
 
-/** PATCH /api/punch-sites/:buildingId { radiusM } or { isActive } — a building's punch radius in metres, or null for the default.
- *  Punches are not tied to a building, so the change shows on old days too; the history keeps the radius before. */
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

@@ -12,16 +12,12 @@ import type { LeaveType } from '../../_lib/leaveRules';
 export interface AttendanceLine {
   employee: Pick<Employee, 'id' | 'name' | 'employeeId' | 'cleanerId' | 'technicianId' | 'renovatorId' | 'isActive' | 'status'>;
   punch: PunchView | null;
-  /** Where they clocked in and out against the buildings and their radiuses (placeOf); null without GPS or without one. */
   inPlace: Nearest | null;
   outPlace: Nearest | null;
   isSiteWork: boolean;
-  /** Approved leave covering the day, so "not in" reads "on leave". */
   leave: LeaveType | null;
 }
 
-/** GET /api/attendance?date=YYYY-MM-DD — everyone's punch on one Malaysia day (today by default), for HR > Workers >
- *  Attendance. Lists every active in-house person, punched or not, and anyone else who punched that day. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -60,7 +56,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   return json({ date: day, today, buildingsWithLocation: sites.length, data });
 };
 
-const MANAGE = ['management']; // everyone else follows their level in HR (functions/_lib/access.ts)
+const MANAGE = ['management'];
 const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use a time such as 08:30.');
 const keyed = z.object({
   employeeId: z.string().min(1).nullish(),
@@ -69,7 +65,6 @@ const keyed = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Pick the day.'),
   clockIn: hhmm,
   clockOut: hhmm.nullable(),
-  /** Over midnight: the clock-out falls on the next day. */
   outNextDay: z.boolean().default(false),
   note: z.string().trim().min(3, 'Say why the office keyed this day.').max(300),
 });
@@ -106,7 +101,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
   const id = crypto.randomUUID();
   const now = nowIso();
-  // A punch landing at the same moment keeps the day: the office then fixes it rather than overwriting it.
   await run(env, `
     INSERT INTO attendance (id, employee_id, work_date, clock_in_at, clock_out_at, note, edited_by, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (employee_id, work_date) DO NOTHING`,

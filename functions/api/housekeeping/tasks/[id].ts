@@ -14,12 +14,8 @@ import { mayEditCredentials, usedBySql } from '../../../_lib/credentials';
 import { cleanStage } from '../../../_lib/media';
 import { reviseInvoice } from '../../../_lib/cleaningBilling';
 
-/** The types the office picks between on the board and in History. */
 const PICKABLE = ['turnover', 'deep_clean'] as const;
 
-/** GET /api/housekeeping/tasks/:id — what the clean's detail panel needs in one answer: the proof
- *  photos and videos, the unit's access (the code in the clear for the cleaner on the job; masked for the office, whose
- *  reveal is a separate audited call), what the clean costs the unit and whether it has been charged, and the damage reported from it. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -56,13 +52,10 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
       : !isCleanPayer(charged.charge_to) ? 'Paid by another payer: change it on the unit\'s costs.'
       : (await isExpenseLocked(env, charged)) ? `The owner statement for ${monthLabel(charged.deduct_month)} is final, so who pays cannot change.` : null,
   };
-  // The job's own amount, else the price table's, else (price not set) the old pricing. An external job has only its own.
   const table = t.unit_id && priced ? await cleanAmounts(env, t.unit_id, t.kind, t.day_at) : null;
   const own = t.amount ?? table?.external ?? null;
   const price = own != null ? { amount: Number(own), source: t.amount != null ? 'job' : table?.source ?? 'table' }
     : t.unit_id ? await cleanPrice(env, t.unit_id, t.kind) : { amount: 0, source: 'job' };
-  // What the clean is charged and paid as each type the office picks between, on its own day (as priceForKind prices a
-  // type change), so a change of type shows its figures before it is saved. Office only.
   const asKind = t.unit_id && priced && !field ? Object.fromEntries(await Promise.all(PICKABLE.map(async k => {
     const a = await cleanAmounts(env, t.unit_id, k, t.day_at);
     return [k, { amount: a.external ?? (await cleanPrice(env, t.unit_id, k)).amount, cleanerPay: maySeeCleanerPay(session) ? a.internal : null }] as const;
@@ -78,7 +71,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
     // The cleaner on the job gets the code itself (only items marked for Cleaner); the office sees it masked and reveals it through the audited route.
     access: creds.map(c => ({ id: c.id, kind: c.kind, label: c.label, instruction: c.instruction, masked: field ? '' : mask(c.secret), hasCode: !!c.secret, code: field ? c.secret || null : null })),
     mayReveal: mayEditCredentials(session),
-    // The unit's car park bays (staff sheet UNIT, 17 Oct 2026), with the access details.
     parking: await parkingFor(env, t.unit_id),
     // Amounts are for the office only.
     cost: field ? null : { amount: charged ? Number(charged.amount) : price.amount, source: price.source, charged: !!charged,
@@ -87,7 +79,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
     damage: damage.map(d => ({ id: d.id, title: d.title, state: d.state, reportedAt: d.reported_at })),
     cleaners: await currentCleaners(env, id),
     unit: unitLayout(t),
-    // The Malaysian day the clean is on, so a link to it (a notification) can open the right day of the board.
     day: t.day_at ? new Date(Date.parse(t.day_at) + 8 * 3600e3).toISOString().slice(0, 10) : null,
   });
 };
@@ -125,7 +116,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   if (!t) return fail('NOT_FOUND', 'That cleaning job no longer exists. Refresh the list.', 404);
 
   let reprice: { invoiceId: string; sen: number } | null = null;
-  // Collect the column changes so a reschedule and an edit can land in one write.
   const sets: string[] = [];
   const args: unknown[] = [];
   const before: Record<string, unknown> = {};
@@ -147,7 +137,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
     before.scheduledFor = t.scheduled_for; before.dueAt = t.due_at;
     after.scheduledFor = at(b.scheduledFor); after.dueAt = at(b.dueAt);
   } else if (wantsDay) {
-    // Same clock time on the new Malaysian day; a job with no times keeps the time it was created at.
     const onDay = (v: string) => `${day}T${new Date(Date.parse(v) + 8 * 3600e3).toISOString().slice(11, 19)}+08:00`;
     const scheduledFor = t.scheduled_for ? onDay(t.scheduled_for) : t.due_at ? null : onDay(t.created_at);
     const dueAt = t.due_at ? onDay(t.due_at) : null;
@@ -178,7 +167,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
     sets.push('instructions = ?'); args.push(instructions);
     before.instructions = t.instructions; after.instructions = instructions;
   }
-  // A new type brings its own price: the charge to the unit, the cleaner's pay and the price-list item (priceForKind).
   let kindPrice: KindPrice | null = null;
   if (typeof b?.kind === 'string') {
     if (!CLEAN_KINDS.includes(b.kind)) return fail('VALIDATION', 'Pick a cleaning kind.', 422, { kind: 'Basic, deep or light clean.' });
@@ -196,7 +184,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
     if (b.amount !== null && (!Number.isInteger(b.amount) || b.amount < 0)) return fail('VALIDATION', 'Enter the amount, RM 0.00 or more.', 422, { amount: 'Enter the amount.' });
     const cur = await one<{ amount: number | null; unit_id: string | null; cleaning_invoice_id: string | null }>(env, 'SELECT amount, unit_id, cleaning_invoice_id FROM tasks WHERE id = ?', id);
     if (b.amount === null && !cur?.unit_id) return fail('VALIDATION', 'An external job needs its amount.', 422, { amount: 'Enter the amount.' });
-    // Billed to the client (chew, 27 Nov 2026: 开了单能改金额): its invoice follows, just before the job is written.
     if (cur?.cleaning_invoice_id && b.amount !== cur.amount) reprice = { invoiceId: cur.cleaning_invoice_id, sen: Number(b.amount) };
     if (await one(env, 'SELECT 1 AS x FROM expenses WHERE task_id = ?', id)) return fail('CONFLICT', 'This clean is already charged to the unit. Change the cost on the unit instead.', 409);
     sets.push('amount = ?'); args.push(b.amount);
@@ -204,13 +191,11 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   }
 
   if (kindPrice) {
-    // An amount typed in the same request wins over the new type's (a clean not charged yet).
     const cols = kindPriceColumns(kindPrice, b?.amount !== undefined);
     sets.push(...cols.sets); args.push(...cols.args);
     Object.assign(before, cols.before); Object.assign(after, cols.after);
   }
 
-  // Who pays: the job's choice, and the clean's charge with it once it is charged.
   let payerCharge: { id: string; unit_id: string; deduct_month: string; charge_to: string; category: string; description: string | null } | null = null;
   if (b?.chargeTo !== undefined) {
     if (!isCleanPayer(b.chargeTo)) return fail('VALIDATION', 'Pick who pays: the owner or the company.', 422, { chargeTo: 'Owner or Company.' });
@@ -242,8 +227,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   const moved = await transaction(env, async tx => {
     await run(tx, `UPDATE tasks SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`, ...args, nowIso(), id);
     if (charge) await writeKindCharge(tx, session, id, charge);
-    // The charge follows who pays. Made the owner's in a month whose Cleaning is locked, the expenses trigger (0303)
-    // moves it to the next open month as a late bill; made The Conts', it stays where it is, off the statement.
     let now: { unit_id: string; incurred_on: string; deduct_month: string; charge_to: string; category: string; description: string | null } | null = null;
     if (payerCharge) {
       now = await one(tx, `UPDATE expenses SET charge_to = ? WHERE id = ? RETURNING unit_id, incurred_on, deduct_month, charge_to, category, description`, b.chargeTo, payerCharge.id);

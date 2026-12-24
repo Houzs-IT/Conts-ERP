@@ -22,7 +22,6 @@ const loadDepartment = async (env: Env, id: string, catalog: CategoryCatalog): P
   const rows0 = await all<{ id: string; name: string }>(env,
     `SELECT id, name FROM (SELECT d.id, d.name, 0 AS extra FROM users u JOIN departments d ON d.id = u.department_id WHERE u.id = ?${extra}) h ORDER BY extra, name`,
     ...(extra ? [id, id] : [id]));
-  // A second role in the main department lists it twice.
   const held = rows0.filter((d, i) => rows0.findIndex(x => x.id === d.id) === i);
   const [main] = held;
   if (!main) return null;

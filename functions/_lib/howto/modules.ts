@@ -1,8 +1,3 @@
-/**
- * howto/modules.ts: module_overview data, one entry per sidebar section (src/lib/navigation.ts NAV). Page names are
- * the menu labels and paths the menu addresses; src/lib/mcpHowto.test.mjs checks both against navigation.ts and the
- * router. `area` is the permission area the page opens under (canOpen follows the person's level on it).
- */
 import type { HowToModule } from './types';
 
 export const MODULES: HowToModule[] = [

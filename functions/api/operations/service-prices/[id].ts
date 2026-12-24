@@ -3,8 +3,6 @@ import { requireSession, isFieldRole } from '../../../_lib/auth';
 import { mayWork } from '../../../_lib/access';
 import { hasServicePrices, itemView, loadPrices, checkItem, priceGrids, ITEM_WRITERS } from '../../../_lib/servicePrices';
 
-/** GET /api/operations/service-prices/:id — one item, its prices in force today and its price history: every dated
- *  change, newest first, with who set it, and how many jobs were priced from the item. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -28,8 +26,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
   });
 };
 
-/** PATCH /api/operations/service-prices/:id { name?, category?, uom?, cleanKind?, byLayout?, active?, notes? } — edit an
- *  item, or retire it (active: false). Retiring keeps it on past jobs. The code and Cleaning / Maintenance stay. */
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

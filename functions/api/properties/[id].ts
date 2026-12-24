@@ -2,8 +2,6 @@ import { type Env, one, run, json, fail, audit, nowIso, mytToday } from '../../_
 import { requireSession, hasColumn } from '../../_lib/auth';
 import { hasPassKeyJobs, syncPassKeyJobs } from '../../_lib/passKeyJobs';
 
-/** PATCH /api/properties/:id { name, city, state, fullAccessCard?, needsPassKey? } — correct a building's name or location, and say
- *  whether its card alone opens the lobby, lift and car park (0161). */
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -28,7 +26,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   return json({ ok: true });
 };
 
-/** DELETE /api/properties/:id — only a building with no units; units are removed or moved first. */
 export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

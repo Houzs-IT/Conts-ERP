@@ -1,7 +1,3 @@
-/**
- * The AI Connector page's "Morning brief & urgent alerts by email" section (functions/api/ai-connector/brief*,
- * src/pages/AiBriefSettings.tsx). Each person opts in for themselves; nothing here reads or changes anyone else's row.
- */
 import { type Env, fail, one } from './db';
 import { connectorGate } from './aiConnector';
 import { hasMcpAccess } from './mcpStore';
@@ -23,5 +19,4 @@ export async function briefGate(request: Request, env: Env, needAllowed: boolean
   return { person: { session, userId: session.userId, name: (u?.full_name ?? session.fullName ?? '').trim(), email: (u?.email ?? '').trim(), allowed } };
 }
 
-/** "Check every 15 minutes ..." in words, for the settings section. */
 export const SCHEDULE_WORDS = 'Checked every 15 minutes by the ERP\'s scheduled jobs. The brief goes out on the first check at or after your time (skipped if more than 4 hours late); alerts are checked 7:00 to 20:00 Malaysia time.';

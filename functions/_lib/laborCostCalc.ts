@@ -1,17 +1,5 @@
 import type { Department } from './hrFields';
 
-/**
- * Labour cost of logged hours (HR > Employees > Labor Cost and Department Labor), ported from Hookka's labor-day-cost
- * workerDayEntryCostsSen. No database code. For each person and day:
- *  - Monthly paid: the day's ordinary hours at salary / the month's working days (Mon to Sat less public holidays) /
- *    daily hours; overtime at salary / days a month (26) / daily hours times the day's rate: Sunday and public holiday
- *    for every hour (Pay rules), a working day for the hours above the daily hours at the person's OT multiplier.
- *  - Daily paid: the daily rate for the day.
- *  - A day split between departments shares the day's cost by hours, overtime included pro rata (Hookka).
- *  - Nothing after a resigned person's last day.
- * Exact sen until the department totals, which are rounded once.
- */
-
 export interface CostPerson {
   id: string; payBasis: 'monthly' | 'daily'; dailyRateSen: number; workingHoursPerDay: number; workingDaysPerMonth: number;
   otMultiplier: number; resignedAt: string | null;
@@ -21,7 +9,6 @@ export interface CostRules { sundayMultiplier: number; holidayMultiplier: number
 
 const isSunday = (d: string): boolean => new Date(`${d}T00:00:00Z`).getUTCDay() === 0;
 
-/** Mon to Sat less public holidays, the whole month (Hookka's countElapsedWorkingDays for a full month). */
 export function workingDaysInMonth(month: string, holidays: ReadonlySet<string>): number {
   const last = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).getUTCDate();
   let n = 0;
@@ -32,7 +19,6 @@ export function workingDaysInMonth(month: string, holidays: ReadonlySet<string>)
   return Math.max(1, n);
 }
 
-/** The cost of each row, exact sen, in the order given. `salaryOn(employeeId, month)` is the basic in force that month. */
 export function rowCosts(rows: readonly HoursRow[], people: ReadonlyMap<string, CostPerson>, salaryOn: (employeeId: string, month: string) => number,
   holidays: ReadonlySet<string>, rules: CostRules): number[] {
   const dayHours = new Map<string, number>();
@@ -63,7 +49,6 @@ export function rowCosts(rows: readonly HoursRow[], people: ReadonlyMap<string, 
 
 export interface DepartmentCost { department: Department; hours: number; workers: number; costSen: number }
 
-/** Hours, people and cost per department, rounded once per department. */
 export function byDepartment(rows: readonly HoursRow[], costs: readonly number[]): DepartmentCost[] {
   const out = new Map<Department, { hours: number; people: Set<string>; cost: number }>();
   rows.forEach((r, i) => {

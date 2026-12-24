@@ -20,7 +20,6 @@ const addDay = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) + 864e5).toI
 const weekdayOf = (d: string) => new Date(`${d}T00:00:00Z`).getUTCDay();
 const isWeekend = (d: string) => weekdayOf(d) === 5 || weekdayOf(d) === 6;
 
-/** Consecutive nights grouped into runs, so a Channex update is one range per run instead of one per night. */
 function runsOf(days: string[]): string[][] {
   const out: string[][] = [];
   for (const d of days) {
@@ -30,24 +29,6 @@ function runsOf(days: string[]): string[][] {
   return out;
 }
 
-/** POST /api/rates/bulk { unitIds, channels?, weekdays?, lines: [{ from, to, baseRate? | adjustPct?, minStay?, stopSell? }] }
- *  (or one range given at the top level: { unitIds, from, to, baseRate?, ... }).
- *  - weekdays: 0 (Sunday) to 6 (Saturday); only those nights of each range are changed. All nights if omitted.
- *  - baseRate (sen) sets the night's web (direct) price; adjustPct (-90 to 300) moves the night's current web
- *    price by that percentage, rounded to the ringgit. Every channel then follows that web price by its own rule
- *    (channelPrice.ts channelFromDirect: amount or percent above it, the default share, or for a fixed channel the
- *    proportion it has to the direct price on that night's level), so the channels keep their markup.
- *  - channels: which of web / airbnb / booking_com / agoda to price (all if omitted). A booking site is only
- *    written for a unit that is connected to it (channex_channels); the others are skipped and reported.
- *  - uplifts (the Pricing screen's push, values ignored): the range is priced at the standard rule, so Friday and
- *    Saturday nights take the unit's weekend rate when it has one.
- *  - weekendRate (sen, with baseRate only): Friday and Saturday nights take this web price instead of baseRate.
- *  - minStay (1-60, or null to clear) and stopSell (true/false): the unit's restrictions for those nights.
- *  - dryRun: nothing is written or queued; `changes` says, per unit and channel, the lowest and highest price
- *    before and after, so the screen can show old -> new before anyone saves. A real save returns them too.
- *  - batch: an id the Calendar gives every request of one bulk change it splits up, kept in the audit entry.
- *  At most MAX_ROWS price rows (units x nights x channels) per request.
- *  The save stands whatever Channex does: queueing for Channex is wrapped per unit and failures are audited. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -93,7 +74,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     if (hasMinStay && l.minStay !== null && !(Number.isInteger(l.minStay) && l.minStay! >= 1 && l.minStay! <= 60)) return fail('VALIDATION', `Minimum nights must be 1 to 60${at}.`, 422, { minStay: 'Enter 1 to 60 nights.' });
   }
 
-  // Each range's nights, keeping only the chosen days of the week.
   const nightsOf = lines.map(l => {
     const out: string[] = [];
     for (let d = l.from, k = 0; d <= l.to && k < MAX_NIGHTS; d = addDay(d), k++) if (!weekdays || weekdays.has(weekdayOf(d))) out.push(d);
@@ -112,11 +92,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     all<{ unit_id: string; ota: string }>(env, 'SELECT unit_id, ota FROM channex_channels WHERE unit_id IN (SELECT jsonb_array_elements_text(?::text::jsonb))', idsJson),
   ]);
   if (units.length !== unitIds.length) return fail('NOT_FOUND', 'One of those units does not exist, or is a showroom or warehouse (not priced).', 404);
-  // Each unit's levels, channel rules and holidays over the nights asked for (channelPrice.ts has the rule).
   const pricing = allNights.length ? await loadPricing(env, unitIds, allNights[0], allNights[allNights.length - 1]) : new Map();
   const anyPrice = lines.some(l => (l.baseRate ?? l.adjustPct) != null);
-  // The nights' own prices: a percentage moves the current web price, which may be one set by hand for that night,
-  // and every change is reported (and audited) as old -> new.
   const setBefore = anyPrice && allNights.length ? new Map((await all<{ unit_id: string; channel: string; rate_date: string; rate: number }>(env,
     `SELECT unit_id, channel, rate_date, rate FROM channel_rates WHERE rate_date BETWEEN ? AND ? AND unit_id IN (SELECT jsonb_array_elements_text(?::text::jsonb))
        AND channel IN (SELECT jsonb_array_elements_text(?::text::jsonb))`,
@@ -125,7 +102,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
   const now = nowIso();
   let written = 0;
-  const skipped: Record<string, number> = {};   // booking site -> units left alone because they are not connected to it
+  const skipped: Record<string, number> = {};
   const syncFailed: string[] = [];
   for (const u of units) {
     const linked = new Set(connected.filter(c => c.unit_id === u.id).map(c => c.ota));
@@ -148,10 +125,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
             return Math.max(100, Math.round(current * (1 + l.adjustPct! / 100) / 100) * 100);
           }
           if (l.weekendRate != null) return isWeekend(date) ? l.weekendRate : l.baseRate!;
-          // The Pricing screen's push: the standard rule with this nightly price (weekend and holiday levels kept).
           return standard ? priceOn(levelPrices('web', { ...p.levels, base: l.baseRate! }), date, holidayNight(p, date)) : l.baseRate!;
         };
-        // Each channel follows the new direct price by its own rule (channelFromDirect).
         const rows = mine.flatMap(channel => days.map(date => {
           const web = webOn(date);
           return { channel, date, rate: channelFromDirect(channel, web, ruleOf(channel), { channel: standardPrice(p, channel, date), direct: standardPrice(p, 'web', date) }) };
@@ -190,8 +165,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     }
 
     if (dryRun) continue;
-    // Channex: everything for the unit is queued together and leaves as one call (channexQueue.ts). A run of
-    // consecutive nights at one price is one range. Nothing here can undo the save above.
     try {
       const queued: Parameters<typeof enqueueRestrictionsMany>[2] = [];
       for (const channel of mine) {
@@ -206,13 +179,11 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       }
       for (const r of restrictions) {
         for (const span of runsOf(r.days)) {
-          // Clearing a minimum stay means one night again, as far as the channels are concerned.
           queued.push({ dateFrom: span[0], dateTo: span[span.length - 1], r: {
             ...(r.minStay !== undefined ? { minStay: r.minStay ?? 1 } : {}), ...(r.stopSell !== undefined ? { stopSell: r.stopSell } : {}),
           } });
         }
       }
-      // One insert per unit: a year of weekend prices is about 100 ranges per channel.
       await enqueueRestrictionsMany(env, u.id, queued);
     } catch (e) {
       syncFailed.push(u.id);

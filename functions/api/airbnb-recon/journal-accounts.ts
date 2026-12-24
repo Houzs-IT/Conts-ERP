@@ -3,13 +3,9 @@ import { requireSession } from '../../_lib/auth';
 import { can } from '../../_lib/access';
 import { hasPayoutJournals } from './journal';
 
-/* The account each part of an Airbnb payout posts to (finance, 18 Dec 2026: 810-0030 "for all the rest first, then let me
-   change it if anything afterwards"). key: bank, stay, host_fee, other, or an income type's id. Migration 0503. */
-
 const SLOTS: Record<string, string> = { bank: 'Bank (the transfer)', stay: 'Reservations', host_fee: 'Host cancellation fees', other: 'Other Airbnb lines' };
 const CODE = /^[0-9A-Z][0-9A-Z-]{1,19}$/;
 
-/** GET /api/airbnb-recon/journal-accounts — each part and its account; income types by name. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

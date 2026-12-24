@@ -29,19 +29,15 @@ export { SCREEN_TOOLS } from './mcpScreens';
 export const SHOW_ME_TOOLS = [SHOW_ME_TOOL];
 const SCREEN_TOOL_NAMES = new Set(SCREEN_TOOLS.map(t => t.name));
 
-/** The person's access as the ERP checks it, and their side ('' = both). */
 export function accessFor(c: ToolCtx): { access: Access; side: () => Promise<string> } {
   const gate = gateFor(c.env, c.id.user.id);
   let side: Promise<string> | null = null;
   return {
     access: { gate: (method, path) => gate(method, path), level: area => gate.level(area) },
-    // Management always sees both sides (access.ts closedBySide), so it gets every guide.
     side: () => (side ??= sessionState(c.env, c.id.user.id).then(s => (s.user?.kind === 'management' || c.id.user.role === 'management' ? 'both' : s.user?.side ?? 'both')).catch(() => 'both')),
   };
 }
 
-/** show_me: the plain WebP screenshot as an image item (Claude rejects SVG images), the annotated picture (red box,
- *  arrow, caption) as an SVG file in the same reply, the box and the live-page link. No links to files. */
 async function showMe(args: Record<string, unknown>, c: ToolCtx): Promise<Outcome> {
   const r = resolveShot(args);
   const text = (v: unknown) => ({ type: 'text' as const, text: JSON.stringify(v) });

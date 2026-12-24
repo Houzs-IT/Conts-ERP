@@ -6,7 +6,6 @@ import { checkInt, invalid as invalidFields, type Fields } from '../../_lib/vali
 
 const COLS = 'id, label, icon, tbc, hero_image_key, sort_order';
 
-/** GET /api/categories — category display list, ordered by sort_order. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -14,7 +13,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   return json({ generatedAt: nowIso(), data: rows.map(toCategoryPayload) });
 };
 
-/** POST /api/categories — create a category (id is an operator-set slug). */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

@@ -10,7 +10,6 @@ const LIST_SQL = `
          (SELECT COUNT(*) FROM delivery_rate_rules r WHERE r.card_id = c.id) AS rule_count
   FROM delivery_rate_cards c LEFT JOIN threepl_companies t ON t.id = c.carrier_company_id`;
 
-/** GET /api/rate-cards?active=&search= */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -26,7 +25,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
 
 interface RuleInput { ruleType?: unknown; tierPosition?: unknown; bracketMin?: unknown; bracketMax?: unknown; zone?: unknown; amountSen?: unknown }
 
-/** Field checks shared by create and update; every key is optional so a PATCH passes when it leaves one out. */
 export function cardFieldProblems(b: Record<string, unknown>) {
   const fields: Fields = {};
   checkSen(fields, 'minChargeSen', b.minChargeSen, { label: 'Minimum charge' });
@@ -45,12 +43,10 @@ export function cardFieldProblems(b: Record<string, unknown>) {
   return invalid(fields);
 }
 
-/** Insert a card's rules from the request payload (used by create + replace). */
 export async function insertRules(env: Env, cardId: string, raw: unknown): Promise<void> {
   const rules = Array.isArray(raw) ? (raw as RuleInput[]) : [];
   let sort = 0;
   for (const r of rules) {
-    // cardFieldProblems refused any rule without a known type before anything was written.
     if (!isRateRuleType(r.ruleType)) throw new Error(`rate card ${cardId}: rule ${sort + 1} has no known type`);
     await run(env, `INSERT INTO delivery_rate_rules (id, card_id, rule_type, tier_position, bracket_min, bracket_max, zone, amount_sen, sort_order)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -58,7 +54,6 @@ export async function insertRules(env: Env, cardId: string, raw: unknown): Promi
   }
 }
 
-/** POST /api/rate-cards — create a card (+ optional rules). */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

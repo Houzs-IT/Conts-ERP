@@ -1,15 +1,10 @@
-/** THE paging rule of every connector list tool (erp_get all_pages, export_excel): one helper (readAllPages), one cap
- *  (owner/Lim 2026-12-12: read a whole page's data in one lookup; 13 Dec 2026: one rule instead of a cap per tool, set
- *  at the larger one so the Excel export keeps its 5,000 rows; erp_get's reply is cut by size anyway). */
 export const ALL_PAGES_MAX_ROWS = 5000;
-/** Most pages one all_pages call requests, whatever the page size. */
 export const ALL_PAGES_MAX_PAGES = 50;
 
 const TOTAL_KEYS = ["total", "totalCount", "total_count", "count", "totalRows", "total_rows"] as const;
 
 export type PageShape = { rows: unknown[]; key: string | null; total: number | null };
 
-/** The row list of one page reply: the reply itself when it is an array, else its longest top-level array. */
 export function pageShape(body: unknown): PageShape | null {
   if (Array.isArray(body)) return { rows: body, key: null, total: null };
   if (!body || typeof body !== "object") return null;
@@ -36,11 +31,6 @@ export type AllPagesResult =
   | { ok: true; rows: unknown[]; key: string | null; total: number | null; pagesRead: number; firstPage: number; stoppedBecause: string; first: unknown }
   | { ok: false; message: string; status: number; note: string };
 
-/**
- * Read page after page of one list endpoint and join the rows. Stops on an
- * empty or short page, at the reported total, when a page repeats the first
- * page (the endpoint ignores the page parameter), or at the row / page caps.
- */
 export async function readAllPages(read: (page: number) => Promise<PageRead>, startPage: number): Promise<AllPagesResult> {
   const rows: unknown[] = [];
   let shape: PageShape | null = null;
@@ -89,10 +79,6 @@ export async function readAllPages(read: (page: number) => Promise<PageRead>, st
   return { ok: true, rows, key: shape?.key ?? null, total: shape?.total ?? null, pagesRead, firstPage: startPage, stoppedBecause, first };
 }
 
-/**
- * The joined reply: the first page's other keys kept, the row list replaced
- * by every row read, and a summary saying how far the reading went.
- */
 export function joinedReply(r: Extract<AllPagesResult, { ok: true }>): unknown {
   const allPages = { rowsRead: r.rows.length, total: r.total, pagesRead: r.pagesRead, fromPage: r.firstPage, nextPage: /cap|failed|not a list/.test(r.stoppedBecause) ? r.firstPage + r.pagesRead : null, stoppedBecause: r.stoppedBecause };
   if (r.key === null) return { allPages, rows: r.rows };

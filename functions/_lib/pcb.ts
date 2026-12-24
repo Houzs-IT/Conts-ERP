@@ -1,75 +1,12 @@
-// Ported from Hookka (Houzs-IT/hookka-erp-testing src/lib/pcb.ts) for HR phase 4, PLAN-hr-employees.md. Kept as it is
-// there, upper-case codes included, so its tests (src/lib/pcb.test.mjs) carry over unchanged and a fix on one side can be
-// copied to the other. The Conts stores the declaration in lower case; payrollCalc.ts maps it once at the edge.
-// ---------------------------------------------------------------------------
-// PCB (Potongan Cukai Berjadual) — the Malaysian monthly tax deduction.
-//
-// WHAT THIS REPLACES. `calcStatutory` used to read the per-worker toggle and
-// then return the same number on both branches:
-//
-//     pcb: pcbOn ? 0 : 0,
-//
-// so PCB has never been withheld by this system. That figure flows into
-// totalDeductions and from there into NET PAY, under a Payroll tooltip that
-// lists PCB as one of the deductions included. It is C15 row 36 in
-// docs/BUG-CLASSES.md — a figure that reads as measured and is not.
-//
-// WHAT THIS MODULE WILL AND WILL NOT DO.
-//
-// PCB is a legal withholding. Getting it wrong costs the employee real money
-// in one direction (over-withholding takes their cash now) and costs them a
-// bill from LHDN in the other (under-withholding). So this module NEVER
-// returns a plausible number: every path returns a discriminated `PcbOutcome`
-// whose `status` says where the figure came from, and `pcbSen` is a real
-// withholding ONLY when status is "COMPUTED". When an input the computation
-// depends on is absent, the answer is UNKNOWN and the screen must print "—",
-// not RM 0.00. "Zero withheld" and "not computed" are different statements
-// about someone's pay.
-//
-// THE METHOD. LHDN's Computerised Calculation Method for a NORMAL
-// remuneration month (Income Tax (Deduction from Remuneration) Rules 1994):
-//
-//     MTD = [ ((P − M) × R + B) − (Z + X) ] ÷ (n + 1)
-//
-//     P = Σ(Y−K) + (Y1−K1) + (Y2−K2)×n + (Yt−Kt) − [ D + S + Q + LP ]
-//
-// with P the projected annual chargeable income, M/R/B the band floor / rate /
-// accumulated tax, Z accumulated zakat, X the MTD already withheld this year,
-// and n the months remaining after this one.
-//
-// ((P − M) × R + B) is, by construction, `progressive tax on P` minus the
-// individual (and, for Category 2, spouse) rebate. This module computes it
-// that way — from the rate schedule and the rebate rule — rather than typing
-// LHDN's pre-computed B column in as constants. A constant typed from memory
-// is unverifiable; arithmetic over a schedule is checkable, and
-// tests/pcb-calculation.test.mjs cross-checks the derived B values against
-// LHDN's published table so a wrong band shows up as a wrong B.
-//
-// ADDITIONAL remuneration (bonus, arrears, director's fee) uses a DIFFERENT
-// LHDN procedure and is deliberately NOT implemented here — see
-// `PCB_NOT_IMPLEMENTED` at the bottom. This module is for the normal monthly
-// run, which is the only thing POST /api/payslips produces.
-//
-// Money is integer sen throughout (RM × 100). Never floats.
-// ---------------------------------------------------------------------------
-
 /** Tax residency for the year of assessment. NOT the same thing as
  *  nationality: a foreign worker in Malaysia for ≥182 days in the basis year
  *  IS a tax resident, and a Malaysian posted abroad may not be. `nationality`
  *  on `workers` therefore cannot answer this and must not be used to. */
 export type TaxResidency = "RESIDENT" | "NON_RESIDENT";
 
-/** LHDN's three MTD categories. Category 1 (single) and Category 3 (married,
- *  spouse working) are arithmetically identical — neither claims spouse relief
- *  nor the spouse rebate — which is why LHDN publishes ONE B column for both.
- *  They are kept apart here because they are different declarations by the
- *  employee, and conflating them would make the stored profile unreadable. */
 export type PcbCategory =
-  /** Category 1 — single. */
   | "SINGLE"
-  /** Category 2 — married, spouse not working (claims spouse relief). */
   | "MARRIED_SPOUSE_NOT_WORKING"
-  /** Category 3 — married, spouse working. */
   | "MARRIED_SPOUSE_WORKING";
 
 /**
@@ -102,16 +39,12 @@ export type PcbMissingInput =
   | "taxSchedule";
 
 export type PcbStatus =
-  /** The worker is not registered for PCB (`workers.pcb_enabled = false`).
-   *  Withholding nothing is correct and intended, not a missing value. */
   | "DISABLED"
-  /** Computed from a complete declaration. `pcbSen` is a real withholding. */
   | "COMPUTED"
   /** The declaration is incomplete, but the month's pay is low enough that the
    *  withholding is zero under the LEAST-relief profile any resident could
    *  have — so it is zero under every profile. A proven fact, not a default. */
   | "ZERO_PROVEN"
-  /** An input the computation needs is missing. NOTHING is claimed. */
   | "UNKNOWN";
 
 export type PcbOutcome = {
@@ -119,9 +52,7 @@ export type PcbOutcome = {
   /** Integer sen to withhold. Zero on every status except COMPUTED, where it
    *  may still legitimately be zero. Never a guess. */
   pcbSen: number;
-  /** Which declarations are missing. Non-empty only when status is UNKNOWN. */
   missing: PcbMissingInput[];
-  /** One sentence for the screen, so the operator knows what to do. */
   note: string;
 };
 
@@ -138,8 +69,6 @@ export type PcbOutcome = {
 export const RESIDENT_SCHEDULE_FIRST_YA = 2023;
 export const RESIDENT_SCHEDULE_LAST_YA = 2026;
 
-/** Band floors in sen with the marginal rate that applies ABOVE each floor.
- *  Band i covers (fromSen, next.fromSen]. RM 5,000 = 500_000 sen. */
 export const RESIDENT_TAX_BANDS: ReadonlyArray<{ fromSen: number; ratePct: number }> = [
   { fromSen: 0, ratePct: 0 },
   { fromSen: 500_000, ratePct: 1 },
@@ -153,34 +82,23 @@ export const RESIDENT_TAX_BANDS: ReadonlyArray<{ fromSen: number; ratePct: numbe
   { fromSen: 200_000_000, ratePct: 30 },
 ];
 
-/** Non-resident employment income is taxed at a flat rate with no reliefs and
- *  no rebate — the whole resident apparatus above does not apply. */
 export const NON_RESIDENT_FLAT_RATE_PCT = 30;
 
-/** Individual relief (D). RM 9,000. */
 export const INDIVIDUAL_RELIEF_SEN = 900_000;
 /** Spouse relief (S) — Category 2 only. RM 4,000. */
 export const SPOUSE_RELIEF_SEN = 400_000;
-/** Annual cap on the EPF relief (K). RM 4,000. */
 export const EPF_RELIEF_CAP_SEN = 400_000;
-/** Individual rebate, and the same again for a Category 2 spouse. RM 400. */
 export const REBATE_SEN = 40_000;
 /** The rebate applies only while chargeable income is at or below RM 35,000. */
 export const REBATE_CEILING_SEN = 3_500_000;
 
-/** The four LHDN child-relief rates, in sen. */
 export const CHILD_RELIEF_RATES_SEN = {
-  /** Ordinary child. RM 2,000. */
   ordinary: 200_000,
-  /** Child 18+ in full-time tertiary education. RM 8,000. */
   tertiary: 800_000,
-  /** Disabled child. RM 6,000. */
   disabled: 600_000,
-  /** Disabled child in tertiary education. RM 14,000. */
   disabledTertiary: 1_400_000,
 } as const;
 
-/** Build the annual child relief from the counts the employee declared. */
 export function childReliefSenFor(counts: {
   ordinary?: number;
   tertiary?: number;
@@ -196,12 +114,6 @@ export function childReliefSenFor(counts: {
   );
 }
 
-// ---------------------------------------------------------------------------
-// Arithmetic
-// ---------------------------------------------------------------------------
-
-/** Income tax on a resident's chargeable income, before any rebate. Integer
- *  sen in, integer sen out. */
 export function residentTaxSen(chargeableSen: number): number {
   const p = Math.max(0, Math.floor(chargeableSen));
   let tax = 0;
@@ -217,21 +129,15 @@ export function residentTaxSen(chargeableSen: number): number {
   return Math.round(tax);
 }
 
-/** The rebate a resident gets at this chargeable income. Category 2 claims the
- *  spouse rebate as well as the individual one. */
 export function residentRebateSen(chargeableSen: number, category: PcbCategory): number {
   if (chargeableSen > REBATE_CEILING_SEN) return 0;
   return category === "MARRIED_SPOUSE_NOT_WORKING" ? REBATE_SEN * 2 : REBATE_SEN;
 }
 
-/** LHDN rounds the monthly deduction UP to the next 5 sen. */
 export function roundUpTo5Sen(sen: number): number {
   return Math.ceil(sen / 5) * 5;
 }
 
-/** P — chargeable income projected over the year, floored to whole ringgit as
- *  LHDN's method requires. Exported for the tests, which assert the projection
- *  separately from the tax on it. */
 export function projectedChargeableIncomeSen(a: {
   monthIndex: number;
   currentRemunerationSen: number;
@@ -241,8 +147,6 @@ export function projectedChargeableIncomeSen(a: {
   category: PcbCategory;
   childReliefSen: number;
 }): number {
-  // n = months remaining AFTER this one. LHDN projects the current month's
-  // normal remuneration across them (Y2 = Y1, K2 = K1).
   const n = Math.max(0, 12 - a.monthIndex);
   const remuneration =
     a.ytdRemunerationSen + a.currentRemunerationSen * (1 + n);
@@ -256,18 +160,12 @@ export function projectedChargeableIncomeSen(a: {
 }
 
 export type ResidentPcbInput = {
-  /** 1–12, the month being paid. */
   monthIndex: number;
   currentRemunerationSen: number;
   currentEpfSen: number;
-  /** Earlier months of the SAME calendar year that were actually paid. */
   ytdRemunerationSen: number;
   ytdEpfSen: number;
-  /** X — PCB already withheld this year (including by a previous employer, if
-   *  the office has keyed it). */
   ytdPcbSen: number;
-  /** Z — zakat paid through this employer this year. LHDN's default when the
-   *  employee has not declared any is 0, which is what payroll passes. */
   ytdZakatSen?: number;
   category: PcbCategory;
   childReliefSen: number;
@@ -284,24 +182,14 @@ export function residentPcbSen(a: ResidentPcbInput): number {
   return roundUpTo5Sen(remaining / (n + 1));
 }
 
-/** The month's PCB for a NON-RESIDENT: a flat rate on gross, no reliefs, no
- *  rebate, no projection. */
 export function nonResidentPcbSen(currentRemunerationSen: number): number {
   const gross = Math.max(0, currentRemunerationSen);
   return roundUpTo5Sen((gross * NON_RESIDENT_FLAT_RATE_PCT) / 100);
 }
 
-// ---------------------------------------------------------------------------
-// The single entry point payroll calls
-// ---------------------------------------------------------------------------
-
 export type PcbInput = {
-  /** `workers.pcb_enabled`. NULL/undefined reads as TRUE, matching the other
-   *  three statutory flags. */
   pcbEnabled: boolean | null | undefined;
-  /** Calendar year of the period being paid — the year of assessment. */
   year: number;
-  /** 1–12. */
   monthIndex: number;
   profile: PcbTaxProfile;
   currentRemunerationSen: number;
@@ -341,17 +229,6 @@ export function scheduleCoversYear(year: number): boolean {
   );
 }
 
-/**
- * Resolve one worker's PCB for one month.
- *
- * The ZERO_PROVEN branch is the reason a missing declaration does not stop
- * every low-paid worker's payroll: relief only ever REDUCES the chargeable
- * income, and the spouse rebate only ever reduces the tax, so Category 1 with
- * no child relief is the largest PCB any resident profile can produce at a
- * given pay. If that maximum is zero, zero is the answer for every profile —
- * a proof, not an assumption. `tests/pcb-calculation.test.mjs` asserts the
- * monotonicity that proof rests on across the whole profile grid.
- */
 export function resolvePcb(input: PcbInput): PcbOutcome {
   if (input.pcbEnabled === false) {
     return {
@@ -411,9 +288,6 @@ export function resolvePcb(input: PcbInput): PcbOutcome {
     };
   }
 
-  // Incomplete declaration. Compute the CEILING over every resident profile
-  // (least relief) and accept a zero, because zero is then the answer whatever
-  // the missing declaration turns out to say.
   const ceilingSen = residentPcbSen({
     ...base,
     category: "SINGLE",
@@ -436,15 +310,6 @@ export function resolvePcb(input: PcbInput): PcbOutcome {
   return unknown(missing);
 }
 
-// ---------------------------------------------------------------------------
-// Reading a STORED payslip's PCB — shared by the API, the office grid, the
-// worker's phone and the printed slip, so they cannot disagree about what a
-// zero means.
-// ---------------------------------------------------------------------------
-
-/** A payslip generated before PCB was computed at all carries no status. That
- *  is not the same as DISABLED (nobody decided the worker was exempt) and not
- *  the same as COMPUTED-zero (nothing was calculated). */
 export type StoredPcbStatus = PcbStatus | "NOT_RECORDED";
 
 export function normalizeStoredPcbStatus(raw: unknown): StoredPcbStatus {
@@ -469,7 +334,6 @@ export function pcbHasFigure(status: StoredPcbStatus): boolean {
   return status === "COMPUTED" || status === "ZERO_PROVEN";
 }
 
-/** What to put in the cell's tooltip / the slip's footnote. */
 export const PCB_STATUS_NOTE: Record<StoredPcbStatus, string> = {
   COMPUTED: "PCB withheld under LHDN's monthly deduction schedule.",
   ZERO_PROVEN:

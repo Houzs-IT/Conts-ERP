@@ -6,9 +6,6 @@ import { demoOn, tablesFor } from '../../../_lib/demo';
 import { aiConfigured, aiEnabled, draftReviewReply } from '../../../_lib/aiDraft';
 import { scaleText } from '../../../../src/lib/reviewRules';
 
-/** POST /api/reviews/:id/draft — an AI draft of the reply to this review, for the reply box. Never posted: the person
- *  reads it, changes it and presses Post. 501 NOT_CONFIGURED without the ANTHROPIC_API_KEY secret, 409 AI_OFF when
- *  Settings has AI draft replies off. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

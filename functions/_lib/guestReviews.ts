@@ -5,22 +5,9 @@ import {
   GUEST_REVIEW_WINDOW_DAYS, GUEST_REVIEW_CATEGORIES, ALL_GUEST_REVIEW_TAGS, guestReviewDeadline, badGuestSendAt, fillTemplate,
 } from '../../src/lib/reviewRules';
 
-/**
- * The host's review of the guest, Airbnb only (owner, 3 Nov 2026). Airbnb gives both sides GUEST_REVIEW_WINDOW_DAYS
- * after checkout, and shows the guest's review of us only once we have reviewed them (reviews.is_hidden). A review is
- * written by hand (Reviews > Review guests) or by a rule (guest_review_rules, run by the scheduled job), and sent to
- * Airbnb through Channex on the guest's review of that stay (POST /reviews/:id/guest_review). Until Airbnb has opened
- * that review in Channex there is nothing to send it to, so it waits as scheduled and goes on the next run.
- * A Bad guest's review is held to day BAD_GUEST_SEND_DAY. Sending never throws: the outcome is kept on the row.
- */
-
-/** Tries a failed send again on the scheduled run this many times in all, at least RETRY_GAP_MS apart. Retry on the
- *  screen is always allowed while the window is open. */
 export const MAX_AUTO_ATTEMPTS = 3;
 const RETRY_GAP_MS = 60 * 60e3;
-/** The Malaysia date at `d` (the scheduled run passes its own time). */
 const mytDay = (d: Date = new Date()) => new Date(d.getTime() + 8 * 3600e3).toISOString().slice(0, 10);
-/** Guest reviews one scheduled run sends: each is one outside call (the cron worker has 50). */
 const SENDS_PER_RUN = 20;
 
 export interface GuestReviewInput {
@@ -28,7 +15,6 @@ export interface GuestReviewInput {
   publicReview: string; privateNote: string; recommend: boolean; tags: string[];
 }
 
-/** Checks a review typed on the form. Returns the cleaned values, or the field errors. */
 export function readGuestReview(b: any): { ok: true; value: GuestReviewInput } | { ok: false; fields: Record<string, string> } {
   const fields: Record<string, string> = {};
   const rating = (k: string) => {
@@ -50,8 +36,6 @@ export function readGuestReview(b: any): { ok: true; value: GuestReviewInput } |
   return Object.keys(fields).length ? { ok: false, fields } : { ok: true, value };
 }
 
-/** The Airbnb stays whose review window is open or recently closed, with their guest review. `GS_COLUMNS` is read by
- *  stayOut. A stay counts once its checkout day has come. */
 const GS_COLUMNS = `r.id AS reservation_id, r.check_in, r.check_out, r.check_out_time, r.external_ref, r.unit_id, COALESCE(NULLIF(u.unit_code, ''), u.unit_number) AS unit_number, p.name AS property_name,
   COALESCE(g.full_name, 'Guest') AS guest_name, (COALESCE(g.tags, '') ~ '(^|,)blacklist(,|$)') AS blacklisted,
   rv.id AS review_id, rv.channex_review_id, rv.is_hidden AS their_hidden, rv.rating AS their_rating,
@@ -77,7 +61,6 @@ export function stayOut(r: any, now = Date.now()) {
     deadline, windowOpen: Date.parse(deadline) > now,
     badGuest: Number(r.bad_guest ?? 0) === 1, badGuestNote: r.bad_guest_note ?? null, badGuestSendAt: badGuestSendAt(r.check_out, r.check_out_time),
     blacklisted: !!r.blacklisted,
-    // The guest's own review of the stay: whether Airbnb opened it in Channex (needed to send ours) and is hiding it.
     theirReview: r.review_id ? { id: r.review_id, linked: !!r.channex_review_id, hidden: Number(r.their_hidden ?? 0) === 1, rating: r.their_rating == null ? null : Number(r.their_rating) } : null,
     review: written ? {
       id: r.id, state: r.state as 'needs_approval' | 'scheduled' | 'sent' | 'failed', source: r.source as 'manual' | 'rule', ruleName: r.rule_name ?? null,
@@ -90,8 +73,6 @@ export function stayOut(r: any, now = Date.now()) {
 }
 export type GuestStay = ReturnType<typeof stayOut>;
 
-/** Airbnb stays for the Review guests tab. view: due (window open, not sent), sent, all (checked out in the last 30
- *  days). Newest checkout first. */
 export async function guestStays(env: Env, o: { view: 'due' | 'sent' | 'all'; reservationId?: string | null; now?: Date }) {
   const today = mytDay(o.now);
   const lookback = new Date(Date.parse(`${today}T00:00:00Z`) - (o.view === 'due' ? GUEST_REVIEW_WINDOW_DAYS + 1 : 30) * 864e5).toISOString().slice(0, 10);
@@ -106,15 +87,12 @@ export async function guestStays(env: Env, o: { view: 'due' | 'sent' | 'all'; re
   return o.view === 'due' && !o.reservationId ? out.filter(s => s.windowOpen) : out;
 }
 
-/** One stay with its guest review, or null when it is not a finished Airbnb stay. */
 export async function guestStay(env: Env, reservationId: string, now?: Date) {
   const r = await one<any>(env, `SELECT ${GS_COLUMNS}, r.channel, r.state AS res_state ${GS_FROM} WHERE r.id = ?`, reservationId);
   if (!r) return null;
   return { row: r, stay: stayOut(r, (now ?? new Date()).getTime()), airbnb: r.channel === 'airbnb' };
 }
 
-/** A template for a public review: random among the three least used active ones, so guests read different words.
- *  Marks it used. Null when there is no active template. */
 export async function pickTemplate(env: Env, write = true): Promise<{ id: string; body: string } | null> {
   const few = await all<{ id: string; body: string }>(env, `SELECT id, body FROM guest_review_templates WHERE is_active = 1 ORDER BY use_count, last_used_at NULLS FIRST, id LIMIT 3`);
   if (!few.length) return null;
@@ -125,8 +103,6 @@ export async function pickTemplate(env: Env, write = true): Promise<{ id: string
 
 export type SendResult = { state: 'sent' | 'scheduled' | 'failed'; reason?: string };
 
-/** Sends one written guest review to Airbnb. Never throws: the outcome is written on the row and returned.
- *  scheduled: held for a Bad guest, or Airbnb has not opened the guest's review in Channex yet. */
 export async function sendGuestReview(env: Env, id: string, o: { now?: Date; actor?: { id: string | null; label: string } } = {}): Promise<SendResult> {
   const now = o.now ?? new Date();
   const actor = o.actor ?? { id: null, label: 'Scheduled job' };
@@ -152,7 +128,6 @@ export async function sendGuestReview(env: Env, id: string, o: { now?: Date; act
       await run(env, 'UPDATE guest_reviews SET state = ?, send_after = ?, updated_at = ? WHERE id = ?', 'scheduled', badGuestSendAt(r.check_out, r.check_out_time), nowIso(), id);
       return { state: 'scheduled', reason: 'Held for a Bad guest until just before the window closes.' };
     }
-    // Demo mode never calls Channex (channex.ts): the review stays in the demo store, waiting, and says so.
     if (inDemo()) {
       await mark('scheduled', 'Demo: saved in the demo store, not sent to Airbnb.', false);
       return { state: 'scheduled', reason: 'Demo: saved, not sent to Airbnb.' };
@@ -186,25 +161,16 @@ export async function sendGuestReview(env: Env, id: string, o: { now?: Date; act
   }
 }
 
-/** When a written review should go: now, or day 13 for a Bad guest. */
 export const sendAfterFor = (badGuest: boolean, checkOut: string, checkOutTime: string | null, now = new Date()) => {
   const held = badGuestSendAt(checkOut, checkOutTime);
   return badGuest && Date.parse(held) > now.getTime() ? held : now.toISOString();
 };
 
-/** No repair was reported on the unit from check-in to the day after checkout, and nobody flagged the guest. */
 const NO_ISSUES_SQL = `NOT EXISTS (SELECT 1 FROM maintenance_issues m WHERE m.unit_id = r.unit_id
     AND substr(m.reported_at, 1, 10) >= r.check_in AND substr(m.reported_at, 1, 10) <= to_char(r.check_out::date + 1, 'YYYY-MM-DD'))`;
 
 export interface SweepReport { written: number; approval: number; sent: number; waiting: number; failed: number; items: string[] }
 
-/**
- * The scheduled run (every 15 minutes, cronJobs.ts guestReviewSweep), also run by "Run rules now":
- *  1. each finished Airbnb stay with an open window and no guest review yet gets one from the first active rule whose
- *     condition it meets: the rule's ratings and a random template, sent (auto) or left for approval. Never for a Bad
- *     guest or a guest on the Blacklist, and never without a template.
- *  2. every review due (scheduled, send_after passed) is sent; failed ones are tried again up to MAX_AUTO_ATTEMPTS.
- */
 export async function runGuestReviews(env: Env, o: { now?: Date; dryRun?: boolean } = {}): Promise<SweepReport> {
   const now = o.now ?? new Date();
   const today = mytDay(now);
@@ -226,13 +192,11 @@ export async function runGuestReviews(env: Env, o: { now?: Date; dryRun?: boolea
     const templates = await all<{ id: string; body: string; use_count: number }>(env, `SELECT id, body, use_count FROM guest_review_templates WHERE is_active = 1 ORDER BY use_count, last_used_at NULLS FIRST, id`);
     const uses = new Map(templates.map(t => [t.id, Number(t.use_count)]));
     for (const s of stays) {
-      // Its checkout time has passed and the window is still open.
       const checkedOut = Date.parse(guestReviewDeadline(s.check_out, s.check_out_time)) - GUEST_REVIEW_WINDOW_DAYS * 864e5 <= now.getTime();
       if (!checkedOut || Date.parse(guestReviewDeadline(s.check_out, s.check_out_time)) <= now.getTime()) continue;
       const rule = rules.find(ru => ru.condition === 'always' || (ru.condition === 'no_issues' && s.no_issues));
       if (!rule) continue;
       if (!templates.length) { noTemplate++; continue; }
-      // Random among the three least used so far, counting the ones this run already picked.
       const least = [...templates].sort((a, b) => (uses.get(a.id)! - uses.get(b.id)!)).slice(0, 3);
       const t = least[Math.floor(Math.random() * least.length)];
       uses.set(t.id, uses.get(t.id)! + 1);

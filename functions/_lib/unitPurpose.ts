@@ -1,9 +1,3 @@
-/** What a unit is for, its beds and car park bays, and the staff's contract codes (migration 0125; staff comment sheet
- *  UNIT and the owner's clarification of 17 Oct 2026).
- *
- *  A rental unit is sold on the channels as before. A showroom (Dream Crafter / Inhouse Reno display unit) or a
- *  warehouse (renovation warehouse) is never connected to the channels: it is left out of Channex, price pushes, the
- *  reservations calendar, pricing and occupancy figures, and takes no reservations (so no turnover cleans). */
 import { type Env, one, all, run, nowIso } from './db';
 import { hasColumn } from './auth';
 import type { RevenueModel } from './revenueModel';
@@ -15,18 +9,14 @@ export const PURPOSE_LABEL: Record<Purpose, string> = { rental: 'Rental', showro
 export const USED_BY = ['the_conts', 'dream_crafter', 'inhouse_reno'] as const;
 export type UsedBy = typeof USED_BY[number];
 
-/** A bed size key from the bed size list (functions/_lib/bedSizes.ts, kept on Unit settings). */
 export type BedSize = string;
 export interface Bed { size: BedSize; quantity: number }
 
-/** True once migration 0125 is on this database. */
 export const purposeReady = (env: Env) => hasColumn(env, 'units', 'purpose');
 
-/** " AND u.purpose = 'rental'" when the column exists, else nothing (every unit was a rental before 0125). */
 export async function rentalOnly(env: Env, alias = 'u'): Promise<string> {
   return (await purposeReady(env)) ? ` AND ${alias}.purpose = 'rental'` : '';
 }
-/** The unit's purpose; 'rental' for a unit on a database without the column. */
 export async function purposeOf(env: Env, unitId: string): Promise<Purpose | null> {
   if (!(await purposeReady(env))) return (await one(env, 'SELECT 1 AS x FROM units WHERE id = ?', unitId)) ? 'rental' : null;
   const r = await one<{ purpose: string }>(env, 'SELECT purpose FROM units WHERE id = ?', unitId);
@@ -34,8 +24,6 @@ export async function purposeOf(env: Env, unitId: string): Promise<Purpose | nul
 }
 export const NOT_ON_CHANNELS = 'Showroom and warehouse units are not connected to the channels.';
 
-/** Problems with a beds list's shape, or null: 1 to 20 of each, one row per size. Whether each size is on the bed size
- *  list is checked against the database (invalidBedSizes in functions/_lib/bedSizes.ts). */
 export function invalidBeds(v: unknown): string | null {
   if (!Array.isArray(v)) return 'Beds must be a list.';
   if (v.length > 30) return 'At most 30 bed sizes on a unit.';
@@ -64,27 +52,18 @@ export function invalidBays(v: unknown): string | null {
   return null;
 }
 
-/* ---- contract codes ---- */
-
-/** The staff's contract type code (PS, PS GRR, ...). The list is the contract_types table (functions/_lib/contractTypes.ts). */
 export type ContractCode = string;
 
-/** The code of a contract row: its own when it is a known type, else the default type of its model. */
 export function codeOf(types: readonly ContractTypeRow[], revenueModel: RevenueModel, stored?: string | null): ContractCode {
   if (stored && types.some(t => t.code === stored)) return stored;
   return (types.find(t => t.revenueModel === revenueModel && t.isDefaultForModel) ?? types.find(t => t.revenueModel === revenueModel))?.code ?? stored ?? '';
 }
 
-/** The types a unit may take: the active ones, and the unit's current type even when hidden. Showroom and warehouse is
- *  only a label: those units follow the same SOP, Package A to D (staff, 29 Oct 2026). */
 export const offeredTypes = (types: readonly ContractTypeRow[], currentCode?: string | null): ContractTypeRow[] =>
   types.filter(t => t.isActive || t.code === currentCode);
 
-/* ---- reading and saving a unit's purpose, beds and bays ---- */
-
 export interface UnitExtras { purpose: Purpose; usedBy: UsedBy | null; beds: Bed[]; parkingBays: { id: string; lotNumber: string; level: string | null; note: string | null }[] }
 
-/** Purpose, used-by, beds and bays for the given units (all units when ids is null). Defaults before 0125. */
 export async function extrasFor(env: Env, ids: string[] | null): Promise<Map<string, UnitExtras>> {
   const out = new Map<string, UnitExtras>();
   if (!(await purposeReady(env))) return out;
@@ -102,17 +81,13 @@ export async function extrasFor(env: Env, ids: string[] | null): Promise<Map<str
   return out;
 }
 
-/** "1 King · 2 Single", with the names from the bed size list. */
 export function bedsLabel(beds: Bed[], sizes: readonly { key: string; label: string }[]): string {
   return beds.map(b => `${b.quantity} ${sizes.find(s => s.key === b.size)?.label ?? b.size}`).join(' · ');
 }
-/** "LEVEL 5-LOT-100 (Tandem)": level first, then the lot, then the note (staff sheet UNIT, 23 Oct 2026). A level typed
- *  as "L5" or "Level 5" is not doubled up. */
 export function bayLabel(b: { lotNumber: string; level?: string | null; note?: string | null }): string {
   const lot = b.lotNumber.trim(), level = b.level?.trim().replace(/^(level|lvl|l)\s*(?=\d)/i, ''), note = b.note?.trim();
   return `${level ? `LEVEL ${level}-LOT-${lot}` : lot}${note ? ` (${note})` : ''}`;
 }
-/** "2 bays: LEVEL 2-LOT-105, LEVEL 2-LOT-106". */
 export function baysLabel(bays: { lotNumber: string; level?: string | null; note?: string | null }[]): string {
   if (!bays.length) return '';
   return `${bays.length} ${bays.length === 1 ? 'bay' : 'bays'}: ${bays.map(bayLabel).join(', ')}`;
@@ -127,7 +102,6 @@ export async function saveBays(env: Env, unitId: string, bays: BayInput[]) {
     unitId, now, JSON.stringify(bays.map((b, n) => ({ lot: b.lotNumber.trim(), level: b.level?.trim() ?? '', note: b.note?.trim() ?? '', n }))));
 }
 
-/** "2 bays: LEVEL 2-LOT-105, LEVEL 2-LOT-106" for one unit, or null (also before 0125). For the screens that show how to get in. */
 export async function parkingFor(env: Env, unitId: string): Promise<string | null> {
   if (!(await purposeReady(env))) return null;
   const bays = await all<{ lot_number: string; level: string | null; note: string | null }>(env, 'SELECT lot_number, level, note FROM unit_parking_bays WHERE unit_id = ? ORDER BY sort_order, lot_number', unitId);

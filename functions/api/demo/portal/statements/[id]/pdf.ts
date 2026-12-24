@@ -6,8 +6,6 @@ import { sampleOwnerFor, parseStatementId, sampleStatement } from '../../../../.
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
-/** GET /api/demo/portal/statements/:id/pdf?ownerId=demo-... — a sample statement as a print-ready page, like the real
- *  statement's (functions/api/statements/pdf.ts), with SAMPLE DATA across every page and in its title and file name. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

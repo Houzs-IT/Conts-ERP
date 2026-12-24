@@ -14,12 +14,10 @@ const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 
 export const ISSUER = 'Conts ERP';
 
-/** Two-step sign-in can be set up only when the server has its encryption key. */
 export function twoFactorAvailable(env: Env) {
   return !!env.TOTP_ENC_KEY && env.TOTP_ENC_KEY.length >= 16;
 }
 
-/** Whether migration 0098 has reached this database. */
 export function twoFactorTables(env: Env) {
   return hasColumn(env, 'users', 'totp_enabled_at');
 }
@@ -89,14 +87,12 @@ async function aesKey(env: Env) {
   return crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
 }
 
-/** "v1:<iv>:<ciphertext>", both base64. */
 export async function encryptSecret(env: Env, secretB32: string) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await aesKey(env), ENC.encode(secretB32)));
   return `v1:${b64(iv)}:${b64(ct)}`;
 }
 
-/** Null when the key is missing or is not the one the secret was stored with. */
 export async function decryptSecret(env: Env, stored: string | null) {
   if (!stored || !twoFactorAvailable(env)) return null;
   const [v, iv, ct] = stored.split(':');
@@ -107,8 +103,6 @@ export async function decryptSecret(env: Env, stored: string | null) {
   } catch { return null; }
 }
 
-/* ------------------------------ backup codes ------------------------------ */
-
 const CODE_CHARS = 'abcdefghjkmnpqrstuvwxyz23456789';
 const normalizeCode = (code: string) => code.toLowerCase().replace(/[^a-z0-9]/g, '');
 
@@ -117,7 +111,6 @@ async function hashCode(userId: string, code: string) {
   return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
-/** Replaces this person's backup codes with ten new ones and returns them (the only time they are seen). */
 export async function issueBackupCodes(env: Env, userId: string) {
   const codes = Array.from({ length: 10 }, () => {
     const s = [...crypto.getRandomValues(new Uint8Array(10))].map(b => CODE_CHARS[b % CODE_CHARS.length]).join('');
@@ -131,8 +124,6 @@ export async function issueBackupCodes(env: Env, userId: string) {
   return codes;
 }
 
-/** Uses up a backup code; true when it matched one not used before. The UPDATE ... used_at IS NULL makes two
- *  requests racing with the same code unable to both succeed. */
 export async function useBackupCode(env: Env, userId: string, code: string) {
   if (normalizeCode(code).length !== 10) return false;
   const hit = await all<{ id: string }>(env,
@@ -144,8 +135,6 @@ export async function backupCodesLeft(env: Env, userId: string) {
   const r = await one<{ n: number }>(env, 'SELECT count(*) AS n FROM user_backup_codes WHERE user_id = ? AND used_at IS NULL', userId);
   return Number(r?.n ?? 0);
 }
-
-/* ------------------------- the step between password and code ------------------------- */
 
 const CHALLENGE_MINUTES = 5;
 
@@ -172,8 +161,6 @@ export async function readChallenge(env: Env, token: unknown): Promise<string | 
   } catch { return null; }
 }
 
-/* ------------------------------ sign-in record ------------------------------ */
-
 export type LoginResult = 'success' | 'wrong_password' | 'locked' | '2fa_failed' | 'inactive';
 export type LoginMethod = 'password' | 'totp' | 'backup_code' | 'reset_link' | 'pin';
 
@@ -186,8 +173,6 @@ const clientIp = (request: Request) =>
 export const ADDRESS_FAILURE_LIMIT = 20;
 const ADDRESS_WINDOW_MS = 15 * 60_000;
 
-/** A refusal message when this address has failed too often lately, else null. Read from the sign-in record, so it needs
- *  no store of its own; a database without migration 0098, or a read error, never stops anyone signing in. */
 export async function addressRefusal(env: Env, request: Request): Promise<string | null> {
   const ip = clientIp(request);
   if (!ip) return null;
@@ -203,8 +188,6 @@ export async function addressRefusal(env: Env, request: Request): Promise<string
   } catch { return null; }
 }
 
-/** Never blocks or fails the sign-in it records: a database without migration 0098, or any write error,
- *  just means this one attempt is not in the list. */
 export async function logLogin(env: Env, request: Request, e: { userId: string | null; email: string; result: LoginResult; method: LoginMethod }) {
   try {
     if (await twoFactorTables(env)) await run(env,
@@ -216,8 +199,6 @@ export async function logLogin(env: Env, request: Request, e: { userId: string |
   await audit(env, signInAudit(e));
 }
 
-/** The same attempt on the audit trail (owner, 13 Dec 2026: sign-ins, failed ones too, beside every other action), on
- *  the account's own history; an address with no account is kept under that address. audit() never fails it. */
 export function signInAudit(e: { userId: string | null; email: string; result: LoginResult; method: LoginMethod }) {
   const email = e.email.trim().toLowerCase().slice(0, 200);
   return {

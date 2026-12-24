@@ -3,9 +3,6 @@ import { hasColumn } from './auth';
 import { can } from './access';
 import { priceOn, nextPrice, type TaskCategory, type TaskPrice } from '../../src/lib/maintenanceTaskTypes';
 
-/** The maintenance job list (migration 0459): every kind of job a technician can be sent to do, with the Maintenance
- *  department's charge and the technician's pay, dated (src/lib/maintenanceTaskTypes.ts). Read only once the
- *  migration is applied. */
 export const hasTaskTypes = (env: Env) => hasColumn(env, 'maintenance_task_prices', 'tech_pay');
 
 /** Changing the list and its prices is a power given one by one (Users and roles: "Maintenance job list"); management
@@ -27,13 +24,11 @@ export function taskTypeView(r: TypeRow, prices: TaskPrice[], today: string) {
     asksOutsource: !!Number(r.asks_outsource), needsCheckTarget: !!Number(r.needs_check_target), needsFreeText: !!Number(r.needs_free_text),
     directOutsource: !!Number(r.direct_outsource), withHelper: !!Number(r.with_helper), sortOrder: Number(r.sort_order), active: !!Number(r.active),
     updatedAt: r.updated_at,
-    /** In force today, the next change after today, and every dated price, newest first. */
     price: priceOn(prices, today), next: nextPrice(prices, today), prices,
   };
 }
 export type TaskTypeView = ReturnType<typeof taskTypeView>;
 
-/** Every kind (or one), with its prices: two reads, whatever the list's length. */
 export async function loadTaskTypes(env: Env, today: string, id?: string): Promise<TaskTypeView[]> {
   const where = id ? 'WHERE id = ?' : '';
   const types = await all<TypeRow>(env, `SELECT id, code, category, name, asks_outsource, needs_check_target, needs_free_text, direct_outsource,
@@ -52,12 +47,10 @@ export async function loadTaskTypes(env: Env, today: string, id?: string): Promi
   return types.map(t => taskTypeView(t, byType.get(t.id) ?? [], today));
 }
 
-/** A row's columns from the checked fields (src/lib/maintenanceTaskTypes.ts checkTaskType). */
 export const COLUMN_OF = {
   category: 'category', name: 'name', asksOutsource: 'asks_outsource', needsCheckTarget: 'needs_check_target', needsFreeText: 'needs_free_text',
   directOutsource: 'direct_outsource', withHelper: 'with_helper', sortOrder: 'sort_order', active: 'active',
 } as const;
 export const toColumn = (v: unknown): unknown => (typeof v === 'boolean' ? (v ? 1 : 0) : v);
 
-/** A clash with another active kind of the same name in the category (the unique index of 0459). */
 export const isNameClash = (e: unknown) => /maintenance_task_types_name_key/.test(e instanceof Error ? e.message : String(e));

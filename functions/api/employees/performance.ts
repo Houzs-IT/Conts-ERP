@@ -8,9 +8,6 @@ export interface EmployeePerformancePayload extends CleanerJobsPayload { repairs
 const isDay = (v: string | null): v is string => !!v && /^\d{4}-\d{2}-\d{2}$/.test(v);
 const MAX_DAYS = 366;
 
-/** GET /api/employees/performance?from&to — HR > Employees > Employee Performance: each in-house cleaner's finished
- *  Basic and Deep cleans and each in-house technician's finished repairs in the range (this month by default, at most
- *  a year), against the Standard Times cards. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

@@ -5,11 +5,8 @@ import { hasTechnicianList } from '../../../_lib/maintenance';
 import { type FieldDetails, followWorker, followDepartment, followWorkerDetails } from '../../../_lib/fieldAccess';
 
 const EMPLOYMENT = ['internal', 'outsourced'];
-const MANAGE = ['management']; // everyone else follows the area's level (mayWork / maySee / mayRun)
+const MANAGE = ['management'];
 
-/** PATCH /api/maintenance/technicians/:id — edit an entry on the technician list. Any subset of
- *  { name, employmentType, vendorName, phone, isActive }. Switching someone off keeps their jobs but takes them off
- *  "who fixes it". A new name is also written on their open jobs, so the job list and the field app agree. */
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -64,7 +61,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   if (!sets.length) return fail('VALIDATION', 'Nothing to change.', 422);
 
   const now = nowIso();
-  // Only an in-house entry's login can be on.
   const internal = (b?.employmentType ?? t.employment_type) === 'internal';
   const loginActive = b?.employmentType === 'outsourced' ? false : typeof b?.isActive === 'boolean' ? b.isActive && internal : null;
   await transaction(env, async tx => {
@@ -74,7 +70,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
     const department = loginActive === null ? null : await followDepartment(tx, t.user_id);
     if (department) after.loginDepartment = department;
     if (rename) await run(tx, `UPDATE maintenance_issues SET vendor_name = ?, updated_at = ? WHERE technician_id = ? AND state <> 'resolved'`, rename, now, id);
-    // Moving to contractor switches the login off, so their open jobs stop showing in that login's field app.
     if (b?.employmentType === 'outsourced') await run(tx, `UPDATE maintenance_issues SET assignee_kind = 'contractor', assignee_user_id = NULL, updated_at = ? WHERE technician_id = ? AND state <> 'resolved'`, now, id);
     else if (b?.employmentType === 'internal') await run(tx, `UPDATE maintenance_issues SET assignee_kind = 'in_house', updated_at = ? WHERE technician_id = ? AND state <> 'resolved'`, now, id);
     await audit(tx, { actorId: session.userId, actorLabel: session.fullName, action: 'maintenance.technician_update', entityTable: 'technicians', entityId: id, before, after });

@@ -23,8 +23,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   if (isFieldRole(session.role) && !(await isOnTask(env, t.id, session.userId))) return fail('FORBIDDEN', 'That job is assigned to someone else.', 403);
   if (t.state === 'resolved') return json({ ok: true });
 
-  // A clean always needs proof (owner rule, 10 Oct 2026); other tasks only when they say so. Only After files are proof:
-  // a Before photo shows how the unit was found, not the finished work (owner, 2 Nov 2026).
   const isClean = ['turnover', 'deep_clean', 'light_clean'].includes(t.kind);
   let photoWaived = false;
   if ((t.requires_photo || isClean) && Number(t.photos) === 0) {

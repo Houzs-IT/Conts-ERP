@@ -9,16 +9,11 @@ import { MCP_TOOL_NAMES } from '../../../_lib/mcpServer';
 import { NO_GUIDE_NOTE } from '../../../_lib/mcpHowto';
 import { readActionsState } from '../../../_lib/mcpSwitchStore';
 
-/** Where a person sits, for the lists: their position, else their department. */
 const PLACE_JOIN = 'LEFT JOIN positions p ON p.id = u.position_id LEFT JOIN departments d ON d.id = u.department_id';
 const PLACE = `COALESCE(p.name, d.name, '')`;
 /** Desk accounts that need an approval: not management (always allowed), not owners or field accounts (never). */
 const STAFF_ROLES = `u.role NOT IN ('management', 'owner', 'housekeeper', 'technician', 'renovator')`;
 
-/**
- * GET /api/ai-connector/admin/overview: management's AI Connector page in one read: people waiting for approval,
- * everyone connected, who is allowed, the last 100 lookups, the staff who could be turned on, and the counts.
- */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const gate = await connectorGate(request, env, true);
   if (gate.response) return gate.response;
@@ -66,14 +61,11 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   // Round 4b: each write action's own switch (default off; works only while the main switch is on).
   const writeReady = actionsReady && await writeKindsReady(env);
   const switches = writeReady ? await writeSwitches(env) : null;
-  // The write catalog (13 Dec 2026): one switch per module plus the high-risk one, all off by default.
   const catalogReady = actionsReady && await changeReady(env);
   const cat = catalogReady ? await catalogSwitches(env) : null;
   const person = (r: Person) => ({ userId: r.user_id, name: r.full_name, position: r.place || '' });
   return json({
     connectorUrl: connectorUrl(request),
-    // The four-section page (owner, 14 Dec 2026): the main switch, the daily limits and one row per write switch, with
-    // the words each row shows (functions/_lib/mcpSwitches.ts). writeActions and writeCatalog stay for older pages.
     actions: await readActionsState(env),
     writeCatalog: {
       ready: catalogReady,
@@ -85,7 +77,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       })),
     },
     writeActions: { ready: writeReady, list: Object.entries(WRITE_ACTION_LABELS).map(([key, label]) => ({ key, label, enabled: !!switches?.[key as keyof typeof WRITE_ACTION_LABELS] })) },
-    // Read-only on the page: fixed in code (functions/_lib/mcpMore.ts).
     limits: { perMinute: RATE_PER_MINUTE, perDay: RATE_PER_DAY },
     tools: MCP_TOOL_NAMES,
     stats: { connectedPeople: Number(stats?.people ?? 0), callsToday: Number(stats?.calls ?? 0), refusedToday: Number(stats?.refused ?? 0), waiting: requests.length },

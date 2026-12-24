@@ -31,7 +31,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
     return fail('ALREADY_ACTIVE', 'This person has already signed in — send them a password reset instead.', 409);
   }
 
-  // Fresh temporary password: replaces the unknown one from the first invite.
   const temp = crypto.randomUUID().slice(0, 12) + 'A1';
   await run(env, 'UPDATE users SET password_hash = ?, must_change_password = 1, updated_at = ? WHERE id = ?',
     await hashPassword(temp), nowIso(), id);
@@ -42,8 +41,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
     template: 'account.invited', recipient: user.email, channel: 'email', ...buildInviteEmail({ subject: 'Your Conts ERP account', opening: `${session.fullName} re-sent your account invitation.`,
       email: user.email, temporaryPassword: temp, signInUrl: signInUrlFor(request, 'staff'), audience: 'staff' }),
     entityTable: 'users', entityId: id,
-    // Every resend carries a new password, so it is a new message: the default hourly key would skip a second
-    // send within the hour of the first and leave the person holding a password that no longer works.
     idempotencyKey: crypto.randomUUID(),
     urgent: true,
   });

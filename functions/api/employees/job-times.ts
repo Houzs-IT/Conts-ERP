@@ -17,8 +17,6 @@ export interface JobTimesPayload {
   mayEdit: boolean;
 }
 
-/** GET /api/employees/job-times — HR > Employees > Standard Times: the minutes each cleaning and repair job card
- *  should take. 0 means not decided yet, and that card is left out of efficiency. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -27,8 +25,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   return json(payload);
 };
 
-/** PUT /api/employees/job-times { minutes: { [card]: whole minutes } } — management only. Only the cards sent change;
- *  every figure on Employee Performance uses the new times straight away, past months too. */
 export const onRequestPut: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

@@ -1,12 +1,3 @@
-/**
- * mcpScreens.ts: AI Connector screen help (owner, 27 Nov 2026), mirroring Hookka PR 1644 / Houzs PR 6130:
- *   explain_screen {path?, visible_text?}  which page this is (from a URL, or from labels read off a screenshot) and
- *                                          what each button does, with canDo per action;
- *   where_is {thing}                       "where do I open X": the sidebar path and a link (?highlight= the button).
- * Data: howto/screensFull.ts (the busiest pages, button by button) + howto/screensBasic.ts (every other router page);
- * titles and sidebar paths of menu pages come from the menu itself (src/lib/navigation.ts NAV). Pure: `access` is the
- * ERP's own gate and levels (mcpHowto.ts Access), so canOpen / canDo match what the ERP would allow.
- */
 import type { ScreenEntry } from './howto/screenTypes';
 import { FULL_SCREENS } from './howto/screensFull';
 import { BASIC_SCREENS, LEDGER_PURPOSE } from './howto/screensBasic';
@@ -16,7 +7,6 @@ import { LEDGER_SCREENS } from '../../src/lib/scmEngine';
 
 const RANK: Record<string, number> = { none: 0, view: 1, edit: 2, full: 3 };
 
-/** Menu title and sidebar path of every menu address ("RESERVATIONS > Reservations", "FINANCE > Suppliers > ..."). */
 export function menuInfo(): Map<string, { title: string; sidebar: string; workspace: 'rental' | 'supply' }> {
   const out = new Map<string, { title: string; sidebar: string; workspace: 'rental' | 'supply' }>();
   for (const g of NAV) for (const it of g.items) {
@@ -53,7 +43,6 @@ export const SCREENS: ScreenEntry[] = buildScreens();
 const SHOW_ME_TIP = 'show_me {path, label} gives a screenshot of this screen with the button boxed in red (when one is captured).';
 const norm = (p: string) => p.replace(/\/+$/, '') || '/';
 
-/** The screen for a URL or path (origin, query and hash ignored; ":id" segments match anything; most specific wins). */
 export function screenForPath(raw: string): { screen: ScreenEntry; path: string; tab: string } | null {
   let p = String(raw ?? '').trim();
   if (!p) return null;
@@ -83,7 +72,6 @@ export function screenForPath(raw: string): { screen: ScreenEntry; path: string;
   return best ? { screen: best, path: norm(p), tab } : null;
 }
 
-/** Score screens by how many of the labels read off a screenshot they carry. */
 export function screensForLabels(visible: string[]): { screen: ScreenEntry; score: number }[] {
   const seen = new Set(visible.map(normaliseLabelText).filter(x => x.length >= 2));
   if (!seen.size) return [];
@@ -96,7 +84,6 @@ export function screensForLabels(visible: string[]): { screen: ScreenEntry; scor
   }).filter(x => x.score > 0).sort((a, b) => b.score - a.score);
 }
 
-/** Whether the person can open a page: their level on its menu area (src/lib/navigation.ts areaOfPath). */
 export async function canOpenPage(access: Access, path: string): Promise<boolean> {
   const area = areaOfPath(path.split('?')[0]);
   if (!area || area === 'account') return true;
@@ -121,7 +108,6 @@ async function screenOut(s: ScreenEntry, path: string, origin: string, access: A
   };
 }
 
-/** explain_screen: from a path / URL, or from labels read off a screenshot. */
 export async function explainScreen(args: { path?: unknown; visible_text?: unknown }, origin: string, access: Access): Promise<HelpAnswer> {
   const path = typeof args.path === 'string' ? args.path : '';
   const visible = Array.isArray(args.visible_text) ? args.visible_text.filter((x): x is string => typeof x === 'string').slice(0, 80) : [];
@@ -151,7 +137,6 @@ const GENERIC = new Set(['open', 'edit', 'save', 'cancel', 'close', 'delete', 'p
 const CREATE_INTENT = /\b(open|create|new|add|raise|make|record)\b|开|新建|新增|加|buat|baru|tambah/i;
 const escapeRe = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** "open a VO" -> "open a VO variation order": glossary abbreviations get their long name added. */
 export function expandAbbreviations(q: string): string {
   const extra: string[] = [];
   for (const w of q.split(/[^A-Za-z&]+/)) {
@@ -162,7 +147,6 @@ export function expandAbbreviations(q: string): string {
   return extra.length ? `${q} ${extra.join(' ')}` : q;
 }
 
-/** where_is: "where do I open X": screens and task guides, best first, for the person's company. */
 export async function whereIs(args: { thing?: unknown; company?: unknown }, origin: string, access: Access, side?: string | null): Promise<HelpAnswer> {
   const thing = typeof args.thing === 'string' ? args.thing.trim().slice(0, 200) : '';
   if (!thing) return { matched: false, value: { tip: "Say what you are looking for, e.g. 'owner payouts' or 'quotation'." } };
@@ -170,7 +154,6 @@ export async function whereIs(args: { thing?: unknown; company?: unknown }, orig
   const q = expandAbbreviations(thing);
   const tl = normaliseLabelText(q);
   const scored = SCREENS.filter(s => !company || s.company === 'both' || s.company === company).map(s => {
-    // A button named in the question ("payout run" -> "Start payout run"); one-word generic labels never count.
     const named = s.actions.find(a => {
       const l = normaliseLabelText(a.label);
       if (l.length < 3 || GENERIC.has(l)) return false;
@@ -194,8 +177,6 @@ export async function whereIs(args: { thing?: unknown; company?: unknown }, orig
   }));
   return { matched: true, value: { places, ...(guides.length ? { guides: guides.map(x => ({ id: x.g.id, title: x.g.title, tip: 'how_to {topic} for the steps' })) } : {}), showMe: SHOW_ME_TIP, ...(company ? { company: COMPANY_LABEL[company] } : {}) } };
 }
-
-// ── tool definitions (run by mcpHowtoTools.ts) ────────────────────────────────
 
 const RO = { readOnlyHint: true, openWorldHint: false };
 export const SCREEN_TOOLS = [

@@ -2,8 +2,6 @@ import { type Env, all, json, fail } from '../../../../_lib/db';
 import { channexAirbnbListings } from '../../../../_lib/channex';
 import { linkedUnitFor, channexRefused } from '../../../../_lib/channexChannels';
 
-/** GET /api/units/:id/channels/airbnb-listings?channelId= — the listings of the connected Airbnb account,
- *  marking the ones already linked to a unit so the same listing is never mapped twice. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env, params }) => {
   const gate = await linkedUnitFor(request, env, String(params.id));
   if ('response' in gate) return gate.response;

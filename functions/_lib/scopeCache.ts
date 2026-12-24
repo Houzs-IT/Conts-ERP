@@ -31,7 +31,6 @@ function defaultCache(): Cache | null {
   return c?.default ?? null;
 }
 
-/** The answer for this scope: kept if it is under a minute old, otherwise worked out by `compute` and kept. */
 export async function scopeCached<T extends object>(
   env: Env, request: Request, scope: string, compute: () => Promise<T>,
   { waitUntil, now = Date.now }: { waitUntil?: (p: Promise<unknown>) => void; now?: () => number } = {},
@@ -59,7 +58,6 @@ export async function scopeCached<T extends object>(
   const body = JSON.stringify(value);
   remember(scope, at, body);
   if (cache && key) {
-    // Kept after the answer has gone out when the platform allows it; a failure only means the next visit works it out.
     const put = cache.put(key, new Response(body, { headers: { 'content-type': 'application/json', 'cache-control': `max-age=${SCOPE_CACHE_MS / 1000}` } })).catch(() => {});
     if (waitUntil) waitUntil(put); else await put;
   }
@@ -72,5 +70,4 @@ function remember(scope: string, at: number, body: string) {
   if (memory.size > MEMORY_MAX) memory.delete(memory.keys().next().value!);
 }
 
-/** The tests. */
 export function forgetScopeCache() { memory.clear(); }

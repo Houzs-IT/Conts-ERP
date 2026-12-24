@@ -1,20 +1,6 @@
-/**
- * howto/guidesContsOwners.ts: process help for The Conts' units, owners and owner money: add an owner, add a unit,
- * record a long-term letting, add a utility bill, generate / finalise / send owner statements, and pay owners.
- * Written from the real screens:
- *   src/pages/OwnersPage.tsx + src/pages/owners/shared.tsx (Add owner)
- *   src/pages/UnitsPage.tsx + src/pages/units/AddUnitPage.tsx, addUnitRules.ts (Add unit: Listing, Type and size, Contract)
- *   src/pages/LettingsPage.tsx + src/pages/units/LettingTab.tsx (Agent to let)
- *   src/pages/ExpensesPage.tsx + src/components/AddUtilityBill.tsx + src/pages/owners/Costs.tsx BillModal
- *   src/pages/StatementsPage.tsx, StatementDetailPage.tsx (Owner statements)
- *   src/pages/PayoutsPage.tsx (Owner payouts, Start payout run)
- * and the handlers (functions/api/owners, units, lettings, expenses, statements/*, payouts/*). Rules cited beside the
- * text in code comments.
- */
 import type { HowToGuide } from './types';
 
 export const GUIDES: HowToGuide[] = [
-  // ───────────────────────────────────────────────────────────────────────────
   {
     id: 'add-owner',
     title: 'Add a unit owner (with their bank account)',
@@ -24,7 +10,6 @@ export const GUIDES: HowToGuide[] = [
     purpose: 'Create the owner record that units, contracts, owner statements and payouts hang on.',
     prerequisites: ["The owner's name as on their IC or passport.", 'Optional: email, phone, IC number and bank account (can be added later).'],
     who: 'Management, finance and operations managers.',
-    // functions/api/owners/index.ts:153 — session.manage: Full on Owners (or management)
     permission: ['POST /api/owners', 'area:owners:full'],
     page: '/owners',
     sidebar: 'UNITS > Owners',
@@ -33,14 +18,11 @@ export const GUIDES: HowToGuide[] = [
       {
         do: 'Fill the owner details.',
         fields: [
-          // functions/api/owners/index.ts:157 — name required
           { label: 'Owner name', required: true, value: "The owner's name as on their IC or passport.", example: "'Lim Chee Keong'" },
-          // functions/api/owners/index.ts:158,161 — valid email, not used by another owner
           { label: 'Email', required: false, value: 'Must look like an email and not be used by another owner. Used for the owner portal.', example: "'chee.keong@gmail.com'" },
           { label: 'Phone', required: false, value: 'A valid phone number.', example: "'+60 12-888 1234'" },
           { label: 'IC / passport number', required: false, value: 'Malaysian IC or a passport number.', example: "'900101-14-1234'" },
           { label: 'Bank', required: false, value: 'Choose the bank. Needed before the owner can be paid.', example: "'Maybank'" },
-          // src/pages/owners/shared.tsx:266 — digits only, 6 to 20
           { label: 'Account number', required: false, value: 'Digits only, 6 to 20 of them; spaces and dashes are fine.', example: "'5140 1234 5678'" },
           { label: 'Account holder', required: false, value: 'Only when "The account is in the owner\'s name" is unticked: the name printed on the bank account.', example: "'Lim Holdings Sdn Bhd'" },
         ],
@@ -58,7 +40,6 @@ export const GUIDES: HowToGuide[] = [
     contact: 'Operations manager / finance.',
   },
 
-  // ───────────────────────────────────────────────────────────────────────────
   {
     id: 'add-unit',
     title: 'Add a new unit and its management contract',
@@ -68,7 +49,6 @@ export const GUIDES: HowToGuide[] = [
     purpose: 'Put a new unit into the system with its building, owner, layout and the contract that decides the owner split.',
     prerequisites: ['The owner exists (add-owner).', 'The building exists, or you add it from the form.'],
     who: 'Management, finance and operations managers.',
-    // functions/api/units/index.ts:58 — session.manage (Full on Units, or management)
     permission: ['POST /api/units', 'area:properties:full'],
     page: '/properties/units',
     sidebar: 'UNITS > Units',
@@ -80,9 +60,7 @@ export const GUIDES: HowToGuide[] = [
         fields: [
           { label: 'Owner', required: false, value: 'Pick the owner. Without one the contract step is skipped (add it on the Contract tab later).', example: "'Lim Chee Keong'" },
           { label: 'Listing name', required: true, value: 'Exactly as published on the channels.', example: "'Cosy 2BR KLCC view'" },
-          // functions/api/units/index.ts:71 — code unique in the building
           { label: 'Unit code', required: true, value: 'Building prefix plus unit, created by The Conts; must be new in that building.', example: "'VT-A-12-03'" },
-          // functions/api/units/index.ts:63,66 — building required and must exist
           { label: 'Building', required: true, value: 'Pick the building (or add it).', example: "'Vertica'" },
           { label: 'Purpose', required: true, value: 'What the unit is for (only rental units take reservations).', example: "'Rental'" },
         ],
@@ -100,7 +78,6 @@ export const GUIDES: HowToGuide[] = [
         do: 'Step "Contract": pick the "Package" and fill the boxes it asks for, then click "Add unit".',
         page: '/properties/units/new',
         fields: [
-          // functions/_lib/revenueModel.ts invalidDraft: a type with a fixed owner amount (MANAGE) needs both
           { label: 'Owner (RM)', required: false, value: "Listing management only (needed there): the tenant's monthly rent. The operator share is Management % of it.", example: "'3,000.00'" },
           { label: 'Rent collected by', required: false, value: 'Listing management only (needed there): The Conts, and the owner is paid the rent less the operator share and owner-paid costs; or Owner, and only the operator share is income.', example: "'The Conts'" },
           { label: 'Bills the tenant pays', required: false, value: 'Asked when The Conts collects the rent. A ticked bill is never deducted from the owner.', example: "'Electricity, Water'" },
@@ -119,7 +96,6 @@ export const GUIDES: HowToGuide[] = [
     contact: 'Operations manager.',
   },
 
-  // ───────────────────────────────────────────────────────────────────────────
   {
     id: 'record-letting',
     title: 'Record a unit we let long-term for its owner (Agent to let)',
@@ -129,7 +105,6 @@ export const GUIDES: HowToGuide[] = [
     purpose: "Track a unit we are finding a long-term tenant for on the owner's behalf: tenant, agreement dates, rent and our agent fee, with a reminder before it ends.",
     prerequisites: ['The unit exists.'],
     who: 'Management, finance and operations managers.',
-    // functions/api/lettings/index.ts:44 — session.manage
     permission: ['POST /api/lettings', 'area:agentToLet:full'],
     page: '/properties/agent-to-let',
     sidebar: 'UNITS > Units > Agent to let',
@@ -138,10 +113,8 @@ export const GUIDES: HowToGuide[] = [
       {
         do: 'Fill the letting.',
         fields: [
-          // functions/api/lettings/index.ts:47,51
           { label: 'Unit', required: true, value: 'Search and pick the unit.', example: "'Vertica A-12-03'" },
           { label: 'Status', required: true, value: '"Looking for a tenant", "Rented" or "Closed".', example: "'Rented'" },
-          // src/pages/units/LettingTab.tsx — Rented needs the tenant and the end date
           { label: 'Tenant', required: false, value: "The tenant's name; needed when the status is Rented.", example: "'Ahmad Faizal'" },
           { label: 'Tenant phone', required: false, value: 'Optional.', example: "'+60 13-555 0101'" },
           { label: 'Agreement starts', required: false, value: 'First day of the tenancy.', example: "'2027-01-01'" },
@@ -163,7 +136,6 @@ export const GUIDES: HowToGuide[] = [
     contact: 'Operations manager.',
   },
 
-  // ───────────────────────────────────────────────────────────────────────────
   {
     id: 'add-utility-bill',
     title: 'Add a utility bill or expense to a unit',
@@ -173,7 +145,6 @@ export const GUIDES: HowToGuide[] = [
     purpose: "Record a unit's Wi-Fi, water, electricity or IndahWater bill (or another cost) so it is paid and, when the owner pays, deducted on the owner statement.",
     prerequisites: ['The bill (and its receipt when the owner pays it).', "The month is not final on the owner's statement."],
     who: 'Finance staff.',
-    // functions/api/expenses/index.ts:22 — session.manage on Finance
     permission: ['POST /api/expenses'],
     page: '/finance/payables',
     sidebar: 'FINANCE > Rental bills > Accounts payable',
@@ -183,14 +154,11 @@ export const GUIDES: HowToGuide[] = [
         do: 'Fill the bill.',
         fields: [
           { label: 'Bill', required: true, value: 'Which bill (Wi-Fi, water, electricity, IndahWater, other fees).', example: "'Electricity'" },
-          // src/pages/owners/Costs.tsx BillModal — amount above 0
           { label: 'Amount (RM)', required: true, value: 'Above 0.', example: "'120.50'" },
-          // functions/api/expenses/index.ts:48 — the month must not be final
           { label: 'Bill date', required: true, value: 'The date on the bill; its month must not be final on the owner statement.', example: "'2026-11-28'" },
           { label: 'Reference (optional)', required: false, value: 'Bill number, or the account on file.', example: "'TNB 220012345678'" },
           { label: 'Paid by', required: true, value: 'Who pays the bill.', example: "'Owner'" },
         ],
-        // functions/api/expenses/index.ts:50 — RECEIPT_REQUIRED for owner-paid bills
         check: 'When the owner pays, the receipt must be attached; the button says "Attach the receipt: the owner pays this bill".',
       },
       { do: 'Click "Add bill".', then: 'The bill is listed on Accounts payable and on the unit\'s costs for its month.' },
@@ -205,7 +173,6 @@ export const GUIDES: HowToGuide[] = [
     contact: 'Finance lead.',
   },
 
-  // ───────────────────────────────────────────────────────────────────────────
   {
     id: 'owner-statement-generate',
     title: "Generate, finalise and send owners' monthly statements",
@@ -215,7 +182,6 @@ export const GUIDES: HowToGuide[] = [
     purpose: "Build each owner's month (income by night, cleaning, bills and deductions, the contract split, Owner Adjustments), check it, make it final and send it to the owner.",
     prerequisites: ["The month's reservations, payments and costs are in.", 'Locks done for income, deductions and O2 if your team locks them (Unit report > Monthly).'],
     who: 'Finance staff; making a statement final is a power given person by person.',
-    // functions/api/statements/generate.ts:22 — session.manage on Finance; finalise.ts:15 — Make final area
     permission: ['POST /api/statements/generate'],
     page: '/owners/statements',
     sidebar: 'UNITS > Owners > Owner statements',
@@ -224,7 +190,6 @@ export const GUIDES: HowToGuide[] = [
       {
         do: 'Pick the "Period" and click "Generate".',
         fields: [
-          // functions/api/statements/generate.ts:26,187 — YYYY-MM; a sent period cannot be regenerated
           { label: 'Period', required: true, value: 'The month. A month already sent is marked "already sent" and cannot be regenerated.', example: "'November 2026'" },
         ],
         then: 'Each owner\'s statement is built as Draft. The list shows "Gross Income", "To Operator", "Deductions" and "Net Payout to Owner" per owner.',
@@ -233,14 +198,12 @@ export const GUIDES: HowToGuide[] = [
         do: 'Open a statement and check it, then click "Mark final".',
         page: '/owners/statements/:id',
         highlight: 'Mark final',
-        // functions/api/statements/finalise.ts:15 — Make final power
         check: 'Warnings for unpaid reservations or missing costs are shown at the top: fix them first. "Mark final" shows only to people given Make final.',
       },
       {
         do: 'Click "Send to owner" and confirm.',
         page: '/owners/statements/:id',
         highlight: 'Send to owner',
-        // functions/api/statements/send.ts — sends the Owner Income Report; creates the payout
         then: 'The owner gets the Owner Income Report and a payout waits on Owner payouts for the next run.',
       },
     ],
@@ -251,7 +214,6 @@ export const GUIDES: HowToGuide[] = [
       'Once final, nothing can be added to that month for the unit (bills, maintenance costs, payments are refused).',
       '"Send to owner" emails the owner.',
     ],
-    // functions/api/statements/unlock-final.ts — Unlock final is its own power
     undo: 'A final statement can only be reopened by someone given Unlock final; unlocking cancels its pending payout.',
     approvals: 'Make final and Unlock final are powers management gives person by person.',
     deadlines: 'Statements are for a calendar month; the owner-close locks decide when each part of a month stops changing.',
@@ -262,7 +224,6 @@ export const GUIDES: HowToGuide[] = [
     contact: 'Finance lead.',
   },
 
-  // ───────────────────────────────────────────────────────────────────────────
   {
     id: 'owner-payout-run',
     title: 'Pay owners: start a payout run and mark payouts paid',
@@ -272,7 +233,6 @@ export const GUIDES: HowToGuide[] = [
     purpose: 'Move the pending owner payouts (created when statements are sent) into a run, download the bank transfer file, transfer at the bank and mark each one paid.',
     prerequisites: ['The owners\' statements are sent.', 'Each owner has a bank account on file (payouts without one cannot join a run).'],
     who: 'Finance staff.',
-    // functions/api/payouts/run.ts:14 — session.manage on Finance
     permission: ['POST /api/payouts/run'],
     page: '/owners/payouts',
     sidebar: 'UNITS > Owners > Owner payouts',
@@ -281,7 +241,6 @@ export const GUIDES: HowToGuide[] = [
       {
         do: 'Click "Start payout run", untick any payout you are not paying now and start the run.',
         highlight: 'Start payout run',
-        // functions/api/payouts/run.ts:18,37 — 1-500 payouts; those without a bank account are left out
         check: 'Payouts without a bank account cannot be ticked. With approval rules on, the run goes for approval first.',
         then: 'Toast Payout run <number> started. The payouts move to In progress.',
       },
@@ -289,7 +248,6 @@ export const GUIDES: HowToGuide[] = [
       {
         do: 'When the bank confirms, tick the payouts and click "Mark paid" (or "Try again" for one the bank failed, with the reason).',
         highlight: 'Mark paid',
-        // functions/api/payouts/index.ts:159 — failed needs the reason
       },
     ],
     checkBefore: ['The total of the run matches the bank transfer total.', 'Account numbers are right (the file has the full numbers).'],

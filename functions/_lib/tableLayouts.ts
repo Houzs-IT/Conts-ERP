@@ -15,17 +15,12 @@ export interface Layout {
   filters: Record<string, string>;
 }
 
-/** Who may keep views at all: everyone on the desk app. Owners and field roles have no tables. */
 export const mayUseViews = (role: string) => role !== 'owner' && !isFieldRole(role);
 export const mayShare = (s: { levels?: Record<string, Level> }): boolean => can(s, 'finance', 'view');
 
-/** The row that keeps a person's own column order for a list (functions/api/table-layouts/columns.ts, chew 13 Nov 2026).
- *  Names starting with two underscores are kept for rows like it: no saved view may take one, and the views list
- *  leaves them out. */
 export const WORKING_NAME = '__columns__';
 export const isReservedName = (name: string) => name.startsWith('__');
 
-/** A layout's columns as stored (each key once, with its hidden flag), or the reason they are refused. */
 export function cleanColumns(v: unknown): Layout['columns'] | string {
   if (v !== undefined && !Array.isArray(v)) return 'One of the columns in this view is not valid.';
   const cols = Array.isArray(v) ? v : [];
@@ -41,7 +36,6 @@ export function cleanColumns(v: unknown): Layout['columns'] | string {
   return columns;
 }
 
-/** The layout as stored, or the reason it is refused. Unknown keys are dropped. */
 export function cleanLayout(v: unknown): Layout | string {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return 'The view is missing its layout.';
   const o = v as Record<string, unknown>;

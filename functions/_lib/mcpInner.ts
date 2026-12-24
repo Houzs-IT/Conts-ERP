@@ -11,7 +11,6 @@ export const MCP_INNER_HEADER = 'x-conts-mcp-inner';
 
 let secret: string | null = null;
 
-/** This isolate's secret (made on first use). Only the in-process dispatcher puts it on a request. */
 export function mcpInnerSecret(): string {
   if (!secret) {
     const a = new Uint8Array(24);
@@ -63,14 +62,11 @@ const PERMIT_TTL_MS = 60_000;
 type Permit = { userId: string; entryId: string; method: string; path: string; exp: number; fence?: string };
 const permits = new Map<string, Permit>();
 
-/** `entryId`: the catalog entry; `path`: the exact address, query included; `fence` (round 4b): a named action's
- *  narrower body fence (mcpActions.ts BODY_FENCE). */
 export function grantActionPermit(actionId: string, p: { userId: string; entryId: string; method: string; path: string; fence?: string }, now = Date.now()): void {
   if (permits.size > 200) for (const [k, v] of permits) if (v.exp <= now) permits.delete(k);
   permits.set(actionId, { ...p, method: p.method.toUpperCase(), exp: now + PERMIT_TTL_MS });
 }
 
-/** The permit for an action id, removed as it is taken: a second write with the same id finds none. */
 export function takeActionPermit(actionId: string): Permit | null {
   const p = permits.get(actionId) ?? null;
   permits.delete(actionId);

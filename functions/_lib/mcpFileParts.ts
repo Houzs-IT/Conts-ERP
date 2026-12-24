@@ -1,13 +1,3 @@
-/**
- * Every file the AI Connector hands out comes back IN the reply, never as a link (owner, 13 Dec 2026; the same rules as
- * Houzs PR 6513's mcp-file-parts.ts). An image is an MCP `image` item; anything else a `resource` with a `blob`.
- * At most PART_MAX_BYTES of file per reply: a bigger file comes in parts (`part` = 1..N). A PDF is cut by pages into
- * PDFs that each open on their own (pdf-lib); anything else, and a PDF pdf-lib cannot read, into byte ranges to join in
- * order. Over FILE_MAX_BYTES nothing is sent and the reply names the file and its size.
- *
- * Names: file names and resource URIs use only letters, digits, "-", "_" and "."; every other run of characters is one
- * "-", never percent-encoding (the iPhone app fails to save "Qi%20Qi%20Chong"). Pure: src/lib/mcpFileParts.test.mjs.
- */
 import { PDFDocument } from 'pdf-lib';
 
 export const PART_MAX_BYTES = 10 * 1024 * 1024;
@@ -26,32 +16,26 @@ export type FilePart = { ok: true; meta: FileMeta; item: FileItem; note: string 
 
 export type FileInput = {
   bytes: Uint8Array; fileName: string; mimeType: string; uriKind: string; uriId: string; part: number;
-  /** The tool call that fetches part `k`, for the reply's "Next:". */
   callFor: (k: number) => string;
 };
 
 const EMBEDDABLE_IMAGE = /^image\/(?:jpeg|png|webp|gif)$/;
 const mb = (n: number): string => (n / 1024 / 1024).toFixed(1);
 
-/** A name made of letters, digits, "-", "_" and "." only: every other run is one "-", "-" runs collapse, leading and
- *  trailing "-" go; nothing left (or only dots) is "file". Never percent-encoded. */
 export function safeName(raw: unknown, max = 150): string {
   const s = String(raw ?? '').replace(/[^A-Za-z0-9._-]+/g, '-').replace(/-{2,}/g, '-').replace(/^-+|-+$/g, '');
   const cut = s.length > max ? s.slice(0, max).replace(/-+$/, '') : s;
   return /^\.*$/.test(cut) ? 'file' : cut;
 }
 
-/** A stable, non-secret name for a file in a reply, every segment made safe; not a URL anyone can open. */
 export const fileUri = (kind: string, id: string, name: string): string => `conts-file://${[kind, id, name].map(x => safeName(x)).join('/')}`;
 
-/** Bytes as base64, in chunks so a 10 MB part does not overflow the call stack. */
 export function base64(bytes: Uint8Array): string {
   let bin = '';
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(bin);
 }
 
-/** The tool's `part` argument: absent means 1; anything but a whole number of 1 or more is null. */
 export function partArg(v: unknown): number | null {
   if (v === undefined || v === null || v === '') return 1;
   const n = Number(v);
@@ -66,13 +50,11 @@ async function pdfOfPages(src: PDFDocument, pages: number[]): Promise<Uint8Array
   return doc.save();
 }
 
-/** Page groups whose single-page copies add up to at most `max` bytes; a page over `max` stands alone. */
 export async function pdfPageGroups(src: PDFDocument, max: number): Promise<number[][]> {
   const groups: number[][] = [];
   let cur: number[] = [];
   let sum = 0;
   for (let i = 0; i < src.getPageCount(); i += 1) {
-    // One page at a time keeps one copy in memory, not all of them.
     const size = (await pdfOfPages(src, [i])).byteLength;
     if (cur.length && sum + size > max) { groups.push(cur); cur = []; sum = 0; }
     cur.push(i);
@@ -99,7 +81,6 @@ const itemFor = (bytes: Uint8Array, mimeType: string, uri: string): FileItem =>
 const outOfRange = (part: number, parts: number, name: string): FilePart =>
   ({ ok: false, status: 400, message: `${name} has ${parts} part${parts === 1 ? '' : 's'}; part ${part} does not exist. Ask for part 1 to ${parts}.` });
 
-/** One reply's worth of a file: the whole file when it fits in PART_MAX_BYTES, else part `part` of N. */
 export async function filePart(f: FileInput): Promise<FilePart> {
   const size = f.bytes.byteLength;
   const mimeType = (f.mimeType.split(';')[0] || 'application/octet-stream').trim().toLowerCase();

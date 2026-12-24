@@ -19,34 +19,20 @@
 
 type Obj = Record<string, unknown>;
 
-/** The ONE place the thresholds live. Shown read-only on System > AI Connector. */
 export const PROACTIVE_CONFIG = {
-  /** Brief time offered by default (Malaysia time). Times are on the half hour; the check runs every 15 minutes. */
   briefDefaultTime: '08:00',
-  /** A brief not sent within this many hours of its time (the check was down) is skipped for the day. */
   briefLateCutoffHours: 4,
-  /** At most this many briefs are built on one tick; the rest go on the next tick. */
   maxBriefsPerTick: 10,
-  /** The tick stops starting new people after this long (the rest wait for the next tick). */
   tickBudgetMs: 20_000,
   alerts: {
-    /** A check-in alerts when the guest arrives within this many minutes and the unit is not ready or has no cleaner. */
     checkInWithinMinutes: 180,
-    /** A maintenance job alerts once it is MORE than this many days past its due date. */
     maintenanceOverdueDays: 3,
-    /** Money owed alerts once it is MORE than this many days old (guests: since check-in; invoices: past the due date). */
     arrearsDays: 30,
-    /** ... and only from this amount (sen; RM 1,000). */
     arrearsMinSen: 100_000,
-    /** "Newly" = at most this many days past the line (so a missed day still alerts once, and never again later). */
     newlyWindowDays: 2,
-    /** Alerts are checked between these Malaysia hours (from inclusive, to exclusive). */
     hoursMyt: { from: 7, to: 20 },
-    /** At most this many alert lines per email (the rest are counted). */
     maxLinesPerEmail: 10,
-    /** At most this many people are checked on one tick (least recently checked first). */
     maxPeoplePerTick: 15,
-    /** A person's alerts are not re-checked within this many minutes. */
     minGapMinutes: 25,
   },
 } as const;
@@ -57,16 +43,12 @@ const alertCfg = (cfg: Partial<AlertCfg> = {}): AlertCfg => ({ ...PROACTIVE_CONF
 export type BriefDays = 'weekdays' | 'daily';
 export interface Subscription { userId: string; briefEnabled: boolean; briefTime: string; briefDays: BriefDays; alertsEnabled: boolean }
 
-/** Off by default: nobody gets an email until they turn it on themselves. */
 export const DEFAULT_SUBSCRIPTION: Omit<Subscription, 'userId'> = {
   briefEnabled: false, briefTime: PROACTIVE_CONFIG.briefDefaultTime, briefDays: 'weekdays', alertsEnabled: false,
 };
 
-/* ---------- time (Malaysia, UTC+8, no daylight saving) ---------- */
-
 export interface MytNow { day: string; hhmm: string; minutes: number; weekday: number }
 
-/** Malaysia wall-clock parts. weekday: 0 = Sunday ... 6 = Saturday. */
 export function mytNow(now: Date = new Date()): MytNow {
   const m = new Date(now.getTime() + 8 * 3600_000);
   const hh = m.getUTCHours(), mm = m.getUTCMinutes();
@@ -87,7 +69,6 @@ const obj = (v: unknown): Obj => (v && typeof v === 'object' && !Array.isArray(v
 const arr = (v: unknown): Obj[] => (Array.isArray(v) ? v.filter(x => x && typeof x === 'object') as Obj[] : []);
 const enc = encodeURIComponent;
 
-/** The rows of a list reply, whatever its wrapper ({ data }, { rows }, { items }, { results } or a bare array). */
 function rowsOf(body: unknown): Obj[] {
   if (Array.isArray(body)) return arr(body);
   const b = obj(body);
@@ -98,11 +79,8 @@ function rowsOf(body: unknown): Obj[] {
   return [];
 }
 
-/* ---------- opt-in (D1 / D2) ---------- */
-
 const TIME_RE = /^([01]\d|2[0-3]):(00|30)$/;
 
-/** The settings form -> a subscription, or the reason it is refused. Unknown keys are ignored. */
 export function parseSubscriptionInput(body: unknown, userId: string): { ok: true; value: Subscription } | { ok: false; error: string } {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return { ok: false, error: 'Send the settings as an object.' };
   const b = body as Obj;
@@ -118,7 +96,6 @@ export function parseSubscriptionInput(body: unknown, userId: string): { ok: tru
   return { ok: true, value: { userId, briefEnabled, briefTime, briefDays, alertsEnabled } };
 }
 
-/** A database row -> a subscription (snake_case or camelCase keys; integers or booleans). */
 export function subscriptionFromRow(r: Obj): Subscription {
   const flag = (...k: string[]) => { for (const x of k) if (r[x] !== undefined && r[x] !== null) return r[x] === true || Number(r[x]) === 1; return false; };
   const time = str(r.brief_time ?? r.briefTime);
@@ -131,8 +108,6 @@ export function subscriptionFromRow(r: Obj): Subscription {
   };
 }
 
-/** Is the brief due on this tick? On, a day it is wanted, at or past its time but within briefLateCutoffHours. "Already
- *  sent today" is the store's job (one claimed key per person per day), not this function's. */
 export function isBriefDue(sub: Subscription, now: MytNow, cutoffHours: number = PROACTIVE_CONFIG.briefLateCutoffHours): boolean {
   if (!sub.briefEnabled) return false;
   if (sub.briefDays === 'weekdays' && (now.weekday === 0 || now.weekday === 6)) return false;
@@ -147,11 +122,8 @@ export function inAlertHours(now: MytNow, hours: { from: number; to: number } = 
   return h >= hours.from && h < hours.to;
 }
 
-/** Monday's brief carries the data gaps list (D4). */
 export const isMonday = (now: MytNow): boolean => now.weekday === 1;
 
-/** Who one tick serves: briefs due and not yet sent today (capped), and alert checks in working hours, least recently
- *  checked first, none checked in the last minGapMinutes (capped). Bounded per tick by construction. */
 export function pickTickWork<T extends Subscription & { lastAlertCheckAt: string }>(subs: T[], now: MytNow, briefedToday: Set<string>, nowMs: number = Date.now()): { briefs: T[]; alerts: T[] } {
   const a = PROACTIVE_CONFIG.alerts;
   const briefs = subs.filter(s => isBriefDue(s, now) && !briefedToday.has(s.userId)).slice(0, PROACTIVE_CONFIG.maxBriefsPerTick);
@@ -164,18 +136,13 @@ export function pickTickWork<T extends Subscription & { lastAlertCheckAt: string
   return { briefs, alerts };
 }
 
-/* ---------- alerts (D2) ---------- */
-
 export type AlertKind = 'checkin' | 'maintenance' | 'arrears';
 export interface Alert { key: string; kind: AlertKind; title: string; detail: string; link: string }
 
 const rmWords = (sen: number) => `RM ${(Math.round(sen) / 100).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-/** A money figure only when the person was shown it: a hidden (removed / null) figure never passes a threshold. */
 const visibleSen = (r: Obj, key: string): number | null => (key in r && r[key] !== null && r[key] !== undefined && Number.isFinite(Number(r[key])) ? Number(r[key]) : null);
 
-/** The minutes until the guest arrives on a Dashboard "Check-in at risk" row: `minutesLeft` (structured, added for
- *  this round) or, from an older deploy, the "Due in N min" label. Null when it is not a check-in risk row. */
 function minutesLeft(e: Obj): number | null {
   if (typeof e.minutesLeft === 'number' && Number.isFinite(e.minutesLeft)) return e.minutesLeft;
   const m = /^Due in (\d+) min$/.exec(str(e.slaLabel));
@@ -185,15 +152,10 @@ function minutesLeft(e: Obj): number | null {
 export interface AlertInputs {
   today: string;
   origin: string;
-  /** GET /api/dashboard/exceptions as the person (null = no access). Its "Check-in at risk" rows. */
   exceptions: unknown;
-  /** GET /api/maintenance/issues?view=open as the person. */
   maintenance: unknown;
-  /** Whether the person's Finance level is above No access (gateFor.level('finance')). False: no arrears alert at all. */
   canSeeFinance: boolean;
-  /** GET /api/reservations?view=all&todo=unpaid as the person (guests owing, oldest first). */
   guestsOwing: unknown;
-  /** GET /api/sales-invoices as the person. */
   invoices: unknown;
   cfg?: Partial<AlertCfg>;
 }
@@ -206,14 +168,12 @@ export interface AlertInputs {
 export function computeAlerts(x: AlertInputs): Alert[] {
   const cfg = alertCfg(x.cfg);
   const out: Alert[] = [];
-  /** Days past `date` when that is MORE than `line` days and at most `line + newlyWindowDays`; else 0. */
   const newlyPast = (date: string, line: number) => {
     if (!date) return 0;
     const late = dayDiff(date, x.today);
     return late > line && late <= line + cfg.newlyWindowDays ? late : 0;
   };
 
-  // 1. Check-in within 3 hours, the unit not ready or nobody assigned (the Dashboard's "Check-in at risk").
   for (const e of arr(obj(x.exceptions).exceptions)) {
     if (!str(e.id).startsWith('risk-')) continue;
     const mins = minutesLeft(e);
@@ -231,7 +191,6 @@ export function computeAlerts(x: AlertInputs): Alert[] {
     });
   }
 
-  // 2. Maintenance newly overdue by more than maintenanceOverdueDays.
   for (const r of rowsOf(x.maintenance)) {
     if (str(r.state) === 'resolved') continue;
     const late = newlyPast(ymd(r.dueOn), cfg.maintenanceOverdueDays);
@@ -244,7 +203,6 @@ export function computeAlerts(x: AlertInputs): Alert[] {
     });
   }
 
-  // 3. Arrears newly past 30 days above the value, for finance only.
   if (x.canSeeFinance) {
     for (const r of rowsOf(x.guestsOwing)) {
       const sen = visibleSen(r, 'outstanding');
@@ -273,13 +231,10 @@ export function computeAlerts(x: AlertInputs): Alert[] {
   return out;
 }
 
-/** How far back a key counts as "already sent": a check-in once a day; a newly overdue job or debt once in its window. */
 export function debounceDays(kind: AlertKind, cfg: Partial<AlertCfg> = {}): number {
   return kind === 'checkin' ? 1 : alertCfg(cfg).newlyWindowDays;
 }
 
-/** The debounce. `sent` = key -> the latest day it was sent to this person. A key sent today is always dropped (at most
- *  one email per key per person per day); a key sent within its window is dropped too. Duplicates collapse. */
 export function alertsToSend(alerts: Alert[], sent: Map<string, string>, today: string, cfg: Partial<AlertCfg> = {}): Alert[] {
   const seen = new Set<string>();
   return alerts.filter(a => {
@@ -290,22 +245,17 @@ export function alertsToSend(alerts: Alert[], sent: Map<string, string>, today: 
   });
 }
 
-/** The earliest day the debounce must look back to. */
 export const debounceSince = (today: string, cfg: Partial<AlertCfg> = {}): string => plusDays(today, -Math.max(1, alertCfg(cfg).newlyWindowDays));
-
-/* ---------- email HTML ---------- */
 
 export function escapeHtml(s: unknown): string {
   return str(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
-/** Only http(s) links are rendered as links; anything else becomes plain text. */
 export const safeLink = (v: unknown): string => { const s = str(v); return /^https?:\/\/[^\s"'<>]+$/i.test(s) ? s : ''; };
 
 interface Section { title: string; count: number; note?: string; lines: { text: string; link: string }[]; more: number }
 
 export const FONT = 'font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif';
-// Email clients ignore the app's theme, so the email carries its own fixed colours (The Conts' ink and accent).
 export const C = { page: '#F5F5F3', card: '#FFFFFF', line: '#E6E6E1', ink: '#1F1F1C', muted: '#5F5F5A', accent: '#2F5D50', warnBg: '#FBF1DF', warnInk: '#7A5212', okBg: '#E8F3EC', okInk: '#1E6B3F' };
 
 function sectionHtml(s: Section): string {
@@ -341,10 +291,8 @@ function sectionsText(sections: Section[]): string {
   return sections.map(s => [`${s.title}: ${s.count}`, ...s.lines.map(l => `  - ${l.text}${safeLink(l.link) ? ` <${safeLink(l.link)}>` : ''}`), ...(s.more > 0 ? [`  ...and ${s.more} more.`] : [])].join('\n')).join('\n\n');
 }
 
-/** One daily_brief line in words: "title · detail · due". */
 const briefLine = (l: Obj): string => [str(l.title), str(l.detail), str(l.due)].filter(Boolean).join(' · ');
 
-/** daily_brief's sections (an array of { section, count, top, more }) as email sections. */
 function briefSections(brief: Obj): Section[] {
   return arr(brief.sections).map(s => {
     const top = arr(s.top);
@@ -353,7 +301,6 @@ function briefSections(brief: Obj): Section[] {
   });
 }
 
-/** data_gaps' gaps (an array of { gap, count, examples, link }) as email sections; the examples link to the gap's page. */
 function gapSections(gaps: Obj | null | undefined): Section[] {
   return arr(obj(gaps).gaps).map(g => {
     const ex = Array.isArray(g.examples) ? (g.examples as unknown[]).map(str).filter(Boolean) : [];
@@ -363,9 +310,7 @@ function gapSections(gaps: Obj | null | undefined): Section[] {
 }
 
 export interface BriefEmailInputs {
-  /** daily_brief's answer, as the person. */
   brief: Obj;
-  /** data_gaps' answer: Monday, the test brief, or a preview that asks for it. */
   gaps?: Obj | null;
   name: string;
   date: string;
@@ -374,7 +319,6 @@ export interface BriefEmailInputs {
   test?: boolean;
 }
 
-/** D1: the morning brief email. Clean English HTML + a plain-text part. */
 export function buildBriefEmail(x: BriefEmailInputs): { subject: string; html: string; text: string; items: number } {
   const sections = briefSections(x.brief);
   const items = sections.reduce((t, s) => t + s.count, 0);
@@ -411,7 +355,6 @@ const ALERT_TITLES: Record<AlertKind, string> = {
   arrears: 'Money owed newly past 30 days',
 };
 
-/** D2: one email with every new alert of this tick, grouped by kind, at most maxLinesPerEmail lines. */
 export function buildAlertEmail(x: { alerts: Alert[]; date: string; settingsUrl: string; unsubscribeUrl: string; maxLines?: number }): { subject: string; html: string; text: string } {
   let budget = x.maxLines ?? PROACTIVE_CONFIG.alerts.maxLinesPerEmail;
   const sections: Section[] = [];
@@ -433,7 +376,6 @@ export function buildAlertEmail(x: { alerts: Alert[]; date: string; settingsUrl:
   };
 }
 
-/** The rule table the settings section shows (read-only). */
 export function thresholdsForDisplay(): { label: string; value: string }[] {
   const a = PROACTIVE_CONFIG.alerts;
   return [

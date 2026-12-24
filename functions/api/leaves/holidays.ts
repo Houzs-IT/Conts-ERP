@@ -6,12 +6,8 @@ import { holidayList } from '../../_lib/leaveRules';
 import { holidaysReady, listHolidays } from '../../_lib/holidays';
 import { requeueForHolidays } from '../../_lib/holidayQueue';
 
-const MANAGE = ['management']; // everyone else follows their level in HR (functions/_lib/access.ts)
+const MANAGE = ['management'];
 
-/** PUT /api/leaves/holidays [{ date, name }] — HR's older way to save the whole staff holiday list at once. The screens
- *  now edit the shared list one entry at a time (/api/holidays); this stays for anything still sending the old shape.
- *  Since migration 0202 it sets the all-state entries of the shared list to exactly these (state holidays are left
- *  alone), each a staff day off; before 0202 it writes HR's own list in settings, as it always did. */
 export const onRequestPut: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

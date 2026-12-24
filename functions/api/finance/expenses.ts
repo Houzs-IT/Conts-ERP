@@ -24,8 +24,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
 
   const url = new URL(request.url);
   if (!url.searchParams.get('month')) {
-    // No month asked for: open on the latest month that has expenses (not a future one), so the screen
-    // never opens on an empty current month while last month's bills are still being entered.
     const today = todayMyt().slice(0, 7);
     const latest = await one<{ m: string | null }>(env, 'SELECT MAX(substr(incurred_on, 1, 7)) AS m FROM expenses WHERE incurred_on < ?', `${shiftMonth(today, 1)}-01`);
     url.searchParams.set('month', latest?.m ?? today);
@@ -36,8 +34,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const sort = SORTS[url.searchParams.get('sort') ?? ''] ? url.searchParams.get('sort')! : 'date';
   const page = Math.max(1, Math.floor(Number(url.searchParams.get('page')) || 1));
   const rawSize = url.searchParams.get('pageSize');
-  // pageSize=0 returns the totals only (the grouped view's first paint). export=1: the table's Export reads
-  // every matching expense in pages of up to 1,000 (src/lib/export.ts).
   const maxSize = url.searchParams.get('export') === '1' ? 1000 : 200;
   const pageSize = rawSize === '0' ? 0 : Math.min(maxSize, Math.max(1, Math.floor(Number(rawSize)) || 50));
 
@@ -86,7 +82,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     filtersApplied: { month: f.month ?? 'all', category: f.category ?? 'all', building: f.building ?? 'all', unit: f.unit ?? 'all', owner: f.owner ?? 'all', q: f.q ?? '' },
     view, sort, page, pageSize,
     total: Number(t.n), totalAmount: Number(t.amount),
-    // Rows the tree pages over (top-level expenses) — differs from `total` only when rollups exist.
     pageTotal: view === 'tree' ? Number(t.top) : Number(t.n),
     byCategory: byCategory.map(c => ({ category: c.category, count: Number(c.n), amount: Number(c.amount) })),
     months: months.map(m => ({ month: m.month, count: Number(m.n), amount: Number(m.amount) })),

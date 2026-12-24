@@ -22,7 +22,6 @@ export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params
   if (field && d.uploaded_by !== session.userId) return fail('FORBIDDEN', 'Only the person who added this photo can remove it.', 403);
 
   await run(env, 'DELETE FROM documents WHERE id = ?', d.id);
-  // The row is gone first, so a failed storage delete leaves an unseen file, never a broken thumbnail.
   try { await env.MEDIA?.delete(d.storage_key); } catch (e) { console.error('maintenance photo storage delete failed', d.storage_key, e); }
   await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'maintenance.photo_remove', entityTable: 'maintenance_issues', entityId: id, before: { documentId: d.id, kind: d.kind, fileName: d.file_name }, source: field ? 'field_app' : 'web' });
   return json({ ok: true });

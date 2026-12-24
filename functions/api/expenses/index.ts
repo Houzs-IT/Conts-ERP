@@ -38,7 +38,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const paidAt = b?.paidAt == null || b.paidAt === '' ? null : String(b.paidAt);
   if (paidAt && (!isIsoDate(paidAt) || paidAt > mytToday())) fields.paidAt = 'Pick the day the bill was paid: today or before.';
   else if (paidAt && b?.ownerPaid === true) fields.paidAt = 'The owner paid this bill, so the company has nothing to pay.';
-  /* The part the owner bears alone, after the share (chew, 19 Nov 2026): a shared utility bill only, up to the bill. */
   const ownerPart = b?.ownerPartSen == null || b.ownerPartSen === 0 ? 0 : b.ownerPartSen;
   if (ownerPart && (!Number.isInteger(ownerPart) || ownerPart < 0 || ownerPart > b?.amount)) fields.ownerPartSen = "The owner's own part must be between RM 0.00 and the bill.";
   else if (ownerPart && (!isUtility(b?.category) || (b?.chargeTo ?? 'owner') !== 'owner' || b?.ownerPaid === true)) fields.ownerPartSen = "Only a utility bill the owner shares can have an owner's own part.";
@@ -60,7 +59,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   }
   const { expenseThreshold } = await approvalSettings(env);
   if (b.amount > expenseThreshold && await approvalsEnabled(env)) {
-    // With approvals on, above Settings > Approvals' threshold the expense waits for a second person (functions/_lib/approvals.ts).
     const label = await one<{ name: string }>(env, `SELECT p.name || ' ' || COALESCE(NULLIF(u.unit_code, ''), u.unit_number) AS name FROM units u JOIN properties p ON p.id = u.property_id WHERE u.id = ?`, unit.id);
     const staged = await stage(env, session, {
       kind: 'expense', entity: 'units', entityId: unit.id, amount: b.amount,
@@ -73,9 +71,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     return json(staged, 202);
   }
   const id = crypto.randomUUID();
-  // parent_expense_id is optional: a line item (e.g. labour or parts under a
-  // maintenance rollup) points at its parent so the L2→L3 drill-down can nest it.
-  // Manually added monthly expenses leave it null and stay top-level.
   const now = nowIso();
   const saved = await transaction(env, async tx => {
     const row = await one<{ deduct_month: string; rolled: boolean }>(tx, `

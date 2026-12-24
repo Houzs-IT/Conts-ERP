@@ -1,7 +1,3 @@
-/** Airbnb's transaction history CSV (chew, 10 Nov 2026), parsed in the browser into objects keyed by its header row
- *  (src/lib/sheets.ts csvObjects) and turned here into rows for airbnb_transactions. Amounts in sen, dates YYYY-MM-DD.
- *  Pure: no database, so it is tested on its own (src/lib/airbnbRecon.test.mjs). */
-
 export const AIRBNB_HEADERS = ['Date', 'Type', 'Confirmation code', 'Amount', 'Paid out'] as const;
 
 export interface AirbnbTxn {
@@ -13,7 +9,6 @@ export interface AirbnbTxn {
   dedupeKey: string;
 }
 
-/** "10/29/2026" (Airbnb writes month/day/year) -> "2026-10-29". Blank -> null; anything else -> undefined. */
 export function usDate(v: unknown): string | null | undefined {
   const t = String(v ?? '').trim();
   if (!t) return null;
@@ -23,7 +18,6 @@ export function usDate(v: unknown): string | null | undefined {
   return Number.isNaN(Date.parse(`${iso}T00:00:00Z`)) ? undefined : iso;
 }
 
-/** "1,234.56", "-42.09", "RM 80" -> sen. Blank -> null; not a number -> undefined. */
 export function senOf(v: unknown): number | null | undefined {
   const t = String(v ?? '').trim().replace(/^RM\s*/i, '').replace(/,/g, '');
   if (!t) return null;
@@ -33,12 +27,9 @@ export function senOf(v: unknown): number | null | undefined {
 
 const text = (v: unknown) => { const t = String(v ?? '').trim(); return t ? t : null; };
 
-/** The same line uploaded twice (or in two files) is one transaction (chew: "duplicate 的不要录到两次"). Two lines of
- *  one file that read the same are both real, so the second is keyed "#2": uploading that file again still finds both. */
 export const dedupeKeyOf = (t: Pick<AirbnbTxn, 'txnDate' | 'type' | 'code' | 'amount' | 'paidOut' | 'referenceCode'>, nth = 1) =>
   [t.txnDate, t.type, t.code ?? '', t.amount, t.paidOut, t.referenceCode ?? ''].join('|') + (nth > 1 ? `#${nth}` : '');
 
-/** Rows of one file -> transactions, or the lines that could not be read. A file without Airbnb's columns is refused. */
 export function readAirbnbRows(rows: Record<string, unknown>[]): { txns: AirbnbTxn[]; errors: { line: number; message: string }[] } {
   const errors: { line: number; message: string }[] = [];
   const first = rows[0] ?? {};
@@ -78,9 +69,6 @@ export function readAirbnbRows(rows: Record<string, unknown>[]): { txns: AirbnbT
   return { txns, errors };
 }
 
-/** Each line's payout, in the order the file lists them: Airbnb writes a Payout line and then the lines it pays, so a
- *  line belongs to the nearest Payout above it. Returns the payout's dedupe key per line (null for a Payout line and a
- *  line above every payout). The key, not an id, so uploading the file again names the same payout. */
 export function payoutKeysOf(txns: Pick<AirbnbTxn, 'type' | 'dedupeKey'>[]): (string | null)[] {
   let current: string | null = null;
   return txns.map(t => {

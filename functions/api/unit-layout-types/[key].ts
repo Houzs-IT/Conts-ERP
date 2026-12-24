@@ -2,8 +2,6 @@ import { type Env, one, run, json, fail, audit, nowIso } from '../../_lib/db';
 import { requireSession } from '../../_lib/auth';
 import { layoutTypesReady } from '../../_lib/layoutTypes';
 
-/** PATCH /api/unit-layout-types/:key { label?, isActive? } — rename a Type, or hide / show it. A hidden Type is not
- *  offered for units any more, but the units that have it keep it and its prices. The key never changes. */
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

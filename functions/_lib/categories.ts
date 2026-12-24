@@ -1,5 +1,3 @@
-/** Product-category display master, ported from 2990's SCM (`categories`). */
-
 export interface CategoryRow {
   id: string; label: string; icon: string; tbc: number; hero_image_key: string | null; sort_order: number;
 }

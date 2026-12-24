@@ -9,7 +9,6 @@ const LIST_SQL = `
          r.status, r.vendor, r.notes, v.code AS vehicle_code, v.plate AS vehicle_plate
   FROM fleet_maintenance_records r JOIN vehicles v ON v.id = r.vehicle_id`;
 
-/** GET /api/fleet-health?vehicleId=&status=&search= */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -25,7 +24,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   return json({ generatedAt: nowIso(), data: rows.map(toFleetRecordPayload) });
 };
 
-/** POST /api/fleet-health — log a service / repair / inspection record. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

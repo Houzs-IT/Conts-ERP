@@ -1,18 +1,3 @@
-/**
- * AI Connector round 4 tools for The Conts (owner, 26 Nov 2026): unit_overview, leases_expiring, revenue_summary,
- * housekeeping_today, booking_pace, channel_mix, cancellations_summary, reviews_summary, vacancy_summary,
- * company_report and data_gaps. Called from mcpServer.ts callTool, which applies the rate limit and logs every call in
- * mcp_calls. The pure shaping is in mcpConts4.ts.
- *
- * RBAC: every read is ctx.read, the same readValue as erp_get (path gate, in-process GET AS THE PERSON, credential
- * fields stripped), so a tool sees exactly what that person's ERP screens show, including each endpoint's own money
- * hiding. There are no connector-only rules. A refused read is named plainly ("Your account does not have access to
- * ...") and the rest of the answer still comes back; when nothing at all can be read the call is an error. All reads of
- * one tool run in parallel, at most six (unit_overview: one search first, then three).
- *
- * Imports only pure modules (and types), so the tools themselves are unit-tested with a stand-in ERP
- * (src/lib/mcpConts4.test.mjs), including as a low-privilege account.
- */
 import type { Outcome, ReadValue, ToolCtx } from './mcpActionTools';
 import { myToday } from './mcpQuick';
 import { addDays } from './mcpMore';
@@ -32,8 +17,6 @@ const why = (what: string, r: ReadValue) => (r.ok ? '' : refused(r) ? `Your acco
 const val = (r: ReadValue) => (r.ok ? r.value : null);
 
 type Part = { what: string; r: ReadValue };
-/** An answer made of several reads: what could be read, plus `notIncluded` naming the rest; an error only when
- *  nothing at all could be read. */
 function partial(target: string, parts: Part[], body: () => Record<string, unknown>): Outcome {
   const failed = parts.filter(p => !p.r.ok);
   if (failed.length === parts.length) {
@@ -49,8 +32,6 @@ const periodOf = (args: Record<string, unknown>, today: string): Period | string
   const p = resolvePeriod(args, today);
   return 'error' in p ? p.error : p;
 };
-
-/* ---------- C2 unit_overview ---------- */
 
 async function unitOverview(c: ToolCtx, args: Record<string, unknown>): Promise<Outcome> {
   const today = myToday();
@@ -70,15 +51,12 @@ async function unitOverview(c: ToolCtx, args: Record<string, unknown>): Promise<
   const [detail, lettings, unpaid] = await Promise.all([
     c.read('/api/units/detail', { unitId }),
     c.read('/api/lettings', { unitId }),
-    // Direct guests still owing anywhere (oldest first); the unit's own are picked out by building and unit number.
     c.read('/api/reservations', { view: 'all', todo: 'unpaid', size: 100 }),
   ]);
   if (!detail.ok) return refuse(why('this unit', detail), detail.status, target, detail.note);
   return partial(target, [{ what: 'the unit record', r: detail }, { what: 'Agent to let (tenants)', r: lettings }, { what: 'Reservations (guests owing)', r: unpaid }],
     () => summariseUnit(c.origin, today, detail.value, val(lettings), val(unpaid), others));
 }
-
-/* ---------- C3 leases_expiring ---------- */
 
 async function leasesExpiring(c: ToolCtx, args: Record<string, unknown>): Promise<Outcome> {
   const today = myToday();
@@ -87,8 +65,6 @@ async function leasesExpiring(c: ToolCtx, args: Record<string, unknown>): Promis
   return partial(`leases:${days}d`, [{ what: 'Contracts (owner agreements)', r: contracts }, { what: 'Agent to let (tenancies)', r: lettings }],
     () => summariseLeases(today, days, c.origin, val(contracts), val(lettings)));
 }
-
-/* ---------- C4 revenue_summary ---------- */
 
 async function revenueSummary(c: ToolCtx, args: Record<string, unknown>): Promise<Outcome> {
   const today = myToday();
@@ -107,8 +83,6 @@ async function revenueSummary(c: ToolCtx, args: Record<string, unknown>): Promis
   return partial(target, parts, () => summariseRevenue(p, cur.value, val(prev), kpis ? val(kpis) : null));
 }
 
-/* ---------- C5 housekeeping_today ---------- */
-
 async function housekeepingToday(c: ToolCtx): Promise<Outcome> {
   const today = myToday();
   const [todayJobs, overdue, maint, dash] = await Promise.all([
@@ -122,11 +96,8 @@ async function housekeepingToday(c: ToolCtx): Promise<Outcome> {
   ], () => summariseHousekeeping(today, c.origin, val(todayJobs), val(overdue), val(maint), val(dash)));
 }
 
-/* ---------- C6 booking_pace ---------- */
-
 const PACE_PAGE = 1000;
 
-/** Live reservations with nights in [start, start + 90): one page of 1,000, a second when the first says there are more. */
 async function paceRows(c: ToolCtx, start: string): Promise<{ r: ReadValue; rows: Record<string, unknown>[]; truncated: boolean }> {
   const q = (page: number) => ({ view: 'all', st: LIVE_STATES, from: start, to: addDays(start, 89), size: PACE_PAGE, export: 1, page });
   const first = await c.read('/api/reservations', q(1));
@@ -154,8 +125,6 @@ async function bookingPace(c: ToolCtx): Promise<Outcome> {
     () => summarisePace(today, { label: 'now', start: today, asOf: today, rows: now.rows, truncated: now.truncated }, input(lm, monthAgo, 'a month ago'), input(ly, yearAgo, 'a year ago')));
 }
 
-/* ---------- C7 channel_mix ---------- */
-
 async function channelMix(c: ToolCtx, args: Record<string, unknown>): Promise<Outcome> {
   const today = myToday();
   const p = periodOf(args, today);
@@ -174,8 +143,6 @@ async function channelMix(c: ToolCtx, args: Record<string, unknown>): Promise<Ou
   return partial(target, parts, () => summariseChannelMix(p, per.filter(x => x.r.ok).map(x => ({ channel: x.channel, reply: val(x.r) })), val(prev), dash ? val(dash) : null));
 }
 
-/* ---------- C8 cancellations_summary ---------- */
-
 async function cancellations(c: ToolCtx, args: Record<string, unknown>): Promise<Outcome> {
   const today = myToday();
   const p = periodOf(args, today);
@@ -191,8 +158,6 @@ async function cancellations(c: ToolCtx, args: Record<string, unknown>): Promise
   ], () => summariseCancellations(p, c.origin, val(all), val(cancelled), val(prevAll), val(during)));
 }
 
-/* ---------- C9 reviews_summary ---------- */
-
 async function reviewsSummary(c: ToolCtx, args: Record<string, unknown>): Promise<Outcome> {
   const today = myToday();
   const p = periodOf(args, today);
@@ -207,8 +172,6 @@ async function reviewsSummary(c: ToolCtx, args: Record<string, unknown>): Promis
     () => summariseReviews(p, c.origin, now.value, val(prev), val(waiting)));
 }
 
-/* ---------- C11 vacancy_summary ---------- */
-
 async function vacancySummary(c: ToolCtx, args: Record<string, unknown>): Promise<Outcome> {
   const today = myToday();
   const days = Math.min(31, Math.max(1, Math.floor(Number(args.days) || 14)));
@@ -217,8 +180,6 @@ async function vacancySummary(c: ToolCtx, args: Record<string, unknown>): Promis
   return partial(`vacancy:${days}d`, [{ what: 'the Calendar', r: cal }, { what: 'Units (which are listed)', r: units }],
     () => summariseVacancy(today, days, c.origin, cal.value, val(units)));
 }
-
-/* ---------- company_report ---------- */
 
 async function companyReport(c: ToolCtx, args: Record<string, unknown>): Promise<Outcome> {
   const today = myToday();
@@ -247,7 +208,6 @@ async function companyReport(c: ToolCtx, args: Record<string, unknown>): Promise
       statementsAll: c.read('/api/statements', { period: 'all', pageSize: 1 }), reservations: res(p.from, p.to), prevReservations: res(p.previous.from, p.previous.to),
     });
   } else {
-    // A year: the Performance page's year to date (this year only), owner statements by month, reservations against last year.
     if (p.year !== today.slice(0, 4)) return refuse(`company_report for a year covers this year to date (${today.slice(0, 4)}). For an earlier year ask for each quarter, e.g. {period: "quarter", quarter: "${p.year}-q1"}.`, 400, target, 'unsupported year');
     const lyTo = `${Number(today.slice(0, 4)) - 1}${today.slice(4)}`.replace(/-02-29$/, '-02-28');
     Object.assign(named, {
@@ -265,8 +225,6 @@ async function companyReport(c: ToolCtx, args: Record<string, unknown>): Promise
   return partial(target, keys.map((k, i) => ({ what: NAMES[k], r: got[i] })), () => summariseContsReport(p, input));
 }
 
-/* ---------- D4 data_gaps ---------- */
-
 async function dataGaps(c: ToolCtx): Promise<Outcome> {
   const today = myToday();
   const [units, owners, reviews, cleaning, lettings] = await Promise.all([
@@ -279,7 +237,6 @@ async function dataGaps(c: ToolCtx): Promise<Outcome> {
   ], () => summariseGaps(today, c.origin, { units: val(units), owners: val(owners), reviews: val(reviews), cleaning: val(cleaning), lettings: val(lettings) }));
 }
 
-/** One of the tools above, or null when `name` is not one of them. */
 export async function runConts4Tool(name: string, args: Record<string, unknown>, c: ToolCtx): Promise<Outcome | null> {
   switch (name) {
     case 'unit_overview': return unitOverview(c, args);
@@ -297,7 +254,6 @@ export async function runConts4Tool(name: string, args: Record<string, unknown>,
   }
 }
 
-/** Which ERP reads each tool makes, for the docs and the PR's permission table (kept beside the code). */
 export const CONTS4_READS: Record<string, string[]> = {
   unit_overview: ['/api/search?kind=unit', '/api/units/detail', '/api/lettings?unitId', '/api/reservations?todo=unpaid'],
   leases_expiring: ['/api/contracts', '/api/lettings'],
@@ -314,7 +270,6 @@ export const CONTS4_READS: Record<string, string[]> = {
 
 const RO = { readOnlyHint: true, openWorldHint: false };
 const NO_ARGS = { type: 'object', properties: {}, additionalProperties: false };
-/** The `period` convention (mcpConts4.ts resolvePeriod). */
 export const PERIOD_PROPS = {
   period: { type: 'string', enum: [...PERIODS], description: 'today | week (Mon-Sun) | month | last_month | quarter | year | custom (from + to). Compared with the period before. Default: this month.' },
   month: { type: 'string', description: 'YYYY-MM: that month.' },

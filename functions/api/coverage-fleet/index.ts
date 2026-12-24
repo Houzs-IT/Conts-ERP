@@ -1,9 +1,6 @@
 import { type Env, all, json, nowIso, mytToday } from '../../_lib/db';
 import { requireSession } from '../../_lib/auth';
 
-/** GET /api/coverage-fleet — a read-only fleet coverage overview (2990's SCM Coverage & Fleet),
- *  drawn in Conts by aggregating vehicles + open maintenance, and drivers + today's leave.
- *  No new table; a live view over the fleet masters. */
 interface VRow { id: string; code: string; plate: string | null; vehicle_type: string | null; active: number; open_maint: number; overdue: number }
 interface DRow { id: string; driver_code: string; name: string; phone: string | null; active: number; on_leave: boolean | number }
 

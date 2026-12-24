@@ -1,37 +1,18 @@
-/**
- * Storage for AI Connector round 4d (morning brief + urgent alerts), migration 0397_mcp_brief_alerts.sql. Pure logic is
- * in mcpProactive.ts, the runs in mcpProactiveRun.ts.
- *
- *   mcp_brief_subscriptions  one row per person who saved the settings: brief on/off, time (HH:MM Malaysia), weekdays
- *                            or daily, alerts on/off, the random token in the email's unsubscribe link, last alert check.
- *   mcp_proactive_keys       the debounce / idempotency ledger: one row per person + key + Malaysia day. "brief" is a
- *                            key too, so a second tick on the same day cannot send a second brief
- *                            (INSERT ... ON CONFLICT DO NOTHING RETURNING = the claim).
- *   mcp_proactive_sends      the send log: who, what kind, how many items, the notification_log id, status. NEVER the
- *                            body or the subject.
- *
- * Migrations are applied by hand here (Apply migrations to production). Until 0397 is in, proactiveReady() is false:
- * the tick does nothing and says so, and the settings section on the AI Connector page says it is not set up yet.
- */
 import { type Env, all, one, run, nowIso } from './db';
 import { hasColumn } from './auth';
 import { randomToken } from './mcpStore';
 import { hasRealEmail } from './fieldPin';
 import { subscriptionFromRow, type Subscription } from './mcpProactive';
 
-/** Whether migration 0397 has been applied (remembered by hasColumn). */
 export const proactiveReady = (env: Env) => hasColumn(env, 'mcp_proactive_sends', 'id');
 
 const s = (r: Record<string, unknown>, ...k: string[]): string => { for (const x of k) if (r[x] !== undefined && r[x] !== null) return String(r[x]); return ''; };
-
-/* ---------- subscriptions ---------- */
 
 export async function getSubscription(env: Env, userId: string): Promise<Subscription | null> {
   const r = await one<Record<string, unknown>>(env, 'SELECT * FROM mcp_brief_subscriptions WHERE user_id = ?', userId);
   return r ? subscriptionFromRow(r) : null;
 }
 
-/** Insert or update; the unsubscribe token is made once and kept. */
 export async function saveSubscription(env: Env, sub: Subscription): Promise<void> {
   const now = nowIso();
   await run(env, `INSERT INTO mcp_brief_subscriptions (user_id, brief_enabled, brief_time, brief_days, alerts_enabled, unsub_token, created_at, updated_at)
@@ -41,13 +22,11 @@ export async function saveSubscription(env: Env, sub: Subscription): Promise<voi
   sub.userId, sub.briefEnabled ? 1 : 0, sub.briefTime, sub.briefDays, sub.alertsEnabled ? 1 : 0, randomToken(24), now, now);
 }
 
-/** The token in this person's unsubscribe link (made on first save). */
 export async function unsubscribeToken(env: Env, userId: string): Promise<string> {
   const r = await one<Record<string, unknown>>(env, 'SELECT unsub_token FROM mcp_brief_subscriptions WHERE user_id = ?', userId);
   return r ? s(r, 'unsub_token') : '';
 }
 
-/** A token can only ever be one of ours: base64url, the length randomToken(24) makes. */
 export const UNSUB_TOKEN_RE = /^[A-Za-z0-9_-]{32}$/;
 
 /** The unsubscribe link: brief AND alerts off for whoever holds this token (the token alone identifies the person; no
@@ -59,7 +38,6 @@ export async function unsubscribeWithToken(env: Env, token: string): Promise<str
   return r ? s(r, 'user_id') : null;
 }
 
-/** Who already holds `key` for `day`: one query (who got today's brief). */
 export async function usersWithKey(env: Env, key: string, day: string): Promise<Set<string>> {
   const rows = await all<Record<string, unknown>>(env, 'SELECT user_id FROM mcp_proactive_keys WHERE alert_key = ? AND day = ?', key, day);
   return new Set(rows.map(r => s(r, 'user_id')));
@@ -90,9 +68,6 @@ export async function markAlertChecked(env: Env, userId: string): Promise<void> 
   await run(env, 'UPDATE mcp_brief_subscriptions SET last_alert_check_at = ? WHERE user_id = ?', nowIso(), userId);
 }
 
-/* ---------- the debounce / idempotency ledger ---------- */
-
-/** key -> the latest day it was sent to this person, for these keys, since `sinceDay`. One query. */
 export async function sentKeys(env: Env, userId: string, keys: string[], sinceDay: string): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   const uniq = [...new Set(keys)];
@@ -104,8 +79,6 @@ export async function sentKeys(env: Env, userId: string, keys: string[], sinceDa
   return out;
 }
 
-/** Claim keys for today: returns only the keys THIS call inserted. A key already claimed today (another tick, a retry)
- *  comes back missing, so it is not sent twice. One statement. */
 export async function claimKeys(env: Env, userId: string, keys: string[], day: string): Promise<string[]> {
   const uniq = [...new Set(keys)];
   if (!uniq.length) return [];
@@ -117,18 +90,14 @@ export async function claimKeys(env: Env, userId: string, keys: string[], day: s
   return rows.map(r => s(r, 'alert_key'));
 }
 
-/** Give claims back (the email could not be built or queued: a later tick may retry today). */
 export async function releaseKeys(env: Env, userId: string, keys: string[], day: string): Promise<void> {
   if (!keys.length) return;
   await run(env, `DELETE FROM mcp_proactive_keys WHERE user_id = ? AND day = ? AND alert_key IN (${keys.map(() => '?').join(',')})`, userId, day, ...keys);
 }
 
-/* ---------- the send log (never the body) ---------- */
-
 export type SendKind = 'brief' | 'brief_test' | 'alert' | 'unsubscribe';
 export type SendStatus = 'sent' | 'queued' | 'failed' | 'skipped';
 
-/** One row per email (or unsubscribe). Never throws: a failed log line must not fail the send. */
 export async function logSend(env: Env, x: { userId: string; kind: SendKind; day: string; items: number; notificationId: string | null; status: SendStatus; note?: string }): Promise<void> {
   try {
     await run(env, 'INSERT INTO mcp_proactive_sends (id, user_id, kind, day, items, notification_id, status, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -145,7 +114,6 @@ export async function recentSends(env: Env, userId: string, limit = 10): Promise
   return rows.map(r => ({ at: s(r, 'created_at'), kind: s(r, 'kind'), items: Number(s(r, 'items')) || 0, status: s(r, 'status'), note: s(r, 'note') }));
 }
 
-/** The test brief's limit: one per person per 10 minutes, counted from the send log. */
 export async function lastTestAt(env: Env, userId: string): Promise<string | null> {
   const r = await one<Record<string, unknown>>(env, `SELECT max(created_at) AS at FROM mcp_proactive_sends WHERE user_id = ? AND kind = 'brief_test' AND status <> 'failed'`, userId);
   return r && r.at ? String(r.at) : null;

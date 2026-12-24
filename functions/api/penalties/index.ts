@@ -3,10 +3,9 @@ import { type Env, json, fail, audit } from '../../_lib/db';
 import { requireSession, isFieldRole } from '../../_lib/auth';
 import { hasPenalties, NOT_MIGRATED, listPenalties, penaltyInput, saveDraft, movePenalty, type Penalty } from '../../_lib/penalties';
 
-const MANAGE = ['management']; // everyone else follows their level in HR (functions/_lib/access.ts)
+const MANAGE = ['management'];
 export interface PenaltiesPayload { data: Penalty[] }
 
-/** GET /api/penalties — every worker penalty with its lines (HR > Employees > Worker Penalty). */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -16,8 +15,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   return json(payload);
 };
 
-/** POST /api/penalties { date, jobKind?, jobId?, reason, remarks?, lines, submit? } — a new penalty, saved as a draft or
- *  straight away submitted for approval (Hookka's "Save Draft" and "Save & Submit"). */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

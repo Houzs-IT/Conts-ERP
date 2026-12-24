@@ -2,20 +2,6 @@ import { moneySql } from './bookingMoney';
 import { tablesFor, sourceSql, sampleOf, type Tables } from './demo';
 import { countryJoin, countryWhere, parseCountries, countryName, countryNameSql, countriesNamed } from './guestCountry';
 
-/** The Bookings list: one place that turns the screen's URL (tab, to-do card, filters, searches, sort)
- *  into SQL, shared by the paged list, its CSV export and the single-booking read.
- *
- *  Five tabs, and every booking is in exactly one of them, so their counts add up to All. They go by the dates, not
- *  only the stored state: imported and channel reservations are never pressed Check in, so a stored "confirmed" whose
- *  check-in has passed is a guest staying now (owner, 18 Oct 2026; same rule as src/lib/bookingStatus.ts stayPhase):
- *    upcoming   check-in today or later and not checked in (Upcoming / Arriving soon), plus inquiries and pending
- *    inhouse    checked in, or check-in before today and checkout today or later (Currently hosting / Checking out)
- *    past       checked out, or the checkout date has passed
- *    cancelled  cancelled or no-show
- *    all
- *  Blocks and owner stays are not bookings and live on the calendar and the unit page, not here.
- *  The four to-do cards (arriving, departing, unpaid, payout) are filters on top of All, not tabs. */
-
 export const VIEWS = ['upcoming', 'inhouse', 'past', 'cancelled', 'all'] as const;
 export type View = typeof VIEWS[number];
 export const TODOS = ['arriving', 'departing', 'unpaid', 'payout'] as const;
@@ -38,8 +24,6 @@ const OTA = `r.channel IN ('airbnb','booking_com','agoda')`;
 
 const CHANNEL_LABEL = `CASE r.channel WHEN 'airbnb' THEN 'Airbnb' WHEN 'booking_com' THEN 'Booking.com' WHEN 'agoda' THEN 'Agoda'
   WHEN 'direct' THEN 'Direct' WHEN 'owner_stay' THEN 'Owner stay' ELSE 'Block' END`;
-// The status people read (docs/VOCABULARY.md), worked out from the stored state and the dates the same way as the
-// screens (src/lib/bookingStatus.ts stayPhase) and the unit's Reservations tab (functions/api/units/stays.ts).
 const phaseLabelSql = (today: string) => {
   const t = `'${today}'`, t1 = `('${today}'::date + 1)::text`;
   return `CASE WHEN r.state = 'cancelled' THEN 'Cancelled' WHEN r.state = 'no_show' THEN 'No-show'
@@ -53,9 +37,6 @@ export const STATES = ['inquiry', 'pending', 'confirmed', 'checked_in', 'checked
 
 export interface Schema { payoutCols: boolean; payments: boolean }
 
-/** FROM with the money join (left out only for counts that read no money) and the guest's country. `t` is where the
- *  reservations, guests and units are read from: the pos tables, or in Demo mode the combined views (functions/_lib/demo.ts).
- *  Exports never pass it. */
 export const fromSql = (s: Schema, money = true, t: Pick<Tables, 'reservations' | 'guests' | 'units'> = tablesFor(false)) => `FROM ${t.reservations} r
   LEFT JOIN ${t.guests} g ON g.id = r.guest_id
   JOIN ${t.units} u ON u.id = r.unit_id
@@ -75,7 +56,6 @@ export const columnsSql = (s: Schema, demo = false) => {
   ${m.expected} AS expected_payout, ${m.received} AS received, ${m.outstanding} AS outstanding`;
 };
 
-/** Today in Kuala Lumpur as YYYY-MM-DD. Interpolated into SQL, so it is built here, never taken from the request. */
 export function todayMyt() {
   return new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
 }
@@ -83,7 +63,6 @@ export function todayMyt() {
 const PAST = (t: string) => `(r.state = 'checked_out' OR r.check_out < ${t})`;
 const STAYING = (t: string) => `(r.state = 'checked_in' OR (r.check_in < ${t} AND r.state NOT IN ('inquiry','pending')))`;
 
-/** The WHERE clause of each tab. The four live tabs split every booking between them with no overlap. */
 export function viewWhere(v: View, today: string): string {
   const t = `'${today}'`;
   switch (v) {
@@ -95,47 +74,33 @@ export function viewWhere(v: View, today: string): string {
   }
 }
 
-/** The to-do cards. Unpaid and payout read what is still owed, so recording the money takes a booking off them. */
 export function todoWhere(t: Todo, today: string, s: Schema): string {
   const d = `'${today}'`;
   const owed = `${moneySql(s).outstanding} > 0`;
   switch (t) {
     case 'arriving': return `NOT ${BLOCK} AND NOT ${DEAD} AND r.state <> 'inquiry' AND r.check_in = ${d}`;
     case 'departing': return `NOT ${BLOCK} AND NOT ${DEAD} AND r.state <> 'inquiry' AND r.check_out = ${d}`;
-    // A direct guest who still owes money. Booking sites collect from their own guests, so they are not here.
     case 'unpaid': return `r.channel = 'direct' AND NOT ${DEAD} AND r.state <> 'inquiry' AND ${owed}`;
-    // A booking-site stay that has ended (or is ending today) and has not been fully paid out to us.
     case 'payout': return `${OTA} AND NOT ${DEAD} AND r.state <> 'inquiry' AND (r.state = 'checked_out' OR r.check_out <= ${d}) AND ${owed}`;
   }
 }
 
-/** Forward-looking tabs read soonest first; history tabs read newest first. */
 const DEFAULT_ASC: Record<View, boolean> = { upcoming: true, inhouse: true, past: false, cancelled: false, all: false };
 
-/** An ILIKE pattern that matches the text literally, wildcards included. */
 export const like = (s: string) => `%${s.replace(/[\\%_]/g, m => '\\' + m)}%`;
 
 const DIGITS_ONLY = /^[\d\s+()\-./]+$/;
 
-/** A typed phone number, however it is written (012-429 1909, +60 12-429 1909, 60124291909, 0065 9149 0674), as the
- *  digits after the 00 international prefix and the Malaysian country code or trunk 0; null when the text is not a
- *  phone number. Stored phones are compared the same way (phoneCoreSql). */
 export function phoneCore(s: string): string | null {
   if (!DIGITS_ONLY.test(s)) return null;
   const d = s.replace(/\D/g, '').replace(/^00/, '');
   return d.length >= 6 ? d.replace(/^(60|0)/, '') : null;
 }
-// No '?' in the pattern: the database helper numbers every '?' in the SQL as a parameter.
 export const phoneCoreSql = (col: string) => `regexp_replace(regexp_replace(COALESCE(${col}, ''), '[^0-9]', '', 'g'), '^(00){0,1}(60|0){0,1}', '')`;
 const PHONE_CORE = phoneCoreSql('g.phone');
 const PHONE_DIGITS = `regexp_replace(COALESCE(g.phone, ''), '[^0-9]', '', 'g')`;
 const REF_DIGITS = `regexp_replace(COALESCE(r.external_ref, ''), '[^0-9]', '', 'g')`;
 
-/** The search box, for what a guest says on the phone. Words are matched one by one in any order against the name,
- *  reference, phone, email, unit, building and country, so "tan wei" finds "Wei Ling Tan" and "Skyline D25" finds
- *  unit D25 in Skyline. Digits are a phone number in any format or a numeric reference (Booking.com, Agoda), with
- *  or without spaces; 4 or 5 digits are part of a phone number, a unit or part of a reference.
- *  `country`: the query has the guest country join (gc). */
 export function quickSearch(v: string, country = true): { sql: string; args: unknown[] }[] {
   const d = v.replace(/\D/g, '');
   const core = phoneCore(v);
@@ -160,9 +125,7 @@ export type FacetKey = typeof FACETS[number];
 
 export interface ListQuery {
   view: View; todo: Todo | null; today: string;
-  /** Searches and filters, without the tab or the to-do card. */
   where: string; args: unknown[];
-  /** The same without one filter, for that filter's counts (a channel's count ignores the channel picked). */
   whereExcept: (key: FacetKey) => { where: string; args: unknown[] };
   orderBy: string;
   page: number; pageSize: number;
@@ -176,13 +139,11 @@ export interface ListQuery {
 }
 
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
-/** Tabs that were split or renamed: old links still land somewhere sensible. */
 const OLD_VIEWS: Record<string, { view: View; todo?: Todo }> = {
   pending: { view: 'all', todo: 'unpaid' }, unpaid: { view: 'all', todo: 'unpaid' }, payout: { view: 'all', todo: 'payout' },
   arriving: { view: 'all', todo: 'arriving' }, blocks: { view: 'all' },
 };
 
-/** opts.cancelledAt: reservations.cancelled_at exists (migration 0124). */
 export function parseListQuery(url: URL, opts: { cancelledAt?: boolean } = {}): ListQuery {
   const sp = url.searchParams;
   const rawView = sp.get('view') ?? '';
@@ -190,11 +151,9 @@ export function parseListQuery(url: URL, opts: { cancelledAt?: boolean } = {}): 
   const view: View = old?.view ?? ((VIEWS as readonly string[]).includes(rawView) ? rawView as View : 'upcoming');
   const rawTodo = sp.get('todo') ?? '';
   const todo: Todo | null = (TODOS as readonly string[]).includes(rawTodo) ? rawTodo as Todo : old?.todo ?? null;
-  // A to-do card filters every booking, whatever tab was open.
   const viewFinal: View = todo ? 'all' : view;
   const today = todayMyt();
 
-  // Each condition remembers the filter it came from, so a filter's own counts can be worked out without it.
   const parts: { key: string; sql: string; args: unknown[] }[] = [];
   const add = (key: string, sql: string, a: unknown[] = []) => { parts.push({ key, sql, args: a }); };
   const searches: ListQuery['searches'] = {};
@@ -213,13 +172,11 @@ export function parseListQuery(url: URL, opts: { cancelledAt?: boolean } = {}): 
       case 'unit': add('unit', `(concat_ws(' ', u.unit_number, u.unit_code) ILIKE ? OR p.name ILIKE ?)`, [p, p]); break;
       case 'channel': add('channel', `(${CHANNEL_LABEL}) ILIKE ?`, [p]); break;
       case 'status': add('status', `(${phaseLabelSql(today)}) ILIKE ?`, [p]); break;
-      // Matches what the Stay column shows ("12 Oct") as well as ISO dates ("2026-10").
       case 'stay': add('stay', `(r.check_in || ' ' || r.check_out || ' ' || to_char(r.check_in::date, 'FMDD Mon YYYY') || ' ' || to_char(r.check_out::date, 'FMDD Mon YYYY')) ILIKE ?`, [p]); break;
       case 'gross': add('gross', `to_char(r.gross_booking_value / 100.0, 'FM999999990.00') ILIKE ?`, [like(v.replace(/[^0-9.]/g, ''))]); break;
     }
   }
 
-  // Filters: channels, buildings, statuses and countries (each a comma list), stays that touch a date range, nights.
   const list = (k: string) => (sp.get(k) ?? '').split(',').map(x => x.trim()).filter(Boolean).slice(0, 40);
   const channels = list('ch').filter(c => (CHANNEL_FILTERS as readonly string[]).includes(c));
   if (channels.length) add('ch', `r.channel IN (${channels.map(() => '?').join(', ')})`, channels);
@@ -234,8 +191,6 @@ export function parseListQuery(url: URL, opts: { cancelledAt?: boolean } = {}): 
   const to = ISO_DAY.test(sp.get('to') ?? '') ? sp.get('to')! : null;
   if (from) add('stay', 'r.check_out > ?', [from]);
   if (to) add('stay', 'r.check_in <= ?', [to]);
-  // Cancelled between two days ("Cancelled this month"): by the day it was cancelled, Malaysia time; a cancellation
-  // with no known date (imported, or cancelled before migration 0124) by its stay dates instead.
   const cancelledFrom = ISO_DAY.test(sp.get('cancelledFrom') ?? '') ? sp.get('cancelledFrom')! : null;
   const cancelledTo = ISO_DAY.test(sp.get('cancelledTo') ?? '') ? sp.get('cancelledTo')! : null;
   if (cancelledFrom || cancelledTo) {
@@ -250,7 +205,6 @@ export function parseListQuery(url: URL, opts: { cancelledAt?: boolean } = {}): 
   const nightsMin = intArg('nightsMin'), nightsMax = intArg('nightsMax');
   if (nightsMin !== null) add('nights', '(r.check_out::date - r.check_in::date) >= ?', [nightsMin]);
   if (nightsMax !== null) add('nights', '(r.check_out::date - r.check_in::date) <= ?', [nightsMax]);
-  // Guest total between two amounts in ringgit (the table's number filter).
   const rmArg = (k: string) => { const v = sp.get(k); const n = v === null || v === '' ? NaN : Number(v); return Number.isFinite(n) ? Math.round(n * 100) : null; };
   const grossMin = rmArg('grossMin'), grossMax = rmArg('grossMax');
   if (grossMin !== null) add('grossRange', 'r.gross_booking_value >= ?', [grossMin]);
@@ -262,7 +216,6 @@ export function parseListQuery(url: URL, opts: { cancelledAt?: boolean } = {}): 
   const orderBy = `${sortExpr ?? 'r.check_in'} ${asc ? 'ASC' : 'DESC'}, r.check_in ${asc ? 'ASC' : 'DESC'}, r.id`;
 
   const size = Number(sp.get('size'));
-  // export=1: the table's Export asks for every matching row in pages of up to 1,000 (src/lib/export.ts).
   const pageSize = sp.get('export') === '1' && Number.isInteger(size) && size >= 1 && size <= 1000 ? size : [25, 50, 100, 200].includes(size) ? size : 50;
   const page = Math.max(1, Math.min(10000, Math.floor(Number(sp.get('page')) || 1)));
 
@@ -294,7 +247,6 @@ export function toRow(r: any) {
     channelFee: Number(r.channel_fee), collectedRevenue: Number(r.collected_revenue),
     expectedPayout: Number(r.expected_payout ?? 0), received: Number(r.received ?? 0), outstanding: Number(r.outstanding ?? 0),
     createdAt: r.created_at,
-    // The money breakdown (migration 0052); null where the source left it blank.
     roomRevenue: numOrNull(r.room_revenue), cleaningFee: numOrNull(r.guest_cleaning_fee), extraFees: numOrNull(r.extra_fees),
     sst: numOrNull(r.sst_amount), tourismTax: numOrNull(r.tourism_tax), otaTax: numOrNull(r.ota_tax), deposit: numOrNull(r.deposit_collected),
   };

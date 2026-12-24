@@ -45,7 +45,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   }
   if (payout) {
     const text = (v: unknown) => (typeof v === 'string' ? v.trim() : v == null ? '' : null);
-    // A value still carrying the mask (or left blank) means "keep what is stored".
     const secret = (v: unknown) => { const t = text(v); return t === null ? null : t === '' || t.includes(MASK.charAt(0)) ? undefined : t; };
     if ('bankName' in b) {
       const v = text(b.bankName);
@@ -90,9 +89,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
       if (v === null) fields.email = 'Email does not look right. Check it, or leave it blank.';
       else if (!fields.email && v.toLowerCase() !== String(owner.email ?? '').toLowerCase()) {
         if (v && await one(env, 'SELECT 1 AS x FROM owners WHERE lower(email) = lower(?) AND id <> ?', v, id)) fields.email = 'Another owner already uses that email address.';
-        // The portal sign-in follows the owner's email (below), so it must be free among the logins too.
         else if (v && owner.user_id && await one(env, 'SELECT 1 AS x FROM users WHERE lower(email) = lower(?) AND id <> ?', v, owner.user_id)) fields.email = 'Another account already signs in with that email address.';
-        // email is NOT NULL on owners: no email is stored as ''.
         else { sets.push('email = ?'); args.push(v); before.email = owner.email || null; after.email = v || null; }
       }
     }
@@ -117,8 +114,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
 
   await run(env, `UPDATE owners SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`, ...args, nowIso(), id);
   await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'owner.update', entityTable: 'owners', entityId: id, before, after });
-  /* The owner's portal sign-in email follows the owner's email (owner, 24 Nov 2026), so the invited owner signs in with
-     the address the office now holds. A blank email leaves the login as it was. */
   if (typeof after.email === 'string' && after.email && owner.user_id) {
     await run(env, "UPDATE users SET email = ? WHERE id = ? AND role = 'owner'", after.email, owner.user_id);
     await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'user.email_follows_owner', entityTable: 'users', entityId: owner.user_id, before: { email: before.email ?? null }, after: { email: after.email } });
@@ -152,7 +147,6 @@ export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params
   const adjustments = await one<{ n: number }>(env, 'SELECT COUNT(*) AS n FROM owner_adjustments WHERE owner_id = ?', id);
   if (Number(adjustments?.n) > 0) return fail('HAS_ADJUSTMENTS', `${owner.display_name} has credits or charges on record and cannot be deleted.`, 409);
 
-  // The login exists only for this owner's portal access, so it goes with the record.
   if (owner.user_id) await run(env, "DELETE FROM users WHERE id = ? AND role = 'owner'", owner.user_id);
   await run(env, 'DELETE FROM owners WHERE id = ?', id);
 

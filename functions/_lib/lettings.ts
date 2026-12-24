@@ -1,6 +1,3 @@
-/** "Agent to let" (staff sheet UNIT, 17 Oct 2026): units we find a long-term tenant for on the owner's behalf. Each
- *  record is one search or one tenancy: looking for a tenant, rented (tenant, agreement dates, rent, our agent fee),
- *  or closed. A rented unit is flagged REMIND_DAYS before its agreement ends, so we can let it again for next year. */
 import { checkDate } from './validate';
 
 export const LETTING_STATUSES = ['looking', 'rented', 'closed'] as const;
@@ -14,7 +11,6 @@ export interface LettingInput {
 
 const sen = (v: unknown) => v == null || (Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 100_000_000);
 
-/** Field-keyed problems with the record as it would be saved (stored values overlaid with the change). */
 export function invalidLetting(m: LettingInput): Record<string, string> {
   const f: Record<string, string> = {};
   if (!(LETTING_STATUSES as readonly string[]).includes(m.status ?? '')) f.status = 'Pick looking for a tenant, rented or closed.';

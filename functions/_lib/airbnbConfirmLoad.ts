@@ -5,17 +5,9 @@ import { UNIT_SQL, termsFor, letByMonth, statementSettings, type Query, type Uni
 import { NET_FROM_MONTH, netOf, planLine, type Plan, type StayMoney } from './airbnbConfirm';
 import type { Line } from './airbnbRecon';
 
-/* Airbnb reconciliation, step 2: what planning a confirmation reads from the database, shared by the month view (the
-   confirm window lists the plan) and the confirmation itself (which plans again, from fresh figures). */
-
-/** A unit's owner, and how the owner's income follows a stay: a share contract's percentage, or null (fixed rent,
- *  master lease, a unit let by the month). `guarantee`: a share contract with a minimum, where a month the minimum was paid
- *  may not move with the stay. */
 export interface UnitOwner { unitId: string; ownerId: string; ownerName: string; unit: string; ownerPct: number | null; guarantee: boolean }
 export interface ConfirmContext { finals: Map<string, Set<string>>; units: Map<string, UnitOwner>; locked: Map<string, Set<string>>; o2Locked: Map<string, Set<string>> }
 
-/** For every unit of these lines, in three queries: the months whose owner statement is final (from Oct 2026), and its
- *  owner and current contract as the statements read it (termsFor). */
 export async function confirmContext(env: Env, lines: readonly Line[]): Promise<ConfirmContext> {
   const unitIds = [...new Set(lines.flatMap(l => l.stays.map(s => s.unitId)))];
   if (!unitIds.length) return { finals: new Map(), units: new Map(), locked: new Map(), o2Locked: new Map() };
@@ -46,18 +38,13 @@ export async function confirmContext(env: Env, lines: readonly Line[]): Promise<
 const moneyOf = (l: Line): StayMoney[] =>
   l.stays.map(s => ({ id: s.id, unitId: s.unitId, checkIn: s.checkIn, checkOut: s.checkOut, state: s.state, gross: s.gross ?? null, fee: s.fee ?? null }));
 
-/** Does confirming take a line to check to Airbnb's figure (chew on a refund after the payment: "每笔自己看")? */
 export const setsAirbnbFigure = (line: Line, setAmount: boolean) => setAmount && line.action === 'check' && line.newAmount != null;
 
-/** planLine with what the context read. */
 export function planWith(ctx: ConfirmContext, line: Line, today: string, setAmount = false): Plan {
   const l = setsAirbnbFigure(line, setAmount) ? { ...line, action: 'set_amount' as const } : line;
   return planLine(l, moneyOf(line), today, u => ctx.finals.get(u) ?? new Set(), u => ctx.units.get(u)?.ownerPct ?? null, u => ctx.locked.get(u) ?? new Set(), u => ctx.o2Locked.get(u) ?? new Set());
 }
 
-/** What the confirm window lists: each reservation before and after (its state, guest total and net) with the open
- *  months whose statement follows when generated again, and each owner's share for a month already final, with the
- *  statement it goes on. */
 export interface Preview {
   ok: boolean; message: string | null;
   changes: {

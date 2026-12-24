@@ -1,4 +1,3 @@
-/** Purchase Invoices, ported from 2990's SCM. Bills a GRN; paid via Payment Vouchers. */
 import { type Env, one, run, nowIso, mytToday } from './db';
 
 export const PI_STATUSES = ['POSTED', 'PARTIALLY_PAID', 'PAID', 'CANCELLED'] as const;

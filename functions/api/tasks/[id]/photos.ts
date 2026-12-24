@@ -3,9 +3,6 @@ import { isOnTask } from '../../../_lib/taskCleaners';
 import { requireSession, isFieldRole } from '../../../_lib/auth';
 import { mediaKind, type CleanStage } from '../../../_lib/media';
 
-/** POST /api/tasks/:id/photos — multipart `file`, a photo or a video, and optional `stage`: `after` (proof of work, the
- *  default) or `before` (how the unit was found, never required). Stored in R2 (binding MEDIA); without that binding
- *  the request is refused, not faked. An upload never completes the job: Mark complete is its own tap (owner, 2 Nov 2026). */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

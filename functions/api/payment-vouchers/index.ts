@@ -10,7 +10,6 @@ const LIST_SQL = `
          pv.status, pv.created_at, pv.updated_at, s.code AS supplier_code, s.name AS supplier_name
   FROM payment_vouchers pv JOIN suppliers s ON s.id = pv.supplier_id`;
 
-/** GET /api/payment-vouchers?status=&supplierId=&search= */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -29,7 +28,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   return json({ generatedAt: nowIso(), data: rows.map(toPvHeaderPayload) });
 };
 
-/** POST /api/payment-vouchers { supplierId, paymentDate?, method?, reference?, notes?, allocations[] } */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -66,8 +64,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const now = nowIso();
   const paymentDate = strOrNull(b.paymentDate) ?? mytToday();
 
-  // The number is the highest so far plus one, so two made at once can pick the same one: the second header insert
-  // then hits the unique number before anything is written, and simply takes the next number (isNumberClash).
   for (let attempt = 1; ; attempt++) {
     voucherNumber = await nextVoucherNumber(env);
     try {

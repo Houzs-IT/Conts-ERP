@@ -18,10 +18,6 @@ const pointDelta = (now: number, before: number): Delta => {
   return { value: Math.abs(v), unit: 'points', direction: v > 0 ? 'up' : v < 0 ? 'down' : 'flat', tone: v > 0 ? 'success' : v < 0 ? 'warning' : 'neutral' };
 };
 
-/** GET /api/analytics?range=3m|12m|ytd
- *  Definitions in functions/_lib/revenue.ts: gross booking value and nights split by night into each month;
- *  occupancy = booked nights / available nights of listed units; ADR = gross / booked nights; RevPAR = gross / available nights.
- *  Maintenance blocks, owner stays and cancellations are excluded. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -33,10 +29,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const today = todayMyt();
   const count = range === '3m' ? 3 : range === '12m' ? 12 : Number(today.slice(5, 7));
   const periods = monthsBack(today, count);
-  // The window we compare against: the same number of months straight before, or for year-to-date the same months last year.
   const before = range === 'ytd' ? periods.map(p => `${Number(p.slice(0, 4)) - 1}${p.slice(4)}`) : monthsBack(`${periods[0]}-01`, count + 1).slice(0, count);
 
-  // functions/_lib/revenue.ts: gross value and nights split by night into the months they fall in.
   const from = `${[periods[0], before[0]].sort()[0]}-01`, to = monthEndExclusive(periods[periods.length - 1]);
   const rows = await stayMonths(env, from, to);
   const listedIds = new Set((await all<{ id: string }>(env, `SELECT id FROM units WHERE is_listed = 1${await rentalOnly(env, 'units')}`)).map(u => u.id));
@@ -80,7 +74,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       adr: pctDelta(now.adr, prev.adr),
       revpar: pctDelta(now.revpar, prev.revpar),
     },
-    // The whole window, so the headline matches what the range buttons say.
     summary: {
       revenue: now.revenue, occupancy: Number(Math.min(100, now.occupancy).toFixed(1)),
       adr: Math.round(now.adr), revpar: Math.round(now.revpar), nights: now.nights, listedUnits: Number(listed),

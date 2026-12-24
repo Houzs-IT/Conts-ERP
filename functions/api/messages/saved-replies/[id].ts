@@ -11,7 +11,6 @@ async function guard(request: Request, env: Env) {
   return { session };
 }
 
-/** PATCH /api/messages/saved-replies/:id { title, body } */
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params }) => {
   const g = await guard(request, env);
   if (!g.session) return g.response;
@@ -26,7 +25,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   return json({ id, title: v.title, body: v.body, updatedAt: now });
 };
 
-/** DELETE /api/messages/saved-replies/:id — nothing else refers to a saved reply, so it simply goes. */
 export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params }) => {
   const g = await guard(request, env);
   if (!g.session) return g.response;

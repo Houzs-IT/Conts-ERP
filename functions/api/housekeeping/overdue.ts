@@ -30,7 +30,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const reason = typeof b?.reason === 'string' ? b.reason.trim().slice(0, 500) : '';
   if (action === 'cancel' && !reason) return fail('VALIDATION', 'Give a reason for cancelling.', 422, { reason: 'Say why these jobs are cancelled.' });
 
-  // Overdue by the one rule (src/lib/cleanOverdue.ts): past the next guest's check-in, or past the end of its day.
   const overdueIds = new Set((await overdueCleans(env, Date.now(), { ids })).map(t => t.id));
   const day = MYT_DATE('COALESCE(t.scheduled_for, t.due_at, t.created_at)');
   const tasks = await all<any>(env, `
@@ -66,7 +65,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       const closedIds = new Set(closedRows.map(r => r.id));
       for (const t of eligible) if (!closedIds.has(t.id)) skipped.push({ id: t.id, unitNumber: t.unit_number, reason: 'already done' });
       const closed = eligible.filter(t => closedIds.has(t.id));
-      // A stale job closed today must not call the unit Ready while a newer clean on it is still open.
       const unitIds = [...new Set(closed.map(t => t.unit_id).filter(Boolean))];
       const flipped = unitIds.length ? await all<{ id: string }>(env, `
         UPDATE units SET readiness = 'ready', updated_at = ? WHERE id IN (SELECT jsonb_array_elements_text(?::text::jsonb))

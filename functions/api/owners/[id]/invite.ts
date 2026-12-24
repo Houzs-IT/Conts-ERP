@@ -29,7 +29,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
     template: 'account.invited', recipient: owner.email, channel: 'email', ...buildInviteEmail({ subject: 'Your Conts owner portal', opening: `${session.fullName} created your owner portal account.`,
       email: owner.email, temporaryPassword: temp, signInUrl: signInUrlFor(request, 'owner'), audience: 'owner' }),
     entityTable: 'users', entityId: userId,
-    urgent: true, // transactional, like the staff invite: it must not wait for quiet hours to end at 08:00
+    urgent: true,
   });
   return json({ ok: true, userId, delivery: delivery.state, reason: delivery.reason }, 201);
 };

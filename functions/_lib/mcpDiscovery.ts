@@ -1,7 +1,6 @@
 /** AI Connector OAuth discovery documents (RFC 9728, RFC 8414), served at the site root by functions/.well-known and
  *  pointing at the endpoints under /api/mcp. Kept apart from mcpServer.ts so the discovery functions load nothing else. */
 
-/** The address the person used (erp.theconts.com, or a pages.dev address on staging): Pages serves the API itself. */
 export const originOf = (request: Request) => new URL(request.url).origin;
 
 export function protectedResourceMetadata(origin: string) {
@@ -22,7 +21,6 @@ export function authorizationServerMetadata(origin: string) {
   };
 }
 
-/** The discovery documents, for functions/.well-known. Nothing secret, so they may be read from anywhere. */
 export function discoveryResponse(request: Request, kind: 'resource' | 'server'): Response {
   const origin = originOf(request);
   const body = kind === 'resource' ? protectedResourceMetadata(origin) : authorizationServerMetadata(origin);

@@ -6,9 +6,6 @@ import { fillTemplate } from '../../../../src/lib/reviewRules';
 import { templateOut } from '../../../_lib/guestReviewSetup';
 
 
-/** GET /api/reviews/guest-templates — the texts public reviews of guests are written from, least used first.
- *  ?pick=<reservationId>: one template at random among the least used, filled with that guest's first name and unit,
- *  for the form's "Use a template" (it counts as a use). */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -27,7 +24,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   return json({ data: rows.map(templateOut) });
 };
 
-/** POST /api/reviews/guest-templates { title, body, active } — a new template. {guest} and {unit} are filled in. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

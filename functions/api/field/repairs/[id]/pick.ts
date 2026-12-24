@@ -3,9 +3,6 @@ import { requireSession } from '../../../../_lib/auth';
 import { hasAssigneeUser, hasTechnicianList, pickableFor, hasJobType, fieldVisibleSql } from '../../../../_lib/maintenance';
 import { repairNotice } from '../../../../_lib/notices';
 
-/** POST /api/field/repairs/:id/pick — a technician takes an open job nobody has. Only a job with no technician or
- *  contractor named can be taken; the office can still give it to someone else afterwards (PATCH assigneeName). Two
- *  technicians tapping at once: the first wins, the second is told it is gone. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

@@ -4,10 +4,6 @@ import { CLEAN_KINDS_SQL, LIVE_STAY_SQL } from './cleaning';
 import { bookingNotice } from './notices';
 import { cleaningCheckoutSql } from './lateCheckout';
 
-/* "Guest has left", one action for the staff tap (functions/api/housekeeping/guest-left.ts) and the automatic mark at
-   the checkout time (autoGuestLeft, run by the cron worker): the clean shows Ready to clean, the unit turns dirty, a
-   booking still Checked in moves to Checked out, the same audit rows and the same notice. */
-
 const DAY = MYT_DATE('COALESCE(t.scheduled_for, t.due_at, t.created_at)');
 
 export interface LeftTask { id: string; unit_id: string; state: string; kind: string; reservation_id: string | null; assignee_id: string | null; guest_left_at: string | null; day: string }
@@ -17,11 +13,6 @@ export interface LeftActor { id: string | null; label: string; source: 'web' | '
 export const leftTask = (env: Env, id: string) =>
   one<LeftTask>(env, `SELECT t.id, t.unit_id, t.state, t.kind, t.reservation_id, t.assignee_id, t.guest_left_at, ${DAY} AS day FROM tasks t WHERE t.id = ?`, id);
 
-/**
- * Marks the departing guest out. Given only a booking, its clean is found (its own, else the clean on that unit that
- * day) or a turnover is created. `leftAt` is the moment recorded: now for a tap; the checkout time, in +08:00 form, for
- * the automatic mark (the board tells the two apart by that form). Null when the clean is already finished.
- */
 export async function markGuestLeft(env: Env, input: { task: LeftTask | null; reservation: LeftBooking | null; actor: LeftActor; leftAt?: string; auto?: boolean }) {
   const now = nowIso();
   const { actor } = input;
@@ -49,13 +40,10 @@ export async function markGuestLeft(env: Env, input: { task: LeftTask | null; re
   }
   if (!task || task.state === 'resolved') return null;
 
-  // Only the first mark counts: a tap after the automatic one (or the other way round) changes nothing.
   const marked = await one<{ guest_left_at: string }>(env, `UPDATE tasks SET guest_left_at = COALESCE(guest_left_at, ?), updated_at = ? WHERE id = ? RETURNING guest_left_at`, input.leftAt ?? now, now, task.id);
   const leftAt = marked?.guest_left_at ?? input.leftAt ?? now;
-  // The unit needs cleaning now, unless someone is already at it or it is out of service.
   await run(env, `UPDATE units SET readiness = 'dirty', updated_at = ? WHERE id = ? AND readiness IN ('occupied','ready')`, now, task.unit_id);
 
-  // The departing booking, if it is still Checked in, is now Checked out.
   reservation ??= task.reservation_id
     ? await one<LeftBooking>(env, 'SELECT id, unit_id, state, check_out, check_out_time FROM reservations WHERE id = ?', task.reservation_id)
     : await one<LeftBooking>(env, `SELECT r.id, r.unit_id, r.state, r.check_out, r.check_out_time FROM reservations r WHERE r.unit_id = ? AND r.check_out = ? AND ${LIVE_STAY_SQL('r')} ORDER BY r.check_out_time DESC LIMIT 1`, task.unit_id, task.day);
@@ -64,25 +52,16 @@ export async function markGuestLeft(env: Env, input: { task: LeftTask | null; re
     const moved = await one(env, `UPDATE reservations SET state = 'checked_out', updated_at = ? WHERE id = ? AND state = 'checked_in' RETURNING id`, now, reservation.id);
     if (moved) {
       checkedOut = true;
-      // via stays 'cleaning.guest_left' so the board's Undo can put the booking back (guest-left.ts).
       await audit(env, { actorId: actor.id, actorLabel: actor.label, action: 'reservation.status', entityTable: 'reservations', entityId: reservation.id, before: { state: 'checked_in' }, after: { state: 'checked_out', via: 'cleaning.guest_left', ...(input.auto ? { auto: true } : {}) }, source: actor.source });
     }
   }
   await audit(env, { actorId: actor.id, actorLabel: actor.label, action: 'task.guest_left', entityTable: 'tasks', entityId: task.id, after: { guestLeftAt: leftAt, reservationId: reservation?.id ?? null, checkedOut, created, ...(input.auto ? { auto: true } : {}) }, source: actor.source });
-  // Whoever has the clean, and operations, learn the unit is free to clean (once per booking or clean).
   if (reservation) await bookingNotice(env, reservation.id, 'checked_out', actor.id);
   return { taskId: task.id, leftAt, checkedOut, created };
 }
 
 export interface DueDeparture { id: string; unit_id: string; state: string; check_out: string; check_out_time: string | null; out_at: string; late: boolean; task_id: string | null }
 
-/**
- * The departures due an automatic "Guest has left" at `now` (owner, 2 Nov 2026): checking out today (Malaysia), the
- * checkout time passed (the late checkout's when one is requested or paid, else the booking's, else the standard
- * checkout), and not marked yet: no mark on its clean, the booking not Checked out, the clean not finished, and nobody
- * pressed Undo on it (staff undoing the mark wins). A booking with no clean gets one only when the board would list it
- * as a checkout to plan (not an owner stay, no cancelled clean).
- */
 export async function dueDepartures(env: Env, now: number, limit = 40): Promise<DueDeparture[]> {
   const today = new Date(now + 8 * 3600e3).toISOString().slice(0, 10);
   const nowHm = new Date(now + 8 * 3600e3).toISOString().slice(11, 16);

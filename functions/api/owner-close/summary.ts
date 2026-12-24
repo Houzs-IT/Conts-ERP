@@ -9,12 +9,6 @@ import { lockMonthProblem, notReadyText } from '../../_lib/stageLocks';
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 const previousMonth = (m: string) => { const [y, n] = m.split('-').map(Number); return n === 1 ? `${y - 1}-12` : `${y}-${String(n - 1).padStart(2, '0')}`; };
 
-/** GET /api/owner-close/summary?month=2026-10 — the month's locks for the lock bars on the work pages (Airbnb
- *  reconciliation, Utility bills, Deductions; spec goal 5): per category how many of the units it lists are locked,
- *  the units whose Revenue waits for Airbnb reservations to be confirmed, how many Airbnb files the month has, why the
- *  month cannot be locked (if so), and what this person may do. Anyone who can open a page that shows a lock bar (the
- *  Unit report, Utility bills, Deductions or Airbnb reconciliation) reads it, and anyone with a lock power or Unlock a
- *  step (spec, builder check answers). Without a month: last month (MYT). */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

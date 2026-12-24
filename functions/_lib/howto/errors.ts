@@ -1,12 +1,6 @@
-/**
- * howto/errors.ts: real error messages the ERP shows, with what they mean and the fix. Each `match` is a fragment of
- * the message exactly as the handler returns it (functions/api/*, the engine's engine/backend/src) or the screen shows
- * it; src/lib/mcpHowto.test.mjs checks every fragment still exists in that code.
- */
 import type { HowToError } from './types';
 
 export const ERRORS: HowToError[] = [
-  // ── reservations ────────────────────────────────────────────────────────────
   { id: 'date-conflict', module: 'Reservations', match: 'This unit already has', keywords: ['blocked', 'clash', 'overlap'],
     meaning: 'Another reservation (or block) already holds some of those nights on that unit.',
     cause: 'functions/_lib/reservations.ts clashResponseBody: the dates overlap a live reservation of the same unit.',
@@ -47,7 +41,6 @@ export const ERRORS: HowToError[] = [
     fix: 'Void the receipt (with the reason) on the reservation, then remove the payment.' },
   { id: 'receipt-needs-payment', module: 'Reservations', match: 'Choose the payment the receipt is for.',
     meaning: 'A receipt is for one recorded guest payment.', cause: 'No payment was picked.', fix: 'Record the payment first, then press Issue receipt on it.' },
-  // ── operations ──────────────────────────────────────────────────────────────
   { id: 'job-assigned-else', module: 'Operations', match: 'That job is assigned to someone else.',
     meaning: 'A cleaner or technician tried to act on a job that is not theirs.', cause: 'Field staff only act on their own jobs.', fix: 'Ask the office to reassign the job.' },
   { id: 'cleaner-not-on-roster', module: 'Operations', match: 'A cleaner picked is not on the active roster.',
@@ -66,7 +59,6 @@ export const ERRORS: HowToError[] = [
     fix: 'Use a billing date in an open month, or ask someone with Unlock final to reopen the statement.' },
   { id: 'block-reason', module: 'Reservations', match: 'Add a note saying why the dates are held.',
     meaning: 'A block with the reason Other needs a note.', cause: 'Other is not self-explaining.', fix: 'Type a note, or pick Repair / Owner stay.' },
-  // ── owners / units / finance ─────────────────────────────────────────────────
   { id: 'owner-email-dup', module: 'Owners', match: 'An owner already uses that email address.',
     meaning: 'Another owner has that email.', cause: 'Owner emails are unique (portal login).', fix: 'Open the existing owner instead, or use another email.' },
   { id: 'owner-add-manage', module: 'Owners', match: 'Only management, finance and operations managers can add owners.',
@@ -95,7 +87,6 @@ export const ERRORS: HowToError[] = [
     meaning: 'The reservation is not from Airbnb.', cause: 'Booking.com and Agoda do not let hosts review guests.', fix: 'Only Airbnb reservations can be reviewed.' },
   { id: 'no-screen-access', module: 'System', match: 'Your role does not have access to this screen',
     meaning: 'Your role cannot open this screen.', cause: 'Management sets what each department and position can open under Users and roles.', fix: 'Ask management for access if you need it.' },
-  // ── Dream Crafter (engine) ──────────────────────────────────────────────────
   { id: 'reno-not-accepted', module: 'Sales (Dream Crafter)', match: 'Mark the quotation accepted before converting it.',
     meaning: 'Only an accepted quotation converts to a sales order.', cause: 'The quotation is draft or sent.', fix: 'Mark sent, then Accepted, then Convert to sales order.' },
   { id: 'reno-no-terms', module: 'Sales (Dream Crafter)', match: 'Add the payment terms.',

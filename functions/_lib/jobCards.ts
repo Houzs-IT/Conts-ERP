@@ -1,12 +1,6 @@
 import { type Env, one } from './db';
 import { CATEGORIES } from './maintenance';
 
-/**
- * Job cards (HR > Employees > Standard Times): the standard minutes one job should take. Cleaners have Basic and Deep
- * clean; technicians have one card per repair category. Every card is 0 until the office decides its time, and a card
- * at 0 is left out of efficiency. Saved as one settings row, as the maintenance approval rules are.
- */
-
 export const JOB_MINUTES_KEY = 'hr.jobCardMinutes';
 export const MAX_JOB_MINUTES = 24 * 60;
 

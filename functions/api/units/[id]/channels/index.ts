@@ -4,7 +4,6 @@ import { channexPropertyGroupId, channexCreateHotelChannel, channexActivateChann
 import { linkedUnitFor, channexRefused, OTA_LABEL } from '../../../../_lib/channexChannels';
 import { ensureOtaRatePlans } from '../../../../_lib/channexSync';
 
-/** GET /api/units/:id/channels — the unit's OTA connections made through Channex. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -14,11 +13,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
   return json({ data: rows.map(r => ({ id: r.id, ota: r.ota, externalId: r.external_id, room: r.external_room, rate: r.external_rate, title: r.title, connectedAt: r.created_at })) });
 };
 
-/** POST /api/units/:id/channels { ota: 'booking_com'|'agoda', hotelId, roomId, roomTitle, rateId, rateTitle }
- *  Connects the unit to the chosen room and rate of a Booking.com or Agoda hotel: creates the Channex
- *  channel with the unit's rate plan mapped, activates it (Channex then pushes the unit's availability
- *  and prices), and loads the bookings that already exist on the OTA. If activation fails, the new
- *  channel is deleted again so nothing half-connected is left behind. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }) => {
   const gate = await linkedUnitFor(request, env, String(params.id));
   if ('response' in gate) return gate.response;
@@ -33,7 +27,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   // vocab-ok: OTA_LABEL is a code name; the text shows the channel name
   if (await one(env, 'SELECT 1 AS x FROM channex_channels WHERE unit_id = ? AND ota = ?', unit.id, ota)) return fail('CONFLICT', `This unit is already connected to ${OTA_LABEL[ota]}.`, 409);
 
-  // The channel is mapped to this OTA's own rate plan, so it carries this OTA's price.
   let ratePlanId: string | undefined;
   try { ratePlanId = (await ensureOtaRatePlans(env, unit.id))?.ratePlans[ota]; }
   catch (e) { return fail('CHANNEX_REFUSED', e instanceof Error ? e.message : 'Channex refused the rate plan.', 502); }
@@ -64,7 +57,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   const id = crypto.randomUUID();
   await run(env, `INSERT INTO channex_channels (id, unit_id, ota, channex_channel_id, external_id, external_room, external_rate, title, created_by, created_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, unit.id, ota, channelId, hotelId, String(b.roomTitle ?? b.roomId), String(b.rateTitle ?? b.rateId), `${OTA_LABEL[ota]} hotel ${hotelId}`, session.userId, nowIso());
-  // A unit sold on a booking site is listed: it counts in occupancy and the dashboard from here on.
   await run(env, 'UPDATE units SET is_listed = 1, updated_at = ? WHERE id = ? AND is_listed = 0', nowIso(), unit.id);
   await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'channel.connect', entityTable: 'units', entityId: unit.id, after: { ota, hotelId, channelId, room: b.roomId, rate: b.rateId, bookingsLoadRequested: load.ok } });
   return json({ id, channelId, bookingsLoadRequested: load.ok }, 201);

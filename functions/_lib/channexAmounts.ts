@@ -16,7 +16,6 @@ export function bookingAmounts(a: { amount?: unknown; ota_commission?: unknown; 
   const amountSen = sen(a.amount ?? roomAmount ?? 0);
   const commissionSen = sen(a.ota_commission);
   const airbnb = /airbnb/i.test(String(a.ota_name ?? ''));
-  // Airbnb's amount is the payout, so its fee comes on top; another site's amount already includes it.
   if (commissionSen > 0) return { grossSen: airbnb ? amountSen + commissionSen : amountSen, feeSen: commissionSen, source: 'commission' };
   if (airbnb) {
     const fee = /Host Fee:\s*(-?\d+(?:\.\d+)?)/i.exec(String(a.notes ?? ''));

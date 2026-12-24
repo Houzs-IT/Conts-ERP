@@ -3,9 +3,6 @@ import { requireSession } from '../../_lib/auth';
 import { holidaysReady, HOLIDAYS_NOT_MIGRATED, mayEditHolidays, MALAYSIA_HOLIDAYS } from '../../_lib/holidays';
 import { requeueForHolidays } from '../../_lib/holidayQueue';
 
-/** POST /api/holidays/load { year, dryRun? } — adds the built-in starting list of Malaysia's national holidays for a
- *  year (functions/_lib/holidays.ts MALAYSIA_HOLIDAYS) as all-state staff days off. A date already on the list for all
- *  states is left as it is. dryRun answers what would be added, for the screen to show before saving. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

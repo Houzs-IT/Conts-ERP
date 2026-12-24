@@ -3,13 +3,11 @@ import { type Env, one, run, json, fail, audit } from '../../_lib/db';
 import { requireSession } from '../../_lib/auth';
 import { hasPenalties, NOT_MIGRATED, listPenalties, penaltyInput, saveDraft, movePenalty } from '../../_lib/penalties';
 
-const MANAGE = ['management']; // everyone else follows their level in HR (functions/_lib/access.ts)
+const MANAGE = ['management'];
 
 const head = (env: Env, id: string): Promise<{ status: string; penalty_no: string } | null> =>
   one(env, 'SELECT status, penalty_no FROM worker_penalties WHERE id = ?', id);
 
-/** PUT /api/penalties/:id { ...penalty, submit? } — change a draft (and submit it). A submitted or approved penalty is
- *  changed by rejecting or revoking it first, as on Hookka. */
 export const onRequestPut: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -37,7 +35,6 @@ export const onRequestPut: PagesFunction<Env> = async ({ request, env, params })
   return json({ data: saved });
 };
 
-/** DELETE /api/penalties/:id — throw away a draft. */
 export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

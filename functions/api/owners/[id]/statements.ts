@@ -2,8 +2,6 @@ import { type Env, all, json, fail, nowIso } from '../../../_lib/db';
 import { requireSession } from '../../../_lib/auth';
 import { can } from '../../../_lib/access';
 
-/** GET /api/owners/:id/statements — that owner's statement history, newest first. hasUnits: built by the workbook
- *  rules, so it has unit figures and an Owner Income Report (months paid before Property OS carry only the payout). */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

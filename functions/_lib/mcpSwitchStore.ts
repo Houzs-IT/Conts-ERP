@@ -12,7 +12,6 @@ import {
   type HistoryRow, type Readiness, type SwitchStore,
 } from './mcpSwitches';
 
-/** Every switch change waits for the one before it (released when its transaction ends). */
 const LOCK_SQL = "SELECT pg_advisory_xact_lock(hashtext('pos.ai_connector.switches'))";
 const UPSERT_SQL = 'INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at';
 
@@ -38,7 +37,6 @@ export async function switchReadiness(env: Env): Promise<Readiness> {
   return { actions, named: actions && await writeKindsReady(env), catalog: actions && await changeReady(env) };
 }
 
-/** The overview's `actions` (functions/api/ai-connector/admin/overview.ts and the switch routes' replies). */
 export async function readActionsState(env: Env) {
   const ready = await switchReadiness(env);
   const on = new Set<string>();
@@ -55,7 +53,6 @@ export async function readActionsState(env: Env) {
 const HISTORY_ACTIONS = [SWITCH_AUDIT_ACTION, ...OLD_SWITCH_AUDIT_ACTIONS];
 const HISTORY_WHERE = `entity_table = 'settings' AND action IN (${HISTORY_ACTIONS.map(() => '?').join(', ')})`;
 
-/** One page of Change history, newest first. */
 export async function readSwitchHistory(env: Env, page: number) {
   const [rows, total] = await Promise.all([
     all<HistoryRow>(env, `SELECT id, occurred_at, actor_label, entity_id, before_state, after_state FROM audit_log

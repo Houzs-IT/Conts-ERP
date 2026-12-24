@@ -4,7 +4,6 @@ import { requireSession, isFieldRole } from '../../../../../../_lib/auth';
 import { forwardClaims } from '../../../../../../_lib/claimsForward';
 import { knownInvoice } from '../../../../../../_lib/cleaningBilling';
 
-/** GET /api/housekeeping/cleaning-invoices/:id/payments/:paymentId/slip — the client's transfer slip, as the engine keeps it. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

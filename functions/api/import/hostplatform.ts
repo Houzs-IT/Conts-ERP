@@ -17,9 +17,7 @@ import {
  * Channex. Guest details never go into the audit log: one audit row per request, counts only.
  */
 
-// A bulk import rewrites units, reservations and expenses, so it takes Full on Integrations (management always has it).
 const allowed = (s: Session) => can(s, 'integrations', 'full');
-// Every write of an import is recorded with source 'import' (runAsImport, db.ts).
 const dbFor = (env: Env): Db => ({
   all: (sql, ...args) => runAsImport(() => all(env, sql, ...args)) as never,
   run: (sql, ...args) => runAsImport(() => run(env, sql, ...args)),
@@ -84,7 +82,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       case 'fix_locations': result = await fixLocations(db, now); break;
       case 'fix_guests': result = await splitCollapsedGuests(db, now); break;
       case 'workbook_payouts': {
-        // The whole OWNER PAYOUT sheet in one request: an owner's units are summed into one statement per month.
         const m = mapPayoutHistory(rows, list('report'), today);
         result = await importPayoutHistory(db, m.months, now);
         result.errors.unshift(...m.errors); result.skippedRows.unshift(...m.skipped); result.notes.push(...m.notes);
@@ -93,7 +90,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     }
     result.skipped = result.errors.length + result.skippedRows.length;
   } catch (e) {
-    // One statement per table, so a failure leaves the tables written before it in place; re-running is safe.
     const message = e instanceof Error ? e.message : String(e);
     await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: `import.hostplatform.${kind}.failed`, entityTable: 'import', entityId: kind, after: { rows: rows.length, error: message.slice(0, 300) } }).catch(() => {});
     return fail('IMPORT_FAILED', `This part of the import was not saved: ${message.slice(0, 300)}`, 500);

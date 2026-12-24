@@ -7,7 +7,6 @@ import { validatePayment, insertPayment, clean } from '../../../_lib/bookingPaym
 import { approvalsEnabled, submit } from '../../../_lib/approvals';
 import { paymentIncomeNotice } from '../../../_lib/lockGuards';
 
-/** GET /api/reservations/:id/payments — the money received against one booking, oldest first. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -19,9 +18,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
   return json({ data: rows.map(toPayment) });
 };
 
-/** POST /api/reservations/:id/payments { amount (sen), receivedOn, method?, reference?, kind?, note? }
- *  Records money received: a guest paying a direct booking, a booking site's payout, or a refund going back.
- *  The booking leaves "Direct unpaid" / "Payout pending" once nothing is outstanding. Audited. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -47,8 +43,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
       const msg = held > 0 ? `A refund can be at most what was received: ${rmText(held)}.` : 'Nothing has been received on this reservation, so there is nothing to refund.';
       return fail('VALIDATION', msg, 422, { amount: msg });
     }
-    // With approvals on, money going back to a guest waits for a second person (functions/_lib/approvals.ts), and the
-    // reason goes to them. Off, the approval executor records the refund at once.
     const on = await approvalsEnabled(env);
     const reason = clean(b.reason, 500) ?? clean(b.note, 500) ?? (on ? null : 'Refund');
     if (!reason) return fail('VALIDATION', 'Say why the guest is refunded. It goes to the person who approves it.', 422, { reason: 'Say why the guest is refunded.' });

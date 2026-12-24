@@ -4,12 +4,9 @@ import { requireSession } from '../../_lib/auth';
 import { can } from '../../_lib/access';
 import { CHANNEL_LABEL } from '../../_lib/hostplatformImport';
 
-/** Where the month's reservations come from: each channel's share of gross value, split by night into the month to
- *  date, the same rows and rule as the KPI tiles (functions/_lib/revenue.ts). Shares are of value, not of count. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
-  // Money by channel is management's, like the money KPI tiles; others get the card empty rather than an error.
   if (!(session.manage || can(session, 'finance', 'view'))) return json({ generatedAt: new Date().toISOString(), channels: [] });
 
   const url = new URL(request.url);

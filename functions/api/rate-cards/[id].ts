@@ -19,7 +19,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
   return json({ data: { ...toCardPayload(card), rules: rules.map(toRulePayload) } });
 };
 
-/** PATCH — update the card envelope, and when `rules` is present, REPLACE all its rules. */
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -58,7 +57,7 @@ export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params
   const id = String(params.id);
   const cur = await one<{ name: string }>(env, 'SELECT name FROM delivery_rate_cards WHERE id = ?', id);
   if (!cur) return fail('NOT_FOUND', 'That rate card does not exist.', 404);
-  await run(env, 'DELETE FROM delivery_rate_cards WHERE id = ?', id); // rules cascade
+  await run(env, 'DELETE FROM delivery_rate_cards WHERE id = ?', id);
   await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'rate_card.delete', entityTable: 'delivery_rate_cards', entityId: id, before: { name: cur.name } });
   return new Response(null, { status: 204 });
 };

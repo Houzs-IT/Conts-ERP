@@ -37,8 +37,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
     template: 'account.invited', recipient: user.email, channel: 'email', ...buildInviteEmail({ subject: 'Your Conts owner portal', opening: `${session.fullName} re-sent your owner portal invitation.`,
       email: user.email, temporaryPassword: temp, signInUrl: signInUrlFor(request, 'owner'), audience: 'owner' }),
     entityTable: 'users', entityId: user.id,
-    // Every resend carries a new password, so it is a new message: the default hourly key would skip a second
-    // resend within the hour and leave the owner holding a password that no longer works.
     idempotencyKey: crypto.randomUUID(),
     urgent: true,
   });

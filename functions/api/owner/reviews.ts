@@ -3,9 +3,6 @@ import { requireSession } from '../../_lib/auth';
 import { ownerFor } from '../../_lib/ownerScope';
 import { ownerReviews } from '../../_lib/ownerReviews';
 
-/** GET /api/owner/reviews?unitId=&page=1&pageSize=20 — guest reviews of the owner's own units, newest first, with the
- *  average on each channel's scale and, for one unit, its category averages (functions/_lib/ownerReviews.ts). Owners
- *  see only their units; finance and management may pass ?ownerId=. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

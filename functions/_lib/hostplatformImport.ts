@@ -1,17 +1,9 @@
-/** Moving off HostPlatform: maps its CSV exports, and the owner's own operations workbook, onto the
- *  Property OS tables. Pure functions only (no database, no Worker APIs) so the browser preview, the
- *  server and the test script all run the same mapping. The SQL lives in hostplatformImportDb.ts.
- *
- *  Every id is derived from the source (HostPlatform key, booking code, workbook unit id ...), so running
- *  the same file twice updates the rows the first run created instead of adding new ones. */
-
 import type { HpReservation } from './hostplatform';
 import { realNamePart } from './guestName';
 
 export type Row = Record<string, unknown>;
 export interface RowError { row: number | string; reason: string }
 
-/** Only these columns leave the browser. The exports also carry identity-card and card numbers. */
 export const LISTING_COLUMNS = [
   'Key', 'Unit Name', 'Property Name', 'Room Type', 'Longitude', 'Latitude', 'Street', 'city', 'State', 'ZipCode',
   'Country Code', 'Owner', 'Parent Unit', 'Currency', 'Weekday Price', 'Weekend Price', 'Created At',
@@ -28,27 +20,21 @@ export const RESERVATION_COLUMNS = [
   'Extra Guest Fee', 'Early Check-in Fee', 'Late Check-out Fee', 'Shuttle Fee', 'Transportation Fee', 'Breakfast Fee', 'Lunch Fee', 'Dinner Fee', 'Other Fee', 'Add-ons', 'Total Service Fee',
 ];
 export const EXTRA_FEE_COLUMNS = ['Extra Guest Fee', 'Early Check-in Fee', 'Late Check-out Fee', 'Shuttle Fee', 'Transportation Fee', 'Breakfast Fee', 'Lunch Fee', 'Dinner Fee', 'Other Fee', 'Add-ons', 'Total Service Fee'];
-/** reservations columns from migration 0052 that the HostPlatform export fills. */
 export const RESERVATION_MONEY_COLUMNS = [
   'room_revenue', 'guest_cleaning_fee', 'extra_fees', 'sst_amount', 'tourism_tax', 'ota_tax', 'deposit_collected', 'deposit_refunded',
   'payment_method', 'rate_plan', 'guest_nationality',
 ] as const;
 
-/** Workbook sheets the import reads. Everything else in the file (including the login sheet) is never read. */
 export const WORKBOOK_SHEETS = {
   units: 'Unit资料', splits: '分成', pool: '水池', airbnb: '订单数据', cleaning: '清洁记录', cleaningPrices: '清洁单价',
   water: '水费', electricity: '电费', internet: '网络费', sewerage: 'INDAH WATER', misc: '杂费扣款',
   payouts: 'OWNER PAYOUT', report: '整体报告',
 } as const;
-/** Column names the import screen reads directly (the workbook is in Chinese; these never show on screen). */
 export const WORKBOOK_KEY = { airbnbConfirmation: '确认码' } as const;
-/** Header row per sheet (1-based); 水池 has a title line above its header. */
 export const WORKBOOK_HEADER_ROW: Record<string, number> = { '水池': 2 };
-/** Workbook columns that are sent to the server, per sheet. */
 export const WORKBOOK_COLUMNS: Record<string, string[]> = {
   'Unit资料': ['Listing名称', 'Unit编号', '房东/业主', '地址', '分成', 'IC', 'LONGTERM/PROFIT SHARING', 'PACKAGE', 'BANK AC', 'BANK NAME', 'BANK HOLDER NAME', 'GRR', '合约开始日期', '合约结束日期', '电费账号', '网络账号', 'INDAH WATER账号', 'DEBT AMOUNT', 'CONTRACT', 'SALES ORDER', 'STAMPING', 'Miscellaneous Charges'],
   '分成': ['UNIT', 'OWNER%', 'MANAGE PAYOUT%', 'AGENT%'],
-  // 水池 holds four tables one under the other; poolSheetRows() splits them and keys the month tables by JAN..DEC.
   '水池': ['Unit', '每月最低拿到（保底）', '全年租金（GRR）', '合约开始', '合约结束', 'JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'],
   '订单数据': ['确认码', '入住日期', '退房日期', '晚数', 'Listing名称', 'Unit编号', '金额(Amount)', '服务费(Service fee)', '总收入(Gross earnings)', '数据来源',
     '已支付(Paid out)', '快速支付费(Fast pay)', '清洁费(Cleaning fee)', 'Airbnb税费(Tax)'],
@@ -63,22 +49,16 @@ export const WORKBOOK_COLUMNS: Record<string, string[]> = {
   // vocab-ok: exact column header in the owner workbook, matched by the import
   '整体报告': ['LONG TERM', 'TOTAL REVENUE', 'ALL CLEANING TOTAL', 'UTILITIES', 'ADDITIONAL DEDUCTION', 'MISCELLANEOUS CHARGES', 'TOTAL DEDUCTION', 'GP', 'OWNER PAYOUT'],
 };
-/** The year the workbook's JAN..DEC utility columns belong to. */
 export const WORKBOOK_YEAR = 2026;
 
 export const IMPORT_KINDS = ['listing', 'reservations', 'workbook_units', 'workbook_airbnb', 'workbook_cleaning', 'workbook_expenses', 'workbook_payouts', 'fix_locations', 'fix_guests'] as const;
 export type ImportKind = typeof IMPORT_KINDS[number];
 export const MAX_ROWS_PER_REQUEST = 600;
 
-/* ------------------------------------------------------------------ */
-/* Small value helpers                                                 */
-/* ------------------------------------------------------------------ */
-
 export const str = (v: unknown): string => {
   if (v === null || v === undefined) return '';
   return String(v).replace(/\s+/g, ' ').trim();
 };
-/** '-', 'N/A' and blanks are HostPlatform's and the workbook's ways of saying "nothing". */
 export const opt = (v: unknown): string | null => {
   const s = str(v);
   return s === '' || s === '-' || /^n\/?a$/i.test(s) ? null : s;
@@ -90,11 +70,8 @@ export const num = (v: unknown): number | null => {
   const n = Number(s.replace(/,/g, '').replace(/^RM\s*/i, ''));
   return Number.isFinite(n) ? n : null;
 };
-/** Ringgit to integer sen. */
 export const sen = (v: unknown): number | null => { const n = num(v); return n === null ? null : Math.round(n * 100); };
-/** Sen, never below zero; null when blank. */
 const nonNeg = (v: unknown): number | null => { const n = sen(v); return n === null ? null : Math.max(0, n); };
-/** The sum of several money columns in sen; null only when every one of them is blank. */
 const sumSen = (r: Row, cols: string[]): number | null => {
   const vals = cols.map(c => nonNeg(r[c])).filter((x): x is number => x !== null);
   return vals.length ? vals.reduce((a, b) => a + b, 0) : null;
@@ -102,7 +79,6 @@ const sumSen = (r: Row, cols: string[]): number | null => {
 
 export const slug = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'x';
 
-/** 64-bit FNV-1a, hex. Deterministic ids for rows that have no id of their own (guests, misc charges). */
 export function hash(s: string): string {
   let h1 = 0x811c9dc5, h2 = 0x01000193 ^ 0x5bd1e995;
   for (let i = 0; i < s.length; i++) {
@@ -118,7 +94,6 @@ const MONTHS: Record<string, number> = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5,
 const pad = (n: number) => String(n).padStart(2, '0');
 const MONTH_COLS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 
-/** A date as YYYY-MM-DD from an ISO string, a 'DD-Mon-YYYY' string or an Excel serial number. */
 export function toDate(v: unknown): string | null {
   if (typeof v === 'number' && Number.isFinite(v) && v > 20000 && v < 80000) {
     return new Date(Math.round((v - 25569) * 86400000)).toISOString().slice(0, 10);
@@ -134,7 +109,6 @@ export function toDate(v: unknown): string | null {
   return null;
 }
 
-/** HostPlatform's '08-Oct-2026 05:45 PM' (Kuala Lumpur time) as a UTC ISO timestamp. */
 export function hpTimestamp(v: unknown): string | null {
   const m = /^(\d{1,2})-([A-Za-z]{3})-(\d{4})\s+(\d{1,2}):(\d{2})\s*(AM|PM)$/i.exec(str(v));
   if (!m || !MONTHS[m[2].toLowerCase()]) return null;
@@ -144,7 +118,6 @@ export function hpTimestamp(v: unknown): string | null {
   return new Date(utc).toISOString();
 }
 
-/** An Excel time (fraction of a day) or a 'HH:MM' string as 'HH:MM'. Anything else ("Night", "4:30-5:30PM") is null. */
 export function toTime(v: unknown): string | null {
   if (typeof v === 'number' && v >= 0 && v < 1) {
     const mins = Math.round(v * 1440);
@@ -154,10 +127,8 @@ export function toTime(v: unknown): string | null {
   return m ? `${pad(Number(m[1]))}:${m[2]}` : null;
 }
 
-/** Today's date in Kuala Lumpur (UTC+8, no daylight saving). */
 export const todayInKL = (now = Date.now()) => new Date(now + 8 * 3600000).toISOString().slice(0, 10);
 
-/** Where a stay is today: past, in progress or ahead. Cancellations are decided by the caller. */
 export function stayState(checkIn: string, checkOut: string, today: string): 'checked_out' | 'checked_in' | 'confirmed' {
   if (checkOut <= today) return 'checked_out';
   if (checkIn <= today) return 'checked_in';
@@ -166,14 +137,8 @@ export function stayState(checkIn: string, checkOut: string, today: string): 'ch
 
 const rowNo = (r: Row, i: number) => (typeof r._row === 'number' ? r._row : i + 2);
 
-/* ------------------------------------------------------------------ */
-/* Names                                                               */
-/* ------------------------------------------------------------------ */
-
-/** 'Skyline KL The Conts' -> 'Skyline KL'. Every HostPlatform property carries the company suffix. */
 export const buildingName = (propertyName: unknown) => str(propertyName).replace(/\s+The Conts$/i, '').trim();
 
-/** 'C35-03 2B2B' -> code 'C35-03', 2 bed, 2 bath. 'B17-05(A) 1B1B' -> 'B17-05 (A)'. Half baths round up. */
 export function parseUnitName(name: unknown): { code: string; bedrooms: number | null; bathrooms: number | null } {
   const s = str(name);
   const m = /^(.*?)\s*(\d+)\s*B\s*(\d+(?:\.\d+)?)\s*B$/i.exec(s);
@@ -183,11 +148,6 @@ export function parseUnitName(name: unknown): { code: string; bedrooms: number |
 
 export const unitKey = (building: string, code: string) => `${building.toLowerCase()}|${code.toLowerCase()}`;
 
-/* ------------------------------------------------------------------ */
-/* Building state and city                                             */
-/* ------------------------------------------------------------------ */
-
-/** The 16 Malaysian states and federal territories, as Property OS writes them. */
 export const MY_STATES = ['Johor', 'Kedah', 'Kelantan', 'Melaka', 'Negeri Sembilan', 'Pahang', 'Penang', 'Perak', 'Perlis', 'Sabah', 'Sarawak',
   'Selangor', 'Terengganu', 'Kuala Lumpur', 'Putrajaya', 'Labuan'] as const;
 const STATE_ALIASES: Record<string, string> = {
@@ -195,16 +155,13 @@ const STATE_ALIASES: Record<string, string> = {
   'federal territory': 'Kuala Lumpur', 'wilayah persekutuan': 'Kuala Lumpur',
   'pulau pinang': 'Penang', 'p. pinang': 'Penang', 'malacca': 'Melaka', 'n. sembilan': 'Negeri Sembilan', 'n sembilan': 'Negeri Sembilan', 'johore': 'Johor',
 };
-/** A state as written anywhere ('W.P Kuala Lumpur', 'WP', 'WILAYAH PERSEKUTUAN KUALA LUMPUR', 'Pulau Pinang') to its canonical name, or null. */
 export function canonicalState(v: unknown): string | null {
   const s = str(v).toLowerCase().replace(/\s+/g, ' ').trim();
   if (!s) return null;
   if (STATE_ALIASES[s]) return STATE_ALIASES[s];
-  // Drop the federal-territory prefix in any spelling: 'W.P Kuala Lumpur', 'WP Putrajaya', 'Wilayah Persekutuan Labuan'.
   const bare = s.replace(/^(w\.?\s?p\.?|wilayah persekutuan|federal territory( of)?)\s*/, '').trim();
   return MY_STATES.find(x => x.toLowerCase() === bare) ?? STATE_ALIASES[bare] ?? null;
 }
-/** The state a Malaysian postcode belongs to (Pos Malaysia ranges). */
 export function stateForPostcode(postcode: unknown): string | null {
   const m = /\b(\d{5})\b/.exec(str(postcode));
   if (!m) return null;
@@ -218,9 +175,7 @@ export function stateForPostcode(postcode: unknown): string | null {
   return ranges.find(([a, b]) => p >= a && p <= b)?.[2] ?? null;
 }
 const CITY_ALIASES: Record<string, string> = { 'kl': 'Kuala Lumpur', 'k.l': 'Kuala Lumpur', 'k.l.': 'Kuala Lumpur', 'pj': 'Petaling Jaya', 'p.j': 'Petaling Jaya', 'p.j.': 'Petaling Jaya' };
-/** Towns recognised in a free-text address when a building has no city. Longest names first. */
 const TOWNS = ['Kuala Lumpur', 'Petaling Jaya', 'Shah Alam', 'Subang Jaya', 'Ampang Jaya', 'Cyberjaya', 'Putrajaya', 'Puchong', 'Cheras', 'Ampang', 'Bangsar', 'Mont Kiara', 'Kajang', 'Klang', 'Seri Kembangan'];
-/** A city in title case with known short forms spelled out ('KUALA LUMPUR' -> 'Kuala Lumpur', 'PJ' -> 'Petaling Jaya'). Blank stays null. */
 export function canonicalCity(v: unknown): string | null {
   const s = str(v).replace(/\s+/g, ' ').trim();
   if (!s) return null;
@@ -230,7 +185,6 @@ export function canonicalCity(v: unknown): string | null {
   if (known) return known;
   return s.toLowerCase().replace(/(^|[\s-])([a-z])/g, (_, a, b) => a + b.toUpperCase());
 }
-/** State and city for a building: what it says, cleaned; when blank, worked out from the postcode, then the address text. */
 export function normaliseLocation(x: { state?: unknown; city?: unknown; postcode?: unknown; address?: unknown }): { state: string | null; city: string | null; postcode: string | null } {
   const address = str(x.address).replace(/\s+/g, ' ');
   const postcode = /\b(\d{5})\b/.exec(str(x.postcode))?.[1] ?? [...address.matchAll(/\b(\d{5})\b/g)].pop()?.[1] ?? null;
@@ -242,10 +196,6 @@ export function normaliseLocation(x: { state?: unknown; city?: unknown; postcode
   return { state, city, postcode };
 }
 
-/* ------------------------------------------------------------------ */
-/* Listing                                                             */
-/* ------------------------------------------------------------------ */
-
 export const PLACEHOLDER_OWNER = 'Owner to be confirmed';
 
 export interface PropertyIn { id: string; name: string; addressLine: string; city: string; state: string; postcode: string | null; countryCode: string; latitude: number | null; longitude: number | null }
@@ -256,8 +206,6 @@ export interface UnitIn {
 export interface UnitExpenseIn { id: string; unitId: string; category: string; amount: number; note: string; sortOrder: number }
 export interface ListingPlan { properties: PropertyIn[]; owners: string[]; units: UnitIn[]; unitExpenses: UnitExpenseIn[]; errors: RowError[]; notes: string[] }
 
-/** Monthly operation costs map onto the categories the unit form offers. Per-reservation and per-day
- *  costs are not monthly amounts and have no home in the schema, so they are left out. */
 const MONTHLY_COSTS: [string, string][] = [
   ['Internet (Operation Cost per month)', 'internet'], ['Electricity (Operation Cost per month)', 'electricity'],
   ['Water (Operation Cost per month)', 'water'], ['Cleaning (Operation Cost per month)', 'cleaning'],
@@ -306,10 +254,6 @@ export function mapListing(rows: Row[]): ListingPlan {
   return { properties: [...properties.values()], owners: [...owners], units, unitExpenses, errors, notes };
 }
 
-/* ------------------------------------------------------------------ */
-/* Reservations                                                        */
-/* ------------------------------------------------------------------ */
-
 export type Channel = 'airbnb' | 'booking_com' | 'agoda' | 'direct' | 'maintenance_block' | 'owner_stay';
 export type State = 'confirmed' | 'checked_in' | 'checked_out' | 'cancelled';
 
@@ -318,7 +262,6 @@ export interface ReservationIn {
   id: string; row: number; code: string; building: string; unitNumber: string; channel: Channel; state: State; externalRef: string;
   checkIn: string; checkOut: string; guestsCount: number; gross: number; fee: number; collected: number; currency: string;
   notes: string; createdAt: string | null; guestId: string | null; sizeSqft: number | null;
-  /** The reservations money-breakdown columns (migration 0052), by column name. Sen; null = the export left it blank. */
   money: Record<typeof RESERVATION_MONEY_COLUMNS[number], number | string | null>;
 }
 export interface ReservationPlan { guests: GuestIn[]; reservations: ReservationIn[]; errors: RowError[] }
@@ -351,7 +294,6 @@ export function channelFor(bookingType: unknown, source: unknown, remarks: unkno
 export const guestId = (name: string, phone: string | null, email: string | null) =>
   `hp-guest-${hash(`${name.toLowerCase()}|${(phone ?? '').replace(/[^0-9+]/g, '')}|${(email ?? '').toLowerCase()}`)}`;
 
-/** The name a guest record gets when the source has none: the channel and the booking's reference. */
 export const placeholderGuestName = (channelLabel: string, ref: string) => `${channelLabel} guest ${ref}`;
 
 export const CHANNEL_LABEL: Record<Channel, string> = { airbnb: 'Airbnb', booking_com: 'Booking.com', agoda: 'Agoda', direct: 'Direct', maintenance_block: 'Block', owner_stay: 'Owner stay' };
@@ -376,20 +318,13 @@ export function mapReservations(rows: Row[], today: string): ReservationPlan {
     const cancelled = /cancel/i.test(str(r['Booking Status']));
     const state: State = cancelled ? 'cancelled' : stayState(checkIn, checkOut, today);
     const total = sen(r['Total Price']) ?? 0, platformFee = Math.max(0, sen(r['Platform Fee']) ?? 0);
-    // Airbnb's Total Price is the host payout; the fee comes on top (same rule as channexAmounts.ts). Booking.com's is
-    // too: 5135519056 came as 431.15 (Room Rate 398.03 + SST 33.12) with Platform Fee 95.97, and 431.15 is what
-    // Booking.com transferred; the extranet's commissionable amount is 494.00 = 398.03 + 95.97 (3 Nov 2026).
     const gross = channel === 'airbnb' || channel === 'booking_com' ? total + platformFee : total;
     const block = str(r['Booking Type']).toLowerCase() === 'blocked';
     let gid: string | null = null;
     if (!block) {
       const phone = opt(r['[].Contact Number[]']), email = opt(r['[].User Email[]'])?.toLowerCase() ?? null;
-      // A booking with no name gets its reference in the placeholder: without it every nameless Airbnb booking
-      // hashed to the same guest id and 23 stays collapsed into one "Airbnb guest" (fixed 10 Oct 2026).
       const name = (realNamePart(opt(r['Guest Name'])) || undefined) ?? ([realNamePart(opt(r['First Name'])), realNamePart(opt(r['Last Name']))].filter(Boolean).join(' ') || placeholderGuestName(CHANNEL_LABEL[channel], ota ?? code));
       gid = guestId(name, phone, email);
-      // HostPlatform writes "No Contact from Airbnb" where there is no number. The id keeps hashing the raw value so
-      // re-imports still match existing guests; only the stored phone drops text that has no digits.
       if (!guests.has(gid)) guests.set(gid, { id: gid, fullName: name.slice(0, 200), email, phone: phone && /\d/.test(phone) ? phone : null, countryCode: countryCode(r['Nationality']) });
     }
     const remarks = opt(r['Remarks']), rateName = opt(r['Rate Name']);
@@ -413,11 +348,6 @@ export function mapReservations(rows: Row[], today: string): ReservationPlan {
   return { guests: [...guests.values()], reservations, errors };
 }
 
-/* ------------------------------------------------------------------ */
-/* Reservations from the HostPlatform API (version 2)                  */
-/* ------------------------------------------------------------------ */
-
-/** 'Trion KL (2) The Conts' -> 'Trion KL': HostPlatform lists Trion KL as two properties, Property OS keeps one building. */
 export const apiBuildingName = (property: unknown) => buildingName(property).replace(/\s*\(\d+\)$/, '');
 
 /** What a building's Booking.com property adds to every stay, in sen: its cleaning fee, which is in the price but not
@@ -432,9 +362,6 @@ const BOOKING_COM_STAY: Record<string, { cleaning: number; cityTax: number }> = 
 };
 export const bookingComStay = (building: string) => BOOKING_COM_STAY[building.trim().toUpperCase()] ?? { cleaning: 8_000, cityTax: 0 };
 
-/** The SST Booking.com charges the guest and pays out to us with the stay, in sen: 8% of the price (the accommodation
- *  with Booking.com's fee) less the building's cleaning fee. The CSV export carries it; the API leaves it out, so the
- *  Unit report showed less than Booking.com transferred (chew, 4 Dec 2026, on B-16-05 (B) and B-33-02 in November 2026). */
 export function bookingComSst(priceSen: number, building: string): number {
   return Math.max(0, Math.round((priceSen - bookingComStay(building).cleaning) * 8 / 100));
 }
@@ -491,17 +418,12 @@ export function mapApiReservations(list: HpReservation[], today: string): Reserv
   return { guests: [...guests.values()], reservations, errors };
 }
 
-/* ------------------------------------------------------------------ */
-/* Matching workbook unit ids ('SKYLINE-A13A03') to units              */
-/* ------------------------------------------------------------------ */
-
 export interface KnownUnit { id: string; unitNumber: string; propertyId: string; propertyName: string; ownerId?: string; contractId?: string | null }
 export interface KnownProperty { id: string; name: string }
 
 const normCode = (s: string) => s.toUpperCase().replace(/[\s-]/g, '');
 const normBuilding = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, '');
 
-/** 'SV2 TOWER C&D-D3002' -> prefix 'SV2 TOWER C&D', code 'D3002'. The prefix never contains a dash. */
 export function splitWorkbookId(id: string): { prefix: string; code: string } {
   const s = str(id), at = s.indexOf('-');
   return at < 0 ? { prefix: '', code: s } : { prefix: s.slice(0, at).trim(), code: s.slice(at + 1).trim() };
@@ -512,18 +434,10 @@ export const buildingMatches = (propertyName: string, prefix: string) => {
   return !!p && !!b && (b.startsWith(p) || p.startsWith(b));
 };
 
-/** The unit a workbook id refers to, or null. 'AGILE-C1313A' = building starting AGILE + unit C13-13A.
- *  Tried in order, first unique answer wins: the exact code; the code with zeros dropped (the workbook
- *  writes 'UNO-806' and 'SKYLINE-A263A' for HostPlatform's '08-06' and 'A26-03A'); the code without a
- *  '(A)' / '(B)' room suffix (the workbook's 'THE ATRIUM-1103' is HostPlatform's '11-03 (A)' + '11-03 (B)').
- *  A 'room' match is only a fallback: when the workbook also lists the rooms themselves, the caller keeps
- *  the whole unit separate (importWorkbookUnits). */
 export function matchWorkbookUnit(workbookId: string, units: KnownUnit[]): KnownUnit | null {
   return matchWorkbookUnitHow(workbookId, units)?.unit ?? null;
 }
 
-/** The same matching, for many ids against one unit list: units are grouped by building prefix once, so a
- *  500-row request does not rescan every unit for every row (Workers bill CPU time per request). */
 export function workbookMatcher(units: KnownUnit[]) {
   const byPrefix = new Map<string, KnownUnit[]>();
   const cache = new Map<string, { unit: KnownUnit; how: 'code' | 'room' } | null>();
@@ -543,7 +457,6 @@ export function matchWorkbookUnitHow(workbookId: string, units: KnownUnit[]): { 
   if (!code) return null;
   const inBuilding = units.filter(u => buildingMatches(u.propertyName, prefix));
   const pickOne = (hits: KnownUnit[]) =>
-    // Two buildings can both match a prefix (Trion KL and Trion KL (2)); prefer the shorter name, then the first room.
     [...hits].sort((a, b) => a.propertyName.length - b.propertyName.length || a.unitNumber.localeCompare(b.unitNumber))[0];
   const exact = inBuilding.filter(u => normCode(u.unitNumber) === normCode(code));
   if (exact.length) return { unit: pickOne(exact), how: 'code' };
@@ -555,17 +468,12 @@ export function matchWorkbookUnitHow(workbookId: string, units: KnownUnit[]): { 
   return base.length ? { unit: pickOne(base), how: 'room' } : null;
 }
 
-/** The building a workbook-only unit goes under: an existing one matching the prefix, else a new one. */
 export function buildingForPrefix(prefix: string, properties: KnownProperty[]): { id: string; name: string; isNew: boolean } {
   const hit = properties.filter(p => buildingMatches(p.name, prefix)).sort((a, b) => a.name.length - b.name.length)[0];
   if (hit) return { id: hit.id, name: hit.name, isNew: false };
   const name = prefix.split(/\s+/).map(w => (/^[A-Z]{4,}$/.test(w) ? w[0] + w.slice(1).toLowerCase() : w)).join(' ');
   return { id: `wb-prop-${slug(prefix)}`, name, isNew: true };
 }
-
-/* ------------------------------------------------------------------ */
-/* Workbook: units, owners, contracts                                  */
-/* ------------------------------------------------------------------ */
 
 export type Package = 'Package A' | 'Package B' | 'Package C' | 'Package D';
 export interface UtilityAccountIn { kind: 'electricity' | 'internet' | 'sewerage'; accountNo: string; provider: string | null }
@@ -576,7 +484,6 @@ export interface WorkbookUnitIn {
   ownerName: string | null; ic: string | null; bankName: string | null; bankAccount: string | null; bankHolder: string | null;
   pkg: Package | null; packageD: boolean; term: 'Long term' | 'Short term' | null;
   split: 'Profit share' | null; splitValue: number | null;
-  /** Unit资料 'Miscellaneous Charges', kept on the unit too: a row without a contract start date has no contract to hold it. */
   miscCharges: boolean;
   contract: {
     model: 'management'; feePct: number; grrAmount: number; startsOn: string; endsOn: string | null;
@@ -592,9 +499,6 @@ const ownerPct = (v: unknown): number | null => {
   return Math.round((n <= 1 ? n * 100 : n) * 100) / 100;
 };
 
-/** 水池 is four tables stacked in one sheet, each under a title line and its own 'Unit' header: the Package D
- *  minimums, then the pool's month-end balance, what the pool paid owners, and what the company added. Rows come
- *  back keyed by that table's own header, with `_section` set. Anything above the first header is ignored. */
 export function poolSheetRows(raw: { row: number; cells: unknown[] }[]): Row[] {
   const out: Row[] = [];
   let header: string[] | null = null, section: string | null = null, title = '';
@@ -605,7 +509,6 @@ export function poolSheetRows(raw: { row: number; cells: unknown[] }[]): Row[] {
       section = /保底一览/.test(title) ? 'guarantee' : /水池余额/.test(title) ? 'balance' : /从水池补给/.test(title) ? 'from_pool' : /公司新补/.test(title) ? 'company' : null;
       continue;
     }
-    // A title line is the only kind of row with Chinese in its first cell ('PACKAGE D 保底一览（2026）...'); unit ids have none.
     if (/[㐀-鿿]/.test(first)) { title = first; header = null; section = null; continue; }
     if (!header || !section || !first) continue;
     const o: Row = { _row: r.row, _sheet: WORKBOOK_SHEETS.pool, _section: section };
@@ -615,7 +518,6 @@ export function poolSheetRows(raw: { row: number; cells: unknown[] }[]): Row[] {
   return out;
 }
 
-/** '505936231124 TIME' -> account and provider. '- (included in ...)' and text without a digit are not account numbers. */
 function utilityAccount(kind: UtilityAccountIn['kind'], v: unknown): UtilityAccountIn | null {
   const s = typeof v === 'number' ? String(Math.round(v)) : opt(v);
   if (!s || s.startsWith('-') || !/\d/.test(s)) return null;
@@ -625,12 +527,9 @@ function utilityAccount(kind: UtilityAccountIn['kind'], v: unknown): UtilityAcco
   return { kind, accountNo, provider };
 }
 
-/** One entry per workbook unit id. Duplicate ids keep the later row (reported). Pool months are only taken up
- *  to the month before `today` (later months are the sheet's projection, not history). */
 export function mapWorkbookUnits(rows: Row[], splits: Row[], pool: Row[], today = todayInKL()): { units: WorkbookUnitIn[]; errors: RowError[]; notes: string[] } {
   const errors: RowError[] = [], byId = new Map<string, WorkbookUnitIn>(), grrRows = new Map<string, string>();
   const splitOf = new Map(splits.map(s => [str(s['UNIT']).toUpperCase(), s]));
-  // Older callers send the guarantee table without `_section`. The first row of a unit wins.
   const poolOf = new Map<string, Row>();
   for (const p of pool) if (!p._section || p._section === 'guarantee') { const k = str(p['Unit']).toUpperCase(); if (k && !poolOf.has(k)) poolOf.set(k, p); }
   const months = new Map<string, Map<string, PoolMonthIn>>();
@@ -662,16 +561,12 @@ export function mapWorkbookUnits(rows: Row[], splits: Row[], pool: Row[], today 
     const splitText = /^(\d{1,3})\s*\/\s*(\d{1,3})$/.exec(str(r['分成']));
     const ownerShare = owner ?? (splitText ? Number(splitText[1]) : null);
     const grr = sen(r['GRR']);
-    // The owner's floor on a profit share (整体报告 PROFIT SHARING 'GRR' column): on Package D it is the annual rent
-    // over 12 (水池: 每月最低 = 全年租金 ÷ 12), from the contract start; on other packages Unit资料 GRR is the monthly floor itself.
     const isD = pkgLetter === 'D';
     const grrFloor = kind !== 'LT' ? sen(r['GRR']) : null;
     const minimum = pl ? sen(pl['每月最低拿到（保底）']) : isD ? (grrFloor ? Math.round(grrFloor / 12) : null) : grrFloor;
     const annual = pl ? sen(pl['全年租金（GRR）']) : isD ? grrFloor : null;
     const startsOn = toDate(r['合约开始日期']) ?? (pl ? toDate(pl['合约开始']) : null);
     const endsOn = toDate(r['合约结束日期']) ?? (pl ? toDate(pl['合约结束']) : null);
-    // A long-term row with a GRR amount was a guaranteed rent contract. GRR is gone (owner, 4 Nov 2026), so the unit comes in
-    // with no contract and no GRR split, and the notes list it for staff to set on its Contract tab.
     const isGrr = kind === 'LT' && !!grr;
     if (isGrr) grrRows.set(workbookId, opt(r['Listing名称']) ?? workbookId);
     const feePct = isGrr ? 0 : ownerShare !== null ? Math.max(0, Math.min(100, 100 - ownerShare)) : 25;
@@ -693,7 +588,6 @@ export function mapWorkbookUnits(rows: Row[], splits: Row[], pool: Row[], today 
         model: 'management', feePct, grrAmount: 0, startsOn, endsOn,
         agentPct: agent !== null && agent > 0 ? Math.min(agent, feePct) : null,
         minimumGuarantee: Math.max(0, minimum ?? 0), minimumGuaranteeAnnual: annual !== null && annual > 0 ? annual : null,
-        // Package D's floor applies from the contract start (prorated by day in its first month); another package's applies throughout.
         guaranteeStartsOn: isD ? (pl ? toDate(pl['合约开始']) : null) ?? startsOn : null, guaranteeEndsOn: isD ? (pl ? toDate(pl['合约结束']) : null) ?? endsOn : null,
         agreementFile: opt(r['CONTRACT'])?.slice(0, 200) ?? null,
         miscCharges,
@@ -722,14 +616,9 @@ export function mapWorkbookUnits(rows: Row[], splits: Row[], pool: Row[], today 
   return { units, errors, notes };
 }
 
-/** A unit's bank account as the workbook gives it, for choosing the owner's main account (planOwnerBanks). */
 export interface BankPick { ownerId: string; unitId: string; account: string; bankName: string | null; holder: string | null; label: string }
 export const bankKey = (a: string) => a.replace(/[\s-]/g, '');
 
-/** The owner's main account is the one most of their units use (a tie goes to the first row); a unit whose account
- *  differs gets an extra account. `fixed` holds owners whose stored main account the import will not replace (rows it
- *  did not create): their stored number is the main, so every unit with another number needs its own account.
- *  `mains` has the picked row for each owner not in `fixed`; `extras` the units that need an account of their own. */
 export function planOwnerBanks<T extends BankPick>(picks: T[], fixed: Map<string, string> = new Map()): { mains: Map<string, T>; extras: T[] } {
   const byOwner = new Map<string, T[]>();
   for (const p of picks) byOwner.set(p.ownerId, [...(byOwner.get(p.ownerId) ?? []), p]);
@@ -740,7 +629,6 @@ export function planOwnerBanks<T extends BankPick>(picks: T[], fixed: Map<string
     if (main === null) {
       const count = new Map<string, number>();
       for (const { account } of list) count.set(bankKey(account), (count.get(bankKey(account)) ?? 0) + 1);
-      // Counting in row order and replacing only on a strictly higher count keeps the first row on a tie.
       let best = 0;
       for (const [key, n] of count) if (n > best) { best = n; main = key; }
       const pick = list.find(p => bankKey(p.account) === main);
@@ -764,29 +652,18 @@ export async function opaqueOwnerId(prefix: 'wb-owner-' | 'hp-owner-', key: stri
   const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`conts-owner:${key}`)));
   return prefix + [...bytes.slice(0, 8)].map(b => b.toString(16).padStart(2, '0')).join('');
 }
-/** A workbook owner: keyed by IC when there is one, else by name. */
 export const workbookOwnerId = (u: { ic: string | null; ownerName: string | null }) =>
   opaqueOwnerId('wb-owner-', ownerKeyFromIc(u.ic) || ownerKeyFromName(u.ownerName ?? 'unknown'));
-/** An owner named in the HostPlatform listing (a name only). */
 export const listingOwnerId = (name: string) => opaqueOwnerId('hp-owner-', ownerKeyFromName(name));
 
-/* ------------------------------------------------------------------ */
-/* Workbook: Airbnb earnings                                           */
-/* ------------------------------------------------------------------ */
-
 export interface AirbnbInstalmentIn {
-  /** Deterministic: the booking's code and unit, the line's dates, and a counter for lines with the same dates. */
   key: string; row: number; checkIn: string; checkOut: string; amount: number; paidOutOn: string | null;
-  /** 数据来源 已完成: Airbnb paid it out. 待处理: listed, not paid out yet. */
   received: boolean;
 }
 export interface AirbnbEarningIn {
   row: number; code: string; site: 'airbnb' | 'booking_com'; workbookId: string; checkIn: string; checkOut: string;
   gross: number | null; fee: number | null; amount: number | null; idSuffix: string;
-  /** Sen; null = blank. paidOutOn is the latest date 已支付 holds (today it holds blanks and zeros). */
   cleaningFee: number | null; tax: number | null; fastPay: number | null; paidOutOn: string | null;
-  /** Every payout line of the booking. A stay of 28 nights or more is paid by Airbnb in monthly instalments, one
-   *  line each; the import used to keep the first and drop the rest. */
   instalments: AirbnbInstalmentIn[];
 }
 
@@ -815,7 +692,6 @@ export function mapAirbnbEarnings(rows: Row[]): { earnings: AirbnbEarningIn[]; e
     const amountRaw = sen(r['金额(Amount)']), fee = sen(r['服务费(Service fee)']), grossRaw = sen(r['总收入(Gross earnings)']);
     const gross = grossRaw ?? (amountRaw !== null ? amountRaw + (fee ?? 0) : null);
     const amount = amountRaw === null ? null : Math.max(0, amountRaw);
-    // An Excel date serial is > 20000; the 0s in this column are not dates.
     const paidOutOn = typeof r['已支付(Paid out)'] === 'number' && (r['已支付(Paid out)'] as number) < 20000 ? null : toDate(r['已支付(Paid out)']);
     const k = `${code}|${workbookId}`;
     let g = groups.get(k);
@@ -842,10 +718,6 @@ export function mapAirbnbEarnings(rows: Row[]): { earnings: AirbnbEarningIn[]; e
   });
   return { earnings: [...groups.values()], errors, skipped };
 }
-
-/* ------------------------------------------------------------------ */
-/* Workbook: cleaning records                                          */
-/* ------------------------------------------------------------------ */
 
 export interface CleaningIn {
   row: number; id: string; workbookId: string; date: string; kind: 'turnover' | 'deep_clean'; title: string;
@@ -883,14 +755,7 @@ export function mapCleaning(rows: Row[], prices: Row[]): { cleanings: CleaningIn
   return { cleanings, errors, skipped };
 }
 
-/* ------------------------------------------------------------------ */
-/* Workbook: utilities and misc charges                                */
-/* ------------------------------------------------------------------ */
-
 export interface ExpenseIn { row: number; id: string; workbookId: string; category: string; description: string; amount: number; incurredOn: string; reference: string | null }
-/** Money for or against the owner after the split (owner_adjustments). amount is signed sen: positive adds to the
- *  owner's payout, negative deducts. An 'O2' 杂费扣款 line is exactly this, sign included (the workbook adds the O2
- *  column to the owner's share); a negative 'Additional Deduction' line is money back to the owner. */
 export interface CreditIn { row: number | string; id: string; workbookId: string; description: string; amount: number; occurredOn: string; reference: string | null }
 
 const UTILITY: Record<string, { category: string; tag: string; label: string }> = {
@@ -945,13 +810,7 @@ export function mapWorkbookExpenses(rows: Row[]): { expenses: ExpenseIn[]; credi
   return { expenses, credits, errors, skipped };
 }
 
-/* ------------------------------------------------------------------ */
-/* Workbook: owner payout history                                      */
-/* ------------------------------------------------------------------ */
-
-/** The 整体报告 figures for one unit, sen. revenue - deductions = gp; the owner was paid `payout`. */
 export interface PayoutBreakdown { revenue: number; cleaning: number; utilities: number; additional: number; misc: number; payout: number }
-/** What one unit's owner was paid for one month (OWNER PAYOUT sheet), sen. Can be negative (the month cost more than it made). */
 export interface PayoutMonthIn { row: number; workbookId: string; month: string; amount: number; breakdown: PayoutBreakdown | null }
 
 /** OWNER PAYOUT: one row per unit, JAN..DEC of WORKBOOK_YEAR. Only months before the current one are history;
@@ -979,7 +838,6 @@ export function mapPayoutHistory(rows: Row[], report: Row[], today: string): { m
   if (dup) notes.push(dup === 1 ? '1 unit appears twice in OWNER PAYOUT; its last row was used.' : `${dup} units appear twice in OWNER PAYOUT; the last row of each was used.`);
   if (future) skipped.push({ row: 'OWNER PAYOUT', reason: `${future} amounts are for this month or later; statements are only made for past months.` });
 
-  // Which month 整体报告 describes.
   const rep = report.map(r => ({ id: str(r['LONG TERM']).toUpperCase(), payout: sen(r['OWNER PAYOUT']), r })).filter(x => x.id && x.payout !== null);
   const votes = new Map<string, number>();
   for (const x of rep) for (const [m, v] of byUnit.get(x.id)?.amounts ?? []) if (v === x.payout) votes.set(m, (votes.get(m) ?? 0) + 1);
@@ -1004,7 +862,6 @@ export function mapPayoutHistory(rows: Row[], report: Row[], today: string): { m
   return { months, reportMonth, errors, skipped, notes };
 }
 
-/** Workbook Airbnb lines grouped so every line of one code lands in the same request. */
 export function chunkByKey<T>(rows: T[], keyOf: (r: T) => string, size: number): T[][] {
   const groups = new Map<string, T[]>();
   for (const r of rows) { const k = keyOf(r); if (!groups.has(k)) groups.set(k, []); groups.get(k)!.push(r); }
@@ -1017,7 +874,6 @@ export function chunkByKey<T>(rows: T[], keyOf: (r: T) => string, size: number):
   return out;
 }
 
-/** Keeps only the named columns (plus `_row` / `_sheet` / `_section`), so nothing else in the export leaves the browser. */
 export function pick(rows: Row[], columns: string[]): Row[] {
   return rows.map(r => {
     const o: Row = {};

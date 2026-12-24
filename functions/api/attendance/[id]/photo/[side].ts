@@ -2,8 +2,6 @@ import { type Env, one, fail } from '../../../../_lib/db';
 import { requireSession, isFieldRole } from '../../../../_lib/auth';
 import { hasAttendance, NOT_MIGRATED } from '../../../../_lib/attendance';
 
-/** GET /api/attendance/:id/photo/in|out — a punch selfie, for HR > Workers > Attendance. The shared download endpoint
- *  only knows unit, job and owner files, so selfies are served here, under the HR area. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

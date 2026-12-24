@@ -15,7 +15,6 @@ export interface ReservationInput {
   guestsCount?: unknown; grossBookingValue?: unknown; state?: unknown; notes?: unknown;
 }
 
-/** Checks a sample reservation; on create every field that makes a stay is required. */
 export async function checkReservation(env: Env, b: ReservationInput, create: boolean): Promise<Response | null> {
   const f: Fields = {};
   if (create || b.unitId !== undefined) {
@@ -33,8 +32,6 @@ export async function checkReservation(env: Env, b: ReservationInput, create: bo
   return invalid(f);
 }
 
-/** A stay that would overlap another live stay on the same unit, real or sample (Demo mode's calendar must still
- *  read as a real calendar). `except` is the reservation being edited. */
 async function clash(env: Env, unitId: string, checkIn: string, checkOut: string, except?: string) {
   return one<{ id: string }>(env, `SELECT id FROM demo.v_reservations WHERE unit_id = ? AND check_in < ? AND check_out > ?
     AND state NOT IN ('cancelled', 'no_show') AND id <> ? LIMIT 1`, unitId, checkOut, checkIn, except ?? '');
@@ -55,8 +52,6 @@ export async function createReservation(env: Env, b: ReservationInput, actor: st
   return { id };
 }
 
-/** The demo row to change for a reservation or review id: the sample row itself, or the real record's shadow
- *  (made on the first change). */
 async function demoRowFor(env: Env, table: 'reservations' | 'reviews', id: string, actor: string): Promise<string | Response> {
   if (id.startsWith('demo-')) {
     const own = await one<{ id: string }>(env, `SELECT id FROM demo.${table} WHERE id = ?`, id);
@@ -80,7 +75,6 @@ export async function updateReservation(env: Env, id: string, b: ReservationInpu
   const at = nowIso();
   const name = text(b.guestName, 120);
   if (name) {
-    // The guest's name in Demo mode only: a sample guest is changed, a real guest gets a shadow, none gets a sample guest.
     const gid = current.guest_id as string | null;
     const guest = gid ? (gid.startsWith('demo-') ? gid : (await one<{ id: string }>(env, 'SELECT demo.shadow(?, ?, ?) AS id', 'guests', gid, actor))!.id) : null;
     if (guest) await run(env, 'UPDATE demo.guests SET full_name = ? WHERE id = ?', name, guest);
@@ -141,12 +135,10 @@ export async function updateReview(env: Env, id: string, b: ReviewInput, actor: 
   return { id, shadow: !id.startsWith('demo-') };
 }
 
-/** Removes a sample row, or a real record's shadow (so Demo mode shows the real record again). */
 export async function removeDemo(env: Env, table: 'reservations' | 'reviews', id: string): Promise<Response | { removed: string }> {
   const row = await one<{ id: string; guest_id?: string | null }>(env, `SELECT id${table === 'reservations' ? ', guest_id' : ''} FROM demo.${table} WHERE id = ? OR shadow_of = ?`, id, id);
   if (!row) return fail('NOT_FOUND', id.startsWith('demo-') ? 'That sample record no longer exists.' : 'This record has no sample changes.', 404);
   await run(env, `DELETE FROM demo.${table} WHERE id = ?`, row.id);
-  // A sample reservation's own sample guest goes with it.
   if (table === 'reservations' && row.guest_id?.startsWith('demo-g-') && id.startsWith('demo-')) {
     const others = await all(env, 'SELECT 1 AS x FROM demo.reservations WHERE guest_id = ? LIMIT 1', row.guest_id);
     if (!others.length) await run(env, 'DELETE FROM demo.guests WHERE id = ?', row.guest_id);

@@ -1,4 +1,3 @@
-/** The printed Invoice and Official Receipt, from the document's frozen snapshot, on the shared letterhead. */
 import { printPage, esc, ringgit, longDate } from './letterhead';
 import type { Snapshot } from './guestDocuments';
 import { parsePhone, phone } from '../../src/lib/phone';
@@ -19,7 +18,6 @@ function words(n: number): string {
   }
   return parts.join(' ');
 }
-/** "Ringgit Malaysia One Hundred Twenty and Sen Fifty Only", as Malaysian receipts write the sum. */
 export function amountInWords(sen: number): string {
   const rm = Math.floor(Math.abs(sen) / 100), s = Math.abs(sen) % 100;
   return `Ringgit Malaysia ${words(rm)}${s ? ` and Sen ${words(s)}` : ''} Only`;
@@ -66,8 +64,6 @@ ${voided ? `<div class="lh-void"><strong>Void.</strong> Voided on ${esc(longDate
 </table>
 ${paidBy}`;
 
-  // Guests are often abroad: the company phone prints in +60 form. The owner statement and Owner Income Report keep
-  // the number as saved in Settings.
   return printPage({
     company: { ...s.company, phone: phone(s.company.phone) }, body, title: `${title} ${s.docNo}`, watermark: voided ? 'VOID' : undefined,
     footerNote: `Issued by ${esc(s.issuedBy)}`, filename: `${s.docNo}.html`,

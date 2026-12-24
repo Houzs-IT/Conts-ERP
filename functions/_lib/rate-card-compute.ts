@@ -121,8 +121,6 @@ export function tripOutstationFeeSen(rules: readonly RateRuleSpec[], destination
 
 export interface CostOptions { perTrip?: boolean }
 
-/** Price a drop/trip against a rate card. PURE. Order: unit tiers (+overage) → sofa brackets →
- *  outstation → occurrence charges → per-trip outstation fee → min/cap/rounding envelope. */
 export function computeDeliveryCost(card: RateCardSpec, facts: DeliveryFacts, opts: CostOptions = {}): CostBreakdown {
   const lines: CostLine[] = [];
   const rules = card.rules ?? [];

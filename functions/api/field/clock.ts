@@ -5,9 +5,6 @@ import { hasAttendance, NOT_MIGRATED, readPunch, clockIn, clockOut, toView, ROW_
 
 const NOT_ON_LIST = 'Clocking in is for the company\'s own staff. Ask the office to add you.';
 
-/** GET /api/field/clock?month=YYYY-MM — the signed-in person's punch today and their days in the month (this month by
- *  default), for the portal's Clock screen. After midnight a punch from yesterday still going stands in for today, so the
- *  screen offers its clock-out. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -32,8 +29,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   });
 };
 
-/** POST /api/field/clock (multipart) action=in|out, photo, lat?, lng?, accuracy? — clock in or out. The selfie is
- *  required (owner, 27 Oct 2026); the location is kept when the phone sends it and never stops the punch. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

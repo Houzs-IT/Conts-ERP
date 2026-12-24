@@ -15,15 +15,12 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUnti
     return json({ jsonrpc: '2.0', id: null, error: { code: -32002, message: 'The AI Connector is not set up on this system yet.' } }, 503);
   }
   const token = /^Bearer\s+(\S+)$/i.exec(request.headers.get('authorization') ?? '')?.[1] ?? '';
-  // withCounts: the rate limit's counts come back in the same query (mcpServer.ts callTool).
   const id = token ? await resolveAccessToken(env, token, true) : null;
   if (!id) {
     return json({ jsonrpc: '2.0', id: null, error: { code: -32001, message: 'Unauthorized' } }, 401, {
       'www-authenticate': `Bearer realm="conts-erp", resource_metadata="${originOf(request)}/.well-known/oauth-protected-resource/api/mcp"${token ? ', error="invalid_token"' : ''}`,
     });
   }
-  // The tool calls' in-process reads reuse this check instead of repeating it (functions/api/_middleware.ts
-  // connectorRequest, recallVerified): one token query per lookup, not one more per read.
   rememberVerified(token, id);
   let body: unknown;
   try { body = await request.json(); } catch { return json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }, 400); }
@@ -39,6 +36,5 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUnti
   return json(batch ? out : out[0]);
 };
 
-/** The server keeps no stream open for the AI app (stateless), so GET is not offered. */
 export const onRequestGet: PagesFunction<Env> = async () =>
   json({ error: { code: 'METHOD_NOT_ALLOWED', message: 'Use POST (MCP Streamable HTTP).' } }, 405, { allow: 'POST' });

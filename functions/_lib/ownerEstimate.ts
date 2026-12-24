@@ -3,13 +3,10 @@ import { loadInputs, computeMonthsWithYearToDate, statementSettings, type Query 
 import { monthEndExclusive } from './revenue';
 
 export interface OwnerMonthTotals {
-  /** Gross Income as the owner statements count it (income split by night into the month). */
   income: number;
   /** Costs the owners pay, deducted before the split. */
   ownerCosts: number;
-  /** What The Conts keeps: the management share, or for fixed rent the net income less the rent. */
   operatorShare: number;
-  /** What the owners are paid: share, minimum top-ups, fixed rent and Owner Adjustments. */
   netPayout: number;
 }
 
@@ -23,7 +20,6 @@ export async function ownerMonths(env: Env, months: string[]): Promise<Map<strin
   return ownerMonthsFor((sql, ...args) => all(env, sql, ...args), months);
 }
 
-/** ownerMonths on any query function (scripts/api-checks/owner-months.mjs counts its queries). */
 export async function ownerMonthsFor(q: Query, months: string[]): Promise<Map<string, OwnerMonthTotals>> {
   const out = new Map<string, OwnerMonthTotals>();
   if (!months.length) return out;

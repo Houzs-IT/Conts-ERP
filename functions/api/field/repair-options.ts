@@ -3,13 +3,6 @@ import { requireSession } from '../../_lib/auth';
 import { phoneOutcomesReady, phoneKinds } from '../../_lib/maintenance';
 import { notTestTechnician } from '../../_lib/hr';
 
-/** GET /api/field/repair-options — what the phone's repair screens offer (stage 5 of the task flow, migration 0465):
- *  - ready: whether the phone shows Report a problem as "I'll do it" / "Hand to the office", Done / Need outsource, and
- *    the kind and the helper at Done. Before 0465 the phone works as it did.
- *  - kinds: the kinds from Maintenance > Job list a technician may name: never their prices (chew, 9 Dec 2026: only the
- *    office sees the pay).
- *  - helpers: the in-house technicians who may help on a "Big item + helper" job, the caller and test accounts on HR left
- *    out (their jobs are not paid). */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

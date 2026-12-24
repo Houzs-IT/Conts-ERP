@@ -3,9 +3,6 @@ import { requireSession } from '../../_lib/auth';
 
 const STATES = ['provisional', 'finalised', 'sent', 'paid'];
 
-/** GET /api/statements?period=YYYY-MM&state=&q=&page=&pageSize=
- *  One period's statements (default: the latest period that has any), with that period's totals and a
- *  per-period summary for the period menu. Owners see only their own. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -67,7 +64,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   ]);
   const t = totals[0] ?? {};
 
-  // filtersApplied and generatedAt are mandatory — exports must print them.
   return json({
     generatedAt: new Date().toISOString(),
     period: period ?? null,

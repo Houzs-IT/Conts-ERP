@@ -5,9 +5,6 @@ import { guestStays, guestStay, readGuestReview, sendGuestReview, sendAfterFor }
 import { channexConfigured } from '../../../_lib/channex';
 import { GUEST_REVIEW_WINDOW_DAYS, BAD_GUEST_SEND_DAY } from '../../../../src/lib/reviewRules';
 
-/** GET /api/reviews/guest-reviews?view=due|sent|all&reservationId= — Review guests: finished Airbnb stays and the
- *  host's review of each guest (functions/_lib/guestReviews.ts). due: the window is open and nothing has been sent,
- *  newest checkout first, with the time left. `counts` is over the due list. Real reservations only. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -36,10 +33,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   });
 };
 
-/** POST /api/reviews/guest-reviews { reservationId, cleanliness, communication, respect_house_rules (1-5), publicReview,
- *  privateNote, recommend, tags } — saves the host's review of the guest and sends it to Airbnb. A Bad guest's review
- *  is held to day BAD_GUEST_SEND_DAY. Sending never fails the save: the outcome comes back as `send`, and a failed one
- *  has Retry. A review already sent cannot be changed (Airbnb does not take a second one). */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

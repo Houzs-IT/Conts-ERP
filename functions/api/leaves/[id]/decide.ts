@@ -7,17 +7,12 @@ import { day } from '../../../_lib/notices';
 import { hasLeaves, NOT_MIGRATED, leaveById, overlapping } from '../../../_lib/leave';
 import { LEAVE_TYPE_LABEL } from '../../../_lib/leaveRules';
 
-const MANAGE = ['management']; // everyone else follows their level in HR (functions/_lib/access.ts)
+const MANAGE = ['management'];
 const decision = z.object({
   decision: z.enum(['approve', 'reject']),
   note: z.string().trim().max(300).transform(v => v || null).nullable().default(null),
 }).refine(d => d.decision === 'approve' || !!d.note, { path: ['note'], message: 'Say why, so they know what to do next.' });
 
-/**
- * POST /api/leaves/:id/decide { decision: approve | reject, note? } — the office decides a pending request. A rejection
- * needs a reason. An approved request can be rejected later (plans change); it then stops counting. The person is told
- * on their phone either way.
- */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

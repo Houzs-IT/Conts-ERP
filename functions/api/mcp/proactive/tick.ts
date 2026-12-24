@@ -13,7 +13,6 @@ import { runTick } from '../../../_lib/mcpProactiveRun';
  * twice. dryRun answers the counts only.
  */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUntil }) => {
-  // The key is checked before anything about this site is said.
   const key = (env.IT_HUB_API_KEY ?? '').trim();
   const given = (request.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '').trim();
   if (!key || !given || !timingSafeEqualStr(given, key)) return fail('UNAUTHENTICATED', 'Not allowed.', 401);
