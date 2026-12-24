@@ -27,6 +27,7 @@
 // ---------------------------------------------------------------------------
 import type { Sql } from "postgres";
 import { retryingSql, type RetryingSql } from "./retryingSql";
+import { readScope } from "../lib/readMeter";
 
 /**
  * Rewrite SQLite positional placeholders to Postgres `$n`.
@@ -352,6 +353,11 @@ class PreparedStatement {
     // Every query in the app funnels through here — a single threshold log
     // turns `wrangler tail` into a slow-query dashboard (Hookka pattern).
     const ms = Date.now() - t0;
+    const m = readScope.getStore();
+    if (m) {
+      m.add(text, res);
+      m.ms += ms;
+    }
     if (ms > SLOW_QUERY_MS) {
       console.warn(
         `[slow-query] ${ms}ms rows=${res.count ?? res.length} :: ${text.replace(/\s+/g, " ").slice(0, 180)}`,
@@ -365,7 +371,9 @@ class PreparedStatement {
    * and recreate the partial-commit bug batch() is meant to prevent. */
   async execInTransaction<T = Record<string, unknown>>(tx: Sql): Promise<T[]> {
     const text = toPgPlaceholders(rewriteDialect(this.query));
-    return tx.unsafe(text, this.args as never[]) as unknown as Promise<T[]>;
+    const rows = (await tx.unsafe(text, this.args as never[])) as unknown as T[];
+    readScope.getStore()?.add(text, rows);
+    return rows;
   }
 
   async all<T = Record<string, unknown>>(): Promise<D1Result<T>> {
