@@ -359,6 +359,7 @@ export interface SoPdfOptions {
   /* Line ids whose Unit Price still prints when the Price tick is off (owner, 21 Dec 2026: CONTS-0130 "show certain item price only"). */
   pricedLineIds?: string[];
   promoLines?: readonly SoPdfPromoLine[];
+  propertyRows?: ReadonlyArray<[string, string]>;
 }
 
 /* subtotal: the per-room / per-category "Subtotal - X" rows. With Amount also off, the blank SubTotal (RM) column goes too.
@@ -681,7 +682,7 @@ export async function renderSalesOrderInto(
       /* Family / second contact is SO-only (POS handover's Emergency phase);
          slots into the party block via extras so the shared helper stays
          narrow to the canonical bill-to shape. */
-      extras: [['Family', familyContact]],
+      extras: [...(opts?.propertyRows ?? []), ['Family', familyContact]],
       note: header.note,
     }),
     {

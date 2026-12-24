@@ -1,10 +1,16 @@
+/* Renovation mode (Conts, 14 Oct 2026; mig 0112): the read-only "Order
+   information" of a sales order on its detail page, in place of Houzs's Order
+   info (building type, fair, dates). Project, its dates, building, unit,
+   property type, layout and built-up area, read from
+   /api/scm/renovation-so-info/so/:docNo. */
+
 import { isLanded } from "../../vendor/shared/renovation-property";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "../../lib/utils";
 import { soInfoApi } from "../projects/renovation/customerPropertyApi";
-import { projectDatesText, type CustomerPropertyValue, type ProjectShared } from "../projects/renovation/customerPropertyModel";
+import { layoutAndRoomCounts, projectDatesText, type CustomerPropertyValue, type ProjectShared } from "../projects/renovation/customerPropertyModel";
 
 function Cell({ label, value, muted, span }: { label: string; value: ReactNode; muted?: boolean; span?: boolean }) {
   return (
@@ -22,18 +28,19 @@ export function RenovationSoOrderInfo({ docNo, payment, splitProject = false }: 
   return <RenovationOrderInfoCells info={q.data.info} project={q.data.project} payment={payment} splitProject={splitProject} brand={q.data.brand?.name ?? null} />;
 }
 
+/** The cells alone, for a quotation, which holds the same fields on itself. */
 export function RenovationOrderInfoCells({ info, project, payment, splitProject = false, brand }: {
   info: Pick<CustomerPropertyValue, "building" | "unitNo" | "propertyType" | "layoutLabel" | "bedrooms" | "bathrooms" | "builtUpSqft" | "landAreaSqft" | "landSize">;
   project: ProjectShared | null;
   payment: string | null;
+  /** Project ID and name in two cells, as the PO prints them. */
   splitProject?: boolean;
+  /** The order's brand, shown when the order has one (owner, 10 Nov 2026). */
   brand?: string | null;
 }) {
+  /* The order's dates are its project's (owner, 15 Oct 2026): the created day, and the day it reached Closed. */
   const dates = projectDatesText(project, "so");
-  const layout = info.layoutLabel
-    || (info.bedrooms !== "" || info.bathrooms !== "" ? `${info.bedrooms || "?"} bed ${info.bathrooms || "?"} bath` : "");
-  const layoutCounts = info.layoutLabel && info.bedrooms !== "" && !info.layoutLabel.toLowerCase().includes("bed")
-    ? ` (${info.bedrooms} bed, ${info.bathrooms} bath)` : "";
+  const { layout, layoutCounts } = layoutAndRoomCounts(info);
   return (
     <div className="grid grid-cols-2 gap-x-5 gap-y-4 sm:grid-cols-4">
       {splitProject && project ? (
