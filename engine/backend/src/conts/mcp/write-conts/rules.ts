@@ -2,7 +2,7 @@
 // (owner's brief, 13 Dec 2026). The generic words are in ../write/classify.ts; these are the engine's lists. Changing a
 // line here changes the catalog: run `npm run gen:mcp-write-catalog` and commit the result.
 import type { TierRules } from "../write/classify";
-import type { CatalogEntry } from "../write/types";
+import type { CatalogEntry, IdField } from "../write/types";
 import { MCP_BLOCKED_PREFIXES } from "../access";
 import { NORMAL_ALLOW } from "./normal-allow";
 
@@ -136,6 +136,40 @@ export const CONTS_TIER_RULES: TierRules = {
   },
 };
 
+const DRIVER = { from: "/api/scm/drivers", what: "driver", name: ["name", "driver_code"] } as const;
+const HELPER = { from: "/api/scm/helpers", what: "helper", name: ["name", "helper_code"] } as const;
+const LORRY = { from: "/api/scm/lorries", what: "lorry", name: ["plate"] } as const;
+
+/**
+ * The fields of a route whose handler does not show them to the generator (it reads the body through a schema or a
+ * helper), so the AI was offered an action with no fields (drill, 25 Dec 2026). Strict: nothing else is sent.
+ * tests/mcpDeliveryFields.test.ts fails when a list here and its handler part.
+ */
+export const CONTS_BODY_FIELDS: Readonly<Record<string, { keys: readonly string[]; ids?: Readonly<Record<string, IdField>> }>> = {
+  // scm/routes/delivery-planning.ts scheduleSchema
+  "PATCH /api/scm/delivery-planning/:type/:id/schedule": {
+    keys: ["scheduleDate", "deliveryState", "jobKind", "tripId", "lorryId", "driverId", "helper1Id", "helper2Id", "tripDate", "warehouseId", "stopNo", "etaOffsetS", "legDistanceM", "legDurationS", "threePlCostSen"],
+    ids: {
+      tripId: { from: "/api/scm/trips/{id}", what: "trip", name: ["trip_no", "trip_date"], before: ["tripId", "tripNo"] },
+      lorryId: { ...LORRY, before: ["lorryId", "lorryPlate"] },
+      driverId: { ...DRIVER, before: ["driverId", "driverName"] },
+      helper1Id: { ...HELPER, before: ["helper1Id", "helper1Name"] },
+      helper2Id: { ...HELPER, before: ["helper2Id", "helper2Name"] },
+    },
+  },
+  // scm/lib/crew-seats.ts resolveCrewSeats
+  "PUT /api/scm/delivery-orders-mfg/:id/crew": {
+    keys: ["driver1Id", "driver2Id", "helper1Id", "helper2Id", "lorryId"],
+    ids: {
+      driver1Id: { ...DRIVER, before: ["driver_1_id", "driver_1_name"] },
+      driver2Id: { ...DRIVER, before: ["driver_2_id", "driver_2_name"] },
+      helper1Id: { ...HELPER, before: ["helper_1_id", "helper_1_name"] },
+      helper2Id: { ...HELPER, before: ["helper_2_id", "helper_2_name"] },
+      lorryId: { ...LORRY, before: ["lorry_id", "lorry_plate"] },
+    },
+  },
+};
+
 /**
  * The record a write reads "before" (and the stale check compares), where the generator cannot line one up by path
  * (independent review of 8cbe2dde, item 4). "METHOD /path" -> the GET; its parameters fill from the write's by
@@ -149,6 +183,7 @@ export const CONTS_READ_OVERRIDES: Readonly<Record<string, string>> = {
   "PUT /api/scm/renovation-so-info/:docNo/rooms": "/api/scm/renovation-so-info/so/:docNo",
   "PUT /api/scm/renovation/purchase-orders/:poId/schedule": "/api/scm/renovation/purchase-orders/:poId/schedule",
   "POST /api/scm/renovation/purchase-orders/:poId/schedule/default": "/api/scm/renovation/purchase-orders/:poId/schedule",
+  "PATCH /api/scm/delivery-planning/:type/:id/schedule": "/api/scm/delivery-planning/:type/:id/schedule",
   "PATCH /api/scm/categories/:id/hero-meta": "/api/scm/categories/:id/hero-meta",
 };
 

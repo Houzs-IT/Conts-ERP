@@ -42,7 +42,7 @@ test('normal form: the ids the run made and the times it stamped are placeholder
 test('the card shows every record and every field before -> after', () => {
   const lines = P.planLines(plan('0b1c2d3e-0000-4000-8000-000000000001', 't'));
   assert.ok(lines.some(l => /^1\. payouts new#1 \(new\)$/.test(l)), lines.join('\n'));
-  assert.ok(lines.some(l => /amount: none -> 12000/.test(l)));
+  assert.ok(lines.some(l => /amount: none -> RM 120\.00 \(12000 sen\)$/.test(l)), 'money is RM in a trial run too');
   assert.ok(lines.some(l => /^2\. owner_statements ZZTEST-ST1 \(changed\)$/.test(l)));
   assert.ok(lines.some(l => /state: finalised -> paying/.test(l)));
 });
@@ -96,7 +96,9 @@ test('the dry run opens nothing: every previewed entry was open already, high, a
 });
 
 /** A stand-in ERP whose dry run answers `plans` in turn (the last one repeats). */
-function erp({ plans = [{ ok: true, status: 200, answer: {}, changes: plan('0b1c2d3e-0000-4000-8000-000000000001', 't1') }], records = {}, routeRefuses = false, noPreview = false } = {}) {
+/** The statement every run here names, as the ERP's own list has it (mcpRecords.ts reads it for the card). */
+const STATEMENTS = { '/api/statements': { data: [{ id: 'ZZTEST-ST1', ownerName: 'ZZTEST Owner', period: '2026-11', state: 'finalised', netPayout: 12000 }] } };
+function erp({ plans = [{ ok: true, status: 200, answer: { created: 1, skipped: [] }, changes: plan('0b1c2d3e-0000-4000-8000-000000000001', 't1') }], records = STATEMENTS, routeRefuses = false, noPreview = false } = {}) {
   const st = { pending: new Map(), writes: [], audits: [], previews: [], commits: [], n: 0 };
   const read = async (path) => (records[path] ? { ok: true, status: 200, value: structuredClone(records[path]) } : { ok: false, status: 404, message: 'Not found' });
   // As mcpPreview.dryRun: with a commit key (approval) the run commits only when its plan has that key, nothing deleted.
@@ -123,7 +125,7 @@ function erp({ plans = [{ ok: true, status: 200, answer: {}, changes: plan('0b1c
     confirmedToday: async () => ({ normal: 0, high: 0 }),
     write: async (cid, req) => {
       st.writes.push({ cid, ...req });
-      return routeRefuses ? { status: 403, body: { error: { code: 'FORBIDDEN', message: 'Your access does not include this.' } } } : { status: 200, body: { ok: true } };
+      return routeRefuses ? { status: 403, body: { error: { code: 'FORBIDDEN', message: 'Your access does not include this.' } } } : { status: 200, body: { created: 1, skipped: [] } };
     },
     audit: async (row) => { st.audits.push(row); },
     origin: 'https://zztest.example',
@@ -164,8 +166,8 @@ test('propose: the dry run lists what it changes on the card, stores its key, an
 
 test('approve: one real run as the person, committed only when it does what was shown; else stale, nothing kept', async () => {
   const same = erp({ plans: [
-    { ok: true, status: 200, answer: {}, changes: plan('0b1c2d3e-0000-4000-8000-000000000001', 't1') },
-    { ok: true, status: 200, answer: {}, changes: plan('0b1c2d3e-0000-4000-8000-000000000009', 't2') },
+    { ok: true, status: 200, answer: { created: 1, skipped: [] }, changes: plan('0b1c2d3e-0000-4000-8000-000000000001', 't1') },
+    { ok: true, status: 200, answer: { created: 1, skipped: [] }, changes: plan('0b1c2d3e-0000-4000-8000-000000000009', 't2') },
   ] });
   const p = await X.proposeChange(same.deps, RUN);
   await X.confirmChange(same.deps, p.body.confirmationId);
@@ -182,8 +184,8 @@ test('approve: one real run as the person, committed only when it does what was 
   assert.ok(same.st.audits.some(r => r.action === 'ai_connector.payouts_create' && r.after?.via === 'ai_connector'));
 
   const stale = erp({ plans: [
-    { ok: true, status: 200, answer: {}, changes: plan('a', 't1') },
-    { ok: true, status: 200, answer: {}, changes: plan('a', 't1', 99999) },
+    { ok: true, status: 200, answer: { created: 1, skipped: [] }, changes: plan('a', 't1') },
+    { ok: true, status: 200, answer: { created: 1, skipped: [] }, changes: plan('a', 't1', 99999) },
   ] });
   const q = await X.proposeChange(stale.deps, RUN);
   await X.confirmChange(stale.deps, q.body.confirmationId);
@@ -195,8 +197,8 @@ test('approve: one real run as the person, committed only when it does what was 
   assert.equal(stale.st.writes.length, 0);
   // A run that now deletes a row is never kept, even with the same key otherwise.
   const del = erp({ plans: [
-    { ok: true, status: 200, answer: {}, changes: plan('a', 't1') },
-    { ok: true, status: 200, answer: {}, changes: [...plan('a', 't1'), { table: 'task_cleaners', id: '1 row(s)', action: 'task_cleaners.delete', before: null, after: null }] },
+    { ok: true, status: 200, answer: { created: 1, skipped: [] }, changes: plan('a', 't1') },
+    { ok: true, status: 200, answer: { created: 1, skipped: [] }, changes: [...plan('a', 't1'), { table: 'task_cleaners', id: '1 row(s)', action: 'task_cleaners.delete', before: null, after: null }] },
   ] });
   const dq = await X.proposeChange(del.deps, RUN);
   await X.confirmChange(del.deps, dq.body.confirmationId);
@@ -204,7 +206,7 @@ test('approve: one real run as the person, committed only when it does what was 
   assert.equal(del.st.commits.length, 0);
 
   // A dry run that now fails (the route refuses, or it reaches outside) is refused too, nothing written.
-  const fails = erp({ plans: [{ ok: true, status: 200, answer: {}, changes: plan('a', 't') }, { ok: false, status: 409, message: P.PREVIEW_OUTSIDE }] });
+  const fails = erp({ plans: [{ ok: true, status: 200, answer: { created: 1, skipped: [] }, changes: plan('a', 't') }, { ok: false, status: 409, message: P.PREVIEW_OUTSIDE }] });
   const r = await X.proposeChange(fails.deps, RUN);
   await X.confirmChange(fails.deps, r.body.confirmationId);
   const f = await X.approveChange(fails.approval(), r.body.confirmationId);
@@ -222,11 +224,11 @@ test('propose refuses: the route\'s own refusal, a delete nobody vetted, nothing
   assert.match((await X.proposeChange(invalid.deps, RUN)).message, /Not proposed: That statement is not final/);
 
   const gone = { table: 'tasks', id: '2 row(s)', action: 'tasks.delete', before: null, after: null };
-  const del = erp({ plans: [{ ok: true, status: 200, answer: {}, changes: [gone] }] });
+  const del = erp({ plans: [{ ok: true, status: 200, answer: { created: 1, skipped: [] }, changes: [gone] }] });
   const d = await X.proposeChange(del.deps, RUN);
   assert.equal(d.status, 403);
   assert.match(d.message, /would delete records/);
-  assert.match((await X.proposeChange(erp({ plans: [{ ok: true, status: 200, answer: {}, changes: [] }] }).deps, RUN)).message, /nothing would change/);
+  assert.match((await X.proposeChange(erp({ plans: [{ ok: true, status: 200, answer: { created: 1, skipped: [] }, changes: [] }] }).deps, RUN)).message, /nothing would change/);
   for (const x of [forbidden, invalid, del]) { assert.equal(x.st.pending.size, 0); assert.equal(x.st.writes.length, 0); }
 });
 
@@ -235,7 +237,7 @@ test('where no list can be made the card says why and works as before: approval 
   for (const [plans, why] of [
     [[{ ok: false, cannot: true, status: 409, message: P.PREVIEW_OUTSIDE }], /another system/],
     [[{ ok: false, cannot: true, status: 409, message: P.PREVIEW_SENDS }], /queues something/],
-    [[{ ok: true, status: 200, answer: {}, changes: many }], /changes 201 records/],
+    [[{ ok: true, status: 200, answer: { created: 1, skipped: [] }, changes: many }], /changes 201 records/],
   ]) {
     const x = erp({ plans });
     const p = await X.proposeChange(x.deps, RUN);
@@ -252,7 +254,7 @@ test('where no list can be made the card says why and works as before: approval 
     assert.equal(x.st.writes.length, 1);
   }
   // A vetted rewrite of a route's own rows (mcpWriteOverrides.ts) is said on the card, not refused.
-  const own = erp({ plans: [{ ok: true, status: 200, answer: {}, changes: [{ table: 'unit_cleaning_prices', id: '1 row(s)', action: 'unit_cleaning_prices.delete', before: null, after: null }] }] });
+  const own = erp({ plans: [{ ok: true, status: 200, answer: { created: 1, skipped: [] }, changes: [{ table: 'unit_cleaning_prices', id: '1 row(s)', action: 'unit_cleaning_prices.delete', before: null, after: null }] }] });
   const e = C.catalogEntry('housekeeping_unit_prices_set');
   const p = await X.proposeChange(own.deps, { action_id: e.id, changes: e.body === 'list' ? [] : { [e.body[0]]: 'ZZTEST' } });
   assert.equal(p.ok, true, p.message);

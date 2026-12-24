@@ -18,7 +18,7 @@
 //
 // Pure apart from the adapter (./types.ts), so the whole path is unit-tested with a stand-in app.
 import { catalogCounts, checkBody, fillByPosition, fillPattern, parsePattern } from "./catalog";
-import { beforeFingerprint, fieldChanges, fieldOf, wholeFingerprint, type ChangeKind, type FieldChange } from "./diff";
+import { beforeFingerprint, comparedKeys, fieldChanges, fieldOf, namedChanges, wholeFingerprint, type ChangeKind, type FieldChange } from "./diff";
 import { NO_DELETE_REASON, isDeleteAction, isDeleteRoute, keepLinesRefusal } from "./classify";
 import { grantWritePermit, sha256Hex } from "./permit";
 import {
@@ -188,7 +188,9 @@ export async function proposeChange<P extends WritePerson>(ad: WriteAdapter<P>, 
   if (reset) return refuse(reset, 400, `${tgt} ${filled.path}`, "would reset a field");
   const body = checked.body;
   const bodyText = body === null ? null : JSON.stringify(body);
-  const changes = changesFor(kind, e, before, body);
+  const named = await namedChanges(e, before, body, changesFor(kind, e, before, body), (path) => ad.readAs(caller.person, path));
+  if (!named.ok) return refuse(named.error, 400, `${tgt} ${filled.path}`, "unknown id");
+  const changes = named.changes;
   // Security review round 2, item B: every value is shown in full, here and on the in-app approval screen; one too
   // large or not readable as text is refused, never cut.
   const unshowable = unshowableValue(changes);
@@ -347,7 +349,7 @@ async function fingerprintFor(e: CatalogEntry, before: unknown, body: Record<str
     return sha256Hex(parts.join("\n"));
   }
   if (e.preview && !e.read) return wholeFingerprint(before);
-  return beforeFingerprint(before, body);
+  return beforeFingerprint(before, comparedKeys(e, body));
 }
 
 /** What the person reads before they say yes, for any entry. Bulk: one line per record, as it is now (the fields the

@@ -8,7 +8,7 @@ import { catalogCounts, parsePattern, writeRoutesOf, type PatternSeg } from "../
 import type { CatalogEntry, DeleteScan, Gate, WriteMethod } from "../write/types";
 import { DELETE_PLACE_ALLOW, DELETE_ROUTE_ALLOW } from "./delete-overrides";
 import { moduleOf, WRITE_MODULES } from "./modules";
-import { CONTS_BODY_DROP, CONTS_CREATES, CONTS_EACH, CONTS_PREVIEWS, CONTS_READ_OVERRIDES, CONTS_READ_PICKS, CONTS_READ_QUERY, CONTS_REPLACE_ALL, CONTS_TIER_RULES } from "./rules";
+import { CONTS_BODY_DROP, CONTS_BODY_FIELDS, CONTS_CREATES, CONTS_EACH, CONTS_PREVIEWS, CONTS_READ_OVERRIDES, CONTS_READ_PICKS, CONTS_READ_QUERY, CONTS_REPLACE_ALL, CONTS_TIER_RULES } from "./rules";
 import { WRAPPER_BODIES } from "./wrappers";
 
 type RouteRow = { method: string; path: string; handler: unknown };
@@ -228,7 +228,8 @@ export function buildCatalog(routes: readonly RouteRow[], gate: unknown, deletes
     let id = entryId(w.method, w.path);
     for (let n = 2; ids.has(id); n++) id = `${entryId(w.method, w.path)}_${n}`;
     ids.add(id);
-    const strict = WRAPPER_BODIES[id] as readonly string[] | undefined;
+    const fields = CONTS_BODY_FIELDS[`${w.method} ${w.path}`] as (typeof CONTS_BODY_FIELDS)[string] | undefined;
+    const strict = (WRAPPER_BODIES[id] as readonly string[] | undefined) ?? fields?.keys;
     out.push({
       id,
       method: w.method,
@@ -240,6 +241,7 @@ export function buildCatalog(routes: readonly RouteRow[], gate: unknown, deletes
       gates: preAuth ? [] : gates,
       // Fields an AI app may never send are not advertised either (the adapter refuses them: independent review of #1776).
       body: strict ? { keys: [...strict].sort(), strict: true } : { keys: bodyKeysOf(sources).filter((x) => !PERSONAL_ID_KEY.test(x) && !(CONTS_BODY_DROP[`${w.method} ${w.path}`] ?? []).includes(x)), strict: false },
+      ...(fields?.ids ? { ids: fields.ids } : {}),
       read: preAuth ? null : (CONTS_READ_OVERRIDES[`${w.method} ${w.path}`] ?? readRouteFor(w.path, gets)),
       ...(!preAuth && CONTS_CREATES.has(`${w.method} ${w.path}`) ? { create: true } : {}),
       ...(!preAuth && `${w.method} ${w.path}` in CONTS_READ_QUERY ? { readQuery: CONTS_READ_QUERY[`${w.method} ${w.path}`] } : {}),

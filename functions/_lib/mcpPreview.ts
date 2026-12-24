@@ -20,6 +20,7 @@
  * The plan is compared in a normal form (planKey): ids the run made itself and the times it stamped are replaced by
  * placeholders, so the same work twice gives the same key.
  */
+import { columnRm } from './mcpMoney';
 import { type Env, all, transaction } from './db';
 import { maskSecrets } from './auditMask';
 import { isDeleteAction } from './mcpCatalog';
@@ -274,7 +275,7 @@ export function planLines(changes: PlanChange[]): string[] {
     const kind = c.action.split('.').pop();
     lines.push(`${i + 1}. ${c.table} ${c.id} (${kind === 'insert' ? 'new' : kind === 'delete' ? 'deleted' : kind === 'update' ? 'changed' : 'written'})`);
     const keys = [...new Set([...Object.keys(c.before ?? {}), ...Object.keys(c.after ?? {})])];
-    for (const k of keys) lines.push(`   ${k}: ${c.before ? show(c.before[k]) : 'none'} -> ${c.after ? show(c.after[k]) : '(deleted)'}`);
+    for (const k of keys) lines.push(`   ${k}: ${c.before ? show(columnRm(k, c.before[k])) : 'none'} -> ${c.after ? show(columnRm(k, c.after[k])) : '(deleted)'}`);
   });
   return lines;
 }
@@ -289,7 +290,7 @@ export function planFields(changes: PlanChange[]): { field: string; now: unknown
   return normalPlan(changes).flatMap(c => {
     const isNew = /\.insert$/.test(c.action);
     return [...new Set([...Object.keys(c.before ?? {}), ...Object.keys(c.after ?? {})])].map(k => ({
-      field: `${c.table} ${c.id}: ${k}`, now: isNew ? '(new record)' : c.before ? c.before[k] ?? null : '(not shown)', after: c.after ? c.after[k] ?? null : '(deleted)',
+      field: `${c.table} ${c.id}: ${k}`, now: isNew ? '(new record)' : c.before ? columnRm(k, c.before[k]) ?? null : '(not shown)', after: c.after ? columnRm(k, c.after[k]) ?? null : '(deleted)',
     }));
   });
 }

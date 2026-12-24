@@ -59,6 +59,11 @@ const amountOf = (v: unknown): number | null => (typeof v === 'number' ? v : typ
 export const rmOf = (sen: number): string =>
   `${sen < 0 ? '-' : ''}RM ${(Math.abs(sen) / 100).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${sen} sen)`;
 
+/** Stored columns that hold sen (migrations-pg), for the records a trial run lists; so does any ending in _sen. A column
+ *  that can hold something else (rate, share, total) is left as it is stored. */
+const SEN_COLUMNS = new Set(['amount', 'final_amount', 'quoted_amount', 'contractor_amount', 'payout_amount', 'net_payout', 'management_fee', 'expenses_total', 'adjustments_total', 'collected_revenue', 'room_revenue', 'gross_booking_value', 'channel_fee', 'guest_cleaning_fee', 'cleaning_fee', 'service_fee', 'agent_fee', 'pass_key_fee', 'fast_pay_fee', 'payment_processing_fee', 'sst_amount', 'tourism_tax', 'ota_tax', 'remitted_tax', 'deposit_amount', 'rent_out_amount', 'rent_out_deposit', 'monthly_rent', 'fixed_rent', 'grr_amount', 'operator_share', 'pool_balance', 'internal_cost', 'external_charge', 'guest_price', 'owner_price', 'default_price', 'purchase_cost', 'cleaner_pay', 'tech_pay', 'dept_charge', 'base_rate', 'weekday_rate', 'weekend_rate', 'holiday_rate']);
+export const columnRm = (column: string, v: unknown): unknown => (typeof v === 'number' && (column.endsWith('_sen') || SEN_COLUMNS.has(column)) ? rmOf(v) : v);
+
 /** Visits every money value; `at` gives its path in words and what replaces it. */
 function walk(v: unknown, paths: readonly string[][], here: boolean, name: string, at: (n: number, name: string) => unknown): unknown {
   if (Array.isArray(v)) return v.map(x => walk(x, paths, here, name, at));
