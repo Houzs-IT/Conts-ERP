@@ -1,5 +1,3 @@
-// "A contract AutoCount booked, entered again" on the Ledger setup page (chew, 3 Dec 2026): Check shows what would happen
-// (the contract journals reversed, the customer code merged), Apply waits for a clean check and a confirm.
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 

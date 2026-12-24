@@ -1,10 +1,3 @@
-/* Photos and documents on a document and on each of its lines (owner, 16 Oct 2026): the one panel every document
-   of the transaction flow shows (quotation, sales order, variation order, PO, DO, GR, returns, invoices, notes,
-   receipts, vouchers). Many files at once: pick several, drop several, or take photos with the phone camera.
-   Thumbnails open full screen with the caption, who added it and when, and Remove. Shown here but kept elsewhere,
-   and so read-only: a delivery's proof-of-delivery photo, a voucher's supplier bill, and a line's files from the
-   line upstream (a PO line shows its SO line's). <LineFilesButton> opens the same panel for one line. */
-
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { Camera, FileText, Paperclip, Play, Trash2, Upload, X } from 'lucide-react';
 import { createPortal } from 'react-dom';
@@ -41,7 +34,6 @@ export function FileThumb({ url, file, className = '' }: { url: string; file: Do
   );
 }
 
-/** Full-screen viewer over a list of files; with `edit`, the caption can be changed and a file removed. */
 export function DocFilesViewer({ files, index, onIndex, onClose, baseUrlFor, edit, docLabel }: {
   files: DocFile[];
   index: number;
@@ -57,7 +49,6 @@ export function DocFilesViewer({ files, index, onIndex, onClose, baseUrlFor, edi
   const [saving, setSaving] = useState(false);
   useEffect(() => { setDraft(caption); }, [f?.id, caption]);
   if (!f) return null;
-  /* MediaLightbox streams `${baseUrl}/${r2_key}`; here the last segment is the file id. */
   const items = files.map((x) => ({ r2_key: x.id, content_type: x.mime, caption: x.caption || x.name }));
   const canEdit = !!edit && !f.readOnly;
   return (
@@ -115,17 +106,12 @@ interface Pending { key: string; name: string; progress: number; error: string |
 
 export function DocAttachments({ docType, docId, lineId, canEdit = true, title, hint, bare = false, also = NO_FILES }: {
   docType: DocType;
-  /** The document's id (a sales order's doc_no). Nothing renders until it is known. */
   docId: string | null | undefined;
-  /** One line of the document: its files instead of the whole document's. */
   lineId?: string | null;
   canEdit?: boolean;
   title?: string;
-  /** One line under the title, e.g. what the photos are for on this document. */
   hint?: string;
-  /** No card border (inside a dialog). */
   bare?: boolean;
-  /** Files kept on another document, shown first and view only (each names its `home`). */
   also?: DocFile[];
 }) {
   const qc = useQueryClient();
@@ -159,7 +145,6 @@ export function DocAttachments({ docType, docId, lineId, canEdit = true, title, 
     setNotes(bad);
     const batch = good.map((f, i) => ({ key: `${Date.now()}-${i}-${f.name}`, name: f.name, progress: 0, error: null as string | null }));
     setPending((p) => [...p.filter((x) => !x.error && x.progress < 1), ...batch]);
-    /* Two at a time: quick on wifi, and a phone on a weak line does not choke. */
     let next = 0;
     const dupes: string[] = [];
     const worker = async () => {
@@ -335,19 +320,13 @@ export function DocAttachments({ docType, docId, lineId, canEdit = true, title, 
   );
 }
 
-/** The paperclip on a document line: how many files the line has, and the line's panel in a dialog
-    (a sheet from the bottom on a phone). Every button on a page reads the one list the document panel loads. */
 export function LineFilesButton({ docType, docId, lineId, canEdit = true, label, thumbs = 0, also = NO_FILES }: {
   docType: DocType;
   docId: string | null | undefined;
   lineId: string | null | undefined;
   canEdit?: boolean;
-  /** Overrides "Line 2 · SKU description" in the dialog title. */
   label?: string;
-  /** Show the line's first few photos as small thumbs, then "+N" for the rest (owner, 3 Nov 2026: a line with six
-      photos made a cramped cell). 0: the paperclip and count only. */
   thumbs?: number;
-  /** Files kept on another document that belong with this line, view only: the AP invoice a voucher's line pays. */
   also?: DocFile[];
 }) {
   const id = docId ?? '';

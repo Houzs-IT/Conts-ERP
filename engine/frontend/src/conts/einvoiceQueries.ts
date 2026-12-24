@@ -1,5 +1,3 @@
-// Conts only: e-invoice settings and outbox (backend acc/einvoice-routes.ts, /accounting/einvoice/*). Nothing here sends
-// anything to LHDN; the connector comes later.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
 
@@ -10,12 +8,10 @@ export type EInvoiceSeller = {
 export type EInvoiceSettings = {
   active: boolean; classificationCode: string; taxType: string; sstEnabled: boolean;
   sstMode: "EXCLUSIVE" | "INCLUSIVE" | null; sstOutputAccount: string | null; renoDescriptionTemplate: string;
-  /** The Conts-branded invoices' wording (finance, 14 Dec 2026); renoDescriptionTemplate is Dream Crafter's. */
   renoDescriptionTemplateConts: string; seller: EInvoiceSeller;
 };
 export type EInvoiceSettingsView = EInvoiceSettings & { sellerMissing: string[]; taxTypes: Record<string, string>; recheckRemaining?: number | null };
 
-/** The editable part of the server's answer. */
 export function formOf(v: EInvoiceSettingsView): EInvoiceSettings {
   const { sellerMissing: _m, taxTypes: _t, recheckRemaining: _r, ...rest } = v;
   return rest;
@@ -66,8 +62,6 @@ export const useRefreshOutbox = () => {
   });
 };
 
-/** The invoice line description for an instalment, as the backend renders it (scm/lib/reno-invoice-description.ts):
-    a preview only, so finance sees the template's result before saving. */
 export function previewDescription(tpl: string, v: { seq: number; pctBp: number; label: string; soDocNo: string }): string {
   const teen = v.seq % 100 >= 11 && v.seq % 100 <= 13;
   const ord = `${v.seq}${teen ? "th" : ({ 1: "st", 2: "nd", 3: "rd" } as Record<number, string>)[v.seq % 10] ?? "th"}`;

@@ -3,8 +3,6 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import type { FloatRow, PaymentRequest, Receipt } from "./claimsQueries";
 
-// Finance's petty cash and payment requests (Conts; SOP 3.2, 6). Pinned: the overview's totals and a low float; the
-// a new float sends the account chosen, only free ones offered; a float without its account is flagged; a rejection is not sent without a reason; who sees which action.
 const act = vi.fn(async (p: unknown) => (p as { path: string }).path.endsWith("/voucher") ? { pvId: "PV1" } : { ok: true });
 let full = true;
 const floats: FloatRow[] = [
@@ -19,11 +17,8 @@ const request: PaymentRequest = {
   createdAt: "2026-10-20T00:00:00Z", lines: [{ id: "L1", department: "supply", unitId: null, maintenanceIssueId: null, projectId: 7, accountCode: "601-0001", amountSen: 500000, description: "Cabinet deposit" }],
   files: [], vouchers: [],
 };
-/* Staff claims paid back by finance, listed on Payment requests beside the requests (chew, 16 Nov 2026). */
 let claims: Receipt[] = [];
-/* The formal invoices owed or sent (chew, 18 Dec 2026). */
 let formal: { requests: PaymentRequest[]; receipts: Receipt[] } = { requests: [], receipts: [] };
-/** What reading them again gives; null when that fails. */
 let claimsNow: Receipt[] | null = null;
 let requests: PaymentRequest[] | null = null;
 const claim = (status: Receipt["status"]): Receipt => ({
@@ -32,7 +27,6 @@ const claim = (status: Receipt["status"]): Receipt => ({
   source: "web", lines: [{ id: "RL1", department: "shared", unitId: null, maintenanceIssueId: null, projectId: null, accountCode: status === "CHECKED" ? "906-0000" : null, amountSen: 10090, description: "ChatGPT" }],
   files: [], bank: { bankName: "Maybank", accountNo: "1234567890", accountName: null, fromClaim: true, differsFromSaved: false },
 });
-/* The sub-departments a line names (SOP 1.1). */
 vi.mock("./subDepartmentQueries", () => ({ useSubDepartments: () => ({ data: { subDepartments: [] } }) }));
 vi.mock("./claimsQueries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./claimsQueries")>()),
@@ -125,7 +119,6 @@ describe("Payment requests", () => {
     unmount();
     claims = [claim("CHECKED")];
     const Probe = () => { const st = useLocation().state as { claimsPrefill?: { lines: Array<{ staffReceiptId?: string; accountCode?: string | null }> } } | null; return <div>{`opened ${st?.claimsPrefill?.lines.map((l) => `${l.staffReceiptId}:${l.accountCode}`).join(",")}`}</div>; };
-    /* ?tab=claims (Finance's To do: staff claims) opens on the Claims tab. */
     render(<MemoryRouter initialEntries={["/r?tab=claims"]}><Routes><Route path="/r" element={<PaymentRequests />} /><Route path="/scm/payment-vouchers/new" element={<Probe />} /></Routes></MemoryRouter>);
     fireEvent.click(screen.getByText("Make voucher"));
     expect(await screen.findByText("opened R1:906-0000")).toBeTruthy();
@@ -148,7 +141,6 @@ describe("Payment requests", () => {
       lines: [{ id: "LU", department: "rental", unitId: "U1", maintenanceIssueId: null, projectId: null, accountCode: null, amountSen: 31425, description: "Electricity 2026-11 2102353477XX" }] }];
     const Probe = () => { const st = useLocation().state as { claimsPrefill?: { lines: Array<{ accountCode?: string | null }> } } | null; return <div>{`opened ${st?.claimsPrefill?.lines.map((l) => l.accountCode).join(",")}`}</div>; };
     render(<MemoryRouter initialEntries={["/r"]}><Routes><Route path="/r" element={<PaymentRequests />} /><Route path="/scm/payment-vouchers/new" element={<Probe />} /></Routes></MemoryRouter>);
-    /* Utility bills are on their own tab (chew, 18 Nov 2026). */
     expect(screen.queryByText("PRQ-2611-009")).toBeNull();
     fireEvent.click(screen.getByText(/^Utility bills/));
     expect(screen.queryByText("Make AP invoice")).toBeNull();

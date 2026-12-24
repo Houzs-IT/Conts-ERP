@@ -1,12 +1,3 @@
-/* The phone Sales Orders "Filter" sheet (owner-approved mockup, 2026-09-14):
- * the status list stays the FIRST filter with its counts, zero-count statuses
- * fold into one compact line, "MORE FILTERS" rows are added from a grouped field
- * picker, and the footer's Apply button previews how many orders the draft
- * would show before anything is applied.
- *
- * Drives the REAL sheet, the real shared rows editor / picker / value editor and
- * the real shared state layer. Faked: `authedFetch` — the count-preview request
- * and its answer are the assertions. */
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";

@@ -1,7 +1,3 @@
-// Conts only (not part of Houzs's code): E-invoice — /scm/einvoice (plan 2026-10-30-renovation-einvoice-ready.md Task
-// 7). Every renovation invoice and credit note is prepared for LHDN e-invoice and waits here; nothing is sent until
-// chew connects MyInvois and switches it on. Finance keeps the seller's details and the codes, sees what is ready,
-// and follows a not-ready row to the customer account to fill in what is missing.
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@2990s/design-system";
@@ -79,7 +75,6 @@ export function EInvoice() {
     setNote(null);
     try {
       const saved = await save.mutateAsync(v);
-      /* The form shows what the server keeps (an upper-cased TIN, the default template for a blank one). */
       setV(formOf(saved));
       const left = saved.recheckRemaining ?? 0;
       setNote({ text: left > 0 ? `Saved. ${left} waiting e-invoices still to re-check: press Re-check all.` : "Saved. Waiting e-invoices were checked again.", ok: true });
@@ -169,7 +164,6 @@ export function EInvoice() {
           </div>
           <div data-testid="template-preview" style={{ fontSize: "var(--fs-13)" }}>{preview}</div>
 
-          {/* The Conts-branded invoices have their own wording (finance, 14 Dec 2026). */}
           <label className={styles.field}>
             <span className={styles.fieldLabel}>Invoice description (The Conts)</span>
             <input className={styles.fieldInput} value={v.renoDescriptionTemplateConts} disabled={!canWrite} onChange={(e) => setV({ ...v, renoDescriptionTemplateConts: e.target.value })} />

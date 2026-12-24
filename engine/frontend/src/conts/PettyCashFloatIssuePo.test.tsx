@@ -3,8 +3,6 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import type { FloatSummary, Receipt } from "./claimsQueries";
 
-// Issue PO from a petty cash receipt (finance, 11 Dec 2026): only on a float with the setting on, only for finance,
-// not on a rejected receipt or one already naming a PO; the receipt rides to the New purchase order page.
 const handoff = vi.fn((_key: string, _payload: unknown) => true);
 const choose = vi.fn((_ask: { title: string; body?: string }): Promise<string | null> => Promise.resolve(null));
 const sent = vi.fn((_call: { path: string; body: unknown }) => Promise.resolve({ ok: true }));
@@ -17,7 +15,6 @@ const receipt = (over: Partial<Receipt>): Receipt => ({
   files: [], ...over,
 });
 const receipts = [receipt({}), receipt({ id: "R2", receiptNo: "CLM-2612-011", status: "REJECTED", note: "Lalamove: tiles to Candela No.46" }), receipt({ id: "R3", receiptNo: "CLM-2612-012", purchaseOrderId: "P1", poNumber: "TC-PO-2612-001" }),
-  /* One claim for several POs (chew, 16 Dec 2026): each line names its own, the claim none. */
   receipt({ id: "R4", receiptNo: "CLM-2612-013", status: "HANDED_IN", poNumber: "TC-PO-2612-093, TC-PO-2612-094", amountSen: 9000, lines: [1, 2, 3].map((n) => ({ id: `P${n}`, department: "supply" as const, unitId: null, maintenanceIssueId: null, projectId: n === 3 ? 86 : null, accountCode: null, amountSen: 3000, description: `PO line ${n}` })) })];
 vi.mock("./claimsQueries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./claimsQueries")>()),
@@ -62,7 +59,6 @@ describe("Issue PO on a petty cash receipt", () => {
   });
 });
 
-// A claim for several POs has a line for each (chew, 16 Dec 2026): finance chooses an account once for all of them.
 describe("checking a claim with several lines", () => {
   const answers = (...values: Array<string | null>) => { choose.mockReset(); for (const v of values) choose.mockResolvedValueOnce(v); sent.mockClear(); };
   const check = async () => { const page = draw(); fireEvent.click(screen.getByRole("button", { name: "Check" })); await vi.waitFor(() => expect(choose.mock.calls.length + sent.mock.calls.length).toBeGreaterThan(0)); await new Promise((r) => setTimeout(r, 0)); page.unmount(); };
@@ -86,7 +82,6 @@ describe("checking a claim with several lines", () => {
   });
 });
 
-// The note the submitter wrote for finance shows on the float page (finance, 16 Dec 2026: what was the Lalamove for?).
 describe("the submitter's note", () => {
   it("shows under what the receipt was for, and only where there is one", () => {
     canIssuePo = true; edit = true;
@@ -97,8 +92,6 @@ describe("the submitter's note", () => {
   });
 });
 
-// A receipt that is no formal invoice (chew, 18 Dec 2026): finance marks it from its row; the person sends the formal
-// invoice from My claims, and finance accepts it from the row.
 describe("no formal invoice on a petty cash receipt", () => {
   it("is offered on every receipt but a rejected one, to finance only", () => {
     canIssuePo = true; edit = true;

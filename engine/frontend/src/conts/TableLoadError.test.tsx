@@ -1,4 +1,3 @@
-// Conts only. A list whose request failed must come back when Retry is pressed: run it, do not assume it.
 import { describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";

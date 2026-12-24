@@ -1,8 +1,3 @@
-// Conts: /scm/finance — Finance's To do (ported from Houzs pages/scm-v2/finance/FinanceTodo.tsx, the owner's Claude
-// Design "Finance-1a-To-do"): what is waiting on you, on others, and what was done today, with the month's checklist.
-// Every job is raised on the server from the live books (backend conts/finance-todo.ts); each one says what it is,
-// how long it has waited, and links to the screen where it is handled. Houzs's money board, tasks, routines and
-// calendar are not here. Without the Ledger the address shows the Finance menu instead (FinanceHome).
 import { Link } from "react-router-dom";
 import {
   AlertTriangle, BookOpen, CheckCircle2, ChevronRight, CircleDot, FileText, Gauge, HandCoins, Landmark, LayoutGrid,
@@ -21,7 +16,6 @@ const ICON: Record<TodoIcon, LucideIcon> = {
   "file-text": FileText, "hand-coins": HandCoins, zap: Zap, gauge: Gauge,
 };
 
-/** Tile colours by kind of job (the design's `tone` table). */
 const TILE: Record<TodoTone, string> = { bank: styles.tileBank, money: styles.tileMoney, out: styles.tileOut, err: styles.tileErr };
 
 const GROUPS: Array<{ id: TodoGroup; label: string; icon: LucideIcon }> = [
@@ -34,7 +28,6 @@ const dayNo = (ymd: string): number => Math.round(Date.parse(`${ymd}T00:00:00Z`)
 
 type Tone = "late" | "warn" | "info" | "calm";
 
-/** How long a job has waited, as the design's tag: New, Waiting 1 day (calm), 2 days (warn), 3+ (late, with a dot). */
 export function ageTag(since: string | null, today: string): { text: string; tone: Tone; dot: boolean } | null {
   if (!since) return null;
   const n = Math.max(0, dayNo(today) - dayNo(since));
@@ -87,7 +80,6 @@ function JobRow({ job, today, others = false }: { job: TodoJob; today: string; o
   );
 }
 
-/** Oldest first; a job that has not started waiting (a bill not yet due) last. */
 const byWait = (jobs: TodoJob[]): TodoJob[] =>
   [...jobs].sort((a, b) => (a.since ?? "9999-12-31").localeCompare(b.since ?? "9999-12-31") || a.title.localeCompare(b.title));
 
@@ -214,12 +206,10 @@ export function FinanceTodoPage() {
 
 const FINANCE_MENU = { groupId: "scm-finance", description: "Accounting and outstanding receivables." } as const;
 
-/** /scm/finance/menu — every Finance screen as cards (the hub /scm/finance used to be). */
 export function FinanceMenu() {
   return <ScmSubgroupHub {...FINANCE_MENU} />;
 }
 
-/** /scm/finance — To do for whoever opens the Ledger; the Finance menu for everyone else (official receipts, say). */
 export function FinanceHome() {
   const { user } = useAuth();
   return canUseLedger(user?.permissions) ? <FinanceTodoPage /> : <FinanceMenu />;

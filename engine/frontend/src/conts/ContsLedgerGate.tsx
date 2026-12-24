@@ -1,4 +1,3 @@
-// Conts only: a ledger screen opened without the Ledger area goes to the Conts home screen.
 import type { ReactNode } from "react";
 import { Navigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";

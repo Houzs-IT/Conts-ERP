@@ -1,6 +1,3 @@
-// Conts only: the Close-out tab on Renovation Projects (SOP 4.2.2; chew 2 Nov 2026; plan 2026-11-02-renovation-close-out.md
-// Task 3). Every handed-over project with the four close-out conditions: billed and collected, suppliers paid, the
-// building deposit back, the advance cleared. Closed when all four are done; worked out on each read, never clicked.
 import { useMemo, useState } from "react";
 import { DataTable, type Column } from "../components/DataTable";
 import styles from "../pages/scm-v2/SalesOrderDetail.module.css";
@@ -11,7 +8,6 @@ const GOOD = "var(--c-success, #2F5D4F)";
 const MUTED = "var(--fg-muted)";
 type Show = "open" | "closed" | "all";
 
-/** The rows the tab lists for a filter: handed-over projects only. Exported for the test. */
 export function closeOutRows(rows: RenoProjectRow[], show: Show): RenoProjectRow[] {
   return rows.filter((r) => r.closeOut && (show === "all" || (show === "closed") === r.closeOut.closed));
 }

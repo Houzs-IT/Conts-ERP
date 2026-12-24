@@ -12,26 +12,11 @@ import { createPortal } from "react-dom";
 import { AlertTriangle, Info, X } from "lucide-react";
 import { cn } from "../lib/utils";
 
-/**
- * Promise-based confirm/prompt dialogs. Replaces the native
- * window.confirm / window.alert / window.prompt usage so:
- *   • styling matches the rest of the app
- *   • keyboard + focus behaviour works on mobile (where native
- *     confirm() can be blocked or look terrible)
- *   • we can theme errors/destructive actions distinctly
- *
- * Usage:
- *   const dialog = useDialog();
- *   if (!(await dialog.confirm("Delete this?"))) return;
- *   const reason = await dialog.prompt({ title: "Reason?" });
- */
-
 export interface ConfirmOptions {
   title?: string;
   message?: string;
   confirmLabel?: string;
   cancelLabel?: string;
-  /** Destructive: red confirm button + warning icon. */
   danger?: boolean;
   tone?: "default" | "danger" | "info";
 }
@@ -39,9 +24,7 @@ export interface ConfirmOptions {
 export interface PromptOptions extends ConfirmOptions {
   placeholder?: string;
   defaultValue?: string;
-  /** Block confirm when input is empty. */
   required?: boolean;
-  /** "text" | "textarea" — pick the input shape. */
   multiline?: boolean;
   inputType?: "text" | "email" | "number";
 }
@@ -130,8 +113,6 @@ function DialogShell({
     item.kind === "prompt" ? item.opts.defaultValue ?? "" : ""
   );
 
-  // Focus first interactive element on open. Confirm dialogs focus the
-  // confirm button; prompts focus the input.
   const confirmBtnRef = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
     const t = setTimeout(() => {
@@ -141,13 +122,10 @@ function DialogShell({
     return () => clearTimeout(t);
   }, [item.kind]);
 
-  // Esc closes (cancel) through the shared Esc stack, so the form under the
-  // dialog stays open. Enter confirms when not in a textarea.
   useEscapeLayer(() => onClose(item.kind === "confirm" ? false : null));
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (e.key === "Enter") {
-        // Enter inside a textarea adds a newline — let it through.
         const target = e.target as HTMLElement;
         if (target.tagName === "TEXTAREA") return;
         if (item.kind === "prompt") {
@@ -190,8 +168,6 @@ function DialogShell({
     <div
       className="fixed inset-0 z-[300] flex items-center justify-center bg-ink/40 backdrop-blur-sm animate-fade-in"
       onClick={(e) => {
-        // Click on backdrop dismisses (cancel). Click inside the
-        // panel doesn't bubble.
         if (e.target === e.currentTarget) {
           onClose(item.kind === "confirm" ? false : null);
         }
@@ -295,10 +271,6 @@ export function useDialog(): DialogContextValue {
   return ctx;
 }
 
-/** Dialogs for a component that must ALSO render outside the provider — a
- *  shared table control mounted bare in a unit test. Null there rather than a
- *  throw; the caller is expected to skip the action it would have confirmed.
- *  Anything that genuinely needs a dialog should keep using `useDialog`. */
 export function useDialogOptional(): DialogContextValue | null {
   return useContext(DialogContext);
 }

@@ -1,12 +1,9 @@
-// Conts only (not part of Houzs's code): Debtors — finance's customers under their controls (finance phase 1.5;
-// backend conts/debtors-routes.ts, GET/POST/PATCH /accounting/debtors).
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
 
 export type Debtor = {
   id: string; code: string; name: string; control_account: string; customer_id: string | null;
   phone: string | null; email: string | null; address: string | null; notes: string | null; is_active: boolean;
-  /** E-invoice tax identity (acc/einvoice-identity.ts). */
   tin: string | null; id_type: string | null; id_number: string | null; sst_no: string | null;
   city: string | null; postcode: string | null; state: string | null; country: string | null;
 };
@@ -35,7 +32,6 @@ export const useSaveDebtor = () => {
   });
 };
 
-/** The server's refusal body, when a save was refused with one (authedFetch keeps it on the error). */
 export function refusalOf(err: unknown): { status?: number; error?: string; message?: string } {
   const e = err as Error & { status?: number; body?: string };
   try {

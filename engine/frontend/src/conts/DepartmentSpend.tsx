@@ -1,8 +1,3 @@
-// Conts only (not part of Houzs's code): Spending by department — /scm/department-spend (SOP 1.1; chew 4 Nov 2026;
-// backend acc/sub-department-spend.ts). Top: each department's cost against the period of the same length before.
-// Then each department's sub-departments (Cleaning, Maintenance, Dream Crafter, The Conts…) adding up to it; the money
-// is counted once, so the units in Rental Unit Costs are the same money seen by unit. Last: a team's costs that name
-// no unit, for finance to check.
 import { useMemo, useState, type CSSProperties } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { PageHeader } from "../components/Layout";
@@ -32,7 +27,6 @@ const rm = (sen: number): string => {
 };
 const pct = new Intl.NumberFormat("en-MY", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
-/** A cost against the period before. More cost is bad, less is good; nothing before has no percentage. */
 export function costChange(nowSen: number, beforeSen: number): { text: string; tone: "default" | "success" | "error" } {
   if (beforeSen === 0) return nowSen === 0 ? { text: "No cost either period", tone: "default" } : { text: "New this period", tone: "default" };
   const change = ((nowSen - beforeSen) / Math.abs(beforeSen)) * 100;

@@ -1,4 +1,3 @@
-/* The sales order PDF by item, area or category: the same lines and money, grouped differently. */
 import { describe, expect, it } from 'vitest';
 import { sectionsByLayout } from './print-doc';
 import type { PrintLineInput, PrintSectionInput } from './print-model';

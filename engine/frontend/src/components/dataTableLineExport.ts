@@ -1,21 +1,3 @@
-/* DataTable's line export — one spreadsheet row per document LINE, with the
- * grid's visible columns (owner 2026-09-15: "exactly like AutoCount … the
- * columns I show get exported, the columns I hide do not").
- *
- * A column says how it exports:
- *   lineValue(row, line)  the cell for ONE line. A document with no lines still
- *                         gets one row, and this cell is blank on it.
- *   exportValue(row)      a document-level value for the file (money in ringgit
- *                         where getValue holds sen for sorting). Repeats per line.
- *   getValue(row)         otherwise, the grid's own value. Repeats per line.
- *   exportFormat          the Excel cell type: date = a real date cell shown
- *                         dd/mm/yyyy (YH, 11 Nov 2026), money = number
- *                         #,##0.00, rate = number with up to 4 decimals (a unit
- *                         price), number = a plain number, text = as is.
- *
- * The rows reaching here have already been through the grid's funnel filter
- * and sort (dataTableRows.ts), so the file follows the view. */
-
 import { isoForExport } from "../lib/csv";
 import { headerRuns, type HeaderRun } from "./dataTableHeaderGroups";
 
@@ -25,35 +7,22 @@ export type ExportFormat = "text" | "number" | "money" | "rate" | "date";
 export type LineExportColumn<T, L> = {
   key: string;
   label: string;
-  /** The exported header when it must differ from the on-screen label. */
   exportLabel?: string;
   getValue?: (row: T) => string | number | boolean | null | undefined;
   exportValue?: (row: T) => ExportCell;
   lineValue?(row: T, line: L): ExportCell;
   exportFormat?: ExportFormat;
-  /** The merged header the column stands under, if any. */
   headerGroup?: string;
 };
 
-/** What a page gives DataTable to export by line. */
 export type DataTableLineExport<T, L> = {
-  /**
-   * EVERY row the list's SERVER filter matches (tab, search, sort — all pages),
-   * in the list's row shape, each carrying its lines. `exportKeys` are the
-   * columns the file will hold and `filterKeys` the columns with an active
-   * funnel, so a page fetches derived data (MRP enrichment) only when one of
-   * them needs it. THROW to refuse — e.g. the server stopped reading
-   * (`truncated`); a short file that looks complete is the defect this replaces.
-   */
   fetchRows: (need: { exportKeys: string[]; filterKeys: string[] }) => Promise<T[]>;
   linesOf: (row: T) => readonly L[];
   sheetName: string;
-  /** Required: a failed export must reach the operator (CLAUDE.md R62). */
   onError: (e: Error) => void;
 };
 
 export type LineExportMatrix = {
-  /** The merged header above the names; empty when no exported column stands under one. */
   groups: HeaderRun[];
   header: string[];
   formats: ExportFormat[];
@@ -101,8 +70,6 @@ export function buildLineExportMatrix<T, L>(
 }
 
 const EXCEL_EPOCH_MS = Date.UTC(1899, 11, 30);
-/** yyyy-mm-dd -> the Excel day serial, timezone-free (a JS Date cell would be
- *  shifted by the browser's offset). */
 export function excelDaySerial(iso: string): number | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
   if (!m) return null;
@@ -120,8 +87,6 @@ const NUMBER_FORMAT: Record<ExportFormat, string | null> = {
 
 export async function writeLineExportFile(matrix: LineExportMatrix, sheetName: string, fileName: string): Promise<void> {
   const XLSX = await import("../lib/xlsx-runtime");
-  /* The merged header takes a row of its own above the names, which stay whole in the next one: the file sorts and
-     filters by them as before. Excel calls a merge of one cell damage, so a block of one column is only named. */
   const blocks = matrix.groups.filter((g) => g.label !== null);
   const top = blocks.length > 0 ? [matrix.header.map((_, c) => blocks.find((b) => b.from === c)?.label ?? null)] : [];
   const firstRow = top.length + 1;

@@ -1,5 +1,3 @@
-/* A line's paperclip also shows files kept on another document (finance, 23 Dec 2026: the AP invoice a voucher pays):
-   counted, view only, and read from the document that keeps them. */
 import { fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { expect, test, vi } from 'vitest';

@@ -1,25 +1,10 @@
-/* Paginate a renovation document onto A4 portrait pages the way the owner's
-   samples are laid out: the letterhead, info block and column header repeat on
-   every page, the body holds as many rows as fit (or breaks where a section or
-   line asks to), every page ends with its TOTAL box, bank line and terms, and
-   the last page carries the summary (GRAND TOTAL, or TOTAL -> DISCOUNT -> FINAL
-   TOTAL), promotion lines, payment terms and the two signature blocks. When the
-   closing block does not fit under the last rows it gets a page of its own (as
-   the D'Clover sample's page 9).
-
-   All geometry in mm. Pure: the wrap function is injected (jsPDF's
-   splitTextToSize when drawing, a character estimate in tests). */
-
 import { PRINT_FORMATS } from './print-formats';
 import { buildRows, summaryOf, type DocSummary, type PrintDoc, type PrintRow } from './print-model';
 
 export const A4 = { width: 210, height: 297, margin: 14 } as const;
-/** Where the body starts under the repeated header block, and where the footer starts. */
 export const BODY_TOP = 88;
 export const FOOTER_TOP = 250;
 export type Density = 'normal' | 'compact';
-/** Row heights per density. The samples differ: AVA prints about 15 rows a page, the D'Clover
-    sheet (Excel "fit to page") about 35. 'compact' is the second, offered at print time. */
 export const ROW_HEIGHTS: Record<Density, { band: number; line: number; extraLine: number; spacer: number; fontPt: number }> = {
   normal: { band: 6.2, line: 5.2, extraLine: 3.8, spacer: 5, fontPt: 7.5 },
   compact: { band: 4.8, line: 3.7, extraLine: 3.0, spacer: 2.6, fontPt: 6.3 },
@@ -27,7 +12,6 @@ export const ROW_HEIGHTS: Record<Density, { band: number; line: number; extraLin
 
 export type WrapFn = (text: string, widthMm: number, bold: boolean) => string[];
 
-/** Helvetica estimate for tests and previews: about 0.62 chars per mm at 7.5 pt (bold a little wider). */
 export const approxWrap: WrapFn = (text, widthMm, bold) => {
   const perLine = Math.max(8, Math.floor(widthMm * (bold ? 0.56 : 0.62)));
   const words = text.split(/\s+/).filter(Boolean);
@@ -55,7 +39,6 @@ export interface LayoutPage {
 
 export interface ClosingBlock {
   summary: DocSummary;
-  /** The closing block (summary + promo + terms + signatures) starts a fresh page. */
   ownPage: boolean;
   heightMm: number;
   termsLines: Array<{ label: string; lines: string[] }>;
@@ -82,13 +65,12 @@ function rowHeight(r: PrintRow, lines: number, density: Density): number {
 export function closingHeight(doc: Pick<PrintDoc, 'promoLines' | 'instalments' | 'kind'>, wrap: WrapFn): { height: number; termsLines: ClosingBlock['termsLines'] } {
   const termsLines = doc.instalments.map((i) => ({
     label: `${i.label || `${i.seq}`} - ${(i.pctBp / 100).toFixed(i.pctBp % 100 ? 2 : 0)}%`,
-    /* The box prints at 6.6pt in 72mm; `wrap` measures at the row font, so 98mm breaks at about the same words. */
     lines: wrap(i.description || '', 98, false),
   }));
   let h = 6;
   h += doc.promoLines.length * 5.5;
   if (termsLines.length) h += 10.5 + termsLines.reduce((s, t) => s + Math.max(1, t.lines.length) * 3.9 + 1.2, 0) + 4;
-  h += 34; // two signature blocks
+  h += 34;
   return { height: h, termsLines };
 }
 
@@ -111,7 +93,6 @@ export function layoutDocument(doc: PrintDoc, wrap: WrapFn = approxWrap, opts: {
     if (laid.type === 'spacer' && !hasContent()) continue;
     const forced = laid.type !== 'spacer' && laid.pageBreakBefore && hasContent();
     if (forced || cur.usedMm + laid.heightMm > bodyHeight) {
-      // Never leave a section band alone at the foot of a page.
       const carry: LaidRow[] = [];
       while (cur.rows.length && (cur.rows[cur.rows.length - 1].type === 'band' || cur.rows[cur.rows.length - 1].type === 'spacer')) {
         const last = cur.rows.pop()!;
@@ -143,14 +124,12 @@ export function layoutDocument(doc: PrintDoc, wrap: WrapFn = approxWrap, opts: {
   return { pages, closing: { summary, ownPage, heightMm: height, termsLines }, density, bodyTop };
 }
 
-/** What a page's TOTAL box shows, per format ('' = box left blank). */
 export function pageTotalSen(doc: Pick<PrintDoc, 'format'>, page: LayoutPage): number | null {
   const t = PRINT_FORMATS[doc.format].pageTotal;
   if (t === 'none') return null;
   return t === 'list' ? page.listSen : page.netSen;
 }
 
-/** The last page's summary rows. */
 export function summaryRows(doc: Pick<PrintDoc, 'format' | 'docDiscountSen' | 'docDiscountLabel'>, s: DocSummary): Array<{ label: string; sen: number; tone: 'plain' | 'discount' | 'final' }> {
   if (doc.format === 'DISCOUNT') {
     return [

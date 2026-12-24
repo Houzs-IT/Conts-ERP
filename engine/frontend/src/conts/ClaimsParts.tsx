@@ -1,4 +1,3 @@
-// Conts only (not part of Houzs's code): small pieces the petty cash and payment request screens share.
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
@@ -11,14 +10,12 @@ export type PettyOptions = {
   banks: { code: string; name: string }[];
   expenseAccounts: { code: string; name: string }[];
   writeOffAccounts: { code: string; name: string }[];
-  /** Cash-in-hand accounts a float may book to, with the active float already on each (null: free). */
   floatAccounts: { code: string; name: string; floatId: string | null }[];
 };
 export const usePettyOptions = () => useQuery({
   queryKey: ["petty-options"], queryFn: () => authedFetch<PettyOptions>("/accounting/petty-cash/options"), staleTime: 120_000,
 });
 
-/** RM with two decimals, right-aligned; below zero in the danger colour. */
 export function Money({ sen, strong }: { sen: number; strong?: boolean }) {
   return (
     <span className={sen < 0 ? "text-err" : undefined} style={{ fontVariantNumeric: "tabular-nums", fontWeight: strong ? 600 : undefined, whiteSpace: "nowrap" }}>
@@ -27,10 +24,6 @@ export function Money({ sen, strong }: { sen: number; strong?: boolean }) {
   );
 }
 
-/** The receipt's photos and PDFs as small buttons; a click opens the file in a new tab. */
-/** One button per file. `compact` (a table row): the first file and a "+N" that shows the rest, so a request with many
- *  pages keeps its row one line high (chew, 20 Nov 2026). */
-/** A file sent later as the formal invoice (officialDoc; chew, 18 Dec 2026) is named so. */
 export function FileButtons({ files, open, compact = false }: { files: { id: string; fileName: string; mime: string; officialDoc?: boolean }[]; open: (fileId: string, mime: string) => Promise<string>; compact?: boolean }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [all, setAll] = useState(false);
@@ -57,7 +50,6 @@ export function FileButtons({ files, open, compact = false }: { files: { id: str
   );
 }
 
-/** Asks which bank a payment comes from; null when cancelled. */
 export function useChooseBank() {
   const choose = useChoice();
   return async (banks: { code: string; name: string }[], title: string) => {
@@ -66,5 +58,4 @@ export function useChooseBank() {
   };
 }
 
-/** This month as YYYY-MM, Malaysia time. */
 export const thisMonth = () => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 7);

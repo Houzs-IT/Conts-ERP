@@ -1,4 +1,3 @@
-/** Combine a caller-owned cancellation signal with an internal deadline. */
 export function combineAbortSignals(
   callerSignal: AbortSignal | null | undefined,
   deadlineSignal: AbortSignal | null | undefined,
@@ -24,7 +23,6 @@ export function abortReason(signal: AbortSignal): unknown {
   return signal.reason ?? new DOMException("Aborted", "AbortError");
 }
 
-/** A retry backoff that ends immediately when its request is superseded. */
 export function abortableDelay(ms: number, signal?: AbortSignal | null): Promise<void> {
   if (signal?.aborted) return Promise.reject(abortReason(signal));
   return new Promise((resolve, reject) => {

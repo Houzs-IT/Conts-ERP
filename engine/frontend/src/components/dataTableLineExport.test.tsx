@@ -1,9 +1,3 @@
-/* DataTable's line export (owner 2026-09-15): one row per LINE over every row the
- * server matched, with the grid's VISIBLE columns in on-screen order, under the
- * grid's labels, after the grid's own funnel filter and sort.
- *
- * The matrix is tested as a function; the wiring is tested on the real
- * DataTable, with the sheet writer mocked so the written matrix can be read. */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
@@ -102,10 +96,6 @@ describe("applyColumnFilters / sortTableRows — the grid's own rules", () => {
 });
 
 describe("the grid keeps its rows' identity when nothing filters or sorts", () => {
-  /* Found by CI 2026-09-15 (run 34947720029): a copy per call made DataTable
-     report a NEW rows array on every render, and a parent that stores that
-     report and re-renders with freshly built columns (the list pages do both)
-     looped — every frontend test shard hung. */
   it("returns the same array for no funnel and no sort", () => {
     expect(applyColumnFilters(docs, {}, columns)).toBe(docs);
     expect(sortTableRows(docs, null, columns, false, null)).toBe(docs);
@@ -130,7 +120,6 @@ describe("the grid keeps its rows' identity when nothing filters or sorts", () =
 
 describe("DataTable exportLines", () => {
   it("exports every fetched row through the stored funnel, with only the visible columns", async () => {
-    // The page holds ONE row; the server set holds three. An in-visit funnel keeps Open.
     primeInVisitColFilters("docs-export", { status: ["Open"] });
     localStorage.setItem("dt:hidden:docs-export", JSON.stringify(["due"]));
     const fetchRows = vi.fn(async () => docs);
@@ -173,7 +162,6 @@ describe("DataTable exportLines", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Export" }));
     await waitFor(() => expect(h.files).toHaveLength(1));
-    // columns: 0 Doc No, 1 Item Code, 2 Qty, 3 Delivery Date, 4 Status, 5 Total; row 1 = first data row
     expect(h.cells["3:1"]).toEqual({ t: "n", v: 46296, z: "dd/mm/yyyy" });
     expect(h.cells["5:1"]).toMatchObject({ t: "n", v: 50, z: "#,##0.00" });
   });

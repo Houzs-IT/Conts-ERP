@@ -5,10 +5,8 @@ const when = (ts: number) => new Date(ts).toLocaleString('en-MY', {
   timeZone: 'Asia/Kuala_Lumpur', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit',
 });
 
-/** "Restore unsaved draft from <time>?" for a form that left unsaved fields in this browser (lib/formDraft.ts). */
 export function FormDraftBar<T>({ draft, onRestore, staleText = 'This record changed after your draft; restoring will overwrite those changes.' }: {
   draft: FormDraft<T>; onRestore: (value: T) => void;
-  /** Said when the record was saved again after the draft (edit forms). */
   staleText?: string;
 }) {
   if (!draft.offered) return null;

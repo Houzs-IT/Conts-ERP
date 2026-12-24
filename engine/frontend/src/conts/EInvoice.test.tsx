@@ -2,8 +2,6 @@ import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
-// E-invoice page (plan 2026-10-30-renovation-einvoice-ready.md Task 7). Pinned: counts and rows show; saving sends the
-// form; SST cannot be switched on; the template preview renders chew's example; a not-ready row says what is missing.
 const saveAsync = vi.fn();
 const refreshMutate = vi.fn();
 const SETTINGS = {

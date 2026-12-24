@@ -2,8 +2,6 @@ import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
-// One customer's ledger (finance phase 1.5; SOP 2.1): the balance brought forward, the period's lines with a running
-// balance and what is owed at the end. A customer in credit is marked.
 let ledger: Record<string, unknown> | undefined;
 vi.mock("./partyLedgerQueries", () => ({ usePartyLedger: () => ({ isLoading: false, isError: false, data: ledger }) }));
 vi.mock("./debtorQueries", () => ({ useDebtors: () => ({ data: { controls: [{ code: "301-0000", name: "RENOVATION CUSTOMER", debtors: [{ code: "301-M001", name: "MS LEE" }] }] } }) }));

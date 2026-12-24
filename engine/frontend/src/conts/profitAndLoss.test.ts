@@ -65,7 +65,6 @@ describe("a P&L less others", () => {
     ]);
   });
 
-  // Rental showed the Cleaning team's own accounts at 0.00 (finance, 21 Dec 2026).
   it("drops an account that was all the others', and a category left with nothing under it", () => {
     const rental = [
       line("blk:expenses", 0, "block"),
@@ -79,7 +78,6 @@ describe("a P&L less others", () => {
     expect(lessLines(rental, [cleaning]).map((l) => [l.id, l.amountSen])).toEqual([
       ["blk:expenses", 0], ["c:staff", 700], ["a:wages", 700], ["c:even", 0], ["a:up", 50], ["a:down", -50], ["a:nil", 0], ["tot:expenses", 700],
     ]);
-    // A total stays at 0.00: the statement keeps its frame.
     expect(lessLines([line("a:570", 5), line("tot:tradingIncome", 5, "total")], [[line("a:570", 5), line("tot:tradingIncome", 5, "total")]]).map((l) => l.id)).toEqual(["tot:tradingIncome"]);
   });
 
@@ -102,19 +100,15 @@ describe("the period", () => {
     expect(periodColumns("2026-11", 12)).toHaveLength(13);
   });
 
-  // The day before the books start holds the opening entry, last year's whole figures: 12 months showed them as August.
   it("shows no month before the books start", () => {
     expect(periodColumns("2026-11", 12, "2026-09-01").map((c) => [c.label, c.from, c.to])).toEqual([
       ["Total Sep–Nov 2026", "2026-09-01", "2026-11-30"], ["Nov 2026", "2026-11-01", "2026-11-30"], ["Oct 2026", "2026-10-01", "2026-10-31"], ["Sep 2026", "2026-09-01", "2026-09-30"],
     ]);
-    // The first month alone: one column, not a total of one month.
     expect(periodColumns("2026-09", 6, "2026-09-01").map((c) => c.label)).toEqual(["Sep 2026"]);
   });
 
   it("counts Year to date from the fiscal year's first month", () => {
-    // A year that ends in August.
     expect(["2026-09", "2026-11", "2027-01", "2027-08", "2027-09"].map((m) => spanMonths("ytd", m, 8))).toEqual([1, 3, 5, 12, 1]);
-    // A calendar year.
     expect(["2026-01", "2026-12"].map((m) => spanMonths("ytd", m, 12))).toEqual([1, 12]);
     expect(spanMonths(6, "2026-11", 8)).toBe(6);
     expect([1, 3, "ytd" as const].map((s) => spanLabel(s as 1 | 3 | "ytd"))).toEqual(["1 month", "3 months", "Year to date"]);
@@ -124,7 +118,6 @@ describe("the period", () => {
     expect(tilesOf([line("tot:tradingIncome", 20_000, "total"), line("tot:costOfSales", 5_000, "total"), line("net:gross", 15_000, "net")]))
       .toEqual({ profitSen: 15_000, incomeSen: 20_000, costSen: 5_000, marginPct: 75 });
     expect(tilesOf([]).marginPct).toBeNull();
-    // Income below zero (more refunded than taken) is nothing to be a share of.
     expect(tilesOf([line("tot:tradingIncome", -500, "total"), line("net:gross", -500, "net")]).marginPct).toBeNull();
   });
 });

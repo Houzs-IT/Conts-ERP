@@ -1,7 +1,3 @@
-// Conts only (not part of Houzs's code): Debtors — /scm/debtors (finance phase 1.5, SOP 2.1). Every customer has a
-// debtor code under its control (301-0000 renovation, 302-0000 inhouse renovation, 303-0000 rental), coded like
-// AutoCount: 301-M001. New orders open one by themselves; here finance looks them up, adds one by hand, renames one or
-// moves it to another control. A move asks first, and is refused while the customer still owes on the old control.
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Plus } from "lucide-react";
@@ -49,7 +45,6 @@ const fromDebtor = (d: Debtor): FormValues => ({
   city: d.city ?? "", postcode: d.postcode ?? "", state: d.state ?? "", country: d.country ?? "",
 });
 
-/** The states an e-invoice knows (LHDN codes 01–16), by the names the e-invoice builder reads. */
 const MY_STATES = [
   "Johor", "Kedah", "Kelantan", "Melaka", "Negeri Sembilan", "Pahang", "Pulau Pinang", "Perak", "Perlis", "Selangor",
   "Terengganu", "Sabah", "Sarawak", "Kuala Lumpur", "Labuan", "Putrajaya",
@@ -65,7 +60,6 @@ export function Debtors() {
   const q = useDebtors();
   const save = useSaveDebtor();
   const askConfirm = useConfirm();
-  // Writing needs the ledger's post key (backend debtors-routes.ts); everyone with the Ledger may read.
   const canWrite = useAuth().can("scm.payment_voucher.post");
   const controls: DebtorControl[] = useMemo(() => q.data?.controls ?? [], [q.data]);
   const rows = useMemo<Row[]>(() => controls.flatMap((c) => c.debtors.map((d) => ({ ...d, controlLabel: `${c.code} ${c.name}` }))), [controls]);
@@ -91,11 +85,9 @@ export function Debtors() {
     const body: DebtorInput = {
       name: v.name, controlAccount: v.controlAccount, phone: v.phone, email: v.email, address: v.address, notes: v.notes,
       city: v.city, postcode: v.postcode, state: v.state, country: v.country,
-      /* Only what changed: a stored value the server would now refuse must not block a rename. */
       ...(editing === "new" ? { tin: v.tin, idType: v.idType, idNumber: v.idNumber, sstNo: v.sstNo } : taxChanges(fromDebtor(editing), v)),
       ...(id ? { isActive: v.isActive } : { code: v.code }),
     };
-    /* A move asks first; the server refuses it while the customer still owes on the old control, and says so. */
     if (editing !== "new" && v.controlAccount !== editing.control_account && !(await askConfirm({
       title: `Move ${editing.code} to ${v.controlAccount}?`,
       body: `From now on ${editing.name}'s invoices and payments post to ${v.controlAccount} instead of ${editing.control_account}. The code stays ${editing.code}.`,

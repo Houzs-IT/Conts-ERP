@@ -1,12 +1,3 @@
-// The phone Sales Orders "Filter" sheet — owner-approved layout 2026-09-14:
-//   · the status list stays the FIRST filter, each with its count (counts come
-//     from the server and already reflect the APPLIED second-level filters);
-//     zero-count statuses fold into one compact line;
-//   · "MORE FILTERS · n" rows [field ▾][value ▾][delete] and "+ Add filter";
-//   · footer [Clear] [Apply · n orders], the n previewing the DRAFT.
-// Presentation only. What a row means, the URL, the preview request and the
-// server predicates are the shared layer (vendor/scm/lib/so-list-filter-state.ts
-// + vendor/shared/so-list-filter-model.ts), which the desktop bar uses too.
 import { useState } from "react";
 import { soFilterIsComplete, soTodayYmd, type SoListFilter } from "../vendor/shared/so-list-filter-model";
 import { useSoListCountPreview } from "../vendor/scm/lib/so-list-filter-state";
@@ -26,7 +17,6 @@ export function MobileSoFilterSheet({
   appliedStatus: string;
   appliedFilters: readonly SoListFilter[];
   statusOptions: ReadonlyArray<{ key: string; label: string }>;
-  /** Server counts for the APPLIED filters; undefined on an old backend. */
   statusCounts: Record<string, number> | undefined;
   q: string;
   onApply: (next: { status: string; filters: SoListFilter[] }) => void;

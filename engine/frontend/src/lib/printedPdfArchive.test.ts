@@ -19,7 +19,6 @@ describe('printed PDF archive (PDF option c)', () => {
     archivePrintedPdf(blob, 'TC-PO-2612-068-ZZTEST.pdf', send);
     expect(send).not.toHaveBeenCalled();
     await vi.runAllTimersAsync();
-    // No cost flag from the browser: the engine decides that from the document type.
     expect(send).toHaveBeenCalledWith('/api/doc-pdfs?number=TC-PO-2612-068', blob);
     archivePrintedPdf(blob, 'sales-orders.pdf', send);
     await vi.runAllTimersAsync();

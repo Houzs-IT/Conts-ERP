@@ -1,6 +1,3 @@
-// Conts only (not part of Houzs's code): a line's sub-department on AP invoices, debtor bills, manual journals and
-// receipts (SOP 1.1; chew 4 Nov 2026). Grouped by Rental, Renovation and Company; picking one sets the line's
-// department too. The server checks it again (engine/backend conts/sub-departments resolveLinesSub).
 import type { CSSProperties } from "react";
 import { DEPARTMENT_OPTIONS, type Department } from "./department";
 import { useSubDepartments } from "./subDepartmentQueries";
@@ -15,8 +12,6 @@ const GROUPS: ReadonlyArray<{ department: Department; label: string }> = [
 
 const DEPT_LABEL: Record<Department, string> = { rental: "Rental", supply: "Renovation", shared: "Company" };
 
-/** How a saved line's department reads on a list: its sub-department's name, else its department; a Rental line on a
-    team's sub-department (Maintenance, Cleaning…) with no unit says "No unit" (SOP 1.1). */
 export function useLineDepartmentLabel(): (l: { department: string; subDepartmentId?: string | null; unitId?: string | null }) => string {
   const list = useSubDepartments().data?.subDepartments ?? [];
   return (l) => {
@@ -26,7 +21,6 @@ export function useLineDepartmentLabel(): (l: { department: string; subDepartmen
   };
 }
 
-/** A new line's: the nearest line above that has a department; none on the first. */
 export function nextLineSub(lines: ReadonlyArray<LineSub>): LineSub {
   for (let i = lines.length - 1; i >= 0; i -= 1) {
     if (lines[i]!.department) return { department: lines[i]!.department, subDepartmentId: lines[i]!.subDepartmentId ?? null };
@@ -34,8 +28,6 @@ export function nextLineSub(lines: ReadonlyArray<LineSub>): LineSub {
   return { department: "", subDepartmentId: null };
 }
 
-/** The active sub-departments, and the line's own even if retired since. An older line with a department and no
-    sub-department shows its department until one is picked. */
 export function SubDepartmentSelect({ value, onChange, label, blank = "Choose…", className, style, disabled }: {
   value: LineSub; onChange: (v: { department: Department; subDepartmentId: string }) => void; label: string; blank?: string;
   className?: string; style?: CSSProperties; disabled?: boolean;

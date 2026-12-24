@@ -3,11 +3,6 @@ import { cn } from "../lib/utils";
 import { DateField } from "../vendor/scm/components/DateField";
 import { DATE_PRESETS, type Condition } from "./dataTableConditionFilters";
 
-/**
- * The top of a date or number column's funnel: presets and a from/to range for
- * dates, a min/max for numbers. One condition per column; the value checklist
- * below still narrows further (both must hold).
- */
 export function DataTableConditionSection({
   filterType,
   current,
@@ -30,7 +25,6 @@ export function DataTableConditionSection({
     "shrink-0 rounded bg-primary px-2 py-1 text-[11px] font-semibold text-white disabled:opacity-40";
   const clearBtn =
     "shrink-0 rounded border border-border px-2 py-1 text-[11px] font-semibold text-ink-secondary hover:border-primary/40 hover:text-primary";
-  /* Takes this column's date or number filter off, leaving its value ticks (finance, 8 Dec 2026: no way to clear a date range). */
   const clear = () => { setFrom(""); setTo(""); setMin(""); setMax(""); onChange(null); };
 
   if (filterType === "number") {
@@ -76,11 +70,6 @@ export function DataTableConditionSection({
           </button>
         ))}
       </div>
-      {/* From/To stack VERTICALLY: the filter popover is only 236px wide, and
-          two full-width DateFields side by side pushed the "To" field (and its
-          calendar button) off the right edge, where overflow-hidden clipped it
-          so the end date could not be picked at all (owner 2026-11-05: to 后面
-          的日期选不到). One field per row gives each the full width. */}
       <div className="mt-2 flex flex-col gap-1.5">
         <label className="block">
           <span className="mb-0.5 block text-[11px] text-ink-muted">From</span>

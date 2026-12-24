@@ -13,27 +13,13 @@ import { useIdempotencyKey } from "../lib/idempotency";
 import { MobileSkuPicker, type PickedSku } from "./MobileSkuPicker";
 import { DateField } from "../vendor/scm/components/DateField";
 
-/* ------------------------------------------------------------------ *
- * Mobile New Stock Transfer — From -> To (must differ) + date + notes,
- * item lines with a SKU picker + a per-line VARIANT BUCKET picker (the
- * exact stock, with on-hand qty, the transfer moves — owner 2026-07-20).
- * Same shape as desktop StockTransferNew. Reuses the vendored
- * useCreateStockTransfer + useInventoryBuckets; no backend change.
- * ------------------------------------------------------------------ */
-
 type LineDraft = { _key: string; itemCode: string; productName: string; variantKey?: string; qty: number; notes?: string };
 
-// Humanise a variant_key ("fabriccode=bf-16|gap=16|legheight=2") into a compact
-// bucket label. '' = the unclassified / plain-SKU bucket.
 const humanizeVariantKey = (k: string): string =>
   k ? k.split("|").map((s) => s.replace("=", " ")).join(" · ") : "(unclassified)";
 
-// Sentinel for "no bucket picked yet" — distinct from '' (a real unclassified bucket).
 const UNPICKED = "__UNPICKED__";
 
-// One transfer line. Owns its OWN inventory-bucket query so each line offers only
-// its SKU's real variant buckets (with on-hand qty) at the From warehouse — the
-// operator moves the exact bucket, keeping stock + MRP accurate (owner 2026-07-20).
 function MobileTransferLine({
   line, fromWarehouseId, setVariant, setQty, setNotes, removeLine,
 }: {
@@ -144,25 +130,14 @@ function MobileStockTransferForm({
   const [lines, setLines] = useState<LineDraft[]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
 
-  // Per-line variant buckets (available at the source) are pulled inside
-  // <MobileTransferLine> so each line offers only its own SKU's real buckets.
-
   const whList = warehouses.data ?? [];
   const sameWarehouse = Boolean(fromWarehouseId && toWarehouseId && fromWarehouseId === toWarehouseId);
-  // A line is valid only once its variant BUCKET is picked (variantKey set) —
-  // moving stock without it would desync the FIFO bucket + MRP.
   const validLines = lines.filter((l) => l.itemCode.trim() && l.qty > 0 && l.variantKey !== undefined);
   const needsBucket = lines.some((l) => l.itemCode.trim() && l.qty > 0 && l.variantKey === undefined);
   const canCreate =
     !!fromWarehouseId && !!toWarehouseId && !sameWarehouse && !!transferDate &&
     validLines.length > 0 && !needsBucket && !create.isPending;
 
-  // A SKU whose source stock is split across variant buckets (e.g. bf-16 + bf-20)
-  // needs ONE line PER bucket — each <MobileTransferLine> owns its own bucket
-  // picker and is keyed by _key (not code), so duplicate codes never collide.
-  // The old dedup no-op'd the second add of the same code, forcing a
-  // split-bucket SKU into SEPARATE transfer documents. Append a fresh line every
-  // time (the desktop StockTransferNew has no such dedup either).
   const addSku = (sku: PickedSku) => {
     setPickerOpen(false);
     setLines((prev) => [...prev, { _key: newKey(), itemCode: sku.itemCode, productName: sku.name, qty: 1 }]);

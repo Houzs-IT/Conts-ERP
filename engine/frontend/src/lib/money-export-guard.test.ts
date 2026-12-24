@@ -1,16 +1,3 @@
-// ----------------------------------------------------------------------------
-// A money column that shows RM on screen must EXPORT ringgit, formatted.
-//
-// Owner 2026-09-15: 「我看到amount是那种150000，全部amount需要跟Autocount 的一样」.
-// A grid column keeps its money in sen for sorting and filtering. The Export
-// used to read that sort value (1500000 for RM 15,000.00), or the cell's text
-// ("RM 15,000.00", which a sheet cannot sum), or nothing at all when the cell
-// renders JSX. The fix is per column: `exportValue` returns ringgit and
-// `exportFormat` says money/rate. This file finds every DataGrid column whose
-// cell calls a money formatter and fails when either is missing, so a new
-// column cannot bring the bug back.
-// docs/bugs/0928-datagrid-export-wrote-money-as-rm-text-or-blank-cells-and-ha.md
-// ----------------------------------------------------------------------------
 import { describe, expect, test } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -27,7 +14,6 @@ function walk(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-/** A cell that prints money calls one of these. */
 export const MONEY_CALL = /\b(fmtRm|fmtRM|fmtSen|fmtMoney|fmtMoneySen|formatCurrency|fmtAmt|rmField|money|rm)\s*\(/;
 
 type Col = { file: string; line: number; key: string; props: Set<string>; accessorText: string };
@@ -59,8 +45,6 @@ function gridColumns(file: string): Col[] {
   return out;
 }
 
-/* A column whose cell mentions money but whose VALUE is not an amount. Each entry
-   says why; a stale entry fails the test below. */
 const NOT_A_MONEY_COLUMN: Record<string, string> = {
   "src/pages/scm-v2/PaymentVouchers.tsx|'status'": 'the status pill; the open-advance amount is a sub-caption, and the export is the queue word',
 };

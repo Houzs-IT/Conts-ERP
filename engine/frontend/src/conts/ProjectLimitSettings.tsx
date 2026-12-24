@@ -1,6 +1,3 @@
-// Conts only (not part of Houzs's code): the Project limit block of the Ledger setup page (SOP 3.4; chew 4 Nov 2026).
-// Finance keeps the limit here: switched off while customer payments are not all in (nothing refused, the limit left
-// still shows), and the share of what a customer paid that every customer project without its own may spend.
 import { useEffect, useState } from "react";
 import { Button } from "@2990s/design-system";
 import { useConfirm } from "../vendor/scm/components/ConfirmDialog";
@@ -17,7 +14,6 @@ export function ProjectLimitSettings({ canSave }: { canSave: boolean }) {
   const [pct, setPct] = useState("70");
   const [note, setNote] = useState<string | null>(null);
 
-  // The form opens on what is saved.
   useEffect(() => {
     if (!q.data) return;
     setChecked(q.data.checked);

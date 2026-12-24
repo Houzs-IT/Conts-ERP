@@ -1,20 +1,3 @@
-/* The phone SO editor's delivery-address banner (owner 2026-09-16).
- *
- * Owner sighting on the mobile "Edit Sales Order": the amber warning "the full
- * delivery address (State, City, Postcode and Address Line 1) is required"
- * showed even though State / City / Postcode / Address Line 1 were ALL filled,
- * and the order would not save — a complete address reported as incomplete.
- *
- * Root cause: the banner rendered on `addressRequired` (a Processing Date is
- * present) ALONE, ignoring whether the address was actually short. The save
- * gate (missingAddress) read the four filled fields correctly the whole time;
- * the banner was the false alarm. It now renders only when a field is genuinely
- * missing, and names what is missing.
- *
- * MobileNewSO is MOUNTED in edit mode under a real QueryClient (same harness as
- * MobileNewSO.frozenLines.test.tsx): it loads the order through authedFetch, so
- * that one module is faked; every other request stays pending.
- */
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -44,9 +27,6 @@ afterEach(cleanup);
 
 const DOC = "HC-SO-2609-777";
 
-/* A future Processing Date makes the address required (addressRequired = true)
-   without tripping the processing-date lock (which fires only on a PAST date),
-   so the address card stays editable and the banner logic is exercised. */
 const baseHeader = {
   doc_no: DOC, status: "CONFIRMED", so_date: "2026-09-01", debtor_name: "Goh", phone: "+60123456789",
   email: "g@h.c", address1: "268, Lorong Permata 10,", address2: "PERMATA HILL PARK",
@@ -74,11 +54,6 @@ const mount = (so: Record<string, unknown>) => {
 const BANNER = /delivery address is required/i;
 
 describe("phone SO editor — the standing delivery-address banner is GONE", () => {
-  /* Owner 2026-09-16: remove the banner entirely — it is noise now. A missing
-     address surfaces the same way as every other blocker: the field `*` + red
-     mark, a line in the backend all-at-once problems list, and the persistent
-     "Can't save — N to fix" pill by Save. The address RULE is unchanged (still
-     enforced by the backend collector); only the standing banner is gone. */
   it("shows no banner when the address is complete", async () => {
     mount(baseHeader);
     await waitFor(() => expect(screen.getByDisplayValue("268, Lorong Permata 10,")).toBeTruthy());

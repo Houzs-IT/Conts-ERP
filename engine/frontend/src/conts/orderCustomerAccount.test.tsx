@@ -1,7 +1,3 @@
-// The customer account a new sales order is saved with (owner, 19 Dec 2026): "Copy to new SO" carried the old customer's
-// account onto the next customer's order, where nobody could see it, and payments were booked on somebody else. The rule
-// itself first, then the New Sales Order page on its real route: an order is copied, the name typed over, and what the
-// page sends is read.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -73,7 +69,6 @@ describe("an order copied to a new one", () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    /* The customer's name; Houzs's form asks an emergency contact's the same way, further down. */
     const name = (await screen.findAllByPlaceholderText<HTMLInputElement>("e.g. Lim Mei Hua"))[0]!;
     await waitFor(() => { expect(name.value).toBe("MR LIM"); });
     if (o.name) fireEvent.change(name, { target: { value: o.name } });

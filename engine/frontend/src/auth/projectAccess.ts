@@ -56,9 +56,6 @@
 // this project" instead of the very different "you don't have permission".
 // ----------------------------------------------------------------------------
 
-/** The `_access.pms` flags this app reads. Mirrors backend PmsAccess; every
- *  field is REQUIRED here even though the wire type marks them optional —
- *  that is the whole point of going through the reader. */
 export interface ProjectAccess {
   /** Row-level tier for this project: PIC / unscoped vs a scoped rep. NOT a
    *  substitute for any section flag below — see the header note on the
@@ -76,8 +73,6 @@ export interface ProjectAccess {
   role: string;
 }
 
-/** The raw wire shape. Everything optional because the wire genuinely may omit
- *  it; NOTHING optional survives {@link readProjectAccess}. */
 export interface RawProjectAccess {
   level?: string;
   level_v2?: string;
@@ -96,8 +91,6 @@ export interface RawProjectAccess {
   } | null;
 }
 
-/** Carrier — any project-detail payload. Both Projects.tsx and MobilePMS.tsx
- *  hold a `{ _access?: … }` object; they pass it straight in. */
 export interface ProjectAccessCarrier {
   _access?: RawProjectAccess | null;
 }
@@ -117,15 +110,6 @@ export function denyProjectAccess(): ProjectAccess {
   };
 }
 
-/**
- * True when the project payload carried no usable `_access.pms` — i.e. we do
- * not KNOW this user's section access, as distinct from knowing it is empty.
- *
- * `null`/`undefined` carrier means "not loaded yet", which is not the same
- * thing and returns false: a screen still fetching must show a skeleton, not a
- * permissions error. Only a LOADED payload missing its `pms` block is
- * unresolved.
- */
 export function projectAccessUnresolved(
   carrier: ProjectAccessCarrier | null | undefined,
 ): boolean {

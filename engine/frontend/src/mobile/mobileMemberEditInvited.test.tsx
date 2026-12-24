@@ -1,13 +1,3 @@
-/* docs/bugs/0929-a-phone-edit-of-an-invited-member-could-never-be-saved-the-f.md
- * — on the phone, Edit on an INVITED member could never be saved.
- * MobileModuleForm seeded the Status select with "invited", a value it has no
- * option for, so the select showed its blank entry (labelled "Active") while
- * Save Changes sent status "invited", and PATCH /api/users/:id refuses any
- * status but the ones it lists.
- *
- * Drives the REAL form. Faked: `api`, whose PATCH refuses a status the way the
- * handler does, with the statuses read from routes/users.ts.
- */
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { readFileSync } from "node:fs";
@@ -26,7 +16,6 @@ import { stripComments } from "../auth/sourceScan.testutil";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
-/** The statuses PATCH /api/users/:id accepts, read from the handler itself. */
 function patchAcceptedStatuses(): string[] {
   const route = readFileSync(resolve(HERE, "../../../backend/src/routes/users.ts"), "utf8");
   const registration = 'app.patch("/:id"';

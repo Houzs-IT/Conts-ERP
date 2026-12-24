@@ -1,16 +1,6 @@
-/**
- * Column headers are shown in English Title Case ("Delivery Date"), system-wide
- * (owner 2026-09-25). Column definitions were written for an all-caps CSS
- * header, so their literals are a mix of "Delivery date", "Order total" and
- * "price_tier"; normalising at render time keeps ~1,000 literals untouched.
- *
- * A word that already carries a capital (PO, DO, QC, AutoCount, eBay) is kept
- * as written, so acronyms never become "Po".
- */
 const MINOR_WORDS = new Set([
   "a", "an", "and", "at", "by", "for", "from", "in", "of", "on", "or", "per", "the", "to", "vs", "via", "x",
 ]);
-/** Units read wrong capitalised ("Rent / Sqm"). */
 const UNITS = new Set(["sqm", "sqft", "kg", "g", "cm", "mm", "km", "pcs", "hrs", "mins"]);
 
 export function headerLabel(label: string): string {

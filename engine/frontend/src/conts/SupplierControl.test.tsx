@@ -1,8 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
-// A supplier's control on its page (finance phase 1.5): read-only without the post key; with it, a change asks first,
-// is sent alone, and a refusal (still owing) is shown in the server's words.
 let canPost = true;
 const mutateAsync = vi.fn();
 const confirmFn = vi.fn(async () => true);

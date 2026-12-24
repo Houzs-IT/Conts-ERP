@@ -13,10 +13,6 @@ import { stripComments } from "../auth/sourceScan.testutil";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const keys = (f: { fields: { key: string }[] }) => f.fields.map((x) => x.key);
 
-/* docs/bugs/0887 — the phone's Member invite offered a Sales Director a Role
-   picker listing every role, and the server stored whatever came back. The
-   server now forces the baseline role for that caller; this pins the phone
-   half, so the form stops offering a choice the save ignores. */
 describe("memberInviteFormFor", () => {
   test("the base invite form really does carry a Role picker (premise)", () => {
     expect(keys(FORM_MEMBERS)).toContain("role_id");
@@ -42,10 +38,6 @@ describe("memberInviteFormFor", () => {
   });
 });
 
-/* docs/bugs/0924-a-sales-director-s-phone-edit-of-a-member-s-role-department.md
-   — the phone's Edit Member form offered a scoped Sales Director
-   Role, Department, Position and Email. PATCH /api/users/:id deletes all four for
-   that caller and still answers ok, so the edit "saved" and nothing changed. */
 describe("memberEditFormFor", () => {
   test("the base edit form really does carry the fields the scoped save strips (premise)", () => {
     for (const k of ["role_id", "department_id", "position_id", "email"]) {
@@ -82,9 +74,6 @@ describe("memberEditFormFor", () => {
   });
 });
 
-/* The list is only right while it matches the server, so derive the server's
-   answer from the handler: every `body.<field>` PATCH /:id reads, minus every
-   `delete body.<field>` inside its scoped Sales Director branch. */
 describe("the editable list is what PATCH /api/users/:id applies for a scoped Sales Director", () => {
   const route = readFileSync(resolve(HERE, "../../../backend/src/routes/users.ts"), "utf8");
   const REGISTRATION = 'app.patch("/:id"';
@@ -152,9 +141,6 @@ describe("MobileApp routes both members forms through the helpers", () => {
   });
 });
 
-/* Desktop and phone must agree on WHO is scoped: the desktop Team page derives
-   salesDirScoped from the same two facts and hands the member profile
-   canManage && !salesDirScoped, which locks every assignment field. */
 describe("the desktop Team page decides scoped from the same two facts", () => {
   const team = stripComments(readFileSync(resolve(HERE, "../pages/Team.tsx"), "utf8"));
   const directory = stripComments(readFileSync(resolve(HERE, "../pages/team/TeamDirectory.tsx"), "utf8"));

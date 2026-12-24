@@ -1,4 +1,3 @@
-/* A claim from a float keeper (finance, 7 Dec 2026: CLM-2611-008 claimed what TC-HPV-2611-195 had already paid). */
 import { describe, expect, test } from "vitest";
 import { floatWarningText } from "./PaymentRequests";
 

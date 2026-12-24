@@ -5,8 +5,6 @@ import { SearchableSelect } from "../vendor/scm/components/SearchableSelect";
 
 afterEach(cleanup);
 
-/* Audit 20 Nov 2026: the project pickers on Sales entry and New Delivery Job read the newest 200 projects and filtered
-   them in the browser, so an older project could not be picked. They now search the server. */
 describe("project search", () => {
   it("sends what is typed as the list's own search, one small page", () => {
     expect(projectSearchUrl("")).toBe("/api/projects?per_page=30");
@@ -20,7 +18,6 @@ describe("project search", () => {
       <SearchableSelect
         value=""
         onChange={onChange}
-        /* The server matched this row on a field its label does not show (the venue): it must still be offered. */
         options={[{ value: "7", label: "P-007 — Old Expo" }]}
         onSearchChange={onSearch}
         ariaLabel="Project"

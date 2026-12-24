@@ -1,30 +1,3 @@
-// Lightweight localStorage snapshot for the SCM document-list queries, modelled
-// on HOOKKA's cached-fetch layer: render the last-known list INSTANTLY on a cold
-// open (fresh session / full reload / PWA reopen) and revalidate in the
-// background — no full-load spinner. react-query's in-memory cache already makes
-// warm re-visits instant; this survives a reload, which the in-memory cache does
-// not.
-//
-// HOOKKA guardrails baked in:
-//   - Per-BUILD namespace (bug 1b/2f): the key carries the build id so a deploy
-//     that changes a list's payload SHAPE can't hydrate the previous build's
-//     shape; old-build snapshots are pruned on boot.
-//   - Per-SESSION namespace (off-not-hide, 2026-07-16): the key also carries a
-//     fingerprint of the bearer TOKEN, so one user's snapshot can never hydrate
-//     into another user's session. Without this the snapshot was keyed by build +
-//     company ONLY, so signing out of an admin account and signing in as a
-//     restricted one on the same browser hydrated the ADMIN's rows — the list
-//     painted them, then the scoped refetch removed them (render-then-hide).
-//   - Logged-out browsers hold NO snapshot: with no token we prune and never
-//     hydrate, so business rows don't sit at rest after sign-out.
-//   - Never trusted as fresh: hydrated data is stamped stale so the first mount
-//     always refetches (cache-while-revalidate).
-//   - Whitelisted to the document LISTS only (not detail / sub-resource queries),
-//     size-capped, and fail-soft on quota / corruption.
-//   - Beta project pages (board, detail, workspace, records of the last few
-//     projects) live in a second slot ("...:beta") with their own cap, under the
-//     same build / session / company namespace, so the same rules apply.
-
 import type { QueryClient } from "@tanstack/react-query";
 import { authSessionFingerprint, subscribeAuthTokenChange } from "./authToken";
 import {
@@ -34,10 +7,9 @@ import {
 } from "./activeCompany";
 import { BUILD_ID } from "./buildId";
 
-// Unique per deploy; read from index.html (lib/buildId.ts), never compiled in.
 const NS_PREFIX = "houzs-rq-snapshot:";
 const BUILD_PREFIX = `${NS_PREFIX}${BUILD_ID}:`;
-const MAX_BYTES = 1_500_000; // ~1.5 MB — skip the write if the snapshot exceeds it
+const MAX_BYTES = 1_500_000;
 const DEBOUNCE_MS = 1200;
 const IDLE_TIMEOUT_MS = 5000;
 
@@ -78,7 +50,6 @@ function sessionFp(): string {
   return authSessionFingerprint();
 }
 
-/** Prefix owned by the CURRENT build + signed-in session (all companies). */
 function sessionPrefix(): string {
   return `${BUILD_PREFIX}${sessionFp()}:`;
 }
@@ -87,7 +58,6 @@ function snapKey(): string {
   return `${sessionPrefix()}${activeCompany()}`;
 }
 
-/** Drop every snapshot this module owns, across all builds/sessions/companies. */
 export function clearQuerySnapshots(): void {
   try {
     for (let i = localStorage.length - 1; i >= 0; i--) {
@@ -99,8 +69,6 @@ export function clearQuerySnapshots(): void {
   }
 }
 
-// The SCM document LIST query entities (first key segment). Detail queries use a
-// distinct entity name ('*-detail') and are excluded automatically.
 const LIST_ENTITIES = new Set([
   "mfg-sales-orders",
   "mfg-purchase-orders",
@@ -108,7 +76,6 @@ const LIST_ENTITIES = new Set([
   "sales-invoices",
   "grns",
 ]);
-// Sub-resource queries share a list entity's prefix but must NOT be persisted.
 const SUBRESOURCE = new Set([
   "debtors",
   "deliverable-so-lines",
@@ -146,19 +113,13 @@ function isListKey(key: readonly unknown[]): boolean {
   return true;
 }
 
-// Beta (renovation workspace) queries are built by hooks/useQuery as
-// ["uq", "renovation-beta", <kind>, ...]. Every Beta key starts that way (see the
-// naming rule at the top of pages/renovation-beta/renovationBetaBoardApi.ts).
-// isBetaKey is the broad match (sign-out clearing); only the kinds a project page
-// and its tabs need to open without a spinner are written to disk. The timeline is
-// left out on purpose: it is a live feed that always refetches on mount.
 const BETA_SAVED_KINDS = new Set([
   "board", "detail", "workspace", "records",
   "site", "lines", "photos", "vo", "client-po", "defects", "sheets",
 ]);
-const BETA_MAX_BYTES = 1_000_000; // ~1 MB — over this the oldest projects are dropped, the write still happens
+const BETA_MAX_BYTES = 1_000_000;
 const BETA_MAX_PROJECTS = 5;
-const BETA_MAX_SHARED_BOARDS = 3; // all-project boards (Home, Calendar windows) kept beside the projects
+const BETA_MAX_SHARED_BOARDS = 3;
 
 export function isBetaKey(key: readonly unknown[]): boolean {
   return key[0] === "uq" && key[1] === "renovation-beta";
@@ -169,9 +130,6 @@ function isBetaSavedKey(key: readonly unknown[]): boolean {
   return isBetaKey(key) && typeof kind === "string" && BETA_SAVED_KINDS.has(kind);
 }
 
-// The project a Beta entry belongs to, or 0 for an all-project board. Detail,
-// workspace and records carry the id first (["uq","renovation-beta",kind,id,...]);
-// the board carries it after its date window (["uq","renovation-beta","board",from,to,id,...]).
 function betaProjectId(key: readonly unknown[]): number {
   const id = key[key[2] === "board" ? 5 : 3];
   return typeof id === "number" && id > 0 ? id : 0;
@@ -184,7 +142,6 @@ interface BetaEntry {
   at: number;
 }
 
-/** The Beta slot's JSON: the newest few projects, trimmed to the cap, or null when there is nothing to keep. */
 function betaSnapshot(qc: QueryClient): string | null {
   const entries: BetaEntry[] = [];
   for (const q of qc.getQueryCache().getAll()) {
@@ -192,18 +149,14 @@ function betaSnapshot(qc: QueryClient): string | null {
     if (q.state.status !== "success" || q.state.data == null || !isBetaSavedKey(key)) continue;
     entries.push({ key, data: q.state.data, project: betaProjectId(key), at: q.state.dataUpdatedAt });
   }
-  // A project is as recent as its newest entry. Keep the latest few, newest first.
   const seen = new Map<number, number>();
   for (const { project, at } of entries) if (project > 0) seen.set(project, Math.max(seen.get(project) ?? 0, at));
   const projects = [...seen].sort((a, b) => b[1] - a[1]).slice(0, BETA_MAX_PROJECTS).map(([id]) => id);
   const shared = entries.filter((e) => e.project === 0).sort((a, b) => b.at - a.at).slice(0, BETA_MAX_SHARED_BOARDS);
-  // Only what is kept gets serialised: a dropped project costs nothing on each save.
   const piece = (e: BetaEntry): string => `${JSON.stringify(JSON.stringify(e.key))}:${JSON.stringify(e.data)}`;
   const groups = projects.map((id) => entries.filter((e) => e.project === id).map(piece));
   const sharedPieces = shared.map(piece);
-  // The written string, braces and commas included, so the cap is the real size.
   const bytes = (): number => [...sharedPieces, ...groups.flat()].reduce((n, p) => n + p.length + 1, 2);
-  // Over the cap: oldest project first, the all-project boards last.
   while (groups.length > 0 && bytes() > BETA_MAX_BYTES) groups.pop();
   while (sharedPieces.length > 0 && bytes() > BETA_MAX_BYTES) sharedPieces.pop();
   const kept = [...sharedPieces, ...groups.flat()];
@@ -211,7 +164,6 @@ function betaSnapshot(qc: QueryClient): string | null {
   return `{${kept.join(",")}}`;
 }
 
-/** Serialize the whitelisted list queries to localStorage. */
 function save(qc: QueryClient, company: string, session: string): void {
   // Signed out → never write. Otherwise a sign-out mid-debounce would persist the
   // outgoing user's rows under the anonymous key.
@@ -232,15 +184,12 @@ function save(qc: QueryClient, company: string, session: string): void {
   } catch {
     // quota exceeded / serialization error → skip this write.
   }
-  // Beta has its own slot and cap, so a big project never crowds out the SCM
-  // lists above (and a full SCM snapshot never blocks Beta).
   try {
     const beta = betaSnapshot(qc);
     const slot = `${BUILD_PREFIX}${session}:${company}:beta`;
     if (beta) localStorage.setItem(slot, beta);
     else localStorage.removeItem(slot);
   } catch {
-    // Quota / serialization error: drop the old Beta slot rather than leave it taking space the SCM lists need.
     try {
       localStorage.removeItem(`${BUILD_PREFIX}${session}:${company}:beta`);
     } catch {
@@ -249,9 +198,7 @@ function save(qc: QueryClient, company: string, session: string): void {
   }
 }
 
-/** Seed the cache from the last snapshot, stamped stale so it revalidates. */
 function hydrate(qc: QueryClient): void {
-  // Signed out → hold nothing at rest and hydrate nothing.
   if (!sessionFp()) {
     clearQuerySnapshots();
     return;
@@ -291,19 +238,13 @@ function seed(qc: QueryClient, raw: string | null, accept: (key: readonly unknow
       continue;
     }
     if (!Array.isArray(key) || !accept(key)) continue;
-    // updatedAt in the distant past → stale on first mount, so react-query
-    // renders this snapshot instantly (no spinner) and refetches in the
-    // background, replacing it with fresh data. Never treated as fresh.
     qc.setQueryData(key, data, { updatedAt: 1 });
   }
 }
 
 let disposeInstalledPersist: (() => void) | undefined;
 
-/** Wire persistence: hydrate now (before first render) + save on cache changes. */
 export function installQueryPersist(qc: QueryClient): () => void {
-  // This application owns one global QueryClient. Make accidental re-installs
-  // replace the previous wiring instead of accumulating cache/window listeners.
   disposeInstalledPersist?.();
   if (typeof window === "undefined" || !("localStorage" in window)) return () => {};
   let hydrated = false;
@@ -315,10 +256,6 @@ export function installQueryPersist(qc: QueryClient): () => void {
   // must not change destination merely because the switcher updated storage.
   let installedCompany = activeCompany();
   let installedSession = sessionFp();
-  // True only while this QueryClient was installed BEFORE the tab knew its
-  // tenant. A deliberate company switch is a different thing entirely — it is
-  // followed by a full reload, and its pending flush must keep writing to the
-  // OLD bucket (see the pagehide/visibilitychange test).
   let awaitingCompany = getActiveCompanyId() === null;
   let disposed = false;
   let timer: number | undefined;
@@ -333,8 +270,6 @@ export function installQueryPersist(qc: QueryClient): () => void {
     if (typeof window.requestIdleCallback === "function") {
       idleHandle = window.requestIdleCallback(runSave, { timeout: IDLE_TIMEOUT_MS });
     } else {
-      // Safari/WebViews without requestIdleCallback: yield at least one task so
-      // a large JSON snapshot never runs inside the query notification stack.
       idleFallback = window.setTimeout(runSave, 0);
     }
   };
@@ -347,8 +282,6 @@ export function installQueryPersist(qc: QueryClient): () => void {
     }, DEBOUNCE_MS);
   };
   const unsubscribeCache = qc.getQueryCache().subscribe(schedule);
-  // Flush the latest state when the tab is hidden/closed so a snapshot taken
-  // <DEBOUNCE_MS after the last change isn't lost.
   const flush = () => {
     if (timer !== undefined) window.clearTimeout(timer);
     if (idleHandle !== undefined && typeof window.cancelIdleCallback === "function") {

@@ -49,12 +49,7 @@ export interface NavFilterCtx {
  */
 export function makeNavVisible({ user, can, pageAccess }: NavFilterCtx) {
   return function navVisible(t: NavTab): boolean {
-    // Sales-access model HIDE gate — cut entirely for ALL Sales users
-    // (director included; checked first so it wins over any show-gate below).
-    // Non-sales staff pass through unchanged.
     if (t.hideForSales && isSalesStaff(user)) return false;
-    // Rep HIDE gate — cut from a NON-director Sales rep only (SCM trim +
-    // Service-Cases board/metrics). Director/office pass through.
     if (t.hideForSalesRep && isSalesNonDirector(user)) return false;
     /* HIDE UNLESS THE SERVER SAID YES — evaluated BEFORE the sales bypasses
        below, so no `showFor*` flag can re-open an entry the capability denies.
@@ -63,8 +58,6 @@ export function makeNavVisible({ user, can, pageAccess }: NavFilterCtx) {
        when tapped. capability() fails closed, so a stale shell with no resolved
        set hides the entry rather than leaking it. */
     if (t.requireCapability && !capability(user, t.requireCapability)) return false;
-    // Rep-only entry — visible ONLY to a non-director Sales rep; everyone else
-    // (office/director) never sees it.
     if (t.salesRepOnly && !isSalesNonDirector(user)) return false;
     // Sales-access model SHOW bypass — Sales staff see `showForSales` entries
     // even without the usual permission / page-access gate (keyed off the org
@@ -78,10 +71,6 @@ export function makeNavVisible({ user, can, pageAccess }: NavFilterCtx) {
       (!!t.salesRepOnly && isSalesNonDirector(user));
     if (!salesBypass) {
       if (t.perm && !can(t.perm)) return false;
-      // `anyPerm` + `anyAccess` are ORed: when both are present the tab shows
-      // if EITHER a listed permission OR a listed page-access key passes. This
-      // keeps the SCM nav ADDITIVE — `scm.access`/`*` still grant everything,
-      // and a per-position SCM page-access grant ALSO unlocks its area.
       if (t.anyPerm || t.anyAccess) {
         // For users with an explicit SCM L2 config, `scm.access` no longer
         // auto-shows every SCM nav item — visibility falls to the granular
@@ -97,9 +86,6 @@ export function makeNavVisible({ user, can, pageAccess }: NavFilterCtx) {
           : false;
         if (!permOk && !accessOk) return false;
       }
-      // Page-access (mig 073) — `pageAccess` requires >= partial; the
-      // -Full variant requires "full". Wildcard short-circuits to full
-      // inside `pageAccess(...)`.
       if (t.pageAccess && pageAccess(t.pageAccess) === "none") return false;
       if (t.pageAccessFull && pageAccess(t.pageAccessFull) !== "full")
         return false;
@@ -118,9 +104,6 @@ export function makeNavFilter(ctx: NavFilterCtx) {
   const navVisible = makeNavVisible(ctx);
   return function filterTab(t: NavTab): NavTab | null {
     if (!navVisible(t)) return null;
-    // Rep click-target override — a non-director Sales rep's group headers point
-    // at a reachable leaf (Supply Chain -> /scm/sales-orders, Service Cases ->
-    // /my-cases) instead of the /scm or board hub that would 403 them.
     const to = t.salesRepTo && isSalesNonDirector(user) ? t.salesRepTo : t.to;
     if (t.children) {
       const kids = t.children

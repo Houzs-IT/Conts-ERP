@@ -1,15 +1,3 @@
-/* The five print formats of a renovation document (quotation, sales order,
-   variation order). One document, the format is chosen at print time.
-   Column sets follow the owner's sample PDFs:
-     AMOUNT          AVA Residence (Dream Crafter): Unit Price header printed, column empty
-                     except a measured line's rate ("15/FT"); page totals; GRAND TOTAL.
-     UNIT_PRICE      D'Clover wiring pages: unit price and amount.
-     DISCOUNT        D'Clover carpentry pages: DISC PRICE (the discounted amount) and the
-                     discount %, Amount at list; a small net subtotal above each page's
-                     list TOTAL; last page TOTAL -> DISCOUNT -> FINAL TOTAL.
-     QTY_ONLY        Skyline Embassy package (The Conts): no prices, one package total.
-     PROMO_STANDARD  KL 48 amenities: Promotion (unit price) and Standard price, total at promotion. */
-
 export type PrintFormat = 'AMOUNT' | 'UNIT_PRICE' | 'DISCOUNT' | 'QTY_ONLY' | 'PROMO_STANDARD';
 
 export type ColumnKey = 'no' | 'desc' | 'qty' | 'unit' | 'discPrice' | 'disc' | 'promo' | 'standard' | 'amount';
@@ -17,7 +5,6 @@ export type ColumnKey = 'no' | 'desc' | 'qty' | 'unit' | 'discPrice' | 'disc' | 
 export interface ColumnDef {
   key: ColumnKey;
   label: string;
-  /** Width in mm on an A4 page with 14 mm margins (182 mm usable). */
   width: number;
   align: 'left' | 'center' | 'right';
 }
@@ -27,9 +14,7 @@ export interface FormatDef {
   label: string;
   hint: string;
   columns: ColumnDef[];
-  /** What the per-page TOTAL box sums: net (charged), list, or nothing. */
   pageTotal: 'net' | 'list' | 'none';
-  /** Small net subtotal printed above a list page total (format 3). */
   netSubtotal: boolean;
 }
 

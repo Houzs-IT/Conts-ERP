@@ -1,25 +1,3 @@
-/* ------------------------------------------------------------------------- *
- * mobile-add-line — "Add line" on a document's phone detail: who is offered it,
- * and the request each document's item endpoint takes.
- *
- * Owner ruling 2026-09-12: 「电脑版本有的，手机版本都要有」. The desktop offers
- * `ADD_LINE_LABEL` on the purchase order, goods receipt, purchase invoice and
- * sales invoice (vendor/scm/lib/add-line-handoff.ts); the phone offered it on
- * none — `grep ADD_LINE_LABEL frontend/src/mobile` was empty.
- *
- * NO RULE LIVES HERE. Each gate is two shared answers ANDed:
- *   - may this person write the document at all — the auth/salesAccess operate
- *     helper the rest of the phone uses for that document (the server's
- *     area-guard `edit` rule), and
- *   - is the document still open for a new line — vendor/scm/lib/line-add-lock,
- *     the SAME module the desktop editors now decide with.
- * The request bodies copy what the desktop add rows send, field for field, so a
- * line added on either surface is the same row.
- *
- * The server stays the authority: every item endpoint re-checks, and its refusal
- * is shown to the operator in words.
- * ------------------------------------------------------------------------- */
-
 import {
   canOperateGoodsReceipts,
   canOperatePurchaseInvoices,
@@ -36,9 +14,6 @@ import type { AccessLevel, AuthUser } from "../types";
 
 export type AddLineDoc = "po" | "grn" | "pi" | "si";
 
-/** The phone detail modules that carry "Add line". Keyed by the
- *  MobileModuleList config key. Delivery orders are absent on purpose: the
- *  desktop has no manual add on a delivery order either. */
 export const MODULE_TO_ADD_LINE_DOC: Readonly<Partial<Record<string, AddLineDoc>>> = {
   "mfg-purchase-orders": "po",
   grns: "grn",
@@ -52,8 +27,6 @@ export type AddLineAccess = {
   pageAccess: (page: string) => AccessLevel;
 };
 
-/** The header as `GET /<doc>/:id` returns it. Read loosely because the phone
- *  detail keeps it as a plain record; each field is narrowed before use. */
 export type AddLineHeader = Record<string, unknown> | null;
 
 const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
@@ -109,8 +82,6 @@ export type AddLineDraft = {
   unitPriceSen: number | null;
 };
 
-/** Why "Add" is disabled, in the operator's words. Empty = enabled. Both mirror
- *  refusals the item endpoints already make (a code is required; qty > 0). */
 export function addLineBlockers(draft: AddLineDraft): string[] {
   const out: string[] = [];
   if (!draft.itemCode.trim()) out.push("Pick an item.");
@@ -118,11 +89,6 @@ export function addLineBlockers(draft: AddLineDraft): string[] {
   return out;
 }
 
-/**
- * The body for each document's item endpoint, copied from the desktop add row.
- * `receivedOn` is the goods receipt's own date (desktop sends it as the line's
- * delivery date); pass null for the other documents.
- */
 export function addLinePayload(
   doc: AddLineDoc,
   docId: string,
@@ -135,17 +101,12 @@ export function addLinePayload(
   const itemGroup = draft.itemGroup || undefined;
   switch (doc) {
     case "po":
-      /* PurchaseOrderDetail's new-line insert. */
       return { poId: docId, materialKind: "mfg_product", itemCode, materialName, qty: draft.qty, unitPriceSen, itemGroup, soItemId: null };
     case "grn":
-      /* GoodsReceivedDetail's manual add — `qty`, not qtyReceived, and no PO
-         item behind it. */
       return { grnId: docId, purchaseOrderItemId: null, materialKind: "mfg_product", itemCode, materialName, itemGroup, qty: draft.qty, unitPriceSen, deliveryDate: receivedOn ?? undefined };
     case "pi":
-      /* PurchaseInvoiceDetail's free-entry line (grnItemId null). */
       return { id: docId, materialKind: "mfg_product", itemCode, materialName, qty: draft.qty, unitPriceSen, discountSen: 0, itemGroup };
     case "si":
-      /* SalesInvoiceAddLine's submit. */
       return { id: docId, itemCode, description: draft.name.trim() || null, qty: draft.qty, unitPriceSen, discountSen: 0, uom: "UNIT" };
     default: {
       const unreachable: never = doc;

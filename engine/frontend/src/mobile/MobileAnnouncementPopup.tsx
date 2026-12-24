@@ -5,34 +5,6 @@ import { localizeAnnouncement, useMobileLang } from "./mobileI18n";
 import { formatDate } from "../lib/utils";
 import "./mobile.css";
 
-// ---------------------------------------------------------------------------
-// MobileAnnouncementPopup — the phone twin of the desktop AnnouncementBanner.
-//
-// The desktop shell has always thrown a new announcement in your face with an
-// Acknowledge button; the phone showed NOTHING — no pop-up and (before this
-// change) not even an unread dot, so a salesperson only learned a notice
-// existed if they thought to walk into Profile > Announcements (owner
-// 2026-07-21). This is that missing surface.
-//
-// All the decisions — which notice is current, the local-ack memo, the Remind
-// re-pop rule, what the secondary button means — come from the SHARED
-// useAnnouncementBanner hook, so the two shells can never disagree about
-// "have I seen this?". Only the markup is mobile: the app's own bottom-sheet
-// chrome from mobile.css (.sheet-bd / .sheet / .grab / .sheet-head / .sheet-x /
-// .sheet-scroll / .sheet-foot), the same chrome the Menu, Day view and SKU
-// picker sheets use.
-//
-// SCOPE = human posts only. The system half of the feed (scan results,
-// service-case notices) already has its own phone surface — the bell inside
-// Announcements plus the app-wide unread badge (owner 2026-07-20 B2) — and a
-// scan notice is written to the SCANNER, so popping that scope would throw a
-// full-screen sheet at the operator every time their own upload finished.
-// The desktop pop-up is human-only too since owner 2026-08-08 (machine
-// notices go to NotificationBell's System-notices section, never a modal).
-// ---------------------------------------------------------------------------
-
-// Category colours + labels mirror MobileAnnouncements' CAT_COLOR / chip, so a
-// notice is tinted the same in the pop-up and in the list behind it.
 const CAT_LABEL: Record<string, string> = {
   GENERAL: "General",
   WARNING: "Warning",
@@ -47,12 +19,8 @@ const CAT_COLOR: Record<string, string> = {
 };
 
 export function MobileAnnouncementPopup({ onOpenList }: {
-  /** Push the Announcements screen — the "View details" / "Read SOP" journey. */
   onOpenList: () => void;
 }) {
-  // 30s, matching every other announcement read on the phone (the list, the
-  // bell, the badge) — and sharing their cache entry, so the pop-up costs no
-  // extra request.
   const { current, mustAcknowledge, ack, dismissSession, hideForNavigation } =
     useAnnouncementBanner({
       scope: "human",
@@ -65,17 +33,10 @@ export function MobileAnnouncementPopup({ onOpenList }: {
   const category = current.category ?? "GENERAL";
   const col = CAT_COLOR[category] ?? CAT_COLOR.GENERAL;
   const loc = localizeAnnouncement(current, lang);
-  // WARNING / SOP send you to the full notice; GENERAL / LEARNING just step
-  // aside for this session (no ack recorded, so it re-surfaces next visit).
   const secondaryIsView = bannerSecondaryKind(category) === "view";
 
   const secondary = () => {
     if (secondaryIsView) {
-      // Leave it UN-acked: the reader is being sent to read it, so it must
-      // still be waiting for them afterwards. hideForNavigation, NOT
-      // dismissSession — going to the notice is not a skip (the desktop twin
-      // of this button counts nothing either); it only steps the sheet aside
-      // so it isn't sitting on top of the screen we just opened.
       hideForNavigation(current);
       onOpenList();
       return;
@@ -84,16 +45,11 @@ export function MobileAnnouncementPopup({ onOpenList }: {
   };
 
   return (
-    // `hz-m` on the backdrop itself: the pop-up mounts at the shell root, which
-    // is OUTSIDE the .hz-m screen wrappers when an overlay screen is open.
     <div
       className="hz-m sheet-bd"
       role="dialog"
       aria-modal="true"
       aria-label="New announcement"
-      // Backdrop tap dismisses for this session (re-surfaces next visit),
-      // never acks — same rule as the desktop backdrop. Inert after the second
-      // skip (owner 2026-08-08): only the acknowledge action remains.
       onClick={(e) => {
         if (e.target === e.currentTarget && !mustAcknowledge) dismissSession(current);
       }}
@@ -121,8 +77,6 @@ export function MobileAnnouncementPopup({ onOpenList }: {
           <Attachments ann={current} />
         </div>
         <footer className="sheet-foot">
-          {/* After the second skip only the acknowledge action remains — the
-              secondary slot turns into the why-line (owner 2026-08-08). */}
           {mustAcknowledge ? (
             <span style={{ flex: 1, fontSize: 11.5, fontWeight: 600, color: "var(--mut2)" }}>
               This notice requires acknowledgement

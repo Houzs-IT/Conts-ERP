@@ -1,21 +1,15 @@
-// Conts only (not part of Houzs's code): a project's limit and extra limit (finance phase 1.5; SOP 3.4; backend
-// conts/project-limit-routes.ts under /accounting).
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
 
 export type ProjectOption = {
   id: number; code: string | null; name: string; funding: "customer" | "internal";
-  /* An internal project's side (rental: a unit to rent out; supply: the showroom), for a voucher line's tag. */
   internal_department?: string | null;
-  /* Its brand (SOP 1.1; chew 4 Nov 2026): RENOVATION (Dream Crafter) or INHOUSE_RENOVATION (The Conts). */
   reno_kind?: "RENOVATION" | "INHOUSE_RENOVATION" | null;
-  /* For the voucher's project picker (chew 2 Nov 2026): the customer, the contract's status, the handover, done. */
   customer_name: string | null; contract_status: string | null; planned_handover_date: string | null; handed_over_at: string | null;
   created_at: string | null; done: boolean;
 };
 export type ProjectLimit = {
   projectId: number; projectName: string; funding: "customer" | "internal";
-  /* The company checks project limits (Ledger setup); off, the figures are for reference only. */
   checked: boolean;
   pctBp: number | null; receivedSen: number | null;
   limitSen: number; usedSen: number; reservedSen: number; leftSen: number;
@@ -70,7 +64,6 @@ export const useDecideLimit = () => {
   });
 };
 
-/** The company's limit settings (Ledger setup → Project limit; chew 4 Nov 2026): checked or not, and its share. */
 export type LimitSettings = { checked: boolean; pctBp: number };
 
 export const useLimitSettings = () => useQuery({
@@ -89,7 +82,6 @@ export const useSaveLimitSettings = () => {
   });
 };
 
-/** The Property OS units, for a voucher's Rental lines (chew 2 Nov 2026). */
 export const useUnitOptions = () => useQuery({
   queryKey: ["conts-units"],
   queryFn: () => authedFetch<{ units: Array<{ id: string; building: string; unitNumber: string }> }>("/accounting/units"),

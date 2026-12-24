@@ -1,12 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-/**
- * Windowed vertical card list for mobile screens.
- *
- * Card heights are measured individually. A prefix-offset table plus binary
- * search keeps variable-height cards reachable without assuming every card is
- * the same height as the first one. Short lists remain completely unwindowed.
- */
 export function MobileVirtualList<T>({
   items,
   renderItem,
@@ -24,11 +17,6 @@ export function MobileVirtualList<T>({
   threshold?: number;
   overscan?: number;
   gap?: number;
-  /**
-   * Accessible name for the loaded set. Say "loaded" when the caller may be
-   * rendering one server page so assistive technology is not promised a
-   * larger result set than this component can actually browse.
-   */
   ariaLabel?: string;
 }) {
   const on = items.length > threshold;

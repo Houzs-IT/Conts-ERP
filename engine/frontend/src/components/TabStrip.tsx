@@ -1,21 +1,9 @@
 import { cn } from "../lib/utils";
 
-/**
- * Page-level tab strip — underlined, brass-accent on active.
- *
- * Matches the tab style used in the Trips page so every module that
- * splits its own surface into tabs (Projects: List/Calendar,
- * Service Cases: Cases/Quality Metrics, Trips: Queue/Drafts/…)
- * looks the same. Filter chips inside a page keep using
- * <FilterPills> — those are for value selection, not navigation.
- */
-
 export interface TabOption<V extends string> {
   value: V;
   label: string;
-  /** Hide this tab entirely when false. Omit to always show. */
   show?: boolean;
-  /** Optional trailing count badge. */
   count?: number;
 }
 
@@ -36,17 +24,13 @@ export function TabStrip<V extends string>({
   return (
     <div
       className={cn(
-        // A solid box behind the row so the tabs never sit straight on the page backdrop (27 Nov 2026).
         "mb-4 w-fit max-w-full rounded-lg border border-border bg-surface px-1",
         className
       )}
     >
       <div
         className={cn(
-          // Hidden scrollbar keeps the brass aesthetic; the row scrolls inside the box on a phone.
           "no-scrollbar flex items-center gap-1 overflow-x-auto",
-          // Stop the row from compressing children; let them keep
-          // their natural width so long labels never get clipped.
           "[&>*]:shrink-0"
         )}
       >

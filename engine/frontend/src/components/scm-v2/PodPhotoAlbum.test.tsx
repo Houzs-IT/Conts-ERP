@@ -1,6 +1,3 @@
-/* One way to look at POD photos everywhere (owner, 2026-10-08: a job can carry
- * many photos and must not take many pages to open): a grid, a full-screen
- * viewer with previous / next and "n / total", and downloads. */
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";

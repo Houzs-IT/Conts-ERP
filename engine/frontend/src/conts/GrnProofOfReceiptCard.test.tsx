@@ -1,4 +1,3 @@
-/* CONTS-0008: a goods receipt carries its own proof, like a delivery order's POD. */
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";

@@ -67,7 +67,6 @@ export function MobileTitles({ onBack }: { onBack: () => void }) {
   const positions = payload ? orderedPositions(payload) : [];
   const selected = selectedId != null ? positions.find((p) => p.id === selectedId) ?? null : null;
 
-  // A Title that vanished under us (deleted/deactivated elsewhere) drops back to the list.
   useEffect(() => {
     if (selectedId != null && positions.length > 0 && !positions.some((p) => p.id === selectedId)) {
       setSelectedId(null);
@@ -94,7 +93,6 @@ export function MobileTitles({ onBack }: { onBack: () => void }) {
   );
 }
 
-// ── List view ────────────────────────────────────────────────
 function TitleList({
   payload,
   loading,
@@ -174,7 +172,6 @@ function TitleList({
   );
 }
 
-// ── Detail view ──────────────────────────────────────────────
 function TitleDetail({
   entry,
   payload,
@@ -192,8 +189,6 @@ function TitleDetail({
   const [draft, setDraft] = useState<Draft>(() => draftOf(entry));
   const [busy, setBusy] = useState(false);
 
-  // Re-seed when a different Title is opened or the payload reloads (id is stable
-  // across a save+reload, so persisted edits are not clobbered).
   useEffect(() => {
     setDraft(draftOf(entry));
   }, [entry]);

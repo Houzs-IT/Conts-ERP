@@ -1,4 +1,3 @@
-/* Add photo: two inputs, every upload on its own, a failed one tried again. */
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { PhotoAddButtons, PhotoUploads, usePhotoQueue } from "./PhotoAdd";

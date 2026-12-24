@@ -1,5 +1,3 @@
-/* Draw a renovation document and hand it to the browser (download, print, or a new tab). */
-
 import { deliverPdf, type PdfAction } from '../../vendor/scm/lib/pdf-common';
 import type { Density } from './print-layout';
 import type { PrintDoc } from './print-model';

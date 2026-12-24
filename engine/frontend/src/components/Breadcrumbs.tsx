@@ -5,18 +5,9 @@ import { cn } from "../lib/utils";
 
 export interface BreadcrumbItem {
   label: string;
-  /** Omit on the trailing (current) item to render it as plain text. */
   to?: string;
 }
 
-/**
- * Breadcrumb trail rendered above the PageHeader on detail pages.
- *
- *   <Breadcrumbs items={[
- *     { label: "Projects", to: "/projects" },
- *     { label: project.code },
- *   ]} />
- */
 export function Breadcrumbs({
   items,
   className,

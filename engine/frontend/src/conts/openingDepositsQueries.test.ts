@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { OPENING_DEPOSIT_COLUMNS, parseOpeningDepositsGrid } from "./openingDepositsQueries";
 
-// Opening deposits by project or unit (chew 2 Nov 2026; plan 2026-11-02-renovation-close-out Task 2): one row per
-// deposit still out at go-live, on its 330 account, by project code or by building and unit; amounts in RM.
 describe("opening deposits sheet", () => {
   it("reads project rows and unit rows", () => {
     const sheet = parseOpeningDepositsGrid([

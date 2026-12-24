@@ -1,16 +1,3 @@
-/* Per-file chip + remove control for the mobile Floor-Plans tiles.
- *
- * Lifted out of MobilePMS.tsx for the same reason MobilePmsDefectActions was:
- * that file is one of the largest in the repo and sits on a size ceiling, so
- * new UI goes into its own module rather than growing it. The delete path is
- * also easier to drive from a test here than through the whole PMS surface.
- *
- * Owner 2026-08-24: "display floorplan i cant remove existing file using
- * mobile". The plan tiles were VIEW-only — a tap opened the lightbox and that
- * was the whole interaction — while the tasklist rows that carry the chips and
- * their × are hidden for every mobile cohort. So on a phone there was no way to
- * remove, or replace, a plan already uploaded.
- */
 import type { ReactNode } from "react";
 import { api } from "../api/client";
 
@@ -28,10 +15,6 @@ type ConfirmFn = (o: {
   danger?: boolean;
 }) => Promise<boolean>;
 
-/* One chip per file with its ×. Rendered ONLY for real task attachments — the
-   legacy project-level plans the Unfilled/Filled tiles fall back to are a
-   different store and this endpoint would not find them. Every control
-   stopPropagation()s, or the tap opens the lightbox instead of removing. */
 export function PlanFileChips({
   files,
   busy,
@@ -49,9 +32,6 @@ export function PlanFileChips({
 }) {
   if (files.length === 0) return null;
 
-  // Same endpoint the tasklist chip and the stock-transfer row use — the file
-  // belongs to the checklist task either way, so all three surfaces stay one
-  // file.
   const removeFile = async (attId: number, name: string | null) => {
     if (confirm && !(await confirm({ title: `Remove ${name || "this file"}?`, confirmLabel: "Remove", danger: true }))) return;
     setBusy(true);

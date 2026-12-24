@@ -5,7 +5,6 @@ import { PageHeader } from "../components/Layout";
 import styles from "./FinanceTodo.module.css";
 import { useSaveRulesOff, useTodoSettings, type TodoRule } from "./financeTodoQueries";
 
-/** What each rule finds, where it lands, whose desk it is on (backend conts/finance-todo.ts). */
 export const RULES: Array<[TodoRule, string, string, string, string]> = [
   ["requests", "Payment requests", "Requests sent from Property OS, waiting for payment, no voucher or AP invoice made yet", "Payments", "Finance"],
   ["utilities", "Utility bills due", "Utility bill requests waiting for payment, due within 7 days or past due", "Payments", "Finance"],

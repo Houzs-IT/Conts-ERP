@@ -10,10 +10,6 @@ describe("DataTable document-family layout manifest", () => {
     expect(keys.every((key) => !/\d/.test(key))).toBe(true);
   });
 
-  /* A document's lines open in the document's own order — the order its editor,
-     its PDF and AutoCount show — every time. The family shares one layout across
-     every document of the kind, so a saved sort or funnel re-ordered or hid the
-     lines of every document opened after it (owner 2026-09-15). */
   test("every document line table keeps its sort and funnels for the visit only", () => {
     const dir = "src/pages/scm-v2";
     const uses = readdirSync(dir)

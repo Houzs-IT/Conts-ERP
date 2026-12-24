@@ -1,42 +1,10 @@
-// Workspace tab store — the in-app tab strip (owner ask 2026-07-23: "可以在erp
-// 里面有tab version吗? 比如一个开sales order, 一个开service case").
-//
-// TABS BEHAVE LIKE BROWSER TABS (owner refinement, same day: drilling from a
-// hub into Delivery Orders must STAY in the tab — "我要它在同一个 tab 里面,
-// 不要开一个新的 tab"). A tab is a workspace that follows every in-content
-// navigation — hub cards, table rows, back buttons, programmatic redirects all
-// re-point the ACTIVE tab. Only an explicit "open" gesture spawns or activates
-// another tab: clicking a SIDEBAR destination (which marks an open-intent just
-// before the route changes), with Ctrl/Cmd+click still escalating all the way
-// to a real browser window. The strip renders each tab's label from wherever
-// that tab currently is.
-//
-// Sidebar open-intent dedup: if some tab is already sitting in the clicked
-// destination's section, that tab is activated instead of spawning a
-// duplicate. In-content wandering deliberately skips this dedup — two tabs may
-// wander onto the same section (exactly like two browser tabs on one page),
-// and yanking the user onto another tab mid-navigation would lose their spot.
-//
-// Persistence: sessionStorage, ONE key, per browser tab — the same per-window
-// philosophy as the active-company pick (lib/activeCompany.ts): each window
-// owns its own strip, a reload restores it, and two windows on two companies
-// never share tabs. The blob records {user, company} and is dropped whenever
-// either changes (re-login as somebody else, company switch reload) — tabs are
-// navigation state, and another identity's last-visited URLs must not leak
-// across.
-//
-// Plain module + pub/sub (useSyncExternalStore-ready), mirroring
-// lib/activeCompany.ts.
-
 import { getBrowserStorageIdentity } from "./storageIdentity";
 import { resolveAlias } from "./routeAliases";
 
 export const WORKSPACE_TABS_KEY = "houzs.workspaceTabs.v1";
 
 export interface WorkspaceTab {
-  /** Stable id — the tab's identity in the strip. Its href wanders freely. */
   id: string;
-  /** Where this tab currently is: pathname + search (no hash). */
   href: string;
 }
 
@@ -50,13 +18,10 @@ interface StoredBlob {
   company: number | null;
   tabs: WorkspaceTab[];
   activeId: string | null;
-  /** Monotonic id source — persisted so a reload can't re-mint a live id. */
   nextId: number;
 }
 
-/** In-memory state. `null` until the first read hydrates from sessionStorage. */
 let state: StoredBlob | null = null;
-/** Cached object for useSyncExternalStore — recreated only on change. */
 let snapshot: WorkspaceTabsSnapshot = { tabs: [], activeId: null };
 
 type Listener = () => void;
@@ -70,24 +35,9 @@ function refreshSnapshot(): void {
   snapshot = { tabs: state?.tabs ?? [], activeId: state?.activeId ?? null };
 }
 
-// ── Open intent ─────────────────────────────────────────────────────────────
-// The sidebar marks "the NEXT route change is an explicit open" the moment a
-// destination is plain-left-clicked; the location effect consumes it. Expiry
-// guards the flag against a click that never produced a navigation (link to
-// the current page, navigation blocked) — a stale flag must not turn some
-// later hub click into a tab spawn.
-
 const OPEN_INTENT_TTL_MS = 1500;
-/* `doc` false: a sidebar open, which reuses the tab already in that section.
-   `doc` true: a linked document opened from a relationship map (owner
-   2026-09-27), which gets a tab of its own so it never overwrites another
-   tab's page; only a tab already on that exact document is reused. */
 let openIntent: { at: number; doc: boolean } | null = null;
 
-/** Call from a plain left-click on a sidebar destination (or, with `doc`,
- *  before opening a document in its own tab), BEFORE the route changes.
- *  Modified clicks (Ctrl/Cmd/Shift/middle) must NOT mark — they open a real
- *  browser window and this tab never navigates. */
 export function markWorkspaceOpenIntent(doc = false): void {
   openIntent = { at: Date.now(), doc };
 }
@@ -98,26 +48,12 @@ function consumeOpenIntent(): { doc: boolean } | null {
   return pending !== null && Date.now() - pending.at <= OPEN_INTENT_TTL_MS ? pending : null;
 }
 
-// ── Section derivation ──────────────────────────────────────────────────────
-
-/** Alias-resolved, trailing-slash-normalised pathname. Aliases are resolved so
- *  the one render an alias URL gets before its <Navigate replace> lands cannot
- *  double-count against the canonical location. */
 function canonicalPath(pathname: string): string {
   const bare = (pathname || "/").split("?")[0].split("#")[0];
   const trimmed = bare.length > 1 && bare.endsWith("/") ? bare.slice(0, -1) : bare;
   return resolveAlias(trimmed) ?? trimmed;
 }
 
-/**
- * The section a path belongs to — used for tab LABELS (a tab on a document
- * detail keeps its list's name) and for the sidebar open-intent dedup. Mirrors
- * how the sidebar carves the app: top-level routes group by first segment
- * (/assr/123 → /assr), /scm/* by its second segment, and the two deeper SCM
- * families (/scm/reports/<slug>, /scm/hr/<leaf>) by their leaf — those leaves
- * are distinct sidebar destinations, not children of one page. /reports/<slug>
- * keeps two segments for the same reason.
- */
 export function sectionKeyFor(pathname: string): string {
   const path = canonicalPath(pathname);
   if (path === "/") return "/";
@@ -133,11 +69,7 @@ export function sectionKeyFor(pathname: string): string {
   return `/${segs[0]}`;
 }
 
-/** Tab label for a section key — the same strings the breadcrumb fallback
- *  uses, so the strip and the navbar can never disagree about a page's name. */
 export { labelForPath as workspaceTabLabel } from "./routeLabels";
-
-// ── Persistence ─────────────────────────────────────────────────────────────
 
 const validTab = (value: unknown): value is WorkspaceTab => {
   if (!value || typeof value !== "object") return false;
@@ -146,8 +78,6 @@ const validTab = (value: unknown): value is WorkspaceTab => {
     typeof t.id === "string" &&
     /^t\d+$/.test(t.id) &&
     typeof t.href === "string" &&
-    // Same-origin path only — a stored href is fed to navigate(), and "//host"
-    // would be treated as protocol-relative by a hard fallback.
     /^\/(?!\/)/.test(t.href)
   );
 };
@@ -163,7 +93,6 @@ function readStored(): StoredBlob | null {
     const company =
       typeof blob.company === "number" && Number.isFinite(blob.company) ? blob.company : null;
     const tabs = Array.isArray(blob.tabs) ? blob.tabs.filter(validTab) : [];
-    // De-dup on id (corrupt writes must not yield two tabs one identity).
     const seen = new Set<string>();
     const deduped = tabs.filter((t) => (seen.has(t.id) ? false : (seen.add(t.id), true)));
     const activeId =
@@ -201,8 +130,6 @@ function currentIdentity(): { user: number | null; company: number | null } {
   return { user: id?.userId ?? null, company: id?.companyId ?? null };
 }
 
-/** Hydrate once, validating ownership. A blob owned by a DIFFERENT identity is
- *  discarded, never inherited. An ownerless blob (pre-bind writes) is claimed. */
 function ensureLoaded(): StoredBlob {
   const identity = currentIdentity();
   if (state === null) {
@@ -219,16 +146,11 @@ function ensureLoaded(): StoredBlob {
     }
     refreshSnapshot();
   }
-  // Identity became known (or changed) after hydration.
   if (identity.user !== null) {
     if (state.user === null) {
       state = { ...state, ...identity };
       persist();
     } else if (state.user !== identity.user || state.company !== identity.company) {
-      // No emit(): this runs inside a snapshot read, and the caller is about
-      // to receive the fresh (empty) state anyway — emitting mid-render would
-      // schedule an update during render. (Identity changes normally remount
-      // the whole authed tree, so this branch is a same-tab-relogin edge.)
       state = { ...identity, tabs: [], activeId: null, nextId: 1 };
       persist();
       refreshSnapshot();
@@ -237,9 +159,6 @@ function ensureLoaded(): StoredBlob {
   return state;
 }
 
-// ── Public API ──────────────────────────────────────────────────────────────
-
-/** Stable snapshot for useSyncExternalStore. */
 export function getWorkspaceTabsSnapshot(): WorkspaceTabsSnapshot {
   ensureLoaded();
   return snapshot;
@@ -250,16 +169,6 @@ export function subscribeWorkspaceTabs(fn: Listener): () => void {
   return () => listeners.delete(fn);
 }
 
-/**
- * Record a navigation — the strip calls this on every route change.
- *
- *  · First location of the session → create the first tab.
- *  · Open-intent pending (sidebar click) → activate the tab already sitting in
- *    the destination's section, else spawn a new tab there.
- *  · Document intent pending (a relationship-map click) → activate the tab
- *    already on that exact document, else spawn a new tab for it.
- *  · Otherwise → the active tab follows: its href re-points to the location.
- */
 export function recordWorkspaceVisit(pathname: string, search: string): void {
   const s = ensureLoaded();
   const href = `${canonicalPath(pathname)}${search || ""}`;
@@ -285,9 +194,6 @@ export function recordWorkspaceVisit(pathname: string, search: string): void {
       state = { ...s, tabs: [...s.tabs, { id, href }], activeId: id, nextId: s.nextId + 1 };
     }
   } else {
-    // The active tab follows in-content navigation. A missing active pointer
-    // (corrupt blob survived validation edge) falls back to spawning, so the
-    // location is never silently unrepresented in the strip.
     const active = s.tabs.find((t) => t.id === s.activeId) ?? null;
     if (active === null) {
       const id = `t${s.nextId}`;
@@ -305,11 +211,6 @@ export function recordWorkspaceVisit(pathname: string, search: string): void {
   emit();
 }
 
-/**
- * Activate a tab (strip click). Returns its href for the caller to navigate —
- * activation happens FIRST so the ensuing route change finds the clicked tab
- * already active and re-points nothing.
- */
 export function activateWorkspaceTab(id: string): string | null {
   const s = ensureLoaded();
   const tab = s.tabs.find((t) => t.id === id);
@@ -323,13 +224,6 @@ export function activateWorkspaceTab(id: string): string | null {
   return tab.href;
 }
 
-/**
- * Move a tab to a new position in the strip (drag reorder, owner ask
- * 2026-07-23: "可以自主拖拽前后"). Pure order change: the active pointer and
- * every href are untouched, and the close-neighbour semantics simply follow
- * the NEW order (that is the point of reordering). Index is clamped; a
- * same-position move is a no-op so live drag-over calls stay cheap.
- */
 export function moveWorkspaceTab(id: string, toIndex: number): void {
   const s = ensureLoaded();
   const from = s.tabs.findIndex((t) => t.id === id);
@@ -345,11 +239,6 @@ export function moveWorkspaceTab(id: string, toIndex: number): void {
   emit();
 }
 
-/**
- * Close a tab. Returns where the caller should navigate: closing the ACTIVE
- * tab hands back its left neighbour's href (right when it was first, "/" when
- * it was the only one); closing a background tab navigates nowhere (null).
- */
 export function closeWorkspaceTab(id: string): { navigateTo: string | null } {
   const s = ensureLoaded();
   const index = s.tabs.findIndex((t) => t.id === id);
@@ -369,7 +258,6 @@ export function closeWorkspaceTab(id: string): { navigateTo: string | null } {
   return { navigateTo: neighbour ? neighbour.href : "/" };
 }
 
-/** Test seam — forget the in-memory state so the next read re-hydrates. */
 export function resetWorkspaceTabsForTests(): void {
   state = null;
   openIntent = null;

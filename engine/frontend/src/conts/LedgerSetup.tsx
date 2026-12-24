@@ -1,10 +1,3 @@
-// Conts only (not part of Houzs's code): the Ledger setup page (finance phase 1, spec 3.7 and 3.8). Its first block,
-// Books, holds the two settings the whole ledger reads: the day the books start in the engine (nothing dated before
-// it posts — it is in the AutoCount opening balances) and the month the fiscal year ends.
-//
-// chew 10 Nov 2026 ("ledger setup 很乱"): a go-live checklist on top — what the system itself can check — then three
-// tabs: Go-live (books, opening balances, old renovation contracts, opening deposits, in that order), Posting rules,
-// and Departments & limit. Every block sits in the same frame (SetupCard). Layout only: no setting changes.
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Button } from "@2990s/design-system";
 import { Button as TabButton } from "../components/Button";
@@ -36,28 +29,24 @@ import { OpeningDeposits } from "./OpeningDeposits";
 const isClearingCode = (code: string): boolean => /^32[67]-/.test(code);
 const rm = (sen: number): string => (sen / 100).toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
-/** An item group's missing binding in the words of the Item group accounts page, not the column name. */
 const SLOT_WORD: Record<string, string> = {
   purchase_account: "Purchase", sales_account: "Sales", sales_return_account: "Sales Return", purchase_return_account: "Purchase Return",
 };
 const missingText = (missing: string[]): string =>
   (missing.length >= 4 ? "all four accounts" : missing.map((m) => SLOT_WORD[m] ?? m).join(", "));
 
-/** The page's tabs, in order; the address keeps the open one (?tab=), so a link or a refresh lands on it. */
 const TABS = [["golive", "Go-live"], ["rules", "Posting rules"], ["departments", "Departments & limit"]] as const;
 type Tab = (typeof TABS)[number][0];
 const tabFrom = (v: string | null): Tab => (TABS.some(([k]) => k === v) ? (v as Tab) : "golive");
 
 export function LedgerSetup() {
   const q = useLedgerSettings();
-  // Saving needs the ledger's post key (PUT /accounting/settings/ledger); everyone with the Ledger may read.
   const { can } = useAuth();
   const canSave = can("scm.payment_voucher.post");
   const canApproveLimit = can("scm.project_limit.approve");
   const [params, setParams] = useSearchParams();
   const tab = tabFrom(params.get("tab"));
   const openTab = (t: Tab) => setParams((p) => { const next = new URLSearchParams(p); next.set("tab", t); return next; }, { replace: true });
-  /* The checklist's Open: the block's tab, then the block itself in view. */
   const openBlock = (t: Tab, title: string) => {
     openTab(t);
     // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- jsdom (the tests) has no scrollIntoView
@@ -81,11 +70,8 @@ export function LedgerSetup() {
       {tab === "golive" && (
         <>
           <Books canSave={canSave} />
-          {/* The saved start date, not the one being typed: the opening day is the day before what is in force. */}
           {q.isSuccess && <OpeningBalances canSave={canSave} ledgerStartDate={q.data.ledgerStartDate} />}
-          {/* Renovation contracts signed before the books start: their accounts and what AutoCount invoiced (plan Task 8). */}
           {q.isSuccess && <RenovationOpening canSave={canSave} ledgerStartDate={q.data.ledgerStartDate} />}
-          {/* A contract AutoCount booked that was entered again after go-live: handed back to AutoCount's figures (chew, 3 Dec 2026). */}
           {q.isSuccess && <AutocountContract canSave={canSave} />}
           {q.isSuccess && <OpeningDeposits canSave={canSave} ledgerStartDate={q.data.ledgerStartDate} />}
         </>
@@ -93,11 +79,8 @@ export function LedgerSetup() {
       {tab === "rules" && <PostingRules canSave={canSave} />}
       {tab === "departments" && (
         <>
-          {/* Conts (SOP 1.1; chew 4 Nov 2026): the sub-departments every line names — the ledger post key. */}
           <SubDepartments canSave={canSave} />
-          {/* Conts (SOP 3.4; chew 4 Nov 2026): the limit on or off, and the company's share — the limit's own key. */}
           <ProjectLimitSettings canSave={canApproveLimit} />
-          {/* Conts (finance phase 1.5; SOP 3.4): the expense accounts outside a project limit. */}
           <EverydayExpense canSave={canSave} />
         </>
       )}
@@ -105,7 +88,6 @@ export function LedgerSetup() {
   );
 }
 
-/* ── What go-live still needs, as far as the system can tell ─────────────────────────────────────────────────── */
 type CheckState = "done" | "todo" | "warn" | "wait";
 type CheckRow = { key: string; label: string; state: CheckState; detail: string; action: ReactNode };
 
@@ -122,7 +104,6 @@ function GoLiveChecklist({ ledgerStartDate, onOpen }: { ledgerStartDate: string 
   const opening = useOpeningCheck(!!ledgerStartDate);
   const floats = useFloats();
   const s: LedgerSetupStatus | undefined = status.data;
-  /** `block`: the title of the block to bring into view on that tab. */
   const open = (t: Tab, label: string, block: string) => (
     <TabButton variant="ghost" className="h-8 px-3" onClick={() => onOpen(t, block)} aria-label={`Open ${label}`}>Open</TabButton>
   );
@@ -204,7 +185,6 @@ function GoLiveChecklist({ ledgerStartDate, onOpen }: { ledgerStartDate: string 
   );
 }
 
-/* ── Books: the day the books start and the month the fiscal year ends ─────────────────────────────────────────── */
 function Books({ canSave }: { canSave: boolean }) {
   const q = useLedgerSettings();
   const save = useSaveLedgerSettings();
@@ -213,7 +193,6 @@ function Books({ canSave }: { canSave: boolean }) {
   const [fyEnd, setFyEnd] = useState(8);
   const [note, setNote] = useState<string | null>(null);
 
-  // The form opens on what is saved.
   useEffect(() => {
     if (!q.data) return;
     setStart(q.data.ledgerStartDate ?? "");
@@ -222,9 +201,7 @@ function Books({ canSave }: { canSave: boolean }) {
 
   const onSave = async () => {
     setNote(null);
-    // Saves only from what was read: a form that failed to load is not a statement of the settings.
     if (!q.isSuccess) return;
-    /* Only what changed is sent — the start date decides what posts (spec 3.8), so it is never resent by the way. */
     const patch: Partial<LedgerSettings> = {};
     const savedStart = q.data.ledgerStartDate ?? "";
     if (start !== savedStart) patch.ledgerStartDate = start || null;
@@ -281,8 +258,6 @@ function Books({ canSave }: { canSave: boolean }) {
   );
 }
 
-/** Every automatic posting's account (spec 3.4): what each rule points at, what is wrong with it, and whether the
-    ledger is ready to go live — every rule sound, every item group bound, every bank lettered, a start date set. */
 function PostingRules({ canSave }: { canSave: boolean }) {
   const status = useSetupStatus();
   const accountsQ = useAccounts();
@@ -290,8 +265,6 @@ function PostingRules({ canSave }: { canSave: boolean }) {
   const askConfirm = useConfirm();
   const [note, setNote] = useState<string | null>(null);
   const leaves = useMemo(() => leafAccounts(accountsQ.data?.accounts ?? []).filter((a) => a.is_active !== false), [accountsQ.data]);
-  /* Each rule's picker offers its kind only (the server says which): banks and the drawer, the 326- / 327- clearings
-     (not money), or every account. */
   const optionsByKind = useMemo(() => {
     const opt = (xs: typeof leaves) => xs.map((a) => ({ value: a.account_code, label: `${a.account_code} — ${a.account_name}` }));
     return {
@@ -301,8 +274,6 @@ function PostingRules({ canSave }: { canSave: boolean }) {
     };
   }, [leaves]);
 
-  /* Every change asks first (one stray Enter must not move a rule); a rule whose account already carries postings is
-     asked about again, with what stays behind on the old account. */
   const choose = async (role: string, label: string, from: string, accountCode: string) => {
     setNote(null);
     const picked = leaves.find((a) => a.account_code === accountCode);

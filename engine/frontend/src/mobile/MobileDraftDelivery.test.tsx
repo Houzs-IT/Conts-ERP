@@ -1,4 +1,3 @@
-/* The phone's Draft delivery: cards by day, the job's real PO, and Mark complete only with its proof. */
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -24,7 +23,7 @@ const wrap = () => render(<QueryClientProvider client={new QueryClient()}><Mobil
 describe("day filters", () => {
   const job = (due: string) => ({ ...JOB, id: due, due });
   it("Today holds late drafts, Tomorrow one day, This week to Sunday", () => {
-    const today = "2026-11-04"; // a Wednesday
+    const today = "2026-11-04";
     const jobs = [job("2026-11-02"), job("2026-11-04"), job("2026-11-05"), job("2026-11-08"), job("2026-11-09")];
     expect(jobsFor(jobs, "today", today).map((j) => j.id)).toEqual(["2026-11-02", "2026-11-04"]);
     expect(jobsFor(jobs, "tomorrow", today).map((j) => j.id)).toEqual(["2026-11-05"]);

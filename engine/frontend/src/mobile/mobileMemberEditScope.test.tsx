@@ -1,14 +1,3 @@
-/* docs/bugs/0924-a-sales-director-s-phone-edit-of-a-member-s-role-department.md
- * — the phone's Edit Member Save sends every field the form shows
- * (MobileModuleForm buildBody), while PATCH /api/users/:id deletes role,
- * department, position and email for a department-scoped Sales Director and
- * still answers ok. The form that caller sees must therefore hold only what that
- * save applies.
- *
- * Drives the REAL form with the schema MobileApp hands it for each caller
- * (member-invite-form.test.ts pins that MobileApp does). Faked: `api` — the
- * PATCH body is the assertion.
- */
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

@@ -1,6 +1,3 @@
-// Conts only (not part of Houzs's code): the Departments block of the Ledger setup page (SOP 1.1; chew 4 Nov 2026).
-// Finance keeps the sub-departments under Rental, Renovation and Company: adds one, renames it, maps it to the staff
-// department whose people default to it, retires it and brings it back. Built-in rows are renamed, never retired.
 import { useEffect, useState } from "react";
 import { Button } from "@2990s/design-system";
 import { useConfirm } from "../vendor/scm/components/ConfirmDialog";

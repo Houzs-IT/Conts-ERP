@@ -24,8 +24,6 @@ function parsedPreference(value: string | null): boolean | null {
   return null;
 }
 
-/** Ownerless notification values cannot be safely attributed on a shared ERP
- * device. Quarantine by deleting them; every identity starts explicitly off. */
 function discardLegacyDesktopPreference(): void {
   try {
     window.localStorage.removeItem(PREFERENCE_KEY);
@@ -76,8 +74,6 @@ export function getBrowserNotificationPermission(): BrowserNotificationPermissio
 export async function requestBrowserNotificationPermission(): Promise<BrowserNotificationPermission> {
   if (getBrowserNotificationPermission() === "unsupported") return "unsupported";
   const result = await window.Notification.requestPermission();
-  // Permission denial does not write the preference, so explicitly notify
-  // both desktop/mobile consumers instead of leaving their UI at "default".
   emit();
   return result;
 }

@@ -22,7 +22,6 @@ export function LimitRequests() {
   const canDecide = can("scm.project_limit.approve");
   const me = String((user as { name?: string } | null)?.name ?? "");
   const myId = (user as { id?: string | number } | null)?.id != null ? String((user as { id: string | number }).id) : null;
-  /* Mine by user id where the request has one, else by name (requests made before the id was kept). */
   const mine = (r: LimitRequest) => (r.requested_by_id != null && myId != null ? r.requested_by_id === myId : r.requested_by === me);
   const [note, setNote] = useState<string | null>(null);
 

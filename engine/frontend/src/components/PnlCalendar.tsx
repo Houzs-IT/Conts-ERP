@@ -17,32 +17,14 @@ import { useQuery } from "../hooks/useQuery";
 import { api } from "../api/client";
 import { formatCurrency, formatDate, cn } from "../lib/utils";
 
-/**
- * Cross-module P&L calendar — 12 month cards for a given year with
- * month-level drilldown into the contributing rows.
- *
- * Cash-basis Gross Profit (revenue − direct cost). OpEx is excluded
- * (documented under the grid).
- *
- * Scope filter narrows the data source for per-module views:
- *   • all      — sales_orders revenue + project cost + service cost + PO cost
- *   • sales    — sales_orders revenue only (no cost)
- *   • projects — project_finance_lines cost only (no revenue)
- *   • service  — assr_cases po_amount cost only (no revenue)
- *   • po       — purchase_orders.amount cost only (no revenue)
- */
-
 export type PnlScope = "all" | "sales" | "projects" | "service" | "po";
-// "weekly" was supported but rarely used and made the grid noisy at 53
-// columns; the backend still accepts it for direct callers but the UI
-// only exposes yearly + monthly.
 export type PnlGranularity = "yearly" | "monthly";
 
 interface PnlBucket {
-  key: string;            // "2024" | "2024-03" | "2024-W12"
-  label: string;          // display label
-  start: string;          // ISO YYYY-MM-DD
-  endExclusive: string;   // ISO YYYY-MM-DD
+  key: string;
+  label: string;
+  start: string;
+  endExclusive: string;
   revenue: number;
   cost: number;
   gross: number;
@@ -122,14 +104,9 @@ interface Props {
   subtitle?: string;
   defaultYear?: number;
   defaultGranularity?: PnlGranularity;
-  /** Compact mode drops the big header strip (for embedding inside a page tab). */
   compact?: boolean;
 }
 
-// Project COGS family (owner's Financial Snapshot model): the legacy `cogs`
-// slug plus the three product sub-categories. Used to split project cost into
-// COGS vs other cost in the drill-down breakdown — mirrors the backend set in
-// routes/projects.ts (/analytics/profitability) and /finance/by-project.
 const PROJECT_COGS_CATEGORIES = new Set([
   "cogs",
   "cogs_matt_sofa",
@@ -159,9 +136,6 @@ export function PnlCalendar({
   const showCost =
     scope === "all" || scope === "projects" || scope === "service" || scope === "po";
 
-  // Scale each bucket's fill bar against the max of whatever metric the
-  // scope emphasises — profit for "all", revenue for sales, cost for
-  // the cost-only scopes.
   const metric = (b: PnlBucket): number => {
     if (scope === "sales") return b.revenue;
     if (scope === "projects" || scope === "service" || scope === "po") return b.cost;
@@ -171,8 +145,6 @@ export function PnlCalendar({
     ? Math.max(1, ...d.buckets.map((b) => Math.abs(metric(b))))
     : 1;
 
-  // Yearly anchors a 5-year span ending at `year`, no need to navigate
-  // by individual year inside that view. Monthly stays year-scoped.
   const totalsLabel = granularity === "yearly" ? "Total" : "YTD";
   const gridClass =
     granularity === "yearly"
@@ -187,7 +159,6 @@ export function PnlCalendar({
         compact ? "p-3" : "p-4"
       )}
     >
-      {/* Header row */}
       <header className="mb-3 flex flex-wrap items-center gap-3">
         <div className="flex-1">
           <div className="text-[10px] font-semibold uppercase tracking-brand text-accent">
@@ -207,7 +178,6 @@ export function PnlCalendar({
           )}
         </div>
         <div className="flex items-center gap-2">
-          {/* Granularity toggle */}
           <div className="inline-flex rounded-md border border-border bg-surface p-0.5">
             {(["yearly", "monthly"] as PnlGranularity[]).map((g) => (
               <button
@@ -252,7 +222,6 @@ export function PnlCalendar({
         </div>
       </header>
 
-      {/* Totals strip */}
       {d && !compact && (
         <div className="mb-3 grid grid-cols-2 gap-2 rounded-md border border-border bg-bg/60 px-3 py-2 sm:grid-cols-4">
           {showRevenue && (
@@ -289,7 +258,6 @@ export function PnlCalendar({
         </div>
       )}
 
-      {/* Bucket grid */}
       {q.loading && (
         <div className={gridClass}>
           {Array.from({ length: skeletonCount }, (_, i) => (
@@ -319,7 +287,6 @@ export function PnlCalendar({
         </div>
       )}
 
-      {/* Disclaimers */}
       <div className="mt-3 flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-50/70 px-3 py-2 text-[11px] text-amber-900">
         <Info size={12} className="mt-0.5 shrink-0" />
         <div>
@@ -487,8 +454,6 @@ function BucketCard({
   );
 }
 
-// ── Bucket drill-down side panel ──────────────────────────────
-
 function BucketDetailPanel({
   bucket,
   scope,
@@ -509,9 +474,6 @@ function BucketDetailPanel({
     [bucket.start, bucket.endExclusive]
   );
   const d = q.data;
-  // Common click handler for drill rows — close the panel first then
-  // navigate so the back button returns to the page that opened the
-  // panel, not back inside the panel.
   function open(href: string) {
     onClose();
     navigate(href);
@@ -647,8 +609,6 @@ function BucketDetailPanel({
                   </ul>
                 </div>
               )}
-              {/* COGS vs other-cost split — makes the owner's model visible:
-                  project cost = COGS + all other project cost lines. */}
               <div className="mt-2 flex flex-wrap items-center justify-end gap-x-3 gap-y-0.5 text-[11px] font-semibold">
                 <span className="text-ink-muted">
                   COGS:{" "}
@@ -759,6 +719,4 @@ function BucketDetailPanel({
   );
 }
 
-// Re-export icons in case pages want to build custom headers around
-// the calendar with matching iconography.
 export { ShoppingCart, Layers, Wrench };

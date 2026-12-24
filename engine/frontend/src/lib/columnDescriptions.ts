@@ -1,9 +1,3 @@
-/* What a column means, shown when its header is hovered (owner 2026-09-27).
-   One file, keyed by table id then column key, so the wording can be read and
-   corrected in one place. Only columns a reader could misread belong here; a
-   column's own `description` (Column.description) wins over this list. Each
-   line states what the code computes, not what the column is hoped to mean. */
-
 const PO_ASSIGNED_SO =
   "The Sales Order(s) this purchase is for. A dashed ~ chip is an MRP guess, not a stored link.";
 const SOURCE_PO =

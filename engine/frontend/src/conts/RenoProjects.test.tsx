@@ -2,8 +2,6 @@ import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
-// Renovation projects (SOP 4.2.3; plan 2026-10-31 Task 7). Pinned: the KPI row sums the rows; alerts show as words;
-// a new as-at date asks again; money sits right-aligned in RM.
 const asked: string[] = [];
 const ROW = {
   soDocNo: "SO-1", projectId: 7, projectName: "SKYLINE D-25-13", customerCode: "301-M002", customerName: "MS LEE", salesperson: "ALEX",
@@ -35,7 +33,6 @@ vi.mock("../components/DataTable", () => ({
   ),
 }));
 
-/* The expected-cost review (plan 2026-11-02 Task 4): the change button needs scm.reno_estimate.change; the review tabs. */
 const perms = new Set<string>();
 const changingFor: string[] = [];
 vi.mock("../auth/AuthContext", () => ({ useAuth: () => ({ can: (k: string) => perms.has(k) }) }));

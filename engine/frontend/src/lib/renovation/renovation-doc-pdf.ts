@@ -1,13 +1,3 @@
-/* Draws a renovation document (quotation, sales order, variation order) as an
-   A4 portrait PDF in the layout of the owner's samples: brand letterhead and
-   title, company block, Attention / To with the contact, property and LAST
-   AMEND on the left and Prepared By / Building / Unit / Date on the right (empty
-   Attention and Prepared By rows left out), the intro sentence, the column
-   header, centred section banners, the rows with their dimension sub-line, a TOTAL box on every page, the bank
-   line and terms, and on the last page the summary, promotion lines, payment
-   terms and two signature blocks. Pagination comes from print-layout.ts so the
-   page totals here are the ones its tests pin. */
-
 import type { jsPDF as JsPdf } from 'jspdf';
 import { PRINT_FORMATS, type ColumnKey } from './print-formats';
 import { A4, BODY_TOP, FOOTER_TOP, layoutDocument, pageTotalSen, ROW_HEIGHTS, summaryRows, type Density, type Layout, type WrapFn } from './print-layout';
@@ -26,7 +16,6 @@ function hexToRgb(hex: string | null | undefined): [number, number, number] | nu
 
 const HIGHLIGHT: Partial<Record<string, [number, number, number]>> = { GREY: [217, 217, 217], PINK: [251, 225, 214] };
 
-/** d/m/yy as on the samples ("5/9/26", "4/11/2025" for the doc date). */
 function dmy(iso: string | null | undefined, longYear = false): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso ?? '');
   if (!m) return '';
@@ -150,7 +139,6 @@ function drawFooter(pdf: JsPdf, d: PrintDoc, layout: Layout, pageIdx: number): v
     pdf.setFontSize(7);
     pdf.text(rmGrouped(page.netSen), columnRight(d, 'discPrice') - 1, y - 1.5, { align: 'right' });
   }
-  // The last page of a qty-only document prints its package total once, in the summary.
   const blankLastTotal = page.isLast && total === null;
   if ((page.rows.length || !page.isLast) && !blankLastTotal) {
     pdf.setLineWidth(0.3);
@@ -167,7 +155,6 @@ function drawFooter(pdf: JsPdf, d: PrintDoc, layout: Layout, pageIdx: number): v
   if (page.isLast) {
     for (const r of summaryRows(d, layout.closing.summary)) {
       if (r.tone === 'plain' && d.format !== 'DISCOUNT' && page.rows.length) continue;
-      // Under this page's own TOTAL box, the document's total reads as the grand total.
       const label = r.tone === 'plain' && d.format === 'DISCOUNT' && page.rows.length ? 'GRAND TOTAL (RM)' : r.label;
       const fill = r.tone === 'final' ? (d.format === 'DISCOUNT' ? [198, 239, 206] : [255, 224, 138]) : r.tone === 'discount' ? [255, 255, 0] : null;
       if (fill) { pdf.setFillColor(fill[0], fill[1], fill[2]); pdf.rect(boxX, y, RIGHT - boxX, 5.6, 'F'); }
@@ -180,7 +167,6 @@ function drawFooter(pdf: JsPdf, d: PrintDoc, layout: Layout, pageIdx: number): v
       y += 5.8;
     }
   }
-  // Bank line and terms, left.
   pdf.setTextColor(0);
   pdf.setFontSize(6.5);
   let ty = FOOTER_TOP + 7;
@@ -294,7 +280,6 @@ function drawClosing(pdf: JsPdf, d: PrintDoc, layout: Layout, startY: number): v
     pdf.rect(x0, top, boxW, y - top);
     y += 4;
   }
-  // Two signature blocks.
   y = Math.max(y + 6, FOOTER_TOP - 32);
   if (y + 26 > FOOTER_TOP) y = FOOTER_TOP - 26;
   pdf.setFont('helvetica', 'bold');

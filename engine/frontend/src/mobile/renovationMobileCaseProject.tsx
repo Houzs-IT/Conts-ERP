@@ -1,6 +1,3 @@
-/* The phone's New Service Case in renovation mode (owner, 3 Nov 2026): the case looks up the PROJECT, as on the desktop
-   (pages/renovationServiceCase.tsx), not a sales order. The same picker searches project code, name, building / unit,
-   customer name and phone, and picking it fills the customer from the project. Houzs mode never renders this. */
 import { RenovationItemCategory, RenovationProjectPicker, type RenoCaseCategory, type RenoCaseProject } from "../pages/renovationServiceCase";
 
 export function RenoMobileProjectCard({
@@ -37,7 +34,6 @@ export function RenoMobileProjectCard({
   );
 }
 
-/** While the install's mode is still being read: the card's frame, so the SO form never flashes first. */
 export function RenoMobileProjectLoading() {
   return (
     <div className="so-card">

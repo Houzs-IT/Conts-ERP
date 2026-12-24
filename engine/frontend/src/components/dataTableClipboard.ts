@@ -1,9 +1,5 @@
 import type { Column } from "./dataTableTypes";
 
-/* Ctrl+C on a table (owner 2026-09-25): the rows as tab-separated text with a
-   header line, which Excel and Google Sheets paste straight into cells. The
-   values are the EXPORT values (money in ringgit, dates ISO), so a pasted
-   column sums in Excel the way an exported one does. */
 const clean = (v: unknown): string => {
   if (v == null) return "";
   if (typeof v === "boolean") return v ? "Yes" : "No";

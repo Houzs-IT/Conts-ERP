@@ -1,5 +1,3 @@
-// A new tab opened from a screen inside Property OS opens Property OS's own page for the screen, where the person is
-// signed in (finance, 14 Dec 2026: an AP invoice opened from a new AP payment showed the sign-in page).
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const loadEmbed = async (opts: { framed: boolean; referrer: string }) => {

@@ -1,7 +1,3 @@
-/* The literal reading of a permission — the wildcard alone is not a holder
-   (docs/bugs/0888). Pinned because the access reading beside it (`can`) says
-   the opposite on purpose, and a screen that reached for the wrong one would
-   either ask the Owner for a reason on every payment or never ask Finance. */
 import { describe, expect, it } from 'vitest';
 import { holdsPermissionLiterally } from './literalPermission';
 

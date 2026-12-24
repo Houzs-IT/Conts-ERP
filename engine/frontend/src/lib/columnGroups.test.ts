@@ -3,18 +3,6 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { COLUMN_GROUPS, inferColumnGroup } from "./columnGroups";
 
-/* ────────────────────────────────────────────────────────────────────────────
-   Column grouping is DERIVED (owner 2026-08-02: 全部 column 都要像 sales order
-   column 那样分类), so these tests do the two jobs hand-annotation would have
-   done by hand:
-
-     1. COVERAGE — re-extract the app's real column vocabulary from every list
-        page and fail if too much of it lands ungrouped. A new family of
-        columns can't quietly pile up in "Other".
-     2. CORRECTNESS — a curated sample where the RIGHT answer is obvious.
-        Coverage alone would be satisfied by putting everything in one group.
-   ──────────────────────────────────────────────────────────────────────────── */
-
 function listFiles(dir: string, out: string[] = []): string[] {
   for (const entry of readdirSync(dir)) {
     const path = join(dir, entry);
@@ -24,7 +12,6 @@ function listFiles(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-/** Every (key, label) declared by a page that renders a list table. */
 function columnVocabulary(): Array<[string, string]> {
   const pairs = new Map<string, [string, string]>();
   for (const file of listFiles("src")) {
@@ -45,21 +32,16 @@ function columnVocabulary(): Array<[string, string]> {
 describe("column grouping", () => {
   it("classifies the overwhelming majority of the app's real columns", () => {
     const vocabulary = columnVocabulary();
-    // Guard the guard: if the extraction breaks, coverage would pass vacuously.
     expect(vocabulary.length).toBeGreaterThan(300);
 
     const ungrouped = vocabulary.filter(([key, label]) => !inferColumnGroup(key, label));
     const coverage = 1 - ungrouped.length / vocabulary.length;
 
-    // 90% is the bar the rules were tuned to. What is left is genuinely
-    // one-off ("Matrix", "Modules", "Spare") — columns whose group would be
-    // invented rather than inferred, and which the drawer leaves ungrouped.
     expect(coverage).toBeGreaterThan(0.9);
   });
 
   it("puts the obvious columns where a person would put them", () => {
     const cases: Array<[string, string, string]> = [
-      // Cost & margin wins over money — "Total Cost" is a cost first.
       ["total_cost_sen", "Total Cost", COLUMN_GROUPS.costs],
       ["margin_pct_basis", "Margin %", COLUMN_GROUPS.costs],
       ["cogs", "COGS (RM)", COLUMN_GROUPS.costs],

@@ -1,12 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { blockEdges, dropPlace, headerRuns, orderColumns } from "./dataTableHeaderGroups";
 
-/* The merged header's rules (owner, 21 Dec 2026: "我要分大 header … header 可以 merge"): whatever order a person saved,
-   each block of columns stays one piece, and a table without blocks behaves as it always did. */
-
 type C = { key: string; headerGroup?: string };
 const col = (key: string, headerGroup?: string): C => ({ key, headerGroup });
-/** Two facts, the Money block, the Cost block, a last fact. */
 const COLS = [col("name"), col("date"), col("billed", "Money"), col("paid", "Money"), col("budget", "Cost"), col("spent", "Cost"), col("left", "Cost"), col("flags")];
 const keys = (cs: readonly C[]) => cs.map((c) => c.key);
 const order = (saved: string[], cols: C[] = COLS) => keys(orderColumns(cols, saved));
@@ -25,7 +21,6 @@ describe("orderColumns", () => {
   it("puts each block together over a layout saved before the blocks, in the person's order inside the block", () => {
     expect(order(["date", "name", "paid", "billed", "spent", "flags", "budget", "left"]))
       .toEqual(["date", "name", "paid", "billed", "spent", "budget", "left", "flags"]);
-    // The two blocks saved the other way round: the page says which comes first.
     expect(order(["name", "date", "budget", "billed", "spent", "paid", "left", "flags"]))
       .toEqual(["name", "date", "billed", "paid", "budget", "spent", "left", "flags"]);
   });
@@ -36,10 +31,8 @@ describe("orderColumns", () => {
   });
 
   it("a column the layout has never seen stands beside its neighbour in the block", () => {
-    // After the one before it…
     expect(order(["name", "date", "billed", "paid", "spent", "budget", "flags"]))
       .toEqual(["name", "date", "billed", "paid", "spent", "left", "budget", "flags"]);
-    // …or before the one after it, when it is the block's first.
     expect(order(["name", "date", "paid", "budget", "spent", "left", "flags"]))
       .toEqual(["name", "date", "billed", "paid", "budget", "spent", "left", "flags"]);
   });
@@ -89,14 +82,11 @@ describe("blockEdges", () => {
 
   it("marks where each block begins and where the last one ends", () => {
     expect(blockEdges(COLS, 0, 0)).toEqual({ at: new Set([2, 4, 7]), blank: false });
-    // The block is the last thing on screen: the blank column after it takes the line.
     expect(blockEdges(COLS.slice(0, 7), 0, 0)).toEqual({ at: new Set([2, 4]), blank: true });
   });
 
   it("draws none beside a freeze line", () => {
-    // Frozen: name, date | billed … left | flags.
     expect(blockEdges(COLS, 2, 1)).toEqual({ at: new Set([4]), blank: true });
-    // Everything frozen on the left: the freeze line closes the last block.
     expect(blockEdges(COLS.slice(0, 7), 7, 0)).toEqual({ at: new Set([2, 4]), blank: false });
   });
 });

@@ -1,11 +1,5 @@
 import { useEffect, useRef } from "react";
 
-/** Ambient drifting snow — the mobile login's background particles (pale-teal
- *  flakes with an occasional brass one, gentle sway, soft glow), extracted so
- *  the desktop auth shell can share the exact same effect. Renders a
- *  full-bleed absolutely-positioned canvas; the parent must be
- *  position: relative (or fixed). Honors prefers-reduced-motion by rendering
- *  nothing. */
 export function AmbientSnow() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -31,8 +25,6 @@ export function AmbientSnow() {
       ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
     };
     const seed = () => {
-      // Density scales with area; the max is generous enough that a desktop
-      // viewport doesn't look sparse (a phone lands well under it).
       const n = Math.max(34, Math.min(110, Math.round((W * H) / 9000)));
       parts = Array.from({ length: n }, () => mk(true));
     };

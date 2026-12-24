@@ -1,17 +1,7 @@
-/* The one letterhead every Conts document prints (owner, 24 Oct 2026: SO, DO, VO, PO and the rest must look like one
-   family). The logo top left with the company block under it, the document title in serif capitals top right, then a
-   black rule (owner, 6 Nov 2026). The engine's own documents (PO, GRN, amendments, invoices, the plain SO) draw the same letterhead and
-   put their number and dates under the title.
-   The delivery order draws it too (owner, 24 Oct 2026: Conts prints DOs on a normal A4 printer, not dot-matrix), with its
-   scan code in the space `reserve` keeps beside the number column.
-   Units are millimetres on an A4 jsPDF page. */
-
 import type { jsPDF as JsPdf } from 'jspdf';
 import { brandLogoFor } from './brand-logos';
 import { rememberLetterheadLogo } from './doc-watermark';
 
-/* The company block and contact line of The Conts in SO Maintenance: what every document that does not follow a brand
-   prints (owner, 6 Nov 2026), so one place sets the phone and address. A PDF is drawn outside React, hence a plain value. */
 let docLetterhead: string[] | null = null;
 export const setDocLetterhead = (lines: string[] | null): void => { docLetterhead = lines?.length ? lines : null; };
 export const getDocLetterhead = (): string[] | null => docLetterhead;
@@ -35,8 +25,6 @@ export const DOC_THEME = {
   metaStep: 4.6,
 } as const;
 
-/** Breaks a company-block line only after a comma, so "No. 2," never splits; a single chunk wider than the measure
-    falls back to a word wrap. */
 function wrapLine(pdf: JsPdf, line: string, maxW: number): string[] {
   const chunks = (line.match(/[^,]+,?/g) ?? [line]).map((s) => s.trim()).filter(Boolean);
   const out: string[] = [];
@@ -51,34 +39,25 @@ function wrapLine(pdf: JsPdf, line: string, maxW: number): string[] {
 
 export interface LetterheadOpts {
   title: string;
-  /** Shown in spaced capitals where the logo goes when there is no logo. */
   name: string;
   logo?: LetterheadLogo | null;
-  /** The company block, one entry per printed line (long lines wrap at commas). */
   lines: ReadonlyArray<string | null | undefined>;
-  /** The document's number and dates, right-aligned under the rule. */
   meta?: ReadonlyArray<{ label: string; value: string }>;
   margin?: number;
-  /** Width (mm) kept free left of the right column, for something the caller draws there (the DO's scan code). */
   reserve?: number;
-  /** false: the caller draws the rule, under something of its own in the right column. */
   rule?: boolean;
 }
 
-/** Draws the letterhead and returns the y (mm) where the document's body may start. */
 export function drawDocLetterhead(pdf: JsPdf, o: LetterheadOpts): number {
   return drawDocLetterheadAt(pdf, o).bottom;
 }
 
-/** As drawDocLetterhead, also giving where the right column (with its reserved space) begins and how far down it runs.
-    The owner's choice of 6 Nov 2026: logo and company block on the left, the title and number top right, then the rule. */
 export function drawDocLetterheadAt(pdf: JsPdf, o: LetterheadOpts): { bottom: number; columnLeft: number; columnTop: number } {
   const t = DOC_THEME;
   const M = o.margin ?? 14;
   const right = pdf.internal.pageSize.getWidth() - M;
   pdf.setTextColor(0);
 
-  /* The wide mark the owner chose in mockup B (6 Nov 2026): a square upload is too small to read at this height. */
   const squareConts = o.logo != null && o.logo.width / o.logo.height < 1.6 && /the\s*conts/i.test(o.name);
   const logo = o.logo && !squareConts ? o.logo : brandLogoFor(o.name);
   const scale = Math.min(t.logoMaxW / logo.width, t.logoMaxH / logo.height);
@@ -87,7 +66,6 @@ export function drawDocLetterheadAt(pdf: JsPdf, o: LetterheadOpts): { bottom: nu
   pdf.addImage(logo.dataUrl, logo.format, M, t.logoTop, logoW, logoH);
   rememberLetterheadLogo(pdf, logo);
 
-  // One "Label: value" text per row; a row with no label prints its value alone.
   const meta = (o.meta ?? []).filter((m) => m.value).map((m) => {
     const label = m.label.trim();
     return label ? `${label}${label.endsWith(':') ? '' : ':'} ${m.value}` : m.value;
@@ -97,7 +75,6 @@ export function drawDocLetterheadAt(pdf: JsPdf, o: LetterheadOpts): { bottom: nu
   const metaW = Math.max(0, ...meta.map((m) => pdf.getTextWidth(m)));
   const columnLeft = right - metaW - (o.reserve ?? 0);
 
-  // The title shrinks rather than run into the logo.
   pdf.setFont(t.titleFont, 'bold');
   let pt: number = t.titlePt;
   pdf.setFontSize(pt);
@@ -114,7 +91,6 @@ export function drawDocLetterheadAt(pdf: JsPdf, o: LetterheadOpts): { bottom: nu
     metaY += t.metaStep;
   }
 
-  /* The company's name reads first and the address and contact sit smaller under it (owner, 6 Nov 2026). */
   const blockW = Math.min(t.blockMaxW, columnLeft - M - 6);
   pdf.setFontSize(t.blockPt);
   const blockLines = o.lines.filter((l): l is string => !!l).flatMap((l, i) => {

@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { cleanProjectName, contractStatusLabel, projectRows, unitRows, type PickProject } from "./pickerRows";
 
-// The voucher's project and unit pickers (chew 2 Nov 2026; plan 2026-11-02-voucher-purpose Task 3): projects not yet
-// done first and newest first, the completed ones after (still pickable), test projects last; search on name, customer
-// and code; "SO - " dropped from the name.
 const p = (id: number, over: Partial<PickProject> = {}): PickProject => ({
   id, code: `RN-${id}`, name: `PROJECT ${id}`, customer_name: null, contract_status: "RENO_IN_PROGRESS",
   planned_handover_date: null, handed_over_at: null, created_at: `2026-10-${String(id).padStart(2, "0")}T00:00:00Z`, done: false, ...over,

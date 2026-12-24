@@ -1,8 +1,3 @@
-/* A renovation project's "Documents" roll-up (owner, 16 Oct 2026): every photo and file attached to the project's
-   quotations, sales orders, variation orders, POs, DOs (with the driver's proof-of-delivery photo), goods received,
-   returns, invoices and payment vouchers, grouped by document and then by line, read-only. Files are added on each document's own page; the document
-   number opens it. GET /api/renovation/:id/document-files (engine/backend/src/routes/renovationDocumentFiles.ts). */
-
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Paperclip } from 'lucide-react';
@@ -18,7 +13,6 @@ const ORDER: DocType[] = ['quotation', 'sales_order', 'variation_order', 'purcha
   'delivery_return', 'purchase_return', 'purchase_invoice', 'ap_invoice', 'payment_voucher', 'sales_invoice', 'credit_note',
   'deposit_invoice', 'official_receipt', 'receipt'];
 
-/** Everything on a document, its own files first and then each line's, in the order the viewer steps through. */
 const allFiles = (g: Group): DocFile[] => [...g.files, ...g.lines.flatMap((l) => l.files)];
 
 export function ProjectDocumentFiles({ projectId }: { projectId: number }) {

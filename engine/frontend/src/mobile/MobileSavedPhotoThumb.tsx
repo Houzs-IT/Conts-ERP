@@ -2,9 +2,6 @@ import { useEffect, useMemo, type CSSProperties } from "react";
 import { useDeleteSoItemPhoto } from "../vendor/scm/lib/sales-order-queries";
 import { useScmLinePhoto } from "../vendor/scm/lib/so-line-photo";
 
-/* Photo-tile chrome shared by the saved and the staged tiles below. Sized 52
-   square to sit next to the compact camera button in the mobile SO line
-   editor; positioned relative so the delete X can absolute-corner over it. */
 const photoTile: CSSProperties = {
   width: 52, height: 52, flex: "none", borderRadius: 9, overflow: "hidden",
   border: "1px solid #d6d9d2", position: "relative",
@@ -13,20 +10,6 @@ const photoTileInner: CSSProperties = {
   width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center",
 };
 
-/* Saved (persisted, edit-mode) photo tile for the mobile Sales Order line
-   editor. Fetches a signed URL via the shared useScmLinePhoto state machine
-   (same one desktop SoLinePhotoStrip uses) so the operator sees the real
-   thumbnail, and offers a delete X wired to the versioned photo-delete
-   mutation (X-SO-Edit-Lease header, same as desktop SoLineCard). The parent
-   drops the key from `line.photoKeys` on success so the tile disappears
-   without a full refetch.
-
-   Owner 2026-09-11, HC-SO-007678 mobile edit: was a text-only "SAVED"
-   placeholder with no image and no delete button — trace in
-   `docs/bugs/0801-mobile-so-edit-sheet-dropped-photo-thumbnail-and-delete-butt.md`.
-
-   Lives in its OWN file (with StagedPhotoThumb, its sibling below) to keep
-   MobileNewSO.tsx under its size ceiling. */
 export function MobileSavedPhotoThumb({
   docNo, itemId, photoKey, onDeleted,
 }: {
@@ -63,8 +46,6 @@ export function MobileSavedPhotoThumb({
   );
 }
 
-/* Staged (this-session) photo — object-URL preview + a delete X. Revokes the
-   URL on unmount / file change (mirrors the desktop pendingPreviews). */
 export function StagedPhotoThumb({ file, onRemove }: { file: File; onRemove: () => void }) {
   const url = useMemo(() => URL.createObjectURL(file), [file]);
   useEffect(() => () => URL.revokeObjectURL(url), [url]);

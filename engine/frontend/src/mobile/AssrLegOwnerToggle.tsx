@@ -1,13 +1,3 @@
-/**
- * The own-team / supplier toggle shared by a Service Case's three logistics
- * legs on mobile — inspection, pickup and delivery. Each leg reaches the HC
- * Delivery sheet only when its own-team option is chosen (the gate lives in the
- * backend feed); this is just the control that sets the marker.
- *
- * Extracted from MobileServiceCase.tsx so the three legs share one control and
- * that file stays under its size ceiling. Colours are local literals, as
- * elsewhere in the mobile tree (there is no shared mobile palette module).
- */
 const INK_SEC = "#3f463a";
 const BROWN = "#a16a2e";
 const BROWN_SOFT = "#f6efd9";
@@ -16,8 +6,6 @@ const LINE = "#d6d9d2";
 
 export type LegOwnerOption = { v: string; label: string };
 
-/** A two- or three-way toggle: the chosen value is passed to `onPick`, or
- *  `null` when the current option is tapped again (clearing it). */
 export function LegOwnerToggle({
   label,
   options,

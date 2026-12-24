@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { belowSpent, kindWord, mytDay, pctFromBp, senFromRm } from "./renoCostReviewQueries";
 
-// The expected-cost review on Renovation Projects (SOP 4.2.1; plan 2026-11-02 Task 4): the amounts typed in RM, the
-// warning below the cost spent, and the alert kinds in words.
 describe("expected-cost review helpers", () => {
   it("reads an RM amount the way people type it", () => {
     expect(senFromRm("75,000")).toBe(7_500_000);

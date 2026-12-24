@@ -10,13 +10,11 @@ export type CustomerAccount = { code: string; name: string };
 
 const nameKey = (name: string): string => name.trim().replace(/\s+/g, " ").toUpperCase();
 
-/** The account an order copied from this one starts with. */
 export function copiedAccount(source: { debtor_code?: string | null; debtor_name?: string | null }, o: { renovation: boolean; movesMoney: boolean }): CustomerAccount | null {
   const code = (source.debtor_code ?? "").trim();
   if (!code || (o.renovation && !o.movesMoney)) return null;
   return { code, name: source.debtor_name ?? "" };
 }
 
-/** The code to save with the order, as it names its customer now; undefined lets the server find or open the account. */
 export const accountToSend = (account: CustomerAccount | null, customerName: string): string | undefined =>
   (account && nameKey(account.name) === nameKey(customerName) ? account.code : undefined);

@@ -69,21 +69,13 @@ function removePhysicalKey(key: ScmHandoffKey, instanceId?: string): boolean {
   if (!physicalKey) return false;
   try {
     storageFor(key).removeItem(physicalKey);
-    // Remove a copy left by an older build if this key's durability policy
-    // changed. The other store never wins reads.
     (DURABLE_KEYS.has(key) ? sessionStorage : localStorage).removeItem(physicalKey);
     return true;
   } catch {
-    // Storage may be disabled. Reads and removals remain fail-closed.
     return false;
   }
 }
 
-/**
- * Store a short-lived SCM navigation handoff for the currently bound user and
- * company. Returns false when there is no authenticated storage identity or
- * when the browser refuses the write.
- */
 export function writeScmHandoff<T>(key: ScmHandoffKey, payload: T, instanceId?: string): boolean {
   const identity = getBrowserStorageIdentity();
   if (!identity) return false;
@@ -213,11 +205,6 @@ export function clearAllScmHandoffs(): void {
   }
 }
 
-/**
- * Discard the CURRENT identity's durable payment-retry intents. Reserved for
- * the operator explicitly abandoning them; nothing in the session lifecycle
- * (401, logout, company switch) may call this — see clearAllScmHandoffs.
- */
 export function discardDurableScmHandoffs(): void {
   const identity = getBrowserStorageIdentity();
   if (!identity) return;

@@ -1,10 +1,3 @@
-// Money moved from a cancelled order, on the phone's ledger (docs/bugs/0933):
-// the Add payment sheet offers "Convert from cancelled SO" only while the
-// customer has a cancelled order with money and never on an edit; its pick is
-// the cancelled order, which fills an empty amount with what is left; a
-// converted row is recorded with its source and amount alone; a stored
-// converted row reads its source and has no pencil (the trash stays — deleting
-// it is how the money goes back).
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConvertSource } from '../vendor/scm/lib/so-money-queries';
@@ -54,7 +47,6 @@ describe('AddPaymentSheet', () => {
     const method = screen.getByText('Method').parentElement!.querySelector('select') as HTMLSelectElement;
     fireEvent.change(method, { target: { value: CONVERT_LABEL } });
     const record = screen.getByRole('button', { name: 'Record Payment' }) as HTMLButtonElement;
-    /* An amount alone is not enough: the order it comes from is owed. */
     fireEvent.change(screen.getByText('Amount').parentElement!.querySelector('input')!, { target: { value: '100.00' } });
     expect(record.disabled).toBe(true);
     expect(screen.getByText('Pick the order the money comes from.')).toBeTruthy();
@@ -99,8 +91,6 @@ describe('a stored converted row', () => {
     expect(screen.getByLabelText('Delete payment')).toBeTruthy();
   });
 
-  /* Money that LEFT an order (owner 2026-09-16): a negative converted row
-     following the converted row it became, or the refund voucher. */
   it('a mirror reads as Moved out / Refund with where it went, and has neither pencil nor trash', () => {
     const movedOut: RecordedPayment = { ...converted, id: 'pay-m', amount_sen: -25_000, account_sheet: 'Moved to 2990-SO-2609-051', converted_from_so_doc_no: null, converted_to_so_doc_no: '2990-SO-2609-051' };
     render(<PaymentInfoBlock payment={movedOut} />);

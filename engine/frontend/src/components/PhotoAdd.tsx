@@ -1,7 +1,3 @@
-/* Add photo for work on site (owner, 7 Nov 2026): take several in a row with the camera, or pick many from the album. Two
-   inputs because a phone cannot do both from one: `capture` opens the camera and takes one shot, `multiple` opens the album.
-   Every photo uploads on its own, shows how it went, and a failed one can be tried again without the others. */
-
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type ReactElement } from "react";
 import { Camera, Images, RotateCw, Video, X } from "lucide-react";
 import { HEIC_ACCEPT } from "../lib/heicToJpeg";
@@ -15,13 +11,10 @@ export interface PhotoQueue<T> {
   add: (files: FileList | readonly File[] | null) => void;
   retry: (id: number) => void;
   remove: (id: number) => void;
-  /** Something is still going up. */
   busy: boolean;
-  /** What each finished upload answered, in the order taken. */
   results: T[];
 }
 
-/** Uploads run one at a time: a phone on site has one slow connection. */
 export function usePhotoQueue<T>(upload: (file: File) => Promise<T>, onSettled?: () => void): PhotoQueue<T> {
   const [jobs, setJobs] = useState<Array<PhotoJob<T>>>([]);
   const next = useRef(1);
@@ -78,15 +71,11 @@ function Thumb({ file }: { file: File }): ReactElement {
   return url ? <img src={url} alt="" className="h-full w-full object-cover" /> : <span className="block h-full w-full bg-surface-2" />;
 }
 
-/** The ways in, side by side. The same standard as every photo and video upload in the ERP (owner, Oct 2026; production
-    and site, 8 Nov 2026): on a phone, after each shot a sheet comes back with Take another, so several are shot in a row
-    without leaving the job; the album picks many at once. With video on, a video can be recorded or picked as well. */
 export function PhotoAddButtons<T>({ queue, disabled, className, video }: { queue: PhotoQueue<T>; disabled?: boolean; className?: string; video?: boolean }): ReactElement {
   const [again, setAgain] = useState<null | "photo" | "video">(null);
   const button = "flex min-h-[44px] flex-1 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-border bg-surface px-3 text-[13px] font-semibold text-ink";
   const row = "flex min-h-[48px] w-full cursor-pointer items-center gap-3 rounded-md border border-border bg-surface px-3.5 text-[14px] font-semibold text-ink";
   const albumAccept = video ? `${ACCEPT},video/*` : ACCEPT;
-  // A label around the input keeps the press a real tap, so the phone lets the camera open again.
   const shot = (kind: "photo" | "video") => (e: ChangeEvent<HTMLInputElement>) => {
     const had = e.target.files?.length ?? 0;
     queue.add(e.target.files); e.target.value = "";
@@ -131,7 +120,6 @@ export function PhotoAddButtons<T>({ queue, disabled, className, video }: { queu
   );
 }
 
-/** How each upload is going. */
 export function PhotoUploads<T>({ queue, hideDone }: { queue: PhotoQueue<T>; hideDone?: boolean }): ReactElement | null {
   const shown = hideDone ? queue.jobs.filter((j) => j.state !== "done") : queue.jobs;
   if (shown.length === 0) return null;

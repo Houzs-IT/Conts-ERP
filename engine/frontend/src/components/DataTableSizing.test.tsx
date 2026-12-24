@@ -2,9 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { DataTable, type Column } from "./DataTable";
 
-/* Owner 2026-09-25: resizing one column must not move the others; long text
-   can wrap; headers read as English Title Case. */
-
 type Row = { id: number; name: string; note: string };
 const rows: Row[] = [
   { id: 1, name: "Alpha", note: "a long remark that would normally be clipped" },
@@ -27,7 +24,6 @@ beforeEach(() => {
       addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: vi.fn(),
     })),
   });
-  // jsdom lays nothing out; give every header a real width so the table measures.
   Element.prototype.getBoundingClientRect = function () {
     return { width: this.tagName === "TH" ? 150 : 0, height: 20, top: 0, left: 0, right: 150, bottom: 20, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
   };
@@ -45,7 +41,6 @@ describe("DataTable sizing", () => {
     render(<DataTable tableId="size-a" columns={columns} rows={rows} getRowKey={(r) => r.id} />);
     expect(table().style.tableLayout).toBe("fixed");
     expect(header(/^Customer Name/).style.width).toBe("150px");
-    // two real columns + the filler
     expect(document.querySelectorAll("thead th").length).toBe(3);
     expect(document.querySelector("thead th[aria-hidden]")).not.toBeNull();
   });
@@ -67,7 +62,6 @@ describe("DataTable sizing", () => {
     };
     render(<DataTable tableId="size-f" columns={columns} rows={rows} getRowKey={(r) => r.id} />);
     expect(header(/^Customer Name/).style.width).toBe("96.469px");
-    // What a person sets, and what the drawer says, stays in whole pixels.
     fireEvent.mouseDown(header(/^Customer Name/).querySelector('[role="separator"]')!, { clientX: 100 });
     fireEvent.mouseMove(window, { clientX: 140 });
     fireEvent.mouseUp(window);

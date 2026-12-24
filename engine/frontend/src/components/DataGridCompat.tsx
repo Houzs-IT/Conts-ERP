@@ -1,14 +1,3 @@
-/**
- * The retired SCM DataGrid's props, rendered by DataTable (one-table plan,
- * owner 2026-09-25: "整个系统统一用 data table").
- *
- * 37 list files spoke DataGrid. Rewriting ~500 column definitions by hand is
- * where transcription bugs come from, so the translation lives HERE, once: a
- * page swaps `DataGrid` for `DataGridCompat` and keeps its columns. Every page
- * then renders the same component, with one set of behaviours (freeze, resize,
- * funnels, layouts). The rules below reproduce what DataGrid did for each
- * field, so a page reads the same values it always did.
- */
 import { useMemo, type CSSProperties, type ReactNode } from "react";
 import { DataTable, type Column } from "./DataTable";
 import type { DataTableProps } from "./dataTableTypes";
@@ -22,15 +11,12 @@ export type GridColumn<T> = {
   label: string;
   group?: string;
   accessor: (row: T) => ReactNode;
-  /** Default width in px. */
   width?: number;
   minWidth?: number;
   align?: "left" | "right";
   sortable?: boolean;
   groupable?: boolean;
   sortFn?: (a: T, b: T) => number;
-  /* Nullable on purpose: DataGrid pages were found returning undefined for
-     some rows, and a crash here takes the whole list down. */
   groupValue?: (row: T) => string | null | undefined;
   searchValue?: (row: T) => string | null | undefined;
   exportValue?: (row: T) => string | number;
@@ -41,9 +27,7 @@ export type GridColumn<T> = {
   dateValue?: (row: T) => string | null | undefined;
   numberValue?: (row: T) => number | null | undefined;
   defaultHidden?: boolean;
-  /** On a `serverSort` grid: the server orders this column, so the grid leaves the rows in the order they came. */
   serverSortable?: boolean;
-  /** Server counts for this column's funnel, over every matching row (DataTable `filterCounts`). */
   filterCounts?: readonly (readonly [string, number])[];
 };
 
@@ -57,31 +41,22 @@ export type GridContextMenuItem = {
 export type DataGridCompatProps<T> = {
   rows: T[];
   columns: GridColumn<T>[];
-  /** The DataGrid's storageKey. Becomes the table id, and its saved layouts
-   *  are carried over on first open. */
   storageKey: string;
   rowKey: (row: T) => string;
   searchPlaceholder?: string;
-  /** Known cap on the rows the page loaded (search hint). */
   loadedSearchLimit?: number;
   hideSearch?: boolean;
   exportName?: string;
   onRowClick?: (row: T) => void;
   onRowDoubleClick?: (row: T) => void;
   rowStyle?: (row: T) => CSSProperties | undefined;
-  /** Row class, e.g. `dt-row-cancelled` for a cancelled document (lib/scm cancelledRowClass). */
   getRowClassName?: (row: T) => string | undefined;
-  /** Show the first N rows with a "Load more" affordance instead of the whole
-   *  set (search / filters / sort still run over everything). */
   initialRowLimit?: number;
-  /** Enable drag-to-reorder; called with the new order of the displayed rows
-   *  (only while no column sort is active). See DataTable.onRowReorder. */
   onRowReorder?: (orderedKeys: string[]) => void;
   onFilteredRowsChange?: (rows: T[]) => void;
   toolbar?: ReactNode;
   focusSearchNonce?: number;
   groupBanner?: boolean;
-  /** Rows grouped under a heading by this column (DataTable `groupBy`). */
   groupBy?: DataTableProps<T>["groupBy"];
   emptyMessage?: string;
   isLoading?: boolean;
@@ -100,32 +75,25 @@ export type DataGridCompatProps<T> = {
   embedded?: boolean;
   defaultSort?: (a: T, b: T) => number;
   sortForSessionOnly?: boolean;
-  /** Page seeds written in DataGrid's layout rules; converted here. */
   layoutPresets?: LayoutSeed[];
   overlayHidden?: readonly string[];
   onUserAdjustColumns?: () => void;
   scrollToRow?: { key: string; nonce: number } | null;
-  /** Server-paged grid: `serverSortable` columns are sorted by the server, reported through `onSortChange`. */
   serverSort?: boolean;
   onSortChange?: (sort: { key: string; dir: "asc" | "desc" } | null) => void;
-  /** The grid's funnel state, for a server-paged page to send to its query. */
   onColFiltersChange?: (colFilters: Record<string, string[]>) => void;
-  /** Export every row the server filter matches (DataTable `exportLines`). */
   exportLines?: DataTableLineExport<T, never>;
 };
 
-/** A ReactNode cell as text: strings and numbers only, as DataGrid read it. */
 const cellText = (v: ReactNode): string =>
   typeof v === "string" || typeof v === "number" ? String(v) : "";
 
-/** DataGrid's value for grouping/sorting: groupValue, then searchValue, then text. */
 function sortText<T>(c: GridColumn<T>, row: T): string {
   if (c.groupValue) return c.groupValue(row) ?? "";
   if (c.searchValue) return c.searchValue(row) ?? "";
   return cellText(c.accessor(row));
 }
 
-/** DataGrid's funnel value: filterValue, groupValue, the cell text, else searchValue. */
 function filterText<T>(c: GridColumn<T>, row: T): string {
   if (c.filterValue) return String(c.filterValue(row) ?? "");
   if (c.groupValue) return String(c.groupValue(row) ?? "");
@@ -134,7 +102,6 @@ function filterText<T>(c: GridColumn<T>, row: T): string {
   return String((c.searchValue ? c.searchValue(row) : "") ?? "");
 }
 
-/** DataGrid's header-sort fallback: numeric when both sides are numbers. */
 function defaultCompare<T>(c: GridColumn<T>): (a: T, b: T) => number {
   return (a, b) => {
     const va = cellText(c.accessor(a)) || sortText(c, a);
@@ -146,8 +113,6 @@ function defaultCompare<T>(c: GridColumn<T>): (a: T, b: T) => number {
   };
 }
 
-/** DataGrid's export cell: exportValue, filterValue, rendered text, groupValue.
- *  Never searchValue, which bundles several tokens. Dates leave as ISO. */
 function exportCell<T>(c: GridColumn<T>, row: T): ExportCell {
   if (c.exportValue) return isoForExport(c.exportValue(row));
   if (c.filterValue) return isoForExport(c.filterValue(row) ?? "");

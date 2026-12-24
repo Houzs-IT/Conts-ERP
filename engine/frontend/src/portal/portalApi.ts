@@ -16,9 +16,6 @@ import {
   requestIdFromResponse,
 } from "../lib/requestCorrelation";
 
-// PROD default is same-origin — /api/* is proxied to the Worker by the Pages
-// Function (functions/api/[[path]].ts); portal links open on customers'
-// phones, where *.workers.dev is unreliable on some MY carriers.
 const baseUrl =
   (import.meta.env.VITE_API_URL as string) ||
   (import.meta.env.PROD ? "" : "https://conts-scm-engine.invalid");
@@ -35,10 +32,6 @@ export class PortalApiError extends Error {
   }
 }
 
-// No timeout here means a stalled Hyperdrive cold-start hangs the portal
-// forever (the customer stares at a spinner). Cap each fetch with an
-// AbortSignal — generous for binary uploads, tighter for JSON/blob — and turn
-// a timeout into a plain-language, retryable error.
 const PORTAL_UPLOAD_TIMEOUT_MS = 120_000;
 const PORTAL_TIMEOUT_MS = 60_000;
 
@@ -46,7 +39,7 @@ function portalSignal(ms: number): AbortSignal | undefined {
   try {
     return AbortSignal.timeout(ms);
   } catch {
-    return undefined; // pre-2022 browsers
+    return undefined;
   }
 }
 
@@ -58,8 +51,6 @@ async function portalFetch(input: string, init: RequestInit, timeoutMs: number):
     if (e instanceof DOMException && (e.name === "TimeoutError" || e.name === "AbortError")) {
       throw correlateError(new PortalApiError(0, "The server took too long to respond. Please check your connection and try again."), requestId);
     }
-    // Any other fetch rejection is a network drop; its raw message ("Failed to
-    // fetch" / "Load failed") is machine vocabulary the customer must never see.
     throw correlateError(new PortalApiError(0, "We couldn't reach the server. Please check your connection and try again."), requestId);
   }
 }
@@ -81,9 +72,6 @@ async function req<T>(
   }, isBinary ? PORTAL_UPLOAD_TIMEOUT_MS : PORTAL_TIMEOUT_MS);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
-    // Plain-language message for the customer — never a raw status code, JSON
-    // blob, or HTML error page (humanHttpMessage prefers the server's own
-    // {error|message|detail} sentence, else maps the status to plain words).
     throw correlateError(new PortalApiError(res.status, humanHttpMessage(res.status, text)), requestIdFromResponse(res));
   }
   if (res.status === 204) return undefined as T;

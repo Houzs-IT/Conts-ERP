@@ -1,12 +1,8 @@
-// The Total box on a PO line, typed into as a person would, in the PO editor's line card wired as PurchaseOrderDetail
-// wires it: every change of the card goes through withTotal (chew, 17 Dec 2026: "我可以填 Qty 和 Total Amount，然后你算
-// per unit 的价钱").
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-// The card's only data hook. Stubbed so the test needs no QueryClientProvider.
 vi.mock("../vendor/scm/lib/mfg-products-queries", () => ({
   useModelAllowedOptionsByCode: () => ({ data: null }),
 }));
@@ -35,9 +31,6 @@ const qty = () => box("Qty");
 const price = () => box("Unit Price (MYR)");
 const discount = () => box("Discount — type an amount or a percentage");
 const total = () => box("Total of line 1");
-/* Type over a box and leave it, as a person does: the money boxes take what was typed when the focus goes. It leaves
-   for the page rather than by Tab: user-event moves the focus from one box to the next inside one act(), so the box
-   entered would not yet see what the box left changed, while a browser lets that change land in between. */
 const typeOver = async (input: HTMLInputElement, text: string) => {
   await userEvent.clear(input);
   await userEvent.type(input, text);
@@ -59,7 +52,6 @@ describe("the Total box of a PO line", () => {
     expect([price().value, discount().value, total().value]).toEqual(["33.34", "0.02", "100.00"]);
     expect(screen.getByText("Rounding RM 0.02 in discount")).toBeTruthy();
 
-    /* A new qty keeps the total typed and works the price out again. */
     await typeOver(qty(), "4");
     expect([price().value, total().value]).toEqual(["25.00", "100.00"]);
     expect(discount().value).not.toBe("0.02");

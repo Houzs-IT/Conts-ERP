@@ -1,9 +1,3 @@
-// 返厂 (owner 2026-09-21) — the mobile presentation of the supplier-return list.
-// Every trip to the supplier is a row (added freely, no limit); the latest is
-// the current trip and its dates mirror to the case's supplier_pickup_at /
-// items_ready_at (server side). Same logic as desktop via
-// vendor/scm/lib/assr/returns.ts. Self-contained (own writes via runWrite) so it
-// lives outside MobileServiceCase.tsx, which is at its size ceiling.
 import { useState } from "react";
 import { api } from "../api/client";
 import { DateField } from "../vendor/scm/components/DateField";

@@ -1,25 +1,3 @@
-// A Sales Order line write that the server REFUSED must say what it refused,
-// and must not tell the operator to do the thing that just failed.
-//
-// WHY THIS FILE EXISTS. The owner, on his phone, changed the fabric colour on a
-// Sales Order and pressed Save. He was told:
-//
-//   "2 line change(s) did not save. Your edits are still here; try Save again."
-//
-// 「我是edit 要process 但是一直不能」 — he pressed it again, and again, and it
-// could never have worked. The order was imported from AutoCount, the migrated-SO
-// lock (backend/src/scm/lib/migrated-so-readonly.ts) was refusing every line
-// write with a 409 that carried its OWN sentence, and MobileNewSO.applyLineDiff
-// caught each call with a bare `catch { failed += 1; }`. The explanation arrived,
-// was correct, and was thrown away one line into the client; the caller then
-// built a message out of the count alone, so a lock, a permission refusal, a
-// validation error and a dropped connection all rendered as the same sentence —
-// and that sentence's advice is right for exactly one of them.
-//
-// These tests assert the CONTRACT the operator experiences, using errors shaped
-// the way authedFetch actually throws them (`err.message` humanised,
-// `err.status` the raw code — vendor/scm/lib/authed-fetch.ts:421-423). They fail
-// on the pre-fix tree, where the reason never left applyLineDiff.
 import { describe, expect, it } from "vitest";
 import {
   isRefusal,
@@ -29,17 +7,12 @@ import {
   sharedFailureCause,
 } from "../vendor/scm/lib/line-write-failures";
 
-/** An authedFetch rejection: the humanised sentence plus the raw status. */
 const apiError = (message: string, status: number): Error => {
   const e = new Error(message) as Error & { status?: number };
   e.status = status;
   return e;
 };
 
-/* The sentence the migrated-SO lock actually sends, verbatim from
-   backend/src/scm/lib/migrated-so-lock.ts DEFAULT_LOCKED_MESSAGE. It reaches
-   the client through humanApiError, which lets a `so_migrated_readonly` body's
-   own words win over the curated line (authed-fetch.ts SERVER_SENTENCE_WINS). */
 const LOCKED =
   "This order came from AutoCount and is view-only for now: its payments are still being "
   + "reconciled, so an edit could be overwritten. New orders save normally. "
@@ -79,7 +52,7 @@ describe("one shared cause is said once", () => {
 
   it("says the cause once and keeps the count", () => {
     const msg = lineWriteSaveMessage(threeLocked);
-    expect(msg.split("AutoCount").length - 1).toBe(1); // the reason appears ONCE
+    expect(msg.split("AutoCount").length - 1).toBe(1);
     expect(msg).toContain("3 lines could not be saved");
     expect(msg).toContain(LOCKED);
   });

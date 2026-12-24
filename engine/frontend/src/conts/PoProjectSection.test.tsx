@@ -3,9 +3,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// The Project section of a saved PO (chew, 16 Dec 2026). Pinned: a PO raised by hand can be given its project from the
-// list the Purchase Orders right reads, and it is saved on the choice, and so can each of its lines ("per item line
-// 可能多个project呢？"); one raised from an order, a cancelled one, or a person who may only view gets no button.
 const { authedFetch } = vi.hoisted(() => ({ authedFetch: vi.fn() }));
 vi.mock("../vendor/scm/lib/authed-fetch", () => ({ authedFetch }));
 
@@ -17,7 +14,6 @@ const CEDAR = { id: 8, code: "RN-2612-008", name: "CEDAR COURT B-8-2" };
 const option = (p: typeof BLOSSOM) => ({ ...p, customer_name: "MS LEE", contract_status: null, planned_handover_date: null, handed_over_at: null, created_at: "2026-12-01", done: false, funding: "customer" });
 const line = (itemId: string, sen: number, project: typeof BLOSSOM | null = null, from: PoLineRead["from"] = project && "line"): PoLineRead => ({ itemId, project, from, sen });
 let saved: { project: typeof BLOSSOM | null; from: string | null; lines: PoLineRead[] };
-/** Where the PO's lines take that project from, as the server finds it once the PO names one. */
 let linesFrom: string | null;
 let refusal: Error | null;
 const requests = () => authedFetch.mock.calls.map(([url, init]) => `${(init as RequestInit | undefined)?.method ?? "GET"} ${String(url)}`);

@@ -1,11 +1,3 @@
-// Mobile twins of the desktop source/delivered chips (phone shell idiom:
-// inline styles, display-only — the phone doesn't route on tap). One home so
-// MobileModuleDetail (DO / SI / PO / GRN / PI lines) and MobileSODetail (SO
-// lines) render the same chips the desktop drill-downs render — the owner's
-// one-product rule, and the 2026-08-01 "identical source data on every
-// surface" ruling. Detail rows render the FULL list (the "+N" overflow rule is
-// for LIST cells; a phone detail line wraps instead).
-
 import type { CSSProperties } from "react";
 import { formatDate } from "../lib/utils";
 
@@ -23,24 +15,14 @@ const mutedChip: CSSProperties = {
   fontFamily: "monospace", fontSize: 11, fontWeight: 700, color: "#5c6357",
   background: "#f4f6f3", border: "1px solid #d9ded4", borderRadius: 5, padding: "1px 6px",
 };
-/* Floating identity (Decision, docs/modules/purchase-order.md 2026-08-06: soft
-   until DO): a live, recomputed-on-every-view allocation wears a dashed border.
-   Mobile twin of the desktop dashed chips — keep in lockstep. */
 const floatingChip: CSSProperties = {
   ...mutedChip, background: "transparent", border: "1px dashed #b6c6c0",
 };
 
-/* Mobile stock pill — the SAME rule as the desktop soLineStockPill
-   (components/SoSourceChips.tsx), phone-shell colors: fully shipped →
-   DELIVERED; on-hand → READY; partially covered → PARTIAL; else PENDING;
-   SERVICE always READY (owner 2026-07-24). Keep the two in lockstep. */
 export function soStockPillMobile(l: {
   item_group?: string | null;
   stock_status?: string | null;
   stock_state?: string | null;
-  /** The server's verdict over stock_status + stock_state — see the desktop
-   *  twin. Desktop and mobile must move together (CLAUDE.md); this is that
-   *  half. */
   stock_status_effective?: string | null;
   delivered_qty?: number | null;
   remaining_qty?: number | null;
@@ -59,11 +41,6 @@ export function soStockPillMobile(l: {
   return { label: "PENDING", fg: "var(--badge-stock-neutral-fg, #5c6357)", bg: "var(--badge-stock-neutral-bg, #f4f6f3)", bd: "var(--badge-stock-neutral-line, #d9ded4)" };
 }
 
-/* The non-selling-warehouse refusal, phone shell. Desktop twin: the note under
-   SoStockPill (components/SoSourceChips.tsx) — keep the two in lockstep. The
-   phone has vertical room the 96px desktop Stock column does not, so it shows
-   the SERVER's whole sentence instead of hiding it on a hover the phone has no
-   way to trigger. Same field, same words, different amount of it. */
 export function NonSellingWarehouseNoteMobile({
   note,
 }: {
@@ -98,9 +75,6 @@ export function StockAdjChipMobile() {
   );
 }
 
-/* Sales docs (DO / SI / SO): the source PO(s) the goods came from. `ready`
-   chips (SO only) carry a qty suffix under the same rule as Delivered: every
-   qty on a multi-chip line, qty > 1 on a single chip. */
 export function SourcePosRowMobile({
   pos,
   adj,
@@ -113,18 +87,9 @@ export function SourcePosRowMobile({
   pos: string[];
   adj?: boolean;
   ready?: Array<{ po: string | null; qty: number; kind: "po" | "adjustment" }>;
-  /* SO list card (2026-08-11): the purchase orders this SO's lines were raised
-     INTO (`converted_po_nos`). Procurement provenance, NOT a goods source — so
-     it wears the muted dress, exactly like the "bought for" chips on the
-     purchase-doc rows. Desktop twin: the PO No. column's muted chip in
-     pages/scm-v2/MfgSalesOrdersListV2.tsx — keep the two in lockstep. */
   raised?: string[];
   label?: string;
-  /* SO lines: the MRP incoming-PO coverage for an un-arrived remainder
-     (stock_state === 'po') — "PO-x · ETA dd/mm/yyyy" as muted mono text. */
   incoming?: { po: string; eta: string | null } | null;
-  /* true → an unresolved line still renders the row with a dash (the desktop
-     drill-down's honest "—"), so a blank is visible, never silent. */
   showEmpty?: boolean;
 }) {
   const readyPo = (ready ?? []).filter((r) => r.kind === "po" && r.po && !pos.includes(r.po));
@@ -182,14 +147,6 @@ export function SourcePosRowMobile({
   );
 }
 
-/* DO lines only: the committed batch — the hard-from-DO anchor (Decision,
-   docs/modules/purchase-order.md 2026-08-06: "soft until DO, hard from DO").
-   `delivery_order_items.committed_po_batch_no` (mig 0230) stores which incoming
-   PO batch a ship-before-arrival line committed to at DO creation. Solid chip
-   (anchored — a recorded fact, never a floating guess); absent → render
-   NOTHING, most lines never commit and a dash would read as missing data.
-   Desktop twin: CommittedBatchCell in components/DocumentLinesExpansion.tsx —
-   keep the two in lockstep. Display-only; the write path is ship-commitment.ts. */
 export function CommittedBatchRowMobile({ poNo }: { poNo?: string | null }) {
   if (!poNo) return null;
   return (
@@ -205,13 +162,6 @@ export function CommittedBatchRowMobile({ poNo }: { poNo?: string | null }) {
   );
 }
 
-/* DO lines only (mig 20260907T2340): AutoCount shipped an item code the named
-   sales order does not carry — the warehouse substituted the product at
-   dispatch. Amber, and it says WHY rather than only flagging: the row carries no
-   so_item_id on purpose (which ordered line it replaces is a human decision), so
-   the order's outstanding quantity has deliberately NOT moved. Desktop twin: the
-   Badge on DeliveryOrderDetailV2's Item cell — one rule, two surfaces.
-   docs/modules/delivery-order.md, docs/bugs/0674-*. */
 const substitutedChip: CSSProperties = {
   fontSize: 10, fontWeight: 700, color: "var(--badge-substituted-fg, #8a5a00)",
   background: "var(--badge-substituted-bg, #fff4d6)", border: "1px solid var(--badge-substituted-line, #f0d79a)", borderRadius: 5, padding: "1px 6px",
@@ -230,9 +180,6 @@ export function SubstitutedRowMobile({ on }: { on?: boolean }) {
   );
 }
 
-/* Purchase docs (PO / GRN / PI): the DO(s) that shipped this line's goods.
-   Multi-DO lines ALWAYS show each qty — a 1+1 batch split must not read as one
-   unit shipped twice (owner 2026-08-01); a single chip shows qty only past 1. */
 export function DeliveredRowMobile({ dos }: { dos: Array<{ doNo: string; qty: number }> }) {
   if (dos.length === 0) return null;
   return (
@@ -248,9 +195,6 @@ export function DeliveredRowMobile({ dos }: { dos: Array<{ doNo: string; qty: nu
   );
 }
 
-/* "STOCK" — a purchase-doc line with NO assignment is surplus stock, not
-   missing data (owner 2026-08-02). Mobile twin of the desktop StockTag; MRP
-   float-assigns automatically when matching demand appears. */
 export function StockTagMobile() {
   return (
     <span
@@ -262,15 +206,6 @@ export function StockTagMobile() {
   );
 }
 
-/* Purchase docs (PO / GRN / PI): the PAIRED per-SO rows (owner 2026-08-02,
-   replacing three unaligned stacks): one row per assigned SO =
-   [SO chip | delivery date | delivered-DO chips xqty for THAT SO | status].
-   An unshipped SO with a future date reads PENDING, never blank; a delivered
-   DO whose SO is not among the assignments still renders (extra row). Empty
-   both sides → the STOCK tag. Desktop twin: PairedSoCell in
-   components/DocumentLinesExpansion.tsx — keep the two in lockstep, including
-   the three chip identities (anchored solid / provenance muted / floating
-   dashed + "~") from the soft-until-DO Decision. */
 export function PairedSoRowsMobile({
   assigned,
   delivered,
@@ -280,11 +215,6 @@ export function PairedSoRowsMobile({
   assigned: Array<{ soDocNo: string; deliveryDate?: string | null; locked?: boolean; source?: string }>;
   delivered: Array<{ doNo: string; qty: number; soDocNo?: string | null }>;
   sourceLinked?: boolean;
-  /* PR-3 (2026-08-07): the coverage wire's PARALLEL stored-origin slot. SOs
-     not already shown above render as one trailing row of muted "bought for"
-     chips (+ delivery date), with NO status pill — provenance is not the live
-     assignment, so DELIVERED/PENDING (execution verdicts) do not apply.
-     Desktop twin: PairedSoCell provenance row — keep in lockstep. */
   provenance?: Array<{ soDocNo: string; deliveryDate?: string | null }>;
   }) {
   const rows: Array<{ soDocNo: string; deliveryDate: string | null; floating: boolean; chip: CSSProperties; title: string; dos: Array<{ doNo: string; qty: number }> }> = [];
@@ -322,9 +252,6 @@ export function PairedSoRowsMobile({
       orphan.dos.push({ doNo: d.doNo, qty: d.qty });
     }
   }
-  /* PR-3: "bought for" chips for provenance SOs not already shown by ANY row
-     (assignments or orphan delivered rows) — dedupe by soDocNo, so when the
-     stored origin won the precedence nothing extra renders. */
   const shownSos = new Set(rows.map((r) => r.soDocNo));
   const provExtra = (provenance ?? []).filter((p) => p.soDocNo && !shownSos.has(p.soDocNo));
   if (rows.length === 0 && provExtra.length === 0) {

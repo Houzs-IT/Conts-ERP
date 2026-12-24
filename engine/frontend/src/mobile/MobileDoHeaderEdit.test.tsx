@@ -1,15 +1,3 @@
-/* Editing a Delivery Order's header on the phone (owner 2026-09-12: full desktop
- * parity, same permissions) — and the 2026-09-14 lock once a Sales Invoice or
- * Delivery Return exists.
- *
- * FAILS ON THE PRE-FIX CODE — the screen did not exist; the phone opened DOs
- * read-only.
- *
- * Drives the REAL screen: the real vendored detail + header hooks, the real
- * shared form layer (do-header-form.ts) and lock rule (do-header-lock.ts), the
- * real NotifyProvider. Faked: `authedFetch` (the requests are the assertions) and
- * `useAuth` (the access matrix under test).
- */
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";

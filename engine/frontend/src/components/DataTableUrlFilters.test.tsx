@@ -4,9 +4,6 @@ import { BrowserRouter, useNavigate } from "react-router-dom";
 import { DataTable, type Column } from "./DataTable";
 import { parseUrlColFilters, serializeUrlColFilters } from "./dataTableUrlFilters";
 
-/* Owner 2026-09-25: column filters live in the address, so a filtered list
-   can be sent as a link. */
-
 type Row = { id: string; party: string; status: string };
 const rows: Row[] = [
   { id: "a", party: "Alpha", status: "Open" },
@@ -83,9 +80,7 @@ describe("URL column filters: the table", () => {
       </BrowserRouter>,
     );
     await waitFor(() => expect(drawn()).toEqual(["a", "c"]));
-    // The router builds the new address from its own copy: the cf. param is gone...
     act(() => go("/list?tab=paid"));
-    // ...and the table writes it back.
     await waitFor(() => expect(param("url-d")).toBe('{"status":["Open"]}'));
     expect(new URLSearchParams(window.location.search).get("tab")).toBe("paid");
   });

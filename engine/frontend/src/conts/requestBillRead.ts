@@ -1,7 +1,3 @@
-// Conts only (not part of Houzs's code): the New AP invoice form opened from a payment request, filled in further from
-// the request's own papers as the bill reader reads them (chew, 16 Nov 2026: "make ap invoice 时不会自动带文件里面的
-// description 吗？"). The reader is the one Scan bill uses (POST /payment-vouchers/extract); this only decides what of it
-// lands on the form. Pure, so it is tested on its own.
 import type { BillExtraction, VendorMemory } from "../vendor/scm/lib/payment-voucher-queries";
 import { upperFill } from "../vendor/scm/lib/ocr-fill";
 import { fmtSen } from "../vendor/shared/format";
@@ -9,14 +5,6 @@ import type { ApFormLine, ApFormValues } from "../pages/scm-v2/ApInvoiceForm";
 
 export type ReadBill = { extraction: BillExtraction; supplierMatch: { id: string; name: string } | null; memory: VendorMemory | null };
 
-/** The form as the request filled it, with what the papers say:
- *  - the supplier's invoice number and date as printed (the date the expense is booked on); the due date when the
- *    request named none; the supplier the reader matched when the payee was typed in;
- *  - each line's description as printed: line by line when the bill has as many lines as the request (the request's
- *    amounts, projects and units kept), else the bill's own lines (their amounts; the request's first line's department,
- *    project and unit, to check);
- *  - the account the vendor was last paid on, for a line with none.
- *  And the sentence that says what was read. */
 export function fillFromPapers(base: ApFormValues, read: ReadBill): { values: ApFormValues; note: string } {
   const ex = read.extraction;
   const printed = ex.lines.filter((l): l is { description: string | null; amountSen: number } => l.amountSen != null && l.amountSen > 0);
@@ -39,7 +27,6 @@ export function fillFromPapers(base: ApFormValues, read: ReadBill): { values: Ap
   const quote = ex.documentKind === "quotation" || ex.documentKind === "proforma";
   const values: ApFormValues = {
     ...base,
-    /* A quotation on paper is booked as one (SOP 3.8), replaced when the formal invoice comes. */
     provisional: base.provisional === true || quote,
     supplierId: base.supplierId || read.supplierMatch?.id || "",
     supplierRef: base.supplierRef || upperFill(ex.invoiceNumber) || "",

@@ -44,67 +44,6 @@ const allMobile: MobileDestination[] = [
 
 describe("executable route contract", () => {
   it("matches every canonical staff page mounted by App.tsx, with no extras", () => {
-    // 149 since 2026-09-03: /scm/chart-of-accounts — every account, every company, one tick each.
-    // 148 since 2026-09-02: /scm/payment-vouchers/scan — the bill pile, read and grouped.
-    // 147 since 2026-08-25 (feat/acc-settlement merged main again): /scm/merchant-recon,
-    //     /scm/bank-recon and /scm/settlement-setup — the settlement screens, +3 on main's 144.
-    // 144 since 2026-08-25: /scm/loading-list, the warehouse no-price loading queue.
-    // (143 since 2026-08-25: driver POD; 143 since 2026-08-21: /scm/do-load.)
-    // (142 since 2026-08-16: /scm/daily-bank; 141 since 2026-08-15: /autocount-sync.)
-    // 151 since 2026-09-03 night: /scm/receipts — every ringgit in, one list
-    // (general + other-debtor + customer). (150 that evening: /scm/other-debtors.)
-    // 152 since 2026-09-05: /scm/official-receipts — the OR book (GL redesign
-    // 9b), NOT the money-in list: drafts under the watermark, Confirm money.
-    // 153 since 2026-09-06: /scm/ap-invoices — the Finance side's supplier
-    // bills, both kinds (AP invoices raised there, purchase invoices mirrored).
-    // 154 since 2026-09-08: /scm/ap-invoices/scan — the bill pile for AP
-    // invoices, one AP invoice per bill (the voucher's pile page, target="ap").
-    // 155 since 2026-09-08: /change-log — who changed which document since the
-    // owner opened sales, delivery, purchase and receipt documents to staff.
-    // 156 since 2026-09-08: /scm/cancel-requests — the cancellation-approval
-    // inbox (SO / PO cancel = a reason + two signatures).
-    // 157 for a few hours on 2026-09-09: /memos, the department memo register.
-    // 156 again since 2026-09-09: the owner moved the register INTO the
-    // Announcements page (its Register mode, /announcements?view=register —
-    // docs/modules/memos.md), so /memos is no route.
-    // 157 since 2026-09-12: /scm/credit-notes — credit and debit notes to a
-    // customer, supplier credit notes (docs/bugs/0827).
-    // 158 since 2026-09-12: /scm/deposit-invoices — one invoice per deposit,
-    // born off the payment when the company's switch is on (docs/bugs/0828).
-    // 159 since 2026-09-12: /venture-portal-feed — the live sales-order feed to
-    // the Venture Portal (which pays Revenue Department commission out of these
-    // orders) and its settings: receiver address, shared secret, which
-    // companies, start date, and the queue with the reason on the row.
-    // 160 since 2026-09-13: /scm/fair-pending — the sales orders whose FAIR link
-    // the system could not settle on its own (two booths fit, or the order's
-    // brand has no booth at that event). docs/bugs/0862.
-    // 161 since 2026-09-21: /scm/forecast — the Forecast P&L, targets per
-    // account on the P&L's own tree, the Dashboard's forecast side.
-    // 162 since 2026-09-21: /scm/finance-dashboard — the statements' actuals
-    // beside the forecast, per month or quarter.
-    // 169 since 2026-10-09 (Conts): the seven /scm/renovation/* pages — quotations
-    // (list, editor), package templates (list, editor), the contract, the
-    // variation order and payment terms & letterheads.
-    // 170 since 2026-10-16 (Conts): /scm/document-files/import, files onto many documents at once.
-    // 171 since 2026-10-21 (Conts): /scm/ledger-setup, the day the books start and the fiscal year end.
-    // 172 since 2026-10-24 (Conts): /scm/debtors, every customer under its control.
-    // 173 since 2026-10-25 (Conts): /scm/party-ledger, one customer's or supplier's ledger.
-    // 174 since 2026-10-26 (Conts): /scm/limit-requests, extra project limit asked for and decided.
-    // 177 since 2026-10-29 (Conts): /scm/payment-requests, /scm/petty-cash and a float's page.
-    // 178 since 2026-10-30 (Conts): /scm/einvoice, renovation invoices prepared for LHDN e-invoice.
-    // 179 since 2026-10-31 (Conts): /scm/reno-projects, renovation project status (SOP 4.2.3).
-    // 180 since 2026-11-02 (Conts): /scm/rental-unit-costs, Rental costs by unit (finance only).
-    // 184 since 2026-11-04 (Conts): the four /scm/production-orders routes.
-    // 196 since 2026-11-11: +2 /scm/stock-adjustments/:id and /:id/edit (Houzs BUG-66), +2 /beta/defects and /beta/handover-checklists (TODO item 17), +1 AI usage page (TODO item 19).
-    // 199 since 2026-11-19 (Conts): +1 /scm/staff-banks (staff bank details, 18 Nov), +1 /beta/site-tasks (the renovation board), +1 /scm/payment-requests/:kind/:id (a request or claim on its own page).
-    // 202 since 2026-11-20 (Conts): +3 /scm/renovation/packages, /new and /:id (the Packages module).
-    // 207 since 2026-11-21: +1 /scm/ap-invoices/duplicates, +2 /scm/finance/menu and /scm/finance/rules, +2 /scm/payment-listing and /scm/unmatched-payments (Houzs ports).
-    // 208 since 2026-11-25 (Conts): +1 /scm/commission (sales commission), +1 /scm/purchase-orders/from-production (missed on 24 Nov).
-    // 209 since 2026-11-25 (Conts): +1 /scm/my-commission (each person's own commission).
-    // 212 since 2026-12-11 (Conts): +1 /scm/staff-emails (Staff emails, finance's setup).
-    // 213 since 2026-12-14 (Conts): +1 /ai-actions (approve the AI Connector's high-risk changes).
-    // 215 since 2026-12-18 (Conts): +1 /scm/pnl (Profit and loss by department).
-    // 214 since 2026-12-23 (Conts): /scm/cleaning-pnl opens Profit and loss · Cleaning, so it is a redirect now.
     expect(STAFF_ROUTE_PATTERNS).toHaveLength(214);
     expect(new Set(STAFF_ROUTE_PATTERNS).size).toBe(STAFF_ROUTE_PATTERNS.length);
     expect([...STAFF_ROUTE_PATTERNS].sort()).toEqual([...appPages].sort());
@@ -126,45 +65,6 @@ describe("executable route contract", () => {
       .filter((path) => path !== "*");
     expect([...new Set(["/survey/:token", ...mountedPublic])].sort())
       .toEqual([...PUBLIC_ROUTE_PATTERNS].sort());
-    // 158 since 2026-09-03 — /scm/chart-of-accounts; see the staff-route count above.
-    // (157 since 2026-09-02.)
-    // (156 since 2026-08-25.)
-    // (153 since 2026-08-25: /scm/loading-list.)
-    // (152 since 2026-08-21.) (151 since 2026-08-16.) (150 since 2026-08-15.)
-    // 160 since 2026-09-03 night — /scm/receipts; see the staff-route count above.
-    // 161 since 2026-09-05 — /scm/official-receipts; see the staff-route count above.
-    // 162 since 2026-09-06 — /scm/ap-invoices; see the staff-route count above.
-    // 163 since 2026-09-08 — /scm/ap-invoices/scan; see the staff-route count above.
-    // 164 since 2026-09-08 — /change-log; see the staff-route count above.
-    // 165 since 2026-09-08 — /scm/cancel-requests; see the staff-route count above.
-    // 166 for a few hours on 2026-09-09 (/memos), 165 again the same day; see
-    // the staff-route count above.
-    // 166 since 2026-09-12 — /scm/credit-notes; see the staff-route count above.
-    // 167 since 2026-09-12 — /scm/deposit-invoices; see the staff-route count above.
-    // 168 since 2026-09-12 — /venture-portal-feed; see the staff-route count.
-    // 169 since 2026-09-13 — /scm/fair-pending; see the staff-route count above.
-    // 170 since 2026-09-21 — /scm/forecast; see the staff-route count above.
-    // 171 since 2026-09-21 — /scm/finance-dashboard; see the staff-route count above.
-    // 178 since 2026-10-09 — the seven /scm/renovation/* pages (Conts); see the staff-route count above.
-    // 179 since 2026-10-16 — /scm/document-files/import (Conts).
-    // 180 since 2026-10-21 — /scm/ledger-setup (Conts).
-    // 181 since 2026-10-24 — /scm/debtors (Conts).
-    // 182 since 2026-10-25 — /scm/party-ledger (Conts).
-    // 183 since 2026-10-26 — /scm/limit-requests (Conts).
-    // 186 since 2026-10-29 — the three petty cash and payment request pages (Conts).
-    // 187 since 2026-10-30 — /scm/einvoice (Conts).
-    // 188 since 2026-10-31 — /scm/reno-projects (Conts).
-    // 189 since 2026-11-02 — /scm/rental-unit-costs (Conts).
-    // 193 since 2026-11-04 — the four /scm/production-orders routes (Conts).
-    // 205 since 2026-11-11: +2 stock adjustment document pages, +2 /beta/defects and /beta/handover-checklists, +1 AI usage page.
-    // 208 since 2026-11-19: +1 /scm/staff-banks, +1 /beta/site-tasks, +1 /scm/payment-requests/:kind/:id.
-    // 211 since 2026-11-20: +3 Packages module pages.
-    // 216 since 2026-11-21: +1 duplicates, +2 Finance To do, +2 Payment listing and Unmatched payments.
-    // 218 since 2026-11-25: +1 /scm/commission, +1 /scm/purchase-orders/from-production.
-    // 219 since 2026-11-25: +1 /scm/my-commission.
-    // 228 since 2026-12-11: +1 /scm/staff-emails.
-    // 229 since 2026-12-14: +1 /ai-actions.
-    // 231 since 2026-12-18: +1 /scm/pnl.
     expect(ROUTE_CONTRACT).toHaveLength(231);
   });
 
@@ -192,25 +92,7 @@ describe("executable route contract", () => {
 
 describe("mobile route drift gate", () => {
   it("pins the complete runtime destination inventory", () => {
-    // 35 since 2026-08-15: the System group and its one row, /autocount-sync.
-    // 36 since 2026-09-08: /change-log, the System group's second row — the
-    // owner asks "who changed my sales order" away from a desk too.
-    // 37 since 2026-09-12: /venture-portal-feed, the System group's third row.
-    // On a phone for the same reason the other two are: whether the Venture
-    // Portal received an order decides whether somebody's commission is right,
-    // and turning the feed OFF is the control most plausibly wanted away from
-    // a desk.
-    // 38 since 2026-09-13: /scm/warehouses/racks, the Warehouse group's fifth
-    // row — the storekeeper's rack LOOKUP. Owner parity ruling 2026-09-12
-    // (「电脑版本有的，手机版本都要有」); the phone could CREATE a rack and never
-    // read one back.
-    // 39 since 2026-11-07: Production Orders and Draft delivery, the phone screens the production workers use.
-    // 40 since 2026-11-20: Packages, under Sales Orders (the Packages module).
     expect(MOBILE_MENU_GROUPS.flatMap((group) => group.items)).toHaveLength(40);
-    // 6 since 2026-09-10: /roles, the rebuilt Roles & Permissions screen, reached
-    // from a Profile row (gated via the Team hub tab).
-    // 7 since 2026-09-17: /titles, the phone Titles editor (position_policy),
-    // the last desktop-only Roles & Permissions surface to reach the phone.
     expect(PROFILE_ORG_ITEMS).toHaveLength(7);
     expect(allMobile).toHaveLength(47);
     expect(new Set(allMobile.map((item) => item.to)).size).toBe(47);

@@ -1,8 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
-// Ledger setup → Departments (SOP 1.1; chew 4 Nov 2026): finance keeps the sub-departments under Rental, Renovation and
-// Company, each mapped to a staff department. Built-in ones are renamed, never retired; retiring asks first.
 const saveAsync = vi.fn(async (b: unknown) => b);
 const confirmFn = vi.fn(async (_: { title: string; body: string }) => true);
 const LIST = {

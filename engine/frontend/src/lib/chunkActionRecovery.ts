@@ -43,12 +43,8 @@ import { onBeforeManualReload } from "./beforeManualReload";
 
 export const ACTION_RELOAD_KEY = "chunk-action-reload";
 export const PRINT_RESUME_KEY = "chunk-print-resume";
-/** At most one automatic action reload per tab in this window. */
 export const ACTION_RELOAD_COOLDOWN_MS = 5 * 60_000;
-/** A failure this long after the click is not "during" it. Wider than any real
- *  chunk fetch; the intent is also cleared as soon as the action settles. */
 export const ACTION_INTENT_TTL_MS = 30_000;
-/** A resume is honoured only on the load that immediately follows. */
 export const PRINT_RESUME_TTL_MS = 2 * 60_000;
 
 export type PrintResume =
@@ -69,17 +65,9 @@ export type ActionRecoveryDeps = {
 };
 
 let intent: { resume: PrintResume; at: number } | null = null;
-/** A resumable print this listener declined to reload for (unsaved work, the
- *  cooldown, a network it could not reach). The banner's own Refresh button is
- *  the operator choosing to reload anyway, so it reopens this print too. */
 let blocked: { resume: PrintResume; at: number } | null = null;
 const urlOpeners = new Set<() => void>();
 
-/** Run a print action with its intent recorded. Returns `run()`'s own value —
- *  the same promise object, so a rejection is still the caller's to handle.
- *  The first call installs the listener: this module loads with the print code,
- *  not on the always-loaded path, and a failure can only matter to it once a
- *  print is in flight. */
 export function trackPrintAction<T>(resume: PrintResume, run: () => T, now: () => number): T {
   if (!disposeListener) installActionChunkRecovery(browserActionRecoveryDeps);
   const mine = { resume, at: now() };
@@ -89,14 +77,11 @@ export function trackPrintAction<T>(resume: PrintResume, run: () => T, now: () =
     if (intent === mine) intent = null;
   };
   if (result && typeof (result as { then?: unknown }).then === "function") {
-    // A side chain, never returned: its handlers swallow, so it cannot become an
-    // unhandled rejection, and `result` itself is untouched.
     (result as unknown as PromiseLike<unknown>).then(clear, clear);
   }
   return result;
 }
 
-/** A page whose print preview reopens from a stored resume. */
 export function registerUrlPrintOpener(open: () => void): () => void {
   urlOpeners.add(open);
   return () => {
@@ -112,8 +97,6 @@ export function peekPrintResume(path: string, now: number): StoredPrintResume | 
   try {
     const raw = sessionStorage.getItem(PRINT_RESUME_KEY);
     if (!raw) return null;
-    // Read as unknown: the stored value is only as trustworthy as whatever last
-    // wrote this key, which may be an older build of this module.
     const parsed = JSON.parse(raw) as { kind?: unknown; path?: unknown; at?: unknown };
     if (parsed.path !== path) return null;
     if (!(now - Number(parsed.at) <= PRINT_RESUME_TTL_MS)) return null;
@@ -185,10 +168,6 @@ function storeResume(resume: PrintResume, location: { pathname: string; search: 
   sessionStorage.setItem(PRINT_RESUME_KEY, JSON.stringify(stored));
 }
 
-/** Called by the banner's Refresh button just before it reloads. If the failure
- *  it is answering was a resumable print, the preview reopens after the reload
- *  exactly as it would have after an automatic one. Deliberately does NOT write
- *  the cooldown mark: a click is not a loop. */
 export function rememberBlockedPrintForReload(now: number, location: { pathname: string; search: string }): boolean {
   const current = blocked;
   if (!current || now - current.at > PRINT_RESUME_TTL_MS) return false;
@@ -212,9 +191,6 @@ export const browserActionRecoveryDeps: ActionRecoveryDeps = {
 
 let disposeListener: (() => void) | null = null;
 
-/** The one listener, replacing any earlier one. Never calls preventDefault: the
- *  caller's own catch (the "PDF generation failed" toast) still runs, and
- *  staleBuild still raises the banner for every other case. */
 export function installActionChunkRecovery(deps: ActionRecoveryDeps): () => void {
   if (typeof window === "undefined") return () => {};
   disposeListener?.();
@@ -230,7 +206,6 @@ export function installActionChunkRecovery(deps: ActionRecoveryDeps): () => void
   return dispose;
 }
 
-// The banner's Refresh button: reopen a print this listener declined to reload for.
 onBeforeManualReload(() => {
   if (typeof window !== "undefined") rememberBlockedPrintForReload(Date.now(), window.location);
 });

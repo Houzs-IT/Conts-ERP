@@ -6,9 +6,6 @@ import {
 } from "./pnlRecords";
 import { PNL_VIEWS } from "./profitAndLoss";
 
-// Profit and loss from the records (chew, 22 Dec 2026): a team's income is what its work earns inside the company, worked
-// out from the records and never booked: Cleaning's cleans for Rental at their internal cost, Maintenance's jobs at their
-// department charge and the repairs owners are charged for.
 const line = (id: string, kind: FlatLine["kind"], depth: number, amountSen: number, code?: string): FlatLine =>
   ({ id, label: id, kind, depth, amountSen, pct: null, ...(code ? { code } : {}) });
 const LEDGER: FlatLine[] = [
@@ -43,7 +40,6 @@ describe("a team's ledger lines with its income from the records", () => {
     expect(at("tot:tradingIncome").amountSen).toBe(120_000);
     expect(at("net:gross").amountSen).toBe(120_000);
     expect(at("net:net").amountSen).toBe(70_000);
-    // The costs stay as the ledger has them; every % is of the new income.
     expect(at("tot:expenses").amountSen).toBe(50_000);
     expect(at("net:net").pct).toBe(58.3);
     expect(at("blk:expenses").pct).toBeNull();
