@@ -10,7 +10,7 @@ import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "../../lib/utils";
 import { soInfoApi } from "../projects/renovation/customerPropertyApi";
-import { layoutWithRoomCounts, projectDatesText, type CustomerPropertyValue, type ProjectShared } from "../projects/renovation/customerPropertyModel";
+import { layoutAndRoomCounts, projectDatesText, type CustomerPropertyValue, type ProjectShared } from "../projects/renovation/customerPropertyModel";
 
 function Cell({ label, value, muted, span }: { label: string; value: ReactNode; muted?: boolean; span?: boolean }) {
   return (
@@ -40,7 +40,7 @@ export function RenovationOrderInfoCells({ info, project, payment, splitProject 
 }) {
   /* The order's dates are its project's (owner, 15 Oct 2026): the created day, and the day it reached Closed. */
   const dates = projectDatesText(project, "so");
-  const layout = layoutWithRoomCounts(info);
+  const { layout, layoutCounts } = layoutAndRoomCounts(info);
   return (
     <div className="grid grid-cols-2 gap-x-5 gap-y-4 sm:grid-cols-4">
       {splitProject && project ? (
@@ -64,7 +64,7 @@ export function RenovationOrderInfoCells({ info, project, payment, splitProject 
       <Cell label="Building" span value={info.building || "—"} muted={!info.building} />
       <Cell label="Unit" value={info.unitNo || "—"} muted={!info.unitNo} />
       <Cell label="Property type" value={info.propertyType || "—"} muted={!info.propertyType} />
-      <Cell label="Layout" span value={layout || "—"} muted={!layout} />
+      <Cell label="Layout" span value={layout ? `${layout}${layoutCounts}` : "—"} muted={!layout} />
       <Cell label="Built-up" value={info.builtUpSqft ? `${Number(info.builtUpSqft).toLocaleString("en-MY")} sq ft` : "—"} muted={!info.builtUpSqft} />
       {isLanded(info.propertyType) && <Cell label="Land area" value={info.landAreaSqft ? `${Number(info.landAreaSqft).toLocaleString("en-MY")} sq ft` : "—"} muted={!info.landAreaSqft} />}
       {isLanded(info.propertyType) && <Cell label="Land size" value={info.landSize || "—"} muted={!info.landSize} />}
