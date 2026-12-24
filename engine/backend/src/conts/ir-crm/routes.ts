@@ -1,7 +1,7 @@
 // Conts only: the IR CRM (the sales team's quotation app) and this ERP (user, 23 Dec 2026).
 //
 //   server to server, IR_CRM_KEY as a Bearer token (at least 32 characters; unset, every call is refused):
-//     GET  /api/conts-ir-crm/skus?after=<code>&limit=<n>   the SKU master a page at a time: selling price, never a cost
+//     GET  /api/conts-ir-crm/skus?after=<code>&limit=<n>   the SKU master a page at a time: selling price and main supplier's name, never a cost
 //     POST /api/conts-ir-crm/skus/lookup { codes }         the same for the codes named (at most 100): what push.ts said changed
 //     POST /api/conts-ir-crm/handoffs[?again=1]            keeps one quotation, answers the address that opens it
 //   the signed-in salesperson, behind the Sales Orders guard (scm/routes/ir-quote-orders.ts):
@@ -13,6 +13,8 @@ import { Hono, type MiddlewareHandler } from "hono";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { Env } from "../../types";
 import { timingSafeEqualStr } from "../../services/auth";
+import { resolveDefaultParty, type BindingForParty } from "../../scm/lib/default-supply-party";
+import { readMfgProductBindings } from "../../scm/lib/supplier-bindings";
 import { mfgPhotoUrl } from "../../scm/routes/mfg-product-photos";
 import { PUSH_CODES } from "./push";
 import { parseHandoff, skuToWire, type SkuRow } from "./model";
@@ -44,6 +46,20 @@ export const orderAddress = (site: string, id: string) =>
 
 const SKU_FIELDS = "id, code, name, description, category_group, sub_category, uom, status, sell_price_sen, updated_at, model:product_models(model_code, name), photos:mfg_product_photos(r2_key, thumb_key, is_primary, sort_order)";
 
+/** Each SKU's main supplier by name, by the Products page's own rule; null when they could not be read. No price is read. */
+export async function mainSuppliers(scm: Scm, codes: string[]): Promise<Map<string, string> | null> {
+  const { data, error } = await readMfgProductBindings<Omit<BindingForParty, "unit_price_sen"> & { item_code: string }>(scm, { codes, companyId: COMPANY, select: "id, item_code, supplier_id, is_main_supplier" });
+  if (error) { console.error("[ir-crm] suppliers", error.message); return null; }
+  const byCode = new Map<string, BindingForParty[]>();
+  for (const b of data) byCode.set(b.item_code, [...(byCode.get(b.item_code) ?? []), { ...b, unit_price_sen: null }]);
+  const mains = [...byCode].flatMap(([code, list]) => { const id = resolveDefaultParty(list)?.supplierId; return id ? [{ code, id }] : []; });
+  if (!mains.length) return new Map();
+  const { data: found, error: nameError } = await scm.from("suppliers").select("id, name").eq("company_id", COMPANY).in("id", [...new Set(mains.map((m) => m.id))]);
+  if (nameError) { console.error("[ir-crm] supplier names", nameError.message); return null; }
+  const names = new Map((found as Array<{ id: string; name: string }>).map((s) => [s.id, s.name]));
+  return new Map(mains.map((m) => [m.code, names.get(m.id) ?? ""]));
+}
+
 /** The rows as the CRM takes them, or null when they or the category names could not be read. */
 async function wire(scm: Scm, origin: string, read: PromiseLike<{ data: unknown; error: { message: string } | null }>) {
   const [rows, groups, subs] = await Promise.all([read, scm.from("product_category_groups").select("code, label, sort_order"), scm.from("product_sub_categories").select("group_code, code, label, sort_order")]);
@@ -53,7 +69,9 @@ async function wire(scm: Scm, origin: string, read: PromiseLike<{ data: unknown;
     groups: new Map((groups.data as Array<{ code: string; label: string; sort_order: number }>).map((g) => [g.code, { label: g.label, sort: g.sort_order }])),
     subs: new Map((subs.data as Array<{ group_code: string; code: string; label: string; sort_order: number }>).map((s) => [`${s.group_code}/${s.code}`, { label: s.label, sort: s.sort_order }])),
   };
-  return ((rows.data ?? []) as SkuRow[]).map((r) => skuToWire(r, (id, key) => origin + mfgPhotoUrl(id, key), names));
+  const skus = (rows.data ?? []) as SkuRow[];
+  const suppliers = await mainSuppliers(scm, skus.map((r) => r.code));
+  return suppliers && skus.map((r) => skuToWire(r, (id, key) => origin + mfgPhotoUrl(id, key), names, suppliers.get(r.code)));
 }
 
 export const irCrmKeyRoutes = new Hono<KeyEnv>();

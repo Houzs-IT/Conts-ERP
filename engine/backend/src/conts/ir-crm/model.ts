@@ -1,6 +1,7 @@
 // Conts only: what passes between the IR CRM (the sales team's quotation app) and this ERP. Pure, so it is tested alone.
 //
-//   SKUs out        code, name, category, unit, photo and SELLING price. A cost or a supplier never crosses: skuToWire
+//   SKUs out        code, name, category, unit, photo, SELLING price and the main supplier's NAME (user, 24 Dec
+//                   2026, for the CRM's SKU list alone). A cost or what a supplier charges never crosses: skuToWire
 //                   builds each row field by field, so a column added to the read cannot leak by itself.
 //   quotations in   one quotation's customer, rooms and lines, checked here before it is kept.
 
@@ -20,13 +21,15 @@ export interface SkuRow {
 export interface IrSku {
   code: string; name: string; description: string; group: string; groupSort: number; subCategory: string; subSort: number; model: string; modelName: string;
   uom: string; active: boolean; sellPriceSen: number | null; photoUrl: string | null; updatedAt: string | null;
+  /** The main supplier's name, as Products shows it; empty when the SKU has none. Its price never goes. */
+  mainSupplier: string;
 }
 
 /** The categories and sub-categories as Products shows them, name and place, by code; a sub-category's key is group/code. */
 export interface Shown { label: string; sort: number }
 export interface CategoryNames { groups: ReadonlyMap<string, Shown>; subs: ReadonlyMap<string, Shown> }
 
-export function skuToWire(r: SkuRow, photoUrl: (productId: string, key: string) => string, names: CategoryNames): IrSku {
+export function skuToWire(r: SkuRow, photoUrl: (productId: string, key: string) => string, names: CategoryNames, supplier = ""): IrSku {
   const model = Array.isArray(r.model) ? r.model[0] : r.model;
   const photo = [...(r.photos ?? [])].sort((a, b) => Number(b.is_primary === true) - Number(a.is_primary === true) || (a.sort_order ?? 0) - (b.sort_order ?? 0)).at(0);
   const group = names.groups.get(r.category_group ?? ""), of = names.subs.get(`${r.category_group}/${r.sub_category}`);
@@ -38,6 +41,7 @@ export function skuToWire(r: SkuRow, photoUrl: (productId: string, key: string) 
     // 0 is "no price yet" on the SKU master, not a free item.
     sellPriceSen: sell != null && Number.isFinite(sell) && sell > 0 ? sell : null,
     photoUrl: photo ? photoUrl(r.id, photo.thumb_key ?? photo.r2_key) : null, updatedAt: r.updated_at ?? null,
+    mainSupplier: supplier,
   };
 }
 
