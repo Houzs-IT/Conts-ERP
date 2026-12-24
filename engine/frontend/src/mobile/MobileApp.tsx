@@ -771,6 +771,11 @@ function MobileAppInner() {
   // nonce lets a repeat jump to the SAME month re-fire the calendar's effects.
   const [calJump, setCalJump] = useState<{ year: number; month: number; projectId: number; nonce: number } | null>(null);
 
+  const canOpenSearchHit = (nav: SearchNav): boolean => {
+    if (nav.kind === "module") return flowNav.can(nav);
+    return nav.kind !== "assr_case" || canService;
+  };
+
   // Route a typed search hit onto the right mobile screen.
   const onSearchNavigate = (nav: SearchNav) => {
     switch (nav.kind) {
@@ -789,7 +794,9 @@ function MobileAppInner() {
         return setScreen({ t: "pms", projectId: nav.projectId });
       }
       case "assr_case":
-        return setScreen({ t: "service" });
+        return setScreen({ t: "service", caseId: Number(nav.id) });
+      case "module":
+        return flowNav.open(nav);
       case "product":
         return MODULE_CONFIGS["products"]
           ? setScreen({ t: "module", key: "products", title: "Products & Maintenance" })
@@ -864,7 +871,7 @@ function MobileAppInner() {
   // components, so the chosen element is returned under a single crash+Suspense
   // boundary (full-screen fallback — an overlay owns the whole viewport anyway).
   let overlay: ReactNode = null;
-  if (screen.t === "search") overlay = <MobileSearch onBack={back} onNavigate={onSearchNavigate} />;
+  if (screen.t === "search") overlay = <MobileSearch onBack={back} canOpen={canOpenSearchHit} onNavigate={onSearchNavigate} />;
   else if (screen.t === "so-detail") overlay = <MobileSODetail docNo={screen.docNo} onBack={back} onEdit={(d) => setScreen({ t: "new-so", mode: "edit", docNo: d })} onAddLine={(d) => setScreen({ t: "new-so", mode: "edit", docNo: d, addLine: true })} flowNav={flowNav} onConvert={(convertFrom) => setScreen({ t: "new-so", mode: "new", convertFrom })} />;
   else if (screen.t === "production-detail") overlay = <MobileProductionOrder id={screen.id} onBack={back} />;
   else if (screen.t === "draft-delivery") overlay = <MobileDraftDelivery onBack={back} />;
@@ -1090,7 +1097,7 @@ function MobileAppInner() {
   else if (screen.t === "roles") overlay = can("roles.read") ? <MobileRoles onBack={back} /> : <TabLocked title="Roles" />;
   else if (screen.t === "titles") overlay = can("users.read") ? <MobileTitles onBack={back} /> : <TabLocked title="Titles" />;
   else if (screen.t === "announcements") overlay = <MobileAnnouncements onBack={back} />;
-  else if (screen.t === "inbox") overlay = <MobileInbox onBack={back} onOpen={(n) => { const doc = (n as { doc_no?: string }).doc_no; if (doc) setScreen({ t: "so-detail", docNo: doc }); }} />;
+  else if (screen.t === "inbox") overlay = <MobileInbox onBack={back} onOpen={allowed("/projects") ? (notification) => setScreen({ t: "pms", projectId: notification.project_id }) : undefined} />;
   else if (screen.t === "locked") overlay = <UrlLocked label={screen.label} onHome={leaveUrlDeadEnd} />;
   else if (screen.t === "desktop-only") overlay = <DesktopOnly path={screen.path} onHome={leaveUrlDeadEnd} />;
   else if (screen.t === "not-found") overlay = <MobileNotFound path={screen.path} onHome={leaveUrlDeadEnd} />;
