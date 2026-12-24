@@ -1,16 +1,17 @@
 /* Catalog settings for the renovation SKU Master. Groups tab: rename, reorder and
    hide the groups (a new one needs its accounts, so it is added under Accounting >
-   Item Groups). Sub-categories tab: add, rename, reorder and hide the
+   Item Groups). Sub-categories tab: add, rename, reorder, hide and delete the
    sub-categories of a group. The site-trade services filed under Service (aircon
    install, cleaning, project management) stay fixed. A Works sub-category is a site trade.
-   Hide, not delete: SKUs and documents keep the code, and a hidden one still
-   shows on the SKU that has it. Rules are checked server-side
+   Only one that nothing uses can be deleted: SKUs and documents keep the code, and a
+   hidden one still shows on the SKU that has it. Rules are checked server-side
    (backend scm/routes/renovation-catalog-settings.ts). */
 import { useState } from 'react';
-import { ArrowDown, ArrowUp, Eye, EyeOff, Plus, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Eye, EyeOff, Plus, Trash2, X } from 'lucide-react';
 import { Button } from '../../../components/Button';
 import { isFixedSub, subCategoriesOf, type CatalogGroup, type SubCategoryDef } from '../../../vendor/shared/renovation-catalog';
-import { useAddSubCategory, useRenovationCatalog, useUpdateGroup, useUpdateSubCategory, type CatalogGroupRow } from '../../../vendor/scm/lib/renovation-catalog-queries';
+import { useAddSubCategory, useDeleteSubCategory, useRenovationCatalog, useSubCategoryUses, useUpdateGroup, useUpdateSubCategory, type CatalogGroupRow } from '../../../vendor/scm/lib/renovation-catalog-queries';
+import { useConfirm } from '../../../vendor/scm/components/ConfirmDialog';
 import styles from '../Products.module.css';
 
 /* 40px: a finger-sized target on a phone (the shared iconBtn is 22px). */
@@ -23,6 +24,8 @@ export function RenovationSubCategorySettings({ initialGroup, onClose }: { initi
   const add = useAddSubCategory();
   const update = useUpdateSubCategory();
   const updateGroup = useUpdateGroup();
+  const remove = useDeleteSubCategory();
+  const confirm = useConfirm();
   const [view, setView] = useState<'groups' | 'subs'>('subs');
   const [group, setGroup] = useState<CatalogGroup>(initialGroup ?? 'WORKS');
   const [newLabel, setNewLabel] = useState('');
@@ -30,7 +33,9 @@ export function RenovationSubCategorySettings({ initialGroup, onClose }: { initi
 
   const editable = catalog.canEdit;
   const subs = subCategoriesOf(group, catalog.all);
-  const busy = add.isPending || update.isPending || updateGroup.isPending;
+  const subUses = useSubCategoryUses(editable);
+  const useTextFallback = subUses.error ? 'Could not check what uses it' : 'Checking what uses it';
+  const busy = add.isPending || update.isPending || updateGroup.isPending || remove.isPending;
   const groups = catalog.allGroups;
 
   const patch = (code: string, p: { label?: string; sortOrder?: number; active?: boolean }) =>
@@ -41,6 +46,12 @@ export function RenovationSubCategorySettings({ initialGroup, onClose }: { initi
     if (!next || next === s.label) return;
     setError(null);
     void patch(s.code, { label: next }).catch(() => {});
+  };
+
+  const deleteSubCategory = async (subCategory: SubCategoryDef) => {
+    setError(null);
+    const isConfirmed = await confirm({ title: `Delete ${subCategory.label}?`, body: 'It disappears from every sub-category list.', confirmLabel: 'Delete', danger: true });
+    if (isConfirmed) remove.mutate(subCategory.code, { onError: (deleteError) => { setError(errText(deleteError)); void subUses.refetch(); } });
   };
 
   const move = async (i: number, dir: -1 | 1) => {
@@ -176,7 +187,7 @@ export function RenovationSubCategorySettings({ initialGroup, onClose }: { initi
 
           <p className="text-[12px] text-ink-secondary">
             {catalog.canEdit
-              ? 'Hidden sub-categories stay on the SKUs that already have them, but cannot be picked for new ones. A new group is added under Accounting > Item Groups.'
+              ? 'Hidden sub-categories stay on the SKUs that already have them, but cannot be picked for new ones. One that nothing uses can be deleted. A new group is added under Accounting > Item Groups.'
               : 'You can view this list. Changing it needs permission to edit products.'}
           </p>
           {group === 'WORKS' && catalog.canEdit && (
@@ -185,7 +196,7 @@ export function RenovationSubCategorySettings({ initialGroup, onClose }: { initi
             </p>
           )}
           {catalog.query.error && (
-            <p role="alert" className="text-[12px] text-red-700">
+            <p role="alert" className="text-[12px] text-err">
               Could not load the saved list, showing the built-in one: {errText(catalog.query.error)}
             </p>
           )}
@@ -194,15 +205,16 @@ export function RenovationSubCategorySettings({ initialGroup, onClose }: { initi
             {subs.map((s, i) => {
               const hidden = s.active === false;
               const rowEditable = editable && !isFixedSub(group, s.code);
+              const subUse = subUses.data?.uses[s.code];
               return (
-                <li key={s.code} className={`flex items-center gap-2 px-3 py-2 ${hidden ? 'bg-surface-2' : ''}`}>
+                <li key={s.code} className={`flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 ${hidden ? 'bg-surface-2' : ''}`}>
                   {rowEditable ? (
                     <input
                       aria-label={`Name of ${s.label}`}
                       defaultValue={s.label}
                       key={s.label}
                       maxLength={60}
-                      className={`${styles.fieldInput} min-w-0 flex-1 ${hidden ? 'text-ink-muted' : ''}`}
+                      className={`${styles.fieldInput} min-w-0 flex-1 basis-40 ${hidden ? 'text-ink-muted' : ''}`}
                       onBlur={(e) => rename(s, e.target.value)}
                       onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
                     />
@@ -211,7 +223,7 @@ export function RenovationSubCategorySettings({ initialGroup, onClose }: { initi
                   )}
                   {hidden && <span className="rounded-full bg-surface px-2 py-0.5 text-[11px] font-semibold text-ink-secondary">Hidden</span>}
                   {rowEditable && (
-                    <>
+                    <div className="ms-auto flex shrink-0 items-center gap-2">
                       <button type="button" className={rowBtn} aria-label={`Move ${s.label} up`} disabled={busy || i === 0 || isFixedSub(group, subs[i - 1].code)} onClick={() => void move(i, -1)}>
                         <ArrowUp size={14} strokeWidth={1.75} />
                       </button>
@@ -228,8 +240,14 @@ export function RenovationSubCategorySettings({ initialGroup, onClose }: { initi
                       >
                         {hidden ? <Eye size={14} strokeWidth={1.75} /> : <EyeOff size={14} strokeWidth={1.75} />}
                       </button>
-                    </>
+                      {subUse?.canDelete ? (
+                        <button type="button" className={rowBtn} aria-label={`Delete ${s.label}`} title="Delete" disabled={busy} onClick={() => void deleteSubCategory(s)}>
+                          <Trash2 size={14} strokeWidth={1.75} />
+                        </button>
+                      ) : <span aria-hidden="true" className="w-10" />}
+                    </div>
                   )}
+                  {editable && <span className="basis-full ps-3 text-[12px] text-ink-muted">{subUse?.text ?? useTextFallback}</span>}
                 </li>
               );
             })}
@@ -251,7 +269,7 @@ export function RenovationSubCategorySettings({ initialGroup, onClose }: { initi
             </form>
           )}
           </>)}
-          {error && <p role="alert" className="text-[12px] text-red-700">{error}</p>}
+          {error && <p role="alert" className="text-[12px] text-err">{error}</p>}
         </div>
       </aside>
     </div>
