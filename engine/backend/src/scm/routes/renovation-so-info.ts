@@ -35,7 +35,7 @@ import {
   writeSoToProject,
   type SoShared,
 } from '../../services/renovation/customerProperty';
-import { cleanRoomName, cleanRoomSections, readPropertyInput, renoSoRequiredProblems, type PropertyProblem } from '../shared/renovation-property';
+import { bedroomsAsTyped, cleanRoomName, cleanRoomSections, readPropertyInput, renoSoRequiredProblems, type PropertyProblem } from '../shared/renovation-property';
 import { canonicalizeVariants } from '../shared/so-variant-rule';
 import { buildVariantSummary } from '../shared/variant-summary';
 import { variantCategoryOf } from '../lib/renovation-flow-rules';
@@ -216,7 +216,7 @@ renovationSoInfo.get('/so/:docNo', async (c: C) => {
   if (!avail.ok) return c.json(avail.body, avail.status);
   const r = await db.prepare(
     `SELECT project_id::int AS project_id, so_kind, branding, (SELECT k.brand_id::int FROM scm.reno_so_contracts k WHERE k.so_doc_no = doc_no) AS contract_brand_id, debtor_name, phone, email, address1, address2, building, unit_no, property_type, layout_label,
-            bedrooms, bathrooms, built_up_sqft::float8 AS built_up_sqft, land_area_sqft::float8 AS land_area_sqft, land_size
+            bedrooms, (to_jsonb(mfg_sales_orders) ->> 'bedrooms_text') AS bedrooms_text, bathrooms, built_up_sqft::float8 AS built_up_sqft, land_area_sqft::float8 AS land_area_sqft, land_size
        FROM scm.mfg_sales_orders WHERE doc_no = ?${activeCompanySql(c)}`,
   ).bind(c.req.param('docNo') ?? '').first<Record<string, unknown>>();
   routeTimer.lap('so-row');
@@ -240,7 +240,7 @@ renovationSoInfo.get('/so/:docNo', async (c: C) => {
       /* The project is the master record: what the order lacks comes from it, so its edit form opens filled in. */
       building: t(r.building) || t(project?.building), unitNo: t(r.unit_no) || t(project?.unitNo),
       propertyType: t(r.property_type) || t(project?.propertyType), layoutLabel: t(r.layout_label) || t(project?.layoutLabel),
-      bedrooms: t(r.bedrooms) || t(project?.bedrooms), bathrooms: t(r.bathrooms) || t(project?.bathrooms),
+      bedrooms: bedroomsAsTyped(r.bedrooms == null ? null : Number(r.bedrooms), r.bedrooms_text) || t(project?.bedroomsText), bathrooms: t(r.bathrooms) || t(project?.bathrooms),
       builtUpSqft: t(r.built_up_sqft) || t(project?.builtUpSqft),
       landAreaSqft: t(r.land_area_sqft) || t(project?.landAreaSqft), landSize: t(r.land_size) || t(project?.landSize),
     },

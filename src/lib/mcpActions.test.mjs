@@ -29,9 +29,9 @@ test('write fence: reads from the tool runner pass; a write needs the action id,
   assert.equal(A.connectorDecision({ ...base, method: 'GET', innerOk: false }), 'refuse');
   assert.equal(A.connectorDecision(base), 'write');
   assert.equal(A.connectorDecision({ ...base, path: '/api/supply-chain/engine-session/' }), 'write');
-  // A Meetings booking, even with its permit: refused (passed on to the hub, never offered).
+  // A Meetings booking with its own permit: allowed again (owner, 22 Dec 2026), and only ever armed by an Approve.
   const meet = { ...okPermit, entryId: 'meeting_book', path: '/api/meetings/meetings' };
-  assert.equal(A.connectorDecision({ ...base, path: meet.path, permit: meet }), 'refuse');
+  assert.equal(A.connectorDecision({ ...base, path: meet.path, permit: meet }), 'write');
   assert.equal(A.connectorDecision({ ...base, actionId: '' }), 'refuse');
   assert.equal(A.connectorDecision({ ...base, permit: null }), 'refuse');
   assert.equal(A.connectorDecision({ ...base, permit: { ...okPermit, userId: 'u2' } }), 'refuse', 'another person');

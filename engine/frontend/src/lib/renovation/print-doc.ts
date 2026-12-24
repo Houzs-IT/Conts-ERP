@@ -67,7 +67,7 @@ export async function printBrand(brand: BrandProfile | undefined): Promise<Print
 
 /** "Condo · 3 bed 2 bath · 1,100 sq ft" from a quotation header (mig 0116), '' when none of it is set. */
 export function propertySummary(h: Partial<DocHeader>): string {
-  const layout = h.layoutLabel || (h.bedrooms != null && h.bathrooms != null ? `${h.bedrooms} bed ${h.bathrooms} bath` : '');
+  const layout = h.layoutLabel || (h.bedrooms != null && h.bathrooms != null ? `${h.bedroomsText || h.bedrooms} bed ${h.bathrooms} bath` : '');
   const sqft = h.builtUpSqft != null ? `${Number(h.builtUpSqft).toLocaleString('en-MY')} sq ft` : '';
   return [h.propertyType, layout, sqft].filter(Boolean).join(' · ');
 }

@@ -19,7 +19,7 @@ import { keepLineCosts, previousLines, stripLineCosts } from '../lib/renovation-
 import { soDocOutOfScope } from '../lib/salesScope';
 import { activeCompanyId, companyDocPrefix } from '../lib/companyScope';
 import type { Env, Variables } from '../env';
-import { isConnFailure } from '../../db/d1-compat';
+import { isConnFailure } from '../../db/retryingSql';
 import { inRenoTx, qtyCapRefusalOf, renoDbOf, RenoError, sqlFor, type RenoDb } from '../lib/renovation-db';
 import {
   createQuotation, createTemplate, getQuotation, getTemplate, listQuotations, listTemplates, newRevision, saveRevision, saveTemplate,
@@ -560,7 +560,7 @@ renovation.post('/orders-to-sign/run', handle(FINANCE_POST, async (c) => {
   const results: Array<{ docNo: string; signed: boolean; reason: string | null }> = [];
   for (const o of ready) {
     const r = await signOrderNow(c, o.docNo);
-    results.push({ docNo: o.docNo, signed: r?.signed === true, reason: r && !r.signed ? r.reason : null });
+    results.push({ docNo: o.docNo, signed: r?.signed === true, reason: r === null ? 'It could not be read just now, or it is no longer waiting.' : r.signed ? null : r.reason });
   }
   return c.json({ results });
 }));

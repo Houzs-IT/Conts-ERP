@@ -114,6 +114,7 @@ export interface DocHeader {
   propertyType?: string;
   layoutLabel?: string;
   bedrooms?: number | null;
+  bedroomsText?: string;
   bathrooms?: number | null;
   builtUpSqft?: number | null;
   landAreaSqft?: number | null;

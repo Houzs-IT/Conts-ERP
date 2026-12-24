@@ -8,7 +8,7 @@ import { useEffect, useId, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { cn } from '../../lib/utils';
 import { PhoneInput } from '../../vendor/scm/components/PhoneInput';
-import { isLanded, parseCount, parseSqft } from '../../vendor/shared/renovation-property';
+import { isLanded, parseBedrooms, parseCount, parseSqft } from '../../vendor/shared/renovation-property';
 import type { DocHeader } from '../../lib/renovation/api';
 import { soInfoApi, useSoInfoLists } from '../projects/renovation/customerPropertyApi';
 import type { LayoutOption, ProjectShared } from '../projects/renovation/customerPropertyModel';
@@ -26,26 +26,27 @@ export function partyFromHeader(h: DocHeader): QuoteParty {
   return {
     customerName: h.customerName, customerPhone: h.customerPhone ?? '', customerEmail: h.customerEmail ?? '',
     siteAddress: h.siteAddress ?? '', building: h.building, unitNo: h.unitNo, propertyType: h.propertyType ?? '',
-    layoutLabel: h.layoutLabel ?? '', bedrooms: numText(h.bedrooms), bathrooms: numText(h.bathrooms), builtUpSqft: numText(h.builtUpSqft),
+    layoutLabel: h.layoutLabel ?? '', bedrooms: h.bedroomsText || numText(h.bedrooms), bathrooms: numText(h.bathrooms), builtUpSqft: numText(h.builtUpSqft),
     landAreaSqft: numText(h.landAreaSqft), landSize: h.landSize ?? '',
   };
 }
 
 /** The header patch for a form value, and the problems that keep it from saving. */
 export function headerFromParty(v: QuoteParty): { patch: Partial<DocHeader>; problems: string[] } {
-  const bedrooms = parseCount(v.bedrooms);
+  const { count: bedrooms, text: bedroomsText } = parseBedrooms(v.bedrooms);
   const bathrooms = parseCount(v.bathrooms);
   const sqft = parseSqft(v.builtUpSqft);
   const land = parseSqft(v.landAreaSqft);
   const problems: string[] = [];
-  if (Number.isNaN(bedrooms) || Number.isNaN(bathrooms)) problems.push('Pick the layout again: its bedroom or bathroom count is not a whole number.');
+  if (Number.isNaN(bedrooms)) problems.push('Bedrooms must be a whole number from 0 to 20, or like 1+1.');
+  if (Number.isNaN(bathrooms)) problems.push('Bathrooms must be a whole number from 0 to 20.');
   if (Number.isNaN(sqft)) problems.push('Built-up sq ft must be a number above 0, with at most 2 decimals.');
   if (Number.isNaN(land)) problems.push('Land area sq ft must be a number above 0, with at most 2 decimals.');
   return {
     patch: {
       customerName: v.customerName, customerPhone: v.customerPhone, customerEmail: v.customerEmail.trim(), siteAddress: v.siteAddress,
       building: v.building, unitNo: v.unitNo, propertyType: v.propertyType, layoutLabel: v.layoutLabel,
-      bedrooms: Number.isNaN(bedrooms) ? null : bedrooms, bathrooms: Number.isNaN(bathrooms) ? null : bathrooms,
+      bedrooms: Number.isNaN(bedrooms) ? null : bedrooms, bedroomsText, bathrooms: Number.isNaN(bathrooms) ? null : bathrooms,
       builtUpSqft: Number.isNaN(sqft) ? null : sqft,
       landAreaSqft: Number.isNaN(land) ? null : land, landSize: v.landSize.trim(),
     },
@@ -61,7 +62,7 @@ export function partyFromProject(v: QuoteParty, p: ProjectShared): QuoteParty {
     customerName: pick(v.customerName, p.customerName), customerPhone: pick(v.customerPhone, p.customerPhone),
     customerEmail: pick(v.customerEmail, p.customerEmail), siteAddress: pick(v.siteAddress, site), building: pick(v.building, p.building),
     unitNo: pick(v.unitNo, p.unitNo), propertyType: pick(v.propertyType, p.propertyType), layoutLabel: pick(v.layoutLabel, p.layoutLabel),
-    bedrooms: pick(v.bedrooms, numText(p.bedrooms)), bathrooms: pick(v.bathrooms, numText(p.bathrooms)), builtUpSqft: pick(v.builtUpSqft, numText(p.builtUpSqft)),
+    bedrooms: pick(v.bedrooms, p.bedroomsText || numText(p.bedrooms)), bathrooms: pick(v.bathrooms, numText(p.bathrooms)), builtUpSqft: pick(v.builtUpSqft, numText(p.builtUpSqft)),
     landAreaSqft: pick(v.landAreaSqft, numText(p.landAreaSqft)), landSize: pick(v.landSize, p.landSize ?? ''),
   };
 }

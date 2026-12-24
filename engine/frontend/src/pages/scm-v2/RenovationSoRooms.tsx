@@ -19,6 +19,7 @@ import { ArrowDown, ArrowRightLeft, ArrowUp, GripVertical, LayoutGrid, Plus, Tra
 import { cn } from '../../lib/utils';
 import { RenovationLineHead, renovationLineStyles } from '../../vendor/scm/components/renovationSoLineCompact';
 import { useConfirm } from '../../vendor/scm/components/ConfirmDialog';
+import { parseBedrooms } from '../../vendor/shared/renovation-property';
 import { generateRooms, groupRoomRows, moveRoom, nextRoomName, renameRoom, type DropPlace } from '../renovation/roomSections';
 
 /** One line: its key, its saved room, and how to draw it given its number in the order shown (0-based).
@@ -354,8 +355,8 @@ export function RenovationSoRooms({ rooms, onRoomsChange, rows, onRowRoom, onRow
 
 /** The order's layout for the rooms, from the Order information block (null when not chosen). */
 export function roomLayoutOf(v: { layoutLabel: string; bedrooms: string; bathrooms: string }): RoomLayout | null {
-  const b = Number(v.bedrooms);
+  const b = parseBedrooms(v.bedrooms).count;
   const t = Number(v.bathrooms);
-  if (v.bedrooms === '' || v.bathrooms === '' || !Number.isInteger(b) || !Number.isInteger(t)) return null;
+  if (b === null || v.bathrooms === '' || !Number.isInteger(b) || !Number.isInteger(t)) return null;
   return { label: v.layoutLabel || `${b} bed ${t} bath`, bedrooms: b, bathrooms: t };
 }

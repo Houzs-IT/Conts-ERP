@@ -218,7 +218,7 @@ export function blockFromQuote(h: DocHeader, projectId: number | null): Customer
     ...EMPTY_CUSTOMER_PROPERTY, salespersonId: h.salespersonId ?? '', state: h.state ?? '', city: h.city ?? '', postcode: h.postcode ?? '', country: h.country ?? '',
     salesLocation: h.salesLocation ?? '', projectId, customerName: h.customerName, customerPhone: h.customerPhone ?? '', customerEmail: h.customerEmail ?? '',
     address1, address2: rest.join('\n'), building: h.building, unitNo: h.unitNo, propertyType: h.propertyType ?? '', layoutLabel: h.layoutLabel ?? '',
-    bedrooms: numText(h.bedrooms), bathrooms: numText(h.bathrooms), builtUpSqft: numText(h.builtUpSqft), landAreaSqft: numText(h.landAreaSqft), landSize: h.landSize ?? '',
+    bedrooms: h.bedroomsText || numText(h.bedrooms), bathrooms: numText(h.bathrooms), builtUpSqft: numText(h.builtUpSqft), landAreaSqft: numText(h.landAreaSqft), landSize: h.landSize ?? '',
   };
 }
 
