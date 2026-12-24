@@ -802,8 +802,9 @@ export const UNIT_SQL = `
 const CONTRACT_COLS = `c.id, c.unit_id, c.revenue_model, c.model, c.management_fee_pct, c.grr_amount, c.starts_on, c.ends_on, c.minimum_guarantee,
                c.guarantee_starts_on, c.guarantee_ends_on, c.misc_charges, c.tenant_name, c.agent_fee_pct, c.minimum_guarantee_annual,
                (to_jsonb(c)->>'not_renewed')::int AS not_renewed, to_jsonb(c)->>'rent_collected_by' AS rent_collected_by, to_jsonb(c)->>'tenant_pays' AS tenant_pays`;
-const contractsByUnit = (rows: readonly ContractRow[]): Map<string, ContractRow[]> => {
-  const of = new Map<string, ContractRow[]>();
+/** Rows by their unit, each unit's in the order they came. */
+const byUnit = <T extends { unit_id: string }>(rows: readonly T[]): Map<string, T[]> => {
+  const of = new Map<string, T[]>();
   for (const c of rows) { const l = of.get(c.unit_id); if (l) l.push(c); else of.set(c.unit_id, [c]); }
   return of;
 };
@@ -815,7 +816,7 @@ export async function loadUnits(q: Query): Promise<UnitRow[]> {
     q<UnitRow>(UNIT_SQL),
     q<ContractRow>(`SELECT ${CONTRACT_COLS} FROM owner_contracts c WHERE c.unit_id IS NOT NULL ORDER BY c.starts_on DESC, c.created_at DESC`),
   ]);
-  const historyOf = contractsByUnit(contracts);
+  const historyOf = byUnit(contracts);
   return units.map(u => ({ ...u, history: historyOf.get(u.id) ?? [] }));
 }
 
@@ -920,7 +921,7 @@ export async function loadInputs(q: Query, from: string, toExclusive: string, sc
       rent: l.frozen.rent ?? null,
     });
   }
-  const historyOf = contractsByUnit(history);
+  const historyOf = byUnit(history);
   const piecesOf = new Map<string, PaymentPiece[]>();
   for (const p of pieces) { const l = piecesOf.get(p.reservation_id); if (l) l.push(p); else piecesOf.set(p.reservation_id, [p]); }
   const moveOf = new Map((loaded.moves ?? []).map(m => [m.reservation_id, m]));
@@ -972,8 +973,9 @@ export function computeMonth(month: string, inputs: Inputs, settings: { defaultF
   const byOwner = new Map<string, UnitRow[]>();
   for (const u of inputs.units) { const l = byOwner.get(u.owner_id); if (l) l.push(u); else byOwner.set(u.owner_id, [u]); }
   const start = `${month}-01`, endEx = monthEndExclusive(month);
-  const stays = inputs.stays.filter(s => s.check_in < endEx && s.check_out > start);
-  const costs = inputs.costs.filter(c => deductMonthOf(c) === month);
+  // Each unit is handed its own rows, so a month does not read every row again for every unit.
+  const staysOf = byUnit(inputs.stays.filter(s => s.check_in < endEx && s.check_out > start));
+  const costsOf = byUnit(inputs.costs.filter(c => deductMonthOf(c) === month));
   const out: UnitMonth[] = [];
   for (const [ownerId, units] of byOwner) {
     const asOf = units.map(u => unitForMonth(u, month));
@@ -998,7 +1000,7 @@ export function computeMonth(month: string, inputs: Inputs, settings: { defaultF
       const key = `${u.id}|${month}`;
       const ownerNights = (inputs.ownerStays ?? []).filter(s => s.unit_id === u.id)
         .reduce((n, s) => n + nightsInWindow(ymd(s.check_in), ymd(s.check_out), start, endEx), 0);
-      out.push(computeUnitMonth(month, u, termsFor(u, settings.defaultFeePct), stays, costs, adj, settings.miscMonthly, inputs.frozen?.get(key), inputs.deductions?.get(key), ownerNights));
+      out.push(computeUnitMonth(month, u, termsFor(u, settings.defaultFeePct), staysOf.get(u.id) ?? [], costsOf.get(u.id) ?? [], adj, settings.miscMonthly, inputs.frozen?.get(key), inputs.deductions?.get(key), ownerNights));
     }
   }
   return out;
