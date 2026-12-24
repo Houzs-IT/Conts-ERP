@@ -407,7 +407,7 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
             <div><Button size="sm" variant="tertiary" onClick={reviewing.onBack}>Back to the list</Button></div>
           </ClaimSection>
         ) : editing ? (
-          <ClaimSection title={`Changing ${editing.requestNo}`} hint={editing.status === 'REJECTED' ? `Rejected${editing.decidedBy ? ` by ${editing.decidedBy}` : ''}` : 'Withdrawn'}>
+          <ClaimSection title={`Changing ${editing.requestNo}`} hint={editing.status === 'REJECTED' ? `Rejected${editing.decidedBy ? ` by ${editing.decidedBy}` : ''}` : editing.status === 'WITHDRAWN' ? 'Withdrawn' : 'Waiting for finance: sending saves your changes'}>
             {editing.reason && <Problem text={editing.reason} />}
             <RowHelp>Change what is wrong and send it again. It keeps its number, and finance sees it again.</RowHelp>
             {onCancelEdit && <div><Button size="sm" variant="tertiary" onClick={onCancelEdit}>Keep it as it is</Button></div>}
@@ -501,7 +501,7 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
         {problem && <div role="alert" className={cx('px-3 py-2 rounded-control text-copy', TONE.critical.bg, TONE.critical.text)}>{problem}</div>}
         <div className={FORM_FOOTER}>
           {reviewing && <Button variant="secondary" disabled={busy} onClick={() => setIsSendingBack(true)}>Send back</Button>}
-          <Button variant="primary" loading={busy} disabled={reading} disabledReason="Reading the papers first." onClick={() => void send()}>{claim ? 'Hand in' : editing ? 'Send to finance again' : 'Send to finance'}</Button>
+          <Button variant="primary" loading={busy} disabled={reading} disabledReason="Reading the papers first." onClick={() => void send()}>{claim ? 'Hand in' : editing ? (editing.status === 'SUBMITTED' || editing.status === 'RENO_REVIEW' ? 'Save changes' : 'Send to finance again') : 'Send to finance'}</Button>
         </div>
       </Card>
       {reviewing && (
@@ -538,6 +538,9 @@ function Files({ r, hrefOf = receiptFileHref }: { r: { id: string; files: ClaimF
 
 /* One paid through an AP invoice is changed on the invoice by finance, not withdrawn (chew, 15 Nov 2026). */
 const canWithdraw = (q: PaymentRequest) => (q.status === 'SUBMITTED' || q.status === 'RENO_REVIEW') && q.vouchers.length === 0 && !onBill(q);
+/* Changed while it still waits, in one step, no withdraw first (staff, 24 Dec 2026). One made from utility bills is
+   changed on Utility bills, where its bills are. */
+const canEditWaiting = (q: PaymentRequest) => canWithdraw(q) && !q.fromBills;
 
 const canDeleteReceipt = (receipt: Receipt) => receipt.status === 'HANDED_IN';
 
@@ -616,6 +619,21 @@ function Papers({ files, hrefOf, title = 'Papers' }: { files: ClaimFile[]; hrefO
   );
 }
 
+/** What finance attached to the payment (the bank slip, the receipt), to open or download once it is paid (staff,
+ *  24 Dec 2026). Nothing shows until finance has attached something. */
+function PaidPapers({ requestId }: { requestId: string }) {
+  const paid = useApi<{ files: Array<{ id: string; name: string; mime: string; pvNumber: string }> }>(`/claims/requests/${requestId}/paid-files`);
+  const files = paid.data?.files ?? [];
+  if (files.length === 0) return paid.loading ? null : <p className="m-0 text-meta text-muted-ink">No payment proof attached yet. Finance adds the bank slip or receipt to the payment voucher.</p>;
+  return (
+    <Papers
+      title="Payment proof from finance"
+      files={files.map(f => ({ id: f.id, fileName: `${f.pvNumber} · ${f.name}`, mime: f.mime }))}
+      hrefOf={fileId => `/api/claims/requests/${requestId}/paid-files/${fileId}`}
+    />
+  );
+}
+
 function WrappedFact({ text }: { text: string }) {
   return <span className="whitespace-normal [overflow-wrap:anywhere]">{text}</span>;
 }
@@ -658,6 +676,7 @@ function RequestDetail({ request, onClose, onWithdraw, onEdit, onBalance }: { re
   return (
     <Modal title={`Request ${request.requestNo}`} eyebrow="My claims" size="md" onClose={onClose}
       footer={<>
+        {canEditWaiting(request) && <Button variant="primary" icon={<Icon name="Pencil" size="sm" />} onClick={onEdit}>Edit</Button>}
         {canWithdraw(request) && <Button variant="tertiary" className="mr-auto" icon={<Icon name="Undo2" size="sm" />} onClick={onWithdraw}>Withdraw</Button>}
         {canResubmit(request) && <Button variant="primary" className="mr-auto" icon={<Icon name="Pencil" size="sm" />} onClick={onEdit}>Edit and resubmit</Button>}
         {canAskBalance(request) && <Button variant="primary" className="mr-auto" icon={<Icon name="Send" size="sm" />} onClick={onBalance}>Ask for the balance</Button>}
@@ -690,8 +709,9 @@ function RequestDetail({ request, onClose, onWithdraw, onEdit, onBalance }: { re
       )}
       {request.note && <NoteBlock text={request.note} />}
       <Papers files={request.files} hrefOf={fileId => requestFileHref(request.id, fileId)} />
+      {request.vouchers.some(v => v.status !== 'CANCELLED') && <PaidPapers requestId={request.id} />}
       {request.status === 'RENO_REVIEW' && <p className="m-0 text-meta text-muted-ink">Waiting for the renovation reviewer before finance sees it.</p>}
-      {canWithdraw(request) && <p className="m-0 text-meta text-muted-ink">Finance has not started paying it, so you can still withdraw it.</p>}
+      {canWithdraw(request) && <p className="m-0 text-meta text-muted-ink">Finance has not started paying it, so you can still change it (Edit) or withdraw it.</p>}
       {canResubmit(request) && <p className="m-0 text-meta text-muted-ink">Change what is wrong and send it again. It keeps its number.</p>}
       {fixOnUtilityBills(request) && <p className="m-0 text-meta text-muted-ink">Made from utility bills: fix the bills on Utility bills, then use Send again there.</p>}
       {canAskBalance(request) && <p className="m-0 text-meta text-muted-ink">The deposit is paid. Ask for the balance ({rm(balanceSen(request))}) when the work is done: nothing to fill in again.</p>}
@@ -780,7 +800,10 @@ function Mine({ month, onMonthChange, onHandIn, onEdit }: { month: string; onMon
     {
       key: 'act', label: '', value: () => '', phone: 'action', noExport: true, align: 'right', width: 190,
       render: q => (canWithdraw(q) ? (
-        <Button variant="secondary" size="sm" icon={<Icon name="Undo2" size="sm" />} onClick={e => { e.stopPropagation(); setWithdraw(q); }}>Withdraw</Button>
+        <span className="inline-flex gap-1">
+          {canEditWaiting(q) && <Button variant="secondary" size="sm" icon={<Icon name="Pencil" size="sm" />} onClick={e => { e.stopPropagation(); onEdit(q); }}>Edit</Button>}
+          <Button variant="secondary" size="sm" icon={<Icon name="Undo2" size="sm" />} onClick={e => { e.stopPropagation(); setWithdraw(q); }}>Withdraw</Button>
+        </span>
       ) : canResubmit(q) ? (
         <Button variant="secondary" size="sm" icon={<Icon name="Pencil" size="sm" />} onClick={e => { e.stopPropagation(); onEdit(q); }}>Edit and resubmit</Button>
       ) : canAskBalance(q) ? (
