@@ -295,42 +295,42 @@ renovationCatalogSettings.patch('/sub-categories/:code', async (c) => {
   return c.json({ ok: true });
 });
 
-renovationCatalogSettings.get('/sub-categories/uses', async (c) => {
-  if (!canWriteScmConfig(c)) return refuse(c, 403, 'forbidden', 'You cannot change the catalog.');
+renovationCatalogSettings.get('/sub-categories/uses', async (context) => {
+  if (!canWriteScmConfig(context)) return refuse(context, 403, 'forbidden', 'You cannot change the catalog.');
   try {
-    const [all, usesByCode] = await Promise.all([loadSubCategories(c.get('supabase')), loadSubCategoryUses(c.env)]);
+    const [all, usesByCode] = await Promise.all([loadSubCategories(context.get('supabase')), loadSubCategoryUses(context.env)]);
     const uses = Object.fromEntries(all.map((subCategory) => {
       const block = subCategoryDeleteBlock(subCategory, all, usesByCode.get(subCategory.code) ?? []);
       return [subCategory.code, { text: block?.rowText ?? 'Empty', canDelete: block === null }];
     }));
-    return c.json({ uses });
+    return context.json({ uses });
   } catch (loadError) {
-    return c.json({ error: 'load_failed', message: (loadError as Error).message }, 500);
+    return context.json({ error: 'load_failed', message: (loadError as Error).message }, 500);
   }
 });
 
-renovationCatalogSettings.delete('/sub-categories/:code', async (c) => {
-  if (!canWriteScmConfig(c)) return refuse(c, 403, 'forbidden', 'You cannot change the catalog.');
-  const code = c.req.param('code').toUpperCase();
-  const sb = c.get('supabase');
+renovationCatalogSettings.delete('/sub-categories/:code', async (context) => {
+  if (!canWriteScmConfig(context)) return refuse(context, 403, 'forbidden', 'You cannot change the catalog.');
+  const code = context.req.param('code').toUpperCase();
+  const sb = context.get('supabase');
   let all: SubCategoryDef[];
   let usesByCode: Map<string, string[]>;
   try {
-    [all, usesByCode] = await Promise.all([loadSubCategories(sb), loadSubCategoryUses(c.env)]);
+    [all, usesByCode] = await Promise.all([loadSubCategories(sb), loadSubCategoryUses(context.env)]);
   } catch (loadError) {
-    return c.json({ error: 'load_failed', message: (loadError as Error).message }, 500);
+    return context.json({ error: 'load_failed', message: (loadError as Error).message }, 500);
   }
   const target = all.find((s) => s.code === code);
-  if (!target) return refuse(c, 404, 'not_found', 'That sub-category does not exist.');
+  if (!target) return refuse(context, 404, 'not_found', 'That sub-category does not exist.');
   const block = subCategoryDeleteBlock(target, all, usesByCode.get(code) ?? []);
-  if (block) return refuse(c, block.status, block.error, block.message);
+  if (block) return refuse(context, block.status, block.error, block.message);
 
   const { error } = await sb.from('product_sub_categories').delete().eq('code', code);
   if (error) {
-    if (error.code === '23503') return refuse(c, 409, 'in_use', `"${target.label}" cannot be deleted. Something started using it just now.`);
-    return c.json({ error: 'save_failed', message: error.message }, 500);
+    if (error.code === '23503') return refuse(context, 409, 'in_use', `"${target.label}" cannot be deleted. Something started using it just now.`);
+    return context.json({ error: 'save_failed', message: error.message }, 500);
   }
-  return c.json({ ok: true });
+  return context.json({ ok: true });
 });
 
 const cleanUomCode = (v: unknown): string | null => {
