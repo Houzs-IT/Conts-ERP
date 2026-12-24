@@ -29,11 +29,19 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   if (!session) return response!;
   if (isFieldRole(session.role)) return json({ today: 0, cleaning: 0, maintenance: 0, inbox: 0, reviews: 0, statements: 0, channels: { units: 0, lastSentAt: null, failed: 0 }, alerts: [] });
 
+  // Each count and alert follows the role's level for the area it points into, so nobody is shown a count of
+  // records they cannot open or an alert whose link answers "no access".
+  const lv = await levelsFor(env, session);
+  const sees = (area: string) => session.role === 'management' || lv[area] !== 'none';
+  // Only those who open the company ledger see its Payment requests entry, so only they are asked for its count. The
+  // engine is asked now and answers while the database counts below are read: the menu waits for the slower of the two.
+  const paymentRequestsAsked = sees('ledger') ? paymentRequestsWaiting(env, session) : Promise.resolve(0);
+
   // Maintenance counts what waits for the office (Maintenance > Waiting for office, the task flow's step 3), not every
   // open job: the technicians pick those up themselves.
   const office = await officeWaitingSql(env);
   // Every menu load and every open tab once a minute asks this: the four reads go out together, not one after another.
-  const [c, ch, approvals, approvalsOn, lv, rv] = await Promise.all([one<{ today: number; cleaning: number; overdue: number; maintenance: number; inbox: number; statements: number; payouts_failed: number; payouts_pending: number; mail_failed: number }>(env, `
+  const [c, ch, approvals, approvalsOn, rv] = await Promise.all([one<{ today: number; cleaning: number; overdue: number; maintenance: number; inbox: number; statements: number; payouts_failed: number; payouts_pending: number; mail_failed: number }>(env, `
     SELECT
       (SELECT count(*)::int FROM reservations r WHERE ${LIVE_STAY_SQL('r')} AND r.check_in = to_char(now() AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD'))
         + (SELECT count(*)::int FROM reservations r WHERE ${LIVE_STAY_SQL('r')} AND r.check_out = to_char(now() AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD')) AS today,
@@ -52,7 +60,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     SELECT (SELECT count(DISTINCT unit_id)::int FROM channex_channels) AS units,
            (SELECT max(called_at) FROM channex_calls WHERE status BETWEEN 200 AND 299) AS last_sent,
            (SELECT count(*)::int FROM channex_outbox o WHERE o.status = 'failed' AND o.unit_id IN (SELECT unit_id FROM channex_channels)) AS failed`),
-    waitingCount(env, session), approvalsEnabled(env), levelsFor(env, session),
+    waitingCount(env, session), approvalsEnabled(env),
     // Its own read, so a database without migration 0203 (guest_reviews) still gets every other count.
     one<{ reviews_reply: number; reviews_due: number }>(env, `SELECT
       (SELECT count(*)::int FROM reviews WHERE reply IS NULL) AS reviews_reply,
@@ -64,12 +72,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const overdueCleanCount = (await overdueCleans(env, Date.now())).length;
   const channels = { units: ch?.units ?? 0, lastSentAt: ch?.last_sent ?? null, failed: ch?.failed ?? 0 };
   const n = { ...c!, overdue: c!.overdue + overdueCleanCount };
-  // Each count and alert follows the role's level for the area it points into, so nobody is shown a count of
-  // records they cannot open or an alert whose link answers "no access".
-  const sees = (area: string) => session.role === 'management' || lv[area] !== 'none';
   const money = sees('finance');
-  // Only those who open the company ledger see its Payment requests entry, so only they are asked for its count.
-  const paymentRequests = sees('ledger') ? await paymentRequestsWaiting(env, session) : 0;
   const ops = sees('operations'), cleans = sees('cleaning'), repairs = sees('maintenance');
   const inbox = sees('comms') ? n.inbox : 0, sync = sees('integrations');
   // Reviews: reviews waiting for a reply plus Airbnb guests still to be reviewed inside the window.
@@ -97,6 +100,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       WHERE user_id = ? AND tier = 'high' AND armed_at IS NOT NULL AND used_at IS NULL AND expires_at > ?`, session.userId, nowIso()).catch(() => null))?.n ?? 0);
   add(aiApprovals > 0, { key: 'ai_approvals', tone: 'warning', count: aiApprovals, title: `${plural(aiApprovals, 'AI action')} waiting for your approval`, body: 'Proposed in your AI app; nothing happens until you approve it here.', target: '/system/ai-connector?approvals=1' });
 
+  const paymentRequests = await paymentRequestsAsked;
   // Today counts the day's check-ins and checkouts; Cleaning counts the open clean jobs up to today (carried-over ones included).
   return json({
     channels, today: ops ? n.today : 0, reviews, cleaning: cleans ? n.cleaning : 0, maintenance: repairs ? n.maintenance : 0, inbox,
