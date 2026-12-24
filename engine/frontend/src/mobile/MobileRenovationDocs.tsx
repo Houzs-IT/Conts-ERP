@@ -48,7 +48,8 @@ export function MobileRenovationDocs({ onBack }: { onBack: () => void }) {
               <Route path="/scm/renovation/contracts/:docNo" element={<RenovationSalesOrder />} />
               <Route path="/scm/renovation/variation-orders/:id" element={<VariationOrderEditor />} />
               <Route path="/scm/renovation/settings" element={<RenovationSettings />} />
-              <Route path="*" element={<Navigate to="/scm/renovation/quotations" replace />} />
+              <Route path="/scm/renovation/*" element={<Navigate to="/scm/renovation/quotations" replace />} />
+              <Route path="*" element={null} />
             </Routes>
           </Suspense>
           </MobileCrashBoundary>

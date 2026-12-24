@@ -41,6 +41,9 @@ export type MobileRoute =
   | { t: "so-detail"; docNo: string }
   /** Deep link to one production order. */
   | { t: "production-detail"; id: string }
+  | { t: "record-detail"; list: string; label: string; id: string }
+  | { t: "project"; projectId: number }
+  | { t: "service-case"; caseId: number }
   /** A real destination that this user's position may not open. */
   | { t: "locked"; label: string }
   /** No mobile screen exists for this path. The honest dead end. */
@@ -49,6 +52,34 @@ export type MobileRoute =
   | { t: "not-found"; path: string };
 
 export type MobileDestination = { to: string; label: string };
+
+const RECORD_PATH = /^(\/scm\/(?:purchase-orders|grns|delivery-orders|sales-invoices))\/([0-9a-f-]{36})$/;
+const PROJECT_PATH = /^\/(?:renovation\/)?projects\/(\d+)$/;
+const SERVICE_CASE_PATH = /^\/assr\/(\d+)$/;
+
+function resolveRecordRoute(
+  path: string,
+  visible: readonly MobileDestination[],
+  allKnown: readonly MobileDestination[],
+): MobileRoute | null {
+  const openWhenListIsVisible = (list: string, open: (label: string) => MobileRoute): MobileRoute | null => {
+    const namesList = (destination: MobileDestination): boolean => mobileDestinationMatches(list, destination.to);
+    const visibleList = visible.find(namesList);
+    if (visibleList) return open(visibleList.label);
+    const knownList = allKnown.find(namesList);
+    return knownList ? { t: "locked", label: knownList.label } : null;
+  };
+  const record = RECORD_PATH.exec(path);
+  if (record) {
+    const [, list, id] = record;
+    return openWhenListIsVisible(list, (label) => ({ t: "record-detail", list, label, id }));
+  }
+  const project = PROJECT_PATH.exec(path);
+  if (project) return openWhenListIsVisible("/projects", () => ({ t: "project", projectId: Number(project[1]) }));
+  const serviceCase = SERVICE_CASE_PATH.exec(path);
+  if (serviceCase) return openWhenListIsVisible("/assr", () => ({ t: "service-case", caseId: Number(serviceCase[1]) }));
+  return null;
+}
 
 /** Segments after /scm/sales-orders/ that are NOT a document number. Each is a
  *  desktop-only creation flow or a destination of its own, so treating one as a
@@ -159,6 +190,9 @@ export function resolveMobileRoute(
       return { t: "not-found", path };
     }
   }
+
+  const recordRoute = resolveRecordRoute(path, visible, allKnown);
+  if (recordRoute) return recordRoute;
 
   return isKnownStaffLocation(path)
     ? { t: "desktop-only", path }
