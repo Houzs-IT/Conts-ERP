@@ -25,6 +25,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client, untyped throughout the acc layer */
 import { payBackBank, savedBanksOf } from '../../conts/petty-cash-routes';
 import { withTargetLabels } from '../../conts/claims-lines';
+import { requestOfParts, splitBillsOf } from '../../conts/request-bills';
 import { staffNames } from '../../conts/petty-cash-store';
 import { staffEmailsOf } from '../../conts/staff-emails';
 import { scopeToCompany, activeCompanyId, type CompanyScopeCtx } from '../lib/companyScope';
@@ -218,8 +219,10 @@ export async function voucherSources(
     if (!apLines.ok) throw new Error(apLines.reason);
     /* The payment requests: named on the voucher or its lines, or the request an AP invoice it pays was made from. */
     const requestIds = once([...rows.map((r) => r.payment_request_id), ...lines.rows.map((l) => l.payment_request_id)]);
+    /* A bill that is half of a split request: the request too, whichever half it names itself (request-bills.ts). */
+    const partOf = await requestOfParts(sb, apIds);
     const [byId, byBill] = await Promise.all([
-      inHundreds(requestIds, (batch) => scopeToCompany(sb.from('payment_requests').select('id, ap_invoice_id, wanted_on, requester_user_id'), c).in('id', batch)),
+      inHundreds(once([...requestIds, ...partOf.values()]), (batch) => scopeToCompany(sb.from('payment_requests').select('id, ap_invoice_id, wanted_on, requester_user_id'), c).in('id', batch)),
       inHundreds(apIds, (batch) => scopeToCompany(sb.from('payment_requests').select('id, ap_invoice_id, wanted_on, requester_user_id'), c).in('ap_invoice_id', batch)),
     ]);
     if (!byId.ok || !byBill.ok) throw new Error(byId.ok ? (byBill as { reason: string }).reason : byId.reason);
@@ -227,6 +230,7 @@ export async function voucherSources(
     const requestsOf = (r: { id: string; payment_request_id?: unknown }) => {
       const mine = new Set(once([r.payment_request_id, ...lines.rows.filter((l) => l.pv_id === r.id).map((l) => l.payment_request_id)]));
       const bills = new Set(once(allocations.rows.filter((a) => a.pv_id === r.id).map((a) => a.ap_invoice_id)));
+      for (const bill of bills) if (partOf.has(bill)) mine.add(partOf.get(bill)!);
       return requests.filter((q) => mine.has(String(q.id)) || (q.ap_invoice_id != null && bills.has(String(q.ap_invoice_id))));
     };
     const wantedOf = (r: { id: string; payment_request_id?: unknown }): string | null =>
@@ -325,7 +329,8 @@ export async function pvIdsMatching(sb: any, c: CompanyScopeCtx, rawTerm: string
     const requestIds = ids(requests).slice(0, 300);
     const claimIds = ids(claims).slice(0, 300);
     const floatIds = ids(floatsByWho.data);
-    const apIds = once([...ids(requests, 'ap_invoice_id'), ...ids(apByUnit.data, 'invoice_id'), ...ids(apByProject.data, 'invoice_id')]).slice(0, 300);
+    const splitIds = [...(await splitBillsOf(sb, requestIds)).values()].flat().map((b) => b.id);
+    const apIds = once([...ids(requests, 'ap_invoice_id'), ...splitIds, ...ids(apByUnit.data, 'invoice_id'), ...ids(apByProject.data, 'invoice_id')]).slice(0, 300);
     const [pvByRequest, lineByRequest, pvByClaim, lineByClaim, pvByFloat, allocByAp] = await Promise.all([
       requestIds.length ? scoped('payment_vouchers', 'id').in('payment_request_id', requestIds).limit(1000) : none,
       requestIds.length ? scoped('payment_voucher_lines', 'pv_id').in('payment_request_id', requestIds).limit(2000) : none,
@@ -446,8 +451,10 @@ export async function pvIdsDueOn(sb: any, c: CompanyScopeCtx, on: string): Promi
     .eq('wanted_on', on).order('id').range(f, t));
   if (due.error) return { ids: [], error: due.error.message };
   const requestIds = once((due.data ?? []).map((r) => r.id));
-  const apIds = once((due.data ?? []).map((r) => r.ap_invoice_id));
   if (requestIds.length === 0) return { ids: [], error: null };
+  let splitIds: string[];
+  try { splitIds = [...(await splitBillsOf(sb, requestIds)).values()].flat().map((b) => b.id); } catch (e) { return { ids: [], error: (e as Error).message }; }
+  const apIds = once([...(due.data ?? []).map((r) => r.ap_invoice_id), ...splitIds]);
   const [headers, lines, allocations] = await Promise.all([
     inHundreds(requestIds, (batch) => scopeToCompany(sb.from('payment_vouchers').select('id'), c).in('payment_request_id', batch)),
     inHundreds(requestIds, (batch) => scopeToCompany(sb.from('payment_voucher_lines').select('pv_id'), c).in('payment_request_id', batch)),

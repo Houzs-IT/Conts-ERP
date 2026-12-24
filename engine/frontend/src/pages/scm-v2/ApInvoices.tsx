@@ -45,6 +45,7 @@ import {
 import { fileToBase64, PV_FILE_ACCEPT, useExtractBills, type PvFilePayload, type BillExtraction, type VendorMemory } from '../../vendor/scm/lib/payment-voucher-queries';
 import { requestFileUrl } from '../../conts/claimsQueries';
 import { fillFromPapers, type ReadBill } from '../../conts/requestBillRead';
+import { SplitApInvoiceForm, splitHalves, type SplitBillInput, type SplitHalf } from '../../conts/SplitApInvoiceForm';
 import { takePvFiles } from '../../vendor/scm/lib/pv-file-handoff';
 import { generateApListingPdf } from '../../vendor/scm/lib/ap-invoice-listing-pdf';
 import { DocFilesCard } from '../../vendor/scm/components/DocFilesCard';
@@ -121,6 +122,8 @@ export type RequestForBill = {
   lines: Array<{ id?: string; description: string | null; amountSen: number; department: string; projectId: number | null; unitId: string | null; subDepartmentId?: string | null }>;
   /** Its papers: read by the bill reader when the form opens (chew, 16 Nov 2026). */
   files?: Array<{ id: string; fileName: string; mime: string }>;
+  /** Split into two bills before and one of them cancelled: this makes that one again, beside the bill still standing. */
+  second?: { invoiceNumber: string; totalSen: number; askedSen: number };
 };
 /** The total a deposit was asked against, from the note its form writes ("Deposit 50% of RM 1,580.00"); null when it
  *  says none (as the engine reads it: conts/request-ap-invoice.ts quoteTotalOfNote). */
@@ -168,6 +171,9 @@ type FormState = {
   mode: ApFormMode; initial: ApFormValues; invoiceId?: string; invoiceNumber?: string; posted?: boolean; paidSen?: number;
   /** Opened from a payment request: which, and where it is in the line of them ("2 of 3"). */
   fromRequest?: { request: RequestForBill; n: number; of: number };
+  /** The request booked as two bills (finance, 24 Dec 2026), or as the missing one of two; 'reading' while each one's
+   *  papers are read. */
+  split?: readonly SplitHalf[] | 'reading';
   /** A bill handed over from the pile page: its read pages and the reader's sentence. */
   scan?: { files: PvFilePayload[]; note: string };
 };
@@ -264,8 +270,8 @@ export const ApInvoices = () => {
   const [reading, setReading] = useState<string | null>(null);
   /* The request's papers, read as Scan bill reads one bill (its pages together); null when there are none or they
      cannot be read — the form then opens as the request filled it. */
-  const readPapers = async (r: RequestForBill): Promise<ReadBill | null> => {
-    const papers = (r.files ?? []).filter((f) => PV_FILE_ACCEPT.split(',').includes(f.mime)).slice(0, 8);
+  const readPapers = async (r: RequestForBill, only?: readonly string[]): Promise<ReadBill | null> => {
+    const papers = (r.files ?? []).filter((f) => !only || only.includes(f.id)).filter((f) => PV_FILE_ACCEPT.split(',').includes(f.mime)).slice(0, 8);
     if (papers.length === 0) return null;
     try {
       const files = await Promise.all(papers.map(async (f) => {
@@ -282,6 +288,11 @@ export const ApInvoices = () => {
     const [first, ...rest] = list;
     setRequestQueue(rest);
     if (!first) { setForm(null); return; }
+    if (first.second) {
+      const values = { ...formFromRequest(first), description: `Payment request ${first.requestNo}${first.note ? ` — ${first.note}` : ''}` };
+      setForm({ mode: 'new', initial: values, fromRequest: { request: first, n: of - rest.length, of }, split: [{ values, fileIds: [] }] });
+      return;
+    }
     const missingSupplier = !first.supplierId ? ` Paid to "${first.payeeName}" as typed: choose the supplier.` : '';
     let initial = formFromRequest(first);
     let note = `From ${first.requestNo}: choose each line's account, then save.${missingSupplier}`;
@@ -299,6 +310,26 @@ export const ApInvoices = () => {
     }
     note += quoteNote(first);
     setForm({ mode: 'new', initial, fromRequest: { request: first, n: of - rest.length, of }, scan: { files: [], note } });
+  };
+  /* Split into 2 (finance, 24 Dec 2026): each invoice's own papers read on their own, as Scan bill reads one bill. */
+  const splitForm = async () => {
+    const req = form?.fromRequest?.request;
+    if (!form || !req) return;
+    const base = { ...formFromRequest(req), supplierId: form.initial.supplierId };
+    const halves = splitHalves(base, req.files ?? []);
+    setForm({ ...form, split: 'reading' });
+    const apart = (req.files ?? []).length > 1;
+    const reads = await Promise.all(halves.map((h) => (apart ? readPapers(req, h.fileIds) : null)));
+    const filled = halves.map((h, i): SplitHalf => {
+      const read = reads[i];
+      if (!read) return h;
+      const values = { ...fillFromPapers(h.values, read).values, provisional: false, supplierId: base.supplierId };
+      const only = values.lines.length === 1 ? values.lines[0]! : null;
+      const lines = only && only.amountSen === 0 && read.extraction.totalSen ? [{ ...only, amountSen: read.extraction.totalSen }] : values.lines;
+      return { ...h, values: { ...values, lines }, read: true, note: 'Read from its own file — check every figure before saving.' };
+    });
+    /* Back to one, closed, or another request since: nothing to fill. */
+    setForm((now) => (now?.split === 'reading' && now.fromRequest?.request.id === req.id ? { ...now, split: filled } : now));
   };
   useEffect(() => {
     const st = location.state as { fromRequests?: RequestForBill[] } | null;
@@ -380,6 +411,31 @@ export const ApInvoices = () => {
       });
     } catch (e) {
       void notify({ title: 'Bill not saved', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+    }
+  };
+
+  /* Both invoices of a split request saved at once, or the missing one of the two. */
+  const submitSplit = async (supplierId: string, bills: SplitBillInput[]) => {
+    const from = form?.fromRequest;
+    if (!from) return;
+    try {
+      const body = bills.length === 2
+        ? { supplierId, paymentRequestId: from.request.id, splitBills: bills }
+        : { ...bills[0]!, supplierId, paymentRequestId: from.request.id, secondBill: true as const };
+      const sent = await sendWithContentKey(createKeys, body,
+        () => askConfirm(unansweredSaveQuestion('AP invoice', 'the AP invoice list')),
+        (idempotencyKey) => create.mutateAsync({ ...body, idempotencyKey }));
+      if (!sent.sent) return;
+      const made = sent.value.invoices ?? [sent.value.invoice];
+      const more = requestQueue.length > 0;
+      if (more) void openFromRequest(requestQueue, from.of);
+      else { setForm(null); setDetailId(made[0]!.id); }
+      void notify({
+        title: `${made.map((m) => m.invoice_number).join(' and ')} raised from ${from.request.requestNo}`,
+        body: more ? 'Next request opened.' : `${made.length > 1 ? 'Two drafts: post each' : 'A draft: post it'} to put it on the books.`, tone: 'info',
+      });
+    } catch (e) {
+      void notify({ title: bills.length === 2 ? 'Neither bill was saved' : 'Bill not saved', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
     }
   };
 
@@ -466,7 +522,9 @@ export const ApInvoices = () => {
     { key: 'status', label: 'Status', render: (r) => <span style={{ fontSize: 'var(--fs-11)' }}>{humaniseStatusKey(r.status)}</span>, getValue: (r) => r.status, filterCounts: facets?.status },
   ], [facets]);
 
-  const formTitle = form?.fromRequest
+  const formTitle = form?.fromRequest?.request.second
+    ? `New AP invoice — the other half of ${form.fromRequest.request.requestNo}, beside ${form.fromRequest.request.second.invoiceNumber}`
+    : form?.fromRequest
     ? `New AP invoice — from ${form.fromRequest.request.requestNo}${form.fromRequest.of > 1 ? ` (${form.fromRequest.n} of ${form.fromRequest.of})` : ''}`
     : form?.mode === 'edit'
     ? `Edit ${form.invoiceNumber ?? 'AP invoice'}`
@@ -645,7 +703,24 @@ export const ApInvoices = () => {
 
       {form && (
         <Modal title={formTitle} onClose={() => { setForm(null); setRequestQueue([]); }} ariaLabel={formTitle}>
-          <ApInvoiceForm
+          {form.fromRequest?.request.type === 'PAYMENT' && !form.fromRequest.request.second && (
+            <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', flexWrap: 'wrap', marginBottom: 'var(--space-3)', fontSize: 'var(--fs-13)' }}>
+              <span style={{ marginRight: 'auto' }}>{(form.fromRequest.request.files ?? []).length > 1 ? `This request has ${form.fromRequest.request.files!.length} files. ` : ''}How many invoices is it?</span>
+              <Button size="sm" variant={form.split ? 'secondary' : 'primary'} aria-pressed={!form.split} onClick={() => setForm({ ...form, split: undefined })}>One AP invoice</Button>
+              <Button size="sm" variant={form.split ? 'primary' : 'secondary'} aria-pressed={!!form.split} onClick={() => { if (!form.split) void splitForm(); }}>Split into 2</Button>
+            </div>
+          )}
+          {form.split === 'reading' && <div role="status" style={{ color: 'var(--c-orange)' }}>Getting the two invoices ready…</div>}
+          {form.split && form.split !== 'reading' && form.fromRequest && (
+            <SplitApInvoiceForm key={`split-${form.fromRequest.request.id}`} requestId={form.fromRequest.request.id} supplierId={form.initial.supplierId}
+              supplierFixed={!!form.fromRequest.request.second && !!form.initial.supplierId}
+              halves={form.split} files={form.fromRequest.request.files ?? []}
+              askedSen={form.fromRequest.request.second?.askedSen ?? form.fromRequest.request.lines.reduce((n, l) => n + l.amountSen, 0)}
+              alreadySen={form.fromRequest.request.second?.totalSen ?? 0}
+              suppliers={suppliersQ.data ?? []} suppliersLoading={suppliersQ.isLoading} lineAccounts={lineAccounts}
+              saving={create.isPending} onSubmit={submitSplit} onCancel={() => { setForm(null); setRequestQueue([]); }} />
+          )}
+          {!form.split && <ApInvoiceForm
             key={`${form.mode}-${form.invoiceId ?? 'new'}${form.scan ? '-scan' : ''}${form.fromRequest ? `-${form.fromRequest.request.id}` : ''}`}
             mode={form.mode}
             initial={form.initial}
@@ -659,7 +734,7 @@ export const ApInvoices = () => {
             saving={create.isPending || update.isPending || uploadFile.isPending}
             onSubmit={submitForm}
             onCancel={() => { setForm(null); setRequestQueue([]); }}
-          />
+          />}
         </Modal>
       )}
     </div>

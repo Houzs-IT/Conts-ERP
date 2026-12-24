@@ -24,7 +24,7 @@ import { TabStrip } from "../components/TabStrip";
 import { usePrompt } from "../vendor/scm/components/PromptDialog";
 import { useAuth } from "../auth/AuthContext";
 import {
-  REQUEST_STATUS, RECEIPT_STATUS, financeReceiptFileUrl, pettyPath, requestFileUrl, requestStatusNote, requestsPath, useFinanceAction, useFinanceReceipts,
+  REQUEST_STATUS, RECEIPT_STATUS, type RequestBill, financeReceiptFileUrl, pettyPath, requestFileUrl, requestStatusNote, requestsPath, useFinanceAction, useFinanceReceipts,
   useFormalInvoices, usePaymentRequests, type PaymentRequest, type Receipt,
 } from "./claimsQueries";
 import { FormalInvoiceControl, fiDay, formalInvoiceLine } from "./FormalInvoiceControl";
@@ -46,6 +46,22 @@ const canVoucher = (r: PaymentRequest) => OPEN(r) && !r.apInvoice && !r.vouchers
 /** Make AP invoice: a payment while nothing pays it yet; a deposit while open or once paid (its quotation). Never a
  *  utility request: those are paid by voucher against their accrual (chew, 16 Nov 2026). */
 const canBill = (r: PaymentRequest) => !r.topUp && !r.fromBills && !r.apInvoice && (r.type === "DEPOSIT" ? OPEN(r) || r.status === "PAID" : OPEN(r) && r.vouchers.every((v) => v.status === "CANCELLED"));
+/** The AP invoices it is paid through: both when it was split into two (finance, 24 Dec 2026). */
+export const billsOf = (r: PaymentRequest): RequestBill[] => (r.splitInvoices?.length ? r.splitInvoices : r.apInvoice ? [r.apInvoice] : []);
+/** Split, one of the two cancelled: the other may be made again. */
+const lacksSecond = (r: PaymentRequest) => r.splitInvoices?.length === 1 && (OPEN(r) || r.status === "PAID");
+/** The New AP invoice form for the missing half: what was first asked less what the standing half comes to, over the lines
+ *  first asked. */
+export const secondBillPrefill = (r: PaymentRequest): RequestForBill => {
+  const asked = (r.askedLines ?? []) as { description?: string | null; amountSen: number; department?: string; projectId?: number | null; unitId?: string | null; subDepartmentId?: string | null }[];
+  const from = asked.at(0) ?? r.lines.at(0);
+  const rest = Math.max(0, (r.askedAmountSen ?? r.amountSen) - r.amountSen);
+  return {
+    ...billsPrefill([r])[0]!,
+    second: { invoiceNumber: r.splitInvoices![0]!.invoiceNumber, totalSen: r.amountSen, askedSen: r.askedAmountSen ?? r.amountSen },
+    lines: [{ description: null, amountSen: rest, department: from?.department ?? "", projectId: from?.projectId ?? null, unitId: from?.unitId ?? null, subDepartmentId: from?.subDepartmentId ?? null }],
+  };
+};
 /** A claim paid back now: handed in or checked, no voucher on it yet (the voucher checks it; chew, 30 Nov 2026). */
 const claimPayable = (c: Receipt) => (c.status === "HANDED_IN" || c.status === "CHECKED") && !c.paybackPvId;
 
@@ -246,12 +262,13 @@ export function PaymentRequests() {
   };
   /* Make voucher on a request paid through its bill (finance, 10 Dec 2026: so a balance is paid from here, like any
      request): an AP Payment to its supplier, the bill ticked for what the request asks (at most what the bill owes). */
-  const payBill = (x: PaymentRequest) => {
-    const q = new URLSearchParams({ type: "ap", supplier: x.supplierId ?? "", pi: x.apInvoice?.id ?? "" });
-    if (x.status === "SUBMITTED") q.set("amount", String(x.amountSen));
+  const payBill = (x: PaymentRequest, bills: RequestBill[]) => {
+    const q = new URLSearchParams({ type: "ap", supplier: x.supplierId ?? "", pi: bills.map((b) => b.id).join(",") });
+    if (x.status === "SUBMITTED" && !x.splitInvoices?.length) q.set("amount", String(x.amountSen));
     navigate(`/scm/payment-vouchers/new?${q.toString()}`);
   };
   const openBills = (rs: PaymentRequest[]) => { setTicked(new Set()); navigate("/scm/ap-invoices", { state: { fromRequests: billsPrefill(rs) } }); };
+  const openSecondBill = (r: PaymentRequest) => { setTicked(new Set()); navigate("/scm/ap-invoices", { state: { fromRequests: [secondBillPrefill(r)] } }); };
   const reject = async (r: PaymentRequest) => {
     const reason = await prompt({ title: `Reject ${r.requestNo}?`, body: `${r.requesterName} asked to pay ${r.payeeName}.`, placeholder: "Why", multiline: true, confirmLabel: "Reject",
       validate: (v) => (v.trim() ? null : "Say why, so the person knows.") });
@@ -336,11 +353,11 @@ export function PaymentRequests() {
           {r.q.vouchers.filter((v) => v.status !== "CANCELLED").map((v) => (
             <Link key={v.id} className="block text-xs underline" to={`/scm/payment-vouchers/${v.id}`}>{v.pvNumber}</Link>
           ))}
-          {r.q.apInvoice && (
-            <Link className="block text-xs underline" to={`/scm/ap-invoices?open=${encodeURIComponent(r.q.apInvoice.id)}`}>
-              {r.q.apInvoice.invoiceNumber}{r.q.apInvoice.provisional ? " (quotation)" : ""}
+          {billsOf(r.q).map((b) => (
+            <Link key={b.id} className="block text-xs underline" to={`/scm/ap-invoices?open=${encodeURIComponent(b.id)}`}>
+              {b.invoiceNumber}{b.provisional ? " (quotation)" : ""}{(r.q.splitInvoices?.length ?? 0) > 1 && b.status === "PAID" ? " (paid)" : ""}
             </Link>
-          )}
+          ))}
           {r.q.parentRequestNo && <span className="block text-xs text-ink-muted">Balance of {r.q.parentRequestNo}</span>}
           {r.q.askedAmountSen != null && r.q.askedAmountSen !== r.q.amountSen && (
             <span className="block text-xs text-ink-muted">Asked <Money sen={r.q.askedAmountSen} />; now as the invoice</span>
@@ -377,24 +394,37 @@ export function PaymentRequests() {
         const x = r.q;
         /* Paid through its AP invoice: an AP Payment against the bill, opened from here (Make voucher); a bill still in
            draft is posted first; a voucher already paying it is named. */
-        if (x.apInvoice && OPEN(x)) {
-          const b = x.apInvoice, held = b.draftVouchers ?? [];
-          if (held.length > 0) return (
+        const second = edit && lacksSecond(x);
+        if (x.apInvoice && (OPEN(x) || second)) {
+          /* Split into two (finance, 24 Dec 2026): each half waits, is held by a voucher or is paid on its own. */
+          const bills = billsOf(x), held = bills.filter((b) => (b.draftVouchers ?? []).length > 0);
+          const open = OPEN(x) ? bills.filter((b) => b.status !== "PAID" && !held.includes(b)) : [];
+          const heldText = held.length > 0 && (
             <span className="text-xs text-ink-muted">
-              {held.map((v) => <Link key={v.id} className="underline mr-1" to={`/scm/payment-vouchers/${v.id}`}>{v.pvNumber}</Link>)}
-              pays {b.invoiceNumber}
+              {held.map((b) => (
+                <span key={b.id} className="block">
+                  {b.draftVouchers!.map((v) => <Link key={v.id} className="underline mr-1" to={`/scm/payment-vouchers/${v.id}`}>{v.pvNumber}</Link>)}
+                  pays {b.invoiceNumber}
+                </span>
+              ))}
             </span>
           );
-          if (!full || !x.supplierId) return <span className="text-xs text-ink-muted">Pay {b.invoiceNumber} on Payment vouchers</span>;
-          const posted = b.status === "POSTED" || b.status === "PARTIALLY_PAID";
+          if (open.length === 0 && !second) return heldText || null;
+          const canPay = full && !!x.supplierId;
+          const posted = canPay ? open.filter((b) => b.status === "POSTED" || b.status === "PARTIALLY_PAID") : [];
+          const draft = canPay ? open.find((b) => !posted.includes(b)) : undefined;
+          const slots = [
+            posted.length > 0 && <Button key="pay" className={slotBtn} disabled={act.isPending} onClick={() => payBill(x, posted)}>Make voucher</Button>,
+            draft && <Button key="post" className={slotBtn} variant="secondary" title={`${draft.invoiceNumber} is not posted yet: post it, then Make voucher`}
+              onClick={() => navigate(`/scm/ap-invoices?open=${encodeURIComponent(draft.id)}`)}>Post the bill</Button>,
+            second && <Button key="second" className={slotBtn} variant="secondary" title="One of its two AP invoices was cancelled: make another"
+              onClick={() => openSecondBill(x)}>Add 2nd invoice</Button>,
+          ].filter(Boolean);
           return (
-            <span style={actionGrid}>
-              {posted
-                ? <Button className={slotBtn} disabled={act.isPending} onClick={() => payBill(x)}>Make voucher</Button>
-                : <Button className={slotBtn} variant="secondary" title={`${b.invoiceNumber} is not posted yet: post it, then Make voucher`}
-                    onClick={() => navigate(`/scm/ap-invoices?open=${encodeURIComponent(b.id)}`)}>Post the bill</Button>}
-              <span />
-              <span />
+            <span>
+              {heldText}
+              {!canPay && open.length > 0 && <span className="block text-xs text-ink-muted">Pay {open.map((b) => b.invoiceNumber).join(" and ")} on Payment vouchers</span>}
+              {slots.length > 0 && <span style={actionGrid}>{slots}{slots.length < 3 && <span />}{slots.length < 2 && <span />}</span>}
             </span>
           );
         }
@@ -427,7 +457,7 @@ export function PaymentRequests() {
           <span style={{ fontWeight: 600 }}>{no(r)}</span>
           <span className="block text-xs text-ink-muted">
             {r.kind === "request"
-              ? r.q.apInvoice ? `${r.q.apInvoice.invoiceNumber}${r.q.apInvoice.provisional ? " (quotation)" : ""}` : REQUEST_STATUS[r.q.status]
+              ? r.q.apInvoice ? billsOf(r.q).map((b) => `${b.invoiceNumber}${b.provisional ? " (quotation)" : ""}`).join(", ") : REQUEST_STATUS[r.q.status]
               : r.c.floatId ? `Petty cash${r.c.floatName ? ` · ${r.c.floatName}` : ""}` : `Claim · ${RECEIPT_STATUS[r.c.status]}`}
           </span>
         </span>
@@ -571,7 +601,7 @@ function RowDetail({ r, lineText }: { r: Row; lineText: (l: Line) => string }) {
           {field("Amount", <Money sen={r.q.amountSen} />)}
           {field("Note", r.q.note)}
           {r.q.renoReviewedBy && field("Reviewed by", r.q.renoReviewedBy)}
-          {r.q.apInvoice && field("AP invoice", r.q.apInvoice.invoiceNumber)}
+          {r.q.apInvoice && field(billsOf(r.q).length > 1 ? "AP invoices" : "AP invoice", billsOf(r.q).map((b) => b.invoiceNumber).join(", "))}
           {r.q.vouchers.length > 0 && field("Vouchers", r.q.vouchers.map((v) => (
             <Link key={v.id} className="block underline" to={`/scm/payment-vouchers/${v.id}`}>{v.pvNumber} ({v.status.toLowerCase()})</Link>
           )))}

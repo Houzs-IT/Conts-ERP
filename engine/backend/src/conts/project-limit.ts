@@ -14,6 +14,7 @@
 import { paginateAll } from '../scm/lib/paginate-all';
 import { receiptCountsForLimit, type ReceiptStatus } from './petty-cash';
 import { requestReservation } from './payment-requests';
+import { splitBillsOf } from './request-bills';
 import { requestPayments } from './request-vouchers';
 import { awaitsConfirmation, confirmedPaymentIds } from '../acc/receipts';
 import { poProjectShares, type ProjectShare } from '../scm/lib/po-project';
@@ -102,8 +103,10 @@ async function claimsOnProject(sb: Db, companyId: number, projectId: number): Pr
       try { pays = await requestPayments(sb, open); } catch (e) { return { ok: false, error: (e as Error).message }; }
       /* A request paid through an AP invoice (chew, 15 Nov 2026) is paid by vouchers made on the Payment voucher page,
          which name the bill, not the request: they take over from it as its own vouchers do. */
-      const billOf = new Map(openRows.filter((q) => !!q.ap_invoice_id).map((q) => [q.id, String(q.ap_invoice_id)]));
-      const billIds = [...new Set(billOf.values())];
+      const billOf = new Map(openRows.filter((q) => !!q.ap_invoice_id).map((q) => [q.id, [String(q.ap_invoice_id)]]));
+      /* Split into two bills (finance, 24 Dec 2026): both. */
+      try { for (const [q, parts] of await splitBillsOf(sb, [...billOf.keys()])) billOf.set(q, parts.map((p) => p.id)); } catch (e) { return { ok: false, error: (e as Error).message }; }
+      const billIds = [...new Set([...billOf.values()].flat())];
       const { data: allocs, error: aErr } = billIds.length
         ? await sb.from('pv_allocations').select('pv_id, ap_invoice_id').in('ap_invoice_id', billIds)
         : { data: [], error: null };
@@ -128,10 +131,10 @@ async function claimsOnProject(sb: Db, companyId: number, projectId: number): Pr
       const asPaid = (l: { project_id?: number | null; amount_sen: number }) => ({ projectId: l.project_id == null ? null : Number(l.project_id), amountSen: Number(l.amount_sen) });
       for (const q of open) {
         const own = qCounted.filter((l) => l.request_id === q).map((l) => ({ projectId: projectId, amountSen: Number(l.amount_sen) }));
-        const bill = billOf.get(q);
+        const bills = billOf.get(q) ?? [];
         const paid = [
           ...(pays.lines.get(q) ?? []).filter((l) => counts(l.pv)).map(asPaid),
-          ...((bls ?? []) as Array<{ pv_id: string; project_id: number | null; amount_sen: number }>).filter((l) => !!bill && !!billsOfPv.get(l.pv_id)?.has(bill)).map(asPaid),
+          ...((bls ?? []) as Array<{ pv_id: string; project_id: number | null; amount_sen: number }>).filter((l) => bills.some((b) => billsOfPv.get(l.pv_id)?.has(b))).map(asPaid),
         ];
         reservedSen += requestReservation(own, paid).get(projectId) ?? 0;
       }

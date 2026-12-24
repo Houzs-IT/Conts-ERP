@@ -401,6 +401,80 @@ describe('the bill pile hands one bill over as one AP invoice', () => {
     URL.revokeObjectURL = revoke;
   });
 
+  /* Finance, 24 Dec 2026: two invoices sent under one request are booked as two bills. */
+  const splitReq = { id: 'Q5', requestNo: 'PRQ-2612-005', type: 'PAYMENT', supplierId: 'sup-h', payeeName: 'Houzs Venture', wantedOn: null, note: null,
+    lines: [{ id: 'Q5-L1', description: 'Inspection', amountSen: 97_000, department: 'rental', projectId: null, unitId: null, subDepartmentId: 's-gen' }], files: [] as unknown[] };
+  const openWith = (r: unknown) => render(<MemoryRouter initialEntries={[{ pathname: '/scm/ap-invoices', state: { fromRequests: [r] } }]}><ApInvoices /></MemoryRouter>);
+  const pickIn = (el: HTMLElement) => {
+    const box = within(el).getAllByRole('combobox').find((x) => (x as HTMLInputElement).placeholder?.includes('account this line'))!;
+    fireEvent.focus(box);
+    fireEvent.mouseDown(screen.getByText('900-A001 · RENTAL'));
+  };
+  const type = (el: HTMLElement, label: string, value: string) => {
+    const box = within(el).getByLabelText(label);
+    fireEvent.focus(box); fireEvent.change(box, { target: { value } }); fireEvent.blur(box);
+  };
+  test('Split into 2: the second takes what the first leaves, both are saved at once; One AP invoice is as before', async () => {
+    createAsync.mockClear();
+    createAsync.mockResolvedValueOnce({ ok: true, invoice: { id: 'api-1', invoice_number: 'API-1', total_sen: 50_000 }, invoices: [{ id: 'api-1', invoice_number: 'API-1' }, { id: 'api-2', invoice_number: 'API-2' }] } as never);
+    openWith(splitReq);
+    const d = dialog();
+    expect(within(d).getByText('Save as draft')).toBeTruthy();
+    fireEvent.click(within(d).getByText('Split into 2'));
+    const first = await waitFor(() => within(d).getByRole('region', { name: 'Invoice 1' }));
+    const second = within(d).getByRole('region', { name: 'Invoice 2' });
+    expect(within(d).queryByText('Save as draft')).toBeNull();
+    type(first, 'line 1 amount', '500');
+    await waitFor(() => expect((within(second).getByLabelText('line 1 amount') as HTMLInputElement).value).toBe('470.00'));
+    expect(within(d).getByText('Same as the request')).toBeTruthy();
+    pickIn(first); pickIn(second);
+    type(first, 'Supplier invoice ref', 'A-1');
+    type(second, 'Supplier invoice ref', 'A-1');
+    expect(within(d).getByText(/same supplier.s invoice number/)).toBeTruthy();
+    expect((within(d).getByText('Save 2 AP invoices').closest('button') as HTMLButtonElement).disabled).toBe(true);
+    type(second, 'Supplier invoice ref', 'A-2');
+    /* Typed by hand, the second no longer follows the first. */
+    type(second, 'line 1 amount', '400');
+    type(first, 'line 1 amount', '600');
+    expect((within(second).getByLabelText('line 1 amount') as HTMLInputElement).value).toBe('400.00');
+    expect(within(d).getByText(/The request will change to/)).toBeTruthy();
+    fireEvent.click(within(d).getByText('Save 2 AP invoices'));
+    await waitFor(() => expect(createAsync).toHaveBeenCalledTimes(1));
+    expect(createAsync.mock.calls[0]![0]).toMatchObject({ paymentRequestId: 'Q5', supplierId: 'sup-h', splitBills: [
+      { supplierInvoiceRef: 'A-1', fileIds: [], lines: [{ amountSen: 60_000, debitAccountCode: '900-A001', sourceRequestLineId: 'Q5-L1' }] },
+      { supplierInvoiceRef: 'A-2', fileIds: [], lines: [{ amountSen: 40_000, debitAccountCode: '900-A001' }] },
+    ] });
+  });
+  test('a paper each, and a line each, to start from; back to one; a deposit is not split', async () => {
+    const files = [{ id: 'F1', fileName: 'a.heic', mime: 'image/heic' }, { id: 'F2', fileName: 'b.heic', mime: 'image/heic' }];
+    const view = openWith({ ...splitReq, files, lines: [splitReq.lines[0], { ...splitReq.lines[0], id: 'Q5-L2', amountSen: 10_000 }] });
+    const d = await waitFor(() => dialog());
+    fireEvent.click(within(d).getByText('Split into 2'));
+    const first = await waitFor(() => within(d).getByRole('region', { name: 'Invoice 1' }));
+    const second = within(d).getByRole('region', { name: 'Invoice 2' });
+    const ticks = (el: HTMLElement) => within(el).getAllByRole('checkbox').map((x) => (x as HTMLInputElement).checked);
+    expect([ticks(first), ticks(second)]).toEqual([[true, false], [false, true]]);
+    expect([first, second].map((el) => (within(el).getByLabelText('line 1 amount') as HTMLInputElement).value)).toEqual(['970.00', '100.00']);
+    fireEvent.click(within(second).getAllByRole('checkbox')[1]!);
+    expect(within(d).getByText('Photo 2 is on neither invoice.')).toBeTruthy();
+    fireEvent.click(within(d).getByText('One AP invoice'));
+    expect(within(d).getByText('Save as draft')).toBeTruthy();
+    view.unmount();
+    openWith({ ...splitReq, type: 'DEPOSIT' });
+    expect(within(dialog()).queryByText('Split into 2')).toBeNull();
+  });
+  test('the other half made again after one was cancelled: the supplier fixed, the rest filled in', async () => {
+    createAsync.mockClear();
+    openWith({ ...splitReq, second: { invoiceNumber: 'API-1', totalSen: 50_000, askedSen: 97_000 }, lines: [{ ...splitReq.lines[0], id: undefined, amountSen: 47_000 }] });
+    const d = dialog();
+    expect(within(d).getByText(/the other half of PRQ-2612-005, beside API-1/)).toBeTruthy();
+    expect(within(d).getByText('Same as the request')).toBeTruthy();
+    pickIn(d);
+    fireEvent.click(within(d).getByText('Save as draft'));
+    await waitFor(() => expect(createAsync).toHaveBeenCalledTimes(1));
+    expect(createAsync.mock.calls[0]![0]).toMatchObject({ paymentRequestId: 'Q5', supplierId: 'sup-h', secondBill: true, lines: [{ amountSen: 47_000 }] });
+  });
+
   test('the Files card in the pop-out: a draft bill may lose a file; a posted bill keeps its files but still takes one', () => {
     detailStatus = 'DRAFT';
     const first = draw();
