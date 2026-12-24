@@ -96,6 +96,20 @@ export const EMPTY_CUSTOMER_PROPERTY: CustomerPropertyValue = {
 
 const numText = (n: number | null | undefined) => (n == null ? "" : String(n));
 
+export function layoutWithRoomCounts(info: Pick<CustomerPropertyValue, "layoutLabel" | "bedrooms" | "bathrooms">): string {
+  if (!info.layoutLabel) return info.bedrooms !== "" || info.bathrooms !== "" ? `${info.bedrooms || "?"} bed ${info.bathrooms || "?"} bath` : "";
+  const isCountsMissingFromLabel = info.bedrooms !== "" && !info.layoutLabel.toLowerCase().includes("bed");
+  return isCountsMissingFromLabel ? `${info.layoutLabel} (${info.bedrooms} bed, ${info.bathrooms || "?"} bath)` : info.layoutLabel;
+}
+
+export function propertyPrintRows(info: Pick<CustomerPropertyValue, "building" | "unitNo" | "layoutLabel" | "bedrooms" | "bathrooms">): Array<[string, string]> {
+  return [
+    ["Building", info.building],
+    ["Unit", info.unitNo],
+    ["Layout", layoutWithRoomCounts(info)],
+  ];
+}
+
 /** The block filled from a project (opening an SO from a project, or picking one). */
 export function fromProject(p: ProjectShared): CustomerPropertyValue {
   return {
