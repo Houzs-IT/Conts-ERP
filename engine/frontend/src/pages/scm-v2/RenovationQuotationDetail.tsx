@@ -19,7 +19,7 @@ import { useMfgProducts } from '../../vendor/scm/lib/mfg-products-queries';
 import { useRenovationCatalog } from '../../vendor/scm/lib/renovation-catalog-queries';
 import { soInfoApi } from '../projects/renovation/customerPropertyApi';
 import { fmtDate } from '../renovation/shared';
-import { QuotationActions, QuotationNotices } from './renovationQuotationChrome';
+import { QuotationNotices, useQuotationActions } from './renovationQuotationChrome';
 import { blockFromQuote, quotationLines, type QuotationLine } from './renovationQuotationForm';
 import { RenovationOrderInfoCells } from './RenovationSoOrderInfo';
 import { SoAreaLines, SoLinesViewToggle, type SoLinesView } from './renovationSoAreaLines';
@@ -75,20 +75,24 @@ function QuotationView_({ view }: { view: QuotationView }) {
   const lineColumns = columns.filter((c) => LINE_COLUMNS.includes(c.key));
   const shownCount = rows.length;
   const editable = view.editable && canQuote;
+  const { headerActions, phoneError, phoneBar, dialogs } = useQuotationActions({
+    view, canQuote, editable, sections: revision.sections, header, instalments: revision.instalments, brandId: quotation.brandId,
+    onEdit: () => setParams((p) => { p.set('edit', '1'); return p; }),
+  });
 
   return (
-    <div>
+    <div className="pb-24 md:pb-0">
       <SoDetailHeader
         title={header.customerName || revision.docNo}
         docNo={revision.docNo}
         status={status}
         meta={[`Quotation date ${fmtDate(header.docDate)}`, `${shownCount} line${shownCount === 1 ? '' : 's'}`, ...(quotation.projectName ? [quotation.projectName] : [])]}
         onBack={() => navigate('/scm/renovation/quotations')}
-        actions={<QuotationActions view={view} canQuote={canQuote} editable={editable} sections={revision.sections} header={header} instalments={revision.instalments}
-          brandId={quotation.brandId} onEdit={() => setParams((p) => { p.set('edit', '1'); return p; })} />}
+        actions={headerActions}
       />
 
       <div className="space-y-3 pt-3">
+        {phoneError}
         <QuotationNotices view={view} editable={editable} />
         <div className="flex gap-1 border-b border-border">
           {(['quotation', 'revisions'] as const).map((t) => (
@@ -181,6 +185,8 @@ function QuotationView_({ view }: { view: QuotationView }) {
           </div>
         )}
       </div>
+      {phoneBar}
+      {dialogs}
     </div>
   );
 }
