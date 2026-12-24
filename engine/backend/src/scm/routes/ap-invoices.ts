@@ -528,14 +528,17 @@ export const createApInvoiceHandler = async (c: any): Promise<Response> => {
   return made;
 };
 
+type Ctx = Parameters<typeof vouchersPaying>[0];
+type Db = Parameters<typeof vouchersPaying>[1];
+
 /** The request's papers this half of a split takes; every one when the form names none. */
 const fileIdsOf = (raw: unknown): string[] | undefined => (Array.isArray(raw) ? raw.map(String) : undefined);
 
 /** A payment request booked as two bills at once (finance, 24 Dec 2026): two invoices came under one request. `splitBills`
  *  holds each one's own fields; the supplier is the body's, the same for both. Both are made or neither is. A deposit's
  *  quotation is one bill, so a deposit is not split. */
-async function createSplitBills(c: any, sb: any, companyId: number, requestId: string, body: any): Promise<Response> {
-  const bills = body.splitBills as any[];
+async function createSplitBills(c: Ctx, sb: Db, companyId: number, requestId: string, body: Row): Promise<Response> {
+  const bills = body.splitBills as Row[];
   if (bills.length !== 2 || bills.some((b) => !b || typeof b !== 'object')) {
     return c.json({ error: 'two_bills', message: 'Splitting makes two AP invoices: fill in both.' }, 400);
   }
@@ -557,19 +560,19 @@ async function createSplitBills(c: any, sb: any, companyId: number, requestId: s
     made.push(((await res.json()) as { invoice: (typeof made)[number] }).invoice);
   }
   const [first, second] = made as [(typeof made)[number], (typeof made)[number]];
-  const refused = await linkBillToRequest(c, sb, companyId, got.r, first, fileIdsOf(bills[0].fileIds));
+  const refused = await linkBillToRequest(c, sb, companyId, got.r, first, fileIdsOf(bills[0]!.fileIds));
   if (refused) {
     await sb.from('ap_invoices').update({ status: 'CANCELLED', cancelled_at: new Date().toISOString(), updated_at: new Date().toISOString() })
       .eq('company_id', companyId).eq('id', second.id).eq('status', 'DRAFT');
     return refused;
   }
-  await copyPapers(c, sb, companyId, { requestIds: [requestId], fileIds: fileIdsOf(bills[1].fileIds) }, toBill(second.id));
+  await copyPapers(c, sb, companyId, { requestIds: [requestId], fileIds: fileIdsOf(bills[1]!.fileIds) }, toBill(second.id));
   await afterBillSavedBestEffort(sb, first.id);
   return c.json({ ok: true, invoice: first, invoices: made }, 201);
 }
 
 /** The second bill of a split request made again, after one of the two was cancelled. Its supplier is the request's. */
-async function createSecondBill(c: any, sb: any, companyId: number, requestId: string, body: any): Promise<Response> {
+async function createSecondBill(c: Ctx, sb: Db, companyId: number, requestId: string, body: Row): Promise<Response> {
   const got = await addableRequest(c, sb, companyId, requestId);
   if (!got.ok) return got.res;
   const res = await createApInvoiceCore(c, { ...body, supplierId: got.r.supplier_id ?? body.supplierId, provisional: false }, { paymentRequestId: requestId, requestPart: got.part });

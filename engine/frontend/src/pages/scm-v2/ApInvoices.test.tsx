@@ -14,7 +14,8 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { describe, expect, test, vi } from 'vitest';
 import { stashPvFiles } from '../../vendor/scm/lib/pv-file-handoff';
 
-const createAsync = vi.fn(async (_b: unknown) => ({ ok: true, invoice: { id: 'api-2', invoice_number: '2990-API-2609-002', total_sen: 42_000 } }));
+type MadeBill = { id: string; invoice_number: string; total_sen: number };
+const createAsync = vi.fn(async (_b: unknown): Promise<{ ok: boolean; invoice: MadeBill; invoices?: MadeBill[] }> => ({ ok: true, invoice: { id: 'api-2', invoice_number: '2990-API-2609-002', total_sen: 42_000 } }));
 const updateAsync = vi.fn(async (_v: unknown) => ({ ok: true, invoice: { id: 'api-1', invoice_number: '2990-API-2609-001', total_sen: 420_000 }, reposted: false }));
 const postAsync = vi.fn(async (_id: unknown) => ({ ok: true, jeNo: '2990-JE-2609-030', status: 'posted' }));
 const cancelAsync = vi.fn(async (_id: unknown) => ({ ok: true }));
@@ -406,7 +407,7 @@ describe('the bill pile hands one bill over as one AP invoice', () => {
     lines: [{ id: 'Q5-L1', description: 'Inspection', amountSen: 97_000, department: 'rental', projectId: null, unitId: null, subDepartmentId: 's-gen' }], files: [] as unknown[] };
   const openWith = (r: unknown) => render(<MemoryRouter initialEntries={[{ pathname: '/scm/ap-invoices', state: { fromRequests: [r] } }]}><ApInvoices /></MemoryRouter>);
   const pickIn = (el: HTMLElement) => {
-    const box = within(el).getAllByRole('combobox').find((x) => (x as HTMLInputElement).placeholder?.includes('account this line'))!;
+    const box = within(el).getAllByRole('combobox').find((x) => (x as HTMLInputElement).placeholder.includes('account this line'))!;
     fireEvent.focus(box);
     fireEvent.mouseDown(screen.getByText('900-A001 · RENTAL'));
   };
@@ -416,7 +417,7 @@ describe('the bill pile hands one bill over as one AP invoice', () => {
   };
   test('Split into 2: the second takes what the first leaves, both are saved at once; One AP invoice is as before', async () => {
     createAsync.mockClear();
-    createAsync.mockResolvedValueOnce({ ok: true, invoice: { id: 'api-1', invoice_number: 'API-1', total_sen: 50_000 }, invoices: [{ id: 'api-1', invoice_number: 'API-1' }, { id: 'api-2', invoice_number: 'API-2' }] } as never);
+    createAsync.mockResolvedValueOnce({ ok: true, invoice: { id: 'api-1', invoice_number: 'API-1', total_sen: 50_000 }, invoices: [{ id: 'api-1', invoice_number: 'API-1', total_sen: 50_000 }, { id: 'api-2', invoice_number: 'API-2', total_sen: 47_000 }] });
     openWith(splitReq);
     const d = dialog();
     expect(within(d).getByText('Save as draft')).toBeTruthy();
