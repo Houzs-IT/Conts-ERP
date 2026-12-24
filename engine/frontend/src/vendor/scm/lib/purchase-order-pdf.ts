@@ -77,8 +77,7 @@ import { isAttachmentKey, loadDocPdfPhotos } from './pdf-doc-photos';
 import { ROW_PHOTO_PX, loadRowSkuPhotos, rowSkuPhotoHooks } from './pdf-row-sku-photos';
 import { fetchPoItemPhotoBlob } from './sales-order-queries';
 import { renoCategoryLabel, renoDetailRows, renoLineProjectNote, renoSeveralProjects, type RenoDocInfo } from './renovation-doc-print';
-import { deliverToAddress } from './warehouse-print';
-
+import { deliverToAddress } from './warehouse-print';
 import { stampWatermark } from '../../../lib/renovation/doc-watermark';
 
 type PoHeader = {
