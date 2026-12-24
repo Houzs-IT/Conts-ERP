@@ -219,6 +219,26 @@ Tests are in `engine/backend/src/conts/mcp/*.test.ts` (light suite).
 - Server-drawn printouts not covered: the service case print and a project's delivery and completion note are HTML
   printouts made on the server, returned as files already (with the cost check of security item 3).
 
+## Coverage gaps closed (25 Dec 2026)
+
+Carries the two reviewed changes of 16 Dec 2026 onto today's code. A high-tier action is offered only when the approval
+page has something to show first, so most of the work is giving each action its "before" (`write-conts/rules.ts`):
+
+- **From a list** (`CONTS_READ_PICKS`): the record is picked from the person's own list. Not found, or found twice:
+  nothing is proposed.
+- **A new record** (`CONTS_CREATES`): each handler was read, and only adds a record. Every field is shown.
+- **Several records** (`CONTS_EACH`, up to 50): each one is read and listed, and all are read again at approval.
+- **A whole run** (`CONTS_PREVIEWS`): the route's own dry run is shown, and must give the same answer at approval.
+- **A whole set** (`CONTS_REPLACE_ALL`): a field left out is refused by name, since it would be reset.
+
+Counts, of 1,248 write routes: offered 356 -> 517, nothing to show yet 353 -> 109, closed 539 -> 622.
+
+**28 actions that were offered are closed.** The delete scan (`scripts/mcp-delete-scan.ts`) now follows handlers made
+by a wrapper, and found 22 that remove rows without the card saying so (renovation quotations, packages, templates,
+variation orders, instalment terms and procurement; bank and settlement matching; a sales order refund). The other 6
+send something out of the company (four service case links, the purchase order email, new products to the Venture
+Portal). The bank screen's "confirm receipt" stays closed too: the card would name the receipt by number only.
+
 ## Independent review of 8cbe2dde (14 Dec 2026)
 
 - Tiers are inverted: a write is normal ONLY when it is on the reviewed low-risk list
