@@ -1,9 +1,9 @@
 /* What a saved quotation has that a sales order does not, around the sales order's page: its status steps, revisions,
    print, and the print details and payment terms under the lines (owner, 6 Nov 2026). */
 
-import { useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { Copy, FileCheck2, FileDown, Pencil, Printer, Send } from 'lucide-react';
+import { CircleX, Copy, FileCheck2, FileDown, FilePlus2, Pencil, Printer, Send, Undo2 } from 'lucide-react';
 import { Button } from '../../components/Button';
 import { DocAttachments } from '../../components/doc-attachments/DocAttachments';
 import { useToast } from '../../hooks/useToast';
@@ -14,6 +14,7 @@ import {
 import { serviceConfirm } from '../../vendor/scm/lib/dialog-service';
 import { useConvertAskingCustomer } from '../renovation/useCustomerForSo';
 import { HeaderForm, InstalmentEditor, totalsOfSections, TotalsCard } from '../renovation/DocParts';
+import { QuotationPhoneBar, type QuotationAction } from './QuotationPhoneBar';
 import { QuotationSoPrint } from './renovationQuotationPrint';
 import { Card, ErrorBanner, todayIso } from '../renovation/shared';
 import { SaveAsPackageDialog } from '../renovation/renovationPackagePick';
@@ -32,7 +33,7 @@ export function copiedHeader(h: DocHeader, brandId: number | null): DocHeader {
   };
 }
 
-export function QuotationActions({ view, canQuote, editable, sections, header, instalments, brandId, onEdit }: {
+export function useQuotationActions({ view, canQuote, editable, sections, header, instalments, brandId, onEdit }: {
   view: QuotationView;
   canQuote: boolean;
   editable: boolean;
@@ -41,14 +42,17 @@ export function QuotationActions({ view, canQuote, editable, sections, header, i
   instalments: Instalment[];
   brandId: number | null;
   onEdit: () => void;
-}) {
+}): { headerActions: ReactNode; phoneError: ReactNode; phoneBar: ReactNode; dialogs: ReactNode } {
   const { quotation, revision, revisions } = view;
   const navigate = useNavigate();
   const toast = useToast();
   const brands = useBrands();
   const convertAskingCustomer = useConvertAskingCustomer();
   const [, setParams] = useSearchParams();
-  const [error, setError] = useState<string | null>(null);
+  const [refusal, setRefusal] = useState<{ message: string } | null>(null);
+  const setError = (message: string | null) => setRefusal(message === null ? null : { message });
+  const phoneErrorRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (refusal) phoneErrorRef.current?.scrollIntoView({ block: 'center' }); }, [refusal]);
   const [printOpen, setPrintOpen] = useState(false);
   const [isSavingPackage, setIsSavingPackage] = useState(false);
   const run = useRenoMutation(async (fn: () => Promise<unknown>) => fn());
@@ -102,32 +106,48 @@ export function QuotationActions({ view, canQuote, editable, sections, header, i
   };
   const brand = brands.data?.brands.find((b) => b.brandId === brandId);
 
-  return (
-    <>
-      {revisions.length > 1 && (
-        <select aria-label="Revision" className="h-9 rounded-md border border-border bg-surface px-2 text-[13px]" value={revision.revNo}
-          onChange={(e) => setParams(Number(e.target.value) === quotation.currentRev ? {} : { rev: e.target.value })}>
-          {revisions.map((r) => <option key={r.revNo} value={r.revNo}>{r.docNo}{r.frozenAt ? ' (frozen)' : ''}</option>)}
-        </select>
-      )}
-      <Button variant="secondary" icon={<Printer size={15} />} onClick={() => setPrintOpen(true)}>Print PDF</Button>
-      {canQuote && <Button variant="ghost" icon={<Copy size={15} />} disabled={busy} onClick={copyAsNew}>Copy as new</Button>}
-      {current && <Button variant="ghost" icon={<FileDown size={15} />} onClick={() => setIsSavingPackage(true)}>Save as package</Button>}
-      {current && quotation.status === 'DRAFT' && <Button variant="secondary" icon={<Send size={15} />} disabled={busy} onClick={() => status('SENT')}>Mark sent</Button>}
-      {current && quotation.status === 'SENT' && <Button variant="primary" icon={<FileCheck2 size={15} />} disabled={busy} onClick={() => status('ACCEPTED', `Mark ${revision.docNo} accepted by the customer?`)}>Accepted</Button>}
-      {current && (quotation.status === 'DRAFT' || quotation.status === 'SENT') && <Button variant="danger" disabled={busy} onClick={() => status('REJECTED', 'Mark this quotation rejected?')}>Rejected</Button>}
-      {current && quotation.status === 'ACCEPTED' && <Button variant="secondary" disabled={busy} onClick={() => status('SENT')}>Undo accept</Button>}
-      {current && quotation.status !== 'ACCEPTED' && quotation.status !== 'DRAFT' && <Button variant="secondary" disabled={busy} onClick={newRevision}>New revision R{quotation.currentRev + 1}</Button>}
-      {current && quotation.status === 'ACCEPTED' && <Button disabled={busy} onClick={convert}>Convert to sales order</Button>}
-      {editable && <Button icon={<Pencil size={15} />} disabled={busy} onClick={onEdit}>Edit</Button>}
-      {error && <div className="basis-full"><ErrorBanner error={error} onClose={() => setError(null)} /></div>}
-      <SaveAsPackageDialog docNo={revision.docNo} defaultName={`${header.building || header.customerName} ${header.unitNo}`.trim()} sections={sections}
-        open={isSavingPackage} onClose={() => setIsSavingPackage(false)}
-        onSaved={(id, code, openIt, replaced) => { setIsSavingPackage(false); toast.success(replaced ? `Lines in ${code} replaced.` : `${code} saved as a draft package.`); if (openIt) navigate(`/scm/renovation/packages/${id}`); }} />
-      <QuotationSoPrint open={printOpen} onClose={() => setPrintOpen(false)} docNo={revision.docNo} status={quotation.status} header={header} sections={sections}
-        instalments={instalments} brand={brand} />
-    </>
-  );
+  const isStatus = (...statuses: string[]) => current && statuses.includes(quotation.status);
+  const actions: QuotationAction[] = [
+    ...(canQuote ? [{ label: 'Copy as new', icon: Copy, variant: 'ghost', phoneSlot: 'reuse', isDisabled: busy, onPress: copyAsNew } as const] : []),
+    ...(current ? [{ label: 'Save as package', icon: FileDown, variant: 'ghost', phoneSlot: 'reuse', onPress: () => setIsSavingPackage(true) } as const] : []),
+    ...(isStatus('DRAFT') ? [{ label: 'Mark sent', icon: Send, variant: 'secondary', phoneSlot: 'bar', isDisabled: busy, onPress: () => status('SENT') } as const] : []),
+    ...(isStatus('SENT') ? [{ label: 'Accepted', icon: FileCheck2, variant: 'primary', phoneSlot: 'bar', isDisabled: busy, onPress: () => status('ACCEPTED', `Mark ${revision.docNo} accepted by the customer?`) } as const] : []),
+    ...(isStatus('DRAFT', 'SENT') ? [{ label: 'Rejected', icon: CircleX, isIconPhoneOnly: true, variant: 'danger', phoneSlot: 'danger', isDisabled: busy, onPress: () => status('REJECTED', 'Mark this quotation rejected?') } as const] : []),
+    ...(isStatus('ACCEPTED') ? [{ label: 'Undo accept', icon: Undo2, isIconPhoneOnly: true, variant: 'secondary', phoneSlot: 'step', isDisabled: busy, onPress: () => status('SENT') } as const] : []),
+    ...(current && !isStatus('ACCEPTED', 'DRAFT') ? [{ label: `New revision R${quotation.currentRev + 1}`, icon: FilePlus2, isIconPhoneOnly: true, variant: 'secondary', phoneSlot: isStatus('SENT') ? 'step' : 'bar', isDisabled: busy, onPress: newRevision } as const] : []),
+    ...(isStatus('ACCEPTED') ? [{ label: 'Convert to sales order', icon: FileCheck2, isIconPhoneOnly: true, variant: 'primary', phoneSlot: 'bar', isDisabled: busy, onPress: convert } as const] : []),
+    ...(editable ? [{ label: 'Edit', icon: Pencil, variant: 'primary', phoneSlot: 'bar', isDisabled: busy, onPress: onEdit } as const] : []),
+  ];
+  const openPrint = () => setPrintOpen(true);
+
+  return {
+    headerActions: (
+      <>
+        {revisions.length > 1 && (
+          <select aria-label="Revision" className="h-9 rounded-md border border-border bg-surface px-2 text-[13px]" value={revision.revNo}
+            onChange={(e) => setParams(Number(e.target.value) === quotation.currentRev ? {} : { rev: e.target.value })}>
+            {revisions.map((r) => <option key={r.revNo} value={r.revNo}>{r.docNo}{r.frozenAt ? ' (frozen)' : ''}</option>)}
+          </select>
+        )}
+        <Button variant="secondary" icon={<Printer size={15} />} onClick={openPrint}>Print PDF</Button>
+        {actions.map(({ label, icon: Icon, isIconPhoneOnly, variant, isDisabled, onPress }) => (
+          <Button key={label} variant={variant} icon={isIconPhoneOnly ? undefined : <Icon size={15} />} disabled={isDisabled} onClick={onPress}>{label}</Button>
+        ))}
+        {refusal && <div className="basis-full"><ErrorBanner error={refusal.message} onClose={() => setError(null)} /></div>}
+      </>
+    ),
+    phoneError: refusal && <div ref={phoneErrorRef} className="md:hidden"><ErrorBanner error={refusal.message} onClose={() => setError(null)} /></div>,
+    phoneBar: <QuotationPhoneBar actions={actions} onPrint={openPrint} />,
+    dialogs: (
+      <>
+        <SaveAsPackageDialog docNo={revision.docNo} defaultName={`${header.building || header.customerName} ${header.unitNo}`.trim()} sections={sections}
+          open={isSavingPackage} onClose={() => setIsSavingPackage(false)}
+          onSaved={(id, code, openIt, replaced) => { setIsSavingPackage(false); toast.success(replaced ? `Lines in ${code} replaced.` : `${code} saved as a draft package.`); if (openIt) navigate(`/scm/renovation/packages/${id}`); }} />
+        <QuotationSoPrint open={printOpen} onClose={() => setPrintOpen(false)} docNo={revision.docNo} status={quotation.status} header={header} sections={sections}
+          instalments={instalments} brand={brand} />
+      </>
+    ),
+  };
 }
 
 export function QuotationNotices({ view, editable }: { view: QuotationView; editable: boolean }) {
