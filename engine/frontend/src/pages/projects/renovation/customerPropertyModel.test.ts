@@ -74,8 +74,16 @@ describe("what is sent and what is missing", () => {
 
   test("missing and invalid fields ring, same list as the server", () => {
     const m = missingFields({ ...EMPTY_CUSTOMER_PROPERTY, customerName: "Tan", propertyType: "Condo" }, false);
-    expect([...m].sort()).toEqual(["Address line 1", "Built-up sq ft", "Layout", "Phone number"]);
+    expect([...m].sort()).toEqual(["Address line 1", "Layout", "Phone number", "Unit"]);
     expect(missingFields(fromProject(PROJECT), false).size).toBe(0);
+  });
+
+  test("a blank unit is missing, a blank built-up size is not, an invalid size is", () => {
+    const filled = fromProject(PROJECT);
+    expect([...missingFields({ ...filled, unitNo: " " }, false)]).toEqual(["Unit"]);
+    expect(missingFields({ ...filled, builtUpSqft: "" }, true).size).toBe(0);
+    expect([...missingFields({ ...filled, builtUpSqft: "1.2.3" }, false)]).toEqual(["Built-up sq ft"]);
+    expect(projectGaps({ ...PROJECT, builtUpSqft: null })).toEqual([]);
   });
 
   test("dates read as the numeric year-first rule", () => {

@@ -2,7 +2,7 @@
  * under a real QueryClient; only the detail read is faked. The test that matters is that Edit does not swap the page:
  * the same mount switches its sections, the URL says so, and nothing the view does not need goes out.
  */
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -140,6 +140,18 @@ describe("one Sales Order page", () => {
     expect(screen.queryByTestId("card-new")).toBeNull();
     fireEvent.click(button(/^add line$/i));
     expect(screen.getByTestId("card-new")).toBeTruthy();
+  });
+
+  it("the save check judges the typed customer name, not the blank saved one", async () => {
+    localStorage.setItem("auth:token", "test-token");
+    mount(`/scm/sales-orders/${DOC}?edit=1`, { ...header, debtor_name: "" });
+    fireEvent.change(screen.getByLabelText("Customer Name *"), { target: { value: "Ada Tan" } });
+    fireEvent.click(screen.getAllByRole("button", { name: /^save$/i })[0]);
+    const checkedNames = () => vi.mocked(fetch).mock.calls
+      .filter(([url]) => String(url).includes("/validate"))
+      .map(([, init]) => (JSON.parse(String(init?.body)) as { debtorName: string }).debtorName);
+    await waitFor(() => expect(checkedNames().at(-1)).toBe("Ada Tan"));
+    localStorage.removeItem("auth:token");
   });
 
   it("Edit shows the live lines only: a line a VO replaced is not on the order", () => {

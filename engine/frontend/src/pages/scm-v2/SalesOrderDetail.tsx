@@ -967,6 +967,7 @@ export const SalesOrderDetail = () => {
      lost update rather than a fix. */
   const [versionConflict, setVersionConflict] = useState<SoVersionConflict | null>(null);
   const customerCardRef = useRef<CustomerCardHandle | null>(null);
+  const [contactDraft, setContactDraft] = useState<ContactDraft | null>(null);
 
   /* One idempotency key per AMENDMENT INTENT (see lib/idempotency.ts). The
      intent is this edit session: the operator opened the order to request one
@@ -1060,13 +1061,13 @@ export const SalesOrderDetail = () => {
     const deliv = header?.customer_delivery_date ? String(header.customer_delivery_date).slice(0, 10) : '';
     return {
       isEdit: true, hasVenue: true, hasSalesperson: true, fillAddressLater: false, companyCode: null, salesLocation: '', payments: [], ...customerCardRef.current?.fairDayKeys(),
-      phone: customerCardRef.current?.getPhone() ?? header?.phone, origPhone: header?.phone ?? '', debtorName: header?.debtor_name,
-      address1: header?.address1, postcode: header?.postcode, customerState: header?.customer_state,
+      phone: header?.phone, origPhone: header?.phone ?? '', debtorName: header?.debtor_name,
+      address1: header?.address1, postcode: header?.postcode, customerState: header?.customer_state, ...contactDraft,
       items: editedDraftGroups.map((d) => ({ itemCode: d.itemCode, itemGroup: d.itemGroup, variants: d.variants, qty: d.qty })),
       origItemGroups: items.map((it) => it.item_group),
       processingDate: proc, customerDeliveryDate: deliv, origProcessingDate: proc, origDeliveryDate: deliv,
     };
-  }, [editedDraftGroups, header, items]);
+  }, [editedDraftGroups, header, items, contactDraft]);
   const liveEditDraft = useMemo(() => buildEditValidateDraft(), [buildEditValidateDraft]);
   /* Not until the lines are in the draft: for the first moment of Edit the form is still filling, and "Can't save" over
      a blank form read as a broken order (owner, 3 Nov 2026). */
@@ -1595,7 +1596,7 @@ export const SalesOrderDetail = () => {
         method: 'POST',
         body: JSON.stringify({
           isEdit: true, hasVenue: true, hasSalesperson: true, fillAddressLater: false, companyCode: null, salesLocation: '', payments: [], ...handle.fairDayKeys(),
-          processingDate: '', customerDeliveryDate: '', phone: handle.getPhone(), origPhone: header.phone ?? '', debtorName: header.debtor_name,
+          processingDate: '', customerDeliveryDate: '', phone: contactDraft?.phone ?? header.phone, origPhone: header.phone ?? '', debtorName: contactDraft?.debtorName ?? header.debtor_name,
           items: items.map((it) => ({ itemCode: it.item_code, itemGroup: it.item_group, variants: {}, qty: it.qty })),
           origItemGroups: items.map((it) => it.item_group),
         }),
@@ -2852,6 +2853,7 @@ export const SalesOrderDetail = () => {
                 amendmentMode={amendmentMode}
                 onDeliveryDateChange={cascadeDeliveryDateToLines}
                 onRenoLayout={setRenoLayout}
+                onContactDraftChange={setContactDraft}
               />
               <SoRecentActivityCard header={header} auditEntries={auditQ.data ?? []} lineCount={lineRows.length} />
               <AmendmentHistorySection
@@ -3158,6 +3160,8 @@ export const SalesOrderDetail = () => {
    Customer info card — editable, with debtor autocomplete
    ════════════════════════════════════════════════════════════════════════ */
 
+type ContactDraft = { debtorName: string; phone: string; address1: string; postcode: string; customerState: string };
+
 /* PR-A — Imperative handle for the page-level Edit/Save framework.
    The parent calls save() with onSuccess/onError callbacks; reset() reverts
    the local form to the current header snapshot (used by Cancel). */
@@ -3182,10 +3186,6 @@ type CustomerCardHandle = {
   reset: () => void;
   /** Header fields the SO PATCH or an amendment would carry (not the Order information block). */
   hasHeaderPatchChanges: () => boolean;
-  /** Owner 2026-06-03 — current (possibly edited) phone value, so the page
-      Save can enforce the compulsory-phone rule before any write, mirroring
-      the New SO guard. */
-  getPhone: () => string;
   /** Owner 2026-07-16 — the FROZEN header fields this edit changed (Delivery
       Date / Processing Date / State / Postcode), for the amendment payload.
       Empty when the operator only touched directly-editable fields. */
@@ -3234,6 +3234,7 @@ type CustomerCardProps = {
   onDeliveryDateChange?: (date: string) => void;
   /** Renovation mode: the layout chosen under Order information (room generation reads it). */
   onRenoLayout?: (layout: RoomLayout | null) => void;
+  onContactDraftChange?: (contact: ContactDraft) => void;
 };
 
 /* Task #99 (UI perf) — Wrap the CustomerCard in memo so parent page state
@@ -3253,6 +3254,7 @@ const CustomerCardInner = forwardRef<CustomerCardHandle, CustomerCardProps>(({
   amendmentMode = false,
   onDeliveryDateChange,
   onRenoLayout,
+  onContactDraftChange,
 }, ref) => {
   // PR #39 — POS-aligned customer + address form. Maps:
   //   • address1, address2 → free-text lines (POS "Address line 1/2")
@@ -3474,6 +3476,9 @@ const CustomerCardInner = forwardRef<CustomerCardHandle, CustomerCardProps>(({
     if (reno) onRenoLayout?.(roomLayoutOf(renoInfo));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the layout fields are the trigger
   }, [reno, renoLayoutKey]);
+  useEffect(() => {
+    onContactDraftChange?.({ debtorName: form.customerName, phone: form.phone, address1: form.address1, postcode: form.postcode, customerState: form.state });
+  }, [onContactDraftChange, form.customerName, form.phone, form.address1, form.postcode, form.state]);
   const renoChanged = () => reno && JSON.stringify(toRenovationBlock(renoInfo)) !== renoLoaded.current;
   /* Imported-order venue seeding (owner 2026-08-10 "点 edit 的时候它不会不见掉"):
      AutoCount-migrated rows carry the venue as TEXT but nothing the picker's
@@ -3842,7 +3847,6 @@ const CustomerCardInner = forwardRef<CustomerCardHandle, CustomerCardProps>(({
         renoLoaded.current = JSON.stringify(toRenovationBlock(renoQ.data.info));
       }
     },
-    getPhone: () => form.phone ?? '',
     getLockedHeaderChanges: () =>
       buildAmendmentHeaderChanges(lockedHeaderNow, lockedHeaderOriginal),
     hasDirectHeaderChanges: () => hasHeaderChanges(directHeaderPatch()) || renoChanged(),
