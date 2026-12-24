@@ -516,7 +516,18 @@ async function runClaimed<P extends WritePerson>(ad: WriteAdapter<P>, person: P,
     approvedInAppAt: approvedInApp?.at ?? null,
   });
   if (!ok) {
-    const why = res.status >= 500 ? "something went wrong on the server (nothing was changed by this call; the details are logged)" : errorText(res.value);
+    // A server error after the change was sent: a handler that writes in steps may have saved part of it, so never
+    // "nothing was changed" (drill, 25 Dec 2026). What the record holds now is shown where it can be read.
+    if (res.status >= 500) {
+      const now = readPath && e.method !== "DELETE" ? await ad.readAs(person, readPath).catch(() => null) : null;
+      return answer(false, res.status, {
+        refused: `${ad.systemName} failed while saving, so it is not known whether the change was made. Open the record and check before trying again; do not simply propose it a second time.`,
+        status: res.status,
+        ...(now?.ok ? { recordNow: clip(now.value) } : {}),
+        confirmationId: row.id,
+      }, tgt, `route ${res.status}, outcome unknown`);
+    }
+    const why = errorText(res.value);
     return answer(false, res.status, { refused: `${ad.systemName} did not make the change: ${why}`, status: res.status, confirmationId: row.id }, tgt, `route ${res.status}`);
   }
   return answer(true, res.status, {

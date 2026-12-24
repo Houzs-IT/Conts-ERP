@@ -21,6 +21,7 @@
  * Pure over ChangeDeps (the real I/O is in mcpActionTools.ts changeDeps), so it is unit-tested with stand-ins
  * (src/lib/mcpCatalog.test.mjs).
  */
+import { UNKNOWN, outcomeOf } from './mcpOutcome';
 import { serverFault } from './mcpRedact';
 import { type DryRunResult, type PlanChange, planDeletes, planFields, planLines, planRefusal } from './mcpPreview';
 import { WRITE_OVERRIDES } from './mcpWriteOverrides';
@@ -613,8 +614,11 @@ async function runChange(d: Pick<ChangeDeps, 'read' | 'write' | 'audit' | 'previ
   } else res = await d.write(cid, { entryId: e.id, method: p.method, path: p.path, body: sendBody });
   if (res.status < 200 || res.status >= 300) {
     const why = errorText(res.body, res.status);
+    // A server error after the change was sent is never "not done" (drill, 25 Dec 2026): part of it may be saved.
+    if (res.status >= 500) return no(res.status, target, `${UNKNOWN} (${why})`);
     return no(res.status, target, res.status === 403 ? `Not done: the ERP refused it for your account (${why}).` : `Not done. The ERP answered: ${why}`);
   }
+  const real = outcomeOf(e.id, res.body, p.body);
   // After: read again (not for a delete), else what the route answered.
   let after: unknown;
   const keys = isObj(p.body) ? Object.keys(p.body) : [];
@@ -629,14 +633,15 @@ async function runChange(d: Pick<ChangeDeps, 'read' | 'write' | 'audit' | 'previ
     entityTable: e.path.split('/')[2] ?? e.module,
     entityId: p.entityId ?? (createdId(res.body) || '-'),
     before: p.before ?? (e.method === 'POST' && !p.readPath ? 'none' : null),
-    after: { ...(isObj(after) ? after : { result: after }), confirmationId: cid, actionId: e.id, tier: p.tier, via: 'ai_connector' },
+    after: { ...(isObj(after) ? after : { result: after }), ...(real.state === 'done' ? {} : { outcome: real.state, detail: real.detail }), confirmationId: cid, actionId: e.id, tier: p.tier, via: 'ai_connector' },
   });
-  const message = `Done: ${e.summary} (${p.label}).`;
+  if (real.state === 'nothing') return no(422, target, cut(`Nothing was done: ${real.detail}.`, 380));
+  const message = real.state === 'partly' ? `Partly done: ${e.summary} (${p.label}): ${real.detail}.` : `Done: ${e.summary} (${p.label}).`;
   // A route whose own answer can carry a PIN, a reset link or a code tells the AI app its status and the record's id only.
   const result = e.replySecret
     ? { status: res.status, id: createdId(res.body) || p.entityId || null, note: 'The reply can carry a code, PIN or link, so only its status and the record id are shown.' }
     : res.body;
-  return { ok: true, status: 200, target: `done ${e.id}: ${cut(p.label, 80)}`, body: { done: true, message, before: p.before ?? 'none', after, result } };
+  return { ok: true, status: 200, target: `done ${e.id}: ${cut(p.label, 80)}`, body: { done: true, ...(real.state === 'partly' ? { partly: true } : {}), message, before: p.before ?? 'none', after, result } };
 }
 
 /* ---------- the named wrappers: the common writes, each a thin call into propose_change ---------- */
