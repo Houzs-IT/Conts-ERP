@@ -61,6 +61,10 @@ export function customerProblem(name: string, phone: string): ConvertProblem | n
   return { code: 'customer_details_missing', message: `Add the customer ${missing}.` };
 }
 
+export function unitProblem(unitNo: string): ConvertProblem | null {
+  return unitNo.trim() ? null : { code: 'unit_missing', message: 'Add the unit.' };
+}
+
 export function addressProblem(address: DeliveryAddress): ConvertProblem | null {
   const missingParts = REQUIRED_ADDRESS_PARTS.filter(([part]) => !address[part].trim()).map(([, label]) => label);
   return missingParts.length ? { code: 'delivery_address_missing', message: `Add the delivery address: ${missingParts.join(', ')}.` } : null;

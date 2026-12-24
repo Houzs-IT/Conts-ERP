@@ -53,6 +53,8 @@ export function consumeContsSignIn(): void {
     if (t && sp) passStore.set(sp, false);
     const path = isOwnPath(p) ? p : "/";
     window.history.replaceState(null, "", path);
+    // Not after the sign-in check: New PO sat on grey boxes while its files waited for it (24 Dec 2026).
+    void import("../lib/prefetch-routes").then((m) => m.loadOpeningPage(path)).catch(() => {});
   } catch {
     window.history.replaceState(null, "", "/");
   }

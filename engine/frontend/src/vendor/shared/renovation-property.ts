@@ -83,7 +83,7 @@ export const SHARED_FIELDS: ReadonlyArray<{ key: SharedFieldKey; project: string
 export const STRUCTURED_PROJECT_COLUMNS: readonly string[] = ['salesperson_staff_id', 'address1', 'address2', 'state', 'city', 'postcode', 'country', 'sales_location'];
 
 /** The same required fields on the SO and the project, by their form label. */
-export const REQUIRED_FIELDS: readonly string[] = ['Customer name', 'Phone number', 'Address line 1', 'Address line 2', 'State', 'City', 'Postcode', 'Property type', 'Layout', 'Built-up sq ft'];
+export const REQUIRED_FIELDS: readonly string[] = ['Customer name', 'Phone number', 'Address line 1', 'Address line 2', 'State', 'City', 'Postcode', 'Unit', 'Property type', 'Layout'];
 
 /** The project's single address text from the structured address: the lines, "postcode city", then the state. */
 export function siteAddressFromParts(a: { address1?: string; address2?: string; postcode?: string; city?: string; state?: string }): string {
@@ -162,7 +162,7 @@ export function readPropertyInput(raw: Record<string, unknown> | null | undefine
 }
 
 // What a renovation sales order must carry before it is saved (not a draft): customer name, phone, address line 1,
-// property type, layout, sq ft. A new record also needs address line 2, state, city and postcode, so an old
+// unit, property type, layout. A new record also needs address line 2, state, city and postcode, so an old
 // record with blanks still saves. The project asks the same.
 export function renoSoRequiredProblems(f: {
   customerName: string;
@@ -172,6 +172,7 @@ export function renoSoRequiredProblems(f: {
   state?: string;
   city?: string;
   postcode?: string;
+  unitNo: string;
   isNew?: boolean;
   property: PropertyValue;
 }): PropertyProblem[] {
@@ -186,6 +187,7 @@ export function renoSoRequiredProblems(f: {
     need((f.city ?? '').trim() !== '', 'City');
     need((f.postcode ?? '').trim() !== '', 'Postcode');
   }
+  need(f.unitNo.trim() !== '', 'Unit');
   need(f.property.propertyType.trim() !== '', 'Property type');
   /* A listed layout brings its bedroom and bathroom counts; "Others" is a typed name and its counts are typed too, as the
      sales order makes one room section per bedroom and bathroom from them. */
@@ -194,7 +196,6 @@ export function renoSoRequiredProblems(f: {
     need(f.property.bedrooms !== null, 'Bedrooms');
     need(f.property.bathrooms !== null, 'Bathrooms');
   }
-  need(f.property.builtUpSqft !== null, 'Built-up sq ft');
   if (isLanded(f.property.propertyType)) {
     need(f.property.landAreaSqft != null, 'Land area sq ft');
     need((f.property.landSize ?? '').trim() !== '', 'Land size');

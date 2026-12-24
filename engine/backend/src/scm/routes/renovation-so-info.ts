@@ -124,9 +124,9 @@ export async function projectOrderTaken(db: Db, projectId: number | null, except
 }
 
 /** Every reason a renovation SO cannot be saved: invalid values, then the required fields. */
-export function renovationSoProblems(input: RenovationSoInput, head: Omit<Parameters<typeof renoSoRequiredProblems>[0], 'property'>): PropertyProblem[] {
+export function renovationSoProblems(input: RenovationSoInput, head: Omit<Parameters<typeof renoSoRequiredProblems>[0], 'property' | 'unitNo'>): PropertyProblem[] {
   const invalid = new Set(input.problems.map((p) => p.field));
-  return [...input.problems, ...renoSoRequiredProblems({ ...head, property: input.property }).filter((p) => !invalid.has(p.field))];
+  return [...input.problems, ...renoSoRequiredProblems({ ...head, unitNo: input.unitNo, property: input.property }).filter((p) => !invalid.has(p.field))];
 }
 
 /** Whether a request may use the renovation block at all: renovation mode and migration 0112 applied. */

@@ -7,12 +7,20 @@ import { DeliveryAddressFields } from './DeliveryAddressFields';
 import { deliveryAddressGap, type DeliveryAddress } from './deliveryAddressGap';
 import { Field, inputCls } from './shared';
 
-export interface CustomerForSo { customerName: string; customerPhone: string; deliveryAddress?: DeliveryAddress }
+export interface CustomerForSo { customerName: string; customerPhone: string; unitNo?: string; deliveryAddress?: DeliveryAddress }
 
-function titleFor(asksName: boolean, asksPhone: boolean, asksAddress: boolean, customerName: string): string {
+interface AskedFields { asksName: boolean; asksPhone: boolean; asksUnit: boolean; asksAddress: boolean }
+
+function titleFor({ asksName, asksPhone, asksUnit, asksAddress }: AskedFields, customerName: string): string {
   if (asksAddress) return asksName || asksPhone ? 'Customer and delivery address' : 'Delivery address';
+  if (asksUnit) return asksName || asksPhone ? 'Customer and unit' : 'Unit';
   if (asksName) return asksPhone ? 'Customer name and phone' : 'Customer name';
   return `Phone for ${customerName.trim()}`;
+}
+
+function reasonFor({ asksUnit, asksAddress }: AskedFields): string {
+  const needed = [asksUnit ? 'the unit' : '', asksAddress ? 'the full delivery address' : ''].filter(Boolean).join(' and ');
+  return needed ? `The sales order needs ${needed}.` : 'The sales order needs this to reach the customer.';
 }
 
 export function useAskCustomer(): (saved: CustomerForSo, confirmLabel: string, options?: { canEditName: boolean }) => Promise<CustomerForSo | null> {
@@ -20,14 +28,15 @@ export function useAskCustomer(): (saved: CustomerForSo, confirmLabel: string, o
   return async (saved, confirmLabel, { canEditName } = { canEditName: false }) => {
     const asksName = canEditName || !saved.customerName.trim();
     const asksPhone = !saved.customerPhone.trim();
-    const asksAddress = saved.deliveryAddress !== undefined;
+    const asked = { asksName, asksPhone, asksUnit: saved.unitNo !== undefined, asksAddress: saved.deliveryAddress !== undefined };
     let typed = saved;
     const answer = await prompt({
-      title: titleFor(asksName, asksPhone, asksAddress, saved.customerName),
-      body: asksAddress ? 'The sales order needs the full delivery address.' : 'The sales order needs this to reach the customer.',
+      title: titleFor(asked, saved.customerName),
+      body: reasonFor(asked),
       confirmLabel,
       validate: () => [
         customerGap(asksName ? typed.customerName : saved.customerName, asksPhone ? typed.customerPhone : null),
+        typed.unitNo !== undefined && !typed.unitNo.trim() ? 'Enter the unit.' : null,
         typed.deliveryAddress ? deliveryAddressGap(typed.deliveryAddress) : null,
       ].filter(Boolean).join(' ') || null,
       renderField: ({ onChange }) => (
@@ -38,6 +47,7 @@ export function useAskCustomer(): (saved: CustomerForSo, confirmLabel: string, o
     return {
       customerName: typed.customerName.trim(),
       customerPhone: asksPhone ? customerPhoneForSo(typed.customerPhone) ?? typed.customerPhone : saved.customerPhone.trim(),
+      ...(typed.unitNo !== undefined ? { unitNo: typed.unitNo.trim() } : {}),
       ...(typed.deliveryAddress ? { deliveryAddress: typed.deliveryAddress } : {}),
     };
   };
@@ -64,6 +74,11 @@ function CustomerFields({ saved, asksName, asksPhone, onChange }: {
           <span className="text-[11.5px] font-semibold uppercase tracking-wide text-ink-muted">Phone</span>
           <PhoneInput className={inputCls} value={customer.customerPhone} onChange={(customerPhone) => change({ customerPhone })} aria-label="Phone" />
         </div>
+      )}
+      {customer.unitNo !== undefined && (
+        <Field label="Unit">
+          <input className={`${inputCls} w-full`} value={customer.unitNo} onChange={(event) => change({ unitNo: event.target.value })} />
+        </Field>
       )}
       {customer.deliveryAddress && (
         <DeliveryAddressFields address={customer.deliveryAddress} onChange={(deliveryAddress) => change({ deliveryAddress })} />

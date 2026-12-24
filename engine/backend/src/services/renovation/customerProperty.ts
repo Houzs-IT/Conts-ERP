@@ -368,8 +368,8 @@ export async function readProjectCustomerInfo(db: Db, b: Record<string, unknown>
     if (!ok) problems.push({ code: "salesperson_unknown", message: "That salesperson is not an employee here.", field: "Salesperson" });
   }
   const invalid = new Set(problems.map((p) => p.field));
-  for (const p of renoSoRequiredProblems({ customerName: String(value.customerName), phone: String(value.customerPhone), address1: String(value.address1), address2: String(value.address2), state: String(value.state), city: String(value.city), postcode: String(value.postcode), isNew, property: prop })) {
-    if (!invalid.has(p.field)) problems.push(p);
+  for (const requiredProblem of renoSoRequiredProblems({ customerName: String(value.customerName), phone: String(value.customerPhone), address1: String(value.address1), address2: String(value.address2), state: String(value.state), city: String(value.city), postcode: String(value.postcode), unitNo: String(value.unitNo), isNew, property: prop })) {
+    if (!invalid.has(requiredProblem.field)) problems.push(requiredProblem);
   }
   return { value, problems };
 }

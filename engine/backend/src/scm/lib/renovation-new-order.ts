@@ -80,7 +80,7 @@ export async function customTermsProblems(db: RenoDb, companyId: number, instalm
 
 interface DraftRow {
   project_id: number | null; debtor_name: string | null; phone: string | null; property_type: string | null; layout_label: string | null;
-  bedrooms: number | null; bathrooms: number | null; built_up_sqft: number | null; land_area_sqft: number | null; land_size: string | null; price_sen: string | number;
+  bedrooms: number | null; bathrooms: number | null; built_up_sqft: number | null; land_area_sqft: number | null; land_size: string | null; unit_no: string | null; price_sen: string | number;
 }
 const NOT_AT_CONFIRM = new Set(['Address line 1']);
 
@@ -94,14 +94,14 @@ export async function draftContractProblems(db: RenoDb, companyId: number, docNo
             coalesce(nullif(o.property_type, ''), p.property_type) as property_type, coalesce(nullif(o.layout_label, ''), p.layout_label) as layout_label,
             coalesce(o.bedrooms, p.bedrooms) as bedrooms, coalesce(o.bathrooms, p.bathrooms) as bathrooms,
             coalesce(o.built_up_sqft, p.built_up_sqft)::float8 as built_up_sqft, coalesce(o.land_area_sqft, p.land_area_sqft)::float8 as land_area_sqft,
-            coalesce(nullif(o.land_size, ''), p.land_size) as land_size,
+            coalesce(nullif(o.land_size, ''), p.land_size) as land_size, coalesce(nullif(o.unit_no, ''), p.unit_no) as unit_no,
             (select coalesce(sum(i.total_sen), 0) from scm.mfg_sales_order_items i where i.company_id = o.company_id and i.doc_no = o.doc_no and not coalesce(i.cancelled, false)) as price_sen
        from scm.mfg_sales_orders o
        left join public.projects p on p.id = o.project_id and p.company_id = o.company_id and p.project_kind = 'renovation'
       where o.company_id = $1 and o.doc_no = $2`, [companyId, docNo]);
   if (!o) return [];
   const information = renoSoRequiredProblems({
-    customerName: o.debtor_name ?? '', phone: o.phone ?? '', address1: '', isNew: false,
+    customerName: o.debtor_name ?? '', phone: o.phone ?? '', address1: '', unitNo: o.unit_no ?? '', isNew: false,
     property: {
       propertyType: o.property_type ?? '', layoutLabel: o.layout_label ?? '', bedrooms: o.bedrooms, bathrooms: o.bathrooms, builtUpSqft: o.built_up_sqft,
       landAreaSqft: o.land_area_sqft, landSize: o.land_size ?? '',
