@@ -65,11 +65,16 @@ function yearPeriod(y: number, today: string): Period {
  * `to` make it custom. Default: `fallback` (this month unless said). An error message for anything unusable.
  */
 export function resolvePeriod(a: Record<string, unknown>, today: string, fallback: PeriodName = 'month'): Period | { error: string } {
-  const raw = str(a.period).trim().toLowerCase().replace(/[\s-]+/g, '_');
-  const month = str(a.month).trim(), quarter = str(a.quarter).trim(), year = str(a.year).trim();
+  // Houzs ERP and HRIS take period "2026-11", so the same words work here (drill, 25 Dec 2026).
+  const said = str(a.period).trim();
+  const named = MONTH_RE.test(said) ? 'month' : QUARTER_RE.test(said) ? 'quarter' : /^\d{4}$/.test(said) ? 'year' : null;
+  if (named && str(a[named]).trim() && str(a[named]).trim().toLowerCase() !== said.toLowerCase()) return { error: `period and ${named} name two different ones. Give only one of them.` };
+  const raw = named ?? said.toLowerCase().replace(/[\s-]+/g, '_');
+  const pick = (k: 'month' | 'quarter' | 'year') => (named === k ? said : str(a[k]).trim());
+  const month = pick('month'), quarter = pick('quarter'), year = pick('year');
   const hasRange = !!(str(a.from) || str(a.to));
   const name: string = raw || (hasRange ? 'custom' : MONTH_RE.test(month) ? 'month' : QUARTER_RE.test(quarter) ? 'quarter' : /^\d{4}$/.test(year) ? 'year' : fallback);
-  if (!(PERIODS as readonly string[]).includes(name)) return { error: `period must be one of: ${PERIODS.join(', ')}.` };
+  if (!(PERIODS as readonly string[]).includes(name)) return { error: `period must be one of: ${PERIODS.join(', ')}, or a month such as 2026-11.` };
   const p = name as PeriodName;
   // A month, quarter or year that was given but cannot be read is refused, never replaced by the current one (drill, 25
   // Dec 2026). The same for one that the chosen period would leave out.

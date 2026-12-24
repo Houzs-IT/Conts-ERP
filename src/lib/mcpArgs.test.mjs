@@ -48,6 +48,9 @@ test('a period that cannot be read is refused, never replaced by the current one
   assert.equal(resolvePeriod({ month: '2026-11', year: '2026' }, TODAY).label, '2026-11');
   assert.equal(resolvePeriod({ period: 'Last month' }, TODAY).label, '2026-11');
   assert.equal(resolvePeriod({ quarter: '2026-q3' }, TODAY).label, '2026-q3');
+  // As Houzs ERP and HRIS take it.
+  for (const p of ['2026-11', '2026-q3', '2025']) assert.equal(resolvePeriod({ period: p }, TODAY).label, p);
+  assert.match(resolvePeriod({ period: '2026-11', month: '2026-10' }, TODAY).error, /two different/);
 });
 
 test('every tool that takes a month refuses a bad one, and the export refuses a bad date or filter', () => {
