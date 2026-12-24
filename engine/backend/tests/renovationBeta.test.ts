@@ -21,6 +21,7 @@ describe("Beta routes: the switch", () => {
       "DELETE /events/:id",
       "DELETE /projects/:id/appointments/:kind",
       "GET /board",
+      "GET /design-files/:fileId",
       "GET /po-drawings/:poId",
       "GET /projects/:id/approved-2d",
       "GET /projects/:id/builtin-pos",

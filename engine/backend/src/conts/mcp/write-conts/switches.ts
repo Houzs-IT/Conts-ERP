@@ -8,7 +8,6 @@
 // leaves every switch as it was. Turn all sends `expected`, the switches its dialog listed: when the switches it would
 // change are not exactly those, nothing changes (the route answers 409). A switch already in place writes no row.
 import type { WriteDb } from "../write/types";
-import { DAILY_WRITE_LIMIT } from "../write/limits";
 import { HIGH_SWITCH, MAIN_SWITCH, moduleSwitch } from "../write/flow";
 import { PROPOSAL_TTL_MS } from "../write/store";
 import { WRITE_CATALOG } from "./catalog.generated";
@@ -78,12 +77,10 @@ export const SWITCH_KEYS: readonly string[] = SWITCHES.map((s) => s.key);
 const BY_KEY = new Map(SWITCHES.map((s) => [s.key, s]));
 export const switchName = (key: string): string => BY_KEY.get(key)?.name ?? key;
 
-/** The page's `actions`: the main switch, the daily limits and one row per write switch. */
+/** The page's `actions`: the main switch and one row per write switch. */
 export function actionsState(on: ReadonlySet<string>) {
   return {
     enabled: on.has(MAIN_SWITCH),
-    perDay: DAILY_WRITE_LIMIT.normal,
-    perDayHigh: DAILY_WRITE_LIMIT.high,
     confirmMinutes: PROPOSAL_TTL_MS / 60_000,
     list: SWITCHES.filter((s) => s.key !== MAIN_SWITCH).map((s) => ({ ...s, enabled: on.has(s.key) })),
   };

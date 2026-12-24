@@ -119,6 +119,25 @@ test('how_to ranking: English, Chinese and Malay questions; company resolves to 
   assert.equal(await top('quotation', 'both'), 'dc-create-quotation');
 });
 
+test('drill, 25 Dec 2026: late checkout, a leaver and the connector\'s own refusals have an answer', async () => {
+  const first = async (q, side = 'conts') => (await H.howTo({ question: q }, ORIGIN, yes, side)).value.guides?.[0];
+  for (const q of ['late checkout', '客人要晚点退房', 'tetamu nak lewat checkout', 'guest 要 late checkout 怎么做', 'guest wants to check out late']) assert.equal((await first(q))?.id, 'late-checkout', q);
+  assert.match(JSON.stringify(await first('late checkout')), /does not move when the request is recorded, only when it is marked paid/);
+  // The ordinary checkout question keeps its own guide.
+  assert.equal((await first('客人退房怎么做')).id, 'check-in-check-out');
+  assert.equal((await first('how to check out a guest')).id, 'check-in-check-out');
+  for (const q of ['staff member resigned, close their account', '员工离职要关账号', 'staf berhenti kerja, tutup akaun', 'staff 离职了 account 怎么关']) {
+    for (const side of ['conts', 'dream_crafter']) assert.equal((await first(q, side))?.id, 'staff-leaves', `${side}: ${q}`);
+  }
+  assert.match(JSON.stringify(await first('staff resigned')), /other company systems/);
+  assert.equal((await first('add owner bank account')).id, 'add-owner');
+  for (const [text, id] of [
+    ['Not done: the record changed since this was proposed (someone else edited it). Nothing was changed. Propose it again to see the current values.', 'Not done: the record changed since this was proposed'],
+    ['That confirmation is not open: it was already used or cancelled, lapsed after 10 minutes, or belongs to another connection. Propose it again.', 'That confirmation is not open'],
+    ['That action is not waiting for your approval: it was approved or rejected already, it expired, or it is not yours.', 'That action is not waiting for your approval'],
+  ]) assert.equal(H.explainError({ text }).value.errors[0].message, id);
+});
+
 test('how_to: steps carry ?highlight= links; engine screens say so; topic id returns that guide', async () => {
   const r = await H.howTo({ topic: 'create-reservation' }, ORIGIN, yes, 'conts');
   const g = r.value.guides[0];
@@ -204,4 +223,38 @@ test('gap log: an unanswered help question is logged with no-guide and the scrub
   for (const t of T.HOWTO_TOOLS) assert.equal(t.annotations.readOnlyHint, true);
   assert.deepEqual(T.HOWTO_TOOLS.map(t => t.name), ['how_to', 'module_overview', 'glossary', 'explain_error', 'onboarding']);
   assert.match(permissionProblem('PUT /api/nothing-here-at-all'), /no PUT handler/);
+});
+
+/* ---------- the same question the four ways staff ask it (drill, 26 Dec 2026) ---------- */
+const ASKED = {
+  'create-reservation': ['how do I add a booking', '怎么新增一个订单', 'macam mana nak tambah tempahan', 'walk-in guest 要怎么 key in booking'],
+  'check-in-check-out': ['how to check in a guest', '客人入住怎么操作', 'macam mana nak check in tetamu', 'guest 到了 check in 怎么按'],
+  'record-guest-payment': ['guest paid cash, where do I record it', '客人付了钱要记在哪里', 'tetamu dah bayar, nak rekod bayaran', 'guest 已经 pay 了怎么 record'],
+  'change-or-cancel-reservation': ['how to cancel a reservation', '怎么取消订单', 'macam mana nak batal tempahan', '客人要 cancel booking 怎么做'],
+  'assign-cleaning-job': ['how do I assign a cleaner', '怎么安排清洁工', 'macam mana nak tugaskan pencuci', 'cleaning job 怎么 assign 给 cleaner'],
+  'add-maintenance-job': ['aircon is broken, how do I report it', '冷气坏了怎么报修', 'aircond rosak, macam mana nak buat aduan', 'aircon 坏了要 repair'],
+  'add-utility-bill': ['how to enter a TNB bill', '水电费单怎么输入', 'macam mana nak masukkan bil elektrik', 'TNB bill 怎么 key in'],
+  'owner-statement-generate': ['how do I generate owner statements', '怎么出业主月结单', 'macam mana nak jana penyata pemilik', 'owner statement 怎么 generate'],
+  'owner-payout-run': ['how do I pay the owners', '怎么付款给业主', 'macam mana nak bayar pemilik', 'owner payout 怎么 run'],
+  'set-nightly-prices': ['how to change the nightly price', '怎么改每晚房价', 'macam mana nak tukar harga semalam', '周末 price 怎么调'],
+  'reply-guest-review': ['how do I reply to a review', '怎么回复评价', 'macam mana nak balas ulasan', 'airbnb review 怎么回'],
+  'review-guest-airbnb': ['how do I review a guest', '怎么给客人评价', 'ulasan tetamu macam mana', 'review guest 怎么写'],
+  'block-dates-calendar': ['how to block dates', '怎么把日期关起来不给订', 'macam mana nak tutup tarikh', 'calendar 怎么 block 日期'],
+  'add-owner': ['how to add a new owner', '怎么新增业主', 'macam mana nak tambah pemilik baru', '新 owner 怎么 add'],
+  'add-unit': ['how to add a unit', '怎么新增单位', 'macam mana nak tambah unit', '新 unit 怎么 add'],
+  'staff-leaves': ['a staff member resigned', '员工离职怎么处理', 'staf berhenti kerja', 'staff resign 了要做什么'],
+  'dc-create-quotation': ['how to make a quotation', '怎么开报价单', 'macam mana nak buat sebut harga', 'quotation 怎么开'],
+  'dc-purchase-order': ['how to create a purchase order', '怎么开采购单', 'macam mana nak buat pesanan belian', 'PO 怎么开'],
+  'dc-collect-payment': ['customer paid, how do I record it', '客户付款怎么记录', 'pelanggan dah bayar, nak rekod', 'customer 给钱了怎么 record payment'],
+  'dc-pay-supplier': ['how to pay a supplier', '怎么付款给供应商', 'macam mana nak bayar pembekal', 'supplier 怎么 pay'],
+  'dc-add-supplier': ['how to add a supplier', '怎么新增供应商', 'macam mana nak tambah pembekal', '新 supplier 怎么 add'],
+};
+test('how_to finds the same guide in English, Chinese, Malay and mixed', async () => {
+  const wrong = [];
+  for (const [id, questions] of Object.entries(ASKED)) for (const question of questions) {
+    const r = await H.howTo({ question, company: id.startsWith('dc-') ? 'dream_crafter' : 'conts' }, ORIGIN, yes);
+    const got = r.matched ? r.value.guides?.[0]?.id ?? r.value.flow?.id : 'no guide';
+    if (got !== id) wrong.push(`${id} <- "${question}": ${got}`);
+  }
+  assert.deepEqual(wrong, []);
 });

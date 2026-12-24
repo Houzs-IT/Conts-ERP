@@ -31,7 +31,7 @@
  * (src/lib/mcpWrite.test.mjs). mcpActionTools.ts supplies the real deps.
  */
 import { serverFault } from './mcpRedact';
-import { ACTIONS_OFF, actionBodyAllowed, outsideRecipients, validConfirmationId, type ActionKind } from './mcpActions';
+import { ACTIONS_OFF, NOT_OPEN_TEXT, actionBodyAllowed, outsideRecipients, validConfirmationId, type ActionKind } from './mcpActions';
 import { OUTSIDE_APPROVAL_NOTE, addressesIn, approvalReplyText, hasUnsafeText, textRefusal } from './mcpCatalog';
 
 type Obj = Record<string, unknown>;
@@ -374,13 +374,13 @@ export async function confirmWrite(d: WriteDeps, rawId: string): Promise<WriteOu
   if (tier?.tier === 'high') {
     if (tier.armed) return { ok: false, status: 409, target, message: 'This already waits for approval in the ERP. Nothing more can be done from the chat: the person approves or rejects it on System > AI Connector, "AI actions waiting for your approval".' };
     const expiresAt = await d.arm(cid);
-    if (!expiresAt) return { ok: false, status: 404, target, message: 'That confirmation is not open: it was already used or cancelled, lapsed after 10 minutes, or belongs to another connection. Propose it again.' };
+    if (!expiresAt) return { ok: false, status: 404, target, message: NOT_OPEN_TEXT };
     await d.audit('ai_connector.sent_for_approval', 'mcp_pending_actions', cid, { via: 'AI Connector', confirmationId: cid, kind: peek, expiresAt });
     const message = approvalReplyText(d.origin ?? '', expiresAt, 'it goes outside the company');
     return { ok: true, status: 202, target: `sent for approval ${target}`, message, body: { done: false, awaitingApproval: true, expiresAt, message } };
   }
   const row = await d.consumePending(cid);
-  if (!row || !isWriteKind(row.kind)) return { ok: false, status: 404, target, message: 'That confirmation is not open: it was already used or cancelled, lapsed after 10 minutes, or belongs to another connection. Propose it again.' };
+  if (!row || !isWriteKind(row.kind)) return { ok: false, status: 404, target, message: NOT_OPEN_TEXT };
   const kind = row.kind;
   const p = obj(row.payload);
   let r: { ok: boolean; message: string; status: number; after?: Obj };

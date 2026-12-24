@@ -26,7 +26,7 @@
  * revenue_summary, housekeeping_today, booking_pace, channel_mix, cancellations_summary, reviews_summary,
  * vacancy_summary, company_report, data_gaps; owner_statement_summary takes `owner`; daily_brief reads the Mail Center
  * waiting count (GET /api/supply-chain/mail-waiting). Period tools share one `period` convention (resolvePeriod).
- * Rate limit per person on tools/call only: 60 a minute, 3000 a day, counted from mcp_calls (limitVerdict), each call
+ * Rate limit per person on tools/call only: 60 a minute, no daily limit, counted from mcp_calls (limitVerdict), each call
  * of a JSON-RPC batch counted (batches capped at MAX_BATCH, api/mcp/index.ts); over it the AI app gets a normal tool
  * result with isError, never a 500. When the counts cannot be read the call is refused (fail closed, security review
  * 14 Dec 2026). The admin leak check reads through readEndpoint, never
@@ -59,7 +59,8 @@ import { CONTS4_TOOLS, runConts4Tool } from './mcpConts4Tools';
 import { GET_DOCUMENT_TOOLS, runGetDocumentTool } from './mcpGetDocumentTools';
 import { AUDIT_TRAIL_TOOLS, runAuditTrailTool } from './mcpAuditTrailTool';
 import { HOWTO_TOOLS, SCREEN_TOOLS, SHOW_ME_TOOLS, runHowtoTool } from './mcpHowtoTools';
-import { LIMIT_UNKNOWN_TEXT, RATE_LIMITED_STATUS, rateDecision, todayStays } from './mcpMore';
+import { BAD_MONTH, argRefusal } from './mcpArgs';
+import { LIMIT_UNKNOWN_TEXT, RATE_LIMITED_STATUS, limitVerdict, todayStays } from './mcpMore';
 import {
   FETCH_SPECS, PROMPTS, PROMPT_TOOLS, docTitle, findById, monthEnd, myToday, normaliseMonth, parseFetchId, pickFields, prevMonth, promptText,
   searchResults, summariseReservations, summariseBusiness, summariseToday, validRange,
@@ -389,19 +390,19 @@ async function callTool(request: Request, env: Env, waitUntil: (p: Promise<unkno
   args = stripQuoted(args);
   try {
     const ctx = { request, env, waitUntil, id, token, origin: originOf(request), read };
-    // Counts read at the door with the token (one query), plus the calls this same request already made (a batch);
-    // without them, one count query. A failed count refuses the call (fail closed, security review 14 Dec 2026).
     // Counted and logged in ONE locked step (reserveCall), so parallel calls cannot pass on the same count. A failed
     // count refuses the call (fail closed).
     const reserved = await reserveCall(env, { tokenId: id.tokenId, userId: id.user.id, clientId: id.clientId, tool: name }).catch(e => { console.error('AI Connector rate count failed', e); return null; });
     logId = reserved?.logId ?? null;
-    const over = reserved ? reserved.over : rateDecision(null, 0);
+    const over = reserved ? reserved.over : limitVerdict(null);
     // Round 4c P1: a read tool hidden from this person's tools/list answers "no access" when called directly (the same
     // gate the list uses). Action tools keep their own plain refusals (switched off, the ERP's permission).
     const hidden = !over && !ACTION_NAMES.has(name) && TOOLS.some(t => t.name === name) && !(await (await toolAccess(env, id))(name));
-    const key = over || hidden ? null : cacheKey(id.user.id, id.user.role, name, args);
+    // An argument the tool does not take is refused, never dropped: after the limit and the access check, so neither changes.
+    const wrong = over || hidden ? null : argRefusal(TOOLS, name, args);
+    const key = over || hidden || wrong ? null : cacheKey(id.user.id, id.user.role, name, args);
     const cached = key ? answerCache.get(key) : null;
-    const acted = over || hidden || cached ? null : (await runMoreTool(name, args, ctx)) ?? (await runConts4Tool(name, args, ctx)) ?? (await runHowtoTool(name, args, ctx)) ?? (await runActionTool(name, args, ctx)) ?? (await runGetDocumentTool(name, args, ctx)) ?? (await runAuditTrailTool(name, args, ctx));
+    const acted = over || hidden || wrong || cached ? null : (await runMoreTool(name, args, ctx)) ?? (await runConts4Tool(name, args, ctx)) ?? (await runHowtoTool(name, args, ctx)) ?? (await runActionTool(name, args, ctx)) ?? (await runGetDocumentTool(name, args, ctx)) ?? (await runAuditTrailTool(name, args, ctx));
     if (over) {
       result = text(over, true);
       status = RATE_LIMITED_STATUS;
@@ -410,6 +411,11 @@ async function callTool(request: Request, env: Env, waitUntil: (p: Promise<unkno
       result = text(noAccessText(name), true);
       status = 403;
       note = 'no access';
+      target = name;
+    } else if (wrong) {
+      result = text(wrong, true);
+      status = 400;
+      note = 'unknown argument';
       target = name;
     } else if (cached) {
       ({ result, target } = cached);
@@ -423,9 +429,10 @@ async function callTool(request: Request, env: Env, waitUntil: (p: Promise<unkno
       const mods = cat ? Object.entries(cat.modules).filter(([, v]) => v).map(([k]) => k) : [];
       const on = ['meetings', 'email', ...(sw?.mail_reply ? ['Mail Center replies'] : []), ...(sw?.note ? ['notes on reservations and cleaning jobs'] : []),
         ...(mods.length ? [`changes in ${mods.join(', ')}${cat?.high ? ' (high-risk ones too, each approved by the person in the ERP)' : ''}`] : [])];
-      result = text(JSON.stringify({ name: id.user.fullName, email: id.user.email, readOnly: !actions, actions: actions ? `${on.join(', ')}, each confirmed by you first, only where your ERP access allows` : 'off' }));
+      result = text(JSON.stringify({ system: 'The Conts ERP', address: originOf(request), name: id.user.fullName, email: id.user.email, role: id.user.role, readOnly: !actions, actions: actions ? `${on.join(', ')}, each confirmed by you first, only where your ERP access allows` : 'off', highRisk: cat?.high ? 'on: each one also needs your Approve in The Conts ERP, System > AI Connector' : 'off' }));
     } else if (name === 'list_modules') {
-      result = text(JSON.stringify({ readOnly: true, modules: moduleCatalog(mcpRouteInfo()), tip: 'Try a quick answer first (business_summary, reservations_summary, today_summary, occupancy_summary, arrears_summary, owner_statement_summary, attendance_today, payables_summary, daily_brief, unit_overview, leases_expiring, revenue_summary, housekeeping_today, booking_pace, channel_mix, cancellations_summary, reviews_summary, vacancy_summary, company_report, data_gaps, search). Else call list_endpoints with a prefix, then erp_get with "fields". A module your account cannot open answers "not available to your role".' }));
+      const actions = (await mcpActionsReady(env)) && (await actionsEnabled(env));
+      result = text(JSON.stringify({ system: 'The Conts ERP', readOnly: !actions, changes: actions ? 'These are the read addresses. For a change call list_write_actions, then propose_change.' : 'AI actions are switched off.', modules: moduleCatalog(mcpRouteInfo()), tip: 'Try a quick answer first (business_summary, reservations_summary, today_summary, occupancy_summary, arrears_summary, owner_statement_summary, attendance_today, payables_summary, daily_brief, unit_overview, leases_expiring, revenue_summary, housekeeping_today, booking_pace, channel_mix, cancellations_summary, reviews_summary, vacancy_summary, company_report, data_gaps, search). Else call list_endpoints with a prefix, then erp_get with "fields". A module your account cannot open answers "not available to your role".' }));
     } else if (name === 'list_endpoints') {
       const prefix = String(args.prefix ?? '');
       target = prefix.slice(0, 300);
@@ -442,12 +449,15 @@ async function callTool(request: Request, env: Env, waitUntil: (p: Promise<unkno
     } else if (name === 'business_summary') {
       const today = myToday();
       const month = normaliseMonth(args.month, today);
-      target = `business:${month}`;
+      target = `business:${month ?? 'bad month'}`;
+      if (!month) { result = text(BAD_MONTH, true); status = 400; }
+      else {
       const [cur, prev, ch] = await Promise.all([
         read('/api/dashboard/kpis', { period: month }), read('/api/dashboard/kpis', { period: prevMonth(month) }), read('/api/dashboard/channels', { period: month }),
       ]);
       // Only the month itself must open; the comparison and the channel split are extras.
       ({ result, status, note } = quickResult(() => summariseBusiness(month, today, cur.ok ? cur.value : null, prev.ok ? prev.value : null, ch.ok ? ch.value : null), [cur]));
+      }
     } else if (name === 'reservations_summary') {
       const today = myToday();
       const range = validRange(args.from ?? `${today.slice(0, 7)}-01`, args.to ?? monthEnd(today.slice(0, 7)));
@@ -497,11 +507,14 @@ async function callTool(request: Request, env: Env, waitUntil: (p: Promise<unkno
         if (!r.ok) { result = text(r.message, true); status = r.status; note = r.note; }
         else if (!doc) { result = text('That record was not found, or your account cannot see it.', true); status = 404; }
         else {
-          let body = JSON.stringify(doc);
-          if (body.length > MAX_RESULT_CHARS) body = body.slice(0, MAX_RESULT_CHARS);
+          const full = JSON.stringify(doc);
+          const cut = full.length > MAX_RESULT_CHARS;
+          // A record too large for one reply says so inside the text and beside it (drill, 25 Dec 2026).
+          const body = cut ? `${full.slice(0, MAX_RESULT_CHARS)}\n[Cut: ${MAX_RESULT_CHARS} of ${full.length} characters shown. This is not the whole record; read the part you need with erp_get and fields.]` : full;
           result = text(JSON.stringify({
             id: `${f.kind}:${f.rowId}`, title: docTitle(f.kind, doc), text: body, url: originOf(request) + spec.page(f.rowId),
             metadata: { kind: f.kind, source: r.target, fieldsRemoved: r.removed },
+            ...(cut ? { truncated: true, shownCharacters: MAX_RESULT_CHARS, fullCharacters: full.length } : {}),
           }));
         }
       }

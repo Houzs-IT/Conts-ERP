@@ -350,12 +350,18 @@ test('the summary the AI picks an action by agrees with its handler', () => {
 /* ---------- 12. the working-hours grid names every row its save would drop ---------- */
 
 test('saving the hours grid names each row the "removed" list deletes, and nothing it merely rewrites', async () => {
-  const rows = [
-    { id: 'ZZTEST-W1', employeeName: 'ZZTEST Siti', workDate: '2026-12-20', hours: 8, department: 'ZZTEST Cleaning' },
-    { id: 'ZZTEST-W2', employeeName: 'ZZTEST Ahmad', workDate: '2026-12-20', hours: 6, department: 'ZZTEST Cleaning' },
-    { id: 'ZZTEST-W3', employeeName: 'ZZTEST Siti', workDate: '2026-12-21', hours: 4, department: 'ZZTEST Cleaning' },
-  ];
-  const { st, deps } = erp({ '/api/working-hours': { rows } });
+  // The page's own answer (functions/api/working-hours): its people come BEFORE its hours. This test used to feed a
+  // shape the page never answers, so it passed while the real card said nothing would go (drill, 26 Dec 2026).
+  const page = {
+    from: '2026-12-01', to: '2026-12-26', people: [{ id: 'ZZTEST-E1', name: 'ZZTEST Siti' }, { id: 'ZZTEST-E2', name: 'ZZTEST Ahmad' }],
+    entries: [
+      { id: 'ZZTEST-W1', employeeId: 'ZZTEST-E1', date: '2026-12-20', hours: 8, department: 'cleaning' },
+      { id: 'ZZTEST-W2', employeeId: 'ZZTEST-E2', date: '2026-12-20', hours: 6, department: 'cleaning' },
+      { id: 'ZZTEST-W3', employeeId: 'ZZTEST-E1', date: '2026-12-21', hours: 4, department: 'cleaning' },
+    ],
+    punches: [], holidays: [],
+  };
+  const { st, deps } = erp({ '/api/working-hours': page });
   const r = await X.proposeChange(deps, {
     action_id: 'working_hours_set', target: {},
     changes: { rows: [{ id: 'ZZTEST-W1', hours: 9 }], removed: ['ZZTEST-W2'] },
@@ -370,10 +376,17 @@ test('saving the hours grid names each row the "removed" list deletes, and nothi
   assert.doesNotMatch(card.rows.map(x => x.field).join(), /ZZTEST-W1/, 'a row the save rewrites is not a removal');
   assert.equal(st.writes.length, 0);
   // Nothing removed: the card says so rather than staying silent.
-  const b = erp({ '/api/working-hours': { rows } });
+  const b = erp({ '/api/working-hours': page });
   const r2 = await X.proposeChange(b.deps, { action_id: 'working_hours_set', target: {}, changes: { rows: [{ id: 'ZZTEST-W1', hours: 9 }], removed: [] } });
   assert.equal(r2.ok, true, r2.message);
   assert.match(r2.body.summary, /Nothing is taken away/);
+  // A row the page does not show (another month) is refused, never left off the card.
+  const c = await X.proposeChange(erp({ '/api/working-hours': page }).deps, { action_id: 'working_hours_set', target: {}, changes: { rows: [], removed: ['ZZTEST-W2', 'ZZTEST-OLD'] } });
+  assert.equal(c.ok, false);
+  assert.match(c.message, /1 of the rows to remove is not in the working-hours grid/);
+  // An answer without the hours is refused too, not read as "nothing goes".
+  const { entries: _gone, ...without } = page;
+  assert.equal((await X.proposeChange(erp({ '/api/working-hours': without }).deps, { action_id: 'working_hours_set', target: {}, changes: { rows: [], removed: [] } })).ok, false);
 });
 
 /* ---------- 13. a person's own permissions: each one named before it is taken off them ---------- */

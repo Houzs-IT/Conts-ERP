@@ -5,7 +5,7 @@ import { guestStays, guestStay, readGuestReview, sendGuestReview, sendAfterFor }
 import { channexConfigured } from '../../../_lib/channex';
 import { GUEST_REVIEW_WINDOW_DAYS, BAD_GUEST_SEND_DAY } from '../../../../src/lib/reviewRules';
 
-/** GET /api/reviews/guest-reviews?view=due|sent|all&reservationId= — Review guests: finished Airbnb stays and the
+/** GET /api/reviews/guest-reviews?view=due|sent|all&reservationId=&reviewId= — Review guests: finished Airbnb stays and the
  *  host's review of each guest (functions/_lib/guestReviews.ts). due: the window is open and nothing has been sent,
  *  newest checkout first, with the time left. `counts` is over the due list. Real reservations only. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
@@ -15,10 +15,10 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const url = new URL(request.url);
   const v = url.searchParams.get('view');
   const view = v === 'sent' || v === 'all' ? v : 'due';
-  const reservationId = url.searchParams.get('reservationId');
+  const reservationId = url.searchParams.get('reservationId'), reviewId = url.searchParams.get('reviewId');
   const [data, due] = await Promise.all([
-    guestStays(env, { view, reservationId }),
-    view === 'due' && !reservationId ? Promise.resolve(null) : guestStays(env, { view: 'due' }),
+    guestStays(env, { view, reservationId, reviewId }),
+    view === 'due' && !reservationId && !reviewId ? Promise.resolve(null) : guestStays(env, { view: 'due' }),
   ]);
   const open = due ?? data;
   const soon = Date.now() + 2 * 864e5;

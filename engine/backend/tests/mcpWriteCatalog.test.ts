@@ -19,7 +19,7 @@ import { writePermitDecision } from "../src/conts/mcp/write/permit";
 import { entriesMatching } from "../src/conts/mcp/write/catalog";
 import { WRITE_CATALOG } from "../src/conts/mcp/write-conts/catalog.generated";
 import { WRITE_MODULES } from "../src/conts/mcp/write-conts/modules";
-import { CONTS_TIER_RULES } from "../src/conts/mcp/write-conts/rules";
+import { CONTS_CREATES, CONTS_EACH, CONTS_PREVIEWS, CONTS_READ_PICKS, CONTS_REPLACE_ALL, CONTS_TIER_RULES } from "../src/conts/mcp/write-conts/rules";
 import { CONTS_WRAPPERS } from "../src/conts/mcp/write-conts/wrappers";
 import { ENGINE_SCREENS } from "../src/conts/mcp/help/screens";
 import { GUIDES, explainScreen, howTo, showMe, whereIs, type HelpDeps } from "../src/conts/mcp/help/help";
@@ -62,6 +62,94 @@ describe("write catalog ratchet", () => {
     const tierOf = (prefix: string) => WRITE_CATALOG.filter((e) => e.path === prefix || e.path.startsWith(prefix + "/")).map((e) => e.tier);
     for (const p of ["/api/auth", "/api/mcp", "/api/totp", "/api/sync", "/api/conts-sso", "/api/mail-center", "/api/settings/ai-connector", "/api/public", "/api/portal"]) {
       for (const t of tierOf(p)) expect(t, p).toBe("excluded");
+    }
+  });
+
+  test("gap brief (16 Dec 2026): each reviewed create is a real POST that names no record, high or normal, offered", () => {
+    for (const k of CONTS_CREATES) {
+      const e = WRITE_CATALOG.find((x) => `${x.method} ${x.path}` === k);
+      expect(e, k).toBeTruthy();
+      expect(e!.method, k).toBe("POST");
+      expect(e!.path.includes(":"), k).toBe(false);
+      expect(e!.create, k).toBe(true);
+      expect(offered(e!), k).toBe(true);
+    }
+    // Only listed routes are creates: a generic POST is never one by itself.
+    for (const e of WRITE_CATALOG) if (e.create) expect(CONTS_CREATES.has(`${e.method} ${e.path}`), e.id).toBe(true);
+  });
+
+  test("gap brief: every list read names a real, readable GET and a field; a high entry offered has a read or is a create", () => {
+    const gets = new Set(app.routes.filter((r) => r.method === "GET").map((r) => r.path));
+    const live = new Set(writeRoutesOf(app.routes).map((r) => `${r.method} ${r.path}`));
+    for (const [k, v] of Object.entries(CONTS_READ_PICKS)) {
+      expect(live.has(k), k).toBe(true);
+      if (v) expect(gets.has(v.read), `${k} -> ${v.read}`).toBe(true);
+    }
+    for (const e of WRITE_CATALOG) {
+      if (e.readPick) {
+        expect(e.read && gets.has(e.read), e.id).toBe(true);
+        expect(e.readPick.field.length, e.id).toBeGreaterThan(0);
+      }
+      if (offered(e) && e.tier === "high") expect(!!e.read || e.create === true || !!e.each || !!e.preview, e.id).toBe(true);
+    }
+  });
+
+  test("gap brief follow-up: bulk reads are real GETs of one record; dry runs are POSTs whose preview route is never offered alone", () => {
+    const gets = new Set(app.routes.filter((r) => r.method === "GET").map((r) => r.path));
+    const live = new Set(writeRoutesOf(app.routes).map((r) => `${r.method} ${r.path}`));
+    for (const [k, v] of Object.entries(CONTS_EACH)) {
+      expect(live.has(k), k).toBe(true);
+      expect(gets.has(v.read), `${k} -> ${v.read}`).toBe(true);
+      expect((v.read.match(/:/g) ?? []).length, k).toBe(1);
+      const e = WRITE_CATALOG.find((x) => `${x.method} ${x.path}` === k)!;
+      expect(e.each, k).toEqual(v);
+      expect(offered(e), k).toBe(true);
+      expect(e.tier, k).toBe("high");
+    }
+    for (const [k, v] of Object.entries(CONTS_PREVIEWS)) {
+      const e = WRITE_CATALOG.find((x) => `${x.method} ${x.path}` === k)!;
+      expect(e.method, k).toBe("POST");
+      expect(e.preview, k).toEqual(v);
+      expect(e.tier, k).toBe("high");
+      if ("path" in v) {
+        const p = WRITE_CATALOG.find((x) => x.method === "POST" && x.path === v.path);
+        expect(p, v.path).toBeTruthy();
+        expect(offered(p!), v.path).toBe(false);
+      }
+    }
+    for (const [k, v] of Object.entries(CONTS_REPLACE_ALL)) {
+      const e = WRITE_CATALOG.find((x) => `${x.method} ${x.path}` === k)!;
+      expect(e.replaceAll, k).toEqual(v);
+      expect(e.read, k).toBeTruthy();
+    }
+    // Only the listed routes carry them.
+    for (const e of WRITE_CATALOG) {
+      const k = `${e.method} ${e.path}`;
+      if (e.each) expect(k in CONTS_EACH, e.id).toBe(true);
+      if (e.preview) expect(k in CONTS_PREVIEWS, e.id).toBe(true);
+      if (e.replaceAll) expect(k in CONTS_REPLACE_ALL, e.id).toBe(true);
+    }
+  });
+
+  test("gap brief follow-up: a service case's outside links are closed (owner decision); only the person's own layouts open", () => {
+    for (const e of WRITE_CATALOG) {
+      if (/^\/api\/assr\/:id\/(track-link|survey-token|supplier-link|sales-link)$/.test(e.path)) {
+        expect(e.tier, e.id).toBe("excluded");
+        expect(e.reason, e.id).toMatch(/leaves the company|never deletes|delete/i);
+      }
+      if (e.path.startsWith("/api/table-layouts")) {
+        const own = /^\/api\/table-layouts\/:tableKey\/layouts(\/:id)?$/.test(e.path) && e.method !== "DELETE";
+        expect(e.tier, e.id).toBe(own ? "normal" : "excluded");
+      }
+    }
+  });
+
+  test("gap brief: nothing new leaves the company (outside portals, share links) - closed on purpose, with the reason", () => {
+    for (const e of WRITE_CATALOG) {
+      if (/^\/api\/(scm\/venture-portal-feed|brand-share)(\/|$)/.test(e.path) || /\/(client-link|share-link)$/.test(e.path) && /^\/api\/(beta|projects)\//.test(e.path)) {
+        expect(e.tier, e.id).toBe("excluded");
+        expect(e.reason, e.id).toMatch(/leaves the company|never deletes|delete/i);
+      }
     }
   });
 

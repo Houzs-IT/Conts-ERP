@@ -16,6 +16,7 @@ export const MCP_BLOCKED_PREFIXES = [
   '/api/account', // the person's own password, two-step sign-in and devices
   '/api/access-credentials', // door codes, lock and Wi-Fi passwords
   '/api/units/export', // the Units export: door, mailbox and lockbox codes, Wi-Fi passwords, utility account numbers
+  '/api/payouts/export', // the payouts bank upload file: owners' full bank account numbers
   '/api/connect', // Houzs Connect checking a login, server to server
   '/api/public', // pages for guests who are not signed in
   '/api/mcp', // the connector itself

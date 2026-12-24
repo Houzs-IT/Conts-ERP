@@ -11,6 +11,7 @@
 import { mytToday } from './db';
 import { BAD_PART, filePart, partArg } from './mcpFileParts';
 import { normaliseMonth } from './mcpQuick';
+import { BAD_MONTH } from './mcpArgs';
 import type { Outcome, ReadValue, ToolCtx } from './mcpActionTools';
 import {
   EXPORT_LISTS, EXPORT_MAX_ROWS, addDays, buildBrief, cellValue, exportColumns, exportQuery, fieldsNotFound, rowsInRange, rowsOf,
@@ -45,6 +46,7 @@ function partial(target: string, parts: { what: string; r: ReadValue }[], body: 
 async function occupancyTool(c: ToolCtx, args: Record<string, unknown>): Promise<Outcome> {
   const today = mytToday();
   const month = normaliseMonth(args.month, today);
+  if (!month) return refuse(BAD_MONTH, 400, 'occupancy', 'bad month');
   const target = `occupancy:${month}`;
   const [perf, kpis, inhouse] = await Promise.all([
     c.read('/api/portfolio/performance', { period: month }),
@@ -72,6 +74,7 @@ async function statementsTool(c: ToolCtx, args: Record<string, unknown>): Promis
   const owner = String(args.owner ?? '').trim().slice(0, 80);
   const q: Record<string, unknown> = { pageSize: 200 };
   const asked = /^\d{4}-(0[1-9]|1[0-2])$/.test(m);
+  if (m && !asked) return refuse(BAD_MONTH, 400, 'statements', 'bad month');
   q.period = asked ? m : latestClosedMonth(mytToday());
   const target = `statements:${q.period ?? 'latest'}${owner ? `:${owner}` : ''}`;
   // One owner (round 4, C10): that owner's statements over the months and their payouts, beside the month's summary.
@@ -145,8 +148,14 @@ async function exportTool(c: ToolCtx, args: Record<string, unknown>): Promise<Ou
   const filters = args.filters && typeof args.filters === 'object' && !Array.isArray(args.filters) ? args.filters as Record<string, unknown> : {};
   if (typeof args.search === 'string' && args.search.trim()) {
     const key = l.filters.find(k => k === 'q' || k === 'search');
-    if (key && filters[key] === undefined) filters[key] = args.search;
+    if (!key) return refuse(`${l.title} cannot be searched, so nothing was exported. Its filters: ${l.filters.join(', ') || 'none'}.`, 400, `export ${name}`, 'no search');
+    if (filters[key] === undefined) filters[key] = args.search;
   }
+  for (const k of ['from', 'to'] as const) {
+    if (String(args[k] ?? '').trim() && !YMD.test(String(args[k]))) return refuse(`Give ${k} as YYYY-MM-DD, for example 2026-11-01. Nothing was exported.`, 400, `export ${name}`, 'bad date');
+  }
+  const odd = Object.keys(filters).filter(k => !l.filters.includes(k));
+  if (odd.length) return refuse(`This list does not filter by ${odd.slice(0, 5).map(k => k.replace(/[^\w.-]/g, '').slice(0, 40)).join(', ')}, so nothing was exported. Its filters: ${l.filters.join(', ') || 'none'}.`, 400, `export ${name}`, 'unknown filter');
   const from = YMD.test(String(args.from ?? '')) ? String(args.from) : undefined;
   const to = YMD.test(String(args.to ?? '')) ? String(args.to) : undefined;
   const fields = Array.isArray(args.fields) ? (args.fields as unknown[]).map(String).filter(Boolean).slice(0, 60) : [];
@@ -244,7 +253,7 @@ export const MORE_TOOLS = [
   },
   {
     name: 'attendance_today', title: 'Attendance today (quick answer)',
-    description: "Today's attendance from HR: who is on leave, who is due to work and has not clocked in (nobody on a Sunday or public holiday, never anyone on approved leave), who is in, forgotten clock-outs, leave requests waiting and leave in the next 7 days. Every name, no cut. HR access only; others are told they do not have access.",
+    description: "Today's attendance from HR: who is on leave, who is due to work and has not clocked in (nobody on a Sunday or public holiday, never anyone on approved leave), who is in, forgotten clock-outs, leave requests waiting and leave in the next 7 days. Only what is recorded in The Conts ERP: Houzs HRIS is not included. Every name, no cut. HR access only; others are told they do not have access.",
     inputSchema: NO_ARGS, annotations: RO,
   },
   {

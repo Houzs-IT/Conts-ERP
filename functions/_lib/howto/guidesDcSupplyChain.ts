@@ -336,7 +336,7 @@ export const GUIDES: HowToGuide[] = [
   {
     id: 'dc-collect-payment',
     title: "Record a customer's payment on a renovation sales order",
-    keywords: ['collect payment', 'customer payment', 'deposit', 'payment received', 'official receipt', '收款', '收订金', '客户付款', 'terima bayaran', 'deposit pelanggan'],
+    keywords: ['collect payment', 'customer payment', 'deposit', 'payment received', 'official receipt', '收款', '收订金', '客户付款', 'terima bayaran', 'deposit pelanggan', 'pelanggan bayar'],
     module: 'Sales',
     companies: ['dream_crafter'],
     purpose: 'Record money the customer paid against the contract; the first payment moves the project from Signed to Design and payments release commission.',
@@ -373,7 +373,7 @@ export const GUIDES: HowToGuide[] = [
   {
     id: 'dc-add-supplier',
     title: 'Add a supplier or contractor',
-    keywords: ['new supplier', 'add supplier', 'contractor', 'subcontractor', 'vendor', '新供应商', '加供应商', '承包商', '师傅', 'pembekal baru', 'kontraktor'],
+    keywords: ['new supplier', 'add supplier', 'contractor', 'subcontractor', 'vendor', '新供应商', '加供应商', '承包商', '师傅', 'pembekal baru', 'kontraktor', '新增供应商', 'tambah pembekal'],
     module: 'Procurement',
     companies: ['dream_crafter'],
     purpose: 'Create the supplier or contractor record that purchase orders, purchase invoices and payment vouchers are made out to.',

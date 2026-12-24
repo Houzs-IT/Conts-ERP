@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '../components/Button';
 import { PasswordField } from '../components/Field';
 import { useToast } from '../components/Toast';
-import { api, errorMessage } from '../lib/api';
+import { ApiFailure, api, errorMessage } from '../lib/api';
 import { dateTimeShort } from '../lib/format';
 import { bulkApprovable, secretNotReady } from '../lib/aiApprovalRules';
 import { refreshNavCounts } from '../lib/navBadges';
@@ -22,6 +22,8 @@ type Approval = {
   message: Message | null; outside: string[];
   /** A change: one row per field, as it is now and as it would be. */
   fields: { field: string; now: unknown; after: unknown }[] | null; list: unknown[] | null;
+  /** The records it changes, worked out by a trial run that saved nothing; or why they could not be listed. */
+  records?: { field: string; now: unknown; after: unknown }[] | null; recordsNote?: string | null;
   /** Whether this takes a row away, judged by the route (an archive or a cancel does too, not only a DELETE). */
   removes: boolean;
   /** A removal: what it takes away, and whether it can be found again in the ERP afterwards. */
@@ -91,9 +93,17 @@ function Details({ a }: { a: Approval }) {
       </dl>
     );
   }
-  if (a.list) return <dl className="m-0 grid gap-1"><Label>New list</Label><dd className="m-0"><Val v={a.list} label="New list" /></dd></dl>;
+  // A list that replaces another: the rows that go first, each by name, then the list that is saved.
+  if (a.list && a.removal && a.fields?.length) return <div className="grid gap-3"><FieldRows rows={a.fields} />{newList(a.list)}</div>;
+  if (a.list) return newList(a.list);
   const rows = a.fields ?? [];
   if (!rows.length) return <p className="m-0 text-copy text-muted-ink">No fields: the action itself.</p>;
+  return <FieldRows rows={rows} />;
+}
+
+const newList = (list: unknown[]) => <dl className="m-0 grid gap-1"><Label>New list</Label><dd className="m-0"><Val v={list} label="New list" /></dd></dl>;
+
+function FieldRows({ rows }: { rows: { field: string; now: unknown; after: unknown }[] }) {
   return (
     <table className="w-full table-fixed border-collapse text-copy">
       <thead>
@@ -144,12 +154,12 @@ export function AiApprovals({ showEmpty = false }: { showEmpty?: boolean } = {})
     if (decision === 'approve' && secretNotReady(a.needsSecret, secret)) return;
     setBusy(a.id);
     try {
-      const r = await api.post<{ message: string }>(`/ai-connector/approvals/${encodeURIComponent(a.id)}`, {
+      const r = await api.post<{ message: string; partly?: boolean }>(`/ai-connector/approvals/${encodeURIComponent(a.id)}`, {
         decision, ...(decision === 'approve' && a.needsSecret ? { secret } : {}),
       });
-      toast({ tone: 'success', title: decision === 'approve' ? 'Approved' : 'Rejected', body: r.message });
+      toast({ tone: r.partly ? 'warning' : 'success', title: r.partly ? 'Partly done' : decision === 'approve' ? 'Approved' : 'Rejected', body: r.message });
     } catch (e) {
-      toast({ tone: 'critical', title: decision === 'approve' ? 'Not done' : 'Not rejected', body: errorMessage(e) });
+      toast({ tone: 'critical', title: decision !== 'approve' ? 'Not rejected' : e instanceof ApiFailure && (e.status === 0 || e.status >= 500) ? 'Check whether it was done' : 'Not done', body: errorMessage(e) });
     } finally {
       // The typed password, PIN or code is dropped as soon as the click is over, whatever the outcome.
       setTyped(t => { const { [a.id]: _gone, ...rest } = t; return rest; });
@@ -202,6 +212,14 @@ export function AiApprovals({ showEmpty = false }: { showEmpty?: boolean } = {})
         </div>
       )}
       <Details a={a} />
+      {!!a.records?.length && (
+        <div className="flex flex-col gap-1 min-w-0">
+          <div className="text-copy font-semibold text-ink">Records it changes</div>
+          <div className="text-meta text-muted-ink">Worked out by a trial run that saved nothing. It is worked out again when you click Approve: if anything differs, nothing is done.</div>
+          <FieldRows rows={a.records} />
+        </div>
+      )}
+      {a.recordsNote && <p className="m-0 text-copy text-ink">{a.recordsNote}</p>}
       {a.status === 'waiting' && a.needsSecret && (
         <div className="rounded-control border border-solid border-line bg-page p-3 flex flex-col gap-2 max-w-sm">
           <PasswordField

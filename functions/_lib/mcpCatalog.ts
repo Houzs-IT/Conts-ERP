@@ -76,6 +76,13 @@ export interface CatalogEntry {
   readonly query?: readonly string[];
   readonly highWhen?: Readonly<Record<string, readonly unknown[] | 'any'>>;
   readonly read?: string | null;
+  /** Which row of a list read is the record, where it is not "the row whose id is the address's last :name" (drill, 25
+   *  Dec 2026: leave, penalties, banks and others were always "not found"). list: the list's key in the answer; param:
+   *  the :name that identifies the row (an :action never does); match: the row's own field it equals, dots going down; body: the
+   *  field of the changes that holds the reference, for a route with none in its address. */
+  readonly row?: { readonly list?: string; readonly param?: string; readonly match?: string; readonly body?: string };
+  /** The only values the route takes for a field, so the AI is told them and a wrong one is refused before it is proposed. */
+  readonly values?: Readonly<Record<string, readonly string[]>>;
   readonly internal?: readonly string[];
   readonly reason?: string;
   /** Body keys that carry addresses something is sent or invited to: any address outside the company makes the
@@ -108,7 +115,21 @@ export interface CatalogEntry {
   /** An open route with no single record to read before it (a run, an import, a new list): the card shows exactly what
    *  will be sent, and nothing else. */
   readonly showsSentOnly?: true;
+  /** Set by applyWriteRules from PREVIEWED: the card also lists every record the action changes, worked out by a dry
+   *  run of its own route that is rolled back (mcpPreview.ts). */
+  readonly preview?: true;
 }
+
+/** Opened actions with nothing to read before them whose handler works out what it writes: each is tried first in a
+ *  dry run, so the card shows the records and not only what was sent. This opens nothing: the flag only reaches an
+ *  entry that is open already. Where a dry run cannot be done, the card says so and shows what is sent, as before. */
+export const PREVIEWED: ReadonlySet<string> = new Set([
+  'housekeeping_plan', 'housekeeping_price_raise', 'housekeeping_prices_set', 'housekeeping_unit_prices_set',
+  'airbnb_recon_income_types_create', 'expenses_create', 'expenses_clean_charges', 'finance_payables_create',
+  'finance_unit_pnl_limits_set', 'owner_close_lock', 'payouts_create', 'statements_finalise',
+  'payroll_generate', 'operations_service_prices_create', 'contracts_create', 'blocks', 'reservations_create',
+  'reservations_mark_paid_out', 'payment_vouchers_create', 'purchase_invoices_create',
+]);
 
 /* ---------- removals, accounts, messages, sign-off, money and imports: opened route by route (owner, 22 Dec 2026) ----------
  * Everything not opened in mcpOpenActions.ts keeps the 15 Dec 2026 rule below: it is never offered. */
@@ -228,6 +249,7 @@ export function applyWriteRules(e: CatalogEntry): CatalogEntry {
     return {
       ...open, tier: 'high', open: true, why: rule.why,
       ...(nothingToRead && !rule.removal ? { showsSentOnly: true as const } : {}),
+      ...(nothingToRead && !rule.removal && PREVIEWED.has(e.id) ? { preview: true as const } : {}),
       ...(rule.removal ? { removal: rule.removal } : {}),
       ...(rule.secret ? { secret: rule.secret } : {}),
       ...(rule.replySecret ? { replySecret: rule.replySecret } : {}),
@@ -412,8 +434,8 @@ export const fenceAdmits = (e: CatalogEntry) => !mustNeverOpen(e.path)
 /* ---------- limits ---------- */
 
 /* No ceiling on how many actions a person may confirm in a day (owner, 25 Dec 2026; it was 30 normal and 10 high-risk
- * per 24 hours). Every action still needs its own yes or its own Approve, once, before it lapses. The per-minute and
- * per-day LOOKUP guard is a different rule and stays: mcpMore.ts RATE_PER_MINUTE, RATE_PER_DAY. */
+ * per 24 hours). Every action still needs its own yes or its own Approve, once, before it lapses. The per-minute guard
+ * against a runaway loop is a different rule and stays: mcpMore.ts RATE_PER_MINUTE. */
 
 /* ---------- the switches, said plainly ---------- */
 

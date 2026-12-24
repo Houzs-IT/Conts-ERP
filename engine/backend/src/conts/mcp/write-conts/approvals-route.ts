@@ -22,16 +22,22 @@ import { contsWriteAdapter, personOf } from "./adapter";
 type HonoEnv = { Bindings: Env; Variables: { user: AuthUser } };
 const app = new Hono<HonoEnv>();
 
+/** The read at approval, as the person. It sends the same query the proposal's read sent (a read by ?supplierId=):
+ *  dropping it read something else, so every such proposal looked stale (second review of #1776, item 3). */
+export function sessionRead(get: (target: string) => Promise<Response>, user: AuthUser) {
+  return async (path: string, query?: Readonly<Record<string, string>>): Promise<ReadResult> => {
+    const v = await readThrough(get, async () => user, path, query);
+    return v.ok ? { ok: true, status: v.status, value: v.value } : { ok: false, status: v.status, message: v.message };
+  };
+}
+
 function sessionAdapter(c: Context<HonoEnv>) {
   // The person's own session headers only: a connector token never reaches here (refused below).
   const call = sameCaller(c as unknown as Context<{ Bindings: Env }>);
   const user = c.get("user");
   return contsWriteAdapter({
     env: c.env,
-    read: async (path): Promise<ReadResult> => {
-      const v = await readThrough((target) => call("GET", target, null), async () => user, path, undefined);
-      return v.ok ? { ok: true, status: v.status, value: v.value } : { ok: false, status: v.status, message: v.message };
-    },
+    read: sessionRead((target) => call("GET", target, null), user),
     write: (method, path, body) => call(method, path, body),
   });
 }
