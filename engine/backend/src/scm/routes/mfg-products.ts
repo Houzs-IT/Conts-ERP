@@ -21,6 +21,7 @@ import { supabaseAuth } from '../middleware/auth';
 import { escapeForOr } from '../lib/postgrest-search';
 import { paginateAll } from '../lib/paginate-all';
 import { findSkuUsage, usageCheckFailedBody } from '../lib/sku-usage';
+import { SKU_NEVER_DELETED, skusAreNeverDeleted } from '../lib/sku-never-deleted';
 import { productToBindingPatch, type ProductSeatCost } from '../lib/cost-anchor-sync';
 import { autoDeriveEnabled, mergeRetailOntoDerivedSeatGrid } from '../lib/auto-derive-cost';
 import { resolveProductCostAnchor, comparableCostSen, type SupplierBindingCost } from '../lib/derive-product-cost-from-suppliers';
@@ -888,6 +889,7 @@ mfgProducts.post('/batch-import', batchImportMfgProductsHandler);
 export const deleteMfgProductHandler = async (c: any) => {
   const gate = await requireRole(c);
   if (!gate.ok) return gate.res;
+  if (await skusAreNeverDeleted(c.env)) return c.json(SKU_NEVER_DELETED, 409);
   const id    = c.req.param('id');
   const force = c.req.query('force') === 'true';
   const supabase = c.get('supabase');
