@@ -28,8 +28,8 @@ export const SIGN_IN_THROUGH_PROPERTY_OS =
  *  never arrived. */
 export const SSO_SESSION_TTL_SECONDS = 26 * 60 * 60;
 
-/** A session made only for one server-side read by Property OS (functions/_lib/scmEngine.ts readEngineRows): five
- *  minutes, and Property OS signs it out straight after the read. */
+/** A session made only for one server-side call by Property OS (functions/_lib/scmEngine.ts callAsPerson): five
+ *  minutes, and Property OS signs it out straight after the call. */
 export const SSO_ONE_READ_TTL_SECONDS = 5 * 60;
 
 export const isContsSsoAccount = (row: { sso_source?: string | null } | null | undefined): boolean =>

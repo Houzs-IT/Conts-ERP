@@ -16,6 +16,7 @@ const SRC = new URL('../src/', import.meta.url);
 const WRITERS: Record<string, RegExp> = {
   'scm/routes/accounting-bank.ts': /match_reason:\s*([^,}\n]+)/g,
   'conts/booking-com-payouts.ts': /match_reason:\s*([^,}\n]+)/g,
+  'conts/owner-bank-lines.ts': /match_reason:\s*([^,}\n]+)/g,
   /* The caller says the reason: read off the parameter's type and the calls. */
   'acc/bank-receipt-match.ts': /\breason:\s*('[^,}\n]+)/g,
 };
@@ -44,7 +45,7 @@ describe("the bank's match reasons and the database's check", () => {
   test('every reason the code writes is one the check accepts', () => {
     const allowed = allowedReasons();
     const written = writtenReasons();
-    expect(written).toEqual(expect.arrayContaining(['manual', 'amount+name', 'amount+document', 'qr+report', 'booking.com', 'receipt', 'receipt+name']));
+    expect(written).toEqual(expect.arrayContaining(['manual', 'amount+name', 'amount+document', 'qr+report', 'booking.com', 'receipt', 'receipt+name', 'owners']));
     expect(written.filter((r) => !allowed.includes(r))).toEqual([]);
   });
 

@@ -455,7 +455,8 @@ export function piLines(
  * so the entry balances exactly regardless of per-line FX rounding.
  */
 export function pvLines(
-  pv: { pv_number: string; payee_name: string; credit_account_code: string },
+  /** `owner_month`: it pays owners, a unit a line (Conts, conts/owner-payments.ts). */
+  pv: { pv_number: string; payee_name: string; credit_account_code: string; owner_month?: string | null },
   debitLegs: Array<{ description: string | null; debit_account_code: string; myrSen: number; department?: Department | null; project_id?: number | null; unit_id?: string | null; sub_department_id?: string | null }>,
   supplier: { code: string | null; name: string | null; control_account?: string | null },
   /** The supplier's own AP control (a supplier payment): the Dr leg on it IS
@@ -477,8 +478,9 @@ export function pvLines(
       department: l.department ?? DEFAULT_DEPARTMENT,
       // A direct expense keeps its line's project; settling a bill carries none (the bill booked the cost).
       projectId: onControl ? null : (l.project_id ?? null),
-      // A Rental line's unit, the same way; only Rental lines carry one (chew 2 Nov 2026).
-      unitId: onControl || (l.department ?? DEFAULT_DEPARTMENT) !== 'rental' ? null : (l.unit_id ?? null),
+      // A Rental line's unit, the same way; only Rental lines carry one (chew 2 Nov 2026). Paying owners settles each
+      // unit's own debt, so there the control keeps it, as the bill's side has it.
+      unitId: (onControl && !pv.owner_month) || (l.department ?? DEFAULT_DEPARTMENT) !== 'rental' ? null : (l.unit_id ?? null),
       // And its sub-department (SOP 1.1): the cost's; a leg settling bills carries none (the bill's lines do).
       subDepartmentId: onControl ? null : (l.sub_department_id ?? null),
     };
