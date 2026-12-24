@@ -145,7 +145,7 @@ test('owner 22 Dec 2026: accounts, access, PINs, bank details and money are OPEN
   // Opened: each is high, so it is never done from the chat and waits for the person's own Approve in the ERP.
   for (const [m, p] of [
     ['POST', '/api/users/:id/reset-link'], ['POST', '/api/users/:id/resend-invite'], ['PUT', '/api/users/org-chart'],
-    ['PUT', '/api/settings'], ['PUT', '/api/maintenance/approval-rules'],
+    ['PUT', '/api/maintenance/approval-rules'],
     ['POST', '/api/departments'], ['DELETE', '/api/departments/:id'],
     ['POST', '/api/access-credentials'], ['PATCH', '/api/access-credentials/:id'],
     ['POST', '/api/owners/:id/invite'], ['POST', '/api/owners/:id/resend-invite'], ['POST', '/api/owners/:id/reset-email'],
@@ -167,6 +167,12 @@ test('owner 22 Dec 2026: accounts, access, PINs, bank details and money are OPEN
     assert.equal(e.tier, 'excluded', id);
     assert.equal(e.reason, O.UNCARDED_DELETE_REASON, id);
   }
+  // 24 Dec 2026: PUT /api/settings was in the list above until it was called and found to take ANY field. It writes
+  // security.require2faDepartments, so the fence - which admits every key there is when the body list is 'any' -
+  // reached two-step sign-in, and no card could have said what would change. Its own security review had written it
+  // excluded; the open rule had been turning that into high. It is shut until the fields it reads are written out.
+  assert.equal(C.catalogEntry('settings_set').tier, 'excluded');
+  assert.equal(C.catalogEntry('settings_set').body, 'any');
   // Owner, 23 Dec 2026: the sign-in security route is shut outright, so it falls back to the 15 Dec rule's reason.
   assert.equal(C.catalogEntry('users_security').tier, 'excluded');
   assert.equal(C.catalogEntry('users_security').reason, C.ROWS_DELETE_REASON);
@@ -948,7 +954,7 @@ test('re-review 4: every offered "create" only adds a record; ones that change e
     'reviews_guest_rules_create', 'reviews_guest_templates_create', 'suppliers_create', 'threepl_companies_create', 'units_create'];
   assert.deepEqual(C.CATALOG.filter(e => e.create && e.tier !== 'excluded').map(e => e.id).sort(), [...REVIEWED_CREATES].sort(), 'a new create: check it changes no existing record, then list it');
   // These touch records that already exist (money, pricing, a reservation's dates). Open since 22 Dec 2026, always high.
-  for (const id of ['finance_payables_create', 'housekeeping_clean_prices_create', 'expenses_utilities_payment_requests_create', 'housekeeping_cleaning_invoices_create',
+  for (const id of ['finance_payables_create', 'expenses_utilities_payment_requests_create', 'housekeeping_cleaning_invoices_create',
     'payment_vouchers_create', 'purchase_invoices_create', 'contracts_create', 'blocks', 'reviews_guest_reviews_create',
     'expenses_create', 'holidays_create', 'operations_service_prices_create', 'airbnb_recon_income_types_create']) {
     assert.equal(C.catalogEntry(id).tier, 'high', id);
@@ -960,6 +966,11 @@ test('re-review 4: every offered "create" only adds a record; ones that change e
   // mcpWriteOverrides.ts as the sibling routes already were, so these two are open again.
   for (const id of ['penalties_create', 'reservations_create']) assert.equal(C.catalogEntry(id).tier, 'high', id);
   assert.equal(C.catalogEntry('expenses_utilities_create').tier, 'excluded');
+  // 24 Dec 2026: housekeeping_clean_prices_create was in the open list above until it was called and found to take ANY
+  // field. It replaces the whole cleaning price table, a date and a row per bed count, so no before -> after could
+  // name what changes; its own re-review had written it excluded and the open rule was lifting that.
+  assert.equal(C.catalogEntry('housekeeping_clean_prices_create').tier, 'excluded');
+  assert.equal(C.catalogEntry('housekeeping_clean_prices_create').body, 'any');
   assert.equal(X.NAMED.some(w => w.entry === 'blocks'), false, 'no wrapper for an excluded entry');
 });
 
@@ -1294,4 +1305,35 @@ test('the tool description tells the truth about removals: the number it states 
     assert.ok(e.removal, `${e.id} carries a removal card`);
     assert.ok(e.read, `${e.id} reads the row before`);
   }
+});
+
+test('a route that takes any field at all is never offered, whatever OPEN_RULES says (24 Dec 2026)', () => {
+  // Found by calling the connector: housekeeping_clean_prices_create, payroll_rules_set and settings_set each carried
+  // body 'any' AND an OPEN_RULES line, and applyWriteRules turned their written "excluded" into high without anyone
+  // narrowing the body. Two of the three are the payroll rules and the company settings; PUT /api/settings writes
+  // security.require2faDepartments, so bodyAllowed - which returns true for every key when body is 'any' - left the
+  // fence open on two-step sign-in. No approval card can show a before -> after for a field list of "any", and a PUT
+  // puts every field the message leaves out back to its default.
+  const any = C.CATALOG.filter(e => e.body === 'any');
+  assert.ok(any.length > 0, 'the catalogue still has routes with an un-narrowed body');
+  for (const e of any) {
+    assert.equal(e.tier, 'excluded', `${e.id} takes any field, so it is not offered`);
+    assert.ok(e.reason && e.reason.length > 40, `${e.id} says why in words`);
+    assert.equal(C.fenceAdmits(e), false, `${e.id} is refused at the fence on the request itself`);
+  }
+  // The three the connector offered, by name, each with the reason its own security review wrote.
+  for (const id of ['housekeeping_clean_prices_create', 'payroll_rules_set', 'settings_set']) {
+    const e = C.catalogEntry(id);
+    assert.equal(e.body, 'any', `${id} still takes any field`);
+    assert.equal(e.tier, 'excluded', `${id} is shut`);
+    assert.equal(e.open, undefined, `${id} is not marked open`);
+  }
+  // An open rule does not stand in for a body list nobody narrowed: all three are still in OPEN_RULES, and the guard,
+  // not the absence of a rule, is what keeps them shut. Narrowing the body is what reopens them.
+  for (const k of ['POST /api/housekeeping/clean-prices', 'PUT /api/payroll/rules', 'PUT /api/settings']) {
+    const [m, path] = k.split(' ');
+    assert.ok(O.openRuleFor(m, path), `${k} still carries its open rule`);
+  }
+  // Nothing offered anywhere takes an un-narrowed body.
+  assert.deepEqual(C.CATALOG.filter(e => e.tier !== 'excluded' && e.body === 'any').map(e => e.id), []);
 });
