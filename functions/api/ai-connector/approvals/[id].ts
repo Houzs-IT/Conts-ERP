@@ -68,5 +68,5 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params, 
   };
   const o = decision === 'approve' ? await approveChange(d, id, typed) : await rejectChange(d, id);
   if (!o.ok) return fail(o.status === 404 ? 'NOT_FOUND' : o.status === 409 ? 'CONFLICT' : o.status === 403 ? 'FORBIDDEN' : 'FAILED', o.message ?? 'Not done.', o.status >= 400 ? o.status : 400);
-  return json({ ok: true, message: String(o.body?.message ?? 'Done.') });
+  return json({ ok: true, partly: o.body?.partly === true, message: String(o.body?.message ?? 'Done.') });
 };

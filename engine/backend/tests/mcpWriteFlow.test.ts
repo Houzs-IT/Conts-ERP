@@ -213,7 +213,10 @@ describe("normal tier", () => {
     const c = await confirmAction(failing, caller(ALICE), { confirmationId: cid(p.value) });
     expect(c.ok).toBe(false);
     expect(JSON.stringify(c.value)).not.toMatch(/relation|pg\.ts/);
-    expect(String(c.value.refused)).toContain("something went wrong on the server");
+    // Never "nothing was changed": a handler that writes in steps may have saved part of it (drill, 25 Dec 2026).
+    expect(String(c.value.refused)).toContain("not known whether the change was made");
+    expect(JSON.stringify(c.value)).not.toMatch(/nothing was changed|did not make the change/i);
+    expect(JSON.stringify(c.value.recordNow)).toContain("old");
   });
   test("someone else's confirmationId reads as not found", async () => {
     const ad = adapter();

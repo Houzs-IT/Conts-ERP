@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '../components/Button';
 import { PasswordField } from '../components/Field';
 import { useToast } from '../components/Toast';
-import { api, errorMessage } from '../lib/api';
+import { ApiFailure, api, errorMessage } from '../lib/api';
 import { dateTimeShort } from '../lib/format';
 import { bulkApprovable, secretNotReady } from '../lib/aiApprovalRules';
 import { refreshNavCounts } from '../lib/navBadges';
@@ -144,12 +144,12 @@ export function AiApprovals({ showEmpty = false }: { showEmpty?: boolean } = {})
     if (decision === 'approve' && secretNotReady(a.needsSecret, secret)) return;
     setBusy(a.id);
     try {
-      const r = await api.post<{ message: string }>(`/ai-connector/approvals/${encodeURIComponent(a.id)}`, {
+      const r = await api.post<{ message: string; partly?: boolean }>(`/ai-connector/approvals/${encodeURIComponent(a.id)}`, {
         decision, ...(decision === 'approve' && a.needsSecret ? { secret } : {}),
       });
-      toast({ tone: 'success', title: decision === 'approve' ? 'Approved' : 'Rejected', body: r.message });
+      toast({ tone: r.partly ? 'warning' : 'success', title: r.partly ? 'Partly done' : decision === 'approve' ? 'Approved' : 'Rejected', body: r.message });
     } catch (e) {
-      toast({ tone: 'critical', title: decision === 'approve' ? 'Not done' : 'Not rejected', body: errorMessage(e) });
+      toast({ tone: 'critical', title: decision !== 'approve' ? 'Not rejected' : e instanceof ApiFailure && (e.status === 0 || e.status >= 500) ? 'Check whether it was done' : 'Not done', body: errorMessage(e) });
     } finally {
       // The typed password, PIN or code is dropped as soon as the click is over, whatever the outcome.
       setTyped(t => { const { [a.id]: _gone, ...rest } = t; return rest; });
