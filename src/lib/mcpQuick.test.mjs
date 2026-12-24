@@ -55,7 +55,12 @@ test('business summary: the Dashboard tiles, against the month before, by channe
   assert.equal(s.thisMonth.activeUnits, 40.5);
   assert.equal(s.previousMonth.month, '2026-10');
   assert.equal(s.change.occupancyPct, -7.5); // percentage points
-  assert.equal(s.change.reservationIncomeRm, -20); // percent
+  // The month is still running: a total against a finished month would read as a fall that did not happen.
+  assert.equal('reservationIncomeRm' in s.change, false);
+  assert.match(s.comparisonNote, /not finished/);
+  const closed = Q.summariseBusiness('2026-11', '2026-12-25', kpis('72.5', 10000000), kpis('80.0', 12500000), ch);
+  assert.equal(closed.change.reservationIncomeRm, -20); // percent
+  assert.equal('comparisonNote' in closed, false);
   assert.deepEqual(s.byChannel[0], { channel: 'Airbnb', sharePct: 70, incomeRm: 70000 });
   assert.match(s.note, /in progress/);
   assert.ok(JSON.stringify(s).length < 2500); // each money figure now carries its basis

@@ -199,7 +199,7 @@ async function reviewsSummary(c: ToolCtx, args: Record<string, unknown>): Promis
   if (typeof p === 'string') return refuse(p, 400, 'reviews', 'invalid');
   const [now, prev, waiting] = await Promise.all([
     c.read('/api/reviews', { from: p.from, to: p.to, pageSize: 200 }),
-    c.read('/api/reviews', { from: p.previous.from, to: p.previous.to, pageSize: 200 }),
+    c.read('/api/reviews', { from: (p.previousToDate ?? p.previous).from, to: (p.previousToDate ?? p.previous).to, pageSize: 200 }),
     c.read('/api/reviews', { reply: 'needs_reply', pageSize: 1 }),
   ]);
   if (!now.ok) return refuse(why('Reviews', now), now.status, `reviews:${p.label}`, now.note);
