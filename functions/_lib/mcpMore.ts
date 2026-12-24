@@ -194,7 +194,7 @@ export function summariseAttendance(today: string, att: unknown, leaves: unknown
   const due = rest ? [] : lines.filter(l => !l.leave);
   const notIn = due.filter(l => !l.punch);
   const out: Obj = {
-    date: day,
+    date: day, source: 'The Conts ERP only. Houzs HRIS is a separate system and is not included.',
     note: rest
       ? `${day} is a ${rest}: a rest day for everyone (payroll counts Monday to Saturday, less public holidays), so nobody is due to work. Anyone clocked in worked on their rest day.`
       : 'In-house staff on the attendance list (HR > Workers > Attendance) due to work today: everyone not on approved leave. "Not clocked in" may simply mean their shift has not started yet.',

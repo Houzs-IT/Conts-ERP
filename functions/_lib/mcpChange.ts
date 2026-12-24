@@ -39,7 +39,7 @@ const cut = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1)}…` 
 export const NOT_SET_UP = 'AI write actions are not set up on this system yet (its database update, migration 0475, has not been applied).';
 const NOT_OPEN = 'That confirmation is not open: it was already used or cancelled, lapsed after 10 minutes, or belongs to another connection. Propose it again.';
 const CONFIRM_NOTE = 'Show this summary to the person word for word and ask them to confirm. Only call confirm_action after they explicitly say yes. It lapses in 10 minutes.';
-const HIGH_NOTE = 'High risk: this is never done from the chat. After the person says yes, confirm_action sends it to them for approval in the ERP (System > AI Connector, "AI actions waiting for your approval", or the link given), where they click Approve within 24 hours.';
+const HIGH_NOTE = 'High risk: this is never done from the chat. After the person says yes, confirm_action sends it to them for approval in The Conts ERP (System > AI Connector, "AI actions waiting for your approval", or the link given), where they click Approve within 24 hours.';
 const approveText = (origin: string, expiresAt: string) => approvalReplyText(origin, expiresAt);
 
 export type ReadResult = { ok: true; status: number; value: unknown } | { ok: false; status: number; message: string };
@@ -143,6 +143,7 @@ const labelOf = (rec: Obj | null, fallback: string) => {
 /** Every ":name" a read refers to, wherever it stands: "/api/owners/:id/accounts", "/api/units/detail?unitId=:id". */
 const readParams = (read: string): string[] => [...read.matchAll(/:([A-Za-z_][A-Za-z0-9_]*)/g)].map(m => m[1]);
 
+const PLAIN_MEETING = ['title', 'start', 'end', 'roomId', 'organizer', 'attendees', 'notes', 'guestEmails'];
 /** A value the route would refuse, said before anything is proposed. */
 function valuesRefusal(e: CatalogEntry, changes: unknown): string | null {
   for (const [k, allowed] of Object.entries(e.values ?? {})) {
@@ -275,6 +276,11 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
   if (!(await d.ready())) return no(503, target0, NOT_SET_UP);
   const e = catalogEntry(id);
   if (!e) return no(404, target0, 'Unknown action_id. Call list_write_actions for the actions you can propose.');
+  // One way to book a plain meeting, so the same request never books at once by one tool and waits for Approve by the
+  // other. A repeating one, or one with a video link or reminders, only this action can do, and it keeps its Approve.
+  if (e.id === 'meeting_book' && isObj(args.changes) && Object.keys(args.changes).every(k => PLAIN_MEETING.includes(k))) {
+    return no(400, target0, 'Use propose_meeting to book this meeting. Nothing was prepared.');
+  }
   if (e.tier === 'excluded') return no(403, target0, `Not available through the AI Connector: ${e.reason ?? 'excluded'} Do it in the ERP.`);
 
   // \r\n and a lone \r become \n (re-review of 76c24ac4).
@@ -626,14 +632,14 @@ const S = (description: string, extra: Partial<Prop> = {}): Prop => ({ type: 'st
 export const NAMED: readonly NamedWrapper[] = [
   {
     name: 'propose_reservation_status', entry: 'reservation_status', title: 'Propose a reservation status change (needs confirmation)',
-    description: 'Check a guest in or out, mark a no-show, cancel, or reinstate a reservation. Cancelling and no-show are high risk: never done from the chat, the person approves them in the ERP.',
+    description: 'Check a guest in or out, mark a no-show, cancel, or reinstate a reservation. Checking out, cancelling, a no-show, and reinstating a cancelled or no-show reservation are high risk: never done from the chat, the person approves them in the ERP.',
     args: { reservation_id: { ...S('The reservation id (from search or fetch).'), target: 'id' }, state: { ...S('The new status, as the ERP names it (checked_in, checked_out, cancelled, no_show, confirmed).') }, reason: S('Why (required by the ERP for a cancellation).') },
     required: ['reservation_id', 'state'],
   },
   {
     name: 'propose_reservation_details', entry: 'reservation_details', title: 'Propose a reservation detail change (needs confirmation)',
     description: 'Change a reservation\'s check-in time, staff notes (the whole text) or self check-in.',
-    args: { reservation_id: { ...S('The reservation id.'), target: 'id' }, checkInTime: S('HH:MM, Malaysia time.'), staffNotes: S('The internal staff notes, whole text (propose_note adds one line instead).'), selfCheckIn: { type: 'boolean', description: 'Self check-in on or off.' } },
+    args: { reservation_id: { ...S('The reservation id.'), target: 'id' }, checkInTime: S('HH:MM, Malaysia time.'), checkOutTime: S('HH:MM, Malaysia time. Free of charge; for a late checkout the guest pays for use propose_change with reservations_late_checkout_create.'), staffNotes: S('The internal staff notes, whole text (propose_note adds one line instead).'), selfCheckIn: { type: 'boolean', description: 'Self check-in on or off.' } },
     required: ['reservation_id'],
   },
   {
@@ -677,14 +683,14 @@ export const NAMED: readonly NamedWrapper[] = [
   },
   {
     name: 'propose_maintenance_update', entry: 'maintenance_job_update', title: 'Propose a repair job change (needs confirmation)',
-    description: 'Change a repair job: its state, technician (assigneeName), urgency, due date, title or description. Amounts are high risk.',
-    args: { issue_id: { ...S('The repair job id.'), target: 'id' }, state: S('The new state, as the ERP names it.'), assigneeName: S('Technician or contractor name.'), urgency: S('Urgency.'), dueOn: S('YYYY-MM-DD.'), title: S('Title.'), detail: S('Description.') },
+    description: 'Change a repair job: technician (assigneeName), urgency, due date, title or description, or reopen a finished one (state reopened). Reopening is high risk: the person approves it in the ERP. When the work is done, use propose_change with maintenance_issues_end, or maintenance_issues_complete with the final amount.',
+    args: { issue_id: { ...S('The repair job id.'), target: 'id' }, state: S('reopened: puts a finished job back to work.', { enum: ['reopened'] }), assigneeName: S('Technician or contractor name.'), urgency: S('normal or urgent.', { enum: ['normal', 'urgent'] }), dueOn: S('YYYY-MM-DD.'), title: S('Title.'), detail: S('Description.') },
     required: ['issue_id'],
   },
   {
     name: 'propose_maintenance_job', entry: 'maintenance_issues_create', title: 'Propose a new repair job (needs confirmation)',
     description: 'Report a repair job for a unit.',
-    args: { unitId: S('The unit id.'), title: S('What is wrong.'), detail: S('More detail.'), urgency: S('Urgency.'), dueOn: S('YYYY-MM-DD.') },
+    args: { unitId: S('The unit id.'), title: S('What is wrong.'), detail: S('More detail.'), urgency: S('normal or urgent.', { enum: ['normal', 'urgent'] }), dueOn: S('YYYY-MM-DD.') },
     required: ['unitId', 'title'],
   },
   {
@@ -744,7 +750,7 @@ const CONFIRM_DESC = 'Returns a summary (each field before -> after) and a confi
 export const CHANGE_TOOLS = [
   {
     name: 'list_write_actions', title: 'List the ERP actions an AI app may propose',
-    description: `Every write in the ERP the AI Connector can propose (one action per screen action), with its tier (high = cancel, void, money, access, sending outside: a typed second confirmation), its fields, and which modules management switched on. ${REMOVAL_DESC} Optional module filter.`,
+    description: `Every write in the ERP the AI Connector can propose (one action per screen action), with its tier (high = cancel, void, money, access, sending outside: after the yes in the chat the person also clicks Approve in The Conts ERP), its fields and the values some of them take (allowedValues), and which modules management switched on. ${REMOVAL_DESC} Optional module filter.`,
     inputSchema: { type: 'object', properties: { module: { type: 'string', enum: WRITE_MODULES } }, additionalProperties: false },
     annotations: { readOnlyHint: true, openWorldHint: false },
   },

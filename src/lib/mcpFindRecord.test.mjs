@@ -41,7 +41,7 @@ async function propose(action_id, target, changes) {
 }
 
 for (const [action, target, changes, name, entity] of [
-  ['leaves_decide', { id: 'ZZTEST-L1' }, { decision: 'approved' }, 'ZZTEST Siti', 'ZZTEST-L1'],
+  ['leaves_decide', { id: 'ZZTEST-L1' }, { decision: 'approve' }, 'ZZTEST Siti', 'ZZTEST-L1'],
   ['penalties_decide', { id: 'ZZTEST-P1', action: 'reject' }, { reason: 'ZZTEST' }, 'PEN-ZZ1 (reject)', 'ZZTEST-P1'],
   ['reviews_guest_reviews_decide', { id: 'ZZTEST-GR1', action: 'discard' }, {}, 'ZZTEST Lee (discard)', 'ZZTEST-GR1'],
   ['banks_update', { code: 'ZZBANK' }, { name: 'ZZTEST Bank 2' }, 'ZZBANK', 'ZZBANK'],

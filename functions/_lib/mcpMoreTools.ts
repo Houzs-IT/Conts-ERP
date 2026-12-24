@@ -244,7 +244,7 @@ export const MORE_TOOLS = [
   },
   {
     name: 'attendance_today', title: 'Attendance today (quick answer)',
-    description: "Today's attendance from HR: who is on leave, who is due to work and has not clocked in (nobody on a Sunday or public holiday, never anyone on approved leave), who is in, forgotten clock-outs, leave requests waiting and leave in the next 7 days. Every name, no cut. HR access only; others are told they do not have access.",
+    description: "Today's attendance from HR: who is on leave, who is due to work and has not clocked in (nobody on a Sunday or public holiday, never anyone on approved leave), who is in, forgotten clock-outs, leave requests waiting and leave in the next 7 days. Only what is recorded in The Conts ERP: Houzs HRIS is not included. Every name, no cut. HR access only; others are told they do not have access.",
     inputSchema: NO_ARGS, annotations: RO,
   },
   {
