@@ -74,7 +74,6 @@ export function useUnreadNotices(opts: { pollMs?: number; onArrive?: () => void 
   return { unread, setUnread, refresh };
 }
 
-/** The desk bell's count, from the menu counts already being read. */
 function useSharedNotices(counts: NavCounts | null) {
   const [unread, setUnread] = useState(0);
   useEffect(() => { setUnread(counts?.notifications?.unread ?? 0); }, [counts]);

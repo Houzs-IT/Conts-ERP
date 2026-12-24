@@ -16,13 +16,32 @@ import { taskCleanersReady, cleanerNamesSql } from '../../_lib/taskCleaners';
 
 interface UnitRecords {
   channels: { channel: string }[];
-  stays: any[];
-  tasks: any[];
-  maintenance: any[];
-  inventory: any[];
-  access: any[];
-  documents: any[];
-  activity: any[];
+  stays: {
+    id: string; channel: string; state: string; check_in: string; check_out: string; guests_count: number;
+    block_reason: string | null; external_ref: string | null; gross_booking_value: number; guest_name: string;
+  }[];
+  tasks: {
+    id: string; title: string; kind: string; state: string; due_at: string | null; completed_at: string | null;
+    assignee_name: string;
+  }[];
+  maintenance: {
+    id: string; title: string; detail: string | null; state: string; vendor_name: string | null;
+    quoted_amount: number | null; final_amount: number | null; owner_approval_required: number; blocks_unit: number;
+    charge_to: string; reported_at: string; resolved_at: string | null;
+  }[];
+  inventory: {
+    id: string; name: string; quantity: string; condition: string; supplied_in_house: number;
+    purchase_cost: number | null; installed_on: string | null; last_checked: string | null;
+  }[];
+  access: { id: string; kind: string; label: string; instruction: string; rotates_after_stay: number; updated_at: string }[];
+  documents: {
+    id: string; kind: string; file_name: string; byte_size: number; created_at: string;
+    maintenance_id: string | null; task_id: string | null; mime_type: string;
+  }[];
+  activity: {
+    actor_label: string; action: string; before_state: string | null; after_state: string | null; source: string;
+    occurred_at: string;
+  }[];
   rating: { avg: number | null; n: number };
   open_jobs: number;
 }

@@ -26,8 +26,7 @@ let queued: Promise<void> | null = null;
 let signIn = 0;
 const listeners = new Set<(s: NavCounts | null) => void>();
 
-/** The bell must not go quiet because a menu count failed, so its own count is asked for then. */
-const readCounts = (): Promise<NavCounts> => api.get<NavCounts>('/nav/badges')
+const readCountsOrBellOnly = (): Promise<NavCounts> => api.get<NavCounts>('/nav/badges')
   .catch(async () => ({ ...state, notifications: await api.get<UnreadNotices>('/notifications/count') }));
 
 function load(force = false): Promise<void> {
@@ -39,7 +38,7 @@ function load(force = false): Promise<void> {
     return queued;
   }
   if (!force && Date.now() - fetchedAt < 15_000) return Promise.resolve();
-  const read = readCounts()
+  const read = readCountsOrBellOnly()
     .then(r => { if (askedIn !== signIn || queued) return; state = r; fetchedAt = Date.now(); listeners.forEach(l => l(state)); })
     .catch(() => { if (askedIn === signIn) fetchedAt = Date.now(); })
     .finally(() => { if (inflight === read) inflight = null; });
@@ -47,7 +46,6 @@ function load(force = false): Promise<void> {
   return read;
 }
 
-/** The counts are one person's: the next person signing in on this tab starts without them, late answers included. */
 export function forgetNavCounts(): void {
   signIn += 1;
   state = null;
@@ -78,8 +76,6 @@ const PAGE_OPENING_MS = 5_000;
 const OUTSIDE_COUNT_MIN_DELAY_MS = 2_000;
 const OUTSIDE_COUNT_IDLE_TIMEOUT_MS = 5_000;
 
-/** Holds a count from another system back until the page's own reads have had their turn; once the page has opened, it
- *  runs at once (the phone's Menu asks each time it opens). Returns the cancel while it waits. */
 export function afterPageReads(run: () => void): (() => void) | null {
   if (performance.now() > PAGE_OPENING_MS) { run(); return null; }
   let idleId: number | undefined;

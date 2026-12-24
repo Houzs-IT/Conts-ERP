@@ -46,7 +46,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const office = await officeWaitingSql(env);
   // Every menu load and every open tab once a minute asks this: the reads go out together, not one after another.
   // Those with a `?` value go last, so they hold back none of the others (db.ts PER_REQUEST).
-  const [c, ch, approvals, approvalsOn, rv, overdue, paymentRequests, notifications, aiPending] = await Promise.all([one<{ today: number; cleaning: number; overdue: number; maintenance: number; inbox: number; statements: number; payouts_failed: number; payouts_pending: number; mail_failed: number }>(env, `
+  const [c, ch, approvals, approvalsOn, rv, overdueCleanCount, paymentRequests, notifications, aiPending] = await Promise.all([one<{ today: number; cleaning: number; overdue: number; maintenance: number; inbox: number; statements: number; payouts_failed: number; payouts_pending: number; mail_failed: number }>(env, `
     SELECT
       (SELECT count(*)::int FROM reservations r WHERE ${LIVE_STAY_SQL('r')} AND r.check_in = to_char(now() AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD'))
         + (SELECT count(*)::int FROM reservations r WHERE ${LIVE_STAY_SQL('r')} AND r.check_out = to_char(now() AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD')) AS today,
@@ -74,15 +74,15 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
          AND r.check_out >= to_char((now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date - ${GUEST_REVIEW_WINDOW_DAYS}, 'YYYY-MM-DD')
          AND NOT EXISTS (SELECT 1 FROM guest_reviews gr WHERE gr.reservation_id = r.id AND gr.state = 'sent')) AS reviews_due`).catch(() => null),
     // Cleaning jobs follow the one overdue rule (src/lib/cleanOverdue.ts), not their due time or a stored state.
-    overdueCleans(env, Date.now()),
+    overdueCleans(env, Date.now()).then(cleans => cleans.length),
     paymentRequestsAsk,
     unreadNotifications(env, session.userId),
     // The person's own AI actions waiting for their approval in the ERP (security review round 2; the Connect rule).
-    // 0 before migration 0475 or on any error: a menu count never holds the menu up.
+    // 0 when its table is missing or on any error: a menu count never holds the menu up.
     one<{ n: number }>(env, `SELECT count(*) AS n FROM mcp_pending_actions
       WHERE user_id = ? AND tier = 'high' AND armed_at IS NOT NULL AND used_at IS NULL AND expires_at > ?`, session.userId, nowIso()).catch(() => null)]);
   const channels = { units: ch?.units ?? 0, lastSentAt: ch?.last_sent ?? null, failed: ch?.failed ?? 0 };
-  const n = { ...c!, overdue: c!.overdue + overdue.length };
+  const n = { ...c!, overdue: c!.overdue + overdueCleanCount };
   const money = sees('finance');
   const ops = sees('operations'), cleans = sees('cleaning'), repairs = sees('maintenance');
   const inbox = sees('comms') ? n.inbox : 0, sync = sees('integrations');
