@@ -322,7 +322,7 @@ export function prefetchRoute(href: string): void {
 export function loadOpeningPage(href: string): void {
   const page = routeKey(href);
   if (page.startsWith("/scm/")) ROUTE_CHUNKS["scm-2990-shell"]().catch(() => {});
-  ROUTE_CHUNKS[page]?.().catch(() => {});
+  if (page in ROUTE_CHUNKS) ROUTE_CHUNKS[page]().catch(() => {});
 }
 
 /** Queue the idle warm list. Called once from the app shell (Layout). */
