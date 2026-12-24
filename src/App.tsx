@@ -7,7 +7,6 @@ import { ToastProvider } from './components/Toast';
 import TwoStepPrompt from './components/TwoStepPrompt';
 import AppShell from './components/AppShell';
 import UpdateNotice from './components/UpdateNotice';
-import OwnerShell from './components/OwnerShell';
 // Signed-in visits (nearly all of them) never show it, so it stays out of the entry script.
 const LoginPage = lazy(() => import('./pages/LoginPage'));
 import { HOME, homeFor, screenClosed, switchedOff } from './lib/navigation';
@@ -105,6 +104,7 @@ const DreamCrafterAiConnectPage = lazy(() => import('./pages/DreamCrafterAiConne
 const NotDesignedPage = lazy(() => import('./pages/NotDesignedPage'));
 // The portal's shell carries its four-language strings (src/lib/portalI18n.ts): only cleaners and technicians load it.
 const FieldShell = lazy(() => import('./components/FieldShell'));
+const OwnerShell = lazy(() => import('./components/OwnerShell'));
 const FieldHome = lazy(() => import('./pages/FieldHome'));
 const FieldClockPage = lazy(() => import('./pages/FieldClockPage'));
 const FieldMePage = lazy(() => import('./pages/FieldMePage'));
@@ -315,8 +315,8 @@ function Routed() {
       <Routes>
         {/* Their own Owner Income Report (the API checks it is theirs and final), printed without the shell. */}
         <Route path="/finance/statements/:id/report" element={<Suspense fallback={<Fallback />}><OwnerIncomeReportPage /></Suspense>} />
-        <Route path="/account" element={<OwnerShell><Suspense fallback={<Fallback />}><AccountPage /></Suspense></OwnerShell>} />
-        <Route path="*" element={<OwnerShell><Suspense fallback={<Fallback />}><OwnerPortalPage /></Suspense></OwnerShell>} />
+        <Route path="/account" element={<Suspense fallback={<Fallback />}><OwnerShell><Suspense fallback={<Fallback />}><AccountPage /></Suspense></OwnerShell></Suspense>} />
+        <Route path="*" element={<Suspense fallback={<Fallback />}><OwnerShell><Suspense fallback={<Fallback />}><OwnerPortalPage /></Suspense></OwnerShell></Suspense>} />
       </Routes>
     );
   }

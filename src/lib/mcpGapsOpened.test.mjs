@@ -182,8 +182,13 @@ test('owner 22 Dec 2026: outside sends, channel syncs, whole-set replaces and re
   for (const id of ['integrations_provider_sync', 'integrations_channex_full_sync', 'integrations_sync']) {
     assert.equal(C.catalogEntry(id).tier, 'excluded', id);
   }
+  // 24 Dec 2026: payroll_rules_set was in the list below until it was called and found to take ANY field. A PUT of the
+  // whole rule set means every rule the message leaves out goes back to its schema default, so a card showing one line
+  // changing would have been a lie; its own review had written it excluded and the open rule was lifting that.
+  assert.equal(C.catalogEntry('payroll_rules_set').tier, 'excluded');
+  assert.equal(C.catalogEntry('payroll_rules_set').body, 'any');
   for (const id of ['statements_send', 'reviews_guest_reviews_run', 'reviews_guest_reviews_create', 'integrations_update',
-    'finance_unit_pnl_limits_set', 'payroll_rules_set', 'attendance_delete', 'payroll_advances_delete']) {
+    'finance_unit_pnl_limits_set', 'attendance_delete', 'payroll_advances_delete']) {
     const e = C.catalogEntry(id);
     assert.ok(e, id);
     assert.equal(e.tier, 'high', id);

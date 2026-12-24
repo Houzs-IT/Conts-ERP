@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from './api';
+import { afterPageReads } from './navBadges';
 
 /**
  * The Meetings count on the menu: invites, changes and cancellations the person has not seen yet (IT Hub notices).
@@ -31,6 +32,7 @@ function load(force = false) {
 export function refreshMeetingsUnread() { void load(true); }
 
 let timer: number | undefined;
+let cancelFirstRead: (() => void) | null = null;
 const onVisible = () => { if (document.visibilityState === 'visible') void load(); };
 export function useMeetingsUnread(): number {
   const [n, setN] = useState(unread);
@@ -39,9 +41,16 @@ export function useMeetingsUnread(): number {
     if (listeners.size === 1) {
       timer = window.setInterval(() => { if (document.visibilityState === 'visible') void load(true); }, 60_000);
       document.addEventListener('visibilitychange', onVisible);
-    }
-    void load();
-    return () => { listeners.delete(setN); if (listeners.size === 0) { window.clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); } };
+      cancelFirstRead = afterPageReads(() => { cancelFirstRead = null; void load(); });
+    } else if (!cancelFirstRead) void load();
+    return () => {
+      listeners.delete(setN);
+      if (listeners.size > 0) return;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+      cancelFirstRead?.();
+      cancelFirstRead = null;
+    };
   }, []);
   return n;
 }

@@ -29,13 +29,15 @@ export default function ViewAs({ docked = false }: { docked?: boolean } = {}) {
     return saved ? saved === '1' : window.matchMedia('(max-width: 600px)').matches;
   });
   const toast = useToast();
-  const userId = useSession().user?.id;
+  const { user } = useSession();
+  const userId = user?.id;
+  const hasViewAs = user?.hasViewAs;
 
   // Asked again on sign-in and sign-out, so it appears without a page refresh.
   useEffect(() => {
-    if (!userId) { setState(null); return; }
+    if (!userId || !hasViewAs) { setState(null); return; }
     api.get<State>('/auth/view-as').then(setState).catch(() => setState(null));
-  }, [userId]);
+  }, [userId, hasViewAs]);
   if (!state?.enabled || !state.me) return null;
 
   const minimise = (on: boolean) => {

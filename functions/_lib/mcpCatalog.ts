@@ -38,7 +38,7 @@
 import { CATALOG as RAW_CATALOG } from './mcpCatalogData';
 import { DELETE_SCAN } from './mcpDeleteScanData';
 import { WRITE_OVERRIDES, type OwnLines } from './mcpWriteOverrides';
-import { NO_RECORD_PAGE_REASON, UNCARDED_DELETE_REASON, isAccountRule, mustNeverOpen, openRuleFor, type RemovalRule, type SecretRule } from './mcpOpenActions';
+import { ANY_FIELDS_REASON, NO_RECORD_PAGE_REASON, UNCARDED_DELETE_REASON, isAccountRule, mustNeverOpen, openRuleFor, type RemovalRule, type SecretRule } from './mcpOpenActions';
 import { classifyPath, pathIsCanonical } from './mcpAccess';
 
 export type Tier = 'normal' | 'high' | 'excluded';
@@ -213,6 +213,11 @@ export function applyWriteRules(e: CatalogEntry): CatalogEntry {
     // An account, its access, its password or its PIN, on ONE named record, with no page to read it first: shut, and
     // the before-read check is never stood aside to open it (owner, 23 Dec 2026).
     if (isAccountRule(rule) && e.path.includes(':') && !e.read) return { ...rest, tier: 'excluded', reason: NO_RECORD_PAGE_REASON };
+    // Its field list is "any", so nothing could say what the card would change and the fence would admit every key
+    // there is: shut, whatever this file or OPEN_RULES says (24 Dec 2026). An open rule never stands in for a body
+    // list nobody has narrowed; writing the fields out one by one is what reopens the route. Where the entry already
+    // carries its own written reason, that reason is the one you are shown: it is the more exact of the two.
+    if (e.body === 'any') return { ...rest, tier: 'excluded', reason: e.reason ?? ANY_FIELDS_REASON };
     // Its handler deletes rows, it carries no removal card, and mcpWriteOverrides.ts does not vet those tables: shut
     // (owner, 23 Dec 2026). Nothing on the card would say what disappears, so nobody could approve it with their eyes
     // open. Giving it a card, or an override, opens it again; weakening either is not the way.

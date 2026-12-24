@@ -15,6 +15,9 @@ export function doorFor(request: Request): Door {
   return 'any';
 }
 
+export const hasViewAsHere = (env: { VIEW_AS?: string }, request: Request): boolean =>
+  env.VIEW_AS === 'staging' && doorFor(request) === 'any';
+
 /** dreamcrafter.my or any address under it (erp.dreamcrafter.my): the same app, opened on Dream Crafter's side. */
 export const isDreamCrafterHost = (host: string): boolean => /(^|\.)dreamcrafter\.my$/i.test(host);
 
