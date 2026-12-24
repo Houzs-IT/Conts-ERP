@@ -76,7 +76,7 @@ const listDetail: CSSProperties = { fontSize: 'var(--fs-11)', color: 'var(--fg-m
 const optionBtn: CSSProperties = {
   fontFamily: 'var(--font-button)', fontSize: 'var(--fs-13)', fontWeight: 700,
   padding: 'var(--space-3) var(--space-4)', borderRadius: 'var(--radius-md)', cursor: 'pointer',
-  border: '1px solid var(--c-orange)', background: 'var(--c-orange)', color: '#fff',
+  border: '1px solid var(--c-orange)', background: 'var(--c-orange)', color: 'var(--fg-on-orange)',
   textAlign: 'left', display: 'flex', flexDirection: 'column', gap: 2,
 };
 const optionDetail: CSSProperties = { fontWeight: 400, fontSize: 'var(--fs-11)', opacity: 0.9 };
