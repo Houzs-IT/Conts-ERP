@@ -2662,7 +2662,7 @@ export const SalesOrderDetail = () => {
                 onClick={async () => {
                   /* Confirm checks the saved order, not this form: while editing, what is on screen may not be saved. */
                   if (isEditing) {
-                    void notify({ title: 'Save your changes first', body: editBlockingProblems.length > 0 ? 'The order cannot be saved yet. Tap the red "Can\'t save" button to see what to fix, press Save, then confirm.' : 'Press Save, then confirm the order.', tone: 'error' });
+                    void notify({ title: 'Save your changes first', body: editBlockingProblems.length > 0 ? 'The order cannot be saved yet. Tap the red "Can\'t save" button to see what to fix, press Save, then confirm.' : 'Press Save (or Cancel to leave the edit), then confirm the order.', tone: 'error' });
                     return;
                   }
                   if (!(printLayoutState.renoMode ? await confirmRenovationDraft(header) : await askConfirm({
@@ -3802,11 +3802,20 @@ const CustomerCardInner = forwardRef<CustomerCardHandle, CustomerCardProps>(({
      Order information; a refusal of either keeps the editor open with its words. */
   const trySaveWithReno: typeof trySave = (cb, opts) => {
     if (!reno) { trySave(cb, opts); return; }
+    /* Never written before it has loaded: a blank block would clear the order's project and property. */
+    if (renoChanged() && !renoLoaded.current) {
+      const msg = 'The order information is still loading. Wait a moment, then save again.';
+      if (cb?.onError) cb.onError(msg);
+      else void notify({ title: 'Not saved yet', body: msg, tone: 'error' });
+      return;
+    }
     setRenoTried(true);
     /* Checked only when the block is being written: the imported contracts came without a layout or size, and a VO on
        their lines alone must not ask for them. */
     /* Nor on an order with a project: those fields are the project's, and the order only follows them. */
-    const miss = renoChanged() && !renoProject ? missingFields(blockValue, false) : new Set<string>();
+    /* Nor on a draft: it saves with what is known so far, and Confirm asks for the rest (owner, 21 Dec 2026). Asking
+       here kept a whole draft unsaved for one empty Property type (TC-SO-2612-016). */
+    const miss = renoChanged() && !renoProject && (header.status as string) !== 'DRAFT' ? missingFields(blockValue, false) : new Set<string>();
     if (miss.size > 0) {
       const msg = `Fill in: ${[...miss].join(', ')}.`;
       if (cb?.onError) cb.onError(msg);

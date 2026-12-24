@@ -75,6 +75,16 @@ export function discountLinesToHeader(sections: readonly DocSection[], header: P
   };
 }
 
+/** A discount typed in RM is kept to the sen. The line stores it as a percent with two decimals, which cannot hold
+    every amount (RM 175 off RM 1,050 is 16.666...%, and 16.67% gives back RM 175.03, CONTS-0150), so when the percent
+    does not give the typed amount back, the line also keeps its amount. */
+export function discountFields(grossSen: number, discountSen: number): Pick<DocLine, 'discountBp' | 'amountOverrideSen'> {
+  const discountBp = grossSen > 0 ? Math.min(10000, Math.round((discountSen / grossSen) * 10000)) : 0;
+  const fromPercent = Math.round((grossSen * (10000 - discountBp)) / 10000);
+  const typed = grossSen - discountSen;
+  return { discountBp, amountOverrideSen: discountSen > 0 && grossSen > 0 && fromPercent !== typed ? typed : null };
+}
+
 const openingDiscount = (l: DocLine): number => {
   const gross = grossSen(formQty(l), l.unitPriceSen);
   return l.amountOverrideSen != null ? gross - l.amountOverrideSen : Math.round((gross * l.discountBp) / 10000);
@@ -201,8 +211,7 @@ export function sectionsFromForm(
           room: heading, itemCode: l.itemCode.trim() || (o?.itemCode ?? null), uom: l.uom || null, ...(unchanged ? { qty: o.qty, measure: o.measure, measureUom: o.measureUom } : qtyFields(l.qty, l.uom, Boolean(o?.measure))),
           unitPriceSen: l.unitPriceSen, unitCostSen: l.unitCostSen,
           description: l.description, remark: l.remark.trim(), ...(l.photoUrls ? { photoUrls: l.photoUrls } : {}), variants: l.variants,
-          discountBp: unchanged ? o.discountBp : gross > 0 ? Math.min(10000, Math.round((l.discountSen / gross) * 10000)) : 0,
-          amountOverrideSen: unchanged ? o.amountOverrideSen : null,
+          ...(unchanged ? { discountBp: o.discountBp, amountOverrideSen: o.amountOverrideSen } : discountFields(gross, l.discountSen)),
         };
       }),
     };

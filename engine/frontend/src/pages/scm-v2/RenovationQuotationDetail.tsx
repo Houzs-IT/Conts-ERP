@@ -24,6 +24,7 @@ import { blockFromQuote, quotationLines, type QuotationLine } from './renovation
 import { RenovationOrderInfoCells } from './RenovationSoOrderInfo';
 import { SoAreaLines, SoLinesViewToggle, type SoLinesView } from './renovationSoAreaLines';
 import { SoInstalments } from './renovationSoInstalments';
+import { instalmentPreview } from '../../vendor/shared/renovation-money';
 import {
   AsideCard, Field, fmtMoney, initialsOf, KeyDateRow, OrderTotalCard, PersonRow, soLineColumns, SoAddressFields, SoCustomerFields, SoDetailHeader,
 } from './soDetailParts';
@@ -167,7 +168,11 @@ function QuotationView_({ view }: { view: QuotationView }) {
             <DocAttachments docType="quotation" docId={quotation.id} canEdit={canQuote} />
 
             <Section title="Payment schedule">
-              <SoInstalments money={money} rows={revision.instalments.map((i) => ({ seq: i.seq, label: i.label, pctBp: i.pctBp, amountSen: Math.round((totals.finalSen * i.pctBp) / 10000), paidSen: 0 }))} />
+              {/* As the bills will be: the last payment takes the remainder, so the four add up to the total to the sen. */}
+              <SoInstalments money={money} rows={(() => {
+                const bills = new Map(instalmentPreview(revision.instalments, totals.finalSen, new Map()).map((b) => [b.seq, b.amountSen]));
+                return revision.instalments.map((i) => ({ seq: i.seq, label: i.label, pctBp: i.pctBp, amountSen: bills.get(i.seq) ?? 0, paidSen: 0 }));
+              })()} />
             </Section>
 
             <Section title="Quotation details">
