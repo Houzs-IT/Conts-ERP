@@ -68,12 +68,15 @@ function Probe() {
 }
 
 let posts: string[];
+let saveCheckBodies: string[];
 let detailItems: unknown[] = [line];
 
 beforeEach(() => {
   posts = [];
+  saveCheckBodies = [];
   vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
     if (init?.method === "POST") posts.push(String(url));
+    if (String(url).includes("/validate")) saveCheckBodies.push(String(init?.body));
     return new Promise(() => undefined);
   }));
 });
@@ -147,10 +150,7 @@ describe("one Sales Order page", () => {
     mount(`/scm/sales-orders/${DOC}?edit=1`, { ...header, debtor_name: "" });
     fireEvent.change(screen.getByLabelText("Customer Name *"), { target: { value: "Ada Tan" } });
     fireEvent.click(screen.getAllByRole("button", { name: /^save$/i })[0]);
-    const checkedNames = () => vi.mocked(fetch).mock.calls
-      .filter(([url]) => String(url).includes("/validate"))
-      .map(([, init]) => (JSON.parse(String(init?.body)) as { debtorName: string }).debtorName);
-    await waitFor(() => expect(checkedNames().at(-1)).toBe("Ada Tan"));
+    await waitFor(() => expect(saveCheckBodies.at(-1)).toContain('"debtorName":"Ada Tan"'));
     localStorage.removeItem("auth:token");
   });
 
