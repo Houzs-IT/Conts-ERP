@@ -161,7 +161,7 @@ type PoItem = {
   supplier_delivery_date_3?: string | null;
   supplier_delivery_date_4?: string | null;
   notes?:         string | null;
-  /** The designer's buying note, read from the SO line this PO line buys (mig 0529). */
+  /** The designer's buying note, read from the SO line this PO line buys (mig 0531). */
   buying_note?:   string | null;
   /** Supplier-facing dual-code layout — variants drive the Specs segment
       (fabric shows the SUPPLIER's colour code with ours alongside, plus

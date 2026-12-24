@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { authedFetch } from '../../vendor/scm/lib/authed-fetch';
 import { useNotify } from '../../vendor/scm/components/NotifyDialog';
 
-/* The designer's buying note on one sales order line (YH, 23 Dec 2026; mig 0529): which colour, which sofa, which
+/* The designer's buying note on one sales order line (YH, 23 Dec 2026; mig 0531): which colour, which sofa, which
    light. It saves on its own, apart from the order's Edit, because the designer writes it on a confirmed order. The
    server decides who may write it and locks it once a PO buys the line; its refusal is shown as it is. */
 export function BuyingNoteBox({ docNo, itemId, note, needed, onSaved }: {

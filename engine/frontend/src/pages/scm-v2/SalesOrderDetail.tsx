@@ -482,7 +482,7 @@ type SoItem = {
   measure_uom?: string | null;
   measure_rate_sen?: number | null;
   sku_uom?: string | null;
-  /* The designer's buying note (mig 0529), and whether this line's category asks for one. */
+  /* The designer's buying note (mig 0531), and whether this line's category asks for one. */
   buying_note?: string | null; needs_buying_note?: boolean;
   qty: number;
   unit_price_sen: number;

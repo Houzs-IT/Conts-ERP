@@ -445,7 +445,7 @@ renovationSoInfo.put('/:docNo/lines/:itemId/spec', async (c: C) => {
   return c.json({ ok: true, changed: true, variants, summary, flags });
 });
 
-/* The designer's buying note on a line (YH, 23 Dec 2026; mig 0529): which colour, which sofa, which light. Purchasing
+/* The designer's buying note on a line (YH, 23 Dec 2026; mig 0531): which colour, which sofa, which light. Purchasing
    reads it where a PO is made and on the PO. The project's designer or a boss writes it, and it locks once a PO buys
    the line, because the supplier was already told what to send. */
 renovationSoInfo.put('/:docNo/lines/:itemId/buying-note', async (c: C) => {

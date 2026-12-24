@@ -599,7 +599,7 @@ async function outstandingSoRows(c: PoCtx, items: unknown[] | null, mrpRun: Prom
     codes: skuCodes, companyId,
     select: 'item_code, is_main_supplier, supplier:suppliers(code, name)',
   });
-  /* Lines the designer confirms with a buying note before they are bought (mig 0529): the SKU's category decides. */
+  /* Lines the designer confirms with a buying note before they are bought (mig 0531): the SKU's category decides. */
   const skusRead = skuCodes.length === 0 ? Promise.resolve(null) : chunkIn<{ code: string; category: string | null; sub_category: string | null }, string>(
     skuCodes,
     (batch, from, to) => {

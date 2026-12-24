@@ -994,7 +994,7 @@ export type OutstandingSoItem = {
   lineDeliveryDate: string | null;
   /** The SO line's remark; the New PO form copies it into the PO line's notes. Optional: older API builds omit it. */
   remark?:          string | null;
-  /* The designer's buying note on the SO line (mig 0529), and whether the line's category asks for one. */
+  /* The designer's buying note on the SO line (mig 0531), and whether the line's category asks for one. */
   buyingNote?:      string;
   needsBuyingNote?: boolean;
   /* Commander 2026-05-28 — the SKU's MAIN supplier (null when unbound, i.e.

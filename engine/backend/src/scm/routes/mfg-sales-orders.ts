@@ -1939,7 +1939,7 @@ mfgSalesOrders.get('/:docNo', async (c) => {
       for (const r of itemRows) {
         const sku = skuOf.get(String(r.item_code).trim());
         (r as Record<string, unknown>).sku_uom = sku?.uom ?? null;
-        /* The designer confirms this line with a buying note before it is bought (mig 0529). */
+        /* The designer confirms this line with a buying note before it is bought (mig 0531). */
         (r as Record<string, unknown>).needs_buying_note = needsBuyingNote(sku?.category ?? null, sku?.sub_category ?? null);
       }
     }
