@@ -67,7 +67,7 @@ Rules that apply to all of them:
 | Key | Trigger | Channel | Needs |
 | --- | --- | --- | --- |
 | `account.invited` | User created | Email | Temporary password, sign-in link, `must_change_password` is true |
-| `account.password_reset` | Forgot-password request | Email | Reset link, 60-minute expiry stated |
+| `account.password_reset` | Forgot-password request or forgotten PIN | Email | Reset link, 60-minute expiry stated |
 | `account.password_changed` | Password change succeeds | Email | Time and device, plus a route if it was not them |
 | `account.locked` | 5 failed attempts | Email | Unlock time, administrator route |
 | `account.new_device` | Sign-in from an unrecognised device | Email | Time, approximate location, device |

@@ -2,7 +2,7 @@ import { type Env, all, one, json, fail } from '../../_lib/db';
 import { requireSession } from '../../_lib/auth';
 import { twoFactorTables } from '../../_lib/twoFactor';
 
-const RESULTS = ['success', 'wrong_password', 'locked', '2fa_failed', 'inactive'];
+const RESULTS = ['success', 'wrong_password', 'locked', '2fa_failed', 'inactive', 'pin_requested'];
 const SIZES = [25, 50, 100];
 
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {

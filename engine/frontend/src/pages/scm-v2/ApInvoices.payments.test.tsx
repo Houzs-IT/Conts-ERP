@@ -26,4 +26,9 @@ describe('the AP invoice Payments card', () => {
     expect(screen.getByText('No payment voucher pays this bill yet.')).toBeTruthy();
     expect(screen.getByText('Not paid yet')).toBeTruthy();
   });
+
+  it('sends what owners are owed to the Unit report', () => {
+    render(<MemoryRouter><ApInvoicePaymentsCard payments={[]} paidSen={0} byUnit /></MemoryRouter>);
+    expect(screen.getByText('No payment voucher pays this bill yet. Tick the units on the Unit report and press Paid there.')).toBeTruthy();
+  });
 });

@@ -45,6 +45,8 @@ export type PaymentRequest = {
   fromBills?: boolean;
   apInvoice?: { id: string; invoiceNumber: string; status: string; provisional: boolean; totalSen: number; paidSen: number;
     draftVouchers?: { id: string; pvNumber: string }[] } | null;
+  /** A petty cash top-up still open: its float, and what it needs now (the amount asked may be older). */
+  topUp?: { floatId: string; departmentName: string; accountCode: string | null; floatSen: number; balanceSen: number; toPaySen: number } | null;
   parentRequestNo?: string | null;
   balanceRequests?: { id: string; requestNo: string; status: string }[];
   askedLines?: unknown[] | null; askedAmountSen?: number | null;

@@ -12,8 +12,8 @@ export type PettyOptions = {
   writeOffAccounts: { code: string; name: string }[];
   floatAccounts: { code: string; name: string; floatId: string | null }[];
 };
-export const usePettyOptions = () => useQuery({
-  queryKey: ["petty-options"], queryFn: () => authedFetch<PettyOptions>("/accounting/petty-cash/options"), staleTime: 120_000,
+export const usePettyOptions = (enabled = true) => useQuery({
+  queryKey: ["petty-options"], queryFn: () => authedFetch<PettyOptions>("/accounting/petty-cash/options"), staleTime: 120_000, enabled,
 });
 
 export function Money({ sen, strong }: { sen: number; strong?: boolean }) {
@@ -52,9 +52,9 @@ export function FileButtons({ files, open, compact = false }: { files: { id: str
 
 export function useChooseBank() {
   const choose = useChoice();
-  return async (banks: { code: string; name: string }[], title: string) => {
+  return async (banks: { code: string; name: string }[], title: string, body?: string) => {
     if (banks.length === 0) return null;
-    return choose({ title, options: banks.map((b) => ({ value: b.code, label: `${b.code} ${b.name}` })) });
+    return choose({ title, body, options: banks.map((b) => ({ value: b.code, label: `${b.code} ${b.name}` })) });
   };
 }
 

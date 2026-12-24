@@ -219,7 +219,7 @@ export const ApInvoices = () => {
   };
   const detailQ = useApInvoiceDetail(detailId);
   const detail = detailQ.data;
-  /* What owners are owed for a month follows the Unit report (Conts): paid here, never changed here. */
+  /* What owners are owed for a month follows the Unit report (Conts): changed there, and paid there with Paid. */
   const byHand = !detail?.invoice.owner_month;
 
   /* The supplier filter (owner: supplier 筛选): the whole registry, since the list is paged and one page no longer shows every supplier. */
@@ -636,7 +636,7 @@ export const ApInvoices = () => {
               </tr>
             </tbody>
           </table>
-          <ApInvoicePaymentsCard payments={detail.payments ?? []} paidSen={Number(detail.invoice.paid_sen)} />
+          <ApInvoicePaymentsCard payments={detail.payments ?? []} paidSen={Number(detail.invoice.paid_sen)} byUnit={!byHand} />
           <ApInvoiceFilesCard invoiceId={detail.invoice.id} canWrite={canCreate}
             locked={detail.invoice.status !== 'DRAFT' && detail.invoice.status !== 'CANCELLED'}
             closed={detail.invoice.status === 'CANCELLED'} />
@@ -667,7 +667,8 @@ export const ApInvoices = () => {
 };
 
 /* ── Payments card (finance, 21 Dec 2026): the payment vouchers that pay this bill, each opening the voucher itself. */
-export const ApInvoicePaymentsCard = ({ payments, paidSen }: { payments: ApInvoicePayment[]; paidSen: number }) => (
+/* byUnit: what owners are owed for a month, paid unit by unit with Paid on the Unit report (chew, 23 Dec 2026). */
+export const ApInvoicePaymentsCard = ({ payments, paidSen, byUnit = false }: { payments: ApInvoicePayment[]; paidSen: number; byUnit?: boolean }) => (
   <section className={styles.card} aria-label="Payments">
     <div className={styles.cardHeader}>
       <h2 className={styles.cardTitle}>Payments</h2>
@@ -677,7 +678,7 @@ export const ApInvoicePaymentsCard = ({ payments, paidSen }: { payments: ApInvoi
     </div>
     <div className={styles.cardBody}>
       {payments.length === 0 ? (
-        <p style={{ ...soft, margin: 0 }}>No payment voucher pays this bill yet.</p>
+        <p style={{ ...soft, margin: 0 }}>No payment voucher pays this bill yet.{byUnit && ' Tick the units on the Unit report and press Paid there.'}</p>
       ) : (
         <table style={{ borderCollapse: 'collapse', width: '100%', fontSize: 'var(--fs-13)' }}>
           <thead>

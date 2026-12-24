@@ -8,7 +8,7 @@
 import { docMonthTag, insertWithDocNoRetry, mintMonthlyDocNo } from '../scm/lib/doc-no';
 import { todayMyt } from '../scm/lib/my-time';
 import { topUpAmount } from './petty-cash';
-import { departmentNames, floatBalances, staffNames, type FloatRow } from './petty-cash-store';
+import { allRows, departmentNames, floatBalances, staffNames, type FloatRow } from './petty-cash-store';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client, untyped as in the other conts/ stores */
 type Db = any;
@@ -34,6 +34,26 @@ export async function openTopUpRequests(sb: Db, companyId: number, floatIds: str
   return out;
 }
 
+/** What an open top-up request comes to now: the float may have been changed, or spent from, since it was asked. */
+export type TopUpDue = { floatId: string; departmentName: string; accountCode: string | null; floatSen: number; balanceSen: number; toPaySen: number };
+
+/** What each of these requests that is an open top-up comes to now, by request id (finance, 24 Dec 2026: Fong's float
+ *  went from RM 1,000 to RM 2,000 after the top-up was asked, and its voucher was made at the old amount). */
+export async function topUpsDue(sb: Db, companyId: number, rows: Array<{ id: string; source_key?: string | null; status: string }>): Promise<Map<string, TopUpDue>> {
+  const out = new Map<string, TopUpDue>();
+  const asked = rows.filter(r => OPEN.includes(r.status)).flatMap(r => { const f = topUpFloatOf(r.source_key); return f ? [{ id: r.id, floatId: f }] : []; });
+  if (asked.length === 0) return out;
+  const floats = await allRows<FloatRow>((f, t) => sb.from('petty_cash_floats').select('*').eq('company_id', companyId).in('id', [...new Set(asked.map(a => a.floatId))]).order('id').range(f, t));
+  const [bal, depts] = await Promise.all([floatBalances(sb, floats), departmentNames(sb)]);
+  for (const a of asked) {
+    const f = floats.find(x => x.id === a.floatId);
+    const b = bal.get(a.floatId);
+    if (!f || !b) continue;
+    out.set(a.id, { floatId: f.id, departmentName: depts.get(String(f.department_id)) ?? '', accountCode: f.account_code, floatSen: Number(f.float_sen), balanceSen: b.balanceSen, toPaySen: topUpAmount(Number(f.float_sen), b.balanceSen) });
+  }
+  return out;
+}
+
 export type AskTopUpResult =
   | { ok: true; created: boolean; id: string; requestNo: string; amountSen: number }
   | { ok: false; status: 409 | 500; error: string; message?: string };
@@ -45,6 +65,11 @@ export async function askTopUp(sb: Db, companyId: number, keeperUserId: string, 
     return { ok: true, created: false, id: open.id, requestNo: open.requestNo, amountSen: Number((data as { amount_sen?: number } | null)?.amount_sen ?? 0) };
   }
   if (!f.account_code) return { ok: false, status: 409, error: 'float_account_missing', message: 'Finance has not set this float\'s petty cash account yet.' };
+  /* Finance raised a top-up from the Petty cash page with no request open: a new request would ask for the same money
+     again until that voucher posts (finance, 24 Dec 2026). */
+  const { data: drafts, error: draftError } = await sb.from('payment_vouchers').select('id').eq('company_id', companyId).eq('petty_cash_float_id', f.id).eq('status', 'DRAFT').limit(1);
+  if (draftError) return { ok: false, status: 500, error: 'read_failed', message: 'The float could not be read. Try again.' };
+  if ((drafts ?? []).length > 0) return { ok: false, status: 409, error: 'top_up_open', message: 'Finance is already preparing your top-up.' };
   const bal = (await floatBalances(sb, [f])).get(f.id);
   const amount = topUpAmount(Number(f.float_sen), bal?.balanceSen ?? Number(f.float_sen));
   if (amount <= 0) return { ok: false, status: 409, error: 'nothing_to_top_up', message: 'The float is already at its amount.' };

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { Button } from '../components/Button';
 import Icon from '../components/Icon';
 import { api, errorMessage } from '../lib/api';
@@ -13,12 +13,18 @@ import templateUrl from '../assets/bulk-payment-template.xls?url';
  *  (src/assets/bulk-payment-template.xls, the bank's file with its rows cleared) with one P line per ticked unit.
  *  Bank details come from each unit's owner profile (GET /api/portfolio/bank-details), loaded once when ticking starts;
  *  a unit that cannot be paid from the file (no bank details, a bank DuitNow has no code for, no payout) has its box
- *  greyed out with the reason beside it. One file pays RM 50,000 at most (chew, 8 Dec 2026): more is split over several
- *  files (splitFiles), each listed under the bar, and Download saves them all. */
+ *  greyed out with the reason beside it, and so has one already paid (`paidOff`). One file pays RM 50,000 at most (chew,
+ *  8 Dec 2026): more is split over several files (splitFiles), each listed under the bar, and Download saves them all.
+ *  Paid (ownerPaidPick.tsx) ticks the units with the same boxes. */
 export interface PickUnit { unitId: string; code: string; group: PayGroup; payout: number }
 interface Bank { unitId: string; bank: string | null; accountNumber: string | null; holder: string | null }
+/** Units being ticked beside the table, for the bank file or as paid. `problem`: why one cannot be, or null. */
+export interface TickPick {
+  picking: boolean; ticked: ReadonlySet<string>; toggle: (ids: string[], on: boolean) => void; stop: () => void;
+  problem: (unitId: string) => string | null; ready: (unitId: string) => boolean; loaded: boolean; bar: ReactNode;
+}
 
-export function useBulkPick(month: string, units: PickUnit[]) {
+export function useBulkPick(month: string, units: PickUnit[], paidOff: (unitId: string) => string | null): TickPick & { start: () => Promise<void> } {
   const [picking, setPicking] = useState(false);
   const [banks, setBanks] = useState<Record<string, Bank> | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -37,6 +43,8 @@ export function useBulkPick(month: string, units: PickUnit[]) {
 
   /** Why a unit cannot be ticked, or null. While the bank details load, only the reasons known without them. */
   const problem = (unitId: string): string | null => {
+    const paid = paidOff(unitId);
+    if (paid) return paid;
     const l = lines.get(unitId);
     if (l) return l.problems.length ? l.problems.join('. ') : null;
     const u = units.find(x => x.unitId === unitId);
@@ -45,7 +53,7 @@ export function useBulkPick(month: string, units: PickUnit[]) {
   };
   const ready = (unitId: string) => !!banks && !problem(unitId);
   // In the report's order, whatever order they were ticked in.
-  const picked = units.filter(u => ticked.has(u.unitId)).map(u => lines.get(u.unitId)).filter((l): l is BulkLine => !!l && !l.problems.length);
+  const picked = units.filter(u => ticked.has(u.unitId) && ready(u.unitId)).map(u => lines.get(u.unitId)!);
   const total = fileTotal(picked);
   // One file pays RM 50,000 at most: more is split over several files.
   const files = useMemo(() => splitFiles(picked), [picked.map(l => l.unitId).join(',')]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -119,13 +127,13 @@ export function useBulkPick(month: string, units: PickUnit[]) {
 }
 
 /** The tick box beside a unit, or beside a group's or the table's heading for every unit under it. */
-export function PickBox({ ids, pick, label }: { ids: string[]; pick: ReturnType<typeof useBulkPick>; label: string }) {
+export function PickBox({ ids, pick, label }: { ids: string[]; pick: TickPick; label: string }) {
   const can = ids.filter(pick.ready);
   const on = can.length > 0 && can.every(id => pick.ticked.has(id));
   const some = can.some(id => pick.ticked.has(id));
   const why = ids.length === 1 ? pick.problem(ids[0]) : null;
   return (
-    <input type="checkbox" aria-label={label} title={why ?? (!pick.loaded ? 'Loading bank details…' : undefined)}
+    <input type="checkbox" aria-label={label} title={why ?? (!pick.loaded ? 'Loading…' : undefined)}
       className="m-0 h-4 w-4 shrink-0 cursor-pointer accent-[var(--color-ink)] disabled:cursor-not-allowed"
       checked={on} disabled={!can.length} ref={el => { if (el) el.indeterminate = some && !on; }}
       onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}

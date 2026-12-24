@@ -11,7 +11,7 @@
 import { useState } from 'react';
 import { AlertTriangle, Check, FileText, Info, Upload, X } from 'lucide-react';
 import { ResizableDetailDrawer } from '../../components/ResizableDetailDrawer';
-import { useBankSetup, useUploadBankStatement } from './bank-queries';
+import { leftForYou, useBankSetup, useUploadBankStatement } from './bank-queries';
 import { fmt, refusalText } from './settlement-ui';
 import { fmtDate } from '../../vendor/shared/format';
 import drawer from './finance/FinanceTasks.module.css';
@@ -83,6 +83,7 @@ export function BankUploadDrawer({ account, onClose }: { account: string | null;
           /* Said, because each is a place a reader could think the file was misread. */
           ...(r.joinedPairs > 0 ? [`${plural(r.joinedPairs, 'credit')} had their charge taken back separately and were joined`] : []),
           ...(r.skippedLines > 0 ? [`${plural(r.skippedLines, 'row')} carried no transaction`] : []),
+          ...leftForYou(r),
         ];
         const decide = Math.max(0, r.lines - r.autoMatched - r.alreadyRecorded - 2 * r.contraPairs);
         setRead({

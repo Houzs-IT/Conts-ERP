@@ -46,6 +46,7 @@ import { postBankCredit } from '../../acc/bank-receive';
 import { formaliseReceiptsForBankMatch } from '../../acc/receipts';
 import { applyObviousReceiptConfirms, confirmReceiptForLine } from '../../acc/bank-receipt-match';
 import { applyBookingComPayouts } from '../../conts/booking-com-payouts';
+import { applyOwnersPayments } from '../../conts/owner-bank-lines';
 import { withJournalRefs } from '../../acc/journal-refs';
 import { fmtSen } from '../shared/format';
 /* A bank's code as people say it (from Houzs's finance to-do). */
@@ -459,6 +460,11 @@ export const bankUpload = guard(async (c) => {
     ? { ok: true as const, posted: 0, jeNos: [] as string[], left: [] as string[] }
     : await applyBookingComPayouts(sb, co.companyId, { id: statementId, account_code: accountCode });
   if (!bookingCom.ok) return c.json({ error: 'match_failed', reason: bookingCom.reason, message: `The file was read, but the Booking.com payouts could not be booked: ${bookingCom.reason}` }, 500);
+  /* And owners paid on one voucher, a line on the bank for each unit (chew, 21 Dec 2026). */
+  const owners = decisions.length === 0
+    ? { ok: true as const, here: 0, left: [] as string[] }
+    : await applyOwnersPayments(sb, co.companyId, { id: statementId, account_code: accountCode });
+  if (!owners.ok) return c.json({ error: 'match_failed', reason: owners.reason, message: `The file was read, but the owners' payments could not be matched: ${owners.reason}` }, 500);
 
   const counts = decisions.reduce<Record<string, number>>((acc, d, idx) => {
     const kind = alreadyRecorded[idx] ? 'DUPLICATE' : d.kind;
@@ -478,13 +484,15 @@ export const bankUpload = guard(async (c) => {
     alreadyRecorded: counts.DUPLICATE ?? 0,
     /* Matched by amount and name on the way in (docs/bugs/0814), and the
        merchant money its report already agrees with (owner 2026-11-17). */
-    autoMatched: obvious.matched + merchant.matched + receipts.confirmed + bookingCom.posted,
+    autoMatched: obvious.matched + merchant.matched + receipts.confirmed + bookingCom.posted + owners.here,
     /* Receipts confirmed by their bank line on the way in, and what was left for a person. */
     receiptsConfirmed: receipts.confirmed,
     receiptsLeft: receipts.left,
     /* Booking.com payouts booked by their bank line on the way in, and what the books refused. */
     bookingComPosted: bookingCom.posted,
     bookingComLeft: bookingCom.left,
+    /* An owners' voucher with only some of its units on the bank. */
+    ownersLeft: owners.left,
     /* Pairs the bank itself reversed, left out on the way in (docs/bugs/0817). */
     contraPairs: obvious.contraPairs,
     periodFrom,
@@ -767,11 +775,13 @@ export const bankStatementAutoMatch = guard(async (c) => {
   if (!receipts.ok) return c.json({ error: 'match_failed', reason: receipts.reason, message: `The waiting receipts could not be confirmed: ${receipts.reason}` }, 500);
   const bookingCom = await applyBookingComPayouts(sb, co.companyId, statement);
   if (!bookingCom.ok) return c.json({ error: 'match_failed', reason: bookingCom.reason, message: `The Booking.com payouts could not be booked: ${bookingCom.reason}` }, 500);
+  const owners = await applyOwnersPayments(sb, co.companyId, statement);
+  if (!owners.ok) return c.json({ error: 'match_failed', reason: owners.reason, message: `The owners' payments could not be matched: ${owners.reason}` }, 500);
   return c.json({
-    ok: true, matched: r.matched + merchant.matched + receipts.confirmed + bookingCom.posted,
-    jeNos: [...r.jeNos, ...merchant.jeNos, ...receipts.jeNos, ...bookingCom.jeNos],
+    ok: true, matched: r.matched + merchant.matched + receipts.confirmed + bookingCom.posted + owners.matched,
+    jeNos: [...r.jeNos, ...merchant.jeNos, ...receipts.jeNos, ...bookingCom.jeNos, ...owners.jeNos],
     contraPairs: r.contraPairs, receiptsConfirmed: receipts.confirmed, receiptsLeft: receipts.left,
-    bookingComPosted: bookingCom.posted, bookingComLeft: bookingCom.left,
+    bookingComPosted: bookingCom.posted, bookingComLeft: bookingCom.left, ownersLeft: owners.left,
   });
 });
 

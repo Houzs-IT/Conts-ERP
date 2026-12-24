@@ -96,6 +96,45 @@ describe("Payment requests", () => {
     await waitFor(() => expect(promptFn).toHaveBeenCalled());
     expect(act).not.toHaveBeenCalled();
   });
+  /* finance, 24 Dec 2026: PRQ-2612-553, asked at RM 1,139.45 before the float went up to RM 2,000. */
+  const topUp: PaymentRequest = { ...request, id: "Q9", requestNo: "PRQ-2612-553", type: "PAYMENT", supplierId: null, payeeName: "FONG", amountSen: 113945,
+    topUp: { floatId: "F1", departmentName: "Property Management", accountCode: "315-0070", floatSen: 200000, balanceSen: -13945, toPaySen: 213945 } };
+  it("a petty cash top-up shows what the float needs now; Make voucher asks the bank and makes the float's own top-up", async () => {
+    act.mockClear(); chooseFn.mockClear();
+    requests = [topUp];
+    const At = () => <div>{`at ${useLocation().pathname}`}</div>;
+    render(<MemoryRouter initialEntries={["/r"]}><Routes><Route path="/r" element={<PaymentRequests />} /><Route path="/scm/payment-vouchers/:id" element={<At />} /></Routes></MemoryRouter>);
+    expect(screen.getByText("RM 2,139.45")).toBeTruthy();
+    expect(screen.getByText("RM 1,139.45").parentElement?.textContent).toBe("Asked for RM 1,139.45");
+    expect(screen.queryByText("Make AP invoice")).toBeNull();
+    fireEvent.click(screen.getByText("Make voucher"));
+    expect(await screen.findByText("at /scm/payment-vouchers/PV1")).toBeTruthy();
+    expect((chooseFn.mock.calls[0]![0] as unknown as { body: string }).body).toContain("Balance now: −RM 139.45\nTo pay FONG: RM 2,139.45");
+    expect(act).toHaveBeenCalledWith({ path: "/accounting/payment-requests/Q9/voucher", body: { bankAccountCode: "310-0010" }, method: "POST" });
+    requests = null;
+  });
+  it("a top-up: no bank chosen makes nothing; a full float says so; ticked with another it is not put on one voucher", async () => {
+    act.mockClear(); chooseFn.mockClear();
+    chooseFn.mockResolvedValueOnce(null);
+    requests = [topUp];
+    const a = render(<MemoryRouter><PaymentRequests /></MemoryRouter>);
+    fireEvent.click(screen.getByText("Make voucher"));
+    await waitFor(() => expect(chooseFn).toHaveBeenCalledTimes(1));
+    a.unmount();
+    requests = [{ ...topUp, topUp: { ...topUp.topUp!, balanceSen: 200000, toPaySen: 0 } }];
+    const b = render(<MemoryRouter><PaymentRequests /></MemoryRouter>);
+    fireEvent.click(screen.getByText("Make voucher"));
+    expect((await screen.findByRole("alert")).textContent).toContain("nothing to top up");
+    b.unmount();
+    requests = [topUp, request];
+    render(<MemoryRouter><PaymentRequests /></MemoryRouter>);
+    for (const box of screen.getAllByRole("checkbox").slice(-2)) fireEvent.click(box);
+    expect((screen.getByText("Make one voucher").closest("button") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("Pay the petty cash top-up on its own.")).toBeTruthy();
+    expect(chooseFn).toHaveBeenCalledTimes(1);
+    expect(act).not.toHaveBeenCalled();
+    requests = null;
+  });
   it("Make voucher opens the New voucher form filled in from the request, the account left to choose (chew, 16 Nov 2026)", async () => {
     act.mockClear();
     const Probe = () => { const st = useLocation().state as { claimsPrefill?: { payeeName: string; lines: Array<{ paymentRequestId: string; amountSen: number }> } } | null; return <div>{`opened ${st?.claimsPrefill?.payeeName} ${st?.claimsPrefill?.lines.map((l) => `${l.paymentRequestId}:${l.amountSen}`).join(",")}`}</div>; };

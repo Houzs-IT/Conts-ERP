@@ -554,13 +554,17 @@ export const PaymentVoucherNew = () => {
   /* The supplier's open AP INVOICES (non-stock bills) list beside the PIs —
      the owner's 我想要两个都看到 — same tick, same partial, same clamp. */
   const apListQ = useApInvoices('API');
-  const outstandingApiRows = useMemo(() => {
+  const openApiRows = useMemo(() => {
     if (!applyToPi) return [];
     return (apListQ.data?.rows ?? []).filter((r) =>
       String(r.supplierId ?? '') === supplierId
       && (r.status === 'POSTED' || r.status === 'PARTIALLY_PAID')
       && r.outstandingSen - (reserved.byApInvoice[r.id] ?? 0) > 0);
   }, [applyToPi, apListQ.data, supplierId, reserved]);
+  /* What owners are owed for a month is paid unit by unit, with Paid on the Unit report (chew, 23 Dec 2026): named here,
+     not offered. */
+  const outstandingApiRows = useMemo(() => openApiRows.filter((r) => !r.ownerMonth), [openApiRows]);
+  const ownersBills = openApiRows.filter((r) => r.ownerMonth).map((r) => r.invoiceNumber);
 
   /* ?pi= naming an AP invoice (Make voucher on a payment request paid through its bill; finance, 10 Dec 2026): ticked
      once for ?amount=, what the request asks, at most what the bill still owes; with no amount, in full. */
@@ -1258,6 +1262,11 @@ export const PaymentVoucherNew = () => {
                     to hide behind this empty-list sentence — exactly when a
                     prepay is the whole point (owner 2026-09-06: AP payment 时
                     如何 advance pay). */}
+                {ownersBills.length > 0 && (
+                  <p style={{ color: 'var(--fg-muted)', fontSize: 'var(--fs-13)' }}>
+                    {ownersBills.join(', ')} {ownersBills.length === 1 ? 'owes' : 'owe'} owners, unit by unit: tick the units on the Unit report and press Paid there.
+                  </p>
+                )}
                 {allocations.length === 0 ? (
                   <p style={{ color: 'var(--fg-muted)', fontSize: 'var(--fs-13)' }}>This supplier has no outstanding invoices — a prepay below still books as their advance.</p>
                 ) : (

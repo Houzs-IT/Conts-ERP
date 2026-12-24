@@ -13,6 +13,7 @@ export const allow = {
   'functions/api/connect/verify-login.ts': 'Houzs Connect checking a Conts account, server to server; the CONNECT_LOGIN_KEY Bearer token is the credential.',
   'functions/api/auth/login-pin.ts': 'Signing in with phone number and PIN is how a field session is made.',
   'functions/api/auth/forgot-password.ts': 'Asked for by someone who cannot sign in; answers the same whether or not the email exists.',
+  'functions/api/auth/forgot-pin.ts': 'Asked for by a worker who cannot sign in; with their employee ID it only emails their own saved address or asks the office for a new PIN.',
   'functions/api/auth/reset-password.ts': 'Used from the emailed one-time link by someone who cannot sign in; the token is the credential.',
   'functions/api/auth/logout.ts': 'Only clears the cookie; works even when the session has already expired.',
   'functions/api/auth/session.ts': 'Reads and verifies the cookie itself (readSession) to answer "who am I", including 401 when signed out.',

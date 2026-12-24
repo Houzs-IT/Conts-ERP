@@ -6,6 +6,7 @@ export const SIGN_IN_RESULT: Record<string, { label: string; tone: Tone }> = {
   '2fa_failed': { label: 'Wrong code', tone: 'warning' },
   locked: { label: 'Locked', tone: 'critical' },
   inactive: { label: 'Account off', tone: 'neutral' },
+  pin_requested: { label: 'Asked for PIN', tone: 'neutral' },
 };
 
 export const SIGN_IN_METHOD: Record<string, string> = {
