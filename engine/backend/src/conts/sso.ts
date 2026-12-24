@@ -150,7 +150,7 @@ export async function prepareAccount(env: Env, a: Assertion, access: ContsAccess
 }
 
 /** POST /api/conts-sso { assertion, once? } -> { token, session_pass? }. Server to server only. `once` asks for a
- *  five-minute session for one server-side read (no signed pass), which Property OS signs out after the read. */
+ *  five-minute session for one server-side call (no signed pass), which Property OS signs out after the call. */
 app.post("/", async (c) => {
   const routeTimer = createStepTimer("sso");
   const secret = c.env.CONTS_SSO_SECRET;

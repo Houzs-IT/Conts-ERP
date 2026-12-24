@@ -1,6 +1,7 @@
 /** On the Unit report: how what the month owes owners stands in the books (chew, 21 and 22 Dec 2026; functions/_lib/
  *  ownerLedger.ts). Make final records it by itself, a few seconds after its answer. The button is for a month made final
- *  before it did (November 2026), and for one the books refused, once the reason is put right. */
+ *  before it did (November 2026), and for one the books refused, once the reason is put right. The page reads the same
+ *  answer for its Paid column and the Paid button (ownerPaidPick.tsx). */
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Button } from '../components/Button';
@@ -17,19 +18,26 @@ import { useApi } from '../lib/useApi';
  *  often to look meanwhile. */
 const SETTLING_MS = 35_000, EVERY_MS = 4_000;
 
-/** `finalAt`: the month's latest Make final. `readAt`: when the report was read, by the same clock, the server's. */
-export function OwnersInBooksBar({ month, finalAt, readAt, codeOf }: { month: string; finalAt: string | null; readAt: string; codeOf: (unitId: string) => string }) {
+/** The month in the books, read once for the page. `on`: the month has final statements, and this person may see it.
+ *  `finalAt`: the month's latest Make final. `readAt`: when the report was read, by the same clock, the server's. */
+export function useOwnersInBooks({ month, on, finalAt, readAt }: { month: string; on: boolean; finalAt: string | null; readAt: string }) {
   const toast = useToast();
-  const { data: answer, error, reload, poll } = useApi<OwnersInBooks>(`/statements/owner-ledger?month=${month}`);
-  const books = answer?.month === month ? answer : null;
-  const due = !!books && toRecord(books);
-  const [busy, setBusy] = useState(false);
+  const path = on ? `/statements/owner-ledger?month=${month}` : null;
+  const { data: answer, error, reload, poll } = useApi<OwnersInBooks>(path);
+  const books = on && answer?.month === month ? answer : null;
+  const due = !!books && books.may.record && toRecord(books);
+  const [recordingMonth, setRecordingMonth] = useState<string | null>(null);
+  const busy = recordingMonth === month;
 
-  // The report was read again (a Make final, an Unlock): so is this.
-  const seen = useRef(readAt);
-  useEffect(() => { if (seen.current !== readAt) { seen.current = readAt; reload(); } }, [readAt, reload]);
+  // The report was read again (a Make final, an Unlock): so is this. Another month is another path, read by itself.
+  const seen = useRef({ path, readAt });
+  useEffect(() => {
+    const was = seen.current;
+    seen.current = { path, readAt };
+    if (path && was.path === path && was.readAt !== readAt) reload();
+  }, [path, readAt, reload]);
   // A statement made final a moment ago is being recorded now: look again until it is.
-  const left = finalAt ? SETTLING_MS - (Date.parse(readAt) - Date.parse(finalAt)) : 0;
+  const left = on && finalAt ? SETTLING_MS - (Date.parse(readAt) - Date.parse(finalAt)) : 0;
   const [settling, setSettling] = useState(left > 0);
   useEffect(() => {
     setSettling(left > 0);
@@ -45,13 +53,17 @@ export function OwnersInBooksBar({ month, finalAt, readAt, codeOf }: { month: st
   }, [busy, settling, due, poll]);
 
   async function record() {
-    setBusy(true);
+    setRecordingMonth(month);
     try {
       const now = await api.post<OwnersInBooks>('/statements/owner-ledger', { month });
       if (!toRecord(now)) toast({ tone: 'success', title: `${monthLabel(month, { long: true })}'s owners are in the books.` });
-    } catch (e) { notifyFailure(e); } finally { setBusy(false); reload(); }
+    } catch (e) { notifyFailure(e); } finally { setRecordingMonth(null); reload(); }
   }
+  return { books, error: on ? error : null, reload, due, recording, record };
+}
 
+export function OwnersInBooksBar({ of, codeOf }: { of: ReturnType<typeof useOwnersInBooks>; codeOf: (unitId: string) => string }) {
+  const { books, error, reload, due, recording, record } = of;
   if (!books) {
     return error ? (
       <p className="m-0 flex items-start gap-2 text-meta text-muted-ink">

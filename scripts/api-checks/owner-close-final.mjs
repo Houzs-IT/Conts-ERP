@@ -186,7 +186,7 @@ pays = await payoutsOf();
 check('unlock final on a sent statement cancels its payout', r.status === 200 && r.json?.outcome === 'draft' && r.json?.payoutCancelled === true
   && pays[0]?.state === 'cancelled' && (await statementOf(OCT))?.state === 'provisional', `${r.text} ${JSON.stringify(pays)}`);
 r = await call('PATCH', '/api/payouts', { id: pays[0]?.id, state: 'paid' });
-check('a cancelled payout cannot be marked paid', r.status === 409 && r.json?.error?.message === 'That payout was cancelled when its statement was unlocked.', r.text);
+check('a cancelled payout cannot be marked paid', r.status === 409 && r.json?.error?.message === 'That payout was cancelled: its statement was unlocked, or paid on the Unit report.', r.text);
 await again();
 r = await call('GET', `/api/owner/summary?ownerId=${OWNER}&period=${OCT}`);
 check('the owner portal never shows a cancelled payout', r.status === 200 && r.json?.payout?.state !== 'cancelled', r.text.slice(0, 300));

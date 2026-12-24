@@ -6,7 +6,8 @@
 //   POST /owner-ledger/month  { month, lines: [{ kind: PS | LT, statementId, unitId, payoutSen, o2: [{ id, amountSen, text,
 //        bill, late }] }], waitingStatements, waitingUnits, check? } -> { month, kinds: Standing[] }
 //        a month's two AP invoices to owners (owner-invoices.ts)
-// With `check` nothing is written: `left` is how many bills are still to record, `kinds` how the invoices stand.
+// With `check` nothing is written: `left` is how many bills are still to record, `kinds` how the invoices stand, and a
+// month says too which banks its owners can be paid from (`banks`, for Paid: owner-payments.ts).
 // ----------------------------------------------------------------------------
 import { MONTH_RE } from '../acc/dashboard';
 import { loadLedgerSettings } from '../acc/ledger-settings';
@@ -16,23 +17,24 @@ import { runScmPgCommand } from '../scm/lib/pg-supabase-transaction';
 import { plannedBills, saveOwnerBills, type OwnerCredit } from './owner-bills';
 import { OWNERS_OWED_FROM, planOwnerMonth, saveOwnerMonth, standingOf, type OwnerKind, type OwnerMonth } from './owner-invoices';
 import type { O2Item } from './owner-o2';
+import { payingBanks } from './owner-vouchers';
 import type { Staff } from './staff-identity';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- Hono context, untyped as in the routes it sits beside */
 type Ctx = any;
 type Raw = Record<string, unknown>;
 
-const DAY = /^20\d{2}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+export const DAY = /^20\d{2}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 const ID = /^[A-Za-z0-9_:.-]{1,80}$/;
 /** Far above a month's units or a year's bills: a call with more is not one Property OS makes. */
 const MAX_ROWS = 5_000;
 /** One owners' entry is written at a time: two calls at once would each take the same entry back. */
 const LOCK = 4_050_005;
 
-class BadCall extends Error {}
-const id = (v: unknown, what: string): string => { if (typeof v === 'string' && ID.test(v)) return v; throw new BadCall(`${what} is not named.`); };
-const list = (v: unknown, what: string): Raw[] => { if (Array.isArray(v) && v.length <= MAX_ROWS) return v as Raw[]; throw new BadCall(`${what}: a list of up to ${MAX_ROWS} is expected.`); };
-const sen = (v: unknown): number => { if (Number.isSafeInteger(v)) return v as number; throw new BadCall('An amount is not in whole sen.'); };
+export class BadCall extends Error {}
+export const id = (v: unknown, what: string): string => { if (typeof v === 'string' && ID.test(v)) return v; throw new BadCall(`${what} is not named.`); };
+export const list = (v: unknown, what: string): Raw[] => { if (Array.isArray(v) && v.length <= MAX_ROWS) return v as Raw[]; throw new BadCall(`${what}: a list of up to ${MAX_ROWS} is expected.`); };
+export const sen = (v: unknown): number => { if (Number.isSafeInteger(v)) return v as number; throw new BadCall('An amount is not in whole sen.'); };
 const words = (v: unknown, max: number): string | null => (typeof v === 'string' && v.trim() ? v.trim().replace(/\s+/g, ' ').slice(0, max) : null);
 
 function creditsOf(b: Raw): OwnerCredit[] {
@@ -76,7 +78,7 @@ async function readCall<T>(c: Ctx, parse: (b: Raw) => T): Promise<{ call: T; raw
 }
 
 /** One at a time and all or nothing. The ledger's reason comes back when it refuses. */
-const inTurn = (c: Ctx, work: (tx: any) => Promise<object>): Promise<Response> => runScmPgCommand(c, async (tx) => {
+export const inTurn = (c: Ctx, work: (tx: any) => Promise<object>): Promise<Response> => runScmPgCommand(c, async (tx) => {
   const turn = await (tx as any).rpc('pg_try_advisory_lock', { key: LOCK });
   if (turn.data !== true) return c.json({ error: 'busy', message: 'What owners are owed is being recorded now. Try again in a moment.' }, 409);
   try {
@@ -110,7 +112,11 @@ export async function ownerMonthHandler(c: Ctx): Promise<Response> {
   const { call, companyId } = got;
   const answer = (plans: Awaited<ReturnType<typeof planOwnerMonth>>) => ({ month: call.month, kinds: plans.map(standingOf) });
   if (got.raw.check === true) {
-    try { return c.json(answer(await planOwnerMonth(c.get('supabase'), companyId, call))); } catch (e) { return c.json({ error: 'read_failed', message: (e as Error).message }, 500); }
+    const sb = c.get('supabase');
+    try {
+      const [plans, banks] = await Promise.all([planOwnerMonth(sb, companyId, call), payingBanks(sb, companyId)]);
+      return c.json({ ...answer(plans), banks });
+    } catch (e) { return c.json({ error: 'read_failed', message: (e as Error).message }, 500); }
   }
   return inTurn(c, async (tx) => {
     const plans = await planOwnerMonth(tx, companyId, call);

@@ -5,6 +5,7 @@ import { hasActivity } from '../../_lib/ownerStatement';
 import { ownerReportMonth } from '../../_lib/ownerReportMonth';
 import { lockMay } from '../../_lib/lockPowers';
 import { can } from '../../_lib/access';
+import { mayOwners } from '../../_lib/ownerLedger';
 import { PLACEHOLDER_OWNER } from '../../_lib/hostplatformImport';
 import {
   LOCK_FROM, finalWaiting, waitingText, lockMonthProblem,
@@ -73,6 +74,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     counts: step?.counts ?? null, airbnbFiles: revenue.files,
     may: { ...lockMay(session), makeFinal: can(session, 'makeFinal', 'edit'), unlockFinal: can(session, 'unlockFinal', 'edit'),
       // Make final generates the statement again first: POST /api/statements/generate is Finance edit work.
-      generate: can(session, 'finance', 'edit') },
+      generate: can(session, 'finance', 'edit'),
+      // How the month's owners stand in the books, and which are paid (GET /api/statements/owner-ledger).
+      books: mayOwners(session).see },
   });
 };
