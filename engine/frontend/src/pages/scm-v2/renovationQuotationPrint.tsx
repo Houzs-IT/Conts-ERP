@@ -10,7 +10,8 @@ import { categoryRooms, type SoPrintRooms } from '../../vendor/scm/lib/so-print-
 import { useMfgProducts } from '../../vendor/scm/lib/mfg-products-queries';
 import { useRenovationCatalog } from '../../vendor/scm/lib/renovation-catalog-queries';
 import { useStaffLookup } from '../../hooks/useStaffLookup';
-import { quotationLines, type QuotationLine } from './renovationQuotationForm';
+import { propertyPrintRows } from '../projects/renovation/customerPropertyModel';
+import { blockFromQuote, quotationLines, type QuotationLine } from './renovationQuotationForm';
 import { SoPrintPreview } from './soPrintPreview';
 import type { SoLinesView } from './renovationSoAreaLines';
 import { fmtMoney } from './soDetailParts';
@@ -89,6 +90,7 @@ export function QuotationSoPrint({ open, onClose, docNo, status, header, section
     await generateSalesOrderPdf(soHeader, items, [], action, [], {
       docTitle: kind === 'VARIATION_ORDER' ? 'VARIATION ORDER' : 'QUOTATION', docNoun: kind === 'VARIATION_ORDER' ? 'variation order' : 'quotation',
       rooms: pdfRooms, contract, quotation: true, columns, pricedLineIds, promoLines: header.promoLines,
+      propertyRows: propertyPrintRows(blockFromQuote(header, null)),
     });
   };
 
