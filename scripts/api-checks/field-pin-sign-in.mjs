@@ -210,5 +210,24 @@ check('link: a good PIN signs in and clears the request', r.status === 200 && r.
 r = await call(null, 'GET', `/api/auth/reset-password?token=${token}`);
 check('a used link says so (PIN_LINK_EXPIRED)', r.status === 400 && r.json.error?.code === 'PIN_LINK_EXPIRED', r);
 
+r = await call(null, 'POST', '/api/auth/forgot-password', { email: `pin${stamp}@local.test` });
+check('forgot password for a worker with an employee ID is not refused as a PIN account', r.json.error?.code !== 'PIN_SIGN_IN', r);
+await db('UPDATE users SET employee_id = NULL WHERE id = $1', u.id);
+r = await call(null, 'POST', '/api/auth/forgot-password', { email: `pin${stamp}@local.test` });
+check('forgot password for a worker without an employee ID is refused (403)', r.status === 403 && r.json.error?.code === 'PIN_SIGN_IN', r);
+await db('UPDATE users SET employee_id = $1 WHERE id = $2', employeeId, u.id);
+
+const PIN_REQUEST_LIMIT = 10;
+const [{ n: requestsSoFar }] = await db(`SELECT count(*)::int AS n FROM login_events WHERE result = 'pin_requested' AND ip IS NOT NULL`);
+check('each valid request is in the sign-in record with its connection', requestsSoFar === 4, { requestsSoFar });
+const statuses = [];
+for (let sent = requestsSoFar; sent <= PIN_REQUEST_LIMIT; sent++) statuses.push((await forgot({ employeeId, toOffice: true })).status);
+check('the eleventh request from one connection is refused (429)', statuses.slice(0, -1).every(status => status === 200) && statuses.at(-1) === 429, statuses);
+r = await call(null, 'POST', '/api/auth/login-pin', { employeeId, pin: '640275' });
+check('signing in still works from that connection', r.status === 200, r);
+r = await call(mgmt, 'GET', '/api/users/sign-ins?result=pin_requested');
+check('management can filter the sign-in record by PIN requests', r.status === 200 && r.json.total === PIN_REQUEST_LIMIT, r);
+await db(`DELETE FROM login_events WHERE result = 'pin_requested'`);
+
 console.log(fails ? `${fails} FAILED` : 'all passed');
 process.exit(fails ? 1 : 0);

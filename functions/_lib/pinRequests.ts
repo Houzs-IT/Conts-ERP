@@ -1,4 +1,4 @@
-import { type Env, all, one, run, nowIso } from './db';
+import { type Env, all, run, nowIso } from './db';
 import { hasColumn } from './auth';
 import { listEmployees } from './hr';
 import type { Employee } from './hrFields';
@@ -8,10 +8,8 @@ export type PinRequest = { userId: string; requestedAt: string }
 
 export const hasPinRequests = (env: Env): Promise<boolean> => hasColumn(env, 'pin_requests', 'user_id');
 
-export async function openPinRequest(env: Env, userId: string): Promise<boolean> {
-  return !!(await one(env,
-    'INSERT INTO pin_requests (user_id, requested_at) VALUES (?, ?) ON CONFLICT (user_id) DO NOTHING RETURNING user_id',
-    userId, nowIso()));
+export async function openPinRequest(env: Env, userId: string): Promise<void> {
+  await run(env, 'INSERT INTO pin_requests (user_id, requested_at) VALUES (?, ?) ON CONFLICT (user_id) DO NOTHING', userId, nowIso());
 }
 
 export async function clearPinRequest(env: Env, userId: string): Promise<void> {

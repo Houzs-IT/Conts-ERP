@@ -326,7 +326,6 @@ export default function LoginPage({ forceChangePassword = false, resetToken = nu
             )}
           </div>
 
-          {/* The keys stop React turning a clicked button into the submit button, which would send the form it lands on. */}
           {screen === 'reset' && link.status === 'invalid' ? (
             <Button key="password-link" type="button" variant="primary" size="touch" className="login-submit" style={{ width: '100%' }}
               onClick={() => { go('/'); setScreen('forgot'); setError(''); setPassword(''); }}>

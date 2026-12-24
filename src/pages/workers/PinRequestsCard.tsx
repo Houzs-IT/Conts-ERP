@@ -32,7 +32,6 @@ export function PinRequestsCard({ reloadKey }: { reloadKey: number }): ReactElem
           </ul>
         </SectionCard>
       )}
-      {/* Outside the card: the list empties as soon as the PIN is made, and the PIN is shown only once. */}
       {resetting && <AccessModal target={resetting} onClose={() => setResetting(null)} onDone={refresh} />}
     </>
   );

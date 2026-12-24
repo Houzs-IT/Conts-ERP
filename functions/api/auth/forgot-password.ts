@@ -1,5 +1,6 @@
 import { type Env, one, json, fail } from '../../_lib/db';
 import { hasReachedResetLinkLimit, sendPasswordReset } from '../../_lib/auth';
+import { PIN_ROLES, signsInWithPin } from '../../_lib/fieldPin';
 
 /** Tells the person what happened: no account, account switched off, too many requests, the email could not be
  *  sent, or sent. The owner chose this over a silent "always sent" reply (10 Oct 2026): an internal staff tool
@@ -8,8 +9,10 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { email } = await request.json<{ email: string }>();
   const address = (email ?? '').toLowerCase().trim();
   if (!address) return fail('VALIDATION', 'Enter the email you sign in with.', 422);
-  const user = await one<{ id: string; email: string; is_active: number }>(env, 'SELECT id, email, is_active FROM users WHERE lower(email) = ?', address);
+  const user = await one<{ id: string; email: string; is_active: number; role: string }>(env, 'SELECT id, email, is_active, role FROM users WHERE lower(email) = ?', address);
   if (!user) return fail('NO_ACCOUNT', 'No account uses this email. Check the spelling, or ask a manager to add you in Users and roles.', 404);
+  const isWorkerWithoutEmployeeId = PIN_ROLES.includes(user.role) && !(await signsInWithPin(env, user.id));
+  if (isWorkerWithoutEmployeeId) return fail('PIN_SIGN_IN', 'This account signs in with an employee ID and PIN. Ask your manager for them.', 403);
   if (!user.is_active) return fail('INACTIVE', 'This account is switched off. Ask a manager to turn it back on in Users and roles.', 403);
   if (await hasReachedResetLinkLimit(env, user.id)) return fail('TOO_MANY', 'Three reset links were sent in the last 15 minutes. Use the newest one, or try again later.', 429);
 
