@@ -166,6 +166,8 @@ export type MfgProductRow = {
   photoCount?: number;
   mainSupplierId?: string | null;
   mainSupplierName?: string | null;
+  /** The company the SKU belongs to; null or absent: both companies. */
+  companySide?: 'conts' | 'dream_crafter' | null;
   mainCostSen?: number | null;
   supplierCount?: number;
   /** withMain only: every bound supplier's own SKU code for this item. */
@@ -345,6 +347,8 @@ export type MfgProductCatalogPatch = {
   status?: 'ACTIVE' | 'INACTIVE';
   name?: string;
   description?: string;
+  /** The company the SKU belongs to: 'conts', 'dream_crafter', or null for both (staff list 24 Dec 2026). */
+  companySide?: 'conts' | 'dream_crafter' | null;
 };
 export function useUpdateMfgProductCatalog() {
   const qc = useQueryClient();
