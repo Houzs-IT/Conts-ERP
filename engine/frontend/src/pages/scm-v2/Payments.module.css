@@ -381,6 +381,7 @@
     flex-direction: column;
     gap: var(--space-2);
     border-top: none;
+    min-width: 0 !important;
   }
   /* The whole header row is the first 7-8 direct children — hide them all. */
   .headerCell,
@@ -389,12 +390,17 @@
   }
   /* Row wrapper: was display:contents (no box) — make it the card. */
   .row {
-    display: flex;
-    flex-direction: column;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2) var(--space-3);
     border: 1px solid var(--line);
     border-radius: var(--radius-md);
     background: var(--c-paper);
     padding: var(--space-3);
+  }
+  .row:has(.unsavedCell) {
+    background: rgba(232, 107, 58, 0.055);
+    border: 1px dashed var(--c-orange);
   }
   .row:hover .cell,
   .row:hover .cellRight {
@@ -409,9 +415,31 @@
     flex-direction: column;
     align-items: stretch;
     gap: 3px;
-    padding: 3px 0;
+    min-width: 0;
+    padding: 0;
     border-bottom: none;
+    justify-content: flex-start !important;
+    overflow-wrap: anywhere;
   }
+  .unsavedCell,
+  .row:hover .unsavedCell { background: transparent; }
+  .cell[data-label]:empty { display: none; }
+  .cell[data-label="Date"]:has(input),
+  .cell[data-label="Method"]:has(select) { grid-column: 1 / -1; }
+  .cell[data-label="Official receipt"] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-content: start;
+  }
+  .cell[data-label="Official receipt"]::before { grid-column: 1 / -1; }
+  .cell[data-label="Official receipt"] button { margin-block: calc(-1 * var(--space-2)); }
+  .row button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .row :has(> button + button) { gap: var(--space-2) !important; }
+  .row .inlineInput,
+  .row .inlineSelect { min-height: 44px; }
   .cell[data-label]::before,
   .cellRight[data-label]::before {
     content: attr(data-label);
@@ -425,14 +453,15 @@
   }
   /* The amount cell was right-aligned in the grid — left-align inside the card. */
   .cellRight { text-align: left; }
-  .inlineInputRight { text-align: left; }
+  .inlineInputRight { text-align: left !important; }
   /* The trailing actions/trash cell carries no data-label — drop the label and
      align its controls to the right edge of the card. */
   .cell:not([data-label]) {
     flex-direction: row;
-    justify-content: flex-end;
-    padding-top: var(--space-2);
+    grid-column: 1 / -1 !important;
+    justify-content: flex-end !important;
   }
+  .cell:not([data-label]):empty { display: none; }
 
   /* Summary block (Deposit Paid / Balance) — let it span the card width
      instead of the 380px right rail. */
