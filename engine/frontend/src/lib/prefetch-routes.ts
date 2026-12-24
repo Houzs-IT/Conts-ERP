@@ -317,6 +317,14 @@ export function prefetchRoute(href: string): void {
   }, HOVER_INTENT_MS);
 }
 
+/** Load the files of the page being opened now, with the SCM shell it sits in. Not a guess, so it neither queues nor
+ *  waits for idle. A failure is left to the page's own lazy(), which reports it. */
+export function loadOpeningPage(href: string): void {
+  const page = routeKey(href);
+  if (page.startsWith("/scm/")) ROUTE_CHUNKS["scm-2990-shell"]().catch(() => {});
+  ROUTE_CHUNKS[page]?.().catch(() => {});
+}
+
 /** Queue the idle warm list. Called once from the app shell (Layout). */
 export function prefetchTopRoutes(): void {
   for (const key of IDLE_ROUTES) enqueue(key, true);
