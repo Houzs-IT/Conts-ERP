@@ -277,3 +277,21 @@ test cannot drive fails it: give it a sample in `SAMPLES` rather than leaving it
 
 A whole-list replace (`removal.set`) names its list with `list`, the rows it is asked to remove with `named`, and what it
 saves with `saves`. The card shows both what goes and what is saved, and refuses a row it cannot show.
+
+## Security review (26 Dec 2026)
+
+Each line is the class of problem and the rule that closes it. A new route, tool or file kind has to keep to them.
+
+| Class | Rule now | Where |
+|---|---|---|
+| A field that decides who can sign in was changeable | The email an account signs in with is on the red line, field by field; no switch or approval opens it. The rest of the account stays open | `NEVER_FIELDS` in `mcpOpenActions.ts` |
+| Record text was marked by field name, so a new name went unmarked | Text is marked by where it sits in the answer: everything between ⟦ and ⟧ is from a record. Only a tool's own sentences at the top of its own answer are not | `markQuoted` in `mcpRedact.ts` |
+| Ending sessions left connected AI apps alive | `revokeSessions` ends AI connections too, so every caller does. A person changing their own password ends everything but the browser they are on | `auth.ts` (`keepOnlyThisSession`) |
+| A file was opened by the area it hangs on, whatever it was | The kind of file decides together with what it is attached to; lists use the same rule | `fileAccess.ts` |
+| Heavy reading was invisible | Management gets a notice, once per person a day. Nothing is limited (the daily limits stay removed) | `mcpReadAlarm.ts`, migration 0538 |
+| How long a refusal took depended on the account | The same work is done with or without an account | `verifyPassword` |
+| Password work factor | New passwords and PINs take six rounds. Old ones keep working and are strengthened when next changed | `hashPassword` |
+| Wrong PINs punished the worker, not whoever typed them | The connection is stopped first; the account only after four times as many, and never for a connection its owner has used | `pinLock.ts` |
+
+Taking the release back: a password or PIN set after it cannot be read by the code before it. Those people would need a
+reset; everyone else is unaffected, because old ones are not rewritten at sign-in.

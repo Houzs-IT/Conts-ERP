@@ -1,6 +1,7 @@
 import { type Env, all, one, run, json, fail, audit, nowIso, mytToday } from '../../../../_lib/db';
 import { requireSession, isFieldRole } from '../../../../_lib/auth';
 import { isAssignee } from '../../../../_lib/maintenance';
+import { mayOpenFile } from '../../../../_lib/fileAccess';
 import { fileToUpload, forwardClaims } from '../../../../_lib/claimsForward';
 import { bankProblem } from '../../../../../src/lib/claimBank';
 
@@ -13,10 +14,11 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
   const id = String(params.id);
   if (!(await one(env, 'SELECT 1 AS x FROM maintenance_issues WHERE id = ?', id))) return fail('NOT_FOUND', 'That job no longer exists.', 404);
   const rows = await all<any>(env, `
-    SELECT d.id, d.kind, d.file_name, d.mime_type, d.byte_size, d.created_at, u.full_name AS uploader
+    SELECT d.id, d.kind, d.file_name, d.mime_type, d.byte_size, d.created_at, d.uploaded_by, u.full_name AS uploader
     FROM documents d LEFT JOIN users u ON u.id = d.uploaded_by WHERE d.maintenance_id = ? ORDER BY d.created_at`, id);
   return json({
-    data: rows.map(r => ({
+    // Only what this person can open (the download applies the same rule).
+    data: rows.filter(r => session.role === 'management' || r.uploaded_by === session.userId || mayOpenFile(session.levels ?? {}, { kind: r.kind, maintenance_id: id })).map(r => ({
       id: r.id, kind: r.kind, url: `/api/documents/${r.id}/download`, fileName: r.file_name, mimeType: r.mime_type,
       byteSize: Number(r.byte_size), uploadedAt: r.created_at, uploader: r.uploader ?? null,
       // Photos and videos carry their stage in the file name ("before-...", "after-...").

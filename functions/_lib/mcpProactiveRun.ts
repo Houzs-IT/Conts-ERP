@@ -23,6 +23,7 @@ import { rememberVerified } from './mcpInner';
 import { issueTokens, resolveAccessToken, revokeToken, type McpIdentity } from './mcpStore';
 import { BRIEF_CLIENT_ID } from './mcpMore';
 import { readAsPerson, runToolAs, type PersonRead } from './mcpServer';
+import { stripQuoted } from './mcpRedact';
 import { parseQuickText } from './mcpVisibility';
 import { originOf } from './mcpDiscovery';
 import {
@@ -77,9 +78,9 @@ function answerValue(r: { content: { type: string; text?: string }[]; structured
   const t = r.content[0]?.text ?? '';
   if (r.isError) return { ok: false, message: t.slice(0, 200) };
   const sc = r.structuredContent;
-  if (sc && !(Object.keys(sc).length === 1 && 'text' in sc)) return { ok: true, value: sc };
+  if (sc && !(Object.keys(sc).length === 1 && 'text' in sc)) return { ok: true, value: stripQuoted(sc) };
   const q = parseQuickText(t);
-  return q ? { ok: true, value: q } : { ok: false, message: 'the answer could not be read' };
+  return q ? { ok: true, value: stripQuoted(q) } : { ok: false, message: 'the answer could not be read' };
 }
 
 export type BuiltBrief = { ok: true; subject: string; html: string; text: string; items: number } | { ok: false; message: string };

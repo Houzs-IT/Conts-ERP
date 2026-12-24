@@ -134,12 +134,34 @@ export async function sessionState(env: Env, userId: string, sid?: string): Prom
 
 /** Ends every session this person has open: the middleware refuses any cookie signed before this moment, and
  *  (migration 0106) their signed-in browser rows go, except `keep` (the browser asking, for "sign out the others").
+ *  The AI apps they connected end with them (migration 0378): a sign-in to the ERP is a sign-in, whatever holds it, so
+ *  every caller of this function closes them too and none has to remember to.
  *  False when the database has neither migration 0055 nor 0106, so the caller can say so instead of failing. */
 export async function revokeSessions(env: Env, userId: string, keep?: string): Promise<boolean> {
   const [stamp, table] = await Promise.all([hasColumn(env, 'users', 'sessions_revoked_at'), sessionTable(env)]);
   if (stamp) await run(env, 'UPDATE users SET sessions_revoked_at = ? WHERE id = ?', nowIso(), userId);
   if (table) await run(env, 'DELETE FROM user_sessions WHERE user_id = ? AND id <> ?', userId, keep ?? '');
+  await endAiConnections(env, userId);
   return stamp || table;
+}
+
+/** Every AI app connection of one person, and any sign-in code an AI app has not used yet. */
+async function endAiConnections(env: Env, userId: string): Promise<void> {
+  if (!(await hasColumn(env, 'mcp_tokens', 'id'))) return;
+  await run(env, 'UPDATE mcp_oauth_codes SET used = 1 WHERE user_id = ? AND used = 0', userId);
+  await run(env, 'UPDATE mcp_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL', nowIso(), userId);
+}
+
+/** After someone changed their own password, or asked to sign out everywhere else: every other session and AI app ends,
+ *  and the browser asking carries on with the cookie this returns (signed after the stamp). Null when the database has
+ *  neither migration 0055 nor 0106. */
+export async function keepOnlyThisSession(env: Env, request: Request, session: Session): Promise<string | null> {
+  if (!(await revokeSessions(env, session.userId, session.sid))) return null;
+  await new Promise(r => setTimeout(r, 2));
+  const { ttlHours, absoluteDays } = sessionLimits(await securitySettings(env), session.role);
+  const { userId, email, role, side, departmentId, positionId, kind, fullName, sid } = session;
+  const token = await signSession(env.SESSION_SECRET, { userId, email, role, side, departmentId, positionId, kind, fullName, sid }, ttlHours, absoluteDays);
+  return cookie(request, token, ttlHours * 3600);
 }
 
 const RESET_LINKS_PER_WINDOW = 3;
@@ -281,21 +303,47 @@ export function readCookie(req: Request) {
   return m ? m[1] : null;
 }
 
-/** PBKDF2-SHA256, 100k iterations. Same scheme as houzs-erp so hashes port across. */
-export async function hashPassword(password: string, saltHex?: string) {
-  const salt = saltHex
-    ? Uint8Array.from(saltHex.match(/.{2}/g)!.map(b => parseInt(b, 16)))
-    : crypto.getRandomValues(new Uint8Array(16));
-  const key = await crypto.subtle.importKey('raw', ENC.encode(password), 'PBKDF2', false, ['deriveBits']);
-  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt, iterations: 100000, hash: 'SHA-256' }, key, 256);
-  const hex = (b: Uint8Array) => [...b].map(x => x.toString(16).padStart(2, '0')).join('');
-  return `pbkdf2$100000$${hex(salt)}$${hex(new Uint8Array(bits))}`;
+/**
+ * Passwords and PINs: PBKDF2-SHA256 with a salt each. The runtime takes at most 100,000 iterations in one call, so the
+ * work is done in rounds, each round's result being the next one's key. Two stored forms, both accepted:
+ *   pbkdf2$100000$<salt>$<hash>     one round: what every account had until 26 Dec 2026, and what the scripts still write
+ *   pbkdf2$6x100000$<salt>$<hash>   six rounds: every password and PIN set since
+ * An old one stays as it is until its owner next changes it (rewriting it at sign-in would lock those people out if this
+ * release had to be taken back).
+ */
+const ROUND_ITERATIONS = 100000;
+const ROUNDS = 6;
+const OLD_FORM = `pbkdf2$${ROUND_ITERATIONS}`;
+const NEW_FORM = `pbkdf2$${ROUNDS}x${ROUND_ITERATIONS}`;
+const toHex = (b: Uint8Array) => [...b].map(x => x.toString(16).padStart(2, '0')).join('');
+
+/** The result after the first round and after the last. */
+async function stretch(password: string, salt: Uint8Array<ArrayBuffer>): Promise<{ first: string; last: string }> {
+  let material: BufferSource = ENC.encode(password);
+  let first = '', last = '';
+  for (let i = 0; i < ROUNDS; i++) {
+    const key: CryptoKey = await crypto.subtle.importKey('raw', material, 'PBKDF2', false, ['deriveBits']);
+    const bits: Uint8Array<ArrayBuffer> = new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', salt, iterations: ROUND_ITERATIONS, hash: 'SHA-256' }, key, 256));
+    material = bits;
+    last = toHex(bits);
+    if (i === 0) first = last;
+  }
+  return { first, last };
 }
 
-export async function verifyPassword(password: string, stored: string) {
-  const [, , saltHex] = stored.split('$');
-  if (!saltHex) return false;
-  return (await hashPassword(password, saltHex)) === stored;
+export async function hashPassword(password: string) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  return `${NEW_FORM}$${toHex(salt)}$${(await stretch(password, salt)).last}`;
+}
+
+/** Whether the password fits. The same work is done whatever is stored, null (no such account) included, so how long a
+ *  refusal takes does not say whether the account exists: a sign-in passes null rather than skip the call. */
+export async function verifyPassword(password: string, stored: string | null | undefined) {
+  const m = /^(pbkdf2\$(?:6x)?100000)\$((?:[0-9a-f]{2})+)\$([0-9a-f]{64})$/.exec(stored ?? '');
+  const salt = Uint8Array.from((m?.[2] ?? '00'.repeat(16)).match(/.{2}/g)!.map(b => parseInt(b, 16)));
+  const { first, last } = await stretch(password, salt);
+  const right = timingSafeEqualStr(m?.[1] === OLD_FORM ? first : last, m?.[3] ?? '0'.repeat(64));
+  return !!m && right;
 }
 
 /** Guard for every non-public endpoint. 401 unauthenticated, 403 not permitted. */

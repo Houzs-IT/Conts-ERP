@@ -1,0 +1,115 @@
+// node --test src/lib/signInSafety.test.mjs. Password storage, the PIN lock, and what ends with a password change
+// (functions/_lib/auth.ts, pinLock.ts, signIn.ts). Synthetic data only (ZZTEST).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { register } from 'node:module';
+
+register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, next) {
+  try { return await next(s, c); } catch (e) { if (s.startsWith('.') && !/\\.[a-z]+$/.test(s)) return next(s + '.ts', c); throw e; }
+}`));
+import { pbkdf2Sync } from 'node:crypto';
+const A = await import('../../functions/_lib/auth.ts');
+const L = await import('../../functions/_lib/pinLock.ts');
+const S = await import('../../functions/_lib/signIn.ts');
+
+/** The form every account had before 26 Dec 2026, made independently of the code under test. */
+const oldHash = (password, salt = 'ab'.repeat(16)) => `pbkdf2$100000$${salt}$${pbkdf2Sync(password, Buffer.from(salt, 'hex'), 100000, 32, 'sha256').toString('hex')}`;
+
+test('an existing password still signs in, a new one is stored in the stronger form, both refuse a wrong one', async () => {
+  const old = oldHash('ZZTEST-Old-1');
+  assert.equal(await A.verifyPassword('ZZTEST-Old-1', old), true);
+  assert.equal(await A.verifyPassword('ZZTEST-Old-2', old), false);
+  const fresh = await A.hashPassword('482913');
+  assert.match(fresh, /^pbkdf2\$6x100000\$[0-9a-f]{32}\$[0-9a-f]{64}$/);
+  assert.equal(await A.verifyPassword('482913', fresh), true);
+  assert.equal(await A.verifyPassword('482914', fresh), false);
+  // The new form is six chained rounds, worked out here a second way.
+  const [, , salt, hash] = fresh.split('$');
+  let k = Buffer.from('482913');
+  for (let i = 0; i < 6; i++) k = pbkdf2Sync(k, Buffer.from(salt, 'hex'), 100000, 32, 'sha256');
+  assert.equal(k.toString('hex'), hash);
+  // One form's result never passes as the other's.
+  assert.equal(await A.verifyPassword('ZZTEST-Old-1', old.replace('$100000$', '$6x100000$')), false);
+});
+
+test('a refusal does the same work whatever is stored, no account included', async () => {
+  const real = crypto.subtle.deriveBits.bind(crypto.subtle);
+  let rounds = 0;
+  crypto.subtle.deriveBits = (...a) => { rounds++; return real(...a); };
+  try {
+    const fresh = await A.hashPassword('ZZTEST-New-1');
+    for (const stored of [null, undefined, '', 'x', 'pbkdf2$100000$00$00', oldHash('a'), fresh]) {
+      rounds = 0;
+      assert.equal(await A.verifyPassword('ZZTEST-wrong', stored), false, String(stored));
+      assert.equal(rounds, 6, String(stored));
+    }
+  } finally { crypto.subtle.deriveBits = real; }
+});
+
+test('wrong PINs stop their own connection first; a stranger does not lock the worker out', () => {
+  const t = o => L.pinRefusal({ ip: '203.0.113.7', wrongFrom: [], goodFrom: [], failedAttempts: 0, accountLocked: false, maxAttempts: 5, ...o });
+  const five = Array(5).fill('198.51.100.9');
+  assert.equal(t({ ip: '198.51.100.9', wrongFrom: five, failedAttempts: 5 }), 'connection');
+  assert.equal(t({ wrongFrom: five, failedAttempts: 5 }), null, 'the worker, elsewhere, goes on');
+  assert.equal(t({ ip: '198.51.100.9', wrongFrom: five, failedAttempts: 0 }), null, 'an unlock or a new PIN clears it');
+  // Many connections together lock the account, but not where its owner has signed in from.
+  assert.equal(t({ wrongFrom: five, failedAttempts: 20, accountLocked: true }), 'account');
+  assert.equal(t({ wrongFrom: five, goodFrom: ['203.0.113.7'], failedAttempts: 20, accountLocked: true }), null);
+  assert.equal(t({ wrongFrom: Array(5).fill('203.0.113.7'), goodFrom: ['203.0.113.7'], failedAttempts: 20, accountLocked: true }), 'connection', 'a known connection has the same five tries');
+  // Nothing to tell connections apart by: the account's lock decides, as before.
+  assert.equal(t({ ip: null, wrongFrom: five, failedAttempts: 5, accountLocked: true }), 'account');
+  assert.equal(t({ wrongFrom: null, failedAttempts: 5, accountLocked: true }), 'account');
+});
+
+test('one IPv6 home or phone is one connection', () => {
+  assert.equal(L.networkOf('2001:db8:1:2:aaaa::1'), L.networkOf('2001:0db8:1:2:bbbb:cccc:dddd:eeee'));
+  assert.notEqual(L.networkOf('2001:db8:1:2::1'), L.networkOf('2001:db8:1:3::1'));
+  assert.equal(L.networkOf('2001:db8::1'), '2001:db8:0:0');
+  assert.equal(L.networkOf('::ffff:203.0.113.7'), '203.0.113.7');
+  assert.equal(L.networkOf(' '), null);
+});
+
+/** An env whose database has every table and answers each query by the first pattern that fits; keeps what was run. */
+function envWith(answers = []) {
+  const ran = [];
+  const unsafe = async (sql, params) => {
+    ran.push({ sql: String(sql).replace(/\s+/g, ' '), params });
+    const hit = answers.find(([re]) => re.test(sql));
+    return hit ? hit[1] : /information_schema|to_regclass|pg_attribute/.test(sql) ? [{ x: 1, n: 1, ok: 1, there: 1 }] : [];
+  };
+  return { ran, env: { TX: { unsafe }, SESSION_SECRET: 'zztest-secret' } };
+}
+const from = ip => new Request('https://erp.example/api', { headers: { 'cf-connecting-ip': ip } });
+const RULES = { maxAttempts: 5, lockoutMinutes: 15 };
+
+test('every sign-in door asks the same lock, and an office account is still locked as a whole', async () => {
+  const wrong = Array(5).fill({ ip: '198.51.100.9' });
+  const { env } = envWith([[/result = 'wrong_password'/, wrong], [/result = 'success'/, [{ ip: '203.0.113.7' }]]]);
+  const worker = { id: 'ZZ1', role: 'housekeeper', failed_attempts: 5, locked_until: null };
+  assert.match(await S.lockRefusal(env, from('198.51.100.9'), RULES, worker), /from this connection/);
+  assert.equal(await S.lockRefusal(env, from('203.0.113.7'), RULES, worker), null);
+  const until = new Date(Date.now() + 600_000).toISOString();
+  const office = { id: 'ZZ2', role: 'operations_staff', failed_attempts: 5, locked_until: until };
+  assert.match(await S.lockRefusal(env, from('203.0.113.7'), RULES, office), /Account locked/);
+});
+
+test('ending someone\'s sessions ends their AI connections and unused sign-in codes too', async () => {
+  const { env, ran } = envWith();
+  await A.revokeSessions(env, 'ZZ1', 'keep-this');
+  const did = re => ran.filter(r => re.test(r.sql));
+  assert.equal(did(/UPDATE mcp_tokens SET revoked_at/).length, 1);
+  assert.equal(did(/UPDATE mcp_oauth_codes SET used = 1/).length, 1);
+  assert.ok(did(/UPDATE mcp_tokens/)[0].params.includes('ZZ1'));
+  assert.equal(did(/DELETE FROM user_sessions/)[0].params.includes('keep-this'), true);
+});
+
+test('after a password change the browser that made it gets a cookie signed after the cut-off', async () => {
+  const { env, ran } = envWith();
+  const me = { userId: 'ZZ1', email: 'zztest@example.test', role: 'operations_staff', side: 'both', departmentId: 'd1', positionId: 'p1', kind: 'staff', fullName: 'ZZTEST', sid: 's1' };
+  const set = await A.keepOnlyThisSession(env, from('203.0.113.7'), me);
+  const s = await A.readSession('zztest-secret', /tc_session=([^;]+)/.exec(set)[1]);
+  assert.equal(s.sid, 's1');
+  assert.equal(s.departmentId, 'd1');
+  const stamp = ran.find(r => /sessions_revoked_at = /.test(r.sql));
+  assert.ok(stamp && s.iat > Date.parse(stamp.params[0]), 'signed after the stamp');
+});

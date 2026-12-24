@@ -1,5 +1,6 @@
 import { type Env, run, json, fail, nowIso, audit } from '../../_lib/db';
-import { requireSession, hashPassword } from '../../_lib/auth';
+import { requireSession, hashPassword, keepOnlyThisSession } from '../../_lib/auth';
+import { endEngineAccess } from '../../_lib/engineAccessEnd';
 import { notify } from '../../_lib/notify';
 import { secretProblem, signsInWithPin } from '../../_lib/fieldPin';
 
@@ -16,6 +17,9 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
   const hash = await hashPassword(password);
   await run(env, 'UPDATE users SET password_hash = ?, must_change_password = 0, updated_at = ? WHERE id = ?', hash, nowIso(), session.userId);
+  // Anyone else still signed in with the old one is out, connected AI apps included; this browser carries on.
+  const kept = await keepOnlyThisSession(env, request, session);
+  await endEngineAccess(env, session.userId);
   await audit(env, {
     actorId: session.userId, actorLabel: session.fullName, action: 'account.password_changed',
     entityTable: 'users', entityId: session.userId,
@@ -29,5 +33,5 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     entityTable: 'users', entityId: session.userId,
     urgent: true,
   });
-  return json({ ok: true });
+  return json({ ok: true }, 200, kept ? { 'set-cookie': kept } : undefined);
 };

@@ -497,7 +497,7 @@ export default function UsersPage() {
     if (u.isActive && !invited && !field && u.role !== 'management') items.push({ key: 'link', label: 'Get a reset link to pass on', icon: 'Link', run: () => makeResetLink(u) });
     if (u.isActive && !self) items.push({ key: 'temp', label: field ? 'Reset PIN' : 'Reset password', icon: 'KeyRound', run: () => setConfirm({
       title: `Reset ${personName(u.fullName)}'s ${field ? 'PIN' : 'password'}?`,
-      body: 'Their current password stops working and they are signed out on every device now. You get a temporary password to give them; when they sign in with it, they must choose their own before they can do anything else.',
+      body: 'Their current password stops working and they are signed out on every device now, connected AI apps included. You get a temporary password to give them; when they sign in with it, they must choose their own before they can do anything else.',
       confirmLabel: 'Reset and sign out', busyLabel: 'Resetting…', danger: true,
       onConfirm: () => act(u, async () => {
         const res = await api.post<{ tempPassword: string }>(`/users/${u.id}/security`, { action: 'temp_password' });
@@ -506,7 +506,7 @@ export default function UsersPage() {
     }) });
     if (!self) items.push({ key: 'revoke', label: 'Sign out everywhere', icon: 'LogOut', run: () => setConfirm({
       title: `Sign ${personName(u.fullName)} out everywhere?`,
-      body: 'Ends their sessions on every phone and computer straight away. Their password does not change, so they can sign in again. Use this for a lost phone or a shared computer.',
+      body: 'Ends their sessions on every phone and computer straight away, and disconnects their AI apps. Their password does not change, so they can sign in again. Use this for a lost phone or a shared computer.',
       confirmLabel: 'Sign out everywhere', busyLabel: 'Signing out…', danger: true,
       onConfirm: () => act(u, security(u, 'revoke_sessions'), `${personName(u.fullName)} has been signed out on every device.`),
     }) });

@@ -1,7 +1,7 @@
 import { type Env, one, run, json, fail, nowIso } from '../../_lib/db';
 import { securitySettings, timingSafeEqualStr, verifyPassword } from '../../_lib/auth';
 import { addressRefusal, decryptSecret, logLogin, matchTotp, readChallenge, signChallenge, twoFactorTables, useBackupCode } from '../../_lib/twoFactor';
-import { countFailure, lockedMessage } from '../../_lib/signIn';
+import { countFailure, countWrongSecret, lockRefusal, lockedMessage } from '../../_lib/signIn';
 
 /**
  * POST /api/connect/verify-login — Houzs Connect (the company chat) checks a Conts account here, so Conts staff
@@ -71,13 +71,14 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const password = String(body?.password ?? '');
   if (!address || !password) return fail('VALIDATION', 'Enter your email and password.', 422);
   const u = await one<Account>(env, `SELECT ${columns} FROM users WHERE email = ? LIMIT 1`, address);
-  const ok = u ? await verifyPassword(password, u.password_hash) : false;
-  if (u?.locked_until && new Date(u.locked_until) > new Date()) {
+  const ok = await verifyPassword(password, u?.password_hash); // the same work with no such account
+  const refused = u ? await lockRefusal(env, request, settings, u) : null;
+  if (u && refused) {
     await logLogin(env, request, { userId: u.id, email: address, result: 'locked', method: 'password' });
-    return fail('ACCOUNT_LOCKED', lockedMessage(settings, u.locked_until), 423);
+    return fail('ACCOUNT_LOCKED', refused, 423);
   }
   if (!u || !ok) {
-    if (u) await countFailure(env, settings, u);
+    if (u) await countWrongSecret(env, request, settings, u);
     await logLogin(env, request, { userId: u?.id ?? null, email: address, result: 'wrong_password', method: 'password' });
     return fail('INVALID_CREDENTIALS', 'Wrong email or password.', 401);
   }

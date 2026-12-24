@@ -236,11 +236,14 @@ export async function reserveCall(env: Env, c: Pick<CallLog, 'tokenId' | 'userId
 }
 
 /** One row per tool call (`logId`: finishes the row reserveCall wrote). Never throws: a failed log line must not fail the answer. */
-export async function logCall(env: Env, c: CallLog & { logId?: string | null }): Promise<void> {
+export async function logCall(env: Env, c: CallLog & { logId?: string | null; size?: { chars: number; files: number } }): Promise<void> {
   try {
     if (c.logId) {
       await run(env, 'UPDATE mcp_calls SET target = ?, status = ?, ok = ?, note = ?, ms = ? WHERE id = ?',
         c.target.slice(0, 500), c.status, c.ok ? 1 : 0, c.note.slice(0, 300), c.ms, c.logId);
+      if (c.size && await hasColumn(env, 'mcp_calls', 'result_chars')) {
+        await run(env, 'UPDATE mcp_calls SET result_chars = ?, result_files = ? WHERE id = ?', c.size.chars, c.size.files, c.logId);
+      }
       return;
     }
     await run(env, `INSERT INTO mcp_calls (id, token_id, user_id, client_id, tool, target, status, ok, note, ms, created_at)

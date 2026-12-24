@@ -1,8 +1,9 @@
 import { type Env, all, one, run, json, fail, audit, nowIso } from '../../_lib/db';
-import { requireSession, securitySettings, twoStepRequired, verifyPassword, hashPassword, revokeSessions, signSession, cookie, sessionLimits, sessionTable, endSession } from '../../_lib/auth';
+import { requireSession, securitySettings, twoStepRequired, verifyPassword, hashPassword, keepOnlyThisSession, sessionTable, endSession } from '../../_lib/auth';
 import { notify } from '../../_lib/notify';
 import { placeOf } from '../../_lib/userSide';
 import { secretProblem, signsInWithPin } from '../../_lib/fieldPin';
+import { endEngineAccess } from '../../_lib/engineAccessEnd';
 import {
   backupCodesLeft, decryptSecret, encryptSecret, issueBackupCodes, matchTotp, newSecret, otpauthUri,
   twoFactorAvailable, twoFactorTables,
@@ -11,12 +12,13 @@ import {
 /**
  * My account: the signed-in person's own sign-in security.
  *   GET  /api/account                      two-step state, the last 10 sign-ins, the browsers signed in now (0106)
- *   POST /api/account/password             { current, password } change their own password
+ *   POST /api/account/password             { current, password } change their own password; every other session and
+ *                                          connected AI app ends, this browser carries on
  *   POST /api/account/2fa/setup            start setting up: a new secret, returned once with its otpauth:// address
  *   POST /api/account/2fa/confirm          { code } finish: turns it on and returns 10 backup codes, once
  *   POST /api/account/2fa/disable          { password } turn it off (refused when their role requires it)
  *   POST /api/account/2fa/backup-codes     { password } replace the backup codes, returned once
- *   POST /api/account/sign-out-others      end every other session; this one carries on
+ *   POST /api/account/sign-out-others      end every other session and connected AI app; this one carries on
  *   POST /api/account/sessions/:id/end     end one of their other signed-in browsers (migration 0106)
  */
 
@@ -75,6 +77,9 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
       return fail('VALIDATION', 'The new password is the same as your current one. Choose a different password.', 422, { password: 'Same as your current password' });
     }
     await run(env, 'UPDATE users SET password_hash = ?, must_change_password = 0, updated_at = ? WHERE id = ?', await hashPassword(password), nowIso(), session.userId);
+    // Whoever else was signed in with the old password is out, as after a reset (functions/api/auth/reset-password.ts).
+    const kept = await keepOnlyThisSession(env, request, session);
+    await endEngineAccess(env, session.userId);
     await audit(env, { ...me, action: 'account.password_changed' });
     // A third-party send never fails the change itself.
     try {
@@ -86,17 +91,15 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
     } catch (e) {
       await audit(env, { ...me, action: 'notify.failed', after: { template: 'account.password_changed', error: String(e).slice(0, 200) } }).catch(() => {});
     }
-    return json({ ok: true });
+    return json({ ok: true }, 200, kept ? { 'set-cookie': kept } : undefined);
   }
 
   if (path === 'sign-out-others') {
-    if (!(await revokeSessions(env, session.userId, session.sid))) return fail('NOT_MIGRATED', 'Signing out other devices needs a database update (migration 0055) that has not been applied yet.', 503);
+    const kept = await keepOnlyThisSession(env, request, session);
+    if (!kept) return fail('NOT_MIGRATED', 'Signing out other devices needs a database update (migration 0055) that has not been applied yet.', 503);
+    await endEngineAccess(env, session.userId);
     await audit(env, { ...me, action: 'account.sign_out_others' });
-    // This browser gets a session signed after the stamp, so it is the one that carries on.
-    await new Promise(r => setTimeout(r, 2));
-    const { ttlHours, absoluteDays } = sessionLimits(await securitySettings(env), session.role);
-    const token = await signSession(env.SESSION_SECRET, { userId: session.userId, email: session.email, role: session.role, fullName: session.fullName, sid: session.sid }, ttlHours, absoluteDays);
-    return json({ ok: true }, 200, { 'set-cookie': cookie(request, token, ttlHours * 3600) });
+    return json({ ok: true }, 200, { 'set-cookie': kept });
   }
 
   const ending = /^sessions\/([0-9a-f-]{36})\/end$/.exec(path);

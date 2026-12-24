@@ -109,7 +109,8 @@ const ROSTER_OF_KIND: Record<FieldKind, 'cleaners' | 'technicians'> = { cleaning
 export interface NewFieldPerson { kind: FieldKind; fullName: string; phone: string | null; positionId: string; positionName: string; managerId: string | null }
 
 class FieldGrantRefused extends Error {
-  constructor(readonly refusal: Response) { super('field login refused'); }
+  readonly refusal: Response;
+  constructor(refusal: Response) { super('field login refused'); this.refusal = refusal; }
 }
 
 export async function addFieldPerson(env: Env, session: Session, person: NewFieldPerson): Promise<Response> {

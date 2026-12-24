@@ -177,7 +177,7 @@ export async function readChallenge(env: Env, token: unknown): Promise<string | 
 export type LoginResult = 'success' | 'wrong_password' | 'locked' | '2fa_failed' | 'inactive' | 'pin_requested';
 export type LoginMethod = 'password' | 'totp' | 'backup_code' | 'reset_link' | 'pin';
 
-const clientIp = (request: Request) =>
+export const clientIp = (request: Request) =>
   request.headers.get('cf-connecting-ip') ?? request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ?? null;
 
 /** Failed sign-ins from one address in the last 15 minutes after which it is refused for a while. The per-account lock

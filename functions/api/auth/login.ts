@@ -2,7 +2,7 @@ import { type Env, one, json, fail } from '../../_lib/db';
 import { verifyPassword, securitySettings } from '../../_lib/auth';
 import { doorFor, doorRefusal } from '../../_lib/door';
 import { addressRefusal, logLogin, signChallenge, twoFactorAvailable, twoFactorTables } from '../../_lib/twoFactor';
-import { completeSignIn, countFailure, lockedMessage, type SignInUser } from '../../_lib/signIn';
+import { completeSignIn, countWrongSecret, lockRefusal, type SignInUser } from '../../_lib/signIn';
 import { PIN_ROLES } from '../../_lib/fieldPin';
 
 /**
@@ -24,12 +24,13 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     `SELECT id, email, full_name, password_hash, role, must_change_password, failed_attempts, locked_until, is_active${totp ? ', totp_enabled_at' : ''}
      FROM users WHERE email = ? LIMIT 1`, address);
 
-  // Same response shape and timing whether or not the account exists.
-  const ok = user ? await verifyPassword(password, user.password_hash) : false;
+  // The same answer and the same work whether or not the account exists: verifyPassword does its rounds for null too.
+  const ok = await verifyPassword(password, user?.password_hash);
 
-  if (user?.locked_until && new Date(user.locked_until) > new Date()) {
+  const locked = user ? await lockRefusal(env, request, settings, user) : null;
+  if (user && locked) {
     await logLogin(env, request, { userId: user.id, email: address, result: 'locked', method: 'password' });
-    return fail('ACCOUNT_LOCKED', lockedMessage(settings, user.locked_until), 423);
+    return fail('ACCOUNT_LOCKED', locked, 423);
   }
 
   // The PIN sits in password_hash, so without this a field worker's real email plus their PIN would open this door too.
@@ -39,7 +40,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   }
 
   if (!user || !ok) {
-    if (user) await countFailure(env, settings, user);
+    if (user) await countWrongSecret(env, request, settings, user);
     await logLogin(env, request, { userId: user?.id ?? null, email: address, result: 'wrong_password', method: 'password' });
     return fail('INVALID_CREDENTIALS', `Invalid email or password. ${settings.maxAttempts} failed attempts lock the account for ${settings.lockoutMinutes} minutes.`, 401);
   }

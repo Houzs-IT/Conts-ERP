@@ -1,11 +1,12 @@
-import { type Env, json, run, nowIso } from './db';
+import { type Env, all, json, run, nowIso } from './db';
 import { levelsFor } from './access';
 import { signSession, cookie, sessionLimits, startSession, twoStepRequired, type SecuritySettings } from './auth';
 import { hasViewAsHere, homeFor } from './door';
 import { placeOf } from './userSide';
-import { logLogin, twoFactorAvailable, twoFactorTables, type LoginMethod } from './twoFactor';
+import { clientIp, logLogin, twoFactorAvailable, twoFactorTables, type LoginMethod } from './twoFactor';
 import { PIN_ROLES, employeeIdOfUser } from './fieldPin';
 import { clearPinRequest } from './pinRequests';
+import { ACCOUNT_LOCK_FACTOR, pinRefusal } from './pinLock';
 
 export interface SignInUser { id: string; email: string; full_name: string; role: string; must_change_password: number; totp_enabled_at?: string | null }
 
@@ -42,10 +43,45 @@ export async function completeSignIn(env: Env, request: Request, user: SignInUse
   }, 200, { 'set-cookie': cookie(request, token, ttlHours * 3600) });
 }
 
+type Lockable = { id: string; role: string; failed_attempts: number; locked_until: string | null };
+
+/** Why this account cannot be signed in to right now, else null. Asked by every door that takes a password or a PIN,
+ *  before the answer to a wrong one. An account with a password is locked as a whole; one with a PIN by the
+ *  connection the wrong PINs came from first (pinLock.ts). */
+export async function lockRefusal(env: Env, request: Request, settings: SecuritySettings, user: Lockable): Promise<string | null> {
+  const isLocked = !!user.locked_until && new Date(user.locked_until) > new Date();
+  const whole = () => lockedMessage(settings, user.locked_until!);
+  if (!PIN_ROLES.includes(user.role)) return isLocked ? whole() : null;
+  if (!isLocked && user.failed_attempts < settings.maxAttempts) return null;
+  const refusal = pinRefusal({ ip: clientIp(request), ...await pinTries(env, settings, user.id), failedAttempts: user.failed_attempts, accountLocked: isLocked, maxAttempts: settings.maxAttempts });
+  if (refusal === 'connection') return `Too many wrong tries from this connection. Wait ${settings.lockoutMinutes} minutes, or ask the office for a new PIN.`;
+  return refusal === 'account' ? whole() : null;
+}
+
+/** Where this account's wrong PINs (inside the lock's window) and good sign-ins (30 days) came from. */
+async function pinTries(env: Env, settings: SecuritySettings, userId: string): Promise<{ wrongFrom: (string | null)[] | null; goodFrom: (string | null)[] }> {
+  try {
+    if (!(await twoFactorTables(env))) return { wrongFrom: null, goodFrom: [] };
+    const since = (ms: number) => new Date(Date.now() - ms).toISOString();
+    const [wrong, good] = await Promise.all([
+      all<{ ip: string | null }>(env, "SELECT ip FROM login_events WHERE user_id = ? AND at > ? AND result = 'wrong_password'", userId, since(settings.lockoutMinutes * 60_000)),
+      all<{ ip: string | null }>(env, "SELECT DISTINCT ip FROM login_events WHERE user_id = ? AND at > ? AND result = 'success'", userId, since(30 * 86400_000)),
+    ]);
+    return { wrongFrom: wrong.map(x => x.ip), goodFrom: good.map(x => x.ip) };
+  } catch { return { wrongFrom: null, goodFrom: [] }; }
+}
+
+/** A wrong password or PIN at a sign-in door. A PIN account's own lock takes more of them, when the sign-in record can
+ *  tell which connection they came from. */
+export async function countWrongSecret(env: Env, request: Request, settings: SecuritySettings, user: Lockable) {
+  const isByConnection = PIN_ROLES.includes(user.role) && !!clientIp(request) && await twoFactorTables(env);
+  return countFailure(env, settings, user, isByConnection ? settings.maxAttempts * ACCOUNT_LOCK_FACTOR : settings.maxAttempts);
+}
+
 /** One wrong password or code: counts towards the lock, and says how it ended for the sign-in record. */
-export async function countFailure(env: Env, settings: SecuritySettings, user: { id: string; failed_attempts: number }) {
+export async function countFailure(env: Env, settings: SecuritySettings, user: { id: string; failed_attempts: number }, limit = settings.maxAttempts) {
   const attempts = user.failed_attempts + 1;
-  const lock = attempts >= settings.maxAttempts ? new Date(Date.now() + settings.lockoutMinutes * 60000).toISOString() : null;
+  const lock = attempts >= limit ? new Date(Date.now() + settings.lockoutMinutes * 60000).toISOString() : null;
   await run(env, 'UPDATE users SET failed_attempts = ?, locked_until = ? WHERE id = ?', attempts, lock, user.id);
   return !!lock;
 }
