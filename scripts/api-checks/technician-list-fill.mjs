@@ -1,7 +1,3 @@
-// Migration 0144's fill-in against messy jobs: a technician login, an operations manager with a job, one contractor typed
-// two ways. Re-runs the migration twice on the demo data. Run it first, on a fresh throwaway database (scripts/dev-pglite.mjs),
-// before workers-technicians.mjs, which needs the entries it makes:
-//   DB_URL=postgres://pos_app:local@127.0.0.1:55441/postgres node scripts/api-checks/technician-list-fill.mjs
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,7 +9,6 @@ const check = (name, ok, more = '') => { if (!ok) fails++; console.log(`${ok ? '
 
 const jobs = await c.unsafe('SELECT id FROM maintenance_issues ORDER BY id');
 const HAFIZ = '11111111-1111-4111-8111-000000000006', AINA = '11111111-1111-4111-8111-000000000001';
-// Job 1: given to technician Hafiz by login. Job 2: the ops manager by login. Jobs 3-4: one contractor typed two ways.
 await c.unsafe(`UPDATE maintenance_issues SET vendor_name = 'Hafiz Rahman', assignee_user_id = $1, assignee_kind = 'in_house' WHERE id = $2`, [HAFIZ, jobs[0].id]);
 await c.unsafe(`UPDATE maintenance_issues SET vendor_name = 'Aina Zulkifli', assignee_user_id = $1, assignee_kind = 'in_house' WHERE id = $2`, [AINA, jobs[1].id]);
 await c.unsafe(`UPDATE maintenance_issues SET vendor_name = 'Ah Seng Plumbing', assignee_user_id = NULL, assignee_kind = 'contractor' WHERE id = $1`, [jobs[2].id]);

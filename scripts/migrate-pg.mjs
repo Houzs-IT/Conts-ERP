@@ -26,7 +26,6 @@ const DRY = CHECK || process.argv.includes('--dry-run');
 // Before anything is applied it prints the target project and asks for that project ref to be typed back.
 const PROMPT = process.argv.includes('--prompt');
 
-// Piped input (not a terminal): one answer per line, read once.
 let piped = null;
 async function pipedLine() {
   if (!piped) {
@@ -37,7 +36,6 @@ async function pipedLine() {
   return piped.shift() ?? '';
 }
 
-/** Reads one line from the terminal without echoing it. Never logged, never written anywhere. */
 function askHidden(question) {
   return new Promise((resolve, reject) => {
     const { stdin, stdout } = process;
@@ -63,8 +61,6 @@ async function askLine(question) {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   try { return (await rl.question(question)).trim(); } finally { rl.close(); }
 }
-// --only=0049,0050 applies just the files starting with those numbers and leaves the other pending ones
-// pending: for a change that must reach an environment before an earlier, larger one is due there.
 const ONLY = process.argv.find((a) => a.startsWith('--only='))?.slice('--only='.length).split(',').filter(Boolean) ?? null;
 const envFile = process.argv.find((a) => a.startsWith('--env-file='))?.slice('--env-file='.length) ?? '.dev.vars';
 const vars = (() => { try { return readFileSync(envFile, 'utf8'); } catch { return ''; } })();
@@ -76,7 +72,6 @@ if (PROMPT) {
   catch (e) { console.error(e.message); process.exit(1); }
 } else url = read('DATABASE_URL');
 if (!url) { console.error(`DATABASE_URL not set (${PROMPT ? 'nothing was entered' : 'environment or .dev.vars'}). Nothing was applied.`); process.exit(1); }
-// Supabase project ref: pooler URLs carry it in the user name (postgres.<ref>), direct ones in the host (db.<ref>.supabase.co).
 const ref = url.match(/postgres\.([a-z0-9]{20})\b/)?.[1] ?? url.match(/db\.([a-z0-9]{20})\.supabase\.co/)?.[1] ?? null;
 const target = ref ?? url.replace(/\/\/[^@]*@/, '//***@').replace(/:[^@/]*@/, ':***@');
 console.log(`Target database: ${target}${DRY ? '  (dry run)' : ''}`);
@@ -87,7 +82,6 @@ if (PROMPT && !DRY) {
 
 let sql;
 try {
-  // Notices print as one line ('owners re-keyed to opaque ids: 104' from 0052), not as the driver's raw object.
   sql = postgres(url, { max: 1, prepare: false, ssl: /localhost|127\.0\.0\.1/.test(url) ? false : 'require', onnotice: (n) => console.log(`  note: ${n.message}`) });
 } catch {
   // Never let a bad URL reach the default error handler: its message includes the raw
@@ -95,7 +89,6 @@ try {
   console.error(`DATABASE_URL is not a valid connection string (from ${envFile}). Nothing was applied.`);
   process.exit(1);
 }
-// A dry run writes nothing: the engine deploy runs --check against production on every merge.
 if (!DRY) {
   await sql`create table if not exists public.pos_migrations (filename text primary key, checksum text not null, applied_at timestamptz not null default now())`;
   await sql`alter table public.pos_migrations enable row level security`;
@@ -126,7 +119,6 @@ for (const filename of readdirSync('migrations-pg').filter((f) => f.endsWith('.s
 const pw = read('POS_APP_PASSWORD');
 if (!DRY && pw) { await sql.unsafe(`alter role pos_app password '${pw.replace(/'/g, "''")}'`); console.log('pos_app password set.'); }
 else if (!DRY) console.log('POS_APP_PASSWORD not given: pos_app password unchanged.');
-// The supply chain engine's role (migration 0047), set the same way and only when a password is given.
 const enginePw = read('SCM_ENGINE_PASSWORD');
 if (!DRY && enginePw && (await sql`select 1 from pg_roles where rolname = 'scm_engine'`).length) {
   await sql.unsafe(`alter role scm_engine password '${enginePw.replace(/'/g, "''")}'`); console.log('scm_engine password set.');

@@ -1,9 +1,3 @@
-// How every guest phone in a database reads after phone(): counts by country and the shapes that still do not read
-// as "+<code> <groups>". Digits are masked (only the shape is printed), so it is safe on real data.
-//
-// Run: 1. BIGDATA_PORT=55437 node scripts/api-checks/hostplatform-import.mjs <data folder> --serve   (leave it running)
-//      2. DB=postgres://postgres:local@127.0.0.1:55437/postgres node scripts/api-checks/phone-shapes.mjs [path/to/other/format.ts]
-// The optional path compares another phone() (e.g. an older copy of src/lib/phone.ts, or src/lib/format.ts before it moved) on the same rows.
 import postgres from 'postgres';
 import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';

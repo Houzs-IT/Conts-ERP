@@ -1,22 +1,8 @@
-// Technician pay (step 6 of chew's task flow, 9-10 Dec 2026; the rules are in src/lib/technicianPay.ts):
-//   - GET /api/maintenance/technician-pay?month: each technician's jobs finished in the month (MYT) at the job list's
-//     technician pay that day; every Pass key job pays the Pass key kind; a helper's job is split in two; problems handed
-//     to the office pay one Check item per unit and day; a job with no kind or no pay is counted, not guessed; test
-//     accounts on HR and contractors are left out; office only.
-//   - PUT /api/maintenance/issues/:id/kind: the office names what a job was (the 108 repairs finished before the job list),
-//     only the kind changes, and the job is then paid.
-//   - The phone's helpers leave out test accounts.
-//   - public.conts_maintenance_charges (0526), which Profit and loss · Maintenance reads: the same jobs and Checks at the
-//     department charge that day, a job two technicians did counted once, and what owners are charged for contractors'
-//     repairs.
-// Needs a fresh local database (scripts/dev-pglite.mjs) and DB_URL pointing at it, e.g.
-//   DB_URL=postgres://pos_app:local@127.0.0.1:55459/postgres API_BASE=http://localhost:8795 node scripts/api-checks/maintenance-technician-pay.mjs
 import postgres from 'postgres';
 import { call, check, done } from './harness.mjs';
 
 const DB_URL = process.env.DB_URL;
 if (!DB_URL || !/@(127\.0\.0\.1|localhost)[:/]/.test(DB_URL)) { console.error('Set DB_URL to the local test database.'); process.exit(2); }
-// PGlite serves one connection at a time: open and close one per query.
 const db = async (text, ...values) => {
   const c = postgres(DB_URL, { max: 1, onnotice: () => {}, connection: { search_path: 'pos' } });
   try { return await c.unsafe(text, values); } finally { await c.end({ timeout: 5 }); }
@@ -27,7 +13,6 @@ const pay = month => call('GET', `/api/maintenance/technician-pay?month=${month}
 const person = (r, name) => (r.json?.technicians ?? []).find(t => t.name === name);
 const lineOf = (r, issueId, technicianId) => (r.json?.lines ?? []).find(l => l.issueIds.includes(issueId) && (!technicianId || l.technicianId === technicianId));
 
-// 0. The job list with prices from 1 Nov 2026, two units, Hafiz, a helper, a test account and a contractor.
 let r = await call('GET', '/api/maintenance/task-types');
 const kinds = Object.fromEntries((r.json?.types ?? []).map(t => [t.code, t]));
 check('the job list is ready', r.status === 200 && !!kinds.pass_key && !!kinds.check_item && !!kinds.big_item_helper && !!kinds.defect_check && !!kinds.pest_control, r.text.slice(0, 200));
@@ -53,9 +38,6 @@ const job = (id, f) => db(`INSERT INTO maintenance_issues (id, unit_id, state, t
   id, f.unit ?? u1.id, f.state ?? 'in_progress', f.title ?? `Job ${id}`, f.reported ?? f.ended ?? '2026-11-01T02:00:00.000Z', f.jobType ?? 'normal', f.kind ?? null,
   f.tech === undefined ? hafiz.id : f.tech, f.helper ?? null, f.assigneeKind ?? (f.tech === null ? null : 'in_house'), f.vendor ?? (f.tech === null ? null : 'Hafiz Rahman'),
   f.ended ?? null, f.ended ?? null, f.resolved ?? null, f.handedOver ?? null, f.from ?? null, f.officeReason ?? null, f.reporter ?? null);
-// Finished in November (MYT): a Pass key job, a Big item + helper job with Ah Seng, an old repair with no kind, a Defect
-// check with no pay set, a check that ended in Need outsource (two contractor jobs came from it), the test account's job
-// and a contractor's job.
 await job('pay-pk', { jobType: 'pass_key', ended: '2026-11-03T02:00:00.000Z', state: 'resolved', resolved: '2026-11-03T02:00:00.000Z', title: 'Pass key: hand over' });
 await job('pay-big', { kind: kinds.big_item_helper.id, helper: 'tn-pay-helper', ended: '2026-11-05T04:00:00.000Z', title: 'Big item + helper' });
 await job('pay-old', { ended: '2026-11-06T03:00:00.000Z', title: 'Kitchen sink stopper missing' });
@@ -65,10 +47,7 @@ await job('pay-out-1', { tech: null, from: 'pay-check', officeReason: 'need_outs
 await job('pay-out-2', { tech: null, from: 'pay-check', officeReason: 'need_outsource', state: 'open', reported: '2026-11-08T03:00:00.000Z', title: 'Socket burnt' });
 await job('pay-testacct', { tech: 'tn-pay-test', vendor: 'Test Tech', kind: kinds.check_item.id, ended: '2026-11-09T03:00:00.000Z' });
 await job('pay-contractor', { tech: null, assigneeKind: 'contractor', vendor: 'Klang Plumbing Works', kind: kinds.pest_control.id, ended: '2026-11-09T03:00:00.000Z' });
-// Finished at 01:30 on 1 Dec in Malaysia (17:30 UTC on 30 Nov): December's.
 await job('pay-dec', { jobType: 'pass_key', ended: '2026-11-30T17:30:00.000Z', state: 'resolved', resolved: '2026-11-30T17:30:00.000Z', title: 'Pass key: collect' });
-// Problems Hafiz handed to the office: three at unit 1 and one at unit 2 on 10 Nov, one at unit 1 on 11 Nov, one at 00:30
-// on 1 Dec in Malaysia. None of them is his job.
 const hand = (id, unit, reported) => job(id, { tech: null, unit, reported, state: 'open', handedOver: HAFIZ, reporter: HAFIZ, title: `Problem ${id}` });
 await hand('pay-h1', u1.id, '2026-11-10T01:00:00.000Z');
 await hand('pay-h2', u1.id, '2026-11-10T01:01:00.000Z');
@@ -77,7 +56,6 @@ await hand('pay-h4', u2.id, '2026-11-10T02:00:00.000Z');
 await hand('pay-h5', u1.id, '2026-11-11T02:00:00.000Z');
 await hand('pay-h6', u1.id, '2026-11-30T16:30:00.000Z');
 
-// 1. Office only; a month is a month.
 r = await call('GET', '/api/maintenance/technician-pay?month=2026-11', undefined, 'technician');
 check('a technician never sees it', r.status === 403, r.text);
 r = await call('GET', '/api/maintenance/technician-pay?month=2026-11', undefined, 'housekeeper');
@@ -87,7 +65,6 @@ check('nor anyone signed out', r.status === 401, String(r.status));
 r = await pay('2026-13');
 check('a month that is not one is refused', r.status === 422 && !!err(r).fields?.month, r.text);
 
-// 2. November.
 r = await pay('2026-11');
 check('November is ready', r.status === 200 && r.json?.ready === true && r.json?.month === '2026-11', r.text.slice(0, 200));
 const h = person(r, 'Hafiz Rahman'), seng = person(r, 'Ah Seng');
@@ -116,7 +93,6 @@ check('the next day at the same unit is another', lineOf(r, 'pay-h5')?.day === '
 l = lineOf(r, 'pay-pk');
 check('a Pass key job pays the Pass key kind', l?.kindName === 'Pass key' && l?.pay === 1000 && l?.day === '2026-11-03', JSON.stringify(l));
 
-// 3. December so far, and a problem handed over on the phone today.
 r = await pay('2026-12');
 check('December: the job finished on 1 Dec in Malaysia and the problem handed over then', person(r, 'Hafiz Rahman')?.jobs === 1 && person(r, 'Hafiz Rahman')?.checks === 1
   && person(r, 'Hafiz Rahman')?.pay === 1000 + 1500, JSON.stringify(person(r, 'Hafiz Rahman')));
@@ -131,7 +107,6 @@ r = await pay(today.slice(0, 7));
 l = lineOf(r, handedId);
 check("today's two problems at one unit are one Check, at today's price", l?.type === 'check' && l?.problems === 2 && l?.day === today && l?.pay === (today >= '2026-12-15' ? 2000 : 1500), JSON.stringify(l));
 
-// 4. The office names what the old repair was: only the kind changes, and it is paid.
 const kind = (id, taskTypeId, role) => call('PUT', `/api/maintenance/issues/${id}/kind`, { taskTypeId }, role);
 r = await kind('pay-old', kinds.check_item.id, 'technician');
 check('a technician cannot name it', r.status === 403, r.text);
@@ -151,7 +126,6 @@ r = await kind('pay-old', kinds.check_item.id);
 check('the office names it Check item', r.status === 200 && r.json?.taskType === 'Check item', r.text);
 const [old] = await db(`SELECT task_type_id, title, category FROM maintenance_issues WHERE id = 'pay-old'`);
 check('only the kind changed: the title and category stay', old.task_type_id === kinds.check_item.id && old.title === 'Kitchen sink stopper missing' && old.category === 'other', JSON.stringify(old));
-// The database writes a row of its own for the same change, in the same millisecond (0473): this is the office's.
 const [hist] = await db(`SELECT action, before_state, after_state FROM audit_log WHERE entity_id = 'pay-old' AND action = 'maintenance.update' ORDER BY occurred_at DESC LIMIT 1`);
 check('History has it', /Check item/.test(String(hist?.after_state)), JSON.stringify(hist));
 r = await kind('pay-old', kinds.check_item.id);
@@ -163,12 +137,10 @@ r = await call('GET', '/api/maintenance/issues');
 const listed = (r.json?.data ?? []).find(i => i.id === 'pay-old');
 check('the job list shows the kind by name', listed?.taskTypeName === 'Check item' && listed?.taskTypeId === kinds.check_item.id, JSON.stringify({ id: listed?.id, name: listed?.taskTypeName }));
 
-// 5. The phone never offers a test account as a helper.
 r = await call('GET', '/api/field/repair-options', undefined, 'technician');
 const helpers = (r.json?.helpers ?? []).map(x => x.name);
 check('helpers: Ah Seng, not the test account', helpers.includes('Ah Seng') && !helpers.includes('Test Tech'), JSON.stringify(helpers));
 
-// 6. Maintenance's income on its P&L (public.conts_maintenance_charges, 0526): the same jobs at the department charge.
 for (const [kind, from, dept, tech] of [[kinds.pass_key, '2026-11-01', 2500, 1000], [kinds.big_item_helper, '2026-11-01', 9000, 3001], [kinds.check_item, '2026-11-01', 4000, 1500], [kinds.check_item, '2026-12-15', 5000, 2000]]) {
   r = await call('PUT', `/api/maintenance/task-types/${kind.id}/prices`, { effectiveFrom: from, deptCharge: dept, techPay: tech });
   check(`${kind.name} is charged RM ${(dept / 100).toFixed(2)} from ${from}`, r.status === 200, r.text.slice(0, 200));

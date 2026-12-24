@@ -28,7 +28,6 @@ const DRY = process.argv.includes('--dry-run');
 const PROMPT = process.argv.includes('--prompt');
 const QUIET = process.argv.includes('--quiet');
 const dataFile = arg('data') ?? join(root, 'docs/catalog-import/catalog-data.json');
-// The Conts Supabase projects (CLAUDE.md). The engine shares them with Property OS (schemas scm/public).
 const CONTS_REFS = { cweomoenhsjvsxfsmiiw: 'PRODUCTION', ecgyrmblqfxvbfjlqkdq: 'staging' };
 
 async function readLine(question, hidden) {
@@ -60,7 +59,6 @@ async function readLine(question, hidden) {
 
 const EMIT = arg('emit-sql');
 if (EMIT) {
-  // No database needed: write the import as SQL parts for whoever applies it (Supabase SQL editor / connector).
   const data = JSON.parse(readFileSync(dataFile, 'utf8'));
   const parts = buildSqlParts(data);
   const base = EMIT.replace(/\.sql$/i, '');
@@ -94,7 +92,6 @@ const sql = postgres(url, { max: 1, prepare: false, onnotice: () => {}, connecti
 
 try {
   const companies = await sql`select id, code, name from public.companies where code = 'HOUZS'`;
-  // Conts's own company row carries the internal code HOUZS (migration 0046); 0064 and 0085 select it the same way.
   if (companies.length !== 1) throw new Error(`expected one company with code HOUZS, found ${companies.length}`);
   const company = companies[0];
   console.log(`Company: id ${company.id}, ${company.name}`);
@@ -107,7 +104,6 @@ try {
   const prodByCode = new Map(products.map((p) => [p.code, p]));
   const prodByName = new Map(products.map((p) => [p.name.trim().toLowerCase(), p]));
 
-  // --- plan
   const newUoms = data.new_uoms.filter((u) => !uoms.has(u.code));
   const newSubs = data.new_sub_categories.filter((s) => !subs.has(s.code));
   for (const s of data.new_sub_categories) {
@@ -131,7 +127,6 @@ try {
   const skuExisting = data.skus.filter((k) => prodByCode.has(k.code));
   const nameClash = skuNew.filter((k) => prodByName.has(k.name.trim().toLowerCase()));
 
-  // Links and cost rows that already exist (only possible for suppliers that already exist).
   const existingSupIds = supplierPlan.filter((s) => s.existing).map((s) => s.existing.id);
   const codes = data.skus.map((k) => k.code);
   const links = existingSupIds.length
@@ -147,7 +142,6 @@ try {
   });
   const pricePlan = linkPlan.filter((k) => k.cost_rm != null);
 
-  // --- report
   const line = (s) => { if (!QUIET) console.log(s); };
   console.log('\nPLAN');
   console.log(`  units to add:          ${newUoms.length}  ${newUoms.map((u) => u.code).join(', ')}`);
@@ -189,12 +183,10 @@ try {
   if (DRY) { console.log('\nDry run: nothing was written.'); await sql.end(); process.exit(0); }
 
   if (!local) {
-    // --confirm-ref=<ref> stands in for typing it, for the one-off GitHub workflow (no terminal there).
     const typed = arg('confirm-ref') ?? await readLine(`\nThis writes to ${targetLabel}. Type the project ref to continue: `, false);
     if (typed !== ref) { console.error('That is not the project ref. Nothing was written.'); await sql.end(); process.exit(1); }
   }
 
-  // The writes are the same SQL that --emit-sql writes (scripts/catalog-first-import-sql.mjs), one transaction per part.
   const parts = buildSqlParts(data);
   for (const p of parts) {
     await sql.unsafe(p.sql);

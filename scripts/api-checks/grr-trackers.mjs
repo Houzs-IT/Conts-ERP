@@ -1,9 +1,3 @@
-// Package D (PS YGRR) from November 2026 (finance, 9 Dec 2026): the guarantee carries on from finance's own trackers
-// (grr_history, 0457), a split pair works one guarantee out on both halves (grr_units: C-12-10, C-30-10), and a unit
-// can have its own guarantee year (D-26-13 from 1 Sep 2026). Also runs data fix 0458's SQL on this check's own rows:
-// the October statement takes finance's share and top-up, once.
-// Needs a fresh local database (see harness.mjs) and DB_URL pointing at it, e.g.
-//   DB_URL=postgres://pos_app:local@127.0.0.1:55442/postgres API_BASE=http://localhost:8788 node scripts/api-checks/grr-trackers.mjs
 import postgres from 'postgres';
 import { readFileSync } from 'node:fs';
 import { call, check, done } from './harness.mjs';
@@ -16,10 +10,6 @@ const db = async (text, ...values) => {
 };
 const now = new Date().toISOString();
 
-// The check's own owner, building and four units, all PS YGRR at 75%, RM 12,000.00 a year (RM 1,000.00 a month):
-//   SA  from 1 Jun 2026, its tracker in grr_history (RM 5,000.00 received to October)
-//   PA + PB  a split pair from 1 Oct 2026, one guarantee (RM 24,000.00 a year), RM 1,500.00 received in October
-//   DX  contract from 1 Jul 2026, its guarantee year from 1 Sep 2026 (grr_units.year_starts_on)
 const OWNER = 'grt-owner', PROP = 'grt-prop', SA = 'grt-sa', PA = 'grt-pa', PB = 'grt-pb', DX = 'grt-dx', PAIR = 'grt-pair';
 const UNITS = [[SA, 'G-01', '2026-06-01'], [PA, 'G-02 (A)', '2026-10-01'], [PB, 'G-02 (B)', '2026-10-01'], [DX, 'G-03', '2026-07-01']];
 const dropAll = async () => {
@@ -47,7 +37,6 @@ for (const [id, number, starts] of UNITS) {
     VALUES ($1, $2, $3, 'management_yearly_guarantee', 'management', 25, 1200000, $4, '2028-12-31', $5, 0)`, `${id}-c`, OWNER, id, starts, now);
   await db('UPDATE units SET contract_id = $1 WHERE id = $2', `${id}-c`, id);
 }
-// SA earns RM 1,000.00 in October: share 750.00, operator 250.00.
 await db(`INSERT INTO reservations (id, unit_id, channel, external_ref, state, check_in, check_out, gross_booking_value, channel_fee, collected_revenue, created_at, updated_at)
   VALUES ('grt-s1', $1, 'direct', 'grt-s1', 'checked_out', '2026-10-03', '2026-10-06', 100000, 0, 100000, $2, $2)`, SA, now);
 
@@ -62,7 +51,6 @@ if (!oct) done();
 let su = (await unitsOf(oct.id))[SA];
 check('SA October: share 750.00, operator 250.00, no top-up (before the monthly rule)', su?.payout_before_adjustments === 75000 && su?.operator_share === 25000 && !su?.top_up, JSON.stringify(su));
 await db(`UPDATE owner_statements SET state = 'finalised', finalised_at = $2 WHERE id = $1`, oct.id, now);
-// October as generated, to compare with after the undo.
 const snapshot = async id => JSON.stringify({
   s: (await db(`SELECT gross_booking_value, management_fee, expenses_total, adjustments_total, net_payout, state FROM owner_statements WHERE id = $1`, id))[0],
   u: await db(`SELECT unit_id, operator_share, top_up, guarantee, payout_before_adjustments, net_payout FROM statement_units WHERE statement_id = $1 ORDER BY unit_id`, id),
@@ -70,7 +58,6 @@ const snapshot = async id => JSON.stringify({
 });
 const octAsGenerated = await snapshot(oct.id);
 
-// Data fix 0458 on this check's rows: its own SQL with its lists swapped for these.
 const fix0458 = readFileSync(new URL('../../docs/data-fixes/2026-12-09-0458-package-d-trackers-october.sql', import.meta.url), 'utf8');
 const lists = {
   grr: [[PA, PAIR, null, 'check pair'], [PB, PAIR, null, 'check pair'], [DX, DX, '2026-09-01', 'check year']],
@@ -106,7 +93,6 @@ x = await run0458();
 check('0458 run again changes nothing', x.ok && x.notes.some(n => /at their new figures already/.test(n)) && (await statementOf('2026-10')).net_payout === 124999
   && (await db(`SELECT count(*)::int AS n FROM statement_lines WHERE statement_id = $1`, oct.id))[0].n === lines.length, JSON.stringify(x));
 
-// November: the monthly rule, carrying on from the trackers.
 r = await generate('2026-11');
 const nov = await statementOf('2026-11');
 check('the November draft is made', r.status < 300 && !!nov, r.text);
@@ -118,10 +104,8 @@ check("DX: its guarantee year from 1 Sep 2026, so RM 3,000.00 earned to November
 
 r = await call('GET', `/api/statements/${nov.id}/report`);
 const rep = Object.fromEntries((r.json?.data?.units ?? []).map(u => [u.unitId, u]));
-// Received to date is before this month's top-up, as finance's page 1 (D-49-03A: 16,582.00): RM 1,500.00 + both shares (0).
 check('the report: one tracker for the pair, on A, for A + B (earned 4,000.00, received 1,500.00, top-up 2,500.00)', rep[PA]?.grr?.cumulative === 400000 && rep[PA]?.grr?.receivedToDate === 150000
   && rep[PA]?.grr?.rows?.find(x => x.month === '2026-11')?.subsidy === 250000, JSON.stringify(rep[PA]?.grr && { ...rep[PA].grr, rows: undefined }));
-// Finance's C-12-10 (A+B): the pair is one unit on the owner's report, both halves added together, named A+B.
 const pairUnit = rep[PA];
 check('the report: the pair is one unit, A+B, B not apart', !rep[PB] && JSON.stringify(pairUnit?.unitIds) === JSON.stringify([PA, PB])
   && (pairUnit?.code ?? "").endsWith("(A+B)") && (pairUnit?.grr?.refNo ?? "").startsWith("PD26-") && (pairUnit?.grr?.refNo ?? "").endsWith("(A+B)") && pairUnit?.topUp === 250000
@@ -132,7 +116,6 @@ check("the report for B alone is the pair's", r.status === 200 && r.json?.data?.
 check("the report: DX's tracker runs Sep 2026 to Aug 2027", rep[DX]?.grr?.fromMonth === '2026-09' && rep[DX]?.grr?.toMonth === '2027-08', JSON.stringify(rep[DX]?.grr && { ...rep[DX].grr, rows: undefined }));
 check("the report: SA's tracker keeps the tracker's months", rep[SA]?.grr?.rows?.find(x => x.month === '2026-10')?.owner === 500000, JSON.stringify(rep[SA]?.grr?.rows?.slice(0, 6)));
 
-// The undo (docs/data-fixes/2026-12-09-0458-undo.sql): October exactly as generated, the trackers gone, once.
 const undo = readFileSync(new URL('../../docs/data-fixes/2026-12-09-0458-undo.sql', import.meta.url), 'utf8');
 x = await runSql(undo);
 check('the 0458 undo runs', x.ok, x.error);
@@ -144,7 +127,6 @@ x = await runSql(undo);
 check('the undo run again changes nothing', x.ok && (await snapshot(oct.id)) === octAsGenerated
   && (await db(`SELECT count(*)::int AS n FROM audit_log WHERE entity_id = $1 AND actor_label = 'Data fix 0458 undone'`, oct.id))[0].n === 1, x.error);
 
-// Data fix 0460 (October's renovation deductions) on SA's October: an O2 charge held by the final statement, once.
 let sql60 = readFileSync(new URL('../../docs/data-fixes/2026-12-09-0460-october-renovation-o2.sql', import.meta.url), 'utf8');
 const re60 = /(  fix constant text\[\]\[\] := array\[\r?\n)[\s\S]*?(\r?\n  \];)/;
 check('0460 has its fix list', re60.test(sql60));
@@ -165,7 +147,6 @@ check('0460 run again changes nothing', x.ok && (await unitsOf(oct.id))[SA]?.net
 r = await generate('2026-11');
 check("0460: November does not take October's charge again", !(await db(`SELECT 1 FROM statement_lines l JOIN owner_statements s ON s.id = l.statement_id WHERE s.period_start = '2026-11-01' AND l.adjustment_id = 'adj-0460-grt-oct'`)).length, r.text?.slice(0, 200));
 
-// Finance's own reports as the report's figures (owner_report_figures, 0462): SA's October as finance printed it.
 const fig = (unit, month, kind, data) => db(`INSERT INTO owner_report_figures (unit_id, month, kind, data, source, created_at) VALUES ($1, $2, $3, $4::jsonb, 'check', $5)`, unit, month, kind, JSON.stringify(data), now);
 await fig(SA, '2026-03', 'year', { gross: 123456, deductions: 2345, operator: 30278, net: 90833 });
 await fig(SA, '2026-10', 'year', { gross: 210000, deductions: 10000, operator: 50000, net: 150000 });

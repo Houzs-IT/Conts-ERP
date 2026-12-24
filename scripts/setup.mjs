@@ -1,11 +1,4 @@
 #!/usr/bin/env node
-/**
- * One command from clone to running: npm run setup
- *
- * Creates the D1 database, applies every migration, generates an admin password,
- * seeds demo data, and writes .dev.vars. Safe to re-run — each step checks first
- * and skips what already exists.
- */
 
 import { execSync } from 'node:child_process';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
@@ -34,7 +27,6 @@ const randomSecret = () =>
 
 say('\n\u001b[1mConts ERP \u2014 local setup\u001b[0m');
 
-// 1. Database
 step(1, 'Database');
 const list = run(`npx wrangler d1 list --json`, true) ?? '[]';
 const exists = list.includes(DB);
@@ -45,8 +37,6 @@ if (exists) {
   const out = run(`npx wrangler d1 create ${DB}`, true);
   const id = out?.match(/database_id\s*=\s*"([^"]+)"/)?.[1];
   if (id) {
-    // Both configs bind the same database: the Pages app and the cron Worker.
-    // Patching only one leaves the other on the placeholder and its deploy fails.
     for (const file of ['wrangler.toml', 'wrangler.cron.toml']) {
       let toml = readFileSync(file, 'utf8');
       toml = toml.replaceAll('REPLACE_ME_PROD_D1_ID', id);
@@ -58,11 +48,9 @@ if (exists) {
   }
 }
 
-// 2. Migrations
 step(2, 'Migrations');
 run(`npx wrangler d1 migrations apply ${DB} --local`);
 
-// 3. Admin account
 step(3, 'Admin account');
 const rl = createInterface({ input: process.stdin, output: process.stdout });
 const email = (await rl.question('   Admin email [aina@theconts.com]: ')).trim() || 'aina@theconts.com';
@@ -84,7 +72,6 @@ writeFileSync('.setup-admin.sql', adminSql);
 run(`npx wrangler d1 execute ${DB} --local --file=./.setup-admin.sql`);
 run('rm -f .setup-admin.sql');
 
-// 4. Demo data
 step(4, 'Demo data');
 let seed = readFileSync('scripts/seed-d1.sql', 'utf8');
 seed = seed.replaceAll('REPLACE_WITH_HASH', pwHash);
@@ -93,7 +80,6 @@ run(`npx wrangler d1 execute ${DB} --local --file=./.setup-seed.sql`);
 run('rm -f .setup-seed.sql');
 say('   Demo accounts use the same password as the admin.');
 
-// 5. Local secrets
 step(5, 'Local secrets');
 if (existsSync('.dev.vars')) {
   say('   .dev.vars already exists, leaving it alone.');

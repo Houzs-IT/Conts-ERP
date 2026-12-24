@@ -1,8 +1,3 @@
-// One-off: adds the two-step sign-in key (TOTP_ENC_KEY) to the Pages project theconts-os, once for the
-// live site and once for staging, each with its own random key. The keys are never printed; a copy of each
-// is kept in C:/dev/Conts-ERP-deploy so it can be put back if the Cloudflare project is ever rebuilt.
-// A key that already exists is left alone: replacing it would stop every enrolled authenticator working.
-//   node scripts/add-two-step-key.mjs
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';

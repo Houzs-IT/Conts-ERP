@@ -1,6 +1,3 @@
-// Read-only checks of the paged Bookings and Guests lists. They hold on any data set, so besides the
-// seeded local server they can run against a copy of real data:
-//   API_BASE=http://127.0.0.1:8791 API_EMAIL=dev@local.test API_PASSWORD=... node scripts/api-checks/bookings-list.mjs
 import { call as harnessCall, check, done } from './harness.mjs';
 
 const BASE = process.env.API_BASE;

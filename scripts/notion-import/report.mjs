@@ -1,6 +1,3 @@
-// Plain-text dry-run report of a mapped export: counts per entity, rows not imported and why, parse
-// failures, names that match nobody on the people list, and Notion status conflicts.
-
 export function reportText(r, chunks = []) {
   const o = r.output;
   const lines = [];

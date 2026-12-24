@@ -7,7 +7,6 @@ r = await call('POST', '/api/reservations', { unitId: U2, channel: 'direct', che
 r = await call('PATCH', `/api/reservations/${id}/dates`, { checkIn: '2026-12-05', checkOut: '2026-12-08' }); check('dates need confirm 428', r.status === 428, r.text);
 r = await call('PATCH', `/api/reservations/${id}/dates`, { checkIn: '2026-12-05', checkOut: '2026-12-08', confirm: true }); check('dates moved', r.status === 200, r.text);
 r = await call('POST', `/api/reservations/${id}/duplicate`, {}); check('duplicate', r.status === 201, r.text);
-// Full status rules and their side effects: booking-lifecycle.mjs. Here only that a future stay cannot be checked in early.
 r = await call('PATCH', `/api/reservations/${id}`, { status: 'checked_in' }); check('check in before the day refused 409', r.status === 409 && r.json.error.code === 'ILLEGAL_TRANSITION', r.text);
 r = await call('POST', `/api/reservations/${id}/cancel`, {}); check('cancel without a reason refused 422', r.status === 422, r.text);
 r = await call('POST', `/api/reservations/${id}/cancel`, { reason: 'x' }); check('cancel with a reason', r.status === 200 && r.json.state === 'cancelled', r.text);

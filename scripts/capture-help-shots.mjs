@@ -61,7 +61,6 @@ function chromePath() {
 const freePort = () => new Promise(res => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
 const slug = p => (p.replace(/^\//, '').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '') || 'home').slice(0, 80);
 
-// The screen map, the guides and the matcher, bundled from the source (the same code the server and the SPA run).
 async function bundle(entry, format, out, globalName) {
   await esbuild.build({ entryPoints: [join(ROOT, entry)], bundle: true, format, globalName, platform: format === 'iife' ? 'browser' : 'node', outfile: join(tmp, out), logLevel: 'silent', loader: { '.json': 'json' } });
   return join(tmp, out);
@@ -70,7 +69,6 @@ const { SCREENS } = await import(pathToFileURL(await bundle('functions/_lib/mcpS
 const { GUIDES, isEngineScreen } = await import(pathToFileURL(await bundle('functions/_lib/mcpHowto.ts', 'esm', 'howto.mjs')).href);
 const matcher = await esbuild.build({ entryPoints: [join(ROOT, 'src/lib/highlightMatch.ts')], bundle: true, format: 'iife', globalName: 'HL', write: false, platform: 'browser' }).then(r => r.outputFiles[0].text);
 
-// Pages that open without a record id, on The Conts' own screens; the labels to box (guide highlights first).
 const pages = new Map();
 const add = (page, label) => {
   const p = page.split('?')[0];
@@ -87,12 +85,9 @@ function demoResponse(path) {
   if (path === '/api/auth/session') return { user: DEMO_USER };
   if (path === '/api/supply-chain/engine') return { enabled: false };
   if (path === '/api/nav/badges') return {};
-  // Everything else answers 503: in the dev build a screen then shows its own design sample data (useApi's fallback:
-  // made-up names and figures), or its empty state. Guessing each endpoint's shape crashed screens instead.
   return null;
 }
 
-// Our own Vite dev server, nowhere else.
 const port = await freePort();
 const BASE = `http://127.0.0.1:${port}`;
 const vite = spawn(process.execPath, [join(ROOT, 'node_modules', 'vite', 'bin', 'vite.js'), '--host', '127.0.0.1', '--port', String(port), '--strictPort'], { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -109,7 +104,7 @@ const ctx = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: 1,
 await ctx.route('**/*', route => {
   let u;
   try { u = new URL(route.request().url()); } catch { return route.abort(); }
-  if (u.host !== `127.0.0.1:${port}`) return route.abort(); // nothing leaves this machine
+  if (u.host !== `127.0.0.1:${port}`) return route.abort();
   if (u.pathname.startsWith('/api/')) {
     const body = demoResponse(u.pathname);
     return route.fulfill(body ? { status: 200, contentType: 'application/json', body: JSON.stringify(body) }
@@ -133,7 +128,6 @@ let n = 0;
 for (const [path, labels] of pages) {
   n++;
   try {
-    // Client-side navigation, the way React Router moves between screens (a reload per page is far slower).
     await page.evaluate(p => { window.history.pushState({}, '', p); window.dispatchEvent(new PopStateEvent('popstate', { state: {} })); }, path);
     await page.waitForTimeout(800);
     await page.waitForFunction(() => {

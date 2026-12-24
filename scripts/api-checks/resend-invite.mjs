@@ -1,16 +1,3 @@
-// Re-sending invitations, staff and owner (feat/resend-invite):
-//   POST /api/users/:id/resend-invite    management only
-//   POST /api/owners/:id/resend-invite   management and operations managers
-//   POST /api/owners/:id/reset-email     management and operations managers, for an owner who already signed in
-// Checks the role gates, that only a login that never signed in can be re-invited (409 after the first sign-in), that
-// each resend really replaces the stored password and emails again (a second resend in the same hour is not swallowed
-// by notify()'s hourly de-duplication), that every send reports its delivery state, and the audit rows the screens
-// read "last invited" from.
-//
-// Run against a throwaway database and a local server (SESSION_SECRET=smoke-test-secret-not-real-0123456789):
-//   DB_URL=postgres://postgres@127.0.0.1:5432/ci API_BASE=http://localhost:8788 node scripts/api-checks/resend-invite.mjs
-// DB_URL is required: the temporary password is never returned, so rotation is checked on the stored hash.
-// It adds accounts and an owner; it does not clean up.
 import postgres from 'postgres';
 import { call, check, done } from './harness.mjs';
 
@@ -23,8 +10,6 @@ const audits = async (table, id, action) => Number((await q('SELECT count(*)::in
 const invitesLogged = async (userId) => Number((await q("SELECT count(*)::int AS n FROM notification_log WHERE template = 'account.invited' AND entity_id = $1", userId))[0].n);
 const deliveryOk = (j) => ['sent', 'queued', 'failed'].includes(j?.delivery);
 const tag = Date.now().toString().slice(-7);
-// The harness signs sessions for the seeded staff (seed.sql); a database whose demo setup changed one of them refuses
-// that session (401), which says nothing about this endpoint, so that role is skipped and named.
 const ROLES = [];
 for (const role of ['operations_manager', 'operations_staff', 'finance_admin', 'housekeeper', 'technician']) {
   if ((await call('GET', '/api/auth/session', undefined, role)).status === 401) console.log(`skip ${role}: its test session is not valid on this database`);
@@ -32,7 +17,6 @@ for (const role of ['operations_manager', 'operations_staff', 'finance_admin', '
 }
 const refusedRoles = ROLES.filter(r => r !== 'operations_manager');
 
-/* ------------------------------- staff ------------------------------- */
 let r = await call('POST', '/api/users', { fullName: `Resend Staff ${tag}`, email: `resend.staff.${tag}@example.com`, role: 'operations_staff' });
 check('staff: invite created (201) and reports delivery', r.status === 201 && deliveryOk(r.json), r.text);
 const staffId = r.json?.id;
@@ -70,7 +54,6 @@ check('staff: and the working password is untouched', (await hashOf(staffId)) ==
 r = await call('POST', '/api/users/does-not-exist/resend-invite', {});
 check('staff: unknown account 404', r.status === 404, r.text);
 
-/* ------------------------------- owner ------------------------------- */
 r = await call('POST', '/api/owners', { displayName: `Resend Owner ${tag}`, email: `resend.owner.${tag}@example.com` });
 check('owner: created', r.status === 201, r.text);
 const ownerId = r.json?.id;

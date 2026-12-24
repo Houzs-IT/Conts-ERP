@@ -1,4 +1,3 @@
-// node --test scripts/notion-import/notion-import.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -206,7 +205,6 @@ test("buildSql: deterministic, upsert-only, refuses unsafe input", () => {
   }
   assert.match(a[0].sql, /p\.updated_at is not distinct from p\.created_at/);
   assert.match(a[1].sql, /t\.updated_at = t\.created_at/);
-  // an imported project starts on its earliest Notion date, not the import day; the start only moves earlier
   assert.match(a[4].sql, /start_dates_moved_earlier/);
   assert.match(a[4].sql, /first_seen\.day < p\.start_date/);
   assert.throws(() => buildSql(mapExport(fixture()), { companyId: "1; drop" }));
@@ -323,20 +321,16 @@ test("mapExport + buildSql: dated key passes from the Unit Key Record list", () 
   assert.match(b.ref, /^notion:h:[0-9a-f]{16}$/);
   assert.equal(b.movedOn, "2026-08-12", "no date in the title: the day it was created");
   assert.equal(m.report.skipped.keyRecords.length, 2);
-  // two passes with the same title (same unit and day): two refs, the same ones whatever order the rows come in
   const g = fixture();
   const second = { ...f.keyRecords[0], "Pass Person": "JIA XIN", "Receive Person": "Alex", "Created time": "August 21, 2026 7:00 PM" };
   g.keyRecords = [f.keyRecords[0], second];
   const refs = mapExport(g).keyHistory.map((k) => k.ref);
   assert.equal(new Set(refs).size, 2);
-  // the title says 10 Aug, but the record was made on 21 Aug: the pass is dated 21 Aug
   assert.equal(mapExport(g).keyHistory[1].movedOn, "2026-08-21");
   g.keyRecords = [second, f.keyRecords[0]];
   assert.deepEqual(mapExport(g).keyHistory.map((k) => k.ref).sort(), [...refs].sort());
-  // the same pass written twice in Notion is kept once
   g.keyRecords = [f.keyRecords[0], { ...f.keyRecords[0] }];
   assert.equal(mapExport(g).keyHistory.length, 1);
-  // a holder line only when the key log does not already end with that person
   assert.match(buildSql(m)[0].sql, /d\.key_holder_id is distinct from \(select k\.to_person_id from project_key_moves k/);
   const chunks = buildSql(m);
   const kh = chunks.find((c) => c.name === "05_key_history.sql");

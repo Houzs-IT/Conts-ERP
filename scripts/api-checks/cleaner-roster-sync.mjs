@@ -1,11 +1,6 @@
-// A cleaner login that is not on the roster yet still shows in every cleaner picker (QC, 17 Oct 2026: the Add
-// cleaning job dialog listed nobody on the demo data). Run against a local server on a demo database
-// (node scripts/dev-pglite.mjs):
-//   API_BASE=http://127.0.0.1:8797 SESSION_SECRET=<.dev.vars> node scripts/api-checks/cleaner-roster-sync.mjs
-// Adds one external cleaning job per run; leaves Nurul active on the roster.
 import { call, check, done } from './harness.mjs';
 
-const NURUL = '11111111-1111-4111-8111-000000000005'; // housekeeper login in the demo data
+const NURUL = '11111111-1111-4111-8111-000000000005';
 const today = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
 const mine = (list) => (list.json?.data ?? []).filter(c => c.userId === NURUL);
 
@@ -23,7 +18,6 @@ const board = await call('GET', `/api/housekeeping/board?date=${today}`);
 const row = [...(board.json?.rows ?? []), ...(board.json?.external ?? [])].find(r => r.id === made.json?.id);
 check('the board shows her on that job', row?.cleaners?.[0]?.cleanerId === nurul?.id, JSON.stringify(row?.cleaners));
 
-// Taken off the roster: she stays off (the sync only adds logins no roster entry links to).
 const off = await call('PATCH', `/api/housekeeping/cleaners/${nurul?.id}`, { isActive: false });
 check('take her off the roster: 200', off.status === 200, off.text);
 const activeAfter = await call('GET', '/api/housekeeping/cleaners?active=1');

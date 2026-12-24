@@ -1,7 +1,4 @@
 #!/usr/bin/env node
-/** Generates a password hash in the same format functions/_lib/auth.ts verifies.
- *  Usage: node scripts/hash-password.mjs "YourPassword1"
- *  Paste the output into scripts/seed-d1.sql in place of REPLACE_WITH_HASH. */
 
 import { webcrypto as crypto } from 'node:crypto';
 

@@ -1,17 +1,3 @@
-// Demo data for the Cleaning and Maintenance screens, so the owner can walk the whole flow (assign a building,
-// guest left, photos and videos, complete, report damage, repair window, approval, done) on real units.
-//
-//   node scripts/demo-ops-seed.mjs --db=<postgres url> | --env-file=<file>              list what it would add (changes nothing)
-//   node scripts/demo-ops-seed.mjs ... --apply --confirm=<target>                        add it (idempotent: re-running changes nothing)
-//   node scripts/demo-ops-seed.mjs ... --remove --apply --confirm=<target>               take every demo row out again
-//
-// <target> is the Supabase project ref the script prints, or "local" for a database on 127.0.0.1 / localhost.
-// Every row it writes is marked: "[Demo]" at the start of the title, and an id starting "demo-ops-". It writes
-// cleans for today and tomorrow on units that really have a guest leaving (so the check-out / check-in times are
-// real), three repair jobs and one repair window. It never touches bookings, owners or money.
-// --remove deletes the demo cleans and jobs and anything hanging off them: their checklist ticks, repair windows,
-// uploaded file records, and the expenses that completing them raised. It cannot undo a booking that was moved
-// to Checked out by pressing "Guest left" on a demo clean, and files already in storage stay there (unlinked).
 import { readFileSync } from 'node:fs';
 import postgres from 'postgres';
 
@@ -52,7 +38,6 @@ if (REMOVE) {
   await sql.begin(async (tx) => {
     await tx`delete from expenses where task_id like ${DEMO} or maintenance_id like ${DEMO}`;
     await tx`delete from documents where task_id like ${DEMO} or maintenance_id like ${DEMO}`;
-    // Damage reported from a demo clean became a job of its own: it goes too.
     await tx`delete from expenses where maintenance_id in (select id from maintenance_issues where source_task_id like ${DEMO})`;
     await tx`delete from documents where maintenance_id in (select id from maintenance_issues where source_task_id like ${DEMO})`;
     await tx`delete from maintenance_issues where id like ${DEMO} or source_task_id like ${DEMO}`;
@@ -64,7 +49,6 @@ if (REMOVE) {
   await sql.end(); process.exit(0);
 }
 
-// Guests really leaving today and tomorrow, at most one per unit, spread over buildings.
 const leaving = await sql`
   select r.id, r.unit_id, r.check_out, coalesce(nullif(r.check_out_time, ''), '11:00') as out_time, u.unit_number, p.id as building, p.name as building_name,
          (select coalesce(nullif(n.check_in_time, ''), '15:00') from reservations n where n.unit_id = r.unit_id and n.check_in = r.check_out and n.id <> r.id
@@ -78,7 +62,6 @@ const pickDay = (day, n) => {
   const rows = leaving.filter((r) => r.check_out === day);
   const byBuilding = new Map();
   for (const r of rows) { if (!byBuilding.has(r.building)) byBuilding.set(r.building, []); byBuilding.get(r.building).push(r); }
-  // Two buildings with several units each, so "Assign whole building" has something to do.
   return [...byBuilding.values()].sort((a, b) => b.length - a.length).slice(0, 2).flatMap((g) => g.slice(0, Math.ceil(n / 2))).slice(0, n);
 };
 const todayStays = pickDay(today, 6), tomorrowStays = pickDay(tomorrow, 4);
@@ -94,12 +77,10 @@ const tasks = [...todayStays, ...tomorrowStays].map((r, i) => {
     due_at: r.next_in ? `${r.check_out}T${r.next_in}:00+08:00` : null, next_guest_at: r.next_in ? `${r.check_out}T${r.next_in}:00+08:00` : null,
     state: 'open', cleaner_id: null, assignee_id: null,
   };
-  // Today: the first two have a cleaner, the rest are left for "Assign whole building" and Auto-assign.
   if (r.check_out === today && i < 2 && cleaners[i]) { t.cleaner_id = cleaners[i].id; t.assignee_id = cleaners[i].user_id; t.state = 'assigned'; }
   return t;
 });
 
-// Repairs on three of today's demo units (or any units when there are no departures).
 const repairUnits = todayStays.length >= 3 ? todayStays.map((r) => r.unit_id)
   : (await sql`select id from units order by unit_number limit 3`).map((u) => u.id);
 const issues = [

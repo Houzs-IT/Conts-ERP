@@ -1,13 +1,3 @@
-// Owner statements against the owner's own workbook: runs the statement computation (functions/_lib/ownerStatement.ts)
-// on the imported data and compares it, unit by unit and month by month, with what the workbook paid.
-//   - 整体报告 (the August report): income, cleaning, utilities, additional deductions, miscellaneous charges, payout
-//   - OWNER PAYOUT: every unit's payout for every month the workbook has
-//   - the owner's sample Owner Income Report (September, one unit): every line, and its year-to-date page
-// Prints figures and unit numbers only (#1, #2 ...), never an owner, a guest or a unit name.
-//
-// Run: 1. BIGDATA_PORT=55453 node scripts/api-checks/hostplatform-import.mjs <data folder> --serve   (leave it running)
-//      2. BIGDATA_PORT=55453 node scripts/api-checks/owner-statements-workbook.mjs <data folder> [--detail]
-// The data folder (listing.csv, res-*.csv, airbnb-orders.xlsx) holds personal data: keep it outside the repository.
 import { readFileSync, readdirSync, writeFileSync, mkdtempSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -19,7 +9,6 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const dir = process.argv[2];
 if (!dir) { console.error('Usage: node scripts/api-checks/owner-statements-workbook.mjs <data folder> [--detail]'); process.exit(2); }
 const detail = process.argv.includes('--detail');
-// --ids prints the workbook unit id instead of #n (unit codes only, for working on this file; never paste the output anywhere).
 const ids = process.argv.includes('--ids');
 const PORT = Number(process.env.BIGDATA_PORT ?? 55433);
 
@@ -39,14 +28,12 @@ const check = (name, ok, more = '') => { if (!ok) fails++; console.log(`${ok ? '
 const rm = sen => (sen / 100).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const sen = v => (typeof v === 'number' ? M.roundSen(v * 100) : null);
 
-/* ---------- the workbook ---------- */
 const xlsx = readdirSync(dir).find(f => /\.xlsx$/i.test(f));
 const wb = await M.readXlsx(readFileSync(join(dir, xlsx)), ['整体报告', 'OWNER PAYOUT', '月度拆分']);
 const report = M.sheetObjects(wb.sheets['整体报告'], 1, '整体报告').filter(r => /-/.test(String(r['LONG TERM'] ?? '')) && typeof r['OWNER PAYOUT'] === 'number');
 const payoutRows = M.sheetObjects(wb.sheets['OWNER PAYOUT'], 1, 'OWNER PAYOUT');
 const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP'];
 
-/* ---------- the database ---------- */
 const db = postgres(`postgres://postgres@127.0.0.1:${PORT}/postgres`, { max: 1, onnotice: () => {}, connection: { search_path: 'pos' } });
 const numbered = s => { let i = 0; return s.replace(/\?/g, () => `$${++i}`); };
 const q = (s, ...a) => db.unsafe(numbered(s), a);
@@ -68,7 +55,6 @@ const numberOf = new Map();
 const wbIdOf = new Map();
 const tag = id => { if (ids && wbIdOf.has(id)) return wbIdOf.get(id); if (!numberOf.has(id)) numberOf.set(id, numberOf.size + 1); return `#${numberOf.get(id)}`; };
 
-/* ---------- 1. August, line by line (整体报告) ---------- */
 const fields = [['income', 'TOTAL REVENUE', m => m.gross], ['cleaning', 'ALL CLEANING TOTAL', m => m.deductionGroups.filter(g => g.category.startsWith('cleaning')).reduce((n, g) => n + g.amount, 0)],
   ['utilities', 'UTILITIES', m => m.deductionGroups.filter(g => ['electricity', 'water', 'internet', 'sewerage'].includes(g.category)).reduce((n, g) => n + g.amount, 0)],
   ['additional', 'ADDITIONAL DEDUCTION', m => m.deductionGroups.find(g => g.category === 'additional').amount],
@@ -101,10 +87,6 @@ if (detail) for (const r of augRows) {
   if (bad.length) console.log(`   ${tag(r.unit)} (${r.kind}) ${bad.map(([k, v]) => `${k} ${rm(v.got)} vs ${rm(v.want)}`).join('; ')}`);
 }
 
-/* ---------- 1b. Income against the workbook's own night split (月度拆分, the sheet 订单合计月份 sums) ---------- */
-// 整体报告 is a frozen copy taken from a fuller order list than this file's 订单数据; 月度拆分 is the same rule
-// (金额 x nights in the month / nights) applied to the orders this file holds. Where a unit's orders are all here,
-// the computed income must equal the split sheet's sum.
 {
   const split = new Map();
   for (const r of M.sheetObjects(wb.sheets['月度拆分'], 1, '月度拆分')) {
@@ -125,7 +107,6 @@ if (detail) for (const r of augRows) {
   check('income: the night split reproduces 月度拆分 for at least 80% of unit-months', (same + sen1) / (n || 1) >= 0.8, `${same + sen1} of ${n}`);
 }
 
-/* ---------- 2. Every month's payout (OWNER PAYOUT) ---------- */
 let pay = { exact: 0, sen1: 0, off: 0 }, payUnits = 0;
 const offByMonth = {}, perMonth = {};
 const offRows = [];
@@ -150,7 +131,6 @@ console.log(`   within 1 sen by month: ${MONTHS.map(c => `${c} ${perMonth[c]?.ok
 console.log('   (the workbook file holds no bookings before March 2026, so January to March cannot be rebuilt from it)');
 if (detail) for (const o of offRows) console.log(`   ${tag(o.unit)} ${o.col}: ${rm(o.got)} vs ${rm(o.want)} (diff ${rm(o.got - o.want)}; income ${rm(o.m.gross)}, deductions ${rm(o.m.deductions)}, ${o.m.terms.basis} ${o.m.terms.source})`);
 
-/* ---------- 3. The owner's sample Owner Income Report, September ---------- */
 const sampleUnit = match('TRION-A3503A')?.unit;
 check('sample unit found', !!sampleUnit);
 if (sampleUnit) {
@@ -170,19 +150,15 @@ if (sampleUnit) {
     const f = v => (kind === 'n' ? String(v) : kind === 'p' ? `${(v / 100).toFixed(2)}%` : rm(v));
     console.log(`   ${want === got ? 'same' : 'DIFF'}  ${name.padEnd(26)} ${f(want).padStart(10)} ${f(got).padStart(10)}${want === got ? '' : `  (${kind ? got - want : rm(got - want)})`}`);
   }
-  // What must hold whatever the data: the rule's arithmetic on this unit.
   check('sample: misc charge = RM 100 x occupancy', g('misc').amount === M.roundSen(10000 * sep.nights / 30), rm(g('misc').amount));
   check('sample: occupancy 29 of 30 nights', sep.nights === 29);
   check('sample: 15% to operator', sep.ownerPct === 85, String(sep.ownerPct));
   check('sample: lines add up', sep.gross - sep.deductions === sep.net && sep.net - sep.operatorShare === sep.payoutBeforeAdjustments && sep.payoutBeforeAdjustments + sep.adjustmentsTotal === sep.netPayout);
   check('sample: the O2 line is the September maintenance fee', sep.adjustmentsTotal === -42394, rm(sep.adjustmentsTotal));
-  // The workbook file ends before the September cleaning records (清洁记录 stops at 31 Aug), the September Wi-Fi bill
-  // and the RM 640 additional deduction were entered, so those three lines cannot be rebuilt from it; the bills it has must match.
   for (const c of ['electricity', 'water', 'sewerage']) check(`sample: ${c} as on the report`, g(c).amount === { electricity: 60195, water: 4979, sewerage: 0 }[c], rm(g(c).amount));
   const missing = ['cleaning_basic', 'cleaning_deep', 'internet', 'additional'].filter(c => g(c).amount === 0);
   console.log(`   not in the workbook file for September: ${missing.join(', ') || 'none'}`);
 
-  // Year to date, Jan-Aug: GROSS INCOME / EXPENSE DEDUCTION / GROSS DEDUCTION (operator) / NET INCOME (payout before O2).
   const ytd = [[645906, 123344, 78384, 444178], [511898, 150860, 54156, 306882], [484702, 147226, 50621, 286855], [493122, 200542, 43887, 248693],
     [561378, 156329, 60757, 344292], [462701, 142273, 48064, 272364], [526405, 143870, 57381, 325154], [558036, 163815, 59133, 335088]];
   console.log('\n   Year to date (PDF page 2) vs computed, income / deduction / operator / net income:');
@@ -194,15 +170,11 @@ if (sampleUnit) {
     if (same) ytdExact++;
     console.log(`   ${MONTHS[i]} ${same ? 'same' : 'DIFF'}  ${w.map(rm).join(' / ')}   |   ${got.map(rm).join(' / ')}`);
   });
-  // January to March: the file has no bookings, so income (and the occupancy-scaled miscellaneous charge) is missing.
   check('sample: year-to-date Apr-Aug deductions as on the report', ytd.slice(3).every((w, i) => byMonth.get(`2026-${String(i + 4).padStart(2, '0')}`).get(sampleUnit.id).deductions === w[1]));
   check('sample: year-to-date Apr-Aug within 2 sen on every figure', ytd.slice(3).every((w, i) => { const m = byMonth.get(`2026-${String(i + 4).padStart(2, '0')}`).get(sampleUnit.id); return [m.gross, m.deductions, m.operatorShare, m.payoutBeforeAdjustments].every((v, j) => Math.abs(v - w[j]) <= 2); }));
   console.log(`   ${ytdExact} of 8 months identical on all four figures`);
 }
 
-/* ---------- 4. The rule on the sample's own figures ---------- */
-// Feeds the September report's inputs (income 4,998.81 over 29 nights, its deductions and O2 line) through the same
-// computation, so the arithmetic is checked independently of what the workbook file holds.
 {
   const unit = { id: 'u', owner_id: 'o', owner_name: 'x', unit_number: 'A', unit_code: null, property_name: 'B', address: null, package: 'Package A', term: 'Short term',
     split_kind: 'Profit share', split_value: 85, unit_misc: 1, contract_id: null, model: null, management_fee_pct: null, grr_amount: null, starts_on: null, ends_on: null,
@@ -220,7 +192,6 @@ if (sampleUnit) {
   check('rule: misc charge 96.67 and occupancy 96.67%', m.deductionGroups.find(g => g.category === 'misc').amount === 9667 && Math.round(m.occupancy * 10000) === 9667);
 }
 
-/* ---------- 5. One unit-month per contract type, August ---------- */
 {
   const cases = [['TRION-A3503A', 'profit share 85/15 ("15% to operator")'], ['AGILE-C3713A', 'profit share 75/20/5'], ['STAR-14510', 'profit share 85/10/5'],
     ['ARTE-MK20915', 'profit share with a monthly floor (GRR 2,200)'], ['SKYLINE-D1505', 'Package D, minimum prorated from 7 Aug'], ['SKYLINE-A1811', 'Package D above its minimum'],
@@ -235,7 +206,6 @@ if (sampleUnit) {
   }
 }
 
-/* ---------- gates ---------- */
 const total = augUnits || 1;
 check(`August payouts: at least 85% within 1 sen of 整体报告 (${tally.payout.exact + tally.payout.sen1} of ${augUnits})`, (tally.payout.exact + tally.payout.sen1) / total >= 0.85);
 check(`August deductions: cleaning, utilities, misc within 1 sen for at least 90% of units`, ['cleaning', 'utilities', 'misc'].every(k => (tally[k].exact + tally[k].sen1) / total >= 0.9),

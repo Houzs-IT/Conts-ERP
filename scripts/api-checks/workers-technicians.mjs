@@ -1,9 +1,3 @@
-// Technicians roster (PR #365), end to end: the list, app access, jobs linked to the entry and reaching the phone app.
-//
-// Run on a throwaway database only (it adds accounts, cleaners, technicians and jobs):
-//   node scripts/dev-pglite.mjs   (leave running), a local server on it (wrangler pages dev dist with
-//   CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE pointing at it), then
-//   API_BASE=http://localhost:8788 DB_URL=postgres://pos_app:local@127.0.0.1:55441/postgres node scripts/api-checks/workers-technicians.mjs
 import { createHmac } from 'node:crypto';
 import { readFileSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -16,7 +10,6 @@ const DB_URL = process.env.DB_URL ?? 'postgres://pos_app:local@127.0.0.1:55441/p
 const SECRET = process.env.SESSION_SECRET
   ?? (existsSync(join(ROOT, '.dev.vars')) ? /SESSION_SECRET\s*=\s*"?([^"\r\n]+)"?/.exec(readFileSync(join(ROOT, '.dev.vars'), 'utf8'))?.[1] : undefined);
 if (!SECRET) { console.error('Set SESSION_SECRET (or add it to .dev.vars).'); process.exit(2); }
-// PGlite serves one connection at a time: open and close one per query.
 const db = async (text, ...values) => {
   const c = postgres(DB_URL, { max: 1, onnotice: () => {}, connection: { search_path: 'pos' } });
   try { return await c.unsafe(text, values); } finally { await c.end({ timeout: 5 }); }
@@ -39,13 +32,11 @@ async function call(who, method, path, body) {
 await db(`INSERT INTO users (id, email, full_name, password_hash, role, must_change_password, is_active, created_at, updated_at)
   VALUES ('test-ops-staff', 'opsstaff@local.test', 'Ops Staff Test', 'x', 'operations_staff', 0, 1, now()::text, now()::text) ON CONFLICT DO NOTHING`);
 const byRole = async role => (await db(`SELECT id, email, full_name, role FROM users WHERE role = $1 AND is_active = 1 ORDER BY created_at LIMIT 1`, role))[0];
-// Office people are found by department and position: the operations manager and finance admin roles are retired (0146).
 const byPlace = async (dept, pos) => (await db(`SELECT u.id, u.email, u.full_name, u.role FROM users u JOIN departments d ON d.id = u.department_id
   JOIN positions p ON p.id = u.position_id WHERE d.name = $1 AND p.name = $2 AND u.is_active = 1 ORDER BY u.created_at LIMIT 1`, dept, pos))[0];
 const mgmt = await byRole('management'), opsMgr = await byPlace('Operations', 'Operations Manager'), opsStaff = await byPlace('Operations', 'Operations Staff'), finance = await byPlace('Finance', 'Finance Admin');
 const HAFIZ = '11111111-1111-4111-8111-000000000006';
 const [unit0] = await db(`SELECT id FROM units ORDER BY id LIMIT 1`);
-// A fresh job with no owner approval: one waiting for the owner is kept out of the phone app on purpose.
 const job = { id: (await call(opsMgr, 'POST', '/api/maintenance/issues', { unitId: unit0.id, title: `Door ${Date.now()}`, category: 'furniture' })).json.id };
 check('fresh job made', !!job.id, job);
 
@@ -54,7 +45,6 @@ const hafiz = r.json.data?.find(t => t.userId === HAFIZ);
 check('picker: list entries with id, kind and login', r.status === 200 && hafiz?.kind === 'in_house' && hafiz.id && r.json.data.some(t => t.kind === 'contractor' && t.name === 'Ah Seng Plumbing'), r.json);
 r = await call(opsMgr, 'GET', '/api/maintenance/technicians?all=1');
 check('whole list: office link shows its role', r.status === 200 && r.json.data.some(t => t.name === 'Aina Zulkifli' && t.loginRole === 'operations_staff'), r.json);
-// The Finance department has View on Operations (migration 0145): it reads the list but cannot change it.
 r = await call(finance, 'GET', '/api/maintenance/technicians?all=1');
 check('finance reads the list (View on Operations)', r.status === 200, r);
 r = await call(finance, 'POST', '/api/maintenance/technicians', { name: 'Finance should not add this', employmentType: 'outsourced' });
@@ -123,7 +113,6 @@ const newJob = r.json?.id;
 [m] = newJob ? await db(`SELECT technician_id, assignee_user_id FROM maintenance_issues WHERE id = $1`, newJob) : [null];
 check('a new job is linked to the list entry and login', r.status === 201 && m?.technician_id === hafiz.id && m.assignee_user_id === HAFIZ, { r, m });
 
-// Cleaners use the same shared code: still works.
 r = await call(opsStaff, 'POST', '/api/housekeeping/cleaners', { name: `Cleaner ${stamp}`, employmentType: 'internal' });
 r = await call(opsMgr, 'POST', `/api/housekeeping/cleaners/${r.json.id}/access`, {});
 check('cleaners and technicians share one ID series', r.status === 200 && Number(r.json.employeeId.slice(4)) > Number(employeeId.slice(4)), r);

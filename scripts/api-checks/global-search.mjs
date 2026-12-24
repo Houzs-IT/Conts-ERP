@@ -1,13 +1,3 @@
-// The one search box (owner, 3 Nov 2026: "search any keyword - customer name, project name, etc."): GET /api/search finds
-// rental and supply chain records of every kind, with phone and document numbers typed any way, and each person finds
-// only the kinds their access opens. Also the Service Cases list search by project, and the engine's refusal of a
-// statement that is not its own. Writes "GS<run>" records into the database it is pointed at, so localhost only.
-//
-//   a local Postgres built by scripts/ci-api-db.mjs (PGlite will not do: one session, one search_path, so the engine's users
-//   and Property OS's users collide)
-//   engine: wrangler dev in engine/backend, CONTS_SSO_SECRET in its .dev.vars
-//   Property OS: wrangler pages dev dist, SCM_ENGINE_API at that engine and SCM_ENGINE_SSO_SECRET the same secret in .dev.vars
-//   DB_URL=postgres://postgres@127.0.0.1:5432/ci API_BASE=http://localhost:18794 ENGINE=http://127.0.0.1:18793 node scripts/api-checks/global-search.mjs
 import { readFileSync } from 'node:fs';
 import { createHmac } from 'node:crypto';
 import postgres from 'postgres';
@@ -25,7 +15,6 @@ const phone = `+60 12-${digits.slice(0, 3)} ${digits.slice(3)}`;
 const phoneLocal = `012${digits}`;
 const uuid = async () => (await sql`select gen_random_uuid() as id`)[0].id;
 
-/* ---------- a project and one record of every supply chain kind ---------- */
 let by = (await sql`select id from scm.staff limit 1`)[0]?.id;
 if (!by) {
   by = await uuid();
@@ -58,7 +47,6 @@ const assrNo = `ASSR/${tag}-9`;
 const [{ id: caseId }] = await sql`insert into public.assr_cases (assr_no, doc_no, stage, customer_name, phone, complaint_issue, project_id)
   values (${assrNo}, ${so}, 'new', ${`Tan ${tag} Ling`}, ${phoneLocal}, 'Cabinet door loose', ${projectId}) returning id`;
 
-/* ---------- VOs, delivery returns, consignment and stock documents ---------- */
 const [{ id: voId }] = await sql`insert into scm.so_amendments (so_doc_no, amendment_no, reason, requested_by) values (${so}, ${`VO-${tag}-1`}, 'Add a kitchen island', ${by}) returning id`;
 const returnNo = `DR-${tag}-1`;
 const [{ id: returnId }] = await sql`insert into scm.delivery_returns (return_number, do_doc_no, debtor_name, phone, reason, created_by) values (${returnNo}, ${dn}, ${`Tan ${tag} Ling`}, ${phone}, 'Door scratched', ${by}) returning id`;
@@ -82,7 +70,6 @@ const takeNo = `TK-${tag}-1`;
 const [{ id: takeId }] = await sql`insert into scm.stock_takes (take_no, warehouse_id) values (${takeNo}, ${whA}) returning id`;
 const adjustCode = `ADJ-${tag}`;
 await sql`insert into scm.inventory_movements (movement_type, warehouse_id, item_code, product_name, qty, source_doc_type, reason_code) values ('ADJUSTMENT', ${whA}, ${adjustCode}, ${`${tag} Hinge`}, -2, 'ADJUSTMENT', 'DAMAGED')`;
-// A goods movement that is not an adjustment never shows as one.
 await sql`insert into scm.inventory_movements (movement_type, warehouse_id, item_code, qty, source_doc_type) values ('IN', ${whA}, ${`IN-${tag}`}, 2, 'GRN')`;
 
 const search = async (q, role = 'management', extra = '') => {
@@ -91,7 +78,6 @@ const search = async (q, role = 'management', extra = '') => {
 };
 const has = (hits, kind, re) => hits.some(h => h.kind === kind && (!re || re.test(h.label)));
 
-/* ---------- every kind, by a keyword ---------- */
 let r = await search(tag);
 check('the box answers with a list', r.status === 200 && Array.isArray(r.json), r.text.slice(0, 200));
 check('no notice: the engine answered', !has(r.hits, 'notice'), JSON.stringify(r.hits.filter(h => h.kind === 'notice')));
@@ -122,7 +108,6 @@ check('words in any order, any case, across fields find the project', has(r.hits
 r = await search(`Tan ${tag}`);
 check('a customer name finds the project, order and case together', has(r.hits, 'project') && has(r.hits, 'sales_order') && has(r.hits, 'service_case'), JSON.stringify(r.hits.map(h => h.kind)));
 
-/* ---------- numbers typed any way ---------- */
 for (const typed of [phoneLocal, `012-${digits.slice(0, 3)} ${digits.slice(3)}`, `+60 12 ${digits}`, `60 12${digits}`]) {
   r = await search(typed);
   check(`phone typed "${typed}" finds the project, the service case and the delivery return`, has(r.hits, 'project') && has(r.hits, 'service_case') && has(r.hits, 'delivery_return'), JSON.stringify(r.hits.map(h => h.kind)));
@@ -134,7 +119,6 @@ for (const [typed, kind] of [[so.replaceAll('-', ''), 'sales_order'], [so.replac
   check(`document number typed "${typed}" finds the ${kind}`, has(r.hits, kind), JSON.stringify(r.hits.map(h => h.kind)));
 }
 
-/* ---------- rental records ---------- */
 const unit = (await sql`select u.id, u.unit_number, p.name from pos.units u join pos.properties p on p.id = u.property_id where u.unit_number ~ '[-]' order by u.unit_number limit 1`)[0];
 const anyUnit = unit ?? (await sql`select u.id, u.unit_number, p.name from pos.units u join pos.properties p on p.id = u.property_id limit 1`)[0];
 r = await search(anyUnit.name);
@@ -149,7 +133,6 @@ await sql`insert into pos.maintenance_issues (id, unit_id, title, reported_at, c
 r = await search(`${tag} tap`);
 check('a maintenance job is found and opens the job', has(r.hits, 'maintenance') && r.hits.find(h => h.kind === 'maintenance').target === `/operations/maintenance?id=${jobId}`, JSON.stringify(r.hits));
 
-/* ---------- cleaning jobs, expenses, utility bills ---------- */
 const stamp = now.slice(0, 10);
 const month = stamp.slice(0, 7);
 const guestPhoneDigits = String(Date.now() + 7).slice(-7);
@@ -200,14 +183,12 @@ check('finance finds expenses and bills', has(r.hits, 'expense') && has(r.hits, 
 r = await search(tag, 'operations_staff');
 check('operations staff find cleaning jobs, not expenses or bills', has(r.hits, 'cleaning') && !has(r.hits, 'expense') && !has(r.hits, 'bill'), JSON.stringify([...new Set(r.hits.map(h => h.kind))]));
 
-/* ---------- See all ---------- */
 for (let i = 0; i < 7; i++) await sql`insert into scm.suppliers (id, code, name) values (${await uuid()}, ${`SP${tag}${i}`}, ${`${tag} Glass ${i}`})`;
 r = await search(`${tag} Glass`);
 check('six of a kind are sent when there are more (the box shows five, then See all)', r.hits.filter(h => h.kind === 'supplier').length === 6, r.hits.length);
 r = await search(`${tag} Glass`, 'management', '&kind=supplier');
 check('See all lists them all, and that kind alone', r.hits.filter(h => h.kind === 'supplier').length === 7 && r.hits.every(h => h.kind === 'supplier'), JSON.stringify(r.hits.map(h => h.kind)));
 
-/* ---------- each person finds only what they may open ---------- */
 r = await search(tag, 'housekeeper');
 check('a cleaner is refused', r.status === 403, r.status);
 r = await search(tag, 'technician');
@@ -220,7 +201,6 @@ if (owner) {
 const pos = (await sql`select position_id, department_id from pos.users where email = 'weiwen@theconts.com'`)[0];
 const setLevel = (key, level) => call('PUT', '/api/users/access', { changes: [{ scope: 'position', scopeId: pos.position_id, key, level }] });
 const sleep = ms => new Promise(ok => setTimeout(ok, ms));
-// Operations sits on The Conts side, which closes the supply chain; for this check it works on both, put back below.
 const [sides] = await sql`select d.side as department, u.side as person from pos.users u join pos.departments d on d.id = u.department_id where u.email = 'weiwen@theconts.com'`;
 await sql`update pos.departments set side = 'both' where id = ${pos.department_id}`;
 await sql`update pos.users set side = 'both' where email = 'weiwen@theconts.com'`;
@@ -251,7 +231,6 @@ for (const k of ['scSales', 'scProcurement', 'scInvoices', 'serviceCases', 'proj
 await sql`update pos.departments set side = ${sides.department} where id = ${pos.department_id}`;
 await sql`update pos.users set side = ${sides.person} where email = 'weiwen@theconts.com'`;
 
-/* ---------- the engine takes only its own statement ---------- */
 const secret = readFileSync(new URL('../../engine/backend/.dev.vars', import.meta.url), 'utf8').match(/^CONTS_SSO_SECRET\s*=\s*"?([^"\r\n]+)"?/m)?.[1];
 const b64 = (v) => Buffer.from(v).toString('base64url');
 const statement = (payload, key = secret) => { const body = b64(JSON.stringify(payload)); return `${body}.${createHmac('sha256', key).update(body).digest('base64url')}`; };
@@ -265,7 +244,6 @@ check('a sign-on statement: refused', (await ask(statement({ email, name: 'x', r
 check('the wrong secret: refused', (await ask(statement({ aud: 'search', email, access, exp: Date.now() + 30_000 }, 'y'.repeat(64)))).status === 401);
 const okRes = await ask(statement({ aud: 'search', email, access, exp: Date.now() + 30_000 }));
 check('its own statement: answered', okRes.status === 200, okRes.status);
-// Consignment is switched off on Property OS's side only; the engine is ready for the day it comes back.
 const reads = await (await fetch(`${ENGINE}/api/conts-search`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-conts-search': statement({ aud: 'search', email, access, exp: Date.now() + 30_000 }) }, body: JSON.stringify({ q: tag, limit: 20 }) })).json();
 for (const [kind, path] of [
   ['consignment_order', `/scm/consignment-orders/${coNo}`], ['consignment_note', `/scm/consignment-notes/${cnId}`], ['consignment_return', `/scm/consignment-returns/${crId}`],
@@ -280,7 +258,6 @@ const closedAnswer = await (await fetch(`${ENGINE}/api/conts-search`, { method: 
 check('the engine reads no consignment kind for someone without that area', !closedAnswer.hits?.some(h => /consignment/.test(h.kind)), JSON.stringify(closedAnswer.hits?.map(h => h.kind)));
 check('no account yet: says so, and Property OS signs on first', (await ask(statement({ aud: 'search', email: `nobody-${run}@theconts.com`, access, exp: Date.now() + 30_000 }))).status === 409);
 
-/* ---------- the Service Cases list finds a case by its project ---------- */
 const session = await call('POST', '/api/supply-chain/engine-session');
 const listed = async (q) => {
   const res = await fetch(`${ENGINE}/api/assr?search=${encodeURIComponent(q)}`, { headers: { authorization: `Bearer ${session.json?.token}` } });

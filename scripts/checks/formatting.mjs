@@ -1,6 +1,3 @@
-// Dates, times, money and counts are formatted only in src/lib/format.ts, so every screen prints
-// "16/09/2026", "14:06", "RM 1,250.00" and "4,290" the same way (never "16 Sep 2026", never 2:06 pm, never RM1250).
-// Day-first numeric dates on both sides are YH's rule (11 Nov 2026), replacing year-first (3 Nov 2026).
 import { runCheck, runIfMain, srcFiles, stripComments, lineHits } from './_lib.mjs';
 
 const PATTERNS = [

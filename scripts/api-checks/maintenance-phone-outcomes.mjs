@@ -1,22 +1,9 @@
-// The phone's Report a problem, Done and Need outsource (step 5 of chew's task flow, migration 0465):
-//   - Report a problem: "I'll do it" names a kind from the job list (not Pass key, not one only a contractor does) and the
-//     job is the technician's at once; "Hand to the office" has no kind and waits for the office, keeping who handed it
-//     over (his checking pays one Check a unit a day, stage 6);
-//   - Need outsource ends his check and makes one job per kind of repair, waiting for the office to arrange a
-//     contractor, each linked to the check and reported by him (so his photos go on it); only a kind that asks for it,
-//     or a job with no kind (it becomes a Check item);
-//   - Done names the kind of a job that has none, and the helper on a "Big item + helper" job (an in-house technician,
-//     not himself);
-//   - the phone's options carry the kinds and the helpers, never a price.
-// Needs a fresh local database (scripts/dev-pglite.mjs) and DB_URL pointing at it, e.g.
-//   DB_URL=postgres://pos_app:local@127.0.0.1:55459/postgres API_BASE=http://localhost:8795 node scripts/api-checks/maintenance-phone-outcomes.mjs
 import postgres from 'postgres';
 import { call, check, done, cookieFor } from './harness.mjs';
 
 const DB_URL = process.env.DB_URL;
 if (!DB_URL || !/@(127\.0\.0\.1|localhost)[:/]/.test(DB_URL)) { console.error('Set DB_URL to the local test database.'); process.exit(2); }
 const BASE = process.env.API_BASE ?? 'http://localhost:8788';
-// PGlite serves one connection at a time: open and close one per query.
 const db = async (text, ...values) => {
   const c = postgres(DB_URL, { max: 1, onnotice: () => {}, connection: { search_path: 'pos' } });
   try { return await c.unsafe(text, values); } finally { await c.end({ timeout: 5 }); }
@@ -35,7 +22,6 @@ const photo = async (id, kind = 'after', role = TECH) => {
 };
 const report = (body, role = TECH) => call('POST', '/api/maintenance/issues', { unitId: unit.id, ...body }, role);
 
-// 0. The job list, a unit, Hafiz on the technician list, an in-house helper and a contractor.
 let r = await call('GET', '/api/maintenance/task-types');
 const kinds = Object.fromEntries((r.json?.types ?? []).map(t => [t.code, t]));
 check('the job list is ready', r.status === 200 && !!kinds.check_item && !!kinds.defect_check && !!kinds.big_item_helper && !!kinds.pest_control && !!kinds.pass_key, r.text.slice(0, 200));
@@ -48,7 +34,6 @@ await db(`INSERT INTO technicians (id, full_name, employment_type, is_active, cr
   VALUES ('tn-phone-contractor', 'Klang Plumbing Works', 'outsourced', 1, now()::text, now()::text) ON CONFLICT DO NOTHING`);
 const [hafizRow] = await db(`SELECT id FROM technicians WHERE user_id = $1 ORDER BY is_active DESC, created_at LIMIT 1`, HAFIZ);
 
-// 1. The phone's options: the kinds he may name (no Pass key, nothing only a contractor does), no price, and his helpers.
 r = await call('GET', '/api/field/repair-options', undefined, TECH);
 const codes = (r.json?.kinds ?? []).map(k => k.code);
 check('the phone is ready for the new outcomes', r.status === 200 && r.json?.ready === true, r.text.slice(0, 200));
@@ -58,7 +43,6 @@ check('and never a price', !/deptCharge|techPay|price|sen/i.test(JSON.stringify(
 const helperNames = (r.json?.helpers ?? []).map(h => h.name);
 check('his helpers: in-house technicians, not himself, not a contractor', helperNames.includes('Ah Seng') && !helperNames.includes('Hafiz Rahman') && !helperNames.includes('Klang Plumbing Works'), JSON.stringify(helperNames));
 
-// 2. "I'll do it".
 r = await report({ mine: true });
 check('"I\'ll do it" needs a job from the list', r.status === 422 && !!err(r).fields?.taskTypeId, r.text);
 r = await report({ mine: true, taskTypeId: kinds.pest_control.id, ...(kinds.pest_control.needsFreeText ? { title: 'Ants' } : {}) });
@@ -83,7 +67,6 @@ let mineList = await call('GET', '/api/field/repairs', undefined, TECH);
 const onPhone = (mineList.json?.mine ?? []).find(x => x.id === checkId);
 check('on his phone with its kind', !!onPhone && onPhone.kind?.id === kinds.check_item.id && onPhone.kind?.asksOutsource === true && !(mineList.json?.open ?? []).some(x => x.id === checkId), JSON.stringify(onPhone));
 
-// 3. "Hand to the office".
 r = await report({ handToOffice: true, title: 'Ceiling stain in the bathroom', category: 'plumbing', taskTypeId: kinds.defect_check.id });
 check('a problem handed over has no job from the list', r.status === 422 && !!err(r).fields?.taskTypeId, r.text);
 r = await report({ handToOffice: true, title: 'Ceiling stain in the bathroom', category: 'plumbing', urgency: 'normal' });
@@ -99,7 +82,6 @@ r = await call('PATCH', `/api/maintenance/issues/${handedId}`, { taskTypeId: kin
 j = await row(handedId);
 check('made a job: no longer waiting, still handed over by him', r.status === 200 && !j?.office_reason && j?.handed_over_by === HAFIZ, `${r.text} ${JSON.stringify(j)}`);
 
-// 4. Need outsource on his Check item.
 r = await call('POST', `/api/maintenance/issues/${checkId}/need-outsource`, { categories: ['plumbing'], title: 'Pipe leaking' }, TECH);
 check('not before it is started', r.status === 409 && /Start the job/.test(err(r).message ?? ''), r.text);
 r = await call('POST', `/api/maintenance/issues/${checkId}/start`, {}, TECH);
@@ -134,7 +116,6 @@ check('the office sees the check it came from', o?.officeReason === 'need_outsou
 const sheet = await call('GET', `/api/field/repairs/${checkId}`, undefined, TECH);
 check('his phone keeps what he sent as the finishing note', (sheet.json?.notes ?? []).some(n => n.done && n.note === 'Pipe leaking onto the socket'), JSON.stringify(sheet.json?.notes));
 
-// 5. Done on a "Big item + helper" job names who helped; it has no Need outsource.
 r = await report({ mine: true, taskTypeId: kinds.big_item_helper.id, ...(kinds.big_item_helper.needsFreeText ? { title: 'Move the wardrobe' } : {}) });
 const bigId = r.json?.id;
 check('(a Big item + helper job of his)', r.status === 201, r.text);
@@ -154,7 +135,6 @@ check('Done with Ah Seng: he is kept as the helper', r.status === 200 && !!j?.en
 office = (await call('GET', '/api/maintenance/issues')).json?.data ?? [];
 check('the office sees who helped', office.find(x => x.id === bigId)?.helperName === 'Ah Seng');
 
-// 6. A job with no kind (added before the job list) gets one at Done, or becomes a Check item at Need outsource.
 const oldJob = async title => {
   const res = await call('POST', '/api/maintenance/issues', { unitId: unit.id, title, category: 'aircon', urgency: 'normal', assigneeName: 'Hafiz Rahman' });
   await call('POST', `/api/maintenance/issues/${res.json?.id}/start`, {}, TECH);
@@ -177,7 +157,6 @@ r = await call('POST', `/api/maintenance/issues/${oldOutId}/need-outsource`, { c
 j = await row(oldOutId);
 check('Need outsource on a job with no kind: it becomes a Check item', r.status === 201 && j?.task_type_id === kinds.check_item.id && !!j?.ended_at, `${r.text} ${JSON.stringify(j)}`);
 
-// 7. The office ending a job (or a cleaner on the phone) is unchanged: no kind or helper asked.
 const deskId = (await call('POST', '/api/maintenance/issues', { unitId: unit.id, title: 'Door hinge', category: 'furniture', urgency: 'normal', assigneeName: 'Hafiz Rahman' })).json?.id;
 await call('POST', `/api/maintenance/issues/${deskId}/start`, {});
 r = await call('POST', `/api/maintenance/issues/${deskId}/end`, {});

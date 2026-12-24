@@ -14,8 +14,8 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SECRETS = 'C:/dev/Conts-ERP-deploy';
 const PROD_REF = 'cweomoenhsjvsxfsmiiw';
 const DB_VARS = `${SECRETS}/.dev.vars.production`;
-const ENGINE_VARS = `${SECRETS}/.dev.vars.engine-production`;   // the engine worker's secrets
-const SSO_VARS = `${SECRETS}/.dev.vars.scm-sso-production`;      // the same sign-on secret, for Property OS
+const ENGINE_VARS = `${SECRETS}/.dev.vars.engine-production`;
+const SSO_VARS = `${SECRETS}/.dev.vars.scm-sso-production`;
 const BACKEND = path.join(ROOT, 'engine/backend');
 const FRONTEND = path.join(ROOT, 'engine/frontend');
 const CONFIG = path.join(BACKEND, 'wrangler.production.toml');
@@ -32,7 +32,6 @@ const put = (file, key, value) => {
 };
 const random = () => crypto.randomBytes(32).toString('base64url');
 
-/** Runs wrangler from a folder without a shell, so nothing in an argument is re-read by one. */
 function wrangler(cwd, args, { quiet = false } = {}) {
   const bin = path.join(cwd, 'node_modules/wrangler/bin/wrangler.js');
   if (!fs.existsSync(bin)) stop(`wrangler is not installed in ${cwd} (run npm install there).`);
@@ -49,7 +48,6 @@ function adminUrl() {
   return url;
 }
 
-/** The config must name only Conts's production things. Checked before anything is sent to Cloudflare. */
 function checkConfig({ needIds = true } = {}) {
   const t = fs.readFileSync(CONFIG, 'utf8');
   const bad = [];
@@ -64,7 +62,6 @@ function checkConfig({ needIds = true } = {}) {
 }
 
 const steps = {
-  /** Database password for the engine's own role, then the five pending migrations. */
   async prepare() {
     adminUrl();
     if (!read(DB_VARS, 'SCM_ENGINE_PASSWORD')) { put(DB_VARS, 'SCM_ENGINE_PASSWORD', random()); say('Created a password for the engine\'s database role (saved in .dev.vars.production, not shown).'); }
@@ -76,7 +73,6 @@ const steps = {
     say('\nThe apply must end with "scm_engine password set." and "Applied 5." Then run: storage');
   },
 
-  /** Storage bucket, session store and database connection on Cloudflare; their ids go into the config. */
   async storage() {
     checkConfig({ needIds: false });
     const admin = adminUrl();
@@ -85,8 +81,6 @@ const steps = {
     const conn = admin.replace(/postgres\.([a-z0-9]{20}):[^@]+@/, (_, ref) => `scm_engine.${ref}:${encodeURIComponent(pw)}@`);
     if (conn === admin || !conn.includes(`scm_engine.${PROD_REF}`)) stop('Could not build the engine\'s database connection from .dev.vars.production (expected the pooler form postgres.<project>:...@).');
 
-    // These account-level commands run with the newer wrangler at the repo root: the engine's own older copy
-    // is refused when it lists session stores.
     say(`Storage bucket ${BUCKET} ...`);
     const b = wrangler(ROOT, ['r2', 'bucket', 'create', BUCKET], { quiet: true });
     say(b.ok ? '  created.' : /already exists|10004/i.test(b.out) ? '  already exists.' : '  ' + b.out.trim().split('\n').pop());
@@ -109,7 +103,6 @@ const steps = {
     if (!hdId) {
       const c = wrangler(ROOT, ['hyperdrive', 'create', HYPERDRIVE, `--connection-string=${conn}`, '--caching-disabled'], { quiet: true });
       hdId = c.out.match(/"?id"?\s*[=:]\s*"([0-9a-f]{32})"/)?.[1] ?? hdIdOf();
-      // The output is not echoed: on failure it can repeat the connection string.
       if (!hdId) stop('The database connection could not be created. Check that the prepare step\'s migrations were applied (the role scm_engine must exist with its password), then run this step again.');
       say('  created.');
     } else say('  already exists.');
@@ -122,7 +115,6 @@ const steps = {
     say('NEXT: run: secrets');
   },
 
-  /** The engine's secrets file, then its upload. Two keys come from the Supabase dashboard, pasted by the owner. */
   async secrets() {
     checkConfig();
     const fresh = !fs.existsSync(ENGINE_VARS);
@@ -161,7 +153,6 @@ const steps = {
     say('NEXT: run: deploy   (if you have already deployed, run: seed)');
   },
 
-  /** The engine's server. */
   async deploy() {
     checkConfig();
     say(`Deploying ${WORKER} to the Conts ERP account ...\n`);
@@ -173,7 +164,6 @@ const steps = {
     say('NEXT: run: secrets   (to store or refresh the secrets on it), then: seed');
   },
 
-  /** The starter lists the forms need (Malaysian localities, dropdown options, and so on). Rehearses unless --apply. */
   async seed() {
     const { default: postgres } = await import('postgres');
     const APPLY = process.argv.includes('--apply');
@@ -199,7 +189,6 @@ const steps = {
     await sql.end();
   },
 
-  /** The engine's screens, as their own Pages project pointed at the production server. */
   async screens() {
     if (!fs.existsSync(path.join(FRONTEND, 'dist/index.html'))) stop('The screens are not built. In engine/frontend run: npm run build   then this step again.');
     const stage = path.join(FRONTEND, '.deploy-live');
@@ -210,7 +199,6 @@ const steps = {
     fs.writeFileSync(path.join(stage, 'wrangler.toml'), `name = "${SITE}"\ncompatibility_date = "2024-12-01"\npages_build_output_dir = "./dist"\n\n[vars]\nAPI_ORIGIN = "https://${WORKER}.conts-erp.workers.dev"\n`);
     const c = wrangler(FRONTEND, ['pages', 'project', 'create', SITE, '--production-branch', 'main'], { quiet: true });
     say(c.ok ? `Site ${SITE} created.` : /already exists|8000002/i.test(c.out) ? `Site ${SITE} already exists.` : c.out.trim().split('\n').pop());
-    // wrangler is run from engine/frontend (where it is installed) against the staged copy.
     const bin = path.join(FRONTEND, 'node_modules/wrangler/bin/wrangler.js');
     const r = spawnSync(process.execPath, [bin, 'pages', 'deploy', '--branch', 'main', '--commit-dirty=true'], { cwd: stage, encoding: 'utf8' });
     process.stdout.write(`${r.stdout ?? ''}${r.stderr ?? ''}`);
@@ -220,7 +208,6 @@ const steps = {
     say('NEXT: run: switch-on');
   },
 
-  /** The sign-on secret on the live Property OS project. The engine is used once the change that names it is merged. */
   async 'switch-on'() {
     if (!read(SSO_VARS, 'SCM_ENGINE_SSO_SECRET')) stop('Run the secrets step first.');
     const r = wrangler(ROOT, ['pages', 'secret', 'bulk', SSO_VARS, '--project-name=theconts-os'], { quiet: true });
