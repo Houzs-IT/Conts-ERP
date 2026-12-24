@@ -1,6 +1,7 @@
 // node --test src/lib/ownerLedger.test.mjs (npm test). What a month's statements owe owners, as Property OS sends it to
 // the books (functions/_lib/ownerLedger.ts ownersMonthOf; chew, 21 and 22 Dec 2026), and what the Unit report says about
-// how it stands there (ownersInBooks.ts). The reads and the calls are in scripts/api-checks/owner-ledger.mjs.
+// how it stands there and which units can be ticked as paid (ownersInBooks.ts). The reads and the calls are in
+// scripts/api-checks/owner-ledger.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
@@ -9,7 +10,7 @@ register('data:text/javascript,' + encodeURIComponent(`export async function res
   try { return await next(s, c); } catch (e) { if (s.startsWith('.') && !/\\.[a-z]+$/.test(s)) return next(s + '.ts', c); throw e; }
 }`));
 const { mayChangeOwnerBills, ownersMonthOf } = await import('../../functions/_lib/ownerLedger.ts');
-const { booksNotes, standingText, toRecord } = await import('./ownersInBooks.ts');
+const { booksNotes, paidNotice, paidText, payProblem, rowLines, standingText, toRecord, unpaidLines, vouchersToMake } = await import('./ownersInBooks.ts');
 
 const unit = (statementId, unitId, payout, more = {}) => ({ statementId, state: 'finalised', unitId, model: 'management', payout, ...more });
 const o2 = (statementId, unitId, amountSen, more = {}) => ({ statementId, unitId, id: `o2-${unitId}-${amountSen}`, amountSen, text: 'A repair', bill: null, late: false, ...more });
@@ -88,4 +89,58 @@ test('what is still to record, and what else to know', () => {
     '2 bills owners paid for us are not in the books yet.', '1 statement is still a draft, and goes in once final.',
     "Nothing is owed on U1: the owner's payout is below zero.", 'Not recorded here yet: the rent and fee of 1 unit we only manage (U2).',
   ]);
+});
+
+const owed = (unitId, sen, more = {}) => ({ kind: 'PS', statementId: 's1', unitId, sen, dueSen: sen, paidBy: null, ...more });
+const by = (no, posted = true) => ({ no, on: '2026-12-09', posted });
+
+test("a row's lines are its unit's, and every listing's of a unit let under two; a line of nothing is no payment", () => {
+  const units = [owed('u1', 71100), owed('u1b', 5500, { kind: 'LT' }), owed('u2', 0), owed('u3', null, { dueSen: 8200 })];
+  assert.deepEqual(rowLines({ unitId: 'u1' }, units).map(l => l.unitId), ['u1']);
+  assert.deepEqual(rowLines({ unitId: 'u1', unitIds: ['u1', 'u1b'] }, units).map(l => l.unitId), ['u1', 'u1b']);
+  assert.deepEqual([rowLines({ unitId: 'u2' }, units), rowLines({ unitId: 'u3' }, units).length], [[], 1]);
+});
+
+test('why a unit cannot be ticked as paid, or that it can', () => {
+  const why = (lines, more = {}) => payProblem(lines, { final: true, ...more });
+  assert.equal(why([owed('u1', 71100)]), null);
+  assert.equal(why([owed('u1', 71100), owed('u1b', 5500, { paidBy: by('TC-HPV-2612-901') })]), null); // the rest of it
+  assert.equal(why([owed('u1', 71100, { paidBy: by('TC-HPV-2612-901') })]), 'Paid 09/12, TC-HPV-2612-901');
+  assert.equal(why([owed('u1', 71100, { paidBy: by('TC-HPV-2612-902', false) })]), 'TC-HPV-2612-902 waits to be approved');
+  assert.match(why([owed('u1', null, { dueSen: 71100 })]), /^Not in the books yet/);
+  assert.match(why([owed('u1', 71100, { dueSen: 70000 })]), /^Changed since it was recorded/);
+  assert.equal(why([owed('u1', 71100, { dueSen: null })]), 'The statement is not final yet'); // unlocked since
+  assert.equal(why([], { final: false }), 'The statement is not final yet');
+  assert.equal(why([]), 'Nothing is owed for this month');
+  assert.equal(why([], { leftOff: 'below_zero' }), 'Nothing is owed for this month');
+  assert.match(why([], { leftOff: 'managed' }), /only manage/);
+});
+
+test('the Paid column in words: the day and the voucher, or what is still to be paid', () => {
+  assert.equal(paidText([]), '');
+  assert.equal(paidText([owed('u1', 71100)]), 'Not paid');
+  assert.equal(paidText([owed('u1', 71100, { paidBy: by('TC-HPV-2612-901') }), owed('u1b', 5500, { kind: 'LT' })]), 'Paid 09/12, TC-HPV-2612-901; RM 55.00 not paid');
+  const both = [owed('u1', 71100, { paidBy: by('TC-HPV-2612-901') }), owed('u1b', 5500, { paidBy: by('TC-HPV-2612-901') })];
+  assert.deepEqual([paidText(both), unpaidLines(both)], ['Paid 09/12, TC-HPV-2612-901', []]);
+});
+
+test('one voucher for the ticked units; shares and rents are two', () => {
+  const kinds = [standing('PS', 'recorded'), standing('LT', 'recorded')];
+  assert.deepEqual(vouchersToMake([owed('u1', 71100), owed('u2', 8200)], kinds), [{ kind: 'PS', what: 'Profit sharing PS NOV26', units: 2, sen: 79300 }]);
+  assert.deepEqual(vouchersToMake([owed('u3', 5500, { kind: 'LT' }), owed('u1', 71100)], kinds).map(v => [v.kind, v.units, v.sen]), [['PS', 1, 71100], ['LT', 1, 5500]]);
+  assert.deepEqual(vouchersToMake([], kinds), []);
+});
+
+test('what Paid did: done, waiting for approval, or made but not in the ledger', () => {
+  const voucher = (more = {}) => ({ kind: 'PS', ref: 'PS NOV26', id: 'v1', pvNumber: 'TC-HPV-2612-901', units: 2, totalSen: 79300, posted: true, problem: null, ...more });
+  const notice = (...vouchers) => paidNotice({ month: '2026-11', vouchers }, '2026-12-09');
+  assert.deepEqual(notice(voucher()), { ok: true, title: '2 units paid on 09/12/2026.', body: 'TC-HPV-2612-901: PS NOV26, 2 units, RM 793.00.' });
+  const waits = notice(voucher({ posted: false }));
+  assert.deepEqual([waits.ok, waits.title], [false, '2 units recorded, not finished.']);
+  assert.match(waits.body, /TC-HPV-2612-901 waits to be approved\.$/);
+  assert.match(notice(voucher(), voucher({ pvNumber: 'TC-HPV-2612-902', posted: false, problem: 'The account is closed' })).body,
+    /TC-HPV-2612-902 is not in the ledger yet: The account is closed\. Open it/);
+  const half = notice(voucher({ problem: 'Its bill could not be marked paid.' }));
+  assert.equal(half.ok, false);
+  assert.match(half.body, /TC-HPV-2612-901 is in the ledger, but not finished: Its bill could not be marked paid\. Open it/);
 });

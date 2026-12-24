@@ -21,9 +21,10 @@ import { overallFigures, overallTotals, occupancyLabel, reportWords, GROUP_NAME,
 import { GainLoss, LEVELS, OwnerOverallDetail, money, unitStatus, type Level, type ReportRow } from './OwnerOverallDetail';
 import { listingsNote } from '../lib/listingFold';
 import { STAGES, STAGE_LABEL, type Stage } from '../lib/lockStages';
-import { OWNERS_OWED_FROM } from '../lib/ownersInBooks';
+import { OWNERS_OWED_FROM, paidText, payProblem, rowLines, unpaidLines, type OwedUnit } from '../lib/ownersInBooks';
 import { PickBox, useBulkPick } from './bulkPaymentPick';
-import { OwnersInBooksBar } from './OwnersInBooksBar';
+import { PaidCell, usePaidPick } from './ownerPaidPick';
+import { OwnersInBooksBar, useOwnersInBooks } from './OwnersInBooksBar';
 import { ColumnButtons, FinalCell, LockCell, LockIcon, STAGE_OF, cellTone, useReportLocks, type CellState, type LockMay, type OwnerFinal } from './ownerReportLocks';
 
 /** /portfolio/owner-report — the overall owner report (the owner workbook's overall report sheet) for one month: every
@@ -31,7 +32,8 @@ import { ColumnButtons, FinalCell, LockCell, LockIcon, STAGE_OF, cellTone, useRe
  *  The whole month is about a row per unit, so search, filters and sorting happen here.
  *  From October 2026 the month is closed here (Unit report locks, chew 13 Nov 2026): clicking a lockable amount locks it
  *  and clicking it again unlocks it; the Whole column row locks or unlocks a category for every unit; the Final column
- *  makes an owner's statement final once every category of their units is locked, and unlocks it with a reason. */
+ *  makes an owner's statement final once every category of their units is locked, and unlocks it with a reason. From
+ *  November 2026 the Paid column says which units are paid and by which voucher (ownerPaidPick.tsx). */
 
 interface ApiRow extends OverallInput {
   unitId: string; ownerId?: string; code: string; building: string; ownerName: string; group: ReportGroup; contractCode: string | null;
@@ -97,7 +99,7 @@ const colOf = (key: string) => COLS.find(c => c.key === key) ?? COLS[0];
 const inSen = (c: Col) => c.kind === 'money' || c.kind === 'gl';
 
 type Contract = 'all' | ReportGroup;
-type Quick = 'losing' | 'gaining' | 'vacant' | null;
+type Quick = 'losing' | 'gaining' | 'vacant' | 'unpaid' | null;
 type Sort = { key: Key | 'code'; dir: 1 | -1 } | null;
 
 /** The file always carries every column, whatever level is on screen. Occupancy keeps one decimal, as shown. */
@@ -196,7 +198,23 @@ export default function OwnerOverallReportPage() {
       steps: steps ?? [], locks: locks ?? {}, toConfirm: toConfirm ?? 0, hints: hints ?? {}, unitIds, listings })), [data]);
   const hasLate = all.some(r => r.late !== 0);
   const hasTopUp = all.some(r => r.topUp !== 0);
-  const owners = useMemo(() => data?.owners ?? {}, [data]);
+  // The locks and the Close band: from the month the locks start. A month not yet ended shows no locks and no Final (chew,
+  // 13 Nov 2026): nothing in it can be locked yet.
+  const showClose = !!data?.lockFrom && month >= data.lockFrom && !data.lockProblem;
+  const notYet = !!data?.lockFrom && month >= data.lockFrom && !!data.lockProblem;
+  // What the month owes owners goes into the books at Make final, from November 2026 on, and is paid from there.
+  const finals = Object.values(data?.owners ?? {}).filter(o => o.state === 'final');
+  const inBooks = useOwnersInBooks({ month, on: showClose && month >= OWNERS_OWED_FROM && !!data?.may?.books && finals.length > 0, readAt: data?.generatedAt ?? '',
+    finalAt: finals.reduce<string | null>((last, o) => (o.at && (!last || o.at > last) ? o.at : last), null) });
+  const { books } = inBooks;
+  const owedOf = useMemo(() => new Map(all.map(r => [r.unitId, books ? rowLines(r, books.units) : []])), [all, books]);
+  const linesOf = (unitId: string): OwedUnit[] => owedOf.get(unitId) ?? [];
+  const showPaid = !!books && books.units.length > 0;
+  // A statement whose unit a voucher in the ledger pays is paid: Unlock then posts the difference to the next open month.
+  const owners = useMemo(() => {
+    const paid = new Set((books?.units ?? []).flatMap(u => (u.statementId && u.paidBy?.posted ? [u.statementId] : [])));
+    return Object.fromEntries(Object.entries(data?.owners ?? {}).map(([id, o]) => [id, o.statementId && paid.has(o.statementId) ? { ...o, paid: true } : o]));
+  }, [data, books]);
   // The locks (Unit report locks): a click shows at once, and the report reloads behind it.
   const lk = useReportLocks({ month, may: data?.may, rows: all, owners, reload, ask });
   const { settle } = lk;
@@ -210,33 +228,42 @@ export default function OwnerOverallReportPage() {
     return { min: Math.min(...vs), max: Math.max(...vs) };
   }, [all, rangeKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Export Bulk Payment: tick boxes beside the units while it is on (bulkPaymentPick.tsx); a new month starts again.
-  const pick = useBulkPick(month, all);
-  const stopPick = pick.stop;
-  useEffect(() => { stopPick(); }, [month]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Export Bulk Payment and Paid: tick boxes beside the units while one is on (bulkPaymentPick.tsx, ownerPaidPick.tsx); a
+  // new month starts again. A unit already paid goes in neither.
+  const file = useBulkPick(month, all, id => (linesOf(id).some(l => l.paidBy) ? paidText(linesOf(id)) : null));
+  const paid = usePaidPick({ month, units: all, books, linesOf, ask, reload: inBooks.reload, problem: id => {
+    const r = all.find(x => x.unitId === id);
+    return payProblem(linesOf(id), { final: !!r?.ownerId && owners[r.ownerId]?.state === 'final', leftOff: books?.leftOff.find(l => (r?.unitIds ?? [id]).includes(l.unitId))?.why });
+  } });
+  const pick = paid.picking ? paid : file;
+  useEffect(() => { file.stop(); paid.stop(); }, [month]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** The bank file pays what the report shows and Paid what the books owe: said beside a unit where the two differ. */
+  const differs = (r: ReportRow): string | null => {
+    const left = unpaidLines(linesOf(r.unitId)), owed = left.reduce((n, l) => n + (l.sen ?? 0), 0);
+    return left.length && left.length === linesOf(r.unitId).length && left.every(l => l.sen !== null) && owed !== r.payout ? `The books owe ${rm(owed)}, the report shows ${rm(r.payout)}` : null;
+  };
+  /** Under a unit while ticking: why it cannot be ticked, or what to know about it. */
+  const pickNote = (r: ReportRow): string | null => (pick.picking && pick.loaded ? pick.problem(r.unitId) ?? differs(r) : null);
 
+  const show = quick === 'unpaid' && !showPaid ? null : quick;
+  const owes = (r: ReportRow) => unpaidLines(linesOf(r.unitId)).length > 0;
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
     const list = all.filter(r => (contract === 'all' || r.group === contract)
       && (!needle || r.code.toLowerCase().includes(needle) || r.building.toLowerCase().includes(needle))
       && (lo === null || shownValue(r) >= lo) && (hi === null || shownValue(r) <= hi)
-      && (quick !== 'losing' || r.gainLoss < 0) && (quick !== 'gaining' || r.gainLoss >= 0) && (quick !== 'vacant' || (r.nights === 0 && r.days > 0)));
+      && (show !== 'losing' || r.gainLoss < 0) && (show !== 'gaining' || r.gainLoss >= 0) && (show !== 'vacant' || (r.nights === 0 && r.days > 0))
+      && (show !== 'unpaid' || owes(r)));
     const byCode = (a: ReportRow, b: ReportRow) => a.code.localeCompare(b.code, 'en', { numeric: true });
     if (!sort) return list.sort(byCode);
     const { key, dir } = sort;
     return list.sort((a, b) => (key === 'code' ? byCode(a, b) : a[key] - b[key] || byCode(a, b)) * dir);
-  }, [all, q, contract, lo, hi, quick, sort, rangeKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [all, q, contract, lo, hi, show, sort, rangeKey, owedOf]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const groups = REPORT_GROUPS.map(g => ({ group: g, rows: filtered.filter(r => r.group === g) })).filter(g => g.rows.length);
   // Previous / next follow the table as shown: group by group, each in the current sort.
   const order = groups.flatMap(g => g.rows);
-  // The locks and the Close band: from the month the locks start. An owner's Final sits on the owner's first row as shown.
-  // A month not yet ended shows no locks and no Final (chew, 13 Nov 2026): nothing in it can be locked yet.
-  const showClose = !!data?.lockFrom && month >= data.lockFrom && !data.lockProblem;
-  const notYet = !!data?.lockFrom && month >= data.lockFrom && !!data.lockProblem;
-  // What the month owes owners goes into the books at Make final, from November 2026 on: said to whoever may make it final.
-  const finals = Object.values(owners).filter(o => o.state === 'final');
-  const inBooks = showClose && month >= OWNERS_OWED_FROM && !!data?.may?.makeFinal && data.may.generate && finals.length > 0;
+  // An owner's Final sits on the owner's first row as shown.
   const firstOfOwner = new Set<string>();
   { const seen = new Set<string>(); for (const r of order) if (r.ownerId && !seen.has(r.ownerId)) { seen.add(r.ownerId); firstOfOwner.add(r.unitId); } }
   const label = monthLabel(month, { long: true });
@@ -331,7 +358,7 @@ export default function OwnerOverallReportPage() {
         </td>
       ))}
       {showClose && (
-        <td className={cx(CELL, DIVIDER, grand ? 'bg-muted [border-top:2px_solid_var(--color-line-strong)]' : 'bg-card [border-top:1px_solid_var(--color-line-strong)]')} />
+        <td colSpan={showPaid ? 2 : 1} className={cx(CELL, DIVIDER, grand ? 'bg-muted [border-top:2px_solid_var(--color-line-strong)]' : 'bg-card [border-top:1px_solid_var(--color-line-strong)]')} />
       )}
     </tr>
   );
@@ -346,15 +373,18 @@ export default function OwnerOverallReportPage() {
 
   function exportExcel() {
     const rows: ExportCell[][] = [];
-    // From the month the locks start: a column per category (Locked, Open, or empty where it does not list the unit) and Final.
-    const close = (r: ReportRow | null): ExportCell[] => (!showClose ? [] : r ? [...STAGES.map(s => lockWord(r, s)), finalText(r)] : [...STAGES.map(() => null), null]);
+    // From the month the locks start: a column per category (Locked, Open, or empty where it does not list the unit), Final,
+    // and once the month is in the books, Paid.
+    const close = (r: ReportRow | null): ExportCell[] => (!showClose ? [] : [...STAGES.map(s => (r ? lockWord(r, s) : null)), r ? finalText(r) : null,
+      ...(showPaid ? [r ? paidText(linesOf(r.unitId)) : null] : [])]);
     for (const g of groups) {
       for (const r of g.rows) rows.push([r.code, r.building, r.ownerName, r.contractCode ?? GROUP_NAME[r.group], ...exportFigures(r, false), ...close(r)]);
       rows.push([`${GROUP_NAME[g.group]} total`, null, null, null, ...exportFigures(overallTotals(g.rows), true), ...close(null)]);
     }
     if (groups.length > 1) rows.push(['Grand total', null, null, null, ...exportFigures(totals, true), ...close(null)]);
     const columns: ExportColumn[] = showClose
-      ? [...EXPORT_COLS, ...STAGES.map(s => ({ label: `${STAGE_LABEL[s]} lock`, kind: 'text' as const })), { label: 'Final', kind: 'text' }] : EXPORT_COLS;
+      ? [...EXPORT_COLS, ...STAGES.map(s => ({ label: `${STAGE_LABEL[s]} lock`, kind: 'text' as const })), { label: 'Final', kind: 'text' }, ...(showPaid ? [{ label: 'Paid', kind: 'text' as const }] : [])]
+      : EXPORT_COLS;
     // Named for the report month only: the usual export name adds today's date, and two dates read as a range.
     saveBlob(toXlsx(columns, rows, monthLabel(month, { long: true })) as BlobPart, `overall-unit-report-${month}.xlsx`,
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
@@ -409,7 +439,7 @@ export default function OwnerOverallReportPage() {
                     <b className="text-copy text-ink tabular-nums whitespace-nowrap">{rm(r.payout)}</b>
                   </span>
                   <span className="text-meta text-muted-ink tabular-nums truncate w-full">{line(r)}</span>
-                  {pick.picking && pick.loaded && pick.problem(r.unitId) && <span className="text-meta text-danger truncate w-full">{pick.problem(r.unitId)}</span>}
+                  {pickNote(r) && <span className="text-meta text-danger truncate w-full">{pickNote(r)}</span>}
                   {showClose && (() => {
                     // A phone shows how many of the unit's categories are locked; locking is done on a wider screen.
                     const listed = r.steps ?? [], done = listed.filter(s => lockWord(r, s) === 'Locked').length;
@@ -423,6 +453,7 @@ export default function OwnerOverallReportPage() {
                       </span>
                     );
                   })()}
+                  {showPaid && paidText(linesOf(r.unitId)) && <span className={cx('text-meta truncate w-full', owes(r) ? 'text-muted-ink' : 'text-success')}>{paidText(linesOf(r.unitId))}</span>}
                 </button>
               );
             })}
@@ -449,7 +480,7 @@ export default function OwnerOverallReportPage() {
             </th>
           ))}
           {showClose && (
-            <th scope="colgroup" className={cx('px-3 pt-2 pb-1 bg-muted text-center text-caption font-semibold uppercase tracking-[0.09em] text-muted-ink [border-bottom:1px_solid_var(--color-line-soft)]', DIVIDER)}>
+            <th scope="colgroup" colSpan={showPaid ? 2 : 1} className={cx('px-3 pt-2 pb-1 bg-muted text-center text-caption font-semibold uppercase tracking-[0.09em] text-muted-ink [border-bottom:1px_solid_var(--color-line-soft)]', DIVIDER)}>
               Close
             </th>
           )}
@@ -464,6 +495,7 @@ export default function OwnerOverallReportPage() {
           {showClose && (
             <th scope="col" className={cx(CELL, 'bg-muted text-left text-meta font-semibold text-muted-ink [border-bottom:1px_solid_var(--color-line-soft)]', DIVIDER)}>Final</th>
           )}
+          {showPaid && <th scope="col" className={cx(CELL, 'bg-muted text-left text-meta font-semibold text-muted-ink [border-bottom:1px_solid_var(--color-line-soft)]')}>Paid</th>}
         </tr>
         {showClose && (
           <tr>
@@ -473,6 +505,7 @@ export default function OwnerOverallReportPage() {
               <ColumnButtons name="Final" onLock={() => void lk.finalAll()} onUnlock={() => void lk.unlockFinalAll()}
                 busy={lk.busy === 'final:all' ? 'lock' : lk.busy === 'unfinal:all' ? 'unlock' : null} />
             </th>
+            {showPaid && <td className={cx(CELL, 'bg-muted [border-bottom:1px_solid_var(--color-line)]')} />}
           </tr>
         )}
       </thead>
@@ -480,7 +513,7 @@ export default function OwnerOverallReportPage() {
         {groups.map((g, gi) => (
           <Fragment key={g.group}>
             <tr>
-              <td colSpan={cols.length + 1 + (showClose ? 1 : 0)} className={cx('px-3 py-1.5 bg-sunken', gi > 0 && '[border-top:1px_solid_var(--color-line)]')}>
+              <td colSpan={cols.length + 1 + (showClose ? 1 : 0) + (showPaid ? 1 : 0)} className={cx('px-3 py-1.5 bg-sunken', gi > 0 && '[border-top:1px_solid_var(--color-line)]')}>
                 <span className="sticky left-3 inline-flex items-center gap-2 text-caption font-semibold uppercase tracking-[0.09em] text-muted-ink">
                   {pick.picking && <PickBox ids={g.rows.map(r => r.unitId)} pick={pick} label={`Tick every ${GROUP_NAME[g.group]} unit`} />}
                   {GROUP_NAME[g.group]}<span className="ml-2 normal-case tracking-normal font-normal">{plural(g.rows.length, 'unit')}</span>
@@ -501,7 +534,7 @@ export default function OwnerOverallReportPage() {
                       <span className="flex flex-col min-w-0" title={[r.code, buildingName(r.building), ...(listingsNote(r) ? [`Listings: ${r.listings!.join(', ')}`] : [])].join(' · ')}>
                         <span className="font-semibold sm:truncate leading-tight">{r.code}</span>
                         <span className="max-sm:hidden text-meta text-muted-ink truncate leading-tight">{buildingName(r.building)}{r.contractCode ? ` · ${r.contractCode}` : ''}{listingsNote(r) && ` · ${listingsNote(r)}`}</span>
-                        {pick.picking && pick.loaded && pick.problem(r.unitId) && <span className="text-meta text-danger truncate leading-tight" title={pick.problem(r.unitId) ?? undefined}>{pick.problem(r.unitId)}</span>}
+                        {pickNote(r) && <span className="text-meta text-danger truncate leading-tight" title={pickNote(r) ?? undefined}>{pickNote(r)}</span>}
                       </span>
                     </span>
                   </td>
@@ -526,11 +559,12 @@ export default function OwnerOverallReportPage() {
                   {showClose && (() => {
                     const f = r.ownerId ? owners[r.ownerId] : undefined;
                     return (
-                      <td className={cx(CELL, (f?.state === 'final' && cellTone('locked')) || bg, '[border-top:1px_solid_var(--color-line-soft)]', DIVIDER, FOCUS_LAST)}>
+                      <td className={cx(CELL, (f?.state === 'final' && cellTone('locked')) || bg, '[border-top:1px_solid_var(--color-line-soft)]', DIVIDER, showPaid ? FOCUS : FOCUS_LAST)}>
                         <FinalCell r={r} f={f} first={firstOfOwner.has(r.unitId)} busy={lk.busy === `final:${r.ownerId}`} onClick={() => void lk.finalOne(r)} />
                       </td>
                     );
                   })()}
+                  {showPaid && <td className={cx(CELL, bg, '[border-top:1px_solid_var(--color-line-soft)]', FOCUS_LAST)}><PaidCell lines={linesOf(r.unitId)} /></td>}
                 </tr>
               );
             })}
@@ -553,9 +587,14 @@ export default function OwnerOverallReportPage() {
           <span className="block text-meta">{words.result} = {words.net} − owner base (the fixed rent, or the higher of O1 and GRR), before O2{hasLate ? ', plus late changes: the company’s share of changes to an earlier, locked month' : ''}</span>
         </> : 'Every unit\'s month, as on the owner statements'}
         actions={<>
-          <Button variant={pick.picking ? 'primary' : 'secondary'} icon={<Icon name="Banknote" size="sm" />} onClick={() => (pick.picking ? pick.stop() : void pick.start())}
-            aria-pressed={pick.picking} title="Tick units beside the table, then download the bank's bulk payment file of their owner payouts."
+          <Button variant={file.picking ? 'primary' : 'secondary'} icon={<Icon name="Banknote" size="sm" />} onClick={() => { if (file.picking) { file.stop(); return; } paid.stop(); void file.start(); }}
+            aria-pressed={file.picking} title="Tick units beside the table, then download the bank's bulk payment file of their owner payouts."
             disabled={!all.length} disabledReason="No units this month.">Export Bulk Payment</Button>
+          {/* The units ticked for the bank file stay ticked. */}
+          {books?.may.pay && showPaid && <Button variant={paid.picking ? 'primary' : 'secondary'} icon={<Icon name="CircleCheck" size="sm" />}
+            onClick={() => { if (paid.picking) { paid.stop(); return; } paid.start(file.ticked); file.stop(); }}
+            aria-pressed={paid.picking} title="Tick the units whose owners you have paid: the books get one payment voucher, a line for each unit."
+            disabled={!books.units.some(u => u.sen && !u.paidBy)} disabledReason={books.units.some(u => u.sen) ? 'Every unit of this month is paid.' : 'Press Record in the books first.'}>Paid</Button>}
           <Button variant="secondary" icon={<Icon name="Download" size="sm" />} onClick={exportExcel}
             title="The units shown, with these filters and this sort, every column, and the totals."
             disabled={!filtered.length} disabledReason="No units to export for this month and these filters.">Export</Button>
@@ -578,10 +617,11 @@ export default function OwnerOverallReportPage() {
 
       <ListToolbar
         search={{ value: q, onChange: setQ, placeholder: 'Unit code or building', label: 'Search units' }}
-        filters={[{ key: 'quick', label: 'Show', value: quick ?? '', onChange: v => setQuick((v || null) as Quick), allLabel: 'Every unit', options: [
+        filters={[{ key: 'quick', label: 'Show', value: show ?? '', onChange: v => setQuick((v || null) as Quick), allLabel: 'Every unit', options: [
           { value: 'losing', label: 'Losing', count: all.filter(r => r.gainLoss < 0).length },
           { value: 'gaining', label: 'Gaining', count: all.filter(r => r.gainLoss >= 0).length },
           { value: 'vacant', label: '0% occupancy', count: all.filter(r => r.nights === 0 && r.days > 0).length },
+          ...(showPaid ? [{ value: 'unpaid', label: 'Owner not paid', count: all.filter(owes).length }] : []),
         ] }]}
         panelExtra={<>
           <h5 className="m-0 mb-1.5 text-caption font-semibold uppercase tracking-[0.08em] text-muted-ink">Range filter</h5>
@@ -623,8 +663,7 @@ export default function OwnerOverallReportPage() {
           <span>No Airbnb payout file is uploaded for {label} yet, so Revenue has nothing to confirm and can be locked. Upload the file on Airbnb reconciliation first to check the reservations against it.</span>
         </p>
       )}
-      {inBooks && <OwnersInBooksBar key={month} month={month} readAt={data.generatedAt} finalAt={finals.reduce<string | null>((last, o) => (o.at && (!last || o.at > last) ? o.at : last), null)}
-        codeOf={id => all.find(r => r.unitId === id || !!r.unitIds?.includes(id))?.code ?? 'a unit not on this report'} />}
+      <OwnersInBooksBar of={inBooks} codeOf={id => all.find(r => r.unitId === id || !!r.unitIds?.includes(id))?.code ?? 'a unit not on this report'} />
 
       {/* The table fills the screen below the tiles and scrolls on its own, and keeps at least about 12 rows (chew,
           13 Nov 2026: 3 rows was too small): 680px, or the screen below the top bar when that is less, so the whole table

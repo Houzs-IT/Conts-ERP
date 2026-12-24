@@ -400,6 +400,21 @@ describe('Edit lines on a posted voucher', () => {
   });
 });
 
+/* A voucher Paid made on the Unit report (chew, 23 Dec 2026): a line for each unit, as it was owed. */
+describe('a voucher that pays owners', () => {
+  test('is not edited or copied, also when opened to edit; it can still be cancelled', async () => {
+    shown.detail = { ...DETAIL, paymentVoucher: { ...DETAIL.paymentVoucher, owner_month: '2026-11', owner_kind: 'PS' } };
+    try {
+      draw();
+      expect(await screen.findByText(/^Made by Paid on the Unit report of 2026-11/)).toBeTruthy();
+      for (const name of ['Edit', 'Save', 'Copy as new']) expect(screen.queryByRole('button', { name })).toBeNull();
+      expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy();
+    } finally {
+      shown.detail = DETAIL;
+    }
+  });
+});
+
 /* One voucher for several claims (chew, 17 Dec 2026: a line added on a saved draft named no claim, and the claim came out
    smaller by its amount). */
 describe('a voucher for several claims', () => {

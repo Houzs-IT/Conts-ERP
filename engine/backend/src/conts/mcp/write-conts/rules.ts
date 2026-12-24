@@ -30,6 +30,7 @@ const EXCLUDED: ReadonlyArray<readonly [string, string]> = [
   ["/api/doc-pdfs", "the printed-PDF copies the screen keeps (only the screen uploads them)"],
   ["/api/conts-ir-crm", "the IR CRM's own server-to-server door, opened with its key only"],
   ["/api/scm/mfg-sales-orders/ir-quote", "marks an IR CRM quotation as ordered: only New Sales Order does, after the order is saved"],
+  ["/api/scm/payment-vouchers/owners", "records owners as paid: only the Unit report's Paid does, which also asks whether Payouts is sending the money"],
 ];
 
 export const CONTS_TIER_RULES: TierRules = {

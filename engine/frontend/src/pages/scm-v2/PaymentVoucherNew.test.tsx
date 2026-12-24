@@ -68,6 +68,8 @@ vi.mock('../../lib/idempotency', async (importOriginal) => ({ ...(await importOr
 vi.mock('../../vendor/scm/lib/ap-invoice-queries', () => ({
   useApInvoices: () => ({ data: { rows: [
     { kind: 'API', id: 'api-1', invoiceNumber: '2990-API-2609-001', supplierId: 'sup-1', supplierCode: 'S001', supplierName: 'Foshan Chairs', supplierInvoiceRef: 'RENT-9', invoiceDate: '2026-09-03', dueDate: null, currency: 'MYR', totalSen: 42000, paidSen: 0, outstandingSen: 42000, status: 'POSTED' },
+    /* What owners are owed for a month: paid on the Unit report, so not offered here. */
+    { kind: 'API', id: 'api-own', invoiceNumber: '2990-API-2609-009', supplierId: 'sup-own', supplierCode: 'S009', supplierName: 'Owner Shares', supplierInvoiceRef: 'PS SEP26', invoiceDate: '2026-09-30', dueDate: null, currency: 'MYR', totalSen: 90000, paidSen: 0, outstandingSen: 90000, status: 'POSTED', ownerMonth: '2026-09' },
   ] }, isLoading: false }),
 }));
 /* The company's pay-from bank (BANK_PAY_DEFAULT); unset = the receive bank. */
@@ -102,6 +104,7 @@ vi.mock('../../vendor/scm/lib/suppliers-queries', () => ({
     { id: 'sup-405', code: '405-Z002', name: 'Zhejiang Ju Miao', currency: 'MYR' },
     /* No invoice anywhere — the prepay-only case. */
     { id: 'sup-2', code: 'S002', name: 'Empty Hands Sdn Bhd', currency: 'MYR' },
+    { id: 'sup-own', code: 'S009', name: 'Owner Shares', currency: 'MYR' },
   ], isLoading: false }),
   useSupplierDetail: () => ({ data: { supplier: { id: 'sup-1', currency: 'MYR' } } }),
 }));
@@ -201,6 +204,16 @@ describe('an AP invoice beside the purchase invoices (owner 2026-09-06)', () => 
     const payload = mutateAsync.mock.calls[0]![0];
     expect(payload.allocations).toEqual([{ apInvoiceId: 'api-1', amountSen: 42000 }]);
     expect(payload.lines).toEqual([expect.objectContaining({ debitAccountCode: '400-0000', amountSen: 42000 })]);
+  });
+});
+
+/* chew, 23 Dec 2026: owners are paid by ticking units on the Unit report, which makes the voucher itself. */
+describe('what owners are owed for a month', () => {
+  test('is named and not offered, also when the address asks for it', () => {
+    draw('/scm/payment-vouchers/new?type=ap&supplier=sup-own&pi=api-own');
+    expect(screen.getByText('2990-API-2609-009 owes owners, unit by unit: tick the units on the Unit report and press Paid there.')).toBeTruthy();
+    expect(screen.queryByLabelText('Pay 2990-API-2609-009 in full')).toBeNull();
+    expect(screen.getByText(/Applying RM 0\.00/)).toBeTruthy();
   });
 });
 

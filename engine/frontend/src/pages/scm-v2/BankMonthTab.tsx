@@ -34,7 +34,7 @@ import { AlertTriangle, Check, Download, Link2, Lock, Printer, Unlock } from 'lu
 import {
   useBankSetup, useBankMonths, useBankMonth, useLockBankMonth, useUnlockBankMonth, useAutoMatchStatement, useTypeMonthClosing, useLeaveOutRepeats,
   type BankMonthAssembly, type BankMonthBalances, type BankMonthLock, type BankLine,
-  type BankBalanceSource, type BankTypedBalance, type Reconciliation,
+  type BankBalanceSource, type BankTypedBalance, type Reconciliation, leftForYou,
 } from './bank-queries';
 import { ICON, fmt, btn, softText, danger, good, panel, refusalText } from './settlement-ui';
 import { ReconcilePickProvider, byDateThenLine } from './bank-reconcile-pick';
@@ -522,17 +522,19 @@ const LeaveOutRepeats = ({ count, statements }: { count: number; statements: Arr
 const MatchTheObviousOnes = ({ statements }: { statements: Array<{ id: number; fileName: string }> }) => {
   const run = useAutoMatchStatement();
   const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<{ matched: number; jeNos: string[]; contraPairs: number; refused: string[] } | null>(null);
+  const [result, setResult] = useState<{ matched: number; jeNos: string[]; contraPairs: number; left: string[]; refused: string[] } | null>(null);
 
   const go = async () => {
     setBusy(true);
-    const tally = { matched: 0, jeNos: [] as string[], contraPairs: 0, refused: [] as string[] };
+    const tally = { matched: 0, jeNos: [] as string[], contraPairs: 0, left: [] as string[], refused: [] as string[] };
     for (const s of statements) {
       try {
         const r = await run.mutateAsync(s.id);
         tally.matched += r.matched;
         tally.jeNos.push(...r.jeNos);
         tally.contraPairs += r.contraPairs;
+        /* Once each: an owners' voucher is looked for on every file of the account. */
+        tally.left = [...new Set([...tally.left, ...leftForYou(r)])];
       } catch (err) {
         tally.refused.push(`${s.fileName}: ${refusalText(err, 'the rule did not run.')}`);
       }
@@ -550,7 +552,8 @@ const MatchTheObviousOnes = ({ statements }: { statements: Array<{ id: number; f
         The same rule as on the file screen, over every file that fed this month: a payment whose words carry a
         voucher's number (or the Draft number it went out under) is matched to that voucher when the amounts agree,
         however many days apart; otherwise a movement with exactly one entry of the same amount in the books, whose
-        name the bank's line carries, is matched without asking. The rest stay below for you.
+        name the bank's line carries, is matched without asking. Owners paid on one voucher are matched to it once
+        every unit's transfer is there. The rest stay below for you.
       </span>
       {result && (
         <span style={{ fontSize: 'var(--fs-13)', color: result.matched > 0 ? good : undefined }}>
@@ -558,6 +561,7 @@ const MatchTheObviousOnes = ({ statements }: { statements: Array<{ id: number; f
           {result.contraPairs > 0 ? `; ${result.contraPairs} pair${result.contraPairs === 1 ? '' : 's'} the bank reversed left out` : ''}.
         </span>
       )}
+      {result?.left.map((left) => <span key={left} style={{ fontSize: 'var(--fs-12)', flexBasis: '100%' }}>{left}</span>)}
       {result?.refused.map((r) => (
         <span key={r} style={{ fontSize: 'var(--fs-12)', color: danger }}>{r}</span>
       ))}
