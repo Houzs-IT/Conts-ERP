@@ -1,21 +1,3 @@
-/* /pos-pools/sofa-combos — the 2990 POS's own selling combos (scm.pos_sofa_combos).
- *
- * EXTERNAL CLIENT: the 2990 POS (repo wenwei4046/2990s) — Products > Combo
- * Pricing, the configurator's "Save as combo", PWP / free-gift rule pickers.
- * Owner ruling 2026-09-26: Houzs's combos (sofa_combo_pricing) are Houzs's cost;
- * these are the POS's selling prices, the two sets may differ, and only the POS
- * writes these. Writes go through scm.pos_sofa_combo_insert / _retire (the DB
- * refuses any other writer) and are audited with the real caller.
- *
- *   GET    /pos-pools/sofa-combos          active combo per scope (sofaCombosPosHandler)
- *   GET    /pos-pools/sofa-combos/history  every version of one scope, retired included
- *   POST   /pos-pools/sofa-combos          create
- *   PUT    /pos-pools/sofa-combos/:id      edit = append a new effective-dated version
- *   DELETE /pos-pools/sofa-combos/:id      retire
- *
- * Wire shape matches the admin /sofa-combos rows so the POS keeps one type;
- * pricesByHeight is always {} (there is no cost here). */
-
 import type { Context } from 'hono';
 import type { Env, Variables } from '../env';
 import { canWriteScmConfig } from '../lib/houzs-perms';
@@ -77,8 +59,6 @@ function rpcFailure(c: AppContext, error: { code?: string; message?: string }): 
   return c.json({ error: 'write_failed', reason: error.message }, 500);
 }
 
-/** The 2990 branch of GET /pos-pools/sofa-combos: the active row per scope
- *  (latest effective_from <= today, newest created_at on a tie). */
 export async function listPosCombos(c: AppContext, companyId: number): Promise<Response> {
   const baseModel = (c.req.query('baseModel') ?? '').trim();
   let q = c.get('supabase')
@@ -231,7 +211,6 @@ export const posSofaCombosEditHandler = async (c: AppContext) => {
   const body = await readBody(c);
   if (!body) return c.json({ error: 'invalid_json' }, 400);
 
-  // Omitted = carried forward, so editing one dimension never wipes another.
   const selling = body.sellingPricesByHeight === undefined
     ? (o.selling_prices_by_height ?? {})
     : validatePricesByHeight(body.sellingPricesByHeight);

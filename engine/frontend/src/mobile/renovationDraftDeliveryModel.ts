@@ -1,5 +1,3 @@
-/* Which day filter a Draft delivery job falls under. A draft past its day stays on Today until someone deals with it. */
-
 export type JobDay = "today" | "tomorrow" | "week";
 export const JOB_DAYS: ReadonlyArray<{ key: JobDay; label: string }> = [{ key: "today", label: "Today" }, { key: "tomorrow", label: "Tomorrow" }, { key: "week", label: "This week" }];
 
@@ -15,10 +13,8 @@ const addDays = (iso: string, n: number): string => {
   return d.toISOString().slice(0, 10);
 };
 
-/** Today in Malaysia. */
 export const todayKl = (now: Date = new Date()): string => new Date(now.getTime() + 8 * 3_600_000).toISOString().slice(0, 10);
 
-/** The Sunday that ends this week. */
 export function weekEnd(today: string): string {
   const dow = new Date(`${today}T00:00:00Z`).getUTCDay();
   return addDays(today, dow === 0 ? 0 : 7 - dow);

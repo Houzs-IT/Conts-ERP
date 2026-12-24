@@ -1,6 +1,3 @@
-/* Renovation-mode service cases (owner, 15 Oct 2026: "It shouldn't look up the SO, it should look up the
-   PROJECT"). The project picker, the item category and the project link the Service Cases screens use when
-   app_settings projects_mode = 'renovation'. Houzs mode never renders any of this. */
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
@@ -22,8 +19,6 @@ import {
 export { caseCategoryValue, caseProjectOf, parseCaseCategory };
 export type { RenoCaseCategory, RenoCaseProject };
 
-/** null while unknown; then whether this install runs renovation projects, with its item categories.
-    Read from /api/assr so a service-case user without Projects access still gets the right form. */
 export function useServiceCaseRenovation(): { renovation: boolean; categories: RenoCaseCategory[] } | null {
   const q = useQuery<{ renovation: boolean; categories: RenoCaseCategory[] }>(
     ["assr", "renovation-context"],
@@ -38,7 +33,6 @@ export function useServiceCaseRenovation(): { renovation: boolean; categories: R
 const MAX_H = 288;
 const inputCls = "w-full rounded-md border border-border bg-bg px-3 py-2 text-sm outline-none focus:border-primary";
 
-/** Project lookup: code, name, building / unit, customer name or phone. Picking fills the customer from the project. */
 export function RenovationProjectPicker({
   value,
   onChange,
@@ -48,7 +42,6 @@ export function RenovationProjectPicker({
 }) {
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
-  /* Searching starts on first focus and follows the text; closing the list (blur) never cancels it. */
   const [touched, setTouched] = useState(false);
   const [results, setResults] = useState<RenoCaseProject[]>([]);
   const [searching, setSearching] = useState(false);
@@ -175,7 +168,6 @@ export function RenovationProjectPicker({
 
 const selectCls = "w-full appearance-none rounded-md border border-border bg-surface px-3 py-2 text-[13px] text-ink outline-none focus:border-primary focus:ring-2 focus:ring-primary/20";
 
-/** "If the case is about an item": the renovation category and sub-category (the procurement list). Optional. */
 export function RenovationItemCategory({
   categories,
   group,
@@ -202,7 +194,6 @@ export function RenovationItemCategory({
   );
 }
 
-/** The case's project as a link to the project page, or a dash. */
 export function CaseProjectLink({ row, className }: { row: Record<string, unknown> | null | undefined; className?: string }) {
   const p = caseProjectOf(row);
   if (!p) return <span className="text-ink-muted">—</span>;

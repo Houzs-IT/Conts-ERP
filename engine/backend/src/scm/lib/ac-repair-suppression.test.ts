@@ -1,34 +1,3 @@
-// A CUTOVER REPAIR MUST NOT QUEUE A WRITE-BACK — and a salesperson still must.
-//
-// The owner, 2026-09-09, on finding 173 sales orders waiting in the queue after
-// two days of cutover repairs:
-//
-//   「正常来说你的这批更改不应该是syncback autocount啊 应该remain啊」
-//   「你不可以有记录再这边啊 这是你import进来的错误 所以没有影响这些啊」
-//
-// A repair COPIES a value out of the account book. Sending it back is pointless
-// where the two agree and destructive where they do not — it overwrites his
-// single source of truth with our version of it. But the write-back itself is
-// the point of the ERP being live: an order a salesperson creates or edits has
-// to reach AutoCount. So the property under test is a PAIR, and neither half is
-// worth having alone:
-//
-//   a script's client queues NOTHING;
-//   a request's client queues exactly as before.
-//
-// WHY THE MARKER LIVES ON THE CLIENT AND NOT IN THE OPTIONS. Every enqueue*
-// takes an options object, and an option is something each of ~40 repair
-// scripts would have to remember. The transport is the thing a script cannot
-// avoid: a script reaches the database through scripts/lib/pgrest-shim.mjs and
-// a request reaches it through db/supabase.ts, and those are different objects.
-// Marking the shim marks every script at once, including the ones not written
-// yet.
-//
-// AND THE POLARITY IS DELIBERATE: suppressed is the DEFAULT for a script
-// client, and a tool that genuinely means to push (rebuild-ac-document,
-// requeue-autocount-skipped, the sync-ac-delta push lane) opts back IN. So a
-// repair that forgets gets the SAFE behaviour, and the dangerous one is the one
-// that has to be typed out and is therefore visible in review.
 import { describe, expect, test, beforeEach } from 'vitest';
 import {
   enqueueAcOp,
@@ -58,8 +27,6 @@ const po = {
 };
 const supplier = { id: 'sup-1', code: '400-H004', name: 'Supplier' };
 
-/** The write-back ON for company 1, which is the only state worth testing here:
- *  with it off, nothing queues for anybody and the test would pass vacuously. */
 const onFor1 = (extra: Record<string, Row[]> = {}) =>
   fakeSb({
     app_config: [{ key: 'scm.autocount_writeback', value: '1' }],
@@ -118,11 +85,6 @@ describe('a repair client queues nothing', () => {
   });
 
   test('it writes no `skipped` row either — a repair leaves NO trace in the queue', async () => {
-    /* A skipped row is the ERP saying "I consciously will not send this", which
-       is a statement about a document a person saved. A repair never asked the
-       question, so answering it would put our import work in front of an
-       operator as though it were business activity. The whole row is absent,
-       not merely un-sent. */
     const sb = markRepairClient(onFor1({
       mfg_sales_orders: [], mfg_sales_order_items: [],
     }));
@@ -156,10 +118,6 @@ describe('the marker cannot arrive from a request', () => {
   });
 
   test('a body that spells the marker as a STRING key does not set it', () => {
-    /* The marker is a symbol, and JSON has no symbols. This is the property
-       that makes "impossible to set by accident from a UI request" structural
-       rather than a convention: a request body, a query string and a header can
-       only ever produce string keys. */
     const hostile = JSON.parse(JSON.stringify({
       'Symbol(houzs.ac.repairClient)': true,
       __repairClient: true,

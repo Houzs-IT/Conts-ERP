@@ -1,7 +1,3 @@
-/* What the sales invoice page says about a cancelled or paid invoice (click sweep 2, G6). */
-
-/** The hero's heading. A cancelled invoice keeps its receipts on the row (they became customer credit), so outstanding
-    reads 0 and the page said "Paid in full" on a dead invoice. */
 export const siHeroLabel = (status: string | null | undefined, outstandingSen: number): "Cancelled" | "Paid in full" | "Outstanding" =>
   String(status ?? "").toUpperCase() === "CANCELLED" ? "Cancelled" : outstandingSen === 0 ? "Paid in full" : "Outstanding";
 

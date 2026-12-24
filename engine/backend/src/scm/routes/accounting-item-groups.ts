@@ -1,30 +1,3 @@
-// ----------------------------------------------------------------------------
-// accounting-item-groups — the product-group ↔ ledger-account registry
-// (GL redesign item 1, owner 2026-09-05).
-//
-// The ledger is moving to the AutoCount periodic shape: a purchase invoice
-// posts Dr <the line's group's purchase account> / Cr supplier, a sales
-// invoice will post Cr <the group's sales account>, returns their own two.
-// This file owns the registry those rules read:
-//
-//   • scm.acc_item_groups — one row per product-category label. The nine the
-//     mfg_product_category enums already hold are seeded; NEW ones are born
-//     only through scm.acc_register_item_group (SECURITY DEFINER — it extends
-//     BOTH enums and registers the row in one breath), so the enum and the
-//     registry cannot drift.
-//   • scm.acc_item_group_accounts — per company, the four bindings. The row's
-//     PRESENCE is what "bound" means: an unbound group does not post, it
-//     REFUSES by name (owner: 挡下来提醒我去绑,不要静默丢进 OTHERS).
-//
-// Creating a group REQUIRES the four accounts for the company the owner is
-// working in (owner: create 新 group 时让他强制我要绑才能 create) — the other
-// company binds on its own page when it first needs the group.
-//
-// Discounts are deliberately NOT here: 520-0000 DISCOUNT ALLOWED and 610-0001
-// DISCOUNT RECEIVED are company-level accounts, not per-group (owner asked;
-// answered 2026-09-05).
-// ----------------------------------------------------------------------------
-
 import { canReadBooks, hasHouzsPerm } from '../lib/houzs-perms';
 import { categoryGroupOf } from '../shared/renovation-catalog';
 import { CONTROL_ROLES, resolveRoles } from '../../acc/rules';
@@ -53,8 +26,6 @@ const SLOT_LABEL: Record<keyof GroupBinding, string> = {
   purchaseReturn: 'Purchase Return',
 };
 
-/** The four account codes from a request body — every slot present and
-    non-blank, or the missing slot named. */
 function readBinding(raw: any): { ok: true; binding: GroupBinding } | { ok: false; missing: string } {
   const out: Partial<GroupBinding> = {};
   for (const slot of Object.keys(SLOT_LABEL) as Array<keyof GroupBinding>) {
@@ -80,7 +51,6 @@ async function verifyBinding(
     .map((slot) => ({ label: SLOT_LABEL[slot], code: binding[slot] })));
 }
 
-/** The checks behind every binding on this screen — group or sub-category — one slot at a time, in order. */
 async function verifyAccounts(
   sb: any,
   companyId: number,
@@ -122,7 +92,6 @@ async function verifyAccounts(
 type GroupRow = { code: string; name: string; is_active: boolean };
 type SubCategoryRow = { group_code: string; code: string; label: string };
 type SubBindingRow = { company_id: number; sub_category_code: string; sales_account: string | null; purchase_account: string | null };
-/** A sub-category's own accounts for one company; null = that side uses the group's account. */
 export type SubCategoryBinding = { salesAccount: string | null; purchaseAccount: string | null };
 type BindingRow = {
   company_id: number; group_code: string;
@@ -130,7 +99,6 @@ type BindingRow = {
   sales_return_account: string; purchase_return_account: string;
 };
 
-/* ── GET /accounting/item-groups — every group × every granted company ────── */
 export const itemGroupsList = async (c: any): Promise<Response> => {
   if (!canReadBooks(c)) return c.json(NO_PERM, 403);
   const ids = allowedIds(c);
@@ -183,7 +151,6 @@ export const itemGroupsList = async (c: any): Promise<Response> => {
       isActive: g.is_active,
       bindings: byGroup.get(g.code) ?? {},
     })),
-    /* Renovation revenue (spec 2.4): per sub-category, its own sales / purchase account; absent = the group's. */
     subCategories: ((subsRes.data ?? []) as SubCategoryRow[]).map((s) => ({
       code: s.code,
       label: s.label,
@@ -193,7 +160,6 @@ export const itemGroupsList = async (c: any): Promise<Response> => {
   });
 };
 
-/* ── POST /accounting/item-groups — new group, bound-at-birth ─────────────── */
 export const itemGroupCreate = async (c: any): Promise<Response> => {
   if (!requirePerm(c)) return c.json(NO_PERM, 403);
   let body: any;
@@ -210,8 +176,6 @@ export const itemGroupCreate = async (c: any): Promise<Response> => {
   if (!Number.isInteger(companyId) || !ids.includes(companyId)) {
     return c.json({ error: 'company_not_yours', message: 'That company is not in your grants.' }, 403);
   }
-  /* Bound at birth — the owner's own rule. The OTHER company binds on its own
-     page when it first needs this group. */
   const bind = readBinding(body.accounts);
   if (!bind.ok) return c.json({ error: 'binding_required', message: `${bind.missing} account is required — a group cannot be created unbound.` }, 400);
 
@@ -219,16 +183,9 @@ export const itemGroupCreate = async (c: any): Promise<Response> => {
   const ver = await verifyBinding(sb, companyId, bind.binding);
   if (!ver.ok) return c.json({ error: 'bad_account', message: ver.message }, 400);
 
-  /* The registry function extends BOTH mfg_product_category enums and writes
-     the group row, atomically on the server. Everything else about the group
-     (bindings) is plain DML from here. */
   const { error: rpcErr } = await sb.rpc('acc_register_item_group', { p_code: code, p_name: name });
   if (rpcErr) return c.json({ error: 'register_failed', reason: rpcErr.message }, 500);
 
-  /* A category is on the product pickers because it is in product_category_groups, and a SKU cannot save
-     without it (mfg_products.category_group is derived from it, not null). A legacy code (DINING) already
-     maps to a group and must keep doing so. New groups take the furniture stage until the owner says
-     otherwise: the stage decides where a line sits on a project. */
   if (!categoryGroupOf(code)) {
     const { data: last } = await sb.from('product_category_groups').select('sort_order').order('sort_order', { ascending: false }).limit(1).maybeSingle();
     const { error: masterErr } = await sb.from('product_category_groups').upsert({
@@ -253,7 +210,6 @@ export const itemGroupCreate = async (c: any): Promise<Response> => {
   return c.json({ ok: true, code });
 };
 
-/* ── PUT /accounting/item-groups/:code/accounts — (re)bind one company ────── */
 export const itemGroupBind = async (c: any): Promise<Response> => {
   if (!requirePerm(c)) return c.json(NO_PERM, 403);
   const code = String(c.req.param('code') ?? '').trim().toUpperCase();
@@ -290,7 +246,6 @@ export const itemGroupBind = async (c: any): Promise<Response> => {
   return c.json({ ok: true });
 };
 
-/* ── PATCH /accounting/item-groups/:code — rename / de-list from NEW products ─ */
 export const itemGroupPatch = async (c: any): Promise<Response> => {
   if (!requirePerm(c)) return c.json(NO_PERM, 403);
   const code = String(c.req.param('code') ?? '').trim().toUpperCase();
@@ -303,8 +258,6 @@ export const itemGroupPatch = async (c: any): Promise<Response> => {
     if (!name) return c.json({ error: 'name_required', message: 'A group cannot be nameless.' }, 400);
     patch.name = name;
   }
-  /* De-activating only hides the group from NEW products; existing products
-     keep their category value and every posting rule still resolves it. */
   if (body.isActive !== undefined) patch.is_active = body.isActive === true;
 
   const sb = c.get('supabase');
@@ -317,10 +270,6 @@ export const itemGroupPatch = async (c: any): Promise<Response> => {
   return c.json({ ok: true });
 };
 
-/* ── PUT /accounting/item-groups/sub-categories/:code — a sub-category's own accounts ─
-   Renovation revenue (spec 2.4): sales and purchase accounts per product sub-category, for one company. A null (or
-   blank) side clears it, and that side uses the group's account; both cleared removes the row. The same account checks
-   as a group binding (in the chart, active, not a control, not a header). */
 export const subCategoryBind = async (c: any): Promise<Response> => {
   if (!requirePerm(c)) return c.json(NO_PERM, 403);
   const code = String(c.req.param('code') ?? '').trim().toUpperCase();

@@ -1,7 +1,3 @@
-// A unit's deep clean price: saved on the unit, read back, and charged when a deep clean is finished; the standard
-// price is untouched. Needs a local server on demo data (see harness.mjs).
-//
-// Run: API_BASE=http://localhost:8788 node scripts/api-checks/deep-clean-price.mjs
 import { call, check, done, cookieFor } from './harness.mjs';
 
 const BASE = process.env.API_BASE ?? 'http://localhost:8788';

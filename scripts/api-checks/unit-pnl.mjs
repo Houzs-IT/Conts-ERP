@@ -1,7 +1,3 @@
-// The unit P&L report (plan docs/superpowers/plans/2026-10-28-unit-pnl.md): guest paid spread by night, the statement
-// engine's figures, and the same operating profit and company result as the Overall unit report. Limits saved by
-// management only. Needs a fresh local database (see harness.mjs) and DB_URL pointing at it, e.g.
-//   DB_URL=postgres://postgres@127.0.0.1:55441/postgres API_BASE=http://localhost:8891 node scripts/api-checks/unit-pnl.mjs
 import postgres from 'postgres';
 import { randomUUID } from 'node:crypto';
 import { call, check, done } from './harness.mjs';
@@ -15,7 +11,6 @@ const db = async (text, ...values) => {
   try { return await c.unsafe(text, values); } finally { await c.end({ timeout: 5 }); }
 };
 
-// A whole unit with an owner, and two months nobody has used (2029).
 const [unit] = await db(`SELECT u.id, u.owner_id, u.contract_id FROM units u WHERE u.parent_unit_id IS NULL AND u.owner_id IS NOT NULL ORDER BY u.id LIMIT 1`);
 check('a unit to use', !!unit);
 if (!unit) { done(); process.exit(1); }
@@ -28,8 +23,8 @@ await db(`DELETE FROM reservations WHERE unit_id = $1 AND check_in >= '2029-02-0
 await db(`DELETE FROM expenses WHERE unit_id = $1 AND incurred_on >= '2029-02-01' AND incurred_on < '2029-06-01'`, unit.id);
 const stay = async (from, to, gbv, collected) => db(`INSERT INTO reservations (id, unit_id, check_in, check_out, state, channel, gross_booking_value, collected_revenue, created_at, updated_at)
   VALUES ($1, $2, $3, $4, 'checked_out', 'airbnb', $5, $6, now()::text, now()::text)`, randomUUID(), unit.id, from, to, gbv, collected);
-await stay('2029-03-29', '2029-04-03', 50_001, 40_000);   // 3 nights in March, 2 in April
-await stay('2029-04-10', '2029-04-12', 0, 20_000);         // no guest-paid amount: its payout stands in
+await stay('2029-03-29', '2029-04-03', 50_001, 40_000);
+await stay('2029-04-10', '2029-04-12', 0, 20_000);
 await db(`INSERT INTO expenses (id, unit_id, category, description, amount, currency, incurred_on, charge_to, created_at)
   VALUES ($1, $2, 'electricity', 'Unit P&L check', 5_000, 'MYR', '2029-03-31', 'owner', now())`, randomUUID(), unit.id);
 
@@ -52,10 +47,6 @@ if (mar && apr) {
       JSON.stringify({ a, gp: b?.gp, ownerBase: b?.ownerBase }));
   }
 }
-// A long-term let and a rent to rent are in the report too, as the company's trading against the owner's rent, read as
-// the Unit report reads them: the costs are the company's, the owner gets the rent, and the rent from the tenants is
-// income: a rent to rent's by its contract, a long-term let's as the books received it (chew, 22 Dec 2026: "A 实际收到的钱";
-// 0525). A showroom or warehouse is the company's own use and stays out.
 const CO = 1, RENT = '550-0060', BANK = '310-0010', RECEIPT = 'UP-LT-1', RECEIVED = 64_500;
 const dropReceipt = () => db(`DELETE FROM scm.journal_entries WHERE company_id = $1 AND source_doc_no = $2`, CO, RECEIPT);
 await dropReceipt();
@@ -90,9 +81,6 @@ for (const [model, kind] of [['long_term', 'LT'], ['master_lease', 'RTR']]) {
       !!a && !!b && a.operating === b.gp && a.owner === b.ownerBase && a.company === b.gainLoss, JSON.stringify({ a, gp: b?.gp, ownerBase: b?.ownerBase, gainLoss: b?.gainLoss }));
   }
 }
-// A managed unit let by the month (0527): the tenant's rent when we collect it, our share of it when the owner does, the
-// owner's part and what the company keeps as on the Unit report. Its reservations are not counted, and a bill the tenant
-// pays is not a cost. RM 4,000.00 a month at 5%, with an electricity bill of RM 50.00 in March.
 const [{ contract_code: codeBefore } = {}] = await db(`SELECT contract_code FROM owner_contracts WHERE id = $1`, CONTRACT);
 await db(`UPDATE owner_contracts SET revenue_model = 'management', contract_code = 'MANAGE', grr_amount = 400000, rent_out_amount = 0, management_fee_pct = 5 WHERE id = $1`, CONTRACT);
 for (const [by, tenantPays, want] of [['company', null, { rent: 400_000, electricity: 5_000, owner: 375_000 }], ['company', 'electricity,water', { rent: 400_000, electricity: 0, owner: 380_000 }],

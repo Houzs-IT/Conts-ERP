@@ -1,8 +1,3 @@
-/* New SKU for the renovation catalog: code, name, group, sub-category (a Works
-   SKU's trade), unit and description. Prices live on the quotation / SO line and
-   cost on the supplier binding, so none are asked here. A photo-group SKU is
-   created INACTIVE and the drawer says it needs a photo; Works / Service SKUs are
-   active at once. */
 import { useState } from 'react';
 import { X } from 'lucide-react';
 import { Button } from '../../../components/Button';
@@ -36,7 +31,6 @@ export function RenovationNewSku({
   const [sub, setSub] = useState<string | null>(initialSub);
   const [uom, setUom] = useState(defaultUom(initialSub));
   const [uomTouched, setUomTouched] = useState(false);
-  // A trade's default unit may have been hidden under Units; a new SKU then starts on UNIT.
   const catalog = useRenovationCatalog();
   const pickable = catalog.pickableUoms(null);
   const unit = pickable.some((u) => u.code === uom) ? uom : 'UNIT';

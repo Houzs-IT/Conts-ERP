@@ -52,8 +52,6 @@
 // ----------------------------------------------------------------------------
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-/** The existing over-cap refusal, unchanged: every call site already returns
- *  this body with a 409 and the frontend already renders it. */
 export const QTY_EXCEEDS_REMAINING = 'qty_exceeds_remaining';
 
 /** The honest third state this guard was missing: not "within cap" and not
@@ -62,25 +60,12 @@ export const QTY_EXCEEDS_REMAINING = 'qty_exceeds_remaining';
  *  DOWNSTREAM_CHECK_FAILED. */
 export const QTY_CAP_CHECK_FAILED = 'qty_cap_check_failed';
 
-/** Over the cap. Carries the `remaining` the operator can act on. */
 export type OverCapRefusal = { error: typeof QTY_EXCEEDS_REMAINING; requested: number; remaining: number };
 
-/** The cap could not be read. Carries NO `remaining` — see qtyCapRefusal. */
 export type CapCheckFailed = { error: typeof QTY_CAP_CHECK_FAILED; requested: number; message: string };
 
 export type CapRefusal = OverCapRefusal | CapCheckFailed;
 
-/**
- * The cap itself, with no database in it.
- *
- * `drawn` is everything already taken against `cap` by other documents AND by
- * this line's own stored value; `ownPriorDraw` gives this line's own share back
- * so an edit is compared against what it would become, not against itself twice.
- *
- * Pure, so the arithmetic can be tested without a router. Returns the narrower
- * OverCapRefusal, never CapCheckFailed: arithmetic that was handed numbers
- * cannot have failed to read them.
- */
 export function capVerdict(input: {
   requested: number;
   cap: number;
@@ -119,19 +104,12 @@ const num = (v: unknown): number => {
 export async function qtyCapRefusal(
   sb: Sb,
   args: {
-    /** Table holding the capping row (PO line, PC-order line, GRN line, …). */
     table: string;
-    /** id of that row. */
     id: string;
-    /** Column carrying the cap (`qty`, `qty_accepted`, …). */
     capColumn: string;
-    /** Columns already drawn against it (`received_qty`, `invoiced_qty`, …). */
     drawnColumns: string[];
-    /** Quantity this request wants the line to carry. */
     requested: number;
-    /** This line's own stored draw, added back on an edit. Omit on an add. */
     ownPriorDraw?: number;
-    /** Human name of the capping row, for the check-failed sentence. */
     what: string;
   },
 ): Promise<CapRefusal | null> {
@@ -142,10 +120,6 @@ export async function qtyCapRefusal(
     .eq('id', args.id)
     .maybeSingle();
 
-  /* THE POINT OF THIS MODULE. Before this line existed the error was dropped,
-     `data` was null, and the caller's `if (row)` stepped over the whole cap —
-     so a five-second database blip was indistinguishable from "this line is
-     unlinked, let it through uncapped". */
   if (error) {
     return {
       error: QTY_CAP_CHECK_FAILED,
@@ -156,7 +130,6 @@ export async function qtyCapRefusal(
     };
   }
 
-  // No row: a manual / unlinked line. Uncapped, exactly as before.
   if (!data) return null;
 
   const row = data as unknown as Record<string, unknown>;
@@ -169,15 +142,10 @@ export async function qtyCapRefusal(
   });
 }
 
-/** SQLSTATE raised by scm.assert_po_line_not_over_received (mig
- *  0272): the write would push a PO line's live received total up
- *  past its qty. Callers answer it with their existing 409, not a 500. */
 export const PO_LINE_OVER_RECEIVED = 'P0411';
 export const isPoLineOverReceived = (err: { code?: string | null } | null | undefined): boolean =>
   err?.code === PO_LINE_OVER_RECEIVED;
 
-/** Postgres broke a deadlock by aborting this write (SQLSTATE 40P01): nothing was saved. The caps' row locks can meet a
- *  VO or another document's write in the other order; the answer is "try again", not a 500. */
 export const isDeadlock = (err: { code?: string | null } | null | undefined): boolean => err?.code === '40P01';
 export const DEADLOCK_RETRY = {
   error: 'busy_retry',

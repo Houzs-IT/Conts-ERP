@@ -25,7 +25,6 @@ import { renoSoRequiredProblems } from '../shared/renovation-property';
 
 const problem = (code: string, message: string, field: string): SaveProblem => ({ code, message, field });
 
-/** What the lines of a request come to, as the form adds them up; null when none of them carries a price. */
 export function linesPriceSen(items: unknown): number | null {
   const lines = (Array.isArray(items) ? items : []) as Array<Record<string, unknown> | null>;
   if (!lines.some((l) => typeof l?.unitPriceSen === 'number')) return null;
@@ -37,8 +36,6 @@ export function linesPriceSen(items: unknown): number | null {
   }, 0);
 }
 
-/** What a live order still needs to be a contract, beyond the order information every renovation order asks for. A null
-    `terms` (how many instalments it has) or `priceSen` is not judged here. */
 function contractProblems(f: { projectId: number | null; terms: number | null; priceSen: number | null }, words: { project: string; price: string }): SaveProblem[] {
   const out: SaveProblem[] = [];
   if (f.projectId === null) out.push(problem('project_required', `Project is required. ${words.project}`, 'Project'));
@@ -47,10 +44,7 @@ function contractProblems(f: { projectId: number | null; terms: number | null; p
   return out;
 }
 
-/** What stops a New Sales Order from being saved, as far as the request itself shows. A live order must be ready to
-    become a contract; a draft only keeps its payment terms whole. Pure. */
 export function newOrderProblems(o: { projectId: number | null; instalments: unknown; items: unknown }, live: boolean): SaveProblem[] {
-  /* A page opened before this rule sends no payment terms at all, and may have no card to choose them on. */
   if (live && o.instalments === undefined) return [problem('page_outdated', 'This page is out of date. Reload it, then save the order again.', 'Payment terms')];
   const terms = normaliseInstalments(o.instalments);
   const invalid = terms.ok ? [] : terms.problems.map((message) => problem('payment_terms_invalid', message, 'Payment terms'));
@@ -64,7 +58,6 @@ export function newOrderProblems(o: { projectId: number | null; instalments: unk
   ];
 }
 
-/** The project a contract is for: a renovation project of this company, with the brand that decides its accounts. */
 export async function contractProjectProblems(db: RenoDb, companyId: number, projectId: number): Promise<SaveProblem[]> {
   const [p] = await db.q<{ name: string | null }>(`select name from public.projects where id = $1 and company_id = $2 and project_kind = 'renovation'`, [projectId, companyId]) as Array<{ name: string | null } | undefined>;
   if (!p) return [problem('project_not_found', 'That project does not exist in this company. Choose it again.', 'Project')];
@@ -84,7 +77,6 @@ interface DraftRow {
 }
 const NOT_AT_CONFIRM = new Set(['Address line 1']);
 
-/** What a draft still needs to be confirmed. The address can follow later, as it can on the form. */
 export async function draftContractProblems(db: RenoDb, companyId: number, docNo: string): Promise<SaveProblem[]> {
   const [o]: Array<DraftRow | undefined> = await db.q(
     `select o.project_id::int as project_id, o.debtor_name, o.phone, o.property_type, o.layout_label, o.bedrooms, o.bathrooms, o.built_up_sqft::float8 as built_up_sqft,
@@ -109,7 +101,6 @@ export async function draftContractProblems(db: RenoDb, companyId: number, docNo
   ];
 }
 
-/** Why a job is finance's to sign rather than the save's: AutoCount may hold part of it. Null when nothing says so. */
 async function leftToFinance(db: RenoDb, companyId: number, f: TurnFacts): Promise<string | null> {
   if (f.goLiveDay !== null && f.soDate < f.goLiveDay) return 'It is dated before go-live, so AutoCount may have booked it already.';
   const { customers, advances } = await suggestAccounts(db, companyId, f);
@@ -119,8 +110,6 @@ async function leftToFinance(db: RenoDb, companyId: number, f: TurnFacts): Promi
 
 export type Signed = { signed: true; soDate: string } | { signed: false; reason: string };
 
-/** Signs the order that has just been confirmed, inside the caller's transaction: new customer and advance accounts, no
-    AutoCount figures. One it leaves alone stays the ordinary order it is, with the reason. */
 export async function signNewOrder(db: RenoDb, actor: RenoActor, docNo: string): Promise<Signed> {
   const input: TurnInput = { soDocNo: docNo, customerCode: null, advanceAccountCode: null, receivedSen: null };
   const facts = await readTurnFacts(db, actor.companyId, input);
@@ -132,7 +121,6 @@ export async function signNewOrder(db: RenoDb, actor: RenoActor, docNo: string):
   return { signed: true, soDate };
 }
 
-/** Why signNewOrder would leave this order alone; null when it would sign it. Reads only. */
 export async function whySignWaits(db: RenoDb, companyId: number, docNo: string): Promise<string | null> {
   const input: TurnInput = { soDocNo: docNo, customerCode: null, advanceAccountCode: null, receivedSen: null };
   const facts = await readTurnFacts(db, companyId, input);
@@ -141,11 +129,8 @@ export async function whySignWaits(db: RenoDb, companyId: number, docNo: string)
   return leftToFinance(db, companyId, facts);
 }
 
-/** An ordinary order on a renovation project that is not a contract yet: confirmed, and not cancelled. */
 export type OrderToSign = { docNo: string; soDate: string; customerName: string; projectName: string; priceSen: number; waits: string | null };
 
-/** Every such order, oldest first, with why it is not signed (finance, 22 Dec 2026: jobs keyed before New Sales Order
-    signed them, or whose payment terms were not known yet). */
 export async function ordersToSign(db: RenoDb, companyId: number): Promise<OrderToSign[]> {
   const rows = await db.q<{ doc_no: string; so_date: string; debtor_name: string | null; project_name: string | null; price_sen: string | number }>(
     `select o.doc_no, o.so_date::text as so_date, o.debtor_name, p.name as project_name,

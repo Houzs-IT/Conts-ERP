@@ -1,10 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { readSupplierPayablePis, PI_PAYABLE_STATUSES } from './pi-list-read';
 
-/* Payment vouchers' Apply to PI (audit 20 Nov 2026, item 5): the plain list returns the newest 500 invoices of every
-   supplier, so a supplier's older unpaid invoices were missing. This read filters on the server, for one supplier,
-   in the active company, and pages through every match. */
-
 type Row = { id: string; total_sen: number; paid_sen: number };
 
 function fakeFrom(pages: Row[][]) {

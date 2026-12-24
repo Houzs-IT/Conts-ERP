@@ -1,8 +1,3 @@
-// The EM cross-border transport fields (owner 2026-09-23) plumb through the
-// /fields route: the camelCase request key -> scm.delivery_orders column map in
-// DO_FIELD_COLS, and the zod body schema that accepts them. This pins both — a
-// renamed column or a dropped field would silently stop the ESB/BS back-fill
-// from writing.
 import { describe, expect, it } from 'vitest';
 
 import { DO_FIELD_COLS, fieldsSchema } from './delivery-planning-fields';

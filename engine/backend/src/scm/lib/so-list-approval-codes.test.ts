@@ -1,7 +1,3 @@
-/* The SO list's Approval Code column and its search (docs/bugs/0909): what a
-   page of payment rows becomes per order, and the one `.or()` term the search
-   adds. Both pure; the route's wiring of them is pinned by
-   tests/soListApprovalCode.test.ts. */
 import { describe, expect, it } from 'vitest';
 import { approvalCodeOrPart, approvalCodesByOrder, type PaymentCodeRow } from './so-list-approval-codes';
 
@@ -46,8 +42,6 @@ describe('approvalCodeOrPart', () => {
       .toBe('doc_no.in.("2990-SO-2608-001","2990-SO-2607-019")');
   });
 
-  /* An empty in-list is a PostgREST syntax error, and a term admitting nothing
-     must not ride the `.or()` at all. */
   it('is null when no payment matched, so nothing is sent', () => {
     expect(approvalCodeOrPart([])).toBeNull();
     expect(approvalCodeOrPart(['', '  '])).toBeNull();

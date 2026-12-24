@@ -14,7 +14,6 @@ describe('confirmInTurn', () => {
     }, (n) => started.push(n));
     expect(started).toEqual([1, 2, 3, 4]);
     expect(order).toEqual(['start A', 'end A', 'start B', 'end B', 'start C', 'end C', 'start D', 'end D']);
-    /* C was confirmed (the post answered 200) with a part that failed. */
     expect(out.done).toEqual(['A', 'C', 'D']);
     expect(out.failed).toEqual([{ doc: 'B', reason: 'Already billed' }]);
     expect(out.warned).toEqual([{ doc: 'C', reason: 'Stock was not received' }]);

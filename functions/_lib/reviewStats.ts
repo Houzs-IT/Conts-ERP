@@ -2,14 +2,9 @@ import { type Env, all } from './db';
 import { categoryKeySql, tagInfo } from '../../src/lib/reviewRules';
 import { cleanJobsSql } from './reviews';
 
-/** Review figures by category, tag and cleaner (owner, 3 Nov 2026). Every category average is out of 5 over Airbnb
- *  and Booking.com together (a Booking.com 9/10 counts as 4.5), and says how many reviews it is over. Real reviews
- *  only: Demo mode's sample reviews never reach these figures. */
-
 export type Group = 'unit' | 'building' | 'all';
 export interface Scope { unitId?: string | null; propertyId?: string | null; from?: string | null }
 
-/** The group key of review `v` (reservation `r`, unit `u`). */
 const groupSql = (by: Group) => (by === 'building' ? `COALESCE(u.property_id, 'none')` : by === 'unit' ? `u.id` : `'all'`);
 const BASE = `FROM reviews v LEFT JOIN reservations r ON r.id = v.reservation_id LEFT JOIN units u ON u.id = COALESCE(v.unit_id, r.unit_id)`;
 
@@ -23,7 +18,6 @@ function scopeSql(s: Scope): { cond: string; args: unknown[] } {
 
 export type CategoryAverages = Record<string, { average: number; reviews: number }>;
 
-/** Average of each category per unit, building or overall. */
 export async function categoryAverages(env: Env, by: Group, scope: Scope = {}): Promise<Map<string, CategoryAverages>> {
   const { cond, args } = scopeSql(scope);
   const rows = await all<{ g: string | null; cat: string; s5: number; n: number }>(env, `
@@ -41,7 +35,6 @@ export async function categoryAverages(env: Env, by: Group, scope: Scope = {}): 
   return out;
 }
 
-/** Each category's average by month (yyyy-mm), oldest first, for the trend. */
 export async function categoryTrend(env: Env, scope: Scope): Promise<{ month: string; reviews: number; average: number | null; categories: Record<string, number> }[]> {
   const { cond, args } = scopeSql(scope);
   const [cats, overall] = await Promise.all([
@@ -66,7 +59,6 @@ export async function categoryTrend(env: Env, scope: Scope): Promise<{ month: st
 
 export interface TagCount { code: string; label: string; tone: 'positive' | 'negative' | 'other'; count: number }
 
-/** The tags guests picked (Airbnb), most common first, per unit, building or overall. */
 export async function tagCounts(env: Env, by: Group, scope: Scope = {}, limit = 10): Promise<Map<string, { positive: TagCount[]; negative: TagCount[] }>> {
   const { cond, args } = scopeSql(scope);
   const rows = await all<{ g: string | null; tag: string; n: number }>(env, `
@@ -88,8 +80,6 @@ export async function tagCounts(env: Env, by: Group, scope: Scope = {}, limit = 
 
 export interface CleanerRow { cleanerId: string; name: string; reviews: number; average: number; low: number; lastReviewAt: string }
 
-/** Average cleanliness per cleaner: every review with a cleanliness score, credited to each cleaner on the clean jobs
- *  that readied the unit for that stay (reviews.ts cleanJobsSql). A review two cleaners shared counts for both. */
 export async function cleanlinessByCleaner(env: Env, scope: Scope, lowBelow: number): Promise<CleanerRow[]> {
   const { cond, args } = scopeSql(scope);
   const rows = await all<{ id: string; name: string; n: number; s5: number; low: number; last_at: string }>(env, `

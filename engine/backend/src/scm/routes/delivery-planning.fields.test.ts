@@ -1,9 +1,3 @@
-// The delivery_message_status whitelist (owner 2026-09-22). The "Delivery
-// Message Status" column is inline editable to one of 23 workflow values or
-// blank; PATCH /delivery-planning/:type/:id/fields refuses anything else with
-// `invalid_message_status`. This pins the value set the guard is built on —
-// including that "Done All" is the SEND status, NOT a message status, so it must
-// never leak into this list (it was added here twice by mistake and removed).
 import { describe, expect, it } from 'vitest';
 
 import { HC_MESSAGE_STATUS_VALUES } from './delivery-planning-fields';

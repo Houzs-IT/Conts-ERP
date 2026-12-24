@@ -1,16 +1,3 @@
-// /accounting/receipts/backfill — the official receipts history is owed.
-//
-// Every sales-order payment births a receipt (acc/receipts.ts), but the rows
-// recorded before the module, and the SO-create rows before the hook moved,
-// have none. The plan (GET) lists what is missing per payment month with the
-// numbers the run would take; the run (POST) creates each receipt through the
-// same call the live path uses, in payment-date order, and then turns the
-// card payments merchant reconciliation has already confirmed formal on their
-// payout bank — exactly what a confirm does today, posting each payment it
-// confirms. Cash and transfers stay drafts: finance confirms them against the
-// bank (SOP 4.2). Idempotent: a payment with a receipt is never touched, so a
-// second press does nothing.
-
 import type { Context } from 'hono';
 import type { Env, Variables } from '../env';
 import { hasHouzsPerm } from '../lib/houzs-perms';
@@ -29,7 +16,6 @@ const requirePerm = (c: Ctx): boolean =>
 
 type Missing = {
   id: string; docNo: string; paidAt: string; method: string; amountSen: number; createdBy: string | null;
-  /** The acquirer whose confirmed settlement covers this card payment, if any. */
   acquirer: string | null;
 };
 
@@ -61,7 +47,6 @@ async function loadMissing(sb: any, companyId: number): Promise<{ ok: true; rows
     }));
   if (missing.length === 0) return { ok: true, rows: [] };
 
-  /* Which of them merchant reconciliation has confirmed, and on whose report. */
   const ids = missing.map((m) => m.id);
   const links: Row[] = [];
   for (let i = 0; i < ids.length; i += 150) {
@@ -91,7 +76,6 @@ async function loadMissing(sb: any, companyId: number): Promise<{ ok: true; rows
   return { ok: true, rows: missing };
 }
 
-/** The acquirer → payout-bank letter map, and the banks with no letter yet. */
 async function lettersByAcquirer(sb: any, companyId: number): Promise<{ ok: true; letters: Map<string, string | null> } | { ok: false; reason: string }> {
   const { data: acqs, error: aErr } = await sb.from('acc_acquirers').select('code, bank_account_code').eq('company_id', companyId);
   if (aErr) return { ok: false, reason: `acquirers: ${aErr.message}` };
@@ -107,9 +91,6 @@ async function lettersByAcquirer(sb: any, companyId: number): Promise<{ ok: true
   return { ok: true, letters: out };
 }
 
-/** The highest number already taken on a monthly series, from the live rows.
-    A read that fails is not an empty series: the plan would name numbers
-    the run then cannot take. */
 async function seriesFloor(sb: any, companyId: number, monthPrefix: string): Promise<{ ok: true; max: number } | { ok: false; reason: string }> {
   const { data, error } = await sb.from('acc_official_receipts').select('or_number').eq('company_id', companyId).like('or_number', `${monthPrefix}-%`);
   if (error) return { ok: false, reason: `${monthPrefix}: ${error.message}` };
@@ -127,8 +108,6 @@ export type BackfillPlan = { total: number; months: BackfillMonth[] };
 
 const pad = (n: number, digits: number): string => String(n).padStart(digits, '0');
 
-/** What the run would mint, month by month, from the live maxima — the numbers
-    the owner sees before he presses. */
 async function planFor(sb: any, companyId: number, companyCode: string, rows: Missing[]): Promise<{ ok: true; plan: BackfillPlan } | { ok: false; reason: string }> {
   const letters = await lettersByAcquirer(sb, companyId);
   if (!letters.ok) return letters;
@@ -148,7 +127,6 @@ async function planFor(sb: any, companyId: number, companyCode: string, rows: Mi
     let cash = 0; let confirmed = 0; let unlettered = 0;
     for (const r of list) {
       bump(`${prefix}DraftOR-${ym}`);
-      /* Cash is counted, and stays a draft: finance confirms it onto a bank. */
       if (r.method === 'cash') cash += 1;
       if (r.acquirer) {
         const letter = letters.letters.get(r.acquirer) ?? null;
@@ -166,7 +144,6 @@ async function planFor(sb: any, companyId: number, companyCode: string, rows: Mi
   return { ok: true, plan: { total: rows.length, months } };
 }
 
-/** GET /accounting/receipts/backfill — the plan. */
 export const receiptsBackfillPlan = async (c: Ctx) => {
   if (!requirePerm(c)) return c.json({ error: "You don't have permission to see receipts." }, 403);
   const co = requireActiveCompanyId(c);
@@ -187,12 +164,6 @@ export type BackfillResult = {
   remaining: number;
 };
 
-/** POST /accounting/receipts/backfill?limit=N — one BATCH of the run (owner
-    2026-09-16: 179 in one call outran the client's 30 s and the card could
-    not say whether it saved): the oldest N missing receipts through the live
-    path, the confirmed card ones among them formal on their payout bank, and
-    what is still left — the card calls again until nothing is. Series order
-    holds because every batch is the oldest first. */
 export const BATCH_DEFAULT = 30;
 export const BATCH_MAX = 100;
 export const receiptsBackfillRun = async (c: Ctx) => {
@@ -219,8 +190,6 @@ export const receiptsBackfillRun = async (c: Ctx) => {
     if (made.ok) created += 1; else failed.push({ paymentId: r.id, docNo: r.docNo, reason: made.reason });
   }
 
-  /* Formal on the payout bank, per acquirer, in payment-date order — the
-     confirm's own step, run for the confirmations that predate the receipt. */
   const { data: acqs, error: aErr } = await sb.from('acc_acquirers').select('code, bank_account_code').eq('company_id', co.companyId);
   if (aErr) return c.json({ error: 'load_failed', reason: `acquirers: ${aErr.message}` }, 500);
   const bankOf = new Map<string, string | null>((acqs as Row[]).map((a) => [String(a.code), str(a.bank_account_code)]));

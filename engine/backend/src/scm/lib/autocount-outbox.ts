@@ -1,46 +1,3 @@
-// ----------------------------------------------------------------------------
-// autocount-outbox — enqueue side and drain side of the ERP -> AutoCount
-// write-back (table: scm.autocount_outbox, migration 0277).
-//
-// THE ONE RULE THIS MODULE EXISTS TO KEEP: a write to AutoCount can never fail
-// a user's save. Every enqueue function here swallows its own errors and
-// returns void. The AutoCount host is a Windows box on the shop floor behind a
-// tunnel; a salesperson pressing Save must not care whether it is up.
-//
-// SHAPE follows amendment-command.ts (the repo's other command outbox): a DB
-// flag, an enqueue with a dedupe key, a dispatchOne that owns the terminal
-// states, and a cron sweep. Deliberately the same shape rather than a third
-// pattern.
-//
-// TWO THINGS ARE RESOLVED LATE, at drain rather than at enqueue, and only two:
-//
-//   1. The AutoCount document number of the PARENT (a conversion's FromDocNo)
-//      and of the SUBJECT (a cancel/edit's DocNo). Neither exists until the
-//      create that makes it has drained. This is a foreign-key resolution, not
-//      a recomposition — the ERP facts in the payload stay exactly as the
-//      user's save produced them.
-//   2. The flag. A switch turned off after rows were queued must stop the push,
-//      and those rows stay PENDING rather than failing: off is not a failure.
-//
-// A row whose parent is not resolved yet is left pending WITHOUT burning an
-// attempt. Sweeps drain oldest-first, so the parent's create is ahead of it in
-// the same batch and usually resolves on the very same sweep.
-//
-// A QUEUED PAYLOAD SPEAKS AUTOCOUNT, NOT ERP — checked 2026-08-13, because it
-// decides whether renaming an ERP column strands rows already in the queue.
-// `payload.body` is the composed AcSyncService document (DebtorName, DocDate,
-// UDF.{BRANDING,VENUE,ToPONo,PDate}, Details[]); the only ERP identifiers that
-// survive into it are `writeback` / `lineWriteback` / `fromDoc` / `selfDoc`,
-// which name a TABLE and `doc_no` or `id`. No ERP column name for a business
-// field is frozen in there, so an ERP column rename cannot strand a queued row
-// and no payload migration is needed. `mastersOf` reads the payload's UDF block
-// for BRANDING and VENUE only — PDate is a date, not a dropdown master.
-//
-// What a rename CAN break here is the compose side, and silently: SO_HEADER_COLS
-// is a string select list, `soEditHeader` reads its header out of a bare
-// Record, and `composeCreateSo` is handed `header as never`. All three are keyed
-// on shared/so-processing-date.ts for exactly that reason.
-// ----------------------------------------------------------------------------
 import { isAutoCountSyncDisabled } from '../../services/autocount';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Env } from '../env';
@@ -90,26 +47,18 @@ import {
   type ErpPaymentRef,
 } from '../../services/autocount-writeback';
 
-/* Re-exported so a route can name the shape it passes to enqueueEdit without
-   also importing the composer module. */
 export type { AcRetiredLine } from '../../services/autocount-writeback';
 import { poEditHeader } from '../../services/autocount-po-supplier-dates';
 
 import { mastersOf } from './autocount-masters';
 import { soEditHeader } from './so-edit-header';
-/* The reads, and what a FAILED read means. Split out 2026-08-15 for the same
-   reason mastersOf was: this file is at the 2,000-line cap. */
 import {
   AcReadError, readOrThrow, readSoOutstandingSen, readSoPaymentRefs, readPoEnqueueShape,
   readWarehouseCode,
   withLocations,
 } from './autocount-read';
 import { backfillSoToPoKeys, poBodyForShape } from './autocount-so-to-po-keys';
-/* The reason a parentless create records, kept beside the needle that
-   classifies it and pinned by a test — see acParentlessCreateReason. */
 import { acParentlessCreateReason, acNotCarriedReason } from './autocount-outbox-status';
-/* Line identity, split out 2026-08-17 for the same cap reason as the two
-   imports above. Same function, same call site in dispatchOne. */
 import { lineIdentityGap, persistNewLineKeys, newLineTargetOf } from './autocount-line-keys';
 import { attachPhotos } from './autocount-photo-attach';
 import { erpOwnsPaymentText } from './ac-payement-owner';
@@ -125,8 +74,6 @@ import {
   readConvertSourceKeys,
   readConvertTargetLines,
   readConvertHeaderFacts,
-  /* Moved into that module 2026-08-20: all four are derived from or ask about
-     CONVERT_TARGET, which lives there, and this file was at its cap again. */
   SALES_CONVERSION,
   PURCHASE_CONVERSION,
   readConvertCreditor,
@@ -137,39 +84,23 @@ import {
   type AcHeaderCtx,
 } from './autocount-convert-lines';
 
-/* The operator's half of a refusal. The skipped row this file writes is the
-   engineer's half and has not changed — see lib/ac-preflight.ts for why there
-   are two and why only ONE module is allowed to write either sentence. */
 import { acNotSentProblems, acNotCarriedProblems, type AcDocKind } from './ac-preflight';
 import type { SaveProblem } from '../shared/so-save-problems';
 
 type Sb = SupabaseClient<any, any, any>;
 
-/** What to call each document in a sentence an operator reads. */
 const AC_DOC_NOUN: Record<AcDocType, AcDocKind> = {
   SO: 'sales order', PO: 'purchase order', DO: 'document',
   GR: 'document', IV: 'document', PI: 'document',
 };
 
-/**
- * What an enqueue did, and — when it refused — what to TELL the operator.
- *
- * `queued` is the old boolean, unchanged. `problems` is the answer the composer
- * has always computed inside the caller's own request and thrown away: every
- * refusal below is raised, caught and filed while the route still holds the
- * response it is about to return. Empty for every ordinary outcome (queued, the
- * flag off, no company, a cutover-imported document, a dedupe collision) — a
- * warning nobody needed is how an operator learns to stop reading them.
- */
 export type AcEnqueueOutcome = { queued: boolean; problems: SaveProblem[] };
 
 const AC_ENQUEUE_SILENT: AcEnqueueOutcome = { queued: false, problems: [] };
 
-/** Past this an operation is surfaced as FAILED instead of retrying forever. */
 export const MAX_ATTEMPTS = 6;
 const DRAIN_BATCH = 20;
 
-/** The ERP tables that can carry an AutoCount counterpart number. */
 export type AcLinkTable =
   | 'mfg_sales_orders'
   | 'purchase_orders'
@@ -178,7 +109,6 @@ export type AcLinkTable =
   | 'sales_invoices'
   | 'purchase_invoices';
 
-/** The ERP line tables that can carry an AutoCount DtlKey (0273 + 0280). */
 export type AcLineTable =
   | 'mfg_sales_order_items'
   | 'purchase_order_items'
@@ -189,90 +119,23 @@ export type AcLineTable =
 
 export interface AcDocRef {
   table: AcLinkTable;
-  /** 'doc_no' for SOs (which are keyed by their number), 'id' for the rest. */
   keyCol: 'doc_no' | 'id';
   key: string;
 }
 
-/** What one outbox row carries. `body` is the AcSyncService payload. */
 export interface AcOutboxPayload {
   body: Record<string, unknown>;
-  /** Set body.FromDocNo from this ERP document's linked_ac_docno. */
   fromDoc?: AcDocRef;
-  /**
-   * SEVERAL sources into ONE target — set body.FromDocNos from their
-   * linked_ac_docno, in the order the ERP named them.
-   *
-   * A MERGED conversion (two sales orders shipped on one delivery order, four
-   * purchase orders received on one GRN) used to be recorded `skipped` with
-   * "AutoCount transfers from ONE source document". That sentence stopped being
-   * true on 2026-08-16: `PlanTransfer` (AcSyncService.cs) reads `FromDocNos`,
-   * the documented `FullTransfer` takes an ARRAY of document numbers, and the
-   * by-line shape groups the keys by the document they belong to and invokes
-   * the primitive once per group. The service was ready and the ERP kept
-   * refusing — four routes, one `docNos.length === 1`.
-   *
-   * SEPARATE FROM `fromDoc`, not a replacement for it. The drain REPLAYS a
-   * stored payload and never recomposes, so every row queued before this field
-   * existed still carries `fromDoc` and must keep working exactly as it did.
-   */
   fromDocs?: AcDocRef[];
-  /**
-   * The line PHOTOGRAPHS this edit should carry, named by the AutoCount line
-   * they belong to.
-   *
-   * KEYS, NOT BYTES, AND THAT IS THE WHOLE DESIGN DECISION. A cutover photo is
-   * a few KB and a document can hold five, so the base64 of one edit is tens of
-   * KB — in an APPEND-ONLY audit table, written again on every save of every
-   * photographed order. The payload records what the user's save MEANT (these
-   * pictures, on this line); `dispatchOne` materialises the bytes out of R2 in
-   * the moment it sends, exactly as `fromDoc` names a document and the drain
-   * resolves it to a number. The snapshot stays a snapshot and stays small.
-   *
-   * EDIT ONLY, because that is the only route the service takes them on
-   * (`AcSyncService.Edit()` reads `Photos` per line; `CreateSo` does not), and
-   * the only shape proven against the live book — scratch order `ERP-FDPROBE-1`,
-   * 2026-08-15: rendered on the entry screen AND in the printed preview, read
-   * back `truncated=False`, our own bytes kept unchanged. A newly created order
-   * carries its photographs on its first edit, not on the create.
-   */
   photos?: Array<{ dtlKey: number; keys: string[] }>;
-  /** Set body.DocNo from this ERP document's linked_ac_docno (cancel / edit). */
   selfDoc?: AcDocRef;
-  /** Write the AutoCount document number the call returns back onto this row. */
   writeback?: AcDocRef;
-  /**
-   * Store the DtlKeys the call returns onto these ERP line rows.
-   *
-   * `ids[n]` are the ERP line row ids behind the Nth detail in the payload, so
-   * the Nth returned key belongs to all of them. It is a LIST because the
-   * mapping is not 1:1: a sofa build is one AutoCount line and several ERP
-   * compartment rows, and every compartment must carry the same DtlKey or the
-   * build has no line identity at all (composeEdit then refuses, loudly).
-   * `codes` is the list of AutoCount ItemCodes actually sent, kept so the zip
-   * can be CHECKED rather than trusted — see persistLineKeys.
-   */
   lineWriteback?: {
     table: AcLineTable;
     ids: Array<string | string[]>;
     codes: string[];
-    /**
-     * The Desc2 each line was sent with, positionally aligned to `ids`.
-     *
-     * ItemCode alone does not identify a line: a sofa order carries several
-     * lines of the SAME code differing only in their build text, and the
-     * conversion routes do not send a line list at all — AutoCount picks the
-     * source lines itself — so the two orderings are only presumed to agree.
-     * Desc2 is what tells two same-code lines apart, and persistLineKeys uses
-     * it to REFUSE rather than store a confidently wrong line identity.
-     */
     desc2?: Array<string | null>;
   };
-  /** Header facts this operation did NOT carry, one operator sentence each,
-   *  from `downstreamNotCarried` (two different silences — see it). Never goes
-   *  on the wire: `dispatchOne` POSTs `payload.body` and this is its sibling.
-   *  The DURABLE half of the report; `last_error` is the half seen at save time
-   *  and the drain clears that on success while the blank in the book stays. */
   notCarried?: string[];
 }
 
@@ -296,27 +159,12 @@ export interface EnqueueInput {
   docNo: string;
   docId?: string | null;
   payload: AcOutboxPayload;
-  /** NULL means "always enqueue" — see 0277. */
   dedupeKey?: string | null;
   createdBy?: number | null;
-  /**
-   * 'skipped' records an operation the ERP consciously will NOT send, with the
-   * reason in last_error. Used where the ERP can express something AutoCount's
-   * SDK cannot (see recordConvertSkipped). Writing the row is the point:
-   * a divergence that is written down can be found, and one that is silently
-   * dropped cannot.
-   */
   status?: 'pending' | 'skipped';
   reason?: string | null;
 }
 
-/**
- * Queue one operation. Returns true when a row was written.
- *
- * NEVER THROWS. Every failure path — flag off, no company, a dead DB, a dedupe
- * collision — returns false. The caller is a route handler that has already
- * committed the user's document.
- */
 export async function enqueueAcOp(sb: Sb, input: EnqueueInput): Promise<boolean> {
   try {
     if (input.companyId == null) return false;
@@ -333,34 +181,12 @@ export async function enqueueAcOp(sb: Sb, input: EnqueueInput): Promise<boolean>
       status: input.status ?? 'pending',
       last_error: input.reason ?? null,
     });
-    // 23505 on the pending-dedupe index: the same intent is already queued.
     return !error;
   } catch {
     return false;
   }
 }
 
-// ── reads ───────────────────────────────────────────────────────────────────
-
-/* Column lists, named once. A select that asks PostgREST for a column the table
-   does not have fails the WHOLE query with 42703 — it does not drop the column
-   and carry on — so these are the single place a phantom column can enter. */
-/* processing_date is the SO's "Processing date" — the ONE storage behind that
-   UI label, under the ONE name since mig 0284 (0189 had already dropped the
-   dead legacy column of this name; 0284 then renamed the live
-   internal_expected_dd onto it). It leaves as the PDate UDF. */
-/* salesperson_id is the ERP's REAL salesperson identity (a scm.staff uuid);
-   `agent` is the legacy free text beside it. Both are read because the write-
-   back needs the second only when the first is empty — see readSalespersonName
-   and resolveAcAgent. */
-/* city / postcode / customer_state are the town, postcode and state of an
-   ERP-created order: address3 and address4 were written ONLY by the cutover
-   import, so without these three the AutoCount document carried the street
-   lines and nothing else (soInvoiceAddress packs the five into four).
-   customer_so_no is the customer's own reference; po_doc_no / customer_po were
-   the other two columns that once held it, both 0%-filled and DROPPED from
-   scm.mfg_sales_orders by migration 0310 — `customer_so_no` is the only one any
-   surface still writes, and it is what Ref reads (soReference, docs/bugs/0926). */
 /* emergency_contact_phone is AutoCount's DeliverPhone1 and `phone` is its
    Phone1 — two contacts, two columns (owner 2026-08-15). The cutover decided
    the pairing in this direction already: import-ac-outstanding-so.mjs:302 takes
@@ -374,31 +200,10 @@ export async function enqueueAcOp(sb: Sb, input: EnqueueInput): Promise<boolean>
    dropped). NOT balance_sen — recomputeTotals rewrites that to the gross total. */
 const SO_HEADER_COLS =
   'doc_no, so_date, debtor_name, agent, salesperson_id, sales_location, branding, venue, address1, address2, address3, address4, city, postcode, customer_state, phone, emergency_contact_phone, ref, customer_so_no, processing_date, customer_delivery_date, total_revenue_sen, local_total_sen, deposit_sen, linked_ac_docno';
-/* `cancelled` and `branding` are on THIS list and on no other, because only
-   scm.mfg_sales_order_items has them (the other five line tables are
-   still to get `cancelled` — docs/autocount-line-retirement-plan.md). Asking
-   PostgREST for a column a table does not have fails the whole query with
-   42703. `branding` is where an ERP-created order actually keeps its brand —
-   the header column is NULL on every one of them (soBranding). */
-/* line_delivery_date is AutoCount's SODTL.DeliveryDate. Unselected, `soLine`
-   left it undefined and composeDetails omitted the key, so the account book
-   filled in its own default — the document date — on every ERP-created line
-   (owner 2026-08-15). It also holds the BLANK the book itself carries on 11,886
-   of its 60,939 lines. */
 const SO_ITEM_COLS =
   'id, item_code, item_group, branding, description, description2, qty, unit_price_sen, variants, linked_ac_dtlkey, cancelled, warehouse_id, line_delivery_date, photo_urls, line_no';
-/* scm.purchase_orders is SUPPLIER-keyed. It has no creditor_code, creditor_name,
-   agent or ref: the creditor is scm.suppliers.code / .name behind supplier_id,
-   and the other two do not exist at all on the ERP side. */
-/* purchase_location_id is the PO's OWN ship-to warehouse (PR #77); AutoCount has
-   the same header field and the ERP had never sent one, so the book defaulted it
-   on every purchase order it has written. Guide §7c3b-ii. */
 const PO_HEADER_COLS =
   'id, company_id, po_number, po_date, supplier_id, notes, purchase_location_id, linked_ac_docno, supplier_delivery_date_2, supplier_delivery_date_3, supplier_delivery_date_4';
-/* description2 is NOT optional here. The PO importer wrote the AutoCount sofa
-   Desc2 verbatim onto every compartment row, and that stored text is what the
-   D9 collapse echoes back. Leaving the column out of this list is what made the
-   PO side fall back to a variants blob and throw the original build away. */
 const PO_ITEM_COLS =
   'id, item_code, item_group, description, description2, qty, unit_price_sen, variants, linked_ac_dtlkey, warehouse_id, delivery_date, photo_urls, line_no';
 
@@ -431,22 +236,6 @@ const PO_ITEM_COLS =
  */
 
 
-/**
- * The salesperson's NAME, for the AutoCount Sales Agent.
- *
- * Exactly the division `withLocations` draws one level down: the ERP column is
- * a foreign key (`salesperson_id` -> `scm.staff`) and AutoCount wants the
- * string, so the id is resolved HERE, beside the other header reads, and the
- * composer stays pure. `staff.name` is the same field the SO PDF prints and the
- * SO list resolves through `useStaffLookup`, so the account book learns a rep
- * under the spelling the rest of the ERP already shows.
- *
- * A FAILED READ THROWS rather than degrading to null. Null means "this order
- * has no salesperson", which on a create is a refusal naming a remedy the
- * operator can act on ("assign a salesperson"); an unreadable `scm.staff` would
- * send them after an order that already has one. AcReadError says what actually
- * happened.
- */
 async function readSalespersonName(sb: Sb, salespersonId: unknown): Promise<string | null> {
   const id = typeof salespersonId === 'string' ? salespersonId.trim() : '';
   if (!id) return null;
@@ -509,10 +298,8 @@ async function noteReadFailure(
     || e instanceof MissingAgentError
     || e instanceof MissingSalesLocationError
     || e instanceof MissingCreditorError
-    /* An error missing from this list is NOT a named refusal — it is still written down as "compose failed" (0888: an
-       early return here dropped four days of amendment edits with no row and no log). Pinned in ac-preflight.test.ts. */
     || e instanceof AcSoToPoAlignmentError;
-  const named = refused || e instanceof AcReadError;  // anything else still lands, class-named, as "compose failed"
+  const named = refused || e instanceof AcReadError;
   const message = (e as Error).message;
   // eslint-disable-next-line no-console
   console.error(
@@ -531,28 +318,14 @@ async function noteReadFailure(
       docId: ctx.docId ?? null,
       payload: { body: {} },
       status: 'skipped',
-      /* The class name goes into the DURABLE row, not just the log line. Three
-         different refusals reach here and they have three different remedies —
-         backfill a DtlKey, fix a sofa build, map an item code. The console.error
-         above is gone the moment the Worker is recycled; this row is what an
-         operator actually reads. */
       reason: refused
         ? `refused, nothing sent (${(e as Error).name}): ${message}`
         : `compose failed, nothing sent: ${named ? '' : `(${(e as Error).name}) `}${message}`,
     });
   } catch { /* the note is best-effort; the log above is the floor */ }
-  /* AND THE OPERATOR IS TOLD. The skipped row is what an ENGINEER reads; it is
-     durable and it names the foreign key. It is not what the person holding the
-     document reads, and until now nothing was — the create returned 201 and the
-     refusal lived only in a queue with its own permission key
-     (index.ts:433, `scm.autocount.read`). Same facts, addressed to the operator:
-     lib/ac-preflight.ts owns the sentence, this only carries it back out. */
   return acNotSentProblems(e, AC_DOC_NOUN[ctx.docType] ?? 'document');
 }
 
-// ── enqueue helpers, one per flow ───────────────────────────────────────────
-
-/** SO create. Composes from the row the handler has just committed. */
 export async function enqueueSoCreate(
   sb: Sb,
   opts: { companyId: number | null | undefined; docNo: string; createdBy?: number | null },
@@ -570,16 +343,8 @@ export async function enqueueSoCreate(
       inAcLineOrder(sb.from('mfg_sales_order_items').select(SO_ITEM_COLS).eq('doc_no', opts.docNo)));
     const rows = (items ?? []) as Record<string, unknown>[];
     const lines = await withLocations(sb, rows, rows.map(soLine));
-    /* Composed TWICE on purpose: once to learn which ERP rows produced which
-       AutoCount detail (a sofa build is several rows and one detail), once for
-       the payload itself. Both calls are pure and the document is already
-       committed; sharing state between them would be the only way to get them
-       out of step. */
     const bindings = await bindingsFor(sb, opts.companyId, lines.map((l) => l.item_code));
     const { collapsed, details } = composeDetails(lines, { bindings });
-    /* The salesperson is resolved for EVERY create, not only when `agent` is
-       blank: the composer decides which of the two sources the account book
-       gets, and it can only choose between values it has been given. */
     const salespersonName = await readSalespersonName(
       sb, (header as Record<string, unknown>).salesperson_id);
     const outstandingSen = await readSoOutstandingSen(sb, header as Record<string, unknown>);
@@ -594,9 +359,6 @@ export async function enqueueSoCreate(
       payload: {
         body: body as unknown as Record<string, unknown>,
         writeback: { table: 'mfg_sales_orders', keyCol: 'doc_no', key: opts.docNo },
-        /* The Nth detail in the payload comes from the Nth collapsed line, and
-           that line names the ERP rows it was folded from. persistLineKeys
-           re-checks the zip against the AutoCount ItemCodes we actually sent. */
         lineWriteback: {
           table: 'mfg_sales_order_items',
           ids: collapsed.map((c) => c.sourceIndexes.map((i) => String(rows[i].id))),
@@ -612,21 +374,6 @@ export async function enqueueSoCreate(
   }
 }
 
-/**
- * Read a purchase order in the shape composeCreatePo wants.
- *
- * The creditor comes from scm.suppliers through supplier_id — the PO table
- * carries the foreign key, not the code or the name.
- *
- * `agent` is the CONSTANT AC_PURCHASE_AGENT, not null. The ERP has no
- * purchase-agent field and never will have one without an owner decision, but
- * "the ERP has no value" and "send nothing" are not the same thing here:
- * `CreatePo` assigns `po.Agent` unconditionally and `Str` turns both an absent
- * key and a present-null into `""`, so a null was `FK_PO_PurchaseAgent` on
- * every one of the 60 unpushed purchase orders (measured 2026-08-14). `Ref`
- * stays null because the PO's Ref is applied through `Set(() => po.Ref = ...)`
- * on a document that has nothing there yet, and there is no foreign key on it.
- */
 async function readPoHeader(sb: Sb, poId: string) {
   const header = await readOrThrow('purchase_orders header',
     sb.from('purchase_orders').select(PO_HEADER_COLS).eq('id', poId).maybeSingle());
@@ -637,13 +384,9 @@ async function readPoHeader(sb: Sb, poId: string) {
       sb.from('suppliers').select('code, name').eq('id', String(h.supplier_id)).maybeSingle())
     : null;
   const s = supplier as { code?: string | null; name?: string | null } | null;
-  /* The same id -> code hop withLocations does for the lines, one row not a set. */
   const purchaseLocation = await readWarehouseCode(sb, h.purchase_location_id);
   return {
     id: String(h.id ?? poId),
-    /* Carried for the binding lookup, which narrows by the PO's OWN supplier:
-       one internal code can be bound to several, and the one this order buys
-       from beats the main one. */
     company_id: (h.company_id as number | null) ?? null,
     supplier_id: h.supplier_id == null ? null : String(h.supplier_id),
     po_number: String(h.po_number ?? ''),
@@ -651,7 +394,7 @@ async function readPoHeader(sb: Sb, poId: string) {
     creditor_code: s?.code ?? null,
     creditor_name: s?.name ?? null,
     agent: AC_PURCHASE_AGENT,
-    ...(await readPoSourceSo(sb, String(h.id ?? poId))),  // ref + source_so_no - docs/bugs/0926
+    ...(await readPoSourceSo(sb, String(h.id ?? poId))),
     notes: (h.notes as string | null) ?? null,
     purchase_location: purchaseLocation,
     linked_ac_docno: (h.linked_ac_docno as string | null) ?? null,
@@ -661,13 +404,10 @@ async function readPoHeader(sb: Sb, poId: string) {
   };
 }
 
-/** PO create. */
 export async function enqueuePoCreate(
   sb: Sb,
   opts: { companyId: number | null | undefined; poId: string; createdBy?: number | null },
 ): Promise<AcEnqueueOutcome> {
-  /* Falls back to the id: a header read that FAILED has no number to name the
-     note row by, and the id is what every PO route addresses anyway. */
   let poNumber = opts.poId;
   try {
     if (opts.companyId == null) return AC_ENQUEUE_SILENT;
@@ -682,9 +422,6 @@ export async function enqueuePoCreate(
     const lines = await withLocations(sb, rows, rows.map(soLine));
     const bindings = await bindingsFor(sb, opts.companyId, lines.map((l) => l.item_code), header.supplier_id);
 
-    /* TRANSFER OR CREATE — po-transfer-shape.ts falls back on ANY doubt. READ
-       BEFORE COMPOSING: the shape decides whether an ItemCode is even sent
-       (docs/bugs/0541). */
     const { shape } = await readPoEnqueueShape(sb, opts.poId);
     const forTransfer = shape.kind === 'transfer';
     const { collapsed, details } = composeDetails(lines, { supplierCode: header.creditor_code, bindings, forTransfer });
@@ -692,23 +429,12 @@ export async function enqueuePoCreate(
 
     return { queued: await enqueueAcOp(sb, {
       companyId: opts.companyId,
-      op: shape.kind === 'create' ? 'create_po' : 'so_to_po',   // `wait` is a transfer whose keys are not issued yet
+      op: shape.kind === 'create' ? 'create_po' : 'so_to_po',
       docType: 'PO',
       docNo: header.po_number,
       docId: opts.poId,
       payload: {
-        /* ONE MASTER, TWO SHAPES. FromDocNo resolves at DRAIN; everything else
-           a transfer sends is `body`, the object composeCreatePo built two lines
-           up, because composeSoToPo takes it and spreads it. That is the fix and
-           the reason it is not a third field: this branch used to build its own
-           master, and twice a field the create had was missing from it — the
-           creditor (host 2026-08-17 09:15, reported as FK_PO_DisplayTerm) and
-           the number (10:15, `PO-009968` for `HC-PO-2608-001`, divergence D5).
-           Both were patched one at a time and FIVE were still missing after.
-           Guide §7c3a, §7c3b, §7c3b-i. */
         body: poBodyForShape(shape, body as never, details),
-        /* THE PARENT MUST EXIST FIRST — dispatchOne holds this as `waiting`,
-           without burning an attempt, until the sales order has its number. */
         ...(shape.kind === 'transfer' || shape.kind === 'wait'
           ? { fromDoc: { table: 'mfg_sales_orders', keyCol: 'doc_no', key: shape.fromSoDocNo } as AcDocRef }
           : {}),
@@ -730,24 +456,11 @@ export async function enqueuePoCreate(
   }
 }
 
-/** The four conversions. FromDocNo is resolved at drain from the parent's
- *  linked_ac_docno, because it does not exist until the parent's create runs. */
 export async function enqueueConvert(
   sb: Sb,
   opts: {
     companyId: number | null | undefined;
     op: Extract<AcOp, 'so_to_do' | 'po_to_gr' | 'do_to_iv' | 'gr_to_pi'>;
-    /**
-     * The source document, or ALL of them when the target merges several.
-     *
-     * An array is not a special case to be talked out of: merging is the daily
-     * shape on the delivery board and the GRN picker, and it used to be written
-     * down as `skipped` on the strength of a service limitation that no longer
-     * exists (see `AcOutboxPayload.fromDocs`). Pass every source the target
-     * actually drew from — the order is kept, and one parent without an
-     * AutoCount counterpart makes the whole conversion wait rather than sending
-     * a partial merge.
-     */
     from: AcDocRef | AcDocRef[];
     to: AcDocRef;
     docType: 'DO' | 'IV' | 'GR' | 'PI';
@@ -757,17 +470,9 @@ export async function enqueueConvert(
     ref?: string | null;
     createdBy?: number | null;
   },
-  /* RETURNS THE OPERATOR'S SENTENCES, the shape the two create routes return
-     (#2499) — but the OTHER verdict: the document IS in the accounts and some
-     of its fields are not, so `AC_SENT_INCOMPLETE`, and never a block. */
 ): Promise<AcEnqueueOutcome> {
-  /* WHICH SOURCE LINES THIS CONVERSION ACTUALLY TOOK.
-     Resolved BEFORE the enqueue so a refusal is recorded instead of a wrong
-     transfer being queued. */
   const source = await readConvertSourceKeys(sb, opts.op, opts.docId ?? null);
   if (source.refuse) {
-    /* No problems: the skip is written where the operator looks and carries its
-       own sentence there (classifyAcSkip). */
     await recordConvertSkipped(sb, {
       companyId: opts.companyId,
       op: opts.op,
@@ -779,21 +484,11 @@ export async function enqueueConvert(
     });
     return AC_ENQUEUE_SILENT;
   }
-  /* THE SUPPLIER, for the two conversions whose target is a purchase document.
-     Resolved here rather than inline below so a null is one branch and not a
-     silent empty spread buried in an object literal. */
   const froms = Array.isArray(opts.from) ? opts.from : [opts.from];
-  /* A caller that names no source at all is a caller that has lost its parent;
-     it belongs in recordParentlessCreate, not here, and enqueueing a transfer
-     with nothing to transfer FROM would fail on the host with a message about
-     the payload rather than about the document. */
   if (!froms.length) return AC_ENQUEUE_SILENT;
   const creditor = PURCHASE_CONVERSION.has(opts.op)
     ? await readConvertCreditor(sb, froms[0])
     : null;
-  /* THE DOCUMENT'S OWN HEADER, resolved before the enqueue for the same reason
-     the source keys are: what goes in the payload is decided once, here, where
-     an omission can still be written down. */
   const own = await readConvertHeaderFacts(sb, opts.docType, opts.docId ?? null);
   const queued = await enqueueAcOp(sb, {
     companyId: opts.companyId,
@@ -813,63 +508,10 @@ export async function enqueueConvert(
          off for a whole-document transfer, where "all outstanding" is the same
          answer and AutoCount's own book is the better authority on it. */
       body: {
-        /* THE ERP NUMBERS ITS OWN DOCUMENTS, on every type.
-           A create already sent its DocNo and AutoCount took it; a conversion
-           sent none, so AutoCount auto-numbered the DO, the GRN, the invoice
-           and the purchase invoice — four of the six types carrying a number
-           nobody in this building would recognise, and every reconciliation
-           having to go through linked_ac_docno instead of the number on the
-           paperwork. The service was always ready for it: SalesHeader and
-           PurchaseHeader both apply DocNo when the payload carries one.
-           Supplying our own does NOT advance AutoCount's counter, so anything
-           raised in its own UI keeps its own series in parallel — which is
-           what tells the two apart. */
         DocNo: opts.docNo ?? null,
-        /* ── THE DOCUMENT'S OWN HEADER, AND IT IS NOT A LIST OF FIELDS ───────
-           `AcDownstreamSpec.facts` projected onto the keys this route's header
-           applier actually applies. A fact added to a spec reaches this payload
-           with no edit here; one no route can carry fails the build by name.
-           Why, and what the four conversions used to drop: the composer's own
-           notes in autocount-convert-lines.ts, and guide §7c5.
-           THE CALLER STILL WINS — `opts` is spread AFTER, and the `if` stays
-           because a present-null is how you blank a live book. Neither key has
-           ever been passed by a caller (all eight verified, §7c5). */
         ...own.header,
         ...(opts.docDate ? { DocDate: opts.docDate } : {}),
         ...(opts.ref ? { Ref: opts.ref } : {}),
-        /* THE CUSTOMER, AND THE TRANSFER DOES NOT HAPPEN WITHOUT ONE.
-           PROVEN on the AutoCount host 2026-08-17 00:55: a conversion whose
-           target carries no DebtorCode when the transfer runs is refused —
-           `AppException: Debtor Code is empty.` from FullTransfer, and the
-           contentless `Invalid transfer item.` from AddPartialTransferDetail,
-           which is what kept HC-DO-2608-001, HC-DO-2608-002 and HC-SI-2608-001
-           out of the book for a week. `cmd.AddNew()` creates the target empty
-           and `SalesHeader` never set one.
-
-           #2340 made the service fall back to reading the account off the
-           SOURCE document in the book, and that fallback has to stay — it is
-           the only thing that drains an outbox row composed before this line
-           existed. But it is a lookup the ERP should not be making the service
-           do: we know the customer, and a payload that states it cannot be
-           wrong about which source row the service happened to read.
-
-           BOTH SIDES NOW, AND D15 IS CLOSED. This used to read "SALES SIDE ONLY",
-           on two grounds that were both wrong by 2026-08-17. The first — that a
-           creditor needs a `grn -> purchase_order -> supplier` join because those
-           tables have no supplier column — is refuted by the schema: `grns` and
-           `purchase_invoices` each carry `supplier_id uuid NOT NULL`, so it is
-           one hop (see SUPPLIER_BEARING_SOURCE). The second — that `po_to_gr` has
-           never succeeded anyway — stopped being true at 23:09 that night, when
-           HC-GR-2608-001 and then HC-PI-2608-001 entered the book. The creditor
-           was supplied by hand for that run; this is the line that stops it
-           having to be.
-
-           The service still reads the payload FIRST and the source document in
-           the book second, and that book fallback must stay: it is the only thing
-           that drains a row composed before this line existed. `dispatchOne`
-           carries a drain-time backfill for the same rows, the way #2345 did for
-           `so_to_po` — the drain REPLAYS a stored payload and never recomposes,
-           so fixing the enqueue alone strands everything already queued. */
         ...(SALES_CONVERSION.has(opts.op) ? { DebtorCode: AC_DEBTOR_CODE } : {}),
         ...(creditor ?? {}),
         ...(source.keys ? { DtlKeys: source.keys } : {}),
@@ -882,43 +524,22 @@ export async function enqueueConvert(
            account book and answered ok. */
         ...(source.details ? { Details: source.details } : {}),
       },
-      /* ONE source keeps the field it has always used, so a payload composed
-         today is byte-identical to one composed last week and the contract test
-         over AcSyncService.cs still reads FromDocNo where it expects it. */
       ...(froms.length === 1 ? { fromDoc: froms[0] } : { fromDocs: froms }),
       writeback: opts.to,
-      /* The conversion routes report the lines they created exactly as the
-         create routes do (AcSyncService.cs:163-166 pick the detail table, :171
-         returns CreatedLines). Capturing them here is what makes a later EDIT of
-         this document expressible at all — without a stored DtlKey composeEdit
-         refuses, because a wrong key silently rewrites a different line in a
-         live book while a missing one only refuses. Best-effort: a read failure
-         degrades to "no keys stored", which costs a refused edit later and is
-         visible, and must never cost the conversion itself. */
       lineWriteback: await readConvertTargetLines(sb, opts.op, opts.docId ?? null),
-      /* WHAT THIS DOCUMENT IS GOING WITHOUT, kept here as well as in the row's
-         reason: the drain clears last_error on success and the blank in the
-         book does not go with it. */
       ...(own.notCarried.length ? { notCarried: own.notCarried } : {}),
     },
     dedupeKey: `${opts.op}:${opts.docId ?? opts.docNo}`,
-    /* `acNeedsAttention` branches on STATUS, so a note on a `pending` row
-       reports without crying wolf. */
     reason: acNotCarriedReason(own.notCarried),
     createdBy: opts.createdBy ?? null,
   });
-  /* NOTHING QUEUED, NOTHING TO SAY: flag off, no company, or already queued —
-     none of those left a field behind, and a warning about something that did
-     not happen is how people learn to click through warnings. */
   return { queued, problems: queued ? acNotCarriedProblems(own.notCarried, AC_DOC_KIND[opts.docType]) : [] };
 }
 
-/** The noun each transferred document is called in a sentence to an operator. */
 const AC_DOC_KIND: Record<'DO' | 'IV' | 'GR' | 'PI', AcDocKind> = {
   DO: 'delivery order', IV: 'invoice', GR: 'goods receipt', PI: 'purchase invoice',
 };
 
-/** The ItemCode column each line table spells its product in. */
 const LINE_CODE_COL: Record<AcLineTable, string> = {
   mfg_sales_order_items: 'item_code',
   purchase_order_items: 'item_code',
@@ -928,21 +549,6 @@ const LINE_CODE_COL: Record<AcLineTable, string> = {
   purchase_invoice_items: 'item_code',
 };
 
-/**
- * Read a line's AutoCount identity BEFORE the route destroys the row, so the
- * removal can be pushed as a RETIREMENT rather than vanishing.
- *
- * This is the whole reason line removal reaches AutoCount at all. `/edit`
- * applies only the lines it is GIVEN (AcSyncService.cs:490-540): a deleted row
- * is simply absent from the recomposed payload, and the account book keeps the
- * line live, outstanding, and transferable into a later DO or GRN. The ERP has
- * to name it and say "retire this one".
- *
- * Returns [] when the row carries no DtlKey — AutoCount never knew about the
- * line, so there is nothing there to retire and nothing to refuse over. Never
- * throws: it runs on the delete path, where an AutoCount concern must not cost
- * the user their save.
- */
 export async function retiredLineOf(
   sb: Sb,
   table: AcLineTable,
@@ -1008,29 +614,6 @@ export async function recordConvertSkipped(
   });
 }
 
-/**
- * Record a document the ERP created that AUTOCOUNT CANNOT HOLD AT ALL, and why.
- *
- * The ERP can create a Delivery Order with no Sales Order behind it, a GRN with
- * no Purchase Order (owner decision 2026-05-29, stated in grns.ts), and a Sales
- * or Purchase Invoice with no delivery / receipt behind it. AutoCount cannot:
- * the 2.2 SDK's ONLY construction primitive for these four is
- * AddPartialTransferDetail(fromDocType, dtlKeys) — you build a DO/GRN/Invoice by
- * transferring a SOURCE document's lines — so AcSyncService has /create-so and
- * /create-po and no third create, and could not sensibly be given one.
- *
- * This is therefore not a bug to fix later; it is a permanent SHAPE MISMATCH
- * between the two systems. What WAS a bug is that it happened in silence. Every
- * one of these documents exists in the ERP and will never exist in the account
- * book, which is exactly the kind of divergence the owner's outstanding rule
- * trips over — and until now nothing recorded it, so nothing could find it.
- *
- * Recorded under the CONVERSION op that would have produced the document
- * (so_to_do for a parentless DO, and so on), because that is the operation that
- * did not happen, and because 0277's CHECK constraint admits exactly the eight
- * operations AcSyncService serves — inventing a ninth would need a migration to
- * describe an operation that can never run.
- */
 export async function recordParentlessCreate(
   sb: Sb,
   opts: {
@@ -1038,7 +621,6 @@ export async function recordParentlessCreate(
     docType: 'DO' | 'IV' | 'GR' | 'PI';
     docNo: string;
     docId?: string | null;
-    /** What the ERP document is missing, in the operator's vocabulary. */
     missing: string;
     createdBy?: number | null;
   },
@@ -1052,13 +634,6 @@ export async function recordParentlessCreate(
     docType: opts.docType,
     docNo: opts.docNo,
     docId: opts.docId ?? null,
-    /* THE SENTENCE LIVES IN autocount-outbox-status.ts, beside the needle that
-       classifies it. It used to be written out here and it carried
-       "(AddPartialTransferDetail is the SDK's only primitive)" — which the owner
-       read off the live AutoCount Sync page on 2026-08-16, hours after having
-       that exact identifier removed from the page's own copy. It came back
-       through the SERVER. A reason is read by the owner, so what it says is now
-       pinned by a test the way the codes already were. */
     reason: acParentlessCreateReason(opts.missing),
     createdBy: opts.createdBy ?? null,
   });
@@ -1094,10 +669,6 @@ async function grnLinkIsReallyAPo(sb: Sb, grnId: string): Promise<string | null>
     if (gErr || !g) return null;
     const link = (g as { linked_ac_docno: string | null }).linked_ac_docno;
     if (!link) return null;
-    /* EXACT, not a prefix heuristic. AutoCount's own numbering is not reliably
-       type-prefixed in this book (its invoices are 'I-...', and there are live
-       stragglers like 'GGR-', 'DR-' and one 'SEAMPIFY TESTING #1'), so the test
-       is membership: does a PURCHASE ORDER claim this same AutoCount number? */
     const { data: po, error: pErr } = await sb.from('purchase_orders')
       .select('po_number').eq('linked_ac_docno', link).limit(1).maybeSingle();
     if (pErr || !po) return null;
@@ -1197,24 +768,11 @@ export async function enqueueCancel(
   }
 }
 
-/**
- * Edit (header, lines, and variant/SKU changes — they are all line fields).
- *
- * Composed from the document AS IT IS NOW, immediately after the save
- * committed. Two cases the naive version gets wrong:
- *
- *   • the create is still queued -> REPLACE its payload with the new state.
- *     Queueing an edit behind a stale create would push the pre-edit order into
- *     AutoCount and then correct it, which is visible in the live book.
- *   • no AutoCount counterpart and no pending create -> nothing to edit.
- *     Silently correct: the write-back was off when the document was made.
- */
 export async function enqueueEdit(
   sb: Sb,
   opts: {
     companyId: number | null | undefined;
     docType: AcDocType;
-    /** An SO is keyed by its number; every other type by its id. */
     docNo?: string | null;
     docId?: string | null;
     createdBy?: number | null;
@@ -1236,13 +794,11 @@ export async function enqueueEdit(
      * delete route has to say so explicitly, and this is how.
      */
     retire?: AcRetiredLine[];
-    rebuild?: boolean;  // requeue only; ABSENT = keyed edit, the stricter answer - 0614
-    /** ERP columns THIS REQUEST wrote — same contract as `newLineIds`: the
-     *  composer reads the SAVED row and cannot tell a clear from a blank. */
+    rebuild?: boolean;
     touchedFields?: readonly string[];
   },
 ): Promise<boolean> {
-  let resolvedDocNo: string | null = null;  // the CATCH needs the number: a PO route passes only docId, so a refusal was filed under a UUID (docs/bugs/0774)
+  let resolvedDocNo: string | null = null;
   try {
     if (opts.companyId == null) return false;
     if (!(await isWritebackEnabled(sb, opts.companyId))) return false;
@@ -1262,8 +818,6 @@ export async function enqueueEdit(
         ? await composePoState(sb, String(opts.docId ?? opts.docNo), retired, opts.newLineIds, opts.rebuild ?? false)
         : await composeDownstreamState(sb, opts.docType, String(opts.docId ?? opts.docNo), retired, opts.newLineIds);
     if (!composed) return false;
-    /* A PO route knows its id, not its number; the outbox row is keyed by the
-       human document number so it lines up with the create row. */
     const docNo = (resolvedDocNo = composed.docNo);
 
     const pending = await findPendingOriginatingOp(sb, opts.companyId, opts.docType, docNo, opts.docId ?? null);
@@ -1307,8 +861,6 @@ export async function enqueueEdit(
       return false;
     }
 
-    /* No AutoCount counterpart and no pending originating op: the document was
-       made while the write-back was off. Nothing to edit, and nothing to say. */
     if (!composed.linkedAcDocNo) return false;
 
     /* Same refusal as the cancel path, for the same reason: the drain resolves
@@ -1342,14 +894,8 @@ export async function enqueueEdit(
       payload: {
         body: composed.edit() as unknown as Record<string, unknown>,
         selfDoc: composed.self,
-        /* The line photographs, as KEYS. Only the sales order composes them
-           today — it is the document the cutover pulled the pictures out of,
-           and `Photos` is an /edit field, which is the one route the service
-           takes them on. The drain fetches the bytes. */
         ...(composed.photos ? { photos: composed.photos } : {}),
       },
-      /* NULL: two successive saves are two different intents and must both be
-         applied, in created_at order. */
       dedupeKey: null,
       createdBy: opts.createdBy ?? null,
     });
@@ -1376,10 +922,6 @@ async function findPendingOriginatingOp(
     .select('id, payload')
     .eq('company_id', companyId)
     .eq('doc_type', docType)
-    /* The op that BRINGS this document into AutoCount. For an SO or PO that is
-       its create; for a DO / invoice / GRN / purchase invoice it is the
-       conversion that produces it — a DO has no create of its own. Either way,
-       a still-pending one means AutoCount does not have the document yet. */
     .in('op', ['create_so', 'create_po', 'so_to_do', 'po_to_gr', 'do_to_iv', 'gr_to_pi'])
     .eq('status', 'pending');
   /* A PO is addressed by id everywhere in its router; an SO by its number.
@@ -1390,21 +932,6 @@ async function findPendingOriginatingOp(
   return (data as { id: string; payload: AcOutboxPayload } | null) ?? null;
 }
 
-/**
- * The current state of a DO / GRN / Sales Invoice / Purchase Invoice, in the
- * shape enqueueEdit wants.
- *
- * `create` is NULL and that is the point: these four have no create route on
- * AcSyncService (its Handle() switch has /create-so and /create-po and nothing
- * else — AcSyncService.cs:160-170), because the SDK's only construction
- * primitive is AddPartialTransferDetail. A parentless one cannot be expressed at
- * all, and enqueueEdit reads the null to know it must not fold this state into a
- * pending conversion.
- *
- * Lines are ordered by created_at then id so the sequence is STABLE across
- * calls. That ordering is not assumed to match AutoCount's — persistLineKeys
- * checks the correspondence and refuses rather than trusting it.
- */
 async function composeDownstreamState(
   sb: Sb, docType: 'DO' | 'GR' | 'IV' | 'PI', id: string,
   retired: AcRetiredLine[] = [], newLineIds?: string[],
@@ -1421,16 +948,9 @@ async function composeDownstreamState(
   return {
     docNo,
     linkedAcDocNo: (h.linked_ac_docno as string | null) ?? null,
-    /* The four downstream documents carry no photographs: the cutover pulled
-       FurtherDescription out of SO and PO lines, and nothing writes photo_urls
-       on a delivery, receipt or invoice line. Declared so every state builder
-       has ONE shape and the caller needs no narrowing. */
     photos: undefined as AcOutboxPayload['photos'],
     self: { table: spec.table, keyCol: 'id', key: id } as AcDocRef,
     create: null as (() => Record<string, unknown>) | null,
-    /* The SAME master the conversion route projects, narrowed to /edit's own
-       allow-list instead — see `AcDownstreamSpec.facts`. */
-    /* Add-a-line, same contract as the SO's and PO's — docs/bugs/0588-*. */
     edit: () => composeEdit(docType, String(h.linked_ac_docno ?? docNo),
       downstreamEditHeader(docType, h), lines,
       newLineIds?.length ? { newLineIds: new Set(newLineIds) } : {}, retired),
@@ -1449,28 +969,18 @@ async function composeSoState(sb: Sb, docNo: string, retired: AcRetiredLine[] = 
   const bindings = await bindingsFor(sb, (h.company_id as number | null) ?? null, lines.map((l) => l.item_code));
   const [salespersonName, outstandingSen, erpPaymentRefs, poRaised] = await Promise.all([
     readSalespersonName(sb, h.salesperson_id), readSoOutstandingSen(sb, h),
-    readSoPaymentRefs(sb, docNo), poRaisedFromSo(sb, docNo)]);   // batched; 0609
-  const paymentRefs = erpOwnsPaymentText(h.linked_ac_docno) ? erpPaymentRefs : [];  // the office's text on a carried-over order - 0934
+    readSoPaymentRefs(sb, docNo), poRaisedFromSo(sb, docNo)]);
+  const paymentRefs = erpOwnsPaymentText(h.linked_ac_docno) ? erpPaymentRefs : [];
   return {
     docNo,
     linkedAcDocNo: (h.linked_ac_docno as string | null) ?? null,
-    /* The line photographs, named by the AutoCount line. Built here because
-       this is where the rows are read; materialised at drain. */
     photos: photosOf(soRows),
     self: { table: 'mfg_sales_orders', keyCol: 'doc_no', key: docNo } as AcDocRef,
-    /* LAZY. An edit builds this same state, and composing a create it will
-       never send would refuse the edit for the create's reasons — a line with
-       no stock location is fatal to a create and irrelevant to an edit. */
     create: () => composeCreateSo(header as never, lines, salespersonName, outstandingSen, paymentRefs, { bindings }) as unknown as Record<string, unknown>,
-    /* LAZY on purpose. composeEdit REFUSES a line with no AutoCount DtlKey, and
-       the caller does not always need an edit: when the create is still sitting
-       unsent in the outbox it replaces that create's payload instead, and a
-       document that has never reached AutoCount cannot possibly have line keys
-       yet. Composing eagerly would refuse that legitimate path. */
     edit: () => composeEdit(
       'SO', String(h.linked_ac_docno ?? docNo),
       soEditHeader(h, salespersonName, lines, outstandingSen, paymentRefs, touchedFields), lines,
-      { bindings,   // 0609: a PO raised from this SO blocks the rebuild, never the edit
+      { bindings,
         ...(newLineIds?.length ? { newLineIds: new Set(newLineIds) } : {}), ...(poRaised ? { rebuildBlocked: 'A PO was raised from this SO.' } : {}), ...(rebuild ? { rebuild: true } : {}) },
       retired,
     ),
@@ -1498,70 +1008,17 @@ async function composePoState(sb: Sb, poId: string, retired: AcRetiredLine[] = [
   return {
     docNo: header.po_number || poId,
     linkedAcDocNo: header.linked_ac_docno,
-    /* PO line photographs, as KEYS — same shape as the sales order's, opened
-       2026-08-31 on the owner's word (asked whether purchase orders should send
-       them too, he answered 「要」). Nothing else had to change: `photosOf` reads
-       `linked_ac_dtlkey` + `photo_urls` off the raw row, the drain fetches the
-       bytes for any edit that carries them, and AcSyncService's line loop is
-       document-type agnostic — `Photos` becomes FurtherDescription on a purchase
-       detail exactly as it does on a sales one. */
     photos: photosOf(poRows),
     self: { table: 'purchase_orders', keyCol: 'id', key: poId } as AcDocRef,
     create: () => composeCreatePo(header, lines, { bindings: poBindings }) as unknown as Record<string, unknown>,
-    /* Ref and SONo come from the source order (readPoSourceSo); /edit applies
-       only the keys it is GIVEN, so a PO with no single source sends neither. */
     edit: () => composeEdit('PO', String(header.linked_ac_docno ?? header.po_number), poEditHeader(header), lines, {
       supplierCode: header.creditor_code,
       bindings: poBindings,
-      /* Add-a-line, same contract as the sales order's: the ROUTE names the row
-         it just inserted, and composeEdit honours it only when every other line
-         on the document already carries a key. Until this was wired, a line
-         added to a purchase order already in the account book refused the whole
-         document — correctly, because a keyless line is otherwise
-         indistinguishable from one the backfill missed, and guessing "new"
-         appends a duplicate into a live book (mfg-purchase-orders.ts, the
-         convert-from-SO append, says exactly this). Their stock location is
-         filled in above, on the line. */
       ...(newLineIds && newLineIds.length ? { newLineIds: new Set(newLineIds) } : {}), ...(rebuild ? { rebuild: true } : {}),
     }, retired),
   };
 }
 
-// ── drain ───────────────────────────────────────────────────────────────────
-
-/* soEditHeader lives in ./so-edit-header — a composer, not IO, and this file
-   has hit its 2,000-line cap three times in one day. */
-
-/**
- * What AutoCount calls each of these products, from the LIVE binding.
- *
- * `scm.supplier_material_bindings` is this ERP's own record of the cross-ref:
- * `item_code` is our internal code, `supplier_sku` is AutoCount's, one row
- * per supplier. It was populated at the cutover precisely so ERP codes could be
- * pushed BACK, and it is the only one of the two sources that GROWS — the
- * compiled CSV is a snapshot of the book on 2026-08-05 and cannot know a
- * product opened since.
- *
- * That gap was not cosmetic: without this the resolver refused every
- * post-cutover SKU, a refused line refuses the whole document, and the document
- * never reached the drain — so `/ensure-masters` never ran for the very case it
- * was built for.
- *
- * `is_main_supplier` first, so a code bound to several suppliers resolves to the
- * one the business actually buys from. A PO narrows further: it knows its own
- * creditor, and that supplier's binding wins over the main one.
- *
- * THE CODES ASKED FOR MUST BE THE CODES THE RESOLVER LOOKS UP, and for a sofa
- * those are not the codes on the ERP lines. Callers pass raw line codes, but D9
- * collapses a sofa's compartments into ONE line carrying a SYNTHESISED
- * `<model>-1S` (autocount-sofa-collapse.ts:356), and that is the string
- * resolveAcItemCode checks the binding map for. Querying only the raw codes
- * fetched bindings for '9028-1A(LHF)' and friends while the resolver asked for
- * '9028-1S' — so the override could never fire for ANY sofa, and the four sofa
- * models whose ERP code maps to two AutoCount items were unresolvable by any
- * amount of data entry. Expanding the query with each line's sofa base code
- * costs nothing for a non-sofa line (splitSofaCode returns null).
- */
 export async function bindingsFor(
   sb: Sb,
   companyId: number | null | undefined,
@@ -1576,12 +1033,6 @@ export async function bindingsFor(
     .map((s) => `${s.model}-1S`);
   const wanted = [...new Set([...raw, ...sofaBases])];
   if (!wanted.length) return out;
-  /* Through the SHARED reader (lib/supplier-bindings.ts): chunked, paged and
-     TOTALLY ordered. `is_main_supplier` first is the rule this resolver depends
-     on — "a code bound to several suppliers resolves to the one the business
-     actually buys from" is decided by which row arrives first — and on its own
-     it leaves every tie in planner order. `readOrThrow`'s contract is kept: a
-     failed read still throws rather than resolving to a silently short map. */
   const rows = await readOrThrow('supplier_material_bindings', readMfgProductBindings<Record<string, unknown>>(sb, {
     codes: wanted,
     companyId,
@@ -1590,10 +1041,6 @@ export async function bindingsFor(
   const bySupplier = new Map<string, string>();
   for (const r of (rows ?? []) as Array<Record<string, unknown>>) {
     const code = String(r.item_code ?? '').trim().toUpperCase();
-    /* `ac_item_code` FIRST, `supplier_sku` only while empty (mig 0326 — the
-       column comments there say who owns which). THE FALLBACK IS NOT A SHIM:
-       ac_item_code is NULL everywhere, so dropping it stops resolving the 1,874
-       bindings that land today. Why the split exists: docs/bugs/0539. */
     const acCode = typeof r.ac_item_code === 'string' ? r.ac_item_code.trim() : '';
     const sku = acCode || (typeof r.supplier_sku === 'string' ? r.supplier_sku.trim() : '');
     if (!code || !sku) continue;
@@ -1602,39 +1049,18 @@ export async function bindingsFor(
     }
     if (!out.has(code)) out.set(code, sku);
   }
-  /* The document's own supplier overrides the main one, per code. */
   for (const [code, sku] of bySupplier) out.set(code, sku);
   return out;
 }
 
-/* mastersOf lives in its own module since 2026-08-14 — autocount-outbox.ts
-   crossed the 2,000-line cap and that function is the one PURE seam in it.
-   Re-exported here because every caller and every test names it through this
-   module, and moving a file should not move an import. */
 export { mastersOf };
 
-/** Read one ERP document's AutoCount counterpart number. */
 async function acDocNoOf(sb: Sb, ref: AcDocRef): Promise<string | null> {
   const { data } = await sb.from(ref.table)
     .select('linked_ac_docno').eq(ref.keyCol, ref.key).maybeSingle();
   return (data as { linked_ac_docno?: string | null } | null)?.linked_ac_docno ?? null;
 }
 
-/**
- * WHICH BUILD of AcSyncService is answering, read once per drain sweep.
- *
- * Stamped onto every row the sweep dispatches (migration 0304). The point is
- * not curiosity: a feature the host does not have is indistinguishable from a
- * feature that ran and found nothing — `mismatches` is empty both when the host
- * compared the creditor names and agreed, and when the host predates the
- * comparison entirely. With the build on the row, "was this refused by a
- * service that no longer exists" is a SELECT.
- *
- * BEST-EFFORT AND NEVER FATAL. /health is a diagnostic; a document must not
- * fail to reach the account book because a diagnostic did not answer. An
- * unreadable health leaves both columns null, and null already means "not
- * known for this row" rather than "the host is fine".
- */
 export interface AcHostBuild { host_built_at: string | null; host_mvid: string | null }
 
 export async function readHostBuild(
@@ -1648,28 +1074,12 @@ export async function readHostBuild(
     if (!b) return null;
     const at = typeof b.builtAt === 'string' && b.builtAt ? b.builtAt : null;
     const id = typeof b.mvid === 'string' && b.mvid ? b.mvid : null;
-    /* Both absent means an OLD host — one that predates /health reporting either
-       — and that is worth recording as "asked and got nothing", which is what
-       nulls say. Returning null here would be the same value, so say it once. */
     return { host_built_at: at, host_mvid: id };
   } catch {
     return null;
   }
 }
 
-/**
- * The photographs each KEYED line carries, for the edit payload.
- *
- * Keyed only: `Photos` is applied to a line the account book already holds, and
- * a line with no `DtlKey` is refused by composeEdit long before this matters.
- * Cancelled lines are skipped — a retired line is being zeroed, and attaching
- * pictures to it would be writing to a line the ERP is in the middle of
- * withdrawing.
- *
- * Returns undefined rather than an empty array when nothing is photographed, so
- * the key is absent from the payload entirely and no reader has to tell an empty
- * list from a missing one.
- */
 function photosOf(rows: Record<string, unknown>[]): AcOutboxPayload['photos'] {
   const out: NonNullable<AcOutboxPayload['photos']> = [];
   for (const r of rows) {
@@ -1685,60 +1095,23 @@ function photosOf(rows: Record<string, unknown>[]): AcOutboxPayload['photos'] {
   return out.length ? out : undefined;
 }
 
-/**
- * Bytes to base64, the way a Worker has to do it.
- *
- * `Buffer` does not exist here and `btoa` takes a STRING, so the bytes go
- * through String.fromCharCode in chunks — whole-array spread blows the call
- * stack on anything of photograph size, which is the entire input class.
- */
 async function mark(sb: Sb, id: string, patch: Record<string, unknown>): Promise<void> {
   await sb.from('autocount_outbox')
-    /* THE CLAIM COMES OFF HERE, on every outcome, because this is the one place
-       every outcome goes through — `dispatchOne` marks before each of its four
-       returns, so releasing here cannot be forgotten by a future branch the way
-       a release at each return site could. A dispatch that THROWS never reaches
-       this line and leaves the claim standing; that is what the lease is for
-       (AC_CLAIM_LEASE_MS), and it is the only case where a row waits. */
     .update({ ...patch, claimed_at: null, updated_at: new Date().toISOString() })
     .eq('id', id);
 }
 
 export type DispatchOutcome = 'sent' | 'failed' | 'retry' | 'waiting';
 
-/**
- * Dispatch ONE row.
- *
- *   sent    — AutoCount accepted it; the returned document number is recorded
- *             back onto the ERP row so the map is traceable both ways.
- *   waiting — the parent has no AutoCount number yet. Stays pending, and
- *             deliberately does NOT burn an attempt.
- *   retry   — transport failure or a 5xx, under the attempt cap.
- *   failed  — a refusal, or the attempt cap reached.
- */
 export async function dispatchOne(
   env: Env,
   sb: Sb,
   row: AcOutboxRow,
   fetchImpl: typeof fetch = fetch,
-  /**
-   * The host build this sweep is talking to (migration 0304), read once by the
-   * drain and stamped on every row it touches.
-   *
-   * OPTIONAL, deliberately, and this is the exception CLAUDE.md's
-   * required-parameter rule names rather than a hole in it: it DECIDES nothing.
-   * Absent leaves both columns untouched, and NULL there already means "not
-   * known for this row" — the same thing a caller who says nothing means. A
-   * required parameter here would break every existing test call site to record
-   * a value that has no bearing on what the dispatch does.
-   */
   hostBuild: AcHostBuild | null = null,
 ): Promise<DispatchOutcome> {
   const payload = (row.payload ?? { body: {} }) as AcOutboxPayload;
   const body: Record<string, unknown> = { ...(payload.body ?? {}) };
-  /* Spread into every terminal mark below. Not into the `waiting` ones: those
-     leave the row untouched for the next sweep, and stamping a build onto a row
-     nothing was sent for would say a call happened that did not. */
   const stamp = hostBuild ?? {};
 
   if (payload.fromDoc) {
@@ -1749,11 +1122,6 @@ export async function dispatchOne(
     }
     body.FromDocNo = from;
   }
-  /* ALL OF THEM, OR NONE. A merged transfer names every source it drew from, so
-     one parent still waiting for its own create means the whole conversion
-     waits — sending the subset would transfer part of the document and leave
-     AutoCount holding a delivery the ERP does not have. `waiting` deliberately
-     does not burn an attempt, which is what lets the parents land first. */
   if (payload.fromDocs?.length) {
     const froms: string[] = [];
     for (const ref of payload.fromDocs) {
@@ -1777,16 +1145,6 @@ export async function dispatchOne(
     body.DocNo = self;
   }
 
-  /* THE SUPPLIER, FOR A ROW COMPOSED BEFORE ANYONE KNEW IT WAS NEEDED.
-     The drain REPLAYS the stored payload and never recomposes, so fixing the
-     enqueue above leaves every `so_to_po` row already queued failing for ever.
-
-     THE ACCOUNT BOOK CANNOT ANSWER THIS ONE, unlike #2340's debtor: this source
-     is a SALES order, which carries a DebtorCode and no creditor, and the
-     supplier exists nowhere in AutoCount until we send it. The authority is the
-     ERP's own purchase order, which the row already points at. Best-effort — on
-     any doubt the body goes unchanged and the service's named guard answers,
-     which is a clear error and not a mystery. Guide §7c3a. */
   if (row.op === 'so_to_po' && !body.CreditorCode && payload.writeback?.table === 'purchase_orders') {
     try {
       const po = await readPoHeader(sb, String(payload.writeback.key));
@@ -1798,27 +1156,10 @@ export async function dispatchOne(
       console.error('so_to_po: creditor backfill failed:', e instanceof Error ? e.message : String(e));
     }
   }
-  /* THE ERP'S OWN NUMBER, for a row composed before D5 was closed here. Same
-     replay problem as the creditor above, cheaper answer: the outbox row is
-     already KEYED by the ERP's number. Without it AcSyncService auto-numbers —
-     how PO-009968 got a number nobody in this building would say. Guide §7c3b. */
   if (row.op === 'so_to_po' && !body.DocNo && row.doc_no) body.DocNo = row.doc_no;
 
-  await backfillSoToPoKeys(sb, row.op, body, payload.writeback);  // `wait` shape's keys — see that module
+  await backfillSoToPoKeys(sb, row.op, body, payload.writeback);
 
-  /* THE SUPPLIER ON A PURCHASE CONVERSION, for a row composed before D15 was
-     closed. Exactly the `so_to_po` shape twelve lines up and for exactly the
-     reason given there: the drain replays the stored payload and never
-     recomposes, so the enqueue fix alone leaves every `po_to_gr` / `gr_to_pi`
-     row already in the queue going out with no account.
-
-     UNLIKE `so_to_po`, THE ACCOUNT BOOK CAN ALSO ANSWER THIS ONE — the source is
-     a purchase document, so AutoCount holds its creditor and the service falls
-     back to reading it. This is therefore belt-and-braces rather than the only
-     answer, and it is still worth having: a value the ERP STATES cannot be wrong
-     about which row the service happened to read. Best-effort, like its twin —
-     on any doubt `readConvertCreditor` returns null, the body goes unchanged and
-     the service's own fallback is what answers. Guide §7c3. */
   /* THE CUSTOMER ON A SALES CONVERSION — the replay problem a third time, and
      the one that was costing documents. HC-DO-2608-003 failed with the
      contentless "Invalid transfer item." and five invoices waited behind it;
@@ -1833,31 +1174,16 @@ export async function dispatchOne(
 
   const creditorSource = payload.fromDoc ?? payload.fromDocs?.[0];
   if (PURCHASE_CONVERSION.has(row.op) && !body.CreditorCode && creditorSource) {
-    /* THE FIRST SOURCE ANSWERS FOR A MERGE, and it is not an arbitrary pick:
-       both merged purchase conversions are already grouped by supplier before
-       they get here (grns.ts buckets by PO supplier, purchase-invoices.ts by
-       GRN supplier), so every source in the list carries the same creditor. */
     const creditor = await readConvertCreditor(sb, creditorSource);
     if (creditor) Object.assign(body, creditor);
   }
 
-  /* THE PHOTOGRAPHS, fetched in the moment they are sent — keys in the payload,
-     bytes from SO_ITEM_PHOTOS. Per line all or none, an unreadable picture never
-     stops the document, and since docs/bugs/0899 a line whose pictures would
-     take the body past the host's 2 MiB limit is sent without them and the row
-     says so (autocount-photo-attach.ts). */
   const photoNote = row.op === 'edit' && payload.photos?.length
     ? await attachPhotos(env, body, payload.photos, `${row.doc_type} ${row.doc_no}`)
     : null;
 
   const attempts = (row.attempts ?? 0) + 1;
 
-  /* MASTERS FIRST, and only for the two operations that can introduce one.
-     A document naming an item, a salesperson or a customer the account book
-     does not have fails on a FOREIGN KEY and takes the whole document with it —
-     the live book proved the shape by answering FK_SODTL_Location to a create
-     whose lines carried no location. A conversion cannot introduce a master
-     (it transfers lines that are already there) and neither can a cancel. */
   if (row.op === 'create_so' || row.op === 'create_po' || row.op === 'edit') {
     const masters = mastersOf(body);
     if (masters) {
@@ -1889,9 +1215,6 @@ export async function dispatchOne(
   const result = await callAcService(env, row.op, body, fetchImpl);
 
   if (result.ok) {
-    /* Line identity is a second question and this file does not own it:
-       docs/bugs/0813, and `lineIdentityGap` in autocount-line-keys.ts. Recorded
-       BEFORE the mark so the two facts arrive together. */
     const identityGap = await lineIdentityGap(sb, row, payload, result.lines, body);
 
     await mark(sb, row.id, {
@@ -1902,21 +1225,15 @@ export async function dispatchOne(
       ac_doc_no: result.docNo,
       sent_at: new Date().toISOString(),
     });
-    /* The write-back half of the relationship map. Recorded only on success and
-       only when AutoCount actually named a document. */
     if (payload.writeback && result.docNo) {
       await sb.from(payload.writeback.table)
         .update({ linked_ac_docno: result.docNo })
         .eq(payload.writeback.keyCol, payload.writeback.key);
     }
-    /* AN EDIT THAT ADDED A LINE LEARNS THAT LINE'S KEY (docs/bugs/0583-*).
-       Without it the added row stays keyless and every LATER edit is refused. */
     if (row.op === 'edit') {
       const target = newLineTargetOf(row.doc_type, payload);
       if (target) await persistNewLineKeys(sb, row, target, result.lines);
     }
-    /* An edit refused while this row was on its way goes out now (docs/bugs/0924).
-       doc_type is one of the six by the table's CHECK (migration 0277). */
     await resendHeldEdits(sb, { ...row, doc_type: row.doc_type as AcDocType }, (o) => enqueueEdit(sb, o));
     await queueSoPoDocNos(sb, row, (i) => enqueueAcOp(sb, i));  // PO Doc No. of the source orders - docs/bugs/0926
     return 'sent';
@@ -1968,27 +1285,16 @@ export interface DrainSummary {
   waiting: number;
 }
 
-/**
- * The 5-minute cron sweep. No-op when the flag is off or the service is
- * unconfigured, so it is safe to wire unconditionally and it ships dark.
- */
 export async function drainAutoCountOutbox(
   env: Env,
   limit = DRAIN_BATCH,
   fetchImpl: typeof fetch = fetch,
 ): Promise<DrainSummary> {
   const zero = { processed: 0, sent: 0, failed: 0, retried: 0, waiting: 0 };
-  /* Conts (owner decision C7, 11 Oct 2026): no AutoCount integration. The
-     kill switch that already stops every PULL (AUTOCOUNT_SYNC_DISABLED, set in
-     both Conts wrangler files) now stops the PUSH too, ahead of the host config
-     and the database flag, so nothing is sent whatever those say. */
   if (isAutoCountSyncDisabled(env)) return { skipped: 'autocount_disabled', ...zero };
   if (!acServiceConfig(env)) return { skipped: 'ac_service_not_configured', ...zero };
 
   const sb = getSupabaseService(env);
-  /* BEFORE ANYTHING IS SELECTED. A row whose claimant died mid-send would
-     otherwise never be picked up again — the claim outlives the process that
-     took it, and nothing else in the system clears one. */
   await releaseExpiredClaims(sb);
   const { data, error } = await sb.from('autocount_outbox')
     .select('id, company_id, op, doc_type, doc_no, doc_id, payload, status, attempts, dedupe_key')
@@ -1998,10 +1304,6 @@ export async function drainAutoCountOutbox(
     .limit(limit);
   if (error || !data) return { skipped: error ? 'query_failed' : undefined, ...zero };
 
-  /* ONCE PER SWEEP, and only when there is something to send. /health opens no
-     database and answers from the assembly, so it is cheap — but a heartbeat
-     against the office host on every empty five-minute tick is noise, and the
-     value is only meaningful beside a row it stamped. */
   const hostBuild = data.length ? await readHostBuild(env, fetchImpl) : null;
 
   const summary = { ...zero };
@@ -2010,13 +1312,6 @@ export async function drainAutoCountOutbox(
        may be turned off mid-sweep. Off leaves the row pending — it is not a
        failure, and the work must survive to be drained when it is on again. */
     if (!(await isWritebackEnabled(sb, raw.company_id))) continue;
-    /* CLAIM IT, OR LEAVE IT ALONE. The sweep is no longer the only dispatcher —
-       the AutoCount Sync page's "Send now" reaches `dispatchOne` too — so the
-       row this loop selected a moment ago may already be going out. A lost claim
-       is not an error and not a failure: whoever holds it is sending it, and if
-       they die the lease releases it to the next sweep. It is counted nowhere
-       for that reason, and logged so that a row losing every claim is visible
-       rather than silently never sent. */
     if (!(await claimOutboxRow(sb, raw.id))) {
       console.warn(`[ac-writeback] ${raw.doc_type} ${raw.doc_no} already being sent — left for the holder`);
       continue;

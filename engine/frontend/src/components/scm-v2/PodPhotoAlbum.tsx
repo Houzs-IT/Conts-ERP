@@ -3,17 +3,8 @@ import { createPortal } from "react-dom";
 import { useQueries } from "@tanstack/react-query";
 import { api } from "../../api/client";
 
-/* One way to look at proof-of-delivery photos everywhere they show (DO page,
-   job panel, Stock Transfer, work order, phone): a thumbnail grid, and a
-   full-screen viewer with previous / next (arrow keys too), "n / total", a
-   download for the photo in view and one for all of them (owner, 2026-10-08:
-   a job can carry many photos and must not take many pages to open).
-
-   `paths` are API paths that each return one image (auth-protected, so they
-   are fetched as blobs). */
 export function PodPhotoAlbum({ paths, fileStem, emptyText }: {
   paths: string[];
-  /** Download file names: `${fileStem}-1.jpg`, … */
   fileStem: string;
   emptyText?: string;
 }) {
@@ -79,8 +70,6 @@ export function PodPhotoAlbum({ paths, fileStem, emptyText }: {
         ))}
       </div>
 
-      {/* Portalled to <body>: inside a card or a sticky aside, position:fixed is
-          clipped by the ancestor and the table header painted over the viewer. */}
       {open != null && createPortal(
         <div role="dialog" aria-modal="true" aria-label="POD photo viewer"
           className="fixed inset-0 z-[2000] flex flex-col bg-black/90" onClick={() => setOpen(null)}>

@@ -1,14 +1,7 @@
 import { csvSafe } from '../../engine/frontend/src/vendor/shared/format';
-/**
- * Table exports: CSV and Excel (.xlsx) written in the browser, no library. The .xlsx is the smallest file
- * Excel, Numbers and Google Sheets all open: one sheet, a bold frozen header with filter arrows, money as
- * real numbers shown as "RM 1,234.50", dates as real dates. The zip is stored, not compressed, which keeps
- * the writer short; a 5,000-row export is still only a few megabytes.
- */
 
 export type ExportKind = 'text' | 'money' | 'number' | 'date' | 'datetime';
 export interface ExportColumn { label: string; kind: ExportKind }
-/** One cell: text, a number (money in sen), or an ISO date / timestamp string, matching the column kind. */
 export type ExportCell = string | number | null | undefined;
 
 /** The formula guard is the engine's shared one. The .xlsx writer needs no guard: its text cells are never formulas. */
@@ -25,26 +18,19 @@ function csvCell(kind: ExportKind, v: ExportCell): string {
   return csvSafe(String(v));
 }
 
-/** The header names the unit once, so the cells can be plain numbers a spreadsheet adds up. */
 const headLabel = (c: ExportColumn) => (c.kind === 'money' ? `${c.label} (RM)` : c.label);
 
 export function toCsv(cols: ExportColumn[], rows: ExportCell[][]): string {
   const lines = [cols.map(c => csvEsc(csvSafe(headLabel(c)))).join(',')];
   for (const r of rows) lines.push(cols.map((c, i) => csvEsc(csvCell(c.kind, r[i]))).join(','));
-  // The BOM makes Excel read the file as UTF-8, so names in other scripts survive.
   return '﻿' + lines.join('\r\n') + '\r\n';
 }
 
-/** A timestamp as Malaysian local time, "2026-10-10 14:05". */
 function isoToMyt(iso: string): string {
   const t = Date.parse(iso);
   if (!Number.isFinite(t)) return iso;
   return new Date(t + 8 * 3600e3).toISOString().slice(0, 16).replace('T', ' ');
 }
-
-/* ------------------------------------------------------------------ */
-/* xlsx                                                                */
-/* ------------------------------------------------------------------ */
 
 const XML_BAD = /[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g;
 const xmlEsc = (s: string) => s.replace(XML_BAD, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -56,7 +42,6 @@ function colName(i: number): string {
 }
 
 const EPOCH = Date.UTC(1899, 11, 30);
-/** Excel's day number for a calendar date (and the fraction of the day for a time), Malaysian time. */
 function serial(kind: 'date' | 'datetime', v: string): number | null {
   if (kind === 'date') {
     const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v);
@@ -66,7 +51,6 @@ function serial(kind: 'date' | 'datetime', v: string): number | null {
   return Number.isFinite(t) ? (t + 8 * 3600e3 - EPOCH) / 864e5 : null;
 }
 
-// Style indexes into cellXfs below.
 const S_HEAD = 1, S_MONEY = 2, S_DATE = 3, S_INT = 4, S_DATETIME = 5, S_NUM = 6;
 
 const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -92,7 +76,6 @@ function sheetXml(cols: ExportColumn[], rows: ExportCell[][]): string {
   const out: string[] = [];
   const last = colName(Math.max(0, cols.length - 1));
   const lastRow = rows.length + 1;
-  // Width from the longest of the header and the first few hundred cells, clamped to something readable.
   const widths = cols.map((c, i) => {
     let w = headLabel(c).length;
     if (c.kind === 'money') w = Math.max(w, 14);
@@ -152,10 +135,6 @@ export function toXlsx(cols: ExportColumn[], rows: ExportCell[][], sheetName = '
   return zipStore(files.map(([n, s]) => [n, enc.encode(s)]));
 }
 
-/* ------------------------------------------------------------------ */
-/* zip (stored)                                                        */
-/* ------------------------------------------------------------------ */
-
 let CRC: Uint32Array | null = null;
 function crc32(b: Uint8Array): number {
   if (!CRC) {
@@ -203,10 +182,6 @@ export function zipStore(files: [string, Uint8Array][]): Uint8Array {
   return out;
 }
 
-/* ------------------------------------------------------------------ */
-/* saving                                                              */
-/* ------------------------------------------------------------------ */
-
 export function saveBlob(data: BlobPart, name: string, type: string) {
   const url = URL.createObjectURL(new Blob([data], { type }));
   const a = document.createElement('a');
@@ -215,7 +190,6 @@ export function saveBlob(data: BlobPart, name: string, type: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/** "bookings-2026-10-10" style file names, Malaysian date. */
 export function exportFileName(stem: string, ext: 'csv' | 'xlsx') {
   const day = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
   return `${stem.replace(/[^a-z0-9-]+/gi, '-').replace(/^-+|-+$/g, '').toLowerCase() || 'export'}-${day}.${ext}`;
@@ -226,10 +200,6 @@ export function downloadTable(format: 'csv' | 'xlsx', stem: string, sheet: strin
   else saveBlob(toXlsx(cols, rows, sheet) as BlobPart, exportFileName(stem, 'xlsx'), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
 }
 
-/**
- * Every row of a server-paged list, for an export: asks the list endpoint for big pages (export=1 lifts its
- * page-size limit to 1,000) until it has them all or reaches the cap, reporting progress as it goes.
- */
 export async function fetchAllPages<R>(fetchPage: (page: number, size: number) => Promise<{ rows: R[]; total: number }>,
   opts: { size?: number; cap?: number; onProgress?: (got: number, total: number) => void } = {}): Promise<{ rows: R[]; total: number; capped: boolean }> {
   const size = opts.size ?? 1000, cap = opts.cap ?? 25000;

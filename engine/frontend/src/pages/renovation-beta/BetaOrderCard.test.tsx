@@ -1,5 +1,3 @@
-// Project workspace > Overview > Sales order — Open SO shows the order's PDF in the in-app viewer, not the order's page
-// (feedback list, 11 Nov 2026: "Open SO ... should link to the show PDF ver").
 import { describe, expect, test, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";

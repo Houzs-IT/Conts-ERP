@@ -20,13 +20,6 @@ import { useSession } from '../../lib/session';
 import { plural } from '../../lib/format';
 import { CLEANER_FALLBACK, type Cleaner } from '../../lib/useCleaners';
 
-/* ------------------------------------------------------------------ *
- * HR > Employees > Outside Companies: the cleaning and repair companies
- * the office hands jobs to. They have no login and no pay record here, so
- * they are not on Employee Master; the assign pickers on Cleaning and
- * Maintenance read this list. (Was Operations > Workers.)
- * ------------------------------------------------------------------ */
-
 type ListKey = 'cleaners' | 'technicians';
 
 interface ListConfig { label: string; noun: string; listUrl: string; api: string; busyLabel: string; busyToday: boolean; vendorLabel: string; vendorPh: string; namePh: string; hint: string; offBody: string }
@@ -64,7 +57,6 @@ function OutsideList({ list, tabs }: { list: ListKey; tabs: ReactNode }) {
   const toast = useToast();
   const [confirmDialog, ask] = useConfirm();
   const { user } = useSession();
-  // Same rule as the roster routes: Cleaning for cleaners, Maintenance for technicians.
   const mayEdit = mayWork(user, list === 'cleaners' ? 'cleaning' : 'maintenance');
   const [form, setForm] = useState<{ id: string | null; draft: Draft } | null>(null);
   const [busy, setBusy] = useState(false);

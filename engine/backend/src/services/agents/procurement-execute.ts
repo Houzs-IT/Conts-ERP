@@ -1,23 +1,3 @@
-// ---------------------------------------------------------------------------
-// procurement-execute.ts — what an APPROVED reorder proposal actually does.
-//
-// Split out of routes/agent-console.ts because two callers need it and they
-// have nothing else in common:
-//   - the console's approve button, acting AS the human who clicked it;
-//   - the full-auto path (owner's Stage 2), acting as a staff member he has
-//     explicitly nominated.
-// Leaving it in the route would have forced the headless caller to fake a Hono
-// context, which is exactly the mistake companyDocPrefix's comment records
-// ("[object Object]-SO-2607-001").
-//
-// THE RED LINE, restated because this file is where it looks like it moves:
-// procurement-agent.ts (the ENGINE) still never touches scm.purchase_orders. It
-// proposes. This module executes a DECISION someone made about a proposal, and
-// what it creates is a DRAFT PO that a human must still confirm. Approve, then
-// confirm — two gates. Turning the auto-approve gate on removes the FIRST gate,
-// never the second: nothing here can put a PO in front of a supplier.
-// ---------------------------------------------------------------------------
-
 import type { Env } from '../../types';
 import { createDraftPosFromPicks } from '../../scm/routes/mfg-purchase-orders';
 import { readAgentSetting } from '../agent-console';
@@ -43,9 +23,6 @@ async function maxAutoApproveUnits(db: D1Database): Promise<number> {
   return Number.isFinite(n) && n > 0 ? n : DEFAULT_MAX_AUTO_APPROVE_UNITS;
 }
 
-/** Sum of a REORDER proposal's pick quantities — the size proxy the Stage-2
- *  ceiling is measured against. Reads the payload the same way
- *  executeReorderProposal does. */
 export function reorderUnits(payloadRaw: unknown): number {
   const payload = (typeof payloadRaw === 'string' ? safeParse(payloadRaw) : payloadRaw) as
     | { picks?: unknown }
@@ -57,11 +34,6 @@ export function reorderUnits(payloadRaw: unknown): number {
   }, 0);
 }
 
-/* Returning ok=false with reversible=true means NOTHING was created and the
-   proposal is safe to hand back to PENDING. reversible=false means something
-   WAS created and it must stay decided, because replaying it would do that part
-   twice. The distinction is evidence, not optimism — see the created.length
-   check below. */
 export type ApproveEffect =
   | { ok: true; note?: string }
   | { ok: false; error: string; reversible: boolean };
@@ -89,8 +61,6 @@ export async function resolveAgentActorStaffId(db: D1Database): Promise<string |
   const raw = cfg?.actorStaffId;
   if (typeof raw !== 'string' || raw.trim() === '') return null;
   const id = raw.trim();
-  // Verify it is a real, active staff row rather than trusting the setting: a
-  // stale id would stamp POs to a person who has left.
   const hit = await db
     .prepare(`SELECT id FROM scm.staff WHERE id = ? AND active = true`)
     .bind(id)
@@ -98,10 +68,6 @@ export async function resolveAgentActorStaffId(db: D1Database): Promise<string |
   return hit?.id ?? null;
 }
 
-/** public.users id → scm.staff UUID. /api/agents authenticates with the public
- *  bigint (its own header says so); PO.created_by is an scm.staff UUID. Mapped
- *  the way pos.ts does. No fallback — stamping a PO to the wrong identity, or to
- *  a system row, is worse than refusing to raise it. */
 export async function staffIdForUser(db: D1Database, userId: unknown): Promise<string | null> {
   if (userId == null) return null;
   const hit = await db
@@ -111,20 +77,13 @@ export async function staffIdForUser(db: D1Database, userId: unknown): Promise<s
   return hit?.id ?? null;
 }
 
-/**
- * Raise the DRAFT POs an approved REORDER proposal describes.
- *
- * `actorStaffId` is stamped as created_by and is REQUIRED — both callers resolve
- * their own, because "who did this" has a different answer for a click than for
- * a heartbeat and neither should guess the other's.
- */
 export async function executeReorderProposal(
   env: Env,
   row: ReorderProposalRow,
   actorStaffId: string,
 ): Promise<ApproveEffect> {
   if (String(row.kind ?? '').toUpperCase() !== 'REORDER') {
-    return { ok: true }; // nothing to execute for other kinds
+    return { ok: true };
   }
 
   const payload = (typeof row.payload === 'string'
@@ -136,9 +95,6 @@ export async function executeReorderProposal(
     .filter((p) => typeof p.soItemId === 'string' && p.soItemId !== '' && Number(p.qty) > 0)
     .map((p) => ({ soItemId: String(p.soItemId), qty: Number(p.qty) }));
   if (picks.length === 0) {
-    /* Raised before proposals carried picks, or every short line was already
-       drafted. Either way there is nothing to convert — say so rather than
-       report a successful approval that created nothing. */
     return {
       ok: false,
       error: 'This proposal has nothing to order. Please raise the purchase order from the MRP page.',
@@ -163,12 +119,8 @@ export async function executeReorderProposal(
 
   const out = await createDraftPosFromPicks(env, {
     userId: actorStaffId,
-    /* Absent = the companies master was unresolved at plan time (the
-       single-company case). Pass undefined so stamping no-ops per the sentinel's
-       UNRESOLVED rule — do NOT substitute anyone else's company to fill it. */
     companyId: hasCompany ? planCompanyId : null,
     allowedCompanyIds: hasCompany ? [planCompanyId] : undefined,
-    /* The CODE string. companyDocPrefix stringifies whatever it gets. */
     companyCode: typeof payload?.companyCode === 'string' ? payload.companyCode : null,
     picks,
   });
@@ -183,16 +135,12 @@ export async function executeReorderProposal(
     return {
       ok: false,
       error: body.error ?? `converter created no PO (status ${out.status})`,
-      // Reversible ONLY because created is empty. That is measured, not assumed.
       reversible: true,
     };
   }
 
   const numbers = created.map((p) => p.poNumber).filter(Boolean).join(', ');
   if (body.dropped?.length) {
-    /* Some buckets became real POs and others failed. This must NOT go back to
-       PENDING: replaying it would re-raise the picks that already landed. Loud,
-       and decided. */
     return {
       ok: false,
       error:
@@ -204,30 +152,9 @@ export async function executeReorderProposal(
   return { ok: true, note: `raised ${created.length} draft PO(s): ${numbers}` };
 }
 
-/**
- * FULL AUTO (owner's Stage 2: "自动 Submit 和 Approve").
- *
- * Approves the agent's own PENDING reorders and raises their DRAFT POs, exactly
- * as the console's approve button does — same executor, same claim, same
- * evidence-based reversibility. The mirror of autoApplyConfigProposals, which
- * does this for the learner's parameters.
- *
- * WHAT THIS GATE DOES AND DOES NOT REMOVE. It removes the human from
- * PROPOSAL → APPROVED. It does not touch PO DRAFT → SUBMITTED, which is still a
- * person confirming. So the owner stops reviewing proposals and starts reviewing
- * draft POs — one gate, not two, and the remaining one is the one that faces a
- * supplier. Stage 3 (auto-confirm + auto-send) is a separate decision and is not
- * enabled by this.
- *
- * Returns a count and the notes/errors for the run summary. Never throws: a
- * failed auto-approve must not sink the sweep that produced the proposals, and
- * the proposals survive as PENDING for a human either way.
- */
 export async function autoApproveReorderProposals(
   env: Env,
   decidedBy: string,
-  // The stored autonomy stage (clamped upstream to PROCUREMENT's ceiling of 2).
-  // Threaded into canSelfApprove instead of a hardcoded 2 so the dial governs it.
   reqStage = 2,
 ): Promise<{ approved: number; notes: string[]; errors: string[] }> {
   const db = env.DB;
@@ -235,9 +162,6 @@ export async function autoApproveReorderProposals(
 
   const actorStaffId = await resolveAgentActorStaffId(db);
   if (!actorStaffId) {
-    /* The gate is on but nobody has said who the agent acts as. Do nothing and
-       say so — an agent that picks its own created_by has decided who is
-       answerable for a purchase order, and that is not its decision. */
     out.errors.push(
       'auto-approve is on but agents.procurement.actorStaffId names no active staff member — no PO raised',
     );
@@ -253,9 +177,6 @@ export async function autoApproveReorderProposals(
     .all<{ id: string; kind?: string; payload?: unknown }>();
 
   const unitLimit = await maxAutoApproveUnits(db);
-  /* The REAL data-quality signal (was asserted GREEN). If procurement's own last
-     run errored or is stale, its reorder proposals rest on numbers we cannot
-     stand behind — §10.2 says stop, and now it actually can. */
   const dq = await familyDataQuality(db, 'procurement-run', 6);
   if (dq.status !== 'GREEN') {
     out.errors.push(`auto-approve held — data-quality ${dq.status}: ${dq.reason}`);
@@ -287,16 +208,10 @@ export async function autoApproveReorderProposals(
       limit: unitLimit,
     });
     if (!gate.ok) {
-      // Leave it PENDING for a human; do not claim it. Naming it keeps the run
-      // summary honest about what auto-approve did and did not do.
       out.notes.push(`held for human — ${row.id}: ${gate.reason}`);
       continue;
     }
 
-    /* PER-COMPANY KILL (§10.6). The global switch and the family pause both stop
-       everything; with two companies on one backend, stopping the agents for ONE
-       book had no expression until now. The proposal carries the book it planned,
-       so this is the place that can honour it. */
     const planCompany = (() => {
       const pl = (typeof row.payload === 'string' ? safeParse(row.payload) : row.payload) as { companyId?: unknown } | null;
       const n = Number(pl?.companyId);
@@ -325,17 +240,12 @@ export async function autoApproveReorderProposals(
     try {
       effect = await executeReorderProposal(env, row, actorStaffId);
     } catch (e) {
-      // It got far enough to do anything at all, so the claim stands and a human
-      // reads the error. Guessing "nothing happened" is what would double-order.
       effect = { ok: false, error: e instanceof Error ? e.message : String(e), reversible: false };
     }
 
     if (effect.ok) {
       out.approved++;
       if (effect.note) out.notes.push(effect.note);
-      /* The decision packet (§9.4) — what was decided, on what evidence, under
-         which policy, and how to undo it. Append-only; best-effort, because
-         recording the reasoning must never fail the decision it describes. */
       await recordDecision(db, {
         agent: 'HZS-REP-004',
         family: 'PROCUREMENT',
@@ -351,7 +261,6 @@ export async function autoApproveReorderProposals(
         policy: `governance.canSelfApprove(HZS-REP-004, EXTERNAL_PO) at Stage 2, unit ceiling ${unitLimit}`,
         confidence: 1,
         dataQuality: dq.status,
-        // A DRAFT PO is undone by cancelling it — nothing has reached a supplier.
         reversible: true,
         rollback: 'Cancel the DRAFT purchase order; no supplier has been contacted.',
         verification: 'The PO exists in DRAFT and a human must still confirm it before it is live.',
@@ -363,8 +272,6 @@ export async function autoApproveReorderProposals(
     }
     out.errors.push(`${row.id}: ${effect.error}`);
     if (!effect.reversible) continue;
-    // Nothing was created — hand it back rather than leave an APPROVED row with
-    // no PO behind it, which would tell the owner the job is done.
     await db
       .prepare(
         `UPDATE procurement_agent_proposals

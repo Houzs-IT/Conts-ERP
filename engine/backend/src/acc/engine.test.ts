@@ -1,10 +1,3 @@
-// The posting gate itself. Every auto-posting document type runs THROUGH this
-// code, so these tests are the floor under all of them: shape, balance, chart,
-// idempotency, numbering, reversal. Each case asserts a DECISION the
-// requirements brief names (§2.1 one gate, §2.2 computed state, §2.9 parent
-// block, §2.12 concurrency, §2.14 fail loud), and each has been inverted in
-// the source once to confirm it fails.
-
 import { describe, it, expect } from 'vitest';
 import { fakeSb, type Row } from '../scm/lib/fake-postgrest';
 import { postJournal, reverseJournal } from './engine';
@@ -48,7 +41,6 @@ describe('postJournal — the one gate', () => {
     const out = await postJournal(sb, { ...base, lines: drCr(388800, 388800) });
     expect(out).toMatchObject({ ok: true, status: 'posted', totalSen: 388800 });
     const je = sb.tables.journal_entries[0];
-    // je_no derives from the DOCUMENT date (2026-08 → 2608), not today (§2.5).
     expect(je.je_no).toBe('JE-2608-0001');
     expect(je.posted).toBe(true);
     expect(je.total_debit_sen).toBe(388800);
@@ -56,7 +48,6 @@ describe('postJournal — the one gate', () => {
     expect(sb.tables.journal_entry_lines[0]).toMatchObject({ account_code: '300-0000', debit_sen: 388800, line_no: 1 });
   });
 
-  /* The department (Conts, finance phase 1, spec 3.5): Rental, Supply chain or Shared, per line. */
   it("keeps each line's department", async () => {
     const sb = world();
     const out = await postJournal(sb, { ...base, lines: [
@@ -68,7 +59,6 @@ describe('postJournal — the one gate', () => {
     expect(sb.tables.journal_entry_lines.map((l) => l.department)).toEqual(['rental', 'shared', 'supply']);
   });
 
-  /* The project (Conts, renovation completion %, plan 2026-10-31 Task 1): a cost line names the project it belongs to. */
   it("keeps a line's project", async () => {
     const sb = world();
     await postJournal(sb, { ...base, lines: [
@@ -78,7 +68,6 @@ describe('postJournal — the one gate', () => {
     expect(sb.tables.journal_entry_lines.map((l) => l.project_id)).toEqual([7, null]);
   });
 
-  /* The Rental unit (chew 2 Nov 2026; plan 2026-11-02-voucher-purpose Task 2): kept on the line it names. */
   it("keeps a line's unit", async () => {
     const sb = world();
     await postJournal(sb, { ...base, lines: [
@@ -182,7 +171,7 @@ describe('postJournal — the one gate', () => {
     const out = await postJournal(sb, {
       ...base,
       lines: [
-        { accountCode: '900-0000', debitSen: 100, creditSen: 0 }, // has child 905-0000
+        { accountCode: '900-0000', debitSen: 100, creditSen: 0 },
         { accountCode: '500-0000', debitSen: 0, creditSen: 100 },
       ],
     });
@@ -211,7 +200,7 @@ describe('postJournal — the one gate', () => {
     });
     const out = await postJournal(sb, { ...base, lines: drCr(100, 100) });
     expect(out).toMatchObject({ ok: true, status: 'already_posted', jeNo: 'JE-2607-0002' });
-    expect(sb.tables.journal_entries).toHaveLength(2); // nothing new written
+    expect(sb.tables.journal_entries).toHaveLength(2);
   });
 
   it('an idempotency read that does not answer fails CLOSED — a blip must never book twice (§2.14)', async () => {
@@ -226,7 +215,6 @@ describe('postJournal — the one gate', () => {
     const out = await postJournal(sb, { ...base, sourceType: 'MANUAL', sourceDocNo: null, lines: drCr(100, 100) });
     expect(out).toMatchObject({ ok: false, status: 'control_account_manual' });
     expect(sb.tables.journal_entries).toHaveLength(0);
-    // The SAME lines through a document rule are exactly how AR moves — allowed.
     const viaRule = await postJournal(sb, { ...base, lines: drCr(100, 100) });
     expect(viaRule).toMatchObject({ ok: true, status: 'posted' });
   });
@@ -246,8 +234,6 @@ describe('postJournal — the one gate', () => {
 
   it('a failed lines insert deletes the orphan header (no headless entries)', async () => {
     const sb = world({ missing: { journal_entry_lines: ['account_code'] } });
-    // fakeSb only fails SELECTS on missing columns, so simulate via unique
-    // violation instead: a duplicate (journal_entry_id, line_no) pair.
     const sbU = fakeSb(
       { accounts: CHART_C1, journal_entries: [], journal_entry_lines: [], acc_account_roles: [] },
       {},
@@ -461,10 +447,6 @@ describe('the ledger start date (Conts, finance 2026-10-21)', () => {
     expect(sb.tables.journal_entries).toHaveLength(0);
   });
 
-  /* Spec 3.8 point 5: voiding or editing an old document after the books start
-     writes no contra, even when the engine had booked it before the start was
-     set — that entry predates the books, and a contra dated today would take a
-     pre-start sale out of the new year. */
   it('writes no reversal for a pre-start document that the engine had posted', async () => {
     const sb = started();
     sb.tables.journal_entries.push({ id: 'je-0', je_no: 'JE-2611-0001', entry_date: '2026-11-15', source_type: 'SI', source_doc_no: 'X', company_id: 1, posted: true, reversed: false, total_debit_sen: 100, total_credit_sen: 100 });

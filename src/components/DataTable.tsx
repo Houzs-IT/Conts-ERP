@@ -28,41 +28,19 @@ import { statusOf, type AnyTone, type StatusEntity } from '../lib/status';
 import { errorMessage } from '../lib/api';
 import { useFillHeight } from '../lib/useFillHeight';
 
-/**
- * The one table every list in the app uses (like Houzs's DataTable and Hookka's DataGrid).
- *
- *  - Columns are typed (text, date, money, number, ref, status, channel, person): the type picks the cell face,
- *    the sort (on the raw value: sen, ISO dates), the filter (text contains, pick from a list, date range,
- *    number range) and how the column is exported.
- *  - Sort, column filters and the page live in the URL, so a link or a refresh shows the same list.
- *  - Client mode (default): every row is here; the table sorts, filters and pages them itself.
- *    Server mode (`server`): the page reads the same URL keys into its API call; the table only draws the page
- *    and, for exports, asks `server.fetchAll` for every matching row.
- *  - People choose and order columns, save the whole set-up as a named view (theirs or, for management, the
- *    company's) and pick a default; export the visible columns of the filtered rows as CSV or Excel; tick rows
- *    for bulk actions.
- *  - The previous rows stay on screen while the next ones load. Phones get one card per row.
- */
-
 export type ColumnType = 'text' | 'date' | 'datetime' | 'money' | 'number' | 'ref' | 'status' | 'channel' | 'person' | 'phone';
 export type FilterKind = 'text' | 'select' | 'date' | 'number';
 export type Raw = string | number | boolean | null | undefined;
 
-export interface FilterOption { value: string; label: string; group?: string; /** How many rows this option would show, drawn after the label in the Filters panel (not in the chip). */ count?: number | null }
+export interface FilterOption { value: string; label: string; group?: string; count?: number | null }
 
 export interface FilterSpec {
   kind: FilterKind;
-  /** Choices for `select`. Left out in client mode, they are the distinct values in the rows. */
   options?: FilterOption[];
-  /** Select: 'menu' shows a box that opens a searchable, grouped list in place of chips (for long lists of people). */
   display?: 'chips' | 'menu';
-  /** Server mode: the URL parameter the list endpoint reads for this filter (text and select). */
   param?: string;
-  /** Server mode: the two URL parameters of a range (date and number), e.g. ['from', 'to']. */
   params?: [string, string];
-  /** Select: allow ticking more than one value (sent comma-separated). Default true in client mode. */
   multi?: boolean;
-  /** Label above the inputs, e.g. "Stays that touch these dates". */
   hint?: string;
   bounds?: RangeBounds;
 }
@@ -71,43 +49,25 @@ export interface Column<R> {
   key: string;
   label: string;
   type?: ColumnType;
-  /** Raw value for sort, filter and export: sen for money, ISO for dates, the code for status and channel. */
   value?: (r: R) => Raw;
-  /** Cell face. Defaults to the type's face of `value`. */
   render?: (r: R) => ReactNode;
-  /** A muted second line under the cell. */
   sub?: (r: R) => ReactNode;
   alert?: (row: R) => string | null;
-  /** status columns: the stored value's entity in src/lib/status.ts; words and colour come from there. */
   entity?: StatusEntity;
-  /** status columns that are not a stored status (a flag, a computed state): label and tone. The label is also what is
-   *  sorted, filtered on and exported. */
   status?: (r: R) => { label: string; tone: AnyTone; outline?: boolean } | null;
-  /** What a text filter searches and an export writes, when it differs from `value`. */
   text?: (r: R) => string | null | undefined;
-  /** Export cell override (money in sen, dates ISO). */
   exportValue?: (r: R) => ExportCell;
-  /** Leave the column out of exports (action buttons, pictures). */
   noExport?: boolean;
-  /** How the export writes this column when it differs from the type (e.g. a stay shown as one date range). */
   exportKind?: ExportKind;
-  /** Minimum width in px; the column also takes this share of any spare width. */
   width?: number;
   align?: 'left' | 'right' | 'center';
-  /** false: no sorting. Server mode sorts only columns with a sortKey (or sortable: true, using `key`). */
   sortable?: boolean;
   sortKey?: string;
-  /** false: no filter. Left out: the type's filter in client mode, none in server mode. */
   filter?: FilterSpec | false;
   filterMatch?: (r: R, picked: ReadonlySet<string>) => boolean;
-  /** Hidden until someone turns it on in Columns. */
   hidden?: boolean;
-  /** false: always shown (the column that names the row). */
   hideable?: boolean;
-  /** Header tooltip explaining the figure. */
   title?: string;
-  /** Phone card role: title (bold first line), right (top right, e.g. the amount), badge, meta (default), hide, or
-   *  action: the column's own render (a row's button) under the card, so a phone can do what the desk row's button does. */
   phone?: 'title' | 'right' | 'badge' | 'meta' | 'hide' | 'action';
   struck?: (r: R) => boolean;
 }
@@ -119,20 +79,16 @@ export interface TotalRow {
 
 export interface ServerMode<R> {
   total: number;
-  /** Page and size the server answered with (it clamps them). */
   page: number;
   pageSize: number;
   sizes?: number[];
   defaultPageSize?: number;
-  /** Every row matching the current filters, for an export. Left out, exports hold the rows on screen. */
   fetchAll?: (onProgress: (got: number, total: number) => void) => Promise<R[]>;
 }
 
 export interface DataTableProps<R> {
-  /** Names the table for saved views and remembered columns: lowercase, e.g. 'bookings', 'owner.statements'. */
   id: string;
   columns: Column<R>[];
-  /** null until the first load. */
   rows: R[] | null;
   rowKey: (r: R) => string;
   loading?: boolean;
@@ -140,72 +96,44 @@ export interface DataTableProps<R> {
   onRetry?: () => void;
   onRowClick?: (r: R) => void;
   rowTone?: (r: R) => 'gold' | 'warning' | 'critical' | 'muted' | null | undefined;
-  /** URL key prefix, for a page with more than one table. */
   urlPrefix?: string;
-  /** Client mode: the order before anyone sorts, e.g. 'revenue:desc'. */
   defaultSort?: string;
-  /** Client mode rows per page. 0 = no paging. */
   pageSize?: number;
   server?: ServerMode<R>;
-  /** Inside the card above the toolbar: tabs, page-level filters. */
   header?: ReactNode;
-  /** Left side of the toolbar: search box, page-level filters. */
   toolbar?: ReactNode;
-  /** Right side of the toolbar, before Views / Columns / Export. */
   actions?: ReactNode;
-  /** Under the toolbar, above the rows (totals, notes). */
   above?: ReactNode;
-  /** URL parameters the page owns (tabs, page filters) that a saved view should remember too. */
   viewParams?: string[];
-  /** Page-level filters are on (so an empty list reads "nothing matches"). */
   filtered?: boolean;
   onClearFilters?: () => void;
-  /** Wide screens show the filters here all the time, in place of the Filter button; phones keep the bottom sheet. */
   inlineFiltersTarget?: HTMLElement | null;
   empty?: { title: string; body?: ReactNode; action?: { label: string; onClick: () => void }; icon?: string };
-  /** Tick boxes. A function picks which rows can be ticked. */
   selectable?: boolean | ((r: R) => boolean);
-  /** Buttons in the bar that appears once rows are ticked. */
   bulkActions?: (selected: R[], clear: () => void) => ReactNode;
-  /** Clearing the ticks when this changes (e.g. the tab). Filters, sort and page already do. */
   selectionKey?: string;
-  /** File and sheet name of exports. */
   exportName?: string;
-  /** The page writes its own Excel in place of the table's Excel and CSV (e.g. the payouts' bank sheet). Gets the ticked rows, or none for every row under the filters. */
   onExport?: { hint: string; run: (only?: R[]) => Promise<void> };
   noun?: [string, string];
-  /** Phone card override. */
   renderCard?: (r: R) => ReactNode;
   cardsOnly?: boolean;
-  /** Height cap of the scroll box (the header sticks inside it). Default fills the window below the toolbar. */
   maxHeight?: string;
-  /** No card frame, for a table inside a card that already has one. */
   bare?: boolean;
-  /** Hide the toolbar entirely (tiny tables inside a profile). */
   noToolbar?: boolean;
-  /** false: the page has its own sort menu for phones. */
   phoneSort?: boolean;
-  /** No saved views (tiny tables). */
   noViews?: boolean;
-  /** No Columns menu (lists embedded in a record, owner Oct 2026); Export stays. */
   noColumns?: boolean;
   footer?: ReactNode;
   totalRow?: TotalRow;
 }
-
-/* ------------------------------------------------------------------ */
-/* helpers                                                             */
-/* ------------------------------------------------------------------ */
 
 const MIN_WIDTH: Record<ColumnType, number> = { text: 160, date: 120, datetime: 150, money: 130, number: 96, ref: 130, status: 130, channel: 130, person: 160, phone: 150 };
 const RIGHT: ColumnType[] = ['money', 'number'];
 
 const typeOf = <R,>(c: Column<R>): ColumnType => c.type ?? (c.entity ? 'status' : 'text');
 const rawOf = <R,>(c: Column<R>, r: R): Raw => (c.value ? c.value(r) : (r as Record<string, Raw>)[c.key]);
-/** A status cell's words and colour: the column's own status(), or its entity's entry for the stored value. */
 const statusFor = <R,>(c: Column<R>, r: R) => c.status?.(r) ?? (c.entity ? statusOf(c.entity, String(rawOf(c, r) ?? '')) : null);
 
-/** Text a filter matches and a CSV writes for a column that is not a number or a date. */
 function textOf<R>(c: Column<R>, r: R): string {
   if (c.text) return c.text(r) ?? '';
   const t = typeOf(c);
@@ -216,7 +144,6 @@ function textOf<R>(c: Column<R>, r: R): string {
   return v === null || v === undefined ? '' : String(v);
 }
 
-/** What sorts: numbers as numbers, ISO dates as strings (they sort right), labels case-blind. */
 function sortValue<R>(c: Column<R>, r: R): string | number | null {
   const t = typeOf(c);
   if (t === 'status' || t === 'channel' || c.text) { const s = textOf(c, r); return s ? s.toLowerCase() : null; }
@@ -231,7 +158,7 @@ function sortValue<R>(c: Column<R>, r: R): string | number | null {
 const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
 function compare(a: string | number | null, b: string | number | null) {
   if (a === null && b === null) return 0;
-  if (a === null) return 1; // empty values last either way
+  if (a === null) return 1;
   if (b === null) return -1;
   if (typeof a === 'number' && typeof b === 'number') return a - b;
   return collator.compare(String(a), String(b));
@@ -263,7 +190,6 @@ function exportCell<R>(c: Column<R>, r: R): ExportCell {
   return textOf(c, r) || null;
 }
 
-/** Range values are kept as "from~to" (either side may be empty). */
 const splitRange = (v: string): [string, string] => { const i = v.indexOf('~'); return i < 0 ? [v, ''] : [v.slice(0, i), v.slice(i + 1)]; };
 
 function cellFace<R>(c: Column<R>, r: R): ReactNode {
@@ -287,21 +213,18 @@ function plainCellFace<R>(c: Column<R>, r: R): ReactNode {
     case 'phone': return <PhoneText value={v ? String(v) : null} whatsapp={false} />;
     case 'ref': return v ? <span className="font-mono text-meta whitespace-nowrap">{String(v)}</span> : none;
     default: {
-      // A column's text() is its words (a label for a stored code); the raw value only when it has none.
       const s = c.text ? textOf(c, r) : v !== null && v !== undefined && v !== '' ? String(v) : '';
       return s ? <span className="block whitespace-nowrap overflow-hidden text-ellipsis" title={s}>{s}</span> : none;
     }
   }
 }
 
-/** This browser's storage, or null where it is refused. Layouts are kept per person (lib/columnOrder.ts layoutKeys). */
 function browserStorage(): Storage | null {
   try { return localStorage; } catch { return null; }
 }
 function writeStored(keys: LayoutKeys, cols: TableLayout['columns']) {
   try { localStorage.setItem(keys.columns, JSON.stringify(cols)); } catch { /* private window: columns reset next time */ }
 }
-/** When the person's account kept the column order this browser has for them (the server's time, lib/columnOrder.ts). */
 function readStoredAt(keys: LayoutKeys): string | null {
   try { return localStorage.getItem(keys.at); } catch { return null; }
 }
@@ -309,14 +232,12 @@ function writeStoredAt(keys: LayoutKeys, at: string) {
   try { localStorage.setItem(keys.at, at); } catch { /* private window: the account's order is taken each visit */ }
 }
 
-/** Saved order and visibility laid over the page's columns: unknown keys dropped, new columns added in place. */
 function mergeColumns<R>(defs: Column<R>[], saved: TableLayout['columns'] | null): TableLayout['columns'] {
   const base = defs.map(c => ({ key: c.key, hidden: !!c.hidden && c.hideable !== false }));
   if (!saved?.length) return base;
   const known = new Map(base.map(c => [c.key, c]));
   const out: TableLayout['columns'] = [];
   for (const s of saved) if (known.has(s.key)) { out.push({ key: s.key, hidden: s.hidden && defs.find(d => d.key === s.key)?.hideable !== false }); known.delete(s.key); }
-  // Columns added since the layout was saved go after their left neighbour.
   for (const c of base) {
     if (!known.has(c.key)) continue;
     const i = defs.findIndex(d => d.key === c.key);
@@ -325,10 +246,6 @@ function mergeColumns<R>(defs: Column<R>[], saved: TableLayout['columns'] | null
   }
   return out;
 }
-
-/* ------------------------------------------------------------------ */
-/* component                                                           */
-/* ------------------------------------------------------------------ */
 
 export function DataTable<R>(props: DataTableProps<R>) {
   const {
@@ -345,22 +262,15 @@ export function DataTable<R>(props: DataTableProps<R>) {
   const P = urlPrefix;
   const SORT = `${P}sort`, PAGE = `${P}page`, SIZE = `${P}size`;
 
-  /* ---- columns: order and visibility ---- */
-  // Kept per person in this browser, so a shared computer keeps each person's own (lib/columnOrder.ts layoutKeys).
   const { user } = useSession();
   const keys = useMemo(() => layoutKeys(user?.id, id), [user?.id, id]);
   const [layoutCols, setLayoutCols] = useState<TableLayout['columns']>(() => mergeColumns(columns, readLayout(browserStorage(), keys)));
   const colKeys = columns.map(c => c.key).join('|');
   useEffect(() => { setLayoutCols(cur => mergeColumns(columns, cur)); }, [colKeys]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Each change is kept in this browser at once and, a moment later, with the person's account (saveCols, set below
-  // once the views are loaded), so the list opens the same way on any computer (chew, 13 Nov 2026: by person).
   const saveCols = useRef<((next: TableLayout['columns']) => void) | null>(null);
   const setCols = useCallback((next: TableLayout['columns']) => { setLayoutCols(next); writeStored(keys, next); saveCols.current?.(next); }, [keys]);
   const byKey = useMemo(() => new Map(columns.map(c => [c.key, c])), [columns]);
   const visible = useMemo(() => layoutCols.filter(l => !l.hidden && byKey.has(l.key)).map(l => byKey.get(l.key)!), [layoutCols, byKey]);
-  // A column header dragged onto another moves its column before or after that one (chew, 13 Nov 2026), on lists with
-  // the Columns menu, which lets people put a column back and keeps keyboard users' up and down buttons. The order goes
-  // with desk accounts on every such list (lib/columnOrder.ts columnControls).
   const ctl = columnControls({ noToolbar, noColumns, desk: !!user && user.role !== 'owner' && !isFieldRole(user.role), visible: visible.length });
   const canDrag = ctl.drag;
   const dragKey = useRef<string | null>(null);
@@ -368,11 +278,10 @@ export function DataTable<R>(props: DataTableProps<R>) {
   const [dropAt, setDropAt] = useState<{ key: string; side: 'before' | 'after' } | null>(null);
   const endDrag = () => { dragKey.current = null; setDragging(null); setDropAt(null); };
 
-  /* ---- filters in the URL ---- */
   const filterOf = useCallback((c: Column<R>): FilterSpec | null => {
     const f = defaultFilter(c);
     if (!f) return null;
-    if (server && !f.param && !f.params) return null; // the server cannot filter what it was not told about
+    if (server && !f.param && !f.params) return null;
     return f;
   }, [server]);
   const filterKeys = useCallback((c: Column<R>): string[] => {
@@ -381,7 +290,6 @@ export function DataTable<R>(props: DataTableProps<R>) {
     if (server) return f.params ? [...f.params] : f.param ? [f.param] : [];
     return [f.param ?? `${P}f.${c.key}`];
   }, [filterOf, server, P]);
-  /** The current value of a column filter: text / comma list / "from~to". */
   const filterValue = useCallback((c: Column<R>): string => {
     const f = filterOf(c);
     if (!f) return '';
@@ -416,7 +324,6 @@ export function DataTable<R>(props: DataTableProps<R>) {
     return next;
   }, { replace: true }), [allFilterKeys, setParams, PAGE]);
 
-  /* ---- sort ---- */
   const [sortCol, sortDir] = (params.get(SORT) ?? (server ? '' : defaultSort ?? '')).split(':') as [string | undefined, string | undefined];
   const sortKeyOf = (c: Column<R>) => (server ? (c.sortKey ?? (c.sortable ? c.key : null)) : c.sortable === false ? null : c.key);
   const toggleSort = (c: Column<R>) => {
@@ -432,7 +339,6 @@ export function DataTable<R>(props: DataTableProps<R>) {
     }, { replace: true });
   };
 
-  /* ---- client rows: filter, sort, page ---- */
   const all = rows ?? [];
   const processed = useMemo(() => {
     if (server) return all;
@@ -474,7 +380,6 @@ export function DataTable<R>(props: DataTableProps<R>) {
   const goPage = (n: number) => setParams(prev => { const next = new URLSearchParams(prev); if (n <= 1) next.delete(PAGE); else next.set(PAGE, String(n)); return next; }, { replace: true });
   const setSize = (n: number) => setParams(prev => { const next = new URLSearchParams(prev); if (n === defaultSize) next.delete(SIZE); else next.set(SIZE, String(n)); next.delete(PAGE); return next; }, { replace: true });
 
-  /* ---- selection ---- */
   const canPick = useCallback((r: R) => (typeof selectable === 'function' ? selectable(r) : !!selectable), [selectable]);
   const [picked, setPicked] = useState<Map<string, R>>(new Map());
   const resetKey = `${allFilterKeys.map(k => params.get(k) ?? '').join('|')}#${params.get(SORT) ?? ''}#${selectionKey ?? ''}#${viewParams.map(k => params.get(k) ?? '').join('|')}`;
@@ -489,14 +394,12 @@ export function DataTable<R>(props: DataTableProps<R>) {
     return next;
   });
   const toggleOne = (r: R) => setPicked(cur => { const next = new Map(cur); const k = rowKey(r); if (next.has(k)) next.delete(k); else next.set(k, r); return next; });
-  // Keep ticked rows current when the list reloads (e.g. after a bulk change).
   useEffect(() => {
     if (!rows || !picked.size) return;
     setPicked(cur => { let changed = false; const next = new Map(cur); for (const r of rows) { const k = rowKey(r); if (next.has(k) && next.get(k) !== r) { next.set(k, r); changed = true; } } return changed ? next : cur; });
   }, [rows]); // eslint-disable-line react-hooks/exhaustive-deps
   const pickedRows = [...picked.values()];
 
-  /* ---- export ---- */
   const [exporting, setExporting] = useState<string | null>(null);
   const exportCols = visible.filter(c => !c.noExport);
   async function doExport(format: 'csv' | 'xlsx', only?: R[]) {
@@ -531,20 +434,16 @@ export function DataTable<R>(props: DataTableProps<R>) {
     setExporting(null);
   }
 
-  /* ---- saved views ---- */
-  // Read for the saved views, and on lists without them for the person's own column order.
   const views = useTableViews(!noViews || ctl.account ? id : null);
   const managedKeys = useMemo(() => [...allFilterKeys, ...viewParams], [allFilterKeys, viewParams]);
   const currentLayout = (): TableLayout => {
     const filters: Record<string, string> = {};
     for (const k of managedKeys) { const v = params.get(k); if (v) filters[k] = v; }
-    // A relative date the open view holds ("this month") stays relative when the view is saved again unchanged.
     for (const [k, v] of Object.entries(active?.layout.filters ?? {})) if (isRelative(v) && filters[k] === resolveRelative(v)) filters[k] = v;
     const s = Number(params.get(SIZE));
     return { columns: layoutCols, sort: params.get(SORT) || null, pageSize: !server && s > 0 ? s : server && s > 0 ? s : null, filters };
   };
   const applyLayout = useCallback((l: TableLayout) => {
-    // A view that keeps no columns of its own (the ready-made company views) leaves the person's order as it is.
     if (viewKeepsColumns(l)) setCols(mergeColumns(columns, l.columns));
     setParams(prev => {
       const next = new URLSearchParams(prev);
@@ -556,18 +455,12 @@ export function DataTable<R>(props: DataTableProps<R>) {
     }, { replace: true });
   }, [columns, managedKeys, setCols, setParams, SORT, PAGE, SIZE, defaultSize]);
   const [activeView, setActiveView] = useState<string | null>(null);
-  // The default view opens by itself, once, when the address carries no filters or sort of its own.
   const autoApplied = useRef(false);
-  // Changes go to the person's account a moment after the last one, one save after another, and at once when the list
-  // is left (lib/columnOrder.ts columnSaver). The time the account kept it is noted, so this browser does not take it
-  // back later as if it had come from another computer.
   const sendCols = useRef(views.saveColumns);
   sendCols.current = views.saveColumns;
   const saver = useMemo(() => columnSaver<TableLayout['columns']>(cols => sendCols.current(cols), at => writeStoredAt(keys, at)), [keys]);
   useEffect(() => () => saver.flush(), [saver]);
   saveCols.current = ctl.account ? saver.schedule : null;
-  // The person's own column order kept with their account: taken when the account kept it later than the order this
-  // browser has for them (changed on another computer). A change of this browser's still waiting to be sent wins.
   useEffect(() => {
     const d = views.data;
     if (!ctl.account || !d?.columns?.length || saver.pending()) return;
@@ -576,7 +469,6 @@ export function DataTable<R>(props: DataTableProps<R>) {
     setLayoutCols(own); writeStored(keys, own); writeStoredAt(keys, d.columnsAt!);
   }, [views.data]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    // Lists without saved views read the views answer only for the person's column order.
     if (noViews || autoApplied.current || !views.data) return;
     autoApplied.current = true;
     const urlHasState = [...managedKeys, SORT].some(k => params.get(k));
@@ -587,7 +479,6 @@ export function DataTable<R>(props: DataTableProps<R>) {
   }, [views.data]); // eslint-disable-line react-hooks/exhaustive-deps
   const active = activeView ? [...(views.data?.mine ?? []), ...(views.data?.company ?? [])].find(v => v.id === activeView) ?? null : null;
 
-  /* ---- toolbar popovers ---- */
   const [panel, setPanel] = useState<null | 'columns' | 'views' | 'export' | 'filters' | 'bulkExport' | `col:${string}`>(null);
   const closePanel = useCallback(() => setPanel(null), []);
   const colsBtn = useRef<HTMLButtonElement>(null), viewsBtn = useRef<HTMLButtonElement>(null), exportBtn = useRef<HTMLButtonElement>(null);
@@ -599,7 +490,6 @@ export function DataTable<R>(props: DataTableProps<R>) {
     return () => setChipRowClaims(claims => claims - 1);
   }, []);
   const chippedFilters = activeFilters.filter(c => panel !== `col:${c.key}`);
-  // A table with inline filters draws its own result row (count and chips) under the whole toolbar.
   const hasResultRow = inlineFiltersTarget !== undefined;
   const tableFilterChips: TableFilterChips = {
     chips: hasResultRow ? [] : chippedFilters.map(c => ({
@@ -610,11 +500,9 @@ export function DataTable<R>(props: DataTableProps<R>) {
     clearAll: clearColumnFilters,
     claim: claimChipRow,
   };
-  // With no height given, the table's scroll box runs to the bottom of the screen (see useFillHeight).
   const scrollBox = useFillHeight({ enabled: maxHeight === undefined, fallback: maxHeight ?? 'calc(100dvh - 300px)' });
   const [saving, setSaving] = useState<null | { name: string; scope: 'mine' | 'company'; isDefault: boolean }>(null);
 
-  /* ---- states ---- */
   const firstLoad = rows === null;
   const refreshing = !!loading && !firstLoad;
   const anyFilter = !!filtered || activeFilters.length > 0;
@@ -631,7 +519,6 @@ export function DataTable<R>(props: DataTableProps<R>) {
   const minWidth = visible.reduce((n, c) => n + (c.width ?? MIN_WIDTH[typeOf(c)]), 0) + (pickCol ? 44 : 0);
   const filterable = columns.filter(c => filterOf(c));
   const sheetFilters = [...filterable].sort((a, b) => SHEET_ORDER[filterOf(a)!.kind] - SHEET_ORDER[filterOf(b)!.kind]);
-  // Phones have no header to click, so the sortable columns are offered in a menu.
   const sortChoices = visible.flatMap(c => {
     const k = sortKeyOf(c);
     if (!k || !c.label) return [];
@@ -676,9 +563,6 @@ export function DataTable<R>(props: DataTableProps<R>) {
               <ToolButton icon="ListFilter" label="Filters" btnRef={filtersBtn} active={panel === 'filters'} count={activeFilters.length}
                 onClick={() => setPanel(p => (p === 'filters' ? null : 'filters'))} />
             )}
-            {/* Phones: Sort and Filter stay; Views, Columns and Export move behind one "More" button,
-                so the row is three controls instead of six (owner, Oct 2026). Same panels, nothing new per page. */}
-            {/* Only Export left (no views, no columns): it stays a button at every width. */}
             <span className={noViews && noColumns ? 'contents' : 'contents max-md:hidden @max-3xl/tb:hidden'}>
               {!noViews && (
               <ToolButton icon="Bookmark" label={active ? active.name : 'Views'} btnRef={viewsBtn} active={panel === 'views'}
@@ -744,7 +628,6 @@ export function DataTable<R>(props: DataTableProps<R>) {
 
       {error && !firstLoad && <div className="px-[22px] pt-3 max-md:px-4"><StaleBanner message={`Showing the last list we have. ${error}`} onRetry={onRetry ?? (() => {})} /></div>}
 
-      {/* A wide box (the list's own width, not the window's): the table. Its own scroll box keeps the header in view and scrolls sideways when narrow. */}
       <div className={cx(cardsOnly ? 'hidden' : '@max-3xl/dt:hidden', 'relative')}>
         <BusyLine on={refreshing} />
         <div ref={scrollBox} data-keep-scroll={id} className="overflow-auto [scrollbar-gutter:stable]" style={{ minHeight: firstLoad || shown.length > 6 ? 240 : undefined }} aria-busy={!!loading}>
@@ -754,8 +637,6 @@ export function DataTable<R>(props: DataTableProps<R>) {
                 {pickCol && <col style={{ width: 44 }} />}
                 {visible.map(c => <col key={c.key} style={{ width: `${((c.width ?? MIN_WIDTH[typeOf(c)]) / (minWidth - (pickCol ? 44 : 0))) * 100}%` }} />)}
               </colgroup>
-              {/* The header line is an inset shadow on each cell, not a border: under border-collapse a sticky cell's
-                  border stays behind while it sticks, and rows scrolling under it showed through (Hookka a55394608). */}
               <thead data-live>
                 <tr>
                   {pickCol && (
@@ -776,8 +657,6 @@ export function DataTable<R>(props: DataTableProps<R>) {
                         onDragStart={canDrag ? e => {
                           dragKey.current = c.key; setDragging(c.key);
                           e.dataTransfer.effectAllowed = 'move';
-                          // Firefox starts a drag only with some data set; a kind of its own, so a search box let go over
-                          // does not take the column's name as typing (lib/columnOrder.ts COLUMN_DRAG_TYPE).
                           try { e.dataTransfer.setData(COLUMN_DRAG_TYPE, c.key); } catch { /* some browsers refuse; the drag still runs */ }
                         } : undefined}
                         onDragOver={canDrag ? e => {
@@ -790,7 +669,6 @@ export function DataTable<R>(props: DataTableProps<R>) {
                         onDragLeave={canDrag ? e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropAt(d => (d?.key === c.key ? null : d)); } : undefined}
                         onDrop={canDrag ? e => {
                           e.preventDefault();
-                          // Where the pointer is let go, not the gold line, which may not have caught up with it yet.
                           const from = dragKey.current, side = dropSide(e.clientX, e.currentTarget.getBoundingClientRect());
                           endDrag();
                           if (from) { const next = moveColumn(layoutCols, from, c.key, side); if (next !== layoutCols) setCols(next); }
@@ -799,7 +677,6 @@ export function DataTable<R>(props: DataTableProps<R>) {
                         className={cx('group/th sticky top-0 z-[2] bg-muted [box-shadow:inset_0_-1px_0_var(--color-line)] py-2 text-caption font-bold uppercase tracking-[0.09em] text-muted-ink',
                           i === 0 && !pickCol ? 'pl-[22px] pr-[7px]' : 'px-[7px]', i === visible.length - 1 && 'pr-[22px]', right ? 'text-right' : c.align === 'center' ? 'text-center' : 'text-left',
                           canDrag && 'cursor-grab active:cursor-grabbing', dragging === c.key && 'opacity-50',
-                          // Where the dragged column will land: a gold line on this header's left or right edge.
                           dropAt?.key === c.key && dragging !== c.key && (dropAt.side === 'before'
                             ? '[box-shadow:inset_2px_0_0_var(--color-gold),inset_0_-1px_0_var(--color-line)]'
                             : '[box-shadow:inset_-2px_0_0_var(--color-gold),inset_0_-1px_0_var(--color-line)]'))}>
@@ -817,8 +694,6 @@ export function DataTable<R>(props: DataTableProps<R>) {
                             <button type="button" aria-label={`Filter ${c.label}`} title={`Filter ${c.label}`}
                               onClick={e => { headAnchor.current = e.currentTarget; setPanel(p => (p === `col:${c.key}` ? null : `col:${c.key}`)); }}
                               className={cx('w-6 h-6 grid place-items-center shrink-0 rounded-[6px] border-none cursor-pointer', fOn ? 'bg-black text-white' : 'bg-transparent text-[var(--color-line-strong)] hover:text-ink hover:bg-card',
-                                // With a mouse the filter button floats beside the label, so the label gets its width back and
-                                // "Occupancy" no longer breaks mid-word; idle it shows on hover, set it stays visible. Touch screens keep it in place.
                                 '[@media(hover:hover)]:absolute [@media(hover:hover)]:top-1/2 [@media(hover:hover)]:-translate-y-1/2',
                                 !fOn && '[@media(hover:hover)]:bg-muted [@media(hover:hover)]:opacity-0 group-hover/th:opacity-100 focus-visible:opacity-100',
                                 right
@@ -882,11 +757,9 @@ export function DataTable<R>(props: DataTableProps<R>) {
             </table>
           )}
         </div>
-        {/* Under the scroll box, not in it, so a wide table that scrolls sideways cannot push the message out of view. */}
         {!firstLoad && !errorView && shown.length === 0 && <div className={cx('transition-opacity duration-150', refreshing && 'opacity-55')}>{emptyView}</div>}
       </div>
 
-      {/* A narrow box (a phone, or a squeezed pane on a desk): one card per row. */}
       <div className={cx(!cardsOnly && '@3xl/dt:hidden', 'relative')} aria-busy={!!loading}>
         <BusyLine on={refreshing} />
         {firstLoad && !error ? <CardRowsSkeleton rows={6} /> : errorView ?? (shown.length === 0 ? emptyView : (
@@ -932,7 +805,6 @@ export function DataTable<R>(props: DataTableProps<R>) {
       )}
       {footer}
 
-      {/* Panels */}
       {panel === 'filters' && !inlineFiltersHost && createPortal(
         <DialogFrame label="Filters" onClose={closePanel} dirty={false} initialFocus="panel"
           className="fixed inset-0 z-[60] flex flex-col justify-end md:items-center md:justify-center md:p-6 bg-[var(--color-surface-scrim)] [animation:fade-in_var(--motion-standard)_var(--ease-out)_both]"
@@ -1029,7 +901,6 @@ function AlertLine({ text }: { text: string | null }) {
   return text ? <span className={cx('max-w-full text-meta whitespace-pre-wrap [overflow-wrap:anywhere]', TONE.critical.text)}>{text}</span> : null;
 }
 
-/** A phone card from the columns: title and amount on the first line, the rest as one muted line, status last. */
 function DefaultCard<R>({ columns, r }: { columns: Column<R>[]; r: R }) {
   const role = (c: Column<R>, i: number) => c.phone ?? (i === 0 ? 'title' : typeOf(c) === 'status' ? 'badge' : 'meta');
   const title = columns.find((c, i) => role(c, i) === 'title');
@@ -1061,10 +932,6 @@ function DefaultCard<R>({ columns, r }: { columns: Column<R>[]; r: R }) {
     </span>
   );
 }
-
-/* ------------------------------------------------------------------ */
-/* filters                                                             */
-/* ------------------------------------------------------------------ */
 
 function optionsFor<R>(c: Column<R>, spec: FilterSpec, rows: R[]): FilterOption[] {
   if (spec.options) return spec.options;
@@ -1119,7 +986,6 @@ const inlineFilterButtonClass = (isOn: boolean): string => cx(
   isOn ? 'border-ink text-ink' : 'border-line text-ink-2 hover:bg-muted',
 );
 
-/* The one-row filter strip: one dropdown per filter, then a chip per thing picked, each removable on its own. */
 function InlineFilter<R>({ col, spec, value, rows, onChange, numberBounds }: {
   col: Column<R>; spec: FilterSpec; value: string; rows: R[]; onChange: (v: string) => void; numberBounds: RangeBounds | null;
 }): ReactElement {
@@ -1230,7 +1096,6 @@ function FilterChips({ label, options, picked, hint, onToggle }: {
 
 function ChecklistFilter({ label, options, picked, onToggle, onClear, compact = false }: {
   label: string; options: FilterOption[]; picked: Set<string>; onToggle: (value: string) => void; onClear: () => void;
-  /** The one-row strip: the button names the filter and counts, the chips say what is picked. */
   compact?: boolean;
 }): ReactElement {
   const [isOpen, setIsOpen] = useState(false);
@@ -1310,7 +1175,6 @@ function TextFilter({ value, onChange, onDone, autoFocus, label }: { value: stri
   );
 }
 
-/** One end of a range filter. The filter keeps its value as text ("12.30", "2026-10-01") so saved views stay readable. */
 function RangeEnd({ kind, money, label, value, onChange, min, error }: { kind: 'date' | 'number'; money: boolean; label: string; value: string; onChange: (v: string) => void; min?: string; error?: string }) {
   if (kind === 'date') return <DateField label={label} value={value} min={min} error={error} onChange={onChange} />;
   if (money) return <MoneyInput label={label} allowNegative error={error} valueSen={parseScaled(value, 2)} onChangeSen={v => onChange(v == null ? '' : formatScaled(v, 2, { grouping: false, fixed: false }))} />;
@@ -1425,10 +1289,6 @@ function RangeFilter({ kind, money, hint, value, onChange, onDone }: { kind: 'da
     </form>
   );
 }
-
-/* ------------------------------------------------------------------ */
-/* columns and views panels                                            */
-/* ------------------------------------------------------------------ */
 
 function ColumnsPanel<R>({ defs, layout, onChange, onReset }: {
   defs: Map<string, Column<R>>; layout: TableLayout['columns']; onChange: (l: TableLayout['columns']) => void; onReset: () => void;
@@ -1574,7 +1434,6 @@ function SaveViewDialog({ initial, canShare, onClose, onSave }: {
   );
 }
 
-/** Phones only: one button opening the less-used table tools in a bottom sheet. */
 function PhoneMoreMenu({ items, btnRef }: { items: { icon: string; label: string; go: () => void }[]; btnRef: RefObject<HTMLButtonElement> }) {
   const [open, setOpen] = useState(false);
   return (

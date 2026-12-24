@@ -1,6 +1,3 @@
-/* The New AP invoice form from a payment request, filled in further from the request's papers (chew, 16 Nov 2026).
-   Pinned: the number and date as printed; descriptions line by line when the bill has as many lines (the request's
-   amounts kept), else the bill's lines; the supplier matched for a payee typed in; a quotation ticked as one. */
 import { describe, expect, it } from "vitest";
 import { fillFromPapers } from "./requestBillRead";
 import type { ApFormValues } from "../pages/scm-v2/ApInvoiceForm";

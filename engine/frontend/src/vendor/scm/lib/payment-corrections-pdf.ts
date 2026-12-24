@@ -1,29 +1,11 @@
-// ----------------------------------------------------------------------------
-// payment-corrections-pdf — the printed Finance report of payment corrections.
-//
-// Owner 2026-09-10: a report of every customer-payment correction made on the
-// amend right, with the reason typed at the time and what it did to the
-// ledger; 2026-09-14 (docs/bugs/0888): every payment action by a role holding
-// the right — added, edited, deleted, proof attached — beside who FIRST
-// recorded the payment. Same shape as the bank reconciliation statement:
-// every line of the document is decided in `correctionsDocument`, a pure
-// function the test reads back without rendering a PDF;
-// `generatePaymentCorrectionsPdf` only draws what that returns.
-// ----------------------------------------------------------------------------
-
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import {
   DOC_TABLE_HEAD_STYLES, DOC_TABLE_STYLES, deliverPdf, drawHeader, ensurePdfCjkFont, paperText,
   fmtDocDate, fmtDocStamp, safeName, type PdfAction,
 } from './pdf-common';
-/* Money reads 'RM 1,990.00' on this report, as it does on the screen and every
-   other Finance page — pdf-common's fmtRm spells the ISO code ('MYR'), which
-   is right on a document a supplier abroad may read and wrong here. */
 import { fmtSen as fmtRm } from '../../shared/format';
 
-/* What the report endpoint hands over, structurally — named here so the
-   document can be built and tested without the page's query module. */
 export type CorrectionRowInput = {
   at: string;
   by: string;
@@ -34,9 +16,7 @@ export type CorrectionRowInput = {
   amountFromSen: number | null;
   amountToSen: number | null;
   reason: string;
-  /** No reason because the row predates the rule (owner 2026-09-14: 规则之前). */
   beforeRule: boolean;
-  /** Who first recorded the payment this row concerns, and when (ISO). */
   recordedBy: string | null;
   recordedOn: string | null;
   originalJeNo: string | null;
@@ -56,19 +36,11 @@ export type CorrectionsInput = {
 export type CorrectionsDocument = {
   title: string;
   monthText: string;
-  /** The three figures the screen's cards show, as label/value pairs. */
   summary: Array<{ label: string; value: string }>;
-  /** One line per action, in the report's column order: when + who / order +
-      customer / what was done / who first recorded the payment / reason /
-      ledger. */
   lines: string[][];
-  /** The sentence printed instead of a table when there is nothing to list. */
   empty: string | null;
 };
 
-/* The audit's field names, in the words the screen uses. Anything not listed
-   prints as its raw name rather than being dropped — a field the report does
-   not know is still a field that moved. */
 const FIELD_WORDS: Record<string, string> = {
   amountSen: 'Amount', paidAt: 'Date', method: 'Method', merchantProvider: 'Bank',
   installmentMonths: 'Plan', onlineType: 'Sub-type', approvalCode: 'Approval code',
@@ -85,9 +57,6 @@ const valueText = (field: string, v: unknown): string => {
 const changeValue = (r: CorrectionRowInput, field: string): unknown =>
   r.changes.find((c) => c.field === field)?.to ?? null;
 
-/** "Amount RM 1,990.00 → RM 1,991.00; Method cash → transfer" — or, for a
-    delete, what was removed; for an add, what was recorded; for a proof,
-    whether it was attached or replaced. */
 export const whatChanged = (r: CorrectionRowInput): string => {
   if (r.kind === 'deleted') {
     return r.amountFromSen == null ? 'Deleted' : `Deleted — ${fmtRm(r.amountFromSen)} removed`;
@@ -110,25 +79,15 @@ export const whatChanged = (r: CorrectionRowInput): string => {
   return parts.length > 0 ? parts.join('; ') : 'Edited';
 };
 
-/** Who first recorded the payment, and the day — "Rachael\n29/08/2026"; a
-    dash when nothing could be read (never a guess). */
 export const recordedText = (r: CorrectionRowInput): string => {
   if (!r.recordedBy && !r.recordedOn) return '—';
   const day = r.recordedOn ? fmtDocDate(r.recordedOn.slice(0, 10)) : null;
   return [r.recordedBy ?? '—', day].filter((s): s is string => s !== null).join('\n');
 };
 
-/** The reason given — or, on a row from before the rule, that there was
-    nothing asked (owner 2026-09-14: 规则之前). */
 export const reasonText = (r: CorrectionRowInput): string =>
   (r.reason ? r.reason : r.beforeRule ? 'Before the rule' : '—');
 
-/** Three numbers in the order the books moved: the ORIGINAL, the contra that
-    voided it, the entry booked in its place —
-    "0047 → reversed by 0099 → 0100". A delete stops at the reversal; a row
-    that knows only the contra (the one legacy row) says "reversed by …" and
-    never presents the contra as the original — that misreading is what this
-    wording replaces (owner, 2026-09-10: 不明白; docs/bugs/0786). */
 export const ledgerText = (r: CorrectionRowInput): string => {
   const parts: string[] = [];
   if (r.originalJeNo) parts.push(r.originalJeNo);
@@ -144,8 +103,6 @@ export const monthText = (month: string): string => {
 
 const signed = (sen: number): string => (sen < 0 ? `-${fmtRm(-sen)}` : sen > 0 ? `+${fmtRm(sen)}` : fmtRm(0));
 
-/** The sentence an empty month prints and shows: what was LOOKED FOR, in the
-    month named — never a claim about the business. */
 export const emptyText = (month: string): string =>
   `No payment action on the correction right was found for ${monthText(month)}.`;
 

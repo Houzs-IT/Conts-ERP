@@ -1,22 +1,3 @@
-// ----------------------------------------------------------------------------
-// PurchaseConsignmentOrderNew — full-page Create at /scm/purchase-consignment-orders/new.
-//
-// Faithful clone of PurchaseOrderNew.tsx. It reuses the SAME shared components
-// UNCHANGED — MoneyInput, ActionResultDialog, the supplier picker + supplier /
-// product / fabric / maintenance / warehouse data hooks — and the SAME per-line
-// card editor (item code · supplier SKU · description · per-category variant
-// editor · pricing). Only the create mutation is repointed at
-// `/purchase-consignment-orders` (useCreatePurchaseConsignmentOrder) and the
-// page title / back link / post-save navigate point at /purchase-consignment.
-//
-// Dropped from the PO clone (per scope): the "From Sales Order" picker / MRP
-// shortage flow / from-SO prefill + the one-supplier-per-PO From-SO guard. The
-// full line / variant / colour / pricing + supplier entry are kept intact.
-//
-// The backend route `/purchase-consignment-orders` mirrors `/mfg-purchase-orders`
-// 1:1; numbering is PCO-…
-// ----------------------------------------------------------------------------
-
 import { todayMyt } from '../../vendor/scm/lib/dates';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -98,19 +79,16 @@ export const PurchaseConsignmentOrderNew = () => {
      the corrected form is a new request instead of a replay of the refusal (audit 20 Nov 2026, items 19-24). */
   const idemKeys  = useContentBoundIdempotencyKey();
 
-  // ── Header state ────────────────────────────────────────────────────
   const [supplierId, setSupplierId]   = useState<string>('');
   const [poDate, setPoDate]           = useState<string>(() => todayMyt());
   const [expectedAt, setExpectedAt]   = useState<string>('');
   const [purchaseLocationId, setPurchaseLocationId] = useState<string>('');
   const [notes, setNotes]             = useState<string>('');
 
-  // ── Items state ─────────────────────────────────────────────────────
   const [lines, setLines] = useState<DraftLine[]>([newLine()]);
 
   const [dialog, setDialog] = useState<{ title: string; body: string } | null>(null);
 
-  // ── Data ────────────────────────────────────────────────────────────
   const suppliers       = useSuppliers({ status: 'ACTIVE' });
   const supplierDetail  = useSupplierDetail(supplierId || null);
   const warehouses      = useWarehouses();
@@ -118,8 +96,6 @@ export const PurchaseConsignmentOrderNew = () => {
   const bindings        = useMemo(() => supplierDetail.data?.bindings ?? [], [supplierDetail.data?.bindings]);
   const currency        = supplier?.currency ?? 'MYR';
 
-  // Item-first picking — item input is enabled even when supplier is unset; the
-  // datalist falls back to the full mfg_products list when no supplier is picked.
   const allSkus = useMfgProducts();
   const supplierMaintQ = useMaintenanceConfig(
     supplierId ? `supplier:${supplierId}` : '',
@@ -164,8 +140,6 @@ export const PurchaseConsignmentOrderNew = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- categoryForCode is a stable code→category lookup, not a reactive trigger
   }, [pendingItemPick, supplierId, itemSuppliersQuery.isLoading, itemSuppliersQuery.data]);
 
-  // Once a supplier resolves, backfill any line whose itemCode matches a
-  // binding but lacks a bindingId.
   useEffect(() => {
     if (!supplierId || bindings.length === 0) return;
     setLines((prev) => prev.map((l) => {
@@ -186,7 +160,6 @@ export const PurchaseConsignmentOrderNew = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- categoryForCode is a stable code→category lookup, not a reactive trigger
   }, [supplierId, bindings]);
 
-  // Header Purchase Location / Expected Delivery fan out to all lines.
   useEffect(() => {
     if (!purchaseLocationId) return;
     setLines((prev) => prev.map((l) => ({ ...l, warehouseId: purchaseLocationId })));
@@ -235,7 +208,6 @@ export const PurchaseConsignmentOrderNew = () => {
     return breakdown.unitPriceSen;
   };
 
-  // ── Helpers ─────────────────────────────────────────────────────────
   const setLine  = (rid: string, patch: Partial<DraftLine>) =>
     setLines((prev) => prev.map((l) => (l.rid === rid ? { ...l, ...patch } : l)));
   const addLine  = () => setLines((prev) => [...prev, { ...newLine(), warehouseId: purchaseLocationId || undefined, deliveryDate: expectedAt || undefined }]);
@@ -362,7 +334,6 @@ export const PurchaseConsignmentOrderNew = () => {
         }
       />
 
-      {/* Header card — 2-column grid */}
       <section className={styles.card}>
         <div className={styles.cardHeader}>
           <h2 className={styles.cardTitle}>Header</h2>
@@ -480,7 +451,6 @@ export const PurchaseConsignmentOrderNew = () => {
         </div>
       </section>
 
-      {/* Item-first lookup hint */}
       {pendingItemPick && !supplierId && !itemSuppliersQuery.isLoading && (() => {
         const matches = itemSuppliersQuery.data?.bindings ?? [];
         if (matches.length === 0) {
@@ -539,7 +509,6 @@ export const PurchaseConsignmentOrderNew = () => {
         );
       })()}
 
-      {/* Items card */}
       <section className={styles.card}>
         <div className={styles.cardHeader}>
           <h2 className={styles.cardTitle}>Items</h2>
@@ -616,7 +585,6 @@ export const PurchaseConsignmentOrderNew = () => {
                   </div>
                 </div>
 
-                {/* Identity row — Internal code + Supplier SKU side by side */}
                 <div className={styles.formGrid2}>
                   <label className={styles.field}>
                     <span className={styles.fieldLabel}>Item Code (Internal)</span>
@@ -693,7 +661,6 @@ export const PurchaseConsignmentOrderNew = () => {
                   </label>
                 </div>
 
-                {/* Description — full width */}
                 <label className={styles.field}>
                   <span className={styles.fieldLabel}>Description</span>
                   <input
@@ -705,7 +672,6 @@ export const PurchaseConsignmentOrderNew = () => {
                   />
                 </label>
 
-                {/* Per-category variant editor */}
                 {showVariants && (
                   <div style={{
                     background: 'var(--c-cream)',
@@ -736,7 +702,6 @@ export const PurchaseConsignmentOrderNew = () => {
                   </div>
                 )}
 
-                {/* Pricing row — Qty · Unit Price · Discount · Delivery · Ship-to */}
                 <div className={styles.formGrid4} style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))' }}>
                   <label className={styles.field}>
                     <span className={styles.fieldLabel}>Qty</span>
@@ -802,7 +767,6 @@ export const PurchaseConsignmentOrderNew = () => {
         </div>
       </section>
 
-      {/* Totals card aligned right — lg:pr-32 clears the fixed FAB cluster. */}
       <div className="lg:pr-32" style={{ display: 'flex', justifyContent: 'flex-end' }}>
         <section className={styles.card} style={{ maxWidth: 360, width: '100%' }}>
           <div className={styles.cardBody}>

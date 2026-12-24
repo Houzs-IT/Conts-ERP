@@ -1,13 +1,3 @@
-/* Owner 2026-09-24: 「for SO amendment - 如果是 Logistic admin 修改客户信息,
- * Delivery Date - 无需 approver」.
- *
- * The server says WHICH halves the raiser may apply themselves; this hook is
- * what then applies them, through the ordinary approve route. Pinned here
- * because all four surfaces that raise an amendment go through this one hook,
- * and because the failure path matters as much as the happy one: a refused
- * apply must leave a raised amendment and a truthful message, never an error
- * that makes the operator think nothing was saved. */
-
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -32,7 +22,6 @@ const submit = async () => {
   return res;
 };
 
-/** Which paths were called, in order. */
 const paths = () => authedFetch.mock.calls.map((c) => String(c[0]));
 
 beforeEach(() => authedFetch.mockReset());
@@ -74,9 +63,6 @@ describe('raising an amendment the raiser may apply', () => {
     expect(res.autoApplied).toBe(0);
   });
 
-  /* THE FAILURE PATH. The amendment was raised; only the shortcut failed. The
-     submit must SUCCEED and report 0 applied — the notice then says the desk is
-     waiting, which is exactly what the queue now holds. */
   it('a refused apply does not fail the submit — the amendment stays raised', async () => {
     authedFetch
       .mockResolvedValueOnce({ amendment: { id: 'a1' }, amendments: [{ id: 'a1' }], selfApprovable: ['a1'] })
@@ -84,7 +70,6 @@ describe('raising an amendment the raiser may apply', () => {
     const res = await submit();
     expect(res.amendment).toMatchObject({ id: 'a1' });
     expect(res.autoApplied).toBe(0);
-    // RECORDED, not swallowed — the caller can say which half is still waiting.
     expect(res.notApplied).toEqual(['a1']);
   });
 });

@@ -1,10 +1,3 @@
-/* The Cash Flow tab (owner 2026-09-06/07, named 2026-09-18): a column per
-   money account plus Total, the tree's top categories as sections with
-   their own subtotal names, a running subtotal as a bold line, the
-   unassigned groups last, then Cash Surplus / (Deficit), Balance b/f and
-   Balance c/f; rows in the owner's accounts, a figure that opens its
-   entries. The server half is backend/tests/rpReport.test.ts. */
-
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, test, vi } from 'vitest';
 import type { RpReport } from '../../vendor/scm/lib/rp-report-queries';
@@ -36,10 +29,6 @@ const report: RpReport = {
     { jeNo: 'JE-3', entryDate: '2026-07-15', sourceType: 'PV', sourceDocNo: 'PV-3', narration: null, party: 'FOSHAN CHAIRS', side: 'P', rowKey: '601-0003', column: '310-0010', sen: 40000 },
     { jeNo: 'JE-3', entryDate: '2026-07-15', sourceType: 'PV', sourceDocNo: 'PV-3', narration: null, party: 'FOSHAN CHAIRS', side: 'P', rowKey: 'ADV', column: '310-0010', sen: 30000 },
   ],
-  /* The rows on the Cash Flow tree (docs/bugs/0912): RECEIPTS (In) and
-     PAYMENTS (Out) with their own subtotal names; the owner's "Purchases"
-     holds the sofa row; the advance was never placed, so it prints under
-     Unassigned payments, last. */
   layout: {
     stored: true, inSen: 70000, outSen: 76000,
     tree: [
@@ -63,7 +52,6 @@ const report: RpReport = {
 };
 const lastPath = { value: '' };
 
-/* The sub-departments a line names (SOP 1.1; chew 4 Nov 2026): one built-in row per department. */
 vi.mock('../../conts/subDepartmentQueries', () => ({
   useSubDepartments: () => ({ data: { subDepartments: [
     { id: 's-gen', department: 'rental', name: 'Rental (general)', fixedKey: 'rental_general', staffDepartmentId: null, active: true, sort: 10 },
@@ -92,7 +80,6 @@ vi.mock('../../vendor/scm/lib/rp-report-pdf', async (importOriginal) => ({
 }));
 vi.mock('../../auth/AuthContext', () => ({ useAuth: () => ({ can: () => true }) }));
 vi.mock('./ReportLayoutEditor', () => ({ ReportLayoutEditor: () => <div role="dialog" aria-label="Layout · Receipts & Payments">editor</div> }));
-/* The monthly view has its own contract (MonthlyReport.test.tsx); here it only has to be reached. */
 vi.mock('./MonthlyReport', () => ({
   MonthlyReport: (p: { title: string; withCumulative: boolean }) => <div role="region" aria-label={`Monthly · ${p.title}`}>{p.withCumulative ? 'with 累计' : 'no 累计'}</div>,
   ByMonthButton: ({ on, onToggle }: { on: boolean; onToggle: () => void }) => <button type="button" aria-pressed={on} onClick={onToggle}>By month</button>,
@@ -104,7 +91,6 @@ import { downloadRpXlsx, generateRpPdf } from '../../vendor/scm/lib/rp-report-pd
 describe('the Cash Flow tab', () => {
   test('Total alone by default, a ticked account adds its own column, receipts above payments, each section its own subtotal name, the balance lines at the foot, brackets for a negative', () => {
     render(<ReceiptsPaymentsTab />);
-    /* Total alone by default (owner 2026-09-18: default 看 total); a tick adds the account's own column. */
     expect(screen.queryByText('310-0010', { selector: 'th' })).toBeNull();
     expect(screen.getByText('Total', { selector: 'th' })).toBeTruthy();
     fireEvent.click(screen.getByLabelText('Column 310-0010'));
@@ -115,20 +101,15 @@ describe('the Cash Flow tab', () => {
     expect(screen.getByText('Total payments').closest('tr')!.textContent).toContain('460.00');
     expect(screen.getByText('Unassigned payments')).toBeTruthy();
     expect(screen.getByText('Total unassigned payments').closest('tr')!.textContent).toContain('300.00');
-    /* The foot (owner 2026-09-18): Cash Surplus / (Deficit) = receipts − payments, then b/f and c/f. */
     expect(screen.getByText('Cash Surplus / (Deficit)').closest('tr')!.textContent).toContain('(60.00)');
     expect(screen.getByText('Balance b/f').closest('tr')!.textContent).toContain('(100.00)');
     expect(screen.getByText('Balance c/f').closest('tr')!.textContent).toContain('(160.00)');
     expect(screen.queryByText('Opening balance')).toBeNull();
     expect(screen.queryByText('Closing balance')).toBeNull();
-    /* The card money the bank has not received (owner 2026-09-28): two memo lines under the foot, Total column only. */
     expect(screen.getByText('Card takings this period (swiped, not yet in the bank)').closest('tr')!.textContent).toContain('123.45');
     expect(screen.getByText('Card money in transit at period end').closest('tr')!.textContent).toContain('678.90');
     expect(screen.getByText('601-0003 · PURCHASE OF SOFA')).toBeTruthy();
     expect(screen.getByText('Supplier advances (预付)')).toBeTruthy();
-    /* The tree (docs/bugs/0912): the category with its per-column subtotal
-       and its % of the side's total; every row its %; the balance lines
-       carry the side's 100%. */
     const purchases = screen.getByText('Purchases').closest('tr')!;
     expect(purchases.getAttribute('data-kind')).toBe('category');
     expect(purchases.textContent).toContain('400.00');
@@ -147,13 +128,11 @@ describe('the Cash Flow tab', () => {
     expect(screen.getByText(/601-0003 · PURCHASE OF SOFA · 310-0010 — 1 entry/)).toBeTruthy();
     expect(screen.getByText('FOSHAN CHAIRS')).toBeTruthy();
     expect(screen.getByText(/Payment voucher PV-3/)).toBeTruthy();
-    /* The category's total: the sofa row's entry, and it alone here. */
     fireEvent.click(screen.getByLabelText('Purchases total'));
     expect(screen.getByText(/Purchases — 1 entry/)).toBeTruthy();
 
     fireEvent.click(screen.getByLabelText('Show debtor and creditor names'));
     expect(lastPath.value.endsWith('|true')).toBe(true);
-    /* A tick shows a column; the read itself still covers every account. */
     fireEvent.click(screen.getByLabelText('Column 320-0000'));
     expect(screen.getByText('320-0000', { selector: 'th' })).toBeTruthy();
     expect(lastPath.value).not.toContain('320-0000');
@@ -184,7 +163,6 @@ describe('the Cash Flow tab', () => {
     fireEvent.click(screen.getByRole('button', { name: 'L1' }));
     expect(screen.queryByText('601-0003 · PURCHASE OF SOFA')).toBeNull();
     expect(screen.getByText('Purchases').closest('tr')!.textContent).toContain('400.00');
-    /* A row at the top level stays. */
     expect(screen.getByText('910-0000 · UTILITIES')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'All' }));
     expect(screen.getByText('601-0003 · PURCHASE OF SOFA')).toBeTruthy();

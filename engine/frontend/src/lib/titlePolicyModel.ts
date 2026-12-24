@@ -1,10 +1,3 @@
-/* Titles (position policy) — the ONE logic layer the desktop editor
- * (pages/team/TeamTitlesPolicy.tsx) and the phone editor (mobile/MobileTitles.tsx)
- * both build on, so the two surfaces cannot disagree about what a cohort saves.
- * Types, the display vocabularies, and the two pure transforms (draftOf +
- * normalise) live here; the vocabularies of VALID values still come from the API
- * payload — nothing here restates a backend list. */
-
 export type PolicyCohort = "god" | "full" | "restricted" | "sales";
 
 export interface TitlePolicyRow {
@@ -39,7 +32,6 @@ export interface TitlePolicyPayload {
   cohorts: PolicyCohort[];
   restricted_profiles: string[];
   sales_profiles: string[];
-  /** Absent from a backend that predates the Duty column. */
   duties?: string[];
   positions: TitlePolicyEntry[];
 }
@@ -86,7 +78,6 @@ export function profileLabel(p: string | null): string {
   return PROFILE_LABEL[p] ?? p.replace(/_/g, " ");
 }
 
-/** Department display order: Management first, then Sales, then Operation. */
 export function deptRank(name: string | null): number {
   const n = (name ?? "").toLowerCase();
   if (n.includes("management")) return 0;
@@ -109,8 +100,6 @@ export function draftOf(e: TitlePolicyEntry): Draft {
   };
 }
 
-/** Coerce a draft into a shape the API accepts for its cohort (a profile
- *  only where the cohort takes one; flags only where the cohort owns them). */
 export function normalise(d: Draft, payload: TitlePolicyPayload): Draft {
   const duties = payload.duties ?? [];
   const duty = duties.includes(d.duty) ? d.duty : "other";
@@ -130,8 +119,6 @@ export function normalise(d: Draft, payload: TitlePolicyPayload): Draft {
   return { cohort: d.cohort, profile: null, can_move_money: d.can_move_money, can_write_config: d.can_write_config, is_fleet: false, duty };
 }
 
-/** Active Titles, Management → Sales → Operation, then by name. Shared so the
- *  two surfaces list them in the same order. */
 export function orderedPositions(payload: TitlePolicyPayload): TitlePolicyEntry[] {
   return [...payload.positions]
     .filter((p) => p.active)
@@ -140,8 +127,6 @@ export function orderedPositions(payload: TitlePolicyPayload): TitlePolicyEntry[
     );
 }
 
-/** Which cohorts expose which controls — the single answer both surfaces render
- *  from, so a phone toggle can never be editable where the desktop's is not. */
 export function profileOptionsFor(cohort: PolicyCohort, payload: TitlePolicyPayload): string[] {
   if (cohort === "restricted") return payload.restricted_profiles;
   if (cohort === "sales") return payload.sales_profiles;

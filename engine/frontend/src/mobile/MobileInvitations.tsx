@@ -1,13 +1,3 @@
-/**
- * Pending-invitations manager for the mobile Members list — the phone
- * counterpart of the desktop Team.tsx invitations table (owner 2026-07-29:
- * "移动端也要能管理邀请"). A collapsed accordion card (HistoryCard idiom):
- * the header always shows the live count + an expired badge; the body lists
- * every open invite with Resend / Copy Link / Revoke plus a bulk
- * revoke-expired, all gated on users.manage exactly like the desktop.
- * Endpoints and expiry/link rules are shared via lib/invitations — one
- * logic layer, two presentations.
- */
 import { useState, type CSSProperties } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
@@ -52,7 +42,6 @@ export function MobileInvitations() {
   const notify = useNotify();
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
-  /** Row id with a mutation in flight; -1 = the bulk revoke. */
   const [busyId, setBusyId] = useState<number | null>(null);
 
   const q = useQuery({
@@ -65,7 +54,6 @@ export function MobileInvitations() {
 
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ["mobile-invitations"] });
-    // Revoking also deletes the placeholder invited user — refresh the list.
     void qc.invalidateQueries({ queryKey: ["mobile-module"] });
   };
 

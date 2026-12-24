@@ -41,10 +41,6 @@ import { markIdempotencyNoWrite } from '../../middleware/idempotency';
 
 export function refuseWithoutWriting(
   c: Context,
-  /* `object`, not `Record<string, unknown>`: the refusal bodies here are named
-     shapes (DownstreamRefusal, the company-scope refusals, the unlinked-PO
-     report), and an index signature is not something a caller should have to
-     add to its type to be allowed to say "I wrote nothing". */
   body: object,
   status: ContentfulStatusCode,
 ): Response {

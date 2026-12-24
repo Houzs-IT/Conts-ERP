@@ -3,8 +3,6 @@ import { type Env, json, fail, audit } from '../../_lib/db';
 import { requireSession, isFieldRole } from '../../_lib/auth';
 import { aiConfigured, aiEnabled, setAiEnabled } from '../../_lib/aiDraft';
 
-/** GET /api/reviews/settings — Reviews settings: whether AI draft replies are set up (the ANTHROPIC_API_KEY secret)
- *  and turned on. PUT { aiDrafts: boolean } turns them on or off (Full access in Pricing and reviews). */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

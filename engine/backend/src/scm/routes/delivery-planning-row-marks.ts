@@ -1,22 +1,3 @@
-// ----------------------------------------------------------------------------
-// /delivery-planning-row-marks — manual colour tags on Delivery Planning board
-// rows (owner 2026-09-26: 色板标记).
-//
-// A mark is SHARED (everyone on the board sees it), so it is a table, not browser
-// state. One row per board row, keyed by the board's own row id (`rowIdOf`:
-// so:<doc_no> / assr:<id> / dp:<id> / project:<id>), which is already unique
-// across the two companies, so the mark needs no company column. Cosmetic: a
-// mark gates nothing. Clearing deletes the row, so an unmarked board is empty.
-//
-//   GET    /            — every mark { rowKey, colour } (only painted rows).
-//   PUT    /            — paint a row: { rowKey, colour } (upsert on row_key).
-//   DELETE /:rowKey     — clear a row's mark.
-//
-// Mounted at '/delivery-planning-row-marks' in scm/index.ts, under the same
-// transportation area guard as the board (GET open-read, writes need edit).
-// c.get('supabase') is the scm-scoped service client → scm.delivery_planning_row_marks.
-// ----------------------------------------------------------------------------
-
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { supabaseAuth } from '../middleware/auth';

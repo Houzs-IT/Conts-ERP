@@ -104,21 +104,7 @@ const SYSTEM_STAFF_ID = '00000000-0000-4000-8000-000000000001';
 const { tableMap, applyMap } = createMirrorMapper({
   staff: {
     forceCols: {
-      /* showroom_id -> scm.showrooms. THE FK NOBODY WOULD PREDICT: showrooms is
-         NOT in the importer's 33-table ORDER and is explicitly NOT seeded (0022:
-         "NOT seeded … scm.staff / scm.showrooms / scm.drivers"). So scm.showrooms
-         is EMPTY in Houzs, and any 2990 staff row with a showroom_id is an
-         instant FK violation -> 500 -> the exact forever-wedge this file fixes.
-         The batch import got away with it only because it ran under
-         `SET session_replication_role = replica` (FK checks OFF); this receiver
-         runs with them ON. A dangling showroom_id may therefore be sitting in
-         prod right now, imported silently. */
       showroom_id: null,
-      /* venue_id -> scm.venues, ON DELETE SET NULL. Venues WERE imported, but as
-         the same frozen snapshot, and so-mirror already forces venue_id NULL on
-         every SO for the stated reason that venues are not reconciled across
-         companies. A staff row cannot be allowed to assert a venue link the SO
-         itself is not allowed to assert. */
       venue_id: null,
       /* active=false is the importer's rule, restated: NO_CID = { staff: {
          forceInactive: true } } — "import so historical FK refs resolve; forced
@@ -137,9 +123,6 @@ const { tableMap, applyMap } = createMirrorMapper({
          pickers on the next 2990 edit. */
       active: false,
     },
-    /* user_id is HOUZS-OWNED — 0066 mints it, #688 re-points it. See note 3 in
-       the header: this is the assertion that #688's relink survives, and the one
-       write that would be silent and irreversible if we got it wrong. */
     preserveCols: ['user_id'],
   },
 });
@@ -150,12 +133,6 @@ staffMirror.post('/', async (c) => {
   try { body = await c.req.json(); } catch { return c.json({ error: 'invalid_json' }, 400); }
   const id = String(body.staffId ?? body.staff?.id ?? '').trim();
   if (!id) return c.json({ error: 'staff_id_required' }, 400);
-  // 2xx, not 4xx. This is a well-formed payload we DELIBERATELY refuse, and a
-  // non-2xx would put the row back to 'pending' and retry it every 10s forever —
-  // the wedge this file exists to prevent. Acknowledge and do nothing, exactly as
-  // the delete path below does, so the outbox reaches a terminal state. (The 400s
-  // above are different: those are malformed payloads 2990's drain cannot emit, so
-  // retrying is the correct response to what would be a real bug.)
   if (id === SYSTEM_STAFF_ID) {
     return c.json({ ok: true, staffId: id, action: 'ignored', reason: 'system_staff_row_never_mirrors' });
   }
@@ -216,28 +193,6 @@ staffMirror.post('/', async (c) => {
 
     return c.json({ ok: true, staffId: id });
   } catch (e) {
-    // Non-2xx -> 2990's drainer keeps the outbox row pending and retries. Zero-loss.
-    // The reason lands in 2990's net._http_response.content. Expected failures:
-    //   * staff_staff_code_unique / staff_email_unique — these are GLOBAL uniques
-    //     in the ported schema (verified in the dump: both are bare UNIQUE(col) on
-    //     scm.staff) and, unlike customers (mig 0123) and warehouses (0087, which
-    //     re-scoped warehouses_code_unique to (company_id, code) and pointedly did
-    //     NOT touch staff), THEY CANNOT BE RE-SCOPED BY company_id — staff has no
-    //     company_id and must not get one (see note 1). This is the same trap
-    //     shape that would have wedged the customer mirror, on a table where the
-    //     customer's fix is structurally unavailable.
-    //     Today it cannot fire, which is why no migration ships with this PR:
-    //       - staff_code namespaces are disjoint. 2990 mints `2990S-###`/`OPS`;
-    //         0066's trigger mints `EMP-` || lpad(user_id,4,'0'). No overlap.
-    //       - 0066 NEVER writes staff.email (not in its INSERT column list, not in
-    //         its UPDATE SET), so every Houzs-native row carries email NULL and
-    //         UNIQUE ignores NULLs. #688 puts those emails on public.users, not on
-    //         scm.staff, so it does not change this either.
-    //     A real structural trap that currently does not fire, not a fixed one. It
-    //     would take a hand-made staff row to trip it; the answer then is to
-    //     renumber that row, not to widen this receiver.
-    //   * staff_showroom_id_showrooms_id_fk — showroom_id was not forced NULL.
-    //     scm.showrooms is empty; see forceCols above.
     return c.json({ error: 'mirror_failed', reason: (e as Error).message }, 500);
   }
 });

@@ -1,7 +1,3 @@
-// The General Ledger hook's wire contract (docs/bugs/0923): the pair is asked
-// for with showReversed=1 and never otherwise, and a row's side of a reversal
-// is read off the flags scm.v_gl_entries carries. authed-fetch is mocked at the
-// module seam (the accounting-phase1-queries.test.tsx pattern).
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, test, vi } from 'vitest';

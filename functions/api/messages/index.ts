@@ -3,13 +3,6 @@ import { requireSession, isFieldRole } from '../../_lib/auth';
 import { usedBySql } from '../../_lib/credentials';
 import { deliverMessage } from '../../_lib/messageDelivery';
 
-/** POST /api/messages — send a message to a guest. Name the conversation one of four ways:
- *    { threadId, body }              an existing thread
- *    { reservationId, body }         the thread for that stay (created if there is none)
- *    { guestId, body }               the thread for that guest's latest stay
- *    { taskId, channel?, body }      the guest arriving next at the task's unit
- *  { reservationId, kind: 'access_details' } sends the unit's access instruction instead of typed text.
- *  Direct-booking guests are reached on WhatsApp; other channels keep the conversation in their own inbox. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

@@ -1,8 +1,3 @@
-// Conts only (Dream Crafter AI Connector help, owner 13 Dec 2026): how_to, where_is, explain_screen and show_me for the
-// ENGINE's own screens, in the shape Property OS's connector answers them (functions/_lib/mcpHowto.ts, mcpScreens.ts,
-// mcpShowMe.ts): steps with the exact button names and a link per step, the sidebar path, canDo per action, and the
-// write action (or quick-action tool) that does the same through the connector. Pure: `may` says whether the person
-// may run a catalog action (their gates and the switches), `link` builds the Property OS address.
 import { ENGINE_SCREENS, type EngineScreen } from "./screens";
 
 export interface Guide {
@@ -10,7 +5,6 @@ export interface Guide {
   title: string;
   keywords: string[];
   steps: { screen: string; text: string; press?: string }[];
-  /** Quick-action tool or catalog action that does it through the connector. */
   via?: { tool?: string; actionId: string };
 }
 
@@ -95,15 +89,12 @@ export const GUIDES: readonly Guide[] = [
 ];
 
 export type HelpDeps = {
-  /** Property OS address that shows an engine screen. */
   link: (enginePath: string) => string;
-  /** Whether the person may run this catalog action through the connector now: null when the action is unknown. */
   may: (actionId: string) => { canDo: boolean; why?: string } | null;
 };
 
 const normText = (s: string) => s.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
 
-/** Word-overlap score of a question against a title and keywords. */
 export function scoreText(q: string, title: string, keywords: readonly string[]): number {
   const words = normText(q).split(" ").filter((w) => w.length >= 2);
   if (!words.length) return 0;
@@ -127,7 +118,6 @@ function screenOut(s: EngineScreen, d: HelpDeps) {
   return { title: s.title, sidebar: s.sidebar, purpose: s.purpose, link: d.link(s.engine), screen: s.engine, changesModule: s.module, actions: actionsOut(s, d) };
 }
 
-/** how_to {question | topic}: the best guides, steps with links, and the AI action that does it. */
 export function howTo(args: { question?: unknown; topic?: unknown }, d: HelpDeps): Record<string, unknown> {
   const topic = typeof args.topic === "string" ? args.topic.trim() : "";
   const q = typeof args.question === "string" ? args.question.trim().slice(0, 300) : "";
@@ -147,7 +137,6 @@ export function howTo(args: { question?: unknown; topic?: unknown }, d: HelpDeps
   };
 }
 
-/** where_is {thing}: the screens that hold it, best first. */
 export function whereIs(args: { thing?: unknown }, d: HelpDeps): Record<string, unknown> {
   const thing = typeof args.thing === "string" ? args.thing.trim().slice(0, 200) : "";
   if (!thing) return { matched: false, tip: "Say what you are looking for, e.g. 'purchase orders' or 'add a defect'." };
@@ -156,7 +145,6 @@ export function whereIs(args: { thing?: unknown }, d: HelpDeps): Record<string, 
   return { matched: true, places: ranked.map((x) => screenOut(x.s, d)) };
 }
 
-/** The screen for an engine path, a Property OS menu path, or a URL carrying ?engine=. */
 export function screenForPath(raw: string): EngineScreen | null {
   let p = raw.trim();
   if (!p) return null;
@@ -174,7 +162,6 @@ export function screenForPath(raw: string): EngineScreen | null {
   return hits[0] ?? null;
 }
 
-/** explain_screen {path?, visible_text?}. */
 export function explainScreen(args: { path?: unknown; visible_text?: unknown }, d: HelpDeps): Record<string, unknown> {
   const path = typeof args.path === "string" ? args.path : "";
   const hit = path ? screenForPath(path) : null;
@@ -191,8 +178,6 @@ export function explainScreen(args: { path?: unknown; visible_text?: unknown }, 
   return { matched: true, identifiedBy: "visible labels", confidence: ranked[0].score >= 4 ? "high" : "medium", screen: screenOut(ranked[0].s, d), ...(ranked.length > 1 ? { alternatives: ranked.slice(1, 3).map((x) => ({ title: x.s.title, screen: x.s.engine })) } : {}) };
 }
 
-/** show_me {guide_id, step} | {path, label}: the engine screens have no captured screenshots, so it answers the page,
- *  the button to press and the link (as Property OS's show_me does for supply chain screens). */
 export function showMe(args: { guide_id?: unknown; step?: unknown; path?: unknown; label?: unknown }, d: HelpDeps): Record<string, unknown> {
   const noPicture = "No screenshot is captured for Dream Crafter ERP's screens yet: open the link; the button is named below.";
   if (typeof args.guide_id === "string" && args.guide_id) {

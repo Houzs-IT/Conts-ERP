@@ -20,27 +20,26 @@ import { awaitsConfirmation, confirmedPaymentIds } from '../../acc/receipts';
 import { openingCreditOnContracts } from '../../acc/reno-paid-before-golive';
 
 export type CreditSourceType =
-  | 'SI_CANCEL_REFUND'   // SI was cancelled with paid_sen > 0 → credit equal to paid_sen
-  | 'SI_REOPEN_CONTRA'   // a cancelled SI was reopened → reverse the SI_CANCEL_REFUND credit
-  | 'SO_CANCEL_REFUND'   // SO was cancelled with paid deposit > 0 → credit equal to paid deposit
-  | 'SO_REOPEN_CONTRA'   // a cancelled SO was reopened → reverse the SO_CANCEL_REFUND credit
-  | 'OVERPAY'            // payment recorded > remaining due → excess turned into credit
-  | 'APPLIED_TO_SI'      // negative entry — credit applied to a new invoice
-  | 'MANUAL_ADJUST'      // operator-entered adjustment
-  | 'OPENING'            // paid ahead before the books started, from AutoCount's debtor ageing (acc/opening.ts)
-  | 'CUSTOMER_REFUND'    // negative entry — a Customer Refund voucher paid the credit out in cash (lib/pv-refund.ts)
-  | 'CUSTOMER_REFUND_REVERSAL'; // that voucher was cancelled — the credit comes back
+  | 'SI_CANCEL_REFUND'
+  | 'SI_REOPEN_CONTRA'
+  | 'SO_CANCEL_REFUND'
+  | 'SO_REOPEN_CONTRA'
+  | 'OVERPAY'
+  | 'APPLIED_TO_SI'
+  | 'MANUAL_ADJUST'
+  | 'OPENING'
+  | 'CUSTOMER_REFUND'
+  | 'CUSTOMER_REFUND_REVERSAL';
 
 export type AddCreditInput = {
   debtorCode: string;
   debtorName?: string | null;
-  amountSen: number;                    // signed: + adds, − applies
+  amountSen: number;
   sourceType: CreditSourceType;
   sourceDocNo?: string | null;
   sourceDocId?: string | null;
   notes?: string | null;
   createdBy?: string | null;
-  // Multi-company (mig 0061): the ledger row's company (from the source SI/SO).
   companyId: number | null;
 };
 
@@ -133,11 +132,6 @@ type ApplyCreditArgs = {
   createdBy?: string | null;
 };
 
-/* The "has the atomic function been applied to this database yet?" predicate now
-   lives in lib/rpc-missing, shared with the audit-sink pre-flight, which needs
-   exactly the same fallback decision. Two copies would eventually disagree about
-   which errors mean "absent". */
-
 /**
  * Apply available customer credit toward a new Sales Invoice.
  *
@@ -204,7 +198,6 @@ export async function applyCustomerCreditToSi(
   }
   if (dueSen <= 0) return { applied: 0, reason: 'no_balance' };
 
-  // Preferred path: one atomic transaction in the DB.
   const { data, error } = await sb.rpc('apply_customer_credit_to_si', {
     p_debtor_code: args.debtorCode,
     p_si_id: args.siId,
@@ -214,7 +207,6 @@ export async function applyCustomerCreditToSi(
     p_created_by: args.createdBy ?? null,
   });
   if (!error) {
-    // RETURNS TABLE(...) → PostgREST hands back an array of one row.
     const row = (Array.isArray(data) ? data[0] : data) as { applied_sen?: number; reason?: string } | undefined;
     const applied = Number(row?.applied_sen ?? 0);
     return applied > 0 ? { applied } : { applied: 0, reason: row?.reason ?? 'no_apply' };
@@ -229,20 +221,13 @@ export async function applyCustomerCreditToSi(
     return { applied: 0, reason: error.message };
   }
 
-  // The atomic function is not present on this database yet — legacy fallback.
   return applyCustomerCreditToSiLegacy(sb, args);
 }
 
-/**
- * LEGACY two-write fallback, used only when scm.apply_customer_credit_to_si has
- * not been applied. Non-atomic by construction (see the NOT-ATOMIC note on the
- * ledger insert below); kept unchanged so pre-apply behaviour does not regress.
- */
 async function applyCustomerCreditToSiLegacy(
   sb: any,
   args: ApplyCreditArgs,
 ): Promise<{ applied: number; reason?: string }> {
-  // Idempotency — already applied to this SI?
   const { data: existing, error: existErr } = await sb
     .from('sales_invoice_payments')
     .select('id, amount_sen')
@@ -272,7 +257,6 @@ async function applyCustomerCreditToSiLegacy(
     return { applied: 0, reason: 'already_applied' };
   }
 
-  // Multi-company (mig 0061): the payment + ledger rows inherit the SI's company.
   /* `?? null` does NOT fail closed here, which is the whole reason this aborts.
      company_id is NOT NULL (mig 0083) but mig 0091 also gave every scm/public
      table carrying the column a DEFAULT of the HOUZS company id — so an insert
@@ -299,7 +283,6 @@ async function applyCustomerCreditToSiLegacy(
   const apply = Math.min(balance, args.remainingDueSen);
   if (apply <= 0) return { applied: 0, reason: 'no_due' };
 
-  // 1. Payment row on the SI — marks the SI as (partly) paid.
   const { error: payErr } = await sb.from('sales_invoice_payments').insert({
     ...(companyId != null ? { company_id: companyId } : {}),
     sales_invoice_id: args.siId,
@@ -310,7 +293,6 @@ async function applyCustomerCreditToSiLegacy(
   });
   if (payErr) return { applied: 0, reason: payErr.message };
 
-  // 2. Ledger entry — negative (credit consumed).
   /* NOT-ATOMIC — this fallback runs ONLY when scm.apply_customer_credit_to_si is
      absent. Steps 1-3 are separate HTTP calls (no BEGIN/COMMIT in this path), so
      if THIS insert fails the payment row from step 1 is already committed and the
@@ -338,10 +320,6 @@ async function applyCustomerCreditToSiLegacy(
     console.error('[customer-credit] HALF-APPLIED — payment row committed but the ledger debit did NOT:', args.siNumber, ledger.reason);
   }
 
-  // 3. Bump SI's paid_sen — optimistic-concurrency loop (Bug#5 class, ported
-  //    from 2990 ce04e468). The old read-modify-write lost a concurrent SI
-  //    payment; gate the UPDATE on the value we read and retry on a 0-row
-  //    (concurrent) result.
   for (let attempt = 0; attempt < 6; attempt += 1) {
     const { data: cur } = await sb.from('sales_invoices').select('paid_sen').eq('id', args.siId).maybeSingle();
     const prev = Number((cur as { paid_sen: number } | null)?.paid_sen ?? 0);
@@ -350,7 +328,7 @@ async function applyCustomerCreditToSiLegacy(
       .eq('id', args.siId)
       .eq('paid_sen', prev)
       .select('id');
-    if (upd && upd.length > 0) break; // applied; else a concurrent change → re-read + retry
+    if (upd && upd.length > 0) break;
   }
 
   return { applied: apply };
@@ -398,7 +376,6 @@ export async function reconcileSiOverpay(
   const total = Number(s.total_sen ?? 0);
   const target = Math.max(0, paid - total);
 
-  // Σ existing OVERPAY entries already booked for this SI (signed).
   /* This Σ IS the idempotency of this function — `delta = target - existingTotal`
      is what makes a re-run a no-op. A failed read folded to existingTotal = 0 via
      `?? []`, which does not merely understate it: it makes delta = target, so the
@@ -501,9 +478,6 @@ export async function creditFromCancelledSi(
   const creditSen = Math.max(0, args.paidSen - Math.max(0, liveOverpay));
   if (creditSen <= 0) return { credited: 0, reason: 'covered_by_overpay' };
 
-  // Multi-company (mig 0061): the ledger row inherits the SI's company.
-  // Aborts on a read error — an omitted company_id defaults to HOUZS (mig 0091),
-  // silently booking another company's credit to Houzs. Nothing written yet.
   const { data: siCo, error: siCoErr } = await sb.from('sales_invoices').select('company_id').eq('id', args.siId).maybeSingle();
   if (siCoErr) {
     /* eslint-disable-next-line no-console */
@@ -558,8 +532,6 @@ export async function reverseCancelledSiCredit(
     .reduce((s, r) => s + Number(r.amount_sen ?? 0), 0);
   if (standing <= 0) return { reversed: 0, reason: 'nothing_to_reverse' };
 
-  // Multi-company (mig 0061): the contra row inherits the SI's company.
-  // Aborts on a read error — an omitted company_id defaults to HOUZS (mig 0091).
   const { data: siCo, error: siCoErr } = await sb.from('sales_invoices').select('company_id').eq('id', args.siId).maybeSingle();
   if (siCoErr) {
     /* eslint-disable-next-line no-console */
@@ -594,7 +566,6 @@ export async function creditFromCancelledSo(
 ): Promise<{ credited: number; reason?: string }> {
   if (!args.debtorCode || !args.debtorCode.trim()) return { credited: 0, reason: 'no_debtor' };
 
-  // Idempotency — already credited?
   /* Same defeat as applyCustomerCreditToSi's guard: a failed read leaves `existing`
      null, falls through, and credits the cancelled SO's deposit to the customer a
      SECOND time. An SO that has genuinely never been credited resolves
@@ -620,8 +591,6 @@ export async function creditFromCancelledSo(
     return { credited: 0, reason: 'already_credited' };
   }
 
-  // Sum deposits on the SO. The payments table keys on so_doc_no
-  // (mfg_sales_order_payments — migration 0073).
   /* A failed read folds to total = 0 and returns 'no_paid' — indistinguishable
      from a deposit-free SO, so a customer who HAS paid a deposit on a cancelled
      order silently gets no credit for it. The outcome of aborting is the same (no
@@ -636,7 +605,6 @@ export async function creditFromCancelledSo(
     return { credited: 0, reason: 'deposits_read_failed' };
   }
   const payRows = (pays ?? []) as Array<{ id: string; amount_sen: number; company_id?: number | null; method?: string | null }>;
-  // Multi-company (mig 0061): the ledger row inherits the SO's company (via its payments).
   const companyId = payRows.find((p) => p.company_id != null)?.company_id ?? null;
   /* Only money finance has confirmed was received (SOP 4.2; acc/receipts): a
      payment still waiting for the bank check is no credit to hand back. */

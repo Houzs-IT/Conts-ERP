@@ -1,27 +1,3 @@
-// ----------------------------------------------------------------------------
-// deposit-invoice-pdf — the Deposit Invoice print (owner 2026-09-12:
-// 打印版，根据 PV/OR PDF 可以，需要显示 SO 号和付款方式，要批量打印; docs/bugs/0834).
-//
-// A4 in the SALES INVOICE's layout (ported from Houzs ERP, Nov 2026; there the
-// A5 receipt shape "print 出来不好看" — a name and an amount and little else):
-// the letterhead, BILL TO with the order's address, phone and e-mail beside
-// INVOICE DETAILS (DI no, the sales order, the day, how it was paid), ONE line
-// in the items table — `Deposit for sales order <SO> · paid by <method> on
-// <date>` — TOTAL, Deposit received −, BALANCE DUE 0.00, then where the order
-// stands with it (its total, what had been received on it by this deposit and
-// the balance), the amount in words, where the customer pays, a NOTE (why it
-// was cancelled, the credit note that closed it at the final invoice, or what
-// becomes of the deposit), an issued-by box and the footer every invoice
-// carries. The order's figures come from GET /deposit-invoices/sheets; a sheet
-// without them prints without those lines. A CANCELLED invoice prints VOID
-// across it and its reason. Several invoices print as ONE document, a page
-// each, in list order.
-//
-// Conts: the letterhead is the order's brand (The Conts or Dream Crafter,
-// lib/renovation/brand-print.ts), the same one its SO and SI print under;
-// "where to pay" is that brand's bank line when it has one.
-// ----------------------------------------------------------------------------
-
 import { formatPhone } from '@2990s/shared/phone';
 import { docPageLabel,
   DOC_TABLE_HEAD_STYLES, DOC_TABLE_STYLES, drawHeader, drawInfoColumns, drawPaymentDetails, drawSignatureBoxes,
@@ -34,20 +10,17 @@ import { PDF_COMPRESS } from './pdf-options';
 import { stampWatermark } from '../../../lib/renovation/doc-watermark';
 import { brandPrintFor, customerPaymentText, type BrandPrint } from '../../../lib/renovation/brand-print';
 
-/** The order behind a deposit invoice, as GET /deposit-invoices/sheets serves it. */
 export type DepositInvoiceOrder = OrderAddressFields & {
   phone: string | null;
   email: string | null;
   total_sen: number | null;
-  /** Received on the order up to and including this deposit; null when its payment is gone. */
   paid_to_date_sen: number | null;
-  /** The order's brand ("The Conts" / "Dream Crafter") — the letterhead the invoice prints under. */
   branding?: string | null;
 };
 
 export type DepositInvoicePdfData = {
   di_number: string;
-  status: string;            // ISSUED | CANCELLED
+  status: string;
   invoice_date: string;
   party_name: string | null;
   party_code: string | null;
@@ -62,7 +35,6 @@ export type DepositInvoicePdfData = {
 
 const labelOf: Record<string, string | undefined> = { ...PAYMENT_METHOD_DEFAULT_LABELS };
 const methodLabel = (m: string | null): string => (m ? labelOf[m] ?? m : '—');
-/* A customer id (a uuid) is no code to print. */
 const printableCode = (code: string | null): string | null =>
   code && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(code) ? code : null;
 
@@ -70,9 +42,7 @@ type JsPdf = import('jspdf').jsPDF;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AutoTable = any;
 
-/** Draw one deposit invoice from the CURRENT page of `doc` (A4 portrait). */
 export async function renderDepositInvoiceInto(doc: JsPdf, autoTable: AutoTable, d: DepositInvoicePdfData): Promise<void> {
-  /* A customer name or address in Chinese needs the font up front, or helvetica paints mojibake. */
   await ensurePdfCjkFont(doc, d);
   const startPage = doc.getNumberOfPages();
   const pageW = doc.internal.pageSize.getWidth();
@@ -123,15 +93,12 @@ export async function renderDepositInvoiceInto(doc: JsPdf, autoTable: AutoTable,
   });
   let ty = ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y) + 6;
 
-  /* The deposit, then — when the order is known — where the order stands with it. */
   const totalsX = pageW - margin - 70;
   const row = (label: string, value: string, at: number, bold = false) => {
     doc.setFont('helvetica', bold ? 'bold' : 'normal');
     doc.text(label, totalsX, at);
     doc.text(value, pageW - margin, at, { align: 'right' });
   };
-  /* The invoice is settled by the deposit it records: TOTAL, the deposit
-     received against it, nothing due. */
   doc.setFontSize(11);
   row('TOTAL', fmtRm(d.amount_sen), ty + 2, true);
   ty += 7;
@@ -141,12 +108,10 @@ export async function renderDepositInvoiceInto(doc: JsPdf, autoTable: AutoTable,
   doc.setFontSize(10);
   row('BALANCE DUE', fmtRm(0), ty + 1, true);
   ty += 8;
-  /* Where the order stands with it, under the invoice's own figures. */
   doc.setFontSize(9); doc.setTextColor(90);
   if (o?.total_sen != null) { row('Order total', fmtRm(o.total_sen), ty); ty += 4.5; }
   if (o?.paid_to_date_sen != null) {
     row('Paid to date (this order)', fmtRm(o.paid_to_date_sen), ty); ty += 4.5;
-    /* Unfloored: money over the order's total prints negative, never a silent 0. */
     if (o.total_sen != null) { row('Balance on order', fmtRm(o.total_sen - o.paid_to_date_sen), ty, true); ty += 4.5; }
   }
   doc.setTextColor(0);
@@ -161,7 +126,6 @@ export async function renderDepositInvoiceInto(doc: JsPdf, autoTable: AutoTable,
   /* Where the customer pays: the brand's bank line, else the CUSTOMER set from Settings › Branding; blank prints nothing. */
   ty = drawPaymentDetails(doc, ty, customerPaymentText(brand), margin);
 
-  /* NOTE: why it is void, or what closed it — else what becomes of the deposit. */
   const cancelled = d.status === 'CANCELLED';
   const note = cancelled ? `Cancelled · ${d.cancel_reason || 'its payment changed'}`
     : d.credit_note_number ? `Closed by credit note ${d.credit_note_number} at the final invoice`
@@ -175,7 +139,6 @@ export async function renderDepositInvoiceInto(doc: JsPdf, autoTable: AutoTable,
 
   drawSignatureBoxes(doc, ty + 12, 'Issued by', 'Company chop');
 
-  /* The watermark LAST, over everything: a void invoice must read as void (VOID — the design's word, A4). */
   if (cancelled) {
     doc.saveGraphicsState();
     doc.setGState(doc.GState({ opacity: 0.14 }));
@@ -187,7 +150,6 @@ export async function renderDepositInvoiceInto(doc: JsPdf, autoTable: AutoTable,
     doc.setTextColor(0, 0, 0);
   }
 
-  /* The footer every invoice carries: its number and page n of m. */
   const pageCount = doc.getNumberOfPages();
   for (let p = startPage; p <= pageCount; p += 1) {
     doc.setPage(p);
@@ -211,7 +173,6 @@ export async function generateDepositInvoicePdf(d: DepositInvoicePdfData, opts?:
   deliverPdf(doc, fileNameOf(d), opts?.action);
 }
 
-/** The same page as bytes (with the letterhead watermark deliverPdf would stamp) — for a preview or a sample. */
 export async function depositInvoicePdfBlob(d: DepositInvoicePdfData): Promise<Blob> {
   const { doc, autoTable } = await tools();
   await renderDepositInvoiceInto(doc, autoTable, d);
@@ -219,7 +180,6 @@ export async function depositInvoicePdfBlob(d: DepositInvoicePdfData): Promise<B
   return doc.output('blob');
 }
 
-/** Several invoices as ONE document, a page each, in the order given. */
 export async function generateDepositInvoicesPdf(list: DepositInvoicePdfData[], opts?: { action?: PdfAction }): Promise<void> {
   if (list.length === 0) return;
   const { doc, autoTable } = await tools();

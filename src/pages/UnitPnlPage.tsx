@@ -26,16 +26,11 @@ import {
 } from '../lib/unitPnl';
 import { listingsNote } from '../lib/listingFold';
 
-/** Finance > Unit P&L (plan docs/superpowers/plans/2026-10-28-unit-pnl.md): what each unit earned and spent, month by
- *  month, in two layers — the unit's operating profit, then what the company keeps after the owner's portion — with
- *  the checks that flag numbers that look wrong and the gaps that say a month's data is incomplete. */
-/** listings: a unit let under two listings, shown as one (src/lib/listingFold.ts): both listings' numbers, main first. */
 interface Unit { id: string; building: string; number: string; owner: string; contract: PnlContract; listings?: string[] }
 interface Payload { months: string[]; units: Unit[]; rows: UnitMonthInput[]; lookBack: UnitMonthInput[]; limits: Limits; excluded: number; toDate: string | null }
 type View = 'overview' | 'checks';
 const RANGES = [3, 6, 12];
 
-/** One colour per cost line, from the theme (critical red is kept for losses). */
 const LINE_COLOR: Record<CostKey, string> = {
   fees: 'var(--color-chart-ink)', cleaning: 'var(--color-info-line)', electricity: 'var(--color-warning-line)', water: 'var(--color-chart-teal)',
   internet: 'var(--color-gold)', sewerage: 'var(--color-success-line)', other: 'var(--color-neutral-line)', misc: 'var(--color-faint)',
@@ -76,12 +71,9 @@ export default function UnitPnlPage() {
     .map(b => ({ value: b, label: buildingName(b) })), [data]);
   const shownUnits = useMemo(() => new Set((data?.units ?? []).filter(u => (!building || u.building === building)
     && (!unitId || u.id === unitId) && (!q || `${u.building} ${u.number} ${u.owner}`.toLowerCase().includes(q))).map(u => u.id)), [data, building, unitId, q]);
-  // The contract filter goes by each month's own contract, so a unit that changed contract keeps its earlier months.
   const rows = useMemo(() => (data?.rows ?? []).filter(r => shownUnits.has(r.unitId) && (!contract || r.contract === contract)), [data, shownUnits, contract]);
   const months = data?.months ?? [];
   const buildingOf = useMemo(() => Object.fromEntries((data?.units ?? []).map(u => [u.id, u.building])), [data]);
-  // Checks look at every unit (the building median needs the neighbours) and the three months before the range (each
-  // month is compared with the three before it), then follow the filters.
   const flags = useMemo(() => (data ? checks([...(data.lookBack ?? []), ...data.rows], buildingOf, data.limits) : [])
     .filter(f => shownUnits.has(f.unitId) && months.includes(f.month) && (!contract || rows.some(r => r.unitId === f.unitId && r.month === f.month))), [data, buildingOf, shownUnits, months, contract, rows]);
   const holes = useMemo(() => gaps(rows), [rows]);
@@ -133,7 +125,6 @@ function Overview({ rows, months, units, toDate, focus, flags, holes, excluded, 
   const byMonth = useMemo(() => new Map(months.map(m => [m, sumPnl(rows.filter(r => r.month === m).map(pnl))])), [rows, months]);
   const total = useMemo(() => sumPnl([...byMonth.values()]), [byMonth]);
   const mLabel = (m: string) => `${monthLabel(m)}${m === toDate ? ' (to date)' : ''}`;
-  // Each KPI compares the last complete month shown with the one before it (a month to date would always look down).
   const complete = months.filter(m => m !== toDate);
   const [last, prev] = [complete[complete.length - 1], complete[complete.length - 2]];
   const L = byMonth.get(last), P = prev ? byMonth.get(prev) : undefined;
@@ -186,8 +177,6 @@ const ROWS: { key: LineKey; kind: 'income' | 'cost' | 'sub' | 'line' | 'result' 
   { key: 'guestPaid', kind: 'income' },
   ...COST_KEYS.map(k => ({ key: k as LineKey, kind: 'cost' as const })),
   { key: 'operating', kind: 'sub' }, { key: 'owner', kind: 'line' },
-  // The company's share of late changes to an earlier, locked month (part 2b), and the costs the company bears itself:
-  // each shown only when there is one.
   { key: 'late', kind: 'line' }, { key: 'companyPaid', kind: 'line' }, { key: 'company', kind: 'result' },
 ];
 
@@ -205,7 +194,6 @@ function PnlByMonth({ months, byMonth, total, mLabel }: { months: string[]; byMo
       line(LINE_LABEL.company, p => p.company),
     ]);
   }
-  // Grid lines between every month and every line; each month has its amount and its % of the guest total side by side.
   const GRID = '[border-left:1px_solid_var(--color-line)]';
   const TH = 'px-3 py-2 text-meta font-semibold text-muted-ink text-right whitespace-nowrap bg-muted';
   const cell = (key: string, p: Pnl, k: LineKey | 'costs', strong?: boolean) => {
@@ -291,8 +279,6 @@ function ByUnit({ rows, units, flags, holes, onUnit }: { rows: UnitMonthInput[];
     { key: 'utilNight', label: 'Utilities / night', type: 'money', value: r => (r.nights ? Math.round(util(r.p) / r.nights) : null), width: 130 },
     { key: 'margin', label: 'Operating margin', type: 'number', value: r => pct(r.p.operating, r.p), render: r => <span className={cx((pct(r.p.operating, r.p) ?? 0) < 0 && 'text-danger')}>{pctText(pct(r.p.operating, r.p))}</span>, width: 140 },
     { key: 'owner', label: "Owner's portion", type: 'money', value: r => r.p.owner, render: r => <Money sen={r.p.owner} />, width: 140 },
-    // Only when a unit has one: DataTable reads a column's hidden flag once, so a column that comes and goes with the
-    // data is left out instead (review finding).
     ...(list.some(r => r.p.late !== 0) ? [{ key: 'late', label: 'Late changes', type: 'money' as const, value: (r: UnitRow) => r.p.late, render: (r: UnitRow) => <Money sen={r.p.late} />, width: 130 }] : []),
     ...(list.some(r => r.p.companyPaid !== 0) ? [{ key: 'companyPaid', label: 'Paid by the company', type: 'money' as const, value: (r: UnitRow) => r.p.companyPaid, render: (r: UnitRow) => <Money sen={r.p.companyPaid} />, width: 150 }] : []),
     { key: 'company', label: 'Company keeps', type: 'money', value: r => r.p.company, render: r => <Money sen={r.p.company} strong />, width: 140 },

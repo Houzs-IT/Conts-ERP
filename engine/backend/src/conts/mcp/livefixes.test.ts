@@ -1,6 +1,3 @@
-// Live-test fixes (owner, 13 Dec 2026). Item 1: a document opens by its number even when the record search does not
-// list it, and a refusal says why. Item 13: a file list never gives a type or size as null without a reason, and
-// erp_get names the requested fields it did not find. Synthetic data only (ZZTEST).
 import { describe, expect, it } from "vitest";
 import { fillFileFacts, mimeFromName, numberType, runGetDocument, runGetPdf, type DocRead, type FetchedFile, type FileRef, type GetDocumentDeps } from "./documents";
 import type { ContsAccess } from "../access";

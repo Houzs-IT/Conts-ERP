@@ -1,6 +1,3 @@
-// Minimal zip reader (no dependencies): lists entries from the central directory and
-// reads one entry (stored or deflate). Reads only the bytes it needs, so a 300 MB
-// export with design PDFs is never loaded whole.
 import fs from "node:fs";
 import zlib from "node:zlib";
 
@@ -15,7 +12,6 @@ function readAt(fd, pos, len) {
   return buf.subarray(0, off);
 }
 
-/** Entries of a zip: { name, size, compressedSize, method, offset }. */
 export function listZip(path) {
   const fd = fs.openSync(path, "r");
   try {
@@ -31,7 +27,6 @@ export function listZip(path) {
     let cdSize = tail.readUInt32LE(eocd + 12);
     let cdOffset = tail.readUInt32LE(eocd + 16);
     if (cdOffset === 0xffffffff || count === 0xffff) {
-      // zip64: the locator sits just before the end-of-central-directory record
       const loc = eocd - 20;
       if (loc >= 0 && tail.readUInt32LE(loc) === 0x07064b50) {
         const z64 = Number(tail.readBigUInt64LE(loc + 8));
@@ -77,7 +72,6 @@ export function listZip(path) {
   }
 }
 
-/** The bytes of one entry. */
 export function readZipEntry(path, entry) {
   const fd = fs.openSync(path, "r");
   try {

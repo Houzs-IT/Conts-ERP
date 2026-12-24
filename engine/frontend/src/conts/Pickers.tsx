@@ -1,9 +1,3 @@
-// Conts only: the project and unit pickers on a payment voucher and an AP invoice (chew 2 Nov 2026: "选 project 时无法
-// 快速打关键字眼", "做成 table"; SOP 3.2; plan 2026-11-02-voucher-purpose-unit-project-pickers.md Task 3). The field
-// shows what is chosen; it opens a searchable table. Projects not yet done first, newest first; the completed ones
-// below, still pickable; test projects last. Like AutoCount's Proj. No. list (chew 3 Nov 2026: "可能是往下显示", "我希望
-// 一点开就直接能search"): the field itself is the search box, the table drops down under it, arrows and Enter pick,
-// Esc, Tab or a click outside close it. On a phone it opens as the full box with its own search.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Modal } from "../vendor/scm/components/Modal";
@@ -20,7 +14,6 @@ const section: CSSProperties = { ...cell, background: "var(--c-surface-2, rgba(0
 const searchStyle: CSSProperties = { width: "100%", padding: "8px 10px", border: `1px solid ${LINE}`, borderRadius: 6, fontSize: "var(--fs-14)", background: "transparent", color: "inherit" };
 const clearStyle: CSSProperties = { padding: "4px 14px", border: `1px solid ${LINE}`, borderRadius: 6, background: "transparent", color: "inherit", cursor: "pointer", fontSize: "var(--fs-13)" };
 const listBox: CSSProperties = { overflow: "auto", border: "1px solid var(--line, rgba(34,31,32,0.12))", borderRadius: 6 };
-/** Below this window width the list opens as the full box: no room for a drop-down beside the field. */
 const PHONE = 640;
 const day = (v: string | null): string => {
   if (!v) return "—";
@@ -28,8 +21,6 @@ const day = (v: string | null): string => {
   return Number.isFinite(t) ? new Date(t + (v.length <= 10 ? 0 : 8 * 3_600_000)).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : "—";
 };
 
-/** One picker's state: open or not, the search, the highlighted row (moved by the arrow keys; it starts on the chosen
-    row, and goes to the first match whenever the search changes or the rows arrive), and picking. */
 function usePicker<T>(ids: T[], value: T | null, onChange: (id: T | null) => void, query: string, setQuery: (q: string) => void) {
   const [open, setOpenState] = useState(false);
   const [phone, setPhone] = useState(false);
@@ -44,8 +35,6 @@ function usePicker<T>(ids: T[], value: T | null, onChange: (id: T | null) => voi
   const close = () => { setOpenState(false); setQuery(""); };
   const pick = (id: T | null) => { onChange(id); close(); };
   const at = Math.min(active, Math.max(ids.length - 1, 0));
-  /* The arrow keys, Enter and Esc, from the field (or the phone box's search). While the list is open every key stops
-     here: Esc must not also close a box the picker sits in, nor Insert add a line to the table behind it. */
   const onKey = (e: KeyboardEvent<HTMLElement>) => {
     if (!open) {
       if (e.key === "ArrowDown" || e.key === "Enter") { e.preventDefault(); openList(); }
@@ -63,7 +52,6 @@ function usePicker<T>(ids: T[], value: T | null, onChange: (id: T | null) => voi
 
 type Picker = ReturnType<typeof usePicker<never>> & { pick: (id: never) => void };
 
-/** The field: the chosen label while closed; the search box while open, the chosen label then showing as its hint. */
 function PickerField({ pk, label, placeholder, query, setQuery, disabled, inputClass, ariaLabel, anchorRef, onClear }: {
   pk: Omit<Picker, "pick">; label: string | null; placeholder: string; query: string; setQuery: (q: string) => void; disabled?: boolean;
   inputClass?: string; ariaLabel: string; anchorRef: RefObject<HTMLSpanElement | null>; onClear: () => void;
@@ -77,7 +65,6 @@ function PickerField({ pk, label, placeholder, query, setQuery, disabled, inputC
         onFocus={() => { if (window.innerWidth >= PHONE) pk.openList(); }}
         onClick={pk.openList}
         onChange={(e) => {
-          /* Typing after Esc (the label showing again) searches for what was typed, not the label plus it. */
           const v = e.target.value;
           setQuery(!pk.open && label && v.startsWith(label) ? v.slice(label.length) : v);
           pk.openList();
@@ -92,7 +79,6 @@ function PickerField({ pk, label, placeholder, query, setQuery, disabled, inputC
   );
 }
 
-/** The table, dropped down under the field (or the full box, with its own search, on a phone). */
 function PickerPanel({ pk, title, placeholder, anchorRef, wantWidth, query, setQuery, onClear, children }: {
   pk: Omit<Picker, "pick">; title: string; placeholder: string; anchorRef: RefObject<HTMLSpanElement | null>; wantWidth: number;
   query: string; setQuery: (q: string) => void; onClear: (() => void) | null; children: ReactNode;
@@ -107,12 +93,10 @@ function PickerPanel({ pk, title, placeholder, anchorRef, wantWidth, query, setQ
     if (phone) return;
     const measure = () => {
       const r = anchorRef.current?.getBoundingClientRect();
-      /* The field scrolled out of sight: the list goes with it rather than float over something else. */
       if (r && (r.bottom < 0 || r.top > window.innerHeight)) { closeRef.current(); return; }
       if (r) setPlace(placePanel({ top: r.top, bottom: r.bottom, left: r.left, width: r.width }, { width: window.innerWidth, height: window.innerHeight }, wantWidth));
     };
     measure();
-    /* Follow the field when the page scrolls or the window changes size; scrolling the list itself moves nothing. */
     const onScroll = (e: Event) => { if (!panelRef.current?.contains(e.target as Node)) measure(); };
     const onDown = (e: MouseEvent) => {
       const t = e.target as Node;
@@ -128,7 +112,6 @@ function PickerPanel({ pk, title, placeholder, anchorRef, wantWidth, query, setQ
     };
   }, [phone, anchorRef, wantWidth]);
 
-  /* Keep the highlighted row in sight. */
   useEffect(() => {
     panelRef.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest" });
   }, [active, place]);
@@ -148,7 +131,6 @@ function PickerPanel({ pk, title, placeholder, anchorRef, wantWidth, query, setQ
   }
   return createPortal(
     <div ref={panelRef} role="dialog" aria-label={title}
-      /* A click in the list never takes the focus from the field, so typing and the keys keep working there. */
       onMouseDown={(e) => e.preventDefault()}
       style={{
         position: "fixed", zIndex: 1100, left: place?.left ?? 0, width: place?.width ?? wantWidth, top: place?.top, bottom: place?.bottom,
@@ -162,17 +144,13 @@ function PickerPanel({ pk, title, placeholder, anchorRef, wantWidth, query, setQ
   );
 }
 
-/** A row of the list: the highlighted one shaded, the chosen one in bold. Moving the mouse moves the highlight
-    (not merely the list scrolling under a resting pointer, which would undo the arrow keys). */
 const rowProps = (on: boolean, chosen: boolean, label: string, onPick: () => void, onHover: () => void) => ({
   role: "option", "aria-selected": on, "aria-label": label, onClick: onPick, onMouseMove: onHover,
   style: { cursor: "pointer", background: on ? HIGHLIGHT : undefined, fontWeight: chosen ? 700 : undefined } as CSSProperties,
 });
 
-/** The project label everywhere it shows: the name without "SO - ", then the code. */
 export const projectLabel = (p: Pick<ProjectOption, "name" | "code">): string => `${cleanProjectName(p.name)}${p.code ? ` · ${p.code}` : ""}`;
 
-/** A project's name and code, on a voucher line on screen (nothing when none). */
 export function ProjectName({ id }: { id: number | null | undefined }) {
   const q = useProjectOptions();
   if (id == null) return null;
@@ -182,9 +160,7 @@ export function ProjectName({ id }: { id: number | null | undefined }) {
 
 export function ProjectPicker({ value, onChange, disabled, inputClass, placeholder = "Choose a project…", ariaLabel = "Project", filter, list }: {
   value: number | null; onChange: (id: number | null) => void; disabled?: boolean; inputClass?: string; placeholder?: string; ariaLabel?: string;
-  /** Whose right reads the list: the Ledger's unless the page says otherwise. */
   list?: ProjectList;
-  /** Only the projects that fit (a renovation sub-department's own brand, SOP 1.1); the chosen one always shows. */
   filter?: (p: ProjectOption) => boolean;
 }) {
   const q = useProjectOptions(list);
@@ -233,7 +209,6 @@ export function ProjectPicker({ value, onChange, disabled, inputClass, placehold
 
 export const unitLabel = (u: PickUnit): string => `${u.building} ${u.unitNumber}`.trim();
 
-/** A unit's building and number, on a voucher line on screen (nothing when none). */
 export function UnitName({ id }: { id: string | null | undefined }) {
   const q = useUnitOptions();
   if (!id) return null;

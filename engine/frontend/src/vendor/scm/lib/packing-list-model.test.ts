@@ -1,22 +1,3 @@
-/* The two rules a packing list exists FOR, and one refusal.
- *
- * 1. THE REVERSAL. This is the whole feature. Stops are sequenced 1..N for
- *    DELIVERY; loading runs N..1 so the last drop sits deepest in the lorry.
- *    The first test below is written so that "fixing" `loadingOrder` to
- *    ascending fails it — a sorted-looking output is exactly what a well-meant
- *    edit would produce, so the assertion names the stop numbers in the order
- *    they must come out, not merely that the array was reordered.
- *
- * 2. THE ROLLUP REFUSES TO ANSWER OVER NOTHING. `Delivered 0/0` is the failure
- *    this repo keeps paying for: a company predicate that matched nothing looks
- *    identical to a run with nothing on it. Null is the honest answer and the
- *    caller renders a dash.
- *
- * 3. EVERY STATUS LITERAL IS A MEMBER OF scm.do_status. A string the enum does
- *    not define is a 22P02, not an empty match — it took the Delivery Orders
- *    page down twice (docs/bugs/0530). Asserted against the enum's membership
- *    so a new rung cannot be invented here.
- */
 import { describe, it, expect } from 'vitest';
 import {
   loadingOrder,
@@ -28,8 +9,6 @@ import {
   DO_RUNG,
 } from './packing-list-model';
 import { packingListsPath } from './packing-list-queries';
-/* The ONE home for scm.do_status's membership. Hand-copying it is what let a
-   non-member reach the enum twice (docs/bugs/0530). */
 import { DO_STATUSES } from '../../shared/do-shipped-states';
 
 const stop = (stop_no: number, do_id: string | null, do_status: string | null) =>
@@ -38,10 +17,7 @@ const stop = (stop_no: number, do_id: string | null, do_status: string | null) =
 describe('loadingOrder — the sheet is the reverse of the route', () => {
   it('puts the LAST delivery first, because it is loaded deepest', () => {
     const out = loadingOrder([stop(1, 'a', null), stop(2, 'b', null), stop(3, 'c', null)]);
-    // Numbered 1,2,3 by LOADING order...
     expect(out.map((s) => s.load_no)).toEqual([1, 2, 3]);
-    // ...over the stops taken in DESCENDING delivery order. Flip the function
-    // to ascending and this line is what fails.
     expect(out.map((s) => s.stop.stop_no)).toEqual([3, 2, 1]);
     expect(out[0].stop.stop_no).toBe(3);
     expect(out[0].stop.stop_no).not.toBe(1);
@@ -78,7 +54,6 @@ describe('rollupDeliveryStatus — the owner ladder over the member delivery ord
     expect(rollupLabel(rollupDeliveryStatus([stop(1, 'a', 'LOADED')]))).toBe('Confirmed 1/1');
     expect(rollupLabel(rollupDeliveryStatus([stop(1, 'a', 'IN_TRANSIT')]))).toBe('In Transit 1/1');
     expect(rollupLabel(rollupDeliveryStatus([stop(1, 'a', 'DELIVERED')]))).toBe('Delivered 1/1');
-    // SIGNED and INVOICED are past the ladder's last rung and read as Delivered.
     expect(rollupLabel(rollupDeliveryStatus([stop(1, 'a', 'SIGNED')]))).toBe('Delivered 1/1');
     expect(rollupLabel(rollupDeliveryStatus([stop(1, 'a', 'INVOICED')]))).toBe('Delivered 1/1');
   });
@@ -90,7 +65,6 @@ describe('rollupDeliveryStatus — the owner ladder over the member delivery ord
 
   it('REFUSES over nothing rather than printing a confident zero', () => {
     expect(rollupDeliveryStatus([])).toBeNull();
-    // A stop whose delivery order the company predicate filtered out.
     expect(rollupDeliveryStatus([stop(1, 'a', null)])).toBeNull();
     expect(rollupLabel(null)).toBeNull();
   });
@@ -98,7 +72,6 @@ describe('rollupDeliveryStatus — the owner ladder over the member delivery ord
   it('keeps cancelled delivery orders out of the ladder, and says how many there were', () => {
     const r = rollupDeliveryStatus([stop(1, 'a', 'CANCELLED'), stop(2, 'b', 'LOADED')]);
     expect(r).toEqual({ label: 'Confirmed', reached: 1, total: 1, cancelled: 1 });
-    // Every member cancelled is still nothing to roll up.
     expect(rollupDeliveryStatus([stop(1, 'a', 'CANCELLED')])).toBeNull();
   });
 
@@ -136,7 +109,6 @@ describe('fmtM3', () => {
   it('is NULL when nothing carried a figure — never "0.00 m³"', () => {
     expect(fmtM3(null)).toBeNull();
     expect(fmtM3(undefined)).toBeNull();
-    // A real, stored zero is still a figure and prints as one.
     expect(fmtM3(0)).toBe('0.00 m³');
   });
 });

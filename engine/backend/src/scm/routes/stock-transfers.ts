@@ -1,35 +1,3 @@
-// ----------------------------------------------------------------------------
-// /stock-transfers — move stock between warehouses with a document trail.
-//
-// PR-DRAFT-removal (2026-05-27): DRAFT step removed. POST creates the row
-// as POSTED directly. PATCH /:id/post kept as no-op for backward compat.
-//
-// Atomicity (audit R3, 2026-07-24): the paired OUT@from + IN@to for the whole
-// transfer are written by scm.fn_stock_transfer_apply (migration 0192) in ONE
-// transaction — any failure rolls the entire transfer back, so stock is never
-// half-moved. The OUT's FIFO trigger consumes the source lots and stamps its
-// cost; the function reads that back in-txn and opens the IN@to at OUT.total_cost
-// / qty, so the destination lot carries the exact FIFO basis of the source.
-//
-// Endpoints:
-//   GET   /stock-transfers                — list
-//   GET   /stock-transfers/:id            — header + lines + warehouse names
-//   PATCH /stock-transfers/:id            — edit header notes (any status)
-//                                            and/or, POSTED only, a FULL line
-//                                            replace: reverses the existing
-//                                            movements, checks the new lines
-//                                            against on-hand stock, then
-//                                            re-applies. Warehouses are NOT
-//                                            editable (only items/qty/notes).
-//   POST  /stock-transfers                — create + post (writes movements)
-//   PATCH /stock-transfers/:id/post       — idempotent no-op (legacy)
-//   PATCH /stock-transfers/:id/cancel     — POSTED → CANCELLED + reverses the
-//                                            inter-warehouse movement (variant-
-//                                            aware, idempotent: only fires on
-//                                            ACTIVE→CANCELLED)
-//   DELETE /stock-transfers/:id           — disabled (only CANCELLED allowed)
-// ----------------------------------------------------------------------------
-
 import { replaceRowsInOneTransaction } from '../lib/replace-rows';
 import { Hono } from 'hono';
 import { stockTransferDeliveryPodHandler, stockTransferDeliveryPhotoHandler } from './delivery-job-progress';
@@ -74,8 +42,6 @@ const nextTransferNo = async (sb: ScmClient, c: CompanyScopeCtx): Promise<string
   return mintMonthlyDocNo(sb, 'stock_transfers', 'transfer_no', `${p}ST-${yymm}`);
 };
 
-/* Open qty per (item, variant) bucket at ONE warehouse, for the given item codes.
-   The same source the FIFO consumer draws from (inventory_lots, open rows only). */
 async function openQtyByBucket(
   db: ScopedDb, c: CompanyScopeCtx, warehouseId: string, itemCodes: string[],
 ): Promise<{ ok: true; open: Map<string, number> } | { ok: false; reason: string }> {
@@ -95,14 +61,12 @@ async function openQtyByBucket(
   return { ok: true, open };
 }
 
-/* How the warehouse is named in a refusal: its code, as the From/To pickers show it. */
 async function warehouseLabel(db: ScopedDb, c: CompanyScopeCtx, warehouseId: string): Promise<string> {
   const { data } = await db.from('warehouses', companyScope(c)).select('code, name').eq('id', warehouseId).maybeSingle();
   const w = data as { code: string | null; name: string | null } | null;
   return w?.code || w?.name || 'the source warehouse';
 }
 
-// ── List ──────────────────────────────────────────────────────────────
 stockTransfers.get('/', async (c) => {
   const db = scmDb(c);
   const status            = c.req.query('status');
@@ -111,8 +75,6 @@ stockTransfers.get('/', async (c) => {
   const dateFrom          = c.req.query('dateFrom');
   const dateTo            = c.req.query('dateTo');
 
-  // Page through so PostgREST's default 1000-row cap can't silently truncate
-  // the transfer list (filters below only narrow the set).
   const { data, error } = await paginateAll((pFrom, pTo) => {
     let q = db.from('stock_transfers', companyScope(c))
       .select(
@@ -131,17 +93,10 @@ stockTransfers.get('/', async (c) => {
   });
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
 
-  // Add a `lineCount` per row via a follow-up query (cheap, no separate table needed
-  // until volumes grow). For pilot scale (<100 transfers/month) this is fine.
-  // Cast through unknown — project-wide pattern when the Supabase client is
-  // untyped (no generated DB types).
   const rows = (data as unknown as Array<Record<string, unknown>>) ?? [];
   const ids  = rows.map((r) => r.id as string);
   const countByXfer = new Map<string, number>();
   if (ids.length > 0) {
-    // chunkIn — ids can exceed 1000 (un-truncated list) and lines across the
-    // listed transfers can exceed the 1000-row cap; batch + page so line_count
-    // is never understated.
     const { data: lineRows } = await chunkIn<{ stock_transfer_id: string }>(ids, (batch, pFrom, pTo) => db
       .from('stock_transfer_lines', CENTRALISED(
         'counted only for ids the company-scoped list read above already returned; a predicate here would ALSO drop pre-0061 lines whose company_id is null and understate line_count',
@@ -163,9 +118,6 @@ stockTransfers.get('/', async (c) => {
   return c.json({ transfers });
 });
 
-// ── Detail ────────────────────────────────────────────────────────────
-/* The delivery run's POD of this transfer (record only) — the Transfer job's
-   times and photos, read on the Stock Transfer page. delivery-job-progress.ts. */
 stockTransfers.get('/:id/delivery-pod', stockTransferDeliveryPodHandler);
 stockTransfers.get('/:id/delivery-pod/:dpId/photo/:n', stockTransferDeliveryPhotoHandler);
 
@@ -191,8 +143,6 @@ stockTransfers.get('/:id', async (c) => {
   if (headerRes.error) return c.json({ error: 'load_failed', reason: headerRes.error.message }, 500);
   if (!headerRes.data) return c.json({ error: 'not_found' }, 404);
 
-  /* D24 (#1126): a cancelled transfer whose stock is not back (some bucket of its own movements does not net to zero)
-     offers Finish cancel, which re-runs the reversal. */
   let stockNotBack = false;
   if (String((headerRes.data as { status?: string }).status ?? '').toUpperCase() === 'CANCELLED') {
     const { data: movs } = await db.unscoped(
@@ -210,21 +160,6 @@ stockTransfers.get('/:id', async (c) => {
   return c.json({ transfer: headerRes.data, lines: linesRes.data ?? [], stockNotBack });
 });
 
-// ── Edit ──────────────────────────────────────────────────────────────
-// Two independent things a body can carry:
-//   notes  — header notes, any status, trivial column write.
-//   items  — a FULL replace of the line list (itemCode/variantKey/qty/notes
-//            per line), POSTED only. This is NOT a notes patch: it reverses
-//            every movement this transfer wrote (reverseMovements, the same
-//            helper Cancel uses), replaces the lines, then re-applies fresh
-//            movements via writeTransferMovements — i.e. un-post + re-post
-//            under the same document id/number. Availability is checked
-//            BEFORE anything is written: each new (item, variant) bucket's
-//            requested qty is compared against what would be open at the
-//            source warehouse AFTER the reversal (today's open qty + however
-//            much of that same bucket this transfer's OLD lines already took
-//            — reversing returns exactly that). A bucket that would go
-//            negative 409s and nothing is touched.
 stockTransfers.patch('/:id', async (c) => {
   const db = scmDb(c);
   const user = c.get('user');
@@ -256,8 +191,6 @@ stockTransfers.patch('/:id', async (c) => {
     return c.json({ error: 'not_posted', message: `Cannot edit items on a ${before.status} transfer.` }, 409);
   }
 
-  // Validate + shape the new lines up front — every check below runs before
-  // any write, so a bad request never leaves a half-edited transfer.
   let newLineRows: Array<{ item_code: string; product_name: string | null; variant_key: string; qty: number; notes: string | null }> = [];
   if (itemsInput) {
     if (itemsInput.length === 0) return c.json({ error: 'items_required' }, 400);
@@ -285,9 +218,6 @@ stockTransfers.patch('/:id', async (c) => {
   if (!pf.ok) return c.json(auditUnavailableBody(), 409);
 
   let oldLineRows: Array<{ id: string; item_code: string; variant_key: string | null; qty: number }> = [];
-  // Same (item_code, variant_key, qty) in the same order as before → nothing
-  // that moves stock actually changed (only notes/productName did, or
-  // nothing at all). Computed below, once oldLineRows is loaded.
   let sameBuckets = false;
   if (itemsInput) {
     const { data: oldLines, error: oldLinesErr } = await db
@@ -297,12 +227,6 @@ stockTransfers.patch('/:id', async (c) => {
       .select('id, item_code, variant_key, qty')
       .eq('stock_transfer_id', id)
       .order('created_at');
-    // Not defensive: an error here silently reading as "no old lines" would
-    // make sameBuckets false-negative (a same-bucket edit misclassified as a
-    // real change) AND drop every old line's qty from the availability
-    // credit — a stock check that should say "8 available" would say "6",
-    // wrongly refusing (or worse, on a different shape, wrongly allowing) the
-    // edit. Fail loud instead of guessing.
     if (oldLinesErr) return c.json({ error: 'load_failed', reason: oldLinesErr.message }, 500);
     oldLineRows = (oldLines ?? []) as typeof oldLineRows;
 
@@ -312,8 +236,6 @@ stockTransfers.patch('/:id', async (c) => {
       && Number(o.qty) === newLineRows[i]!.qty);
 
     if (!sameBuckets) {
-      // Sum qty per (item_code, variant_key) bucket, old vs new — reversal
-      // restores exactly the old-bucket amount to the source warehouse.
       const oldByBucket = new Map<string, number>();
       for (const l of oldLineRows) {
         const k = transferBucketKey(l.item_code, l.variant_key);
@@ -340,10 +262,6 @@ stockTransfers.patch('/:id', async (c) => {
 
   let movementErrors: string[] = [];
   if (itemsInput && sameBuckets) {
-    // Nothing that moves stock changed — update each line's notes/display
-    // name IN PLACE (by id, same order), never touching movements. This is
-    // the common case for "fix a typo in the line remark" and must stay
-    // cheap and riskless, not run the reverse+reapply dance for no reason.
     for (let i = 0; i < oldLineRows.length; i++) {
       const { error } = await db
         .from('stock_transfer_lines', CENTRALISED(
@@ -354,20 +272,13 @@ stockTransfers.patch('/:id', async (c) => {
       if (error) return c.json({ error: 'update_failed', reason: error.message }, 500);
     }
   } else if (itemsInput) {
-    // Un-post: reverse every movement this transfer wrote (same idempotent,
-    // bucket-net helper Cancel uses), then swap the lines and re-apply.
     const rev = await reverseMovements(db.unscoped(
       'library hand-off: reverseMovements resolves the rows to reverse from this document id, which the company-scoped read above already proved is ours',
     ), 'STOCK_TRANSFER', id, user?.id ?? null);
-    /* ok:false with failed:0 is a reversal that could not read what to reverse; carrying on would apply the
-       transfer a second time on top of movements that were never taken back. */
     if (!rev.ok || rev.failed > 0) {
       return c.json({ error: 'reversal_incomplete', reason: rev.reason ?? 'partial reversal', reversal: rev }, 500);
     }
 
-    /* One transaction (review of #1768): the transfer's lines are the new ones or still the old ones, never none. The
-       header read above already proved this transfer is this company's; the new lines carry its company, or the
-       active company for a header from before company ids (mig 0061), as companyScope stamped them before. */
     const replaced = await replaceRowsInOneTransaction(c, 'stock_transfer_lines', { stock_transfer_id: id },
       newLineRows.map((l) => ({ ...l, stock_transfer_id: id, company_id: before.company_id ?? activeCompanyId(c) ?? null })));
     if (!replaced.ok) return c.json({ error: 'lines_replace_failed', reason: replaced.reason }, 500);
@@ -402,10 +313,6 @@ stockTransfers.patch('/:id', async (c) => {
     return c.json({ error: 'transfer_movements_failed', id, transferNo: before.transfer_no, movementErrors }, 422);
   }
 
-  // The write above already committed — a failure here means only that this
-  // response can't confirm it, not that anything need be rolled back. Still
-  // reported rather than returning `{ transfer: undefined }`, which the
-  // frontend would otherwise read as a silent, unexplained empty transfer.
   const { data: after, error: afterErr } = await db
     .from('stock_transfers', companyIdScope(co.companyId))
     .select(HEADER).eq('id', id).maybeSingle();
@@ -413,15 +320,6 @@ stockTransfers.patch('/:id', async (c) => {
   return c.json({ transfer: after });
 });
 
-/* ── Movement writer (POST) ──────────────────────────────────────────
-   Resolves the per-line dye-lot batch (needs the source lots, so it stays
-   here), then hands EVERY line to scm.fn_stock_transfer_apply in ONE RPC.
-   That function does each line's OUT@from + IN@to inside a SINGLE transaction
-   (audit R3): the OUT's FIFO trigger consumes the source lots and stamps its
-   cost, which the function reads back in-txn and carries onto the IN, and any
-   failure rolls the WHOLE transfer back — stock can never be half-moved.
-   Returns [] on success, or a one-element error list so the POST handler
-   auto-cancels the header and returns a non-201. */
 async function writeTransferMovements(
   db: ScopedDb,
   header: { id: string; transfer_no: string; from_warehouse_id: string; to_warehouse_id: string },
@@ -436,8 +334,6 @@ async function writeTransferMovements(
   c: CompanyScopeCtx,
 ): Promise<{ errors: string[]; shortage: TransferShortage | null }> {
   const movementErrors: string[] = [];
-  /* Set when the DB function refused because the source no longer holds the qty
-     (0353, P0414) — a second transfer won the race after the route's own check. */
   let shortage: TransferShortage | null = null;
   const { data: lines, error: linesErr } = await db
     .from('stock_transfer_lines', CENTRALISED(
@@ -445,19 +341,10 @@ async function writeTransferMovements(
     ))
     .select('item_code, product_name, variant_key, qty')
     .eq('stock_transfer_id', header.id);
-  /* A failed read is not "no lines": treated as empty, the transfer answered 201 POSTED having moved nothing. */
   if (linesErr) return { errors: [`lines read failed: ${linesErr.message}`], shortage: null };
   const lineList = (lines as Array<{ item_code: string; product_name: string | null; variant_key: string | null; qty: number }>) ?? [];
 
-  /* Resolve the dye-lot batch each line moves so a batched (sofa) lot keeps its
-     batch_no across the warehouse hop — otherwise the destination can't satisfy
-     a batch-scoped sofa ship. We read OPEN lots at the SOURCE warehouse and, for
-     each (item_code, variant_key) bucket, carry the batch ONLY when the source
-     stock sits in a single non-null batch. If the bucket spans multiple batches
-     (or is plain un-batched), we leave the line un-batched → plain FIFO, rather
-     than guess a wrong dye-lot. Forward-compat: pre-0120 the column/view is absent
-     → empty map → every line un-batched (old behaviour). */
-  const batchByBucket = new Map<string, string | null>(); // key `code::variant` → batch_no | null (ambiguous/none)
+  const batchByBucket = new Map<string, string | null>();
   try {
     const { data: lots, error: lotsErr } = await db
       .from('v_inventory_lots_open', companyScope(c))
@@ -466,7 +353,6 @@ async function writeTransferMovements(
       .not('batch_no', 'is', null)
       .gt('qty_remaining', 0);
     if (!lotsErr) {
-      // Collect the distinct non-null batches per bucket; single → carry, else null.
       const batchesByBucket = new Map<string, Set<string>>();
       /* eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- the scoped builder types `data` as non-null on this branch, but PostgREST really does return a null body (a 42703 on a column this view lacks pre-0120 is the case this whole try/catch exists for). The type is the optimistic one; the `?? []` is the true one. */
       for (const r of (lots ?? []) as Array<{
@@ -484,12 +370,6 @@ async function writeTransferMovements(
     }
   } catch { /* view/column absent pre-0120 — every line stays un-batched (plain FIFO) */ }
 
-  /* Build the atomic payload (pure) and hand ALL lines to the DB function in
-     one transaction. No more per-line OUT/re-read/IN/compensate in JS: if any
-     line fails, fn_stock_transfer_apply rolls the whole transfer back, so a
-     partial failure leaves BOTH warehouses untouched (nothing to compensate).
-     variant_key '' = unclassified; batchNo carried only when the source bucket
-     resolved to a single dye-lot (batchByBucket already collapsed ambiguity). */
   const payload = buildTransferPayload(lineList, batchByBucket);
   if (payload.length > 0) {
     try {
@@ -509,13 +389,6 @@ async function writeTransferMovements(
         shortage = shortageFromPgError(rpcErr);
         movementErrors.push(`TRANSFER ${header.transfer_no}: ${rpcErr.message ?? 'movement apply failed'}`);
       }
-      /* Oversell retro-cost (0154) — the transfer just opened lots at the
-         DESTINATION. If that warehouse had a prior "ship anyway" DO whose short
-         units went out at RM0, retro-cost them from the arriving lots now. Until
-         2026-07-29 this ran ONLY on GRN post, so stock replenished by a transfer
-         left the earlier shipment at zero COGS forever (COE §2). Best-effort:
-         never rolls the transfer back. Only on a clean apply — a failed RPC
-         rolled the whole transfer back, so no lot exists to draw on. */
       if (!rpcErr) {
         await reconcileUncostedAfterIn(
           db.unscoped(
@@ -535,9 +408,6 @@ async function writeTransferMovements(
       movementErrors.push(`TRANSFER ${header.transfer_no}: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
-  /* Stock Transfer = net-zero across warehouses, but B2C allocation sums all
-     warehouses anyway so the totals don't change. Still re-walk in case any
-     row failed (partial transfer) and the bucket has actually shifted. */
   try {
     const { queueAllocationRecompute } = await import('../lib/stock-allocation-job');
     await queueAllocationRecompute(db.unscoped(
@@ -547,11 +417,6 @@ async function writeTransferMovements(
   return { errors: movementErrors, shortage };
 }
 
-// ── Create + auto-post ────────────────────────────────────────────────
-// body: { fromWarehouseId, toWarehouseId, transferDate?, notes?,
-//         items: [{ itemCode, productName?, variantKey?, qty, notes? }] }
-// PR-DRAFT-removal: row is inserted as POSTED and inventory_movements
-// are written inline. No separate /post call needed.
 stockTransfers.post('/', async (c) => {
   /* company-scope: the only by-id write here is the ROLLBACK — the header this
      handler inserted moments earlier is deleted when the child insert fails.
@@ -595,10 +460,6 @@ stockTransfers.post('/', async (c) => {
   if (whErr) return c.json({ error: 'warehouse_check_failed', reason: whErr.message }, 500);
   if ((ownWhs ?? []).length !== wanted.length) return c.json(NOT_THIS_COMPANY, 404);
 
-  /* Shape the lines BEFORE the header exists (a bad line used to throw after the
-     header insert and leave an orphan), then refuse a line the SOURCE warehouse
-     cannot cover — see lib/stock-transfer-availability.ts. Nothing is written yet,
-     so a refusal leaves no document, number or movement behind. */
   type LineIn = { item_code: string; product_name: string | null; variant_key: string; qty: number; notes: string | null };
   let lineIns: LineIn[];
   try {
@@ -609,8 +470,6 @@ stockTransfers.post('/', async (c) => {
       return {
         item_code: String(it.itemCode),
         product_name: (it.productName as string | undefined) ?? null,
-        // Variant bucket so the OUT@from / IN@to movements consume + re-open the
-        // matching FIFO batch. Omit / '' = unclassified (legacy behaviour).
         variant_key: (it.variantKey as string | undefined) ?? '',
         qty,
         notes: (it.notes as string | undefined) ?? null,
@@ -626,9 +485,6 @@ stockTransfers.post('/', async (c) => {
     if (shortages.length) return refuseWithoutWriting(c, insufficientStockBody(shortages, await warehouseLabel(db, c, fromWarehouseId)), 409);
   }
 
-  /* No `company_id` field here any more: the INSERT arm of the scoped builder
-     stamps it, through the same stampCompany this line used to inline — so it
-     cannot be dropped by a later edit to this object. */
   const headerInsert: Record<string, unknown> = {
     status:             'POSTED',
     posted_at:          new Date().toISOString(),
@@ -639,11 +495,6 @@ stockTransfers.post('/', async (c) => {
   };
   if (body.transferDate) headerInsert.transfer_date = body.transferDate;
 
-  /* Ask the audit sink BEFORE the header insert — the first write this handler
-     makes — because both audit rows below (the success one and the auto-cancel
-     one) are written after stock has already moved, so neither can honestly fail
-     there. One probe covers both: they share this entity and action, and by the
-     time either runs the choice between them is already made. */
   const pf = await assertAuditWritable(db.unscoped(
     'library hand-off: the audit sink takes the raw client and is told the company explicitly as companyId',
   ), { entityType: 'STOCK_TRANSFER', action: 'CREATE', companyId: activeCompanyId(c) });
@@ -681,18 +532,8 @@ stockTransfers.post('/', async (c) => {
     return c.json({ error: 'lines_insert_failed', reason: lErr.message }, 500);
   }
 
-  // Write inventory movements (paired OUT/IN) inline.
   const { errors: movementErrors, shortage: raceShortage } = await writeTransferMovements(db, header, user.id, activeCompanyId(c) ?? null, c);
 
-  /* If the movement apply failed, the transfer did NOT complete — and because
-     fn_stock_transfer_apply is atomic, NOTHING moved (both warehouses are
-     untouched, no compensation needed). Auto-cancel the header so it can't
-     masquerade as a posted transfer, and return a non-201 so the UI surfaces
-     the failure instead of silently treating it as success. */
-  /* Recorded on BOTH outcomes, with the status snapshot telling them apart. The
-     auto-cancel path below is the one a reader most needs in the history: stock
-     was touched, the transfer did not complete, and the header now says
-     CANCELLED with no other trace of why. */
   const transferChanges = compactChanges([
     fieldChange('fromWarehouseId', null, fromWarehouseId),
     fieldChange('toWarehouseId', null, toWarehouseId),
@@ -721,8 +562,6 @@ stockTransfers.post('/', async (c) => {
       note: `Auto-cancelled — movements failed: ${movementErrors.join('; ')}`,
       fieldChanges: transferChanges,
     });
-    /* Another transfer emptied the bucket between the check above and the write:
-       the same plain refusal, not a raw movement error. Nothing moved (atomic). */
     if (raceShortage) {
       return c.json({ ...insufficientStockBody([raceShortage], await warehouseLabel(db, c, fromWarehouseId)), id: header.id, status: 'CANCELLED' }, 409);
     }
@@ -754,15 +593,6 @@ stockTransfers.post('/', async (c) => {
   }, 201);
 });
 
-// ── Cancel POSTED ─────────────────────────────────────────────────────
-// Cancel actually REVERSES the inter-warehouse movement: it posts an
-// opposite-direction movement per original row (IN@to → OUT@to, OUT@from →
-// IN@from) via reverseMovements, so stock flows back to the source warehouse
-// and the FIFO cost basis is restored. Variant-aware (reverseMovements buckets
-// by item_code + variant_key + warehouse). Idempotent two ways: the
-// status flip is gated POSTED→CANCELLED (the .neq guard returns no row on a
-// second call → 409), and reverseMovements itself skips buckets whose signed
-// net is already 0, so even a retry that slipped past the gate is a no-op.
 stockTransfers.patch('/:id/cancel', async (c) => {
   const db = scmDb(c);
   const user = c.get('user');
@@ -771,9 +601,6 @@ stockTransfers.patch('/:id/cancel', async (c) => {
   // Gate on the ACTIVE(=POSTED)→CANCELLED transition. Only the call that
   // actually flips the status proceeds to reverse — never on an already
   // CANCELLED row.
-  /* The BEFORE half of the audit pair. Read before the flip because afterwards
-     the prior status is unrecoverable, and it is exactly what a reader wants:
-     "this was POSTED and someone cancelled it". */
   /* Company scope. This handler was missed by the 2026-07-22 owner audit that
      scoped every sibling flow: the before-read and the CANCELLED flip were both
      id-only, so a caller in company A holding B's transfer UUID could cancel B's
@@ -812,9 +639,6 @@ stockTransfers.patch('/:id/cancel', async (c) => {
     .select('id, status, cancelled_at').maybeSingle();
   if (error) return c.json({ error: 'cancel_failed', reason: error.message }, 500);
   if (!data) {
-    /* D24 (#1126): already CANCELLED - finish the stock reversal if an earlier cancel left it short. reverseMovements
-       nets each bucket first and touches only what is not yet square, so on a transfer whose stock did come back
-       this moves nothing. Before, this answered 409 and a failed reversal could never be re-run. */
     if (String(beforeTransfer?.status ?? '').toUpperCase() !== 'CANCELLED') return c.json({ error: 'already_cancelled' }, 409);
     const again = await reverseMovements(db.unscoped(
       'library hand-off: reverseMovements resolves the rows to reverse from this document id, which the company-scoped read above already proved is ours',
@@ -840,20 +664,11 @@ stockTransfers.patch('/:id/cancel', async (c) => {
     });
   }
 
-  // Reverse the paired OUT/IN movements this transfer wrote. Best-effort,
-  // mirroring the post path: a failed reversal row is logged + reported, it
-  // does NOT roll back the CANCELLED status (audit-DLQ posture).
   const rev = await reverseMovements(db.unscoped(
     'library hand-off: reverseMovements resolves the rows to reverse from this document id, which the company-scoped flip directly above already proved is ours',
   ), 'STOCK_TRANSFER', id, user?.id ?? null);
-  // ok:false with failed:0 means the reversal could not even read its movements: the stock did not come back either.
   const revIncomplete = !rev.ok || rev.failed > 0;
 
-  /* One row covering the cancel AND its stock reversal — unlike the PV cancel,
-     which splits them, because here the reversal has no independent identity (no
-     JE number) and its counts only mean anything next to the cancel itself. A
-     partial reversal is the case worth surfacing: the header says CANCELLED but
-     stock did not fully come back. */
   await recordEntityAudit(db.unscoped(
     'library hand-off: the audit writer takes the raw client and is told the company explicitly as companyId',
   ), {
@@ -875,8 +690,6 @@ stockTransfers.patch('/:id/cancel', async (c) => {
     ]),
   });
 
-  // Net-zero across warehouses again — re-walk B2C stock allocation in case a
-  // partial reversal actually shifted a bucket.
   try {
     const { queueAllocationRecompute } = await import('../lib/stock-allocation-job');
     await queueAllocationRecompute(db.unscoped(
@@ -887,13 +700,10 @@ stockTransfers.patch('/:id/cancel', async (c) => {
   return c.json({
     transfer: data,
     reversal: { reversed: rev.reversed, skipped: rev.skipped, failed: rev.failed },
-    /* A list, like every other in-band failure field: the screen spreads it into lines, and a bare string came out
-       one character per line. */
     reversalErrors: revIncomplete ? [rev.reason ?? 'partial reversal'] : undefined,
   });
 });
 
-// ── Post → idempotent no-op (legacy compat) ───────────────────────────
 stockTransfers.patch('/:id/post', async (c) => {
   const db = scmDb(c);
   const id = c.req.param('id');

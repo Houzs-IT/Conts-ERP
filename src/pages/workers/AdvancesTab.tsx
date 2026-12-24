@@ -19,14 +19,6 @@ import type { PayrollPayload, PayrollLine, AdvanceView } from '../../../function
 import { DEPARTMENT_LABEL, departmentOf } from '../../../functions/_lib/hrFields';
 import { MonthSelect, monthName } from './PayrollTab';
 
-/* ------------------------------------------------------------------ *
- * HR > Employees > Advances: Hookka's Salary Advances. Money handed out
- * before payday, by month: three summary cards, a batch entry (tick
- * everyone, then fill the column of amounts), the list with inline edit,
- * and the payout listing HR counts the cash against. The payslip of the
- * advance's own month takes it back.
- * ------------------------------------------------------------------ */
-
 const keyOf = (l: PayrollLine): string => (l.employee.renovatorId ? `r:${l.employee.renovatorId}` : l.employee.cleanerId ? `c:${l.employee.cleanerId}` : `t:${l.employee.technicianId}`);
 const deptOf = (l: PayrollLine | undefined): string => (l ? DEPARTMENT_LABEL[departmentOf(l.employee)] : '');
 const day = (d: string): string => date(`${d}T12:00:00+08:00`);
@@ -47,7 +39,6 @@ export default function AdvancesTab() {
   const list = data?.advances ?? [];
   const lineById = useMemo(() => new Map((data?.lines ?? []).filter(l => l.employee.id).map(l => [l.employee.id, l])), [data]);
 
-  // One row per employee: the days they drew on and the total to hand out (Hookka's payout listing).
   const payout = useMemo<PayoutRow[]>(() => {
     const by = new Map<string, PayoutRow>();
     for (const a of list) {
@@ -69,7 +60,6 @@ export default function AdvancesTab() {
     ], [
       ...payout.map(r => [r.empNo, r.name, r.dept, r.items.length, r.items.map(a => `${a.date} ${rm2(a.amountSen)}`).join('; '),
         r.items.map(a => a.note).filter(Boolean).join('; '), r.totalSen]),
-      // A payout sheet without its own total is one somebody adds up by hand before counting the cash.
       ['', 'TOTAL', '', '', '', '', totalSen],
     ]);
   }
@@ -103,8 +93,6 @@ export default function AdvancesTab() {
   );
 }
 
-/** Record advances: one date for the batch, tick everyone, then fill the amounts. Picking one person is a batch of one,
- *  so there is no second path. Each row posts on its own; the ones that fail stay on screen with their amounts. */
 function BatchEntry({ lines, period, onDone }: { lines: PayrollLine[]; period: string; onDone: () => void }) {
   const toast = useToast();
   const today = todayMyt();
@@ -138,7 +126,6 @@ function BatchEntry({ lines, period, onDone }: { lines: PayrollLine[]; period: s
     const ok = ready.length - failed.length;
     if (ok > 0) toast({ tone: 'success', title: `${ok} ${ok === 1 ? 'advance' : 'advances'} recorded.`, body: `Taken back on the ${monthName(handedOn.slice(0, 7))} payslip.` });
     if (failed.length) {
-      // Money: say out loud which did not save, and keep them listed for a retry without re-keying.
       toast({ tone: 'critical', title: `Could not record ${failed.length}.`, body: `${failed.map(k => byKey.get(k)?.employee.name ?? k).join(', ')}. They are still listed.` });
       setPicked(failed);
     } else clear();

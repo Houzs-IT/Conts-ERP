@@ -1,5 +1,3 @@
-/* What the owner saw on a printed PO (5 Nov 2026): a long project ran past the page margin, and the page number stopped
-   short of it. Measured on the text as drawn, in the same way as document-print-layout.test.ts. */
 import { describe, expect, test, vi } from 'vitest';
 
 vi.mock('./sales-order-queries', async (orig) => ({

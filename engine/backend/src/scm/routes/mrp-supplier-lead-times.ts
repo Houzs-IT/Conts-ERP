@@ -1,26 +1,3 @@
-// ----------------------------------------------------------------------------
-// mrp-supplier-lead-times — the owner's MANUAL per-(supplier, category) lead
-// time (owner 2026-09-11). Backs the "Lead times" section on the supplier page.
-//
-// A row here REPLACES the (warehouse, category) base when the PO convert and the
-// MRP order-by hint resolve a line's lead days for THIS supplier + category —
-// highest priority (scm/lib/lead-time.ts). It is the same five fixed categories,
-// one non-negative integer each (days to order BEFORE the customer delivery
-// date), scoped per supplier and per company.
-//
-// A row's PRESENCE is the override; its ABSENCE means "use the base". So an
-// explicit 0 is a real override (order same-day) and DELETE — not "save 0" — is
-// how you clear one. Never write a 0 row for a category the owner did not set:
-// that would silently zero the base for that supplier.
-//
-// Endpoints (all mounted under scm.procurement.mrp; the two WRITES are ALSO
-// config-write gated — see the PUT note below, same as the base /mrp-lead-times):
-//   GET    /?supplierId=<uuid> — { leadTimes: { sofa: n|null, … } } for one
-//                                supplier; null = not overridden (base applies)
-//   PUT    /  — body { supplierId, category, leadDays } → upsert (config-write)
-//   DELETE /  — body { supplierId, category } → clear the override (config-write)
-// ----------------------------------------------------------------------------
-
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { supabaseAuth } from '../middleware/auth';
@@ -32,9 +9,6 @@ import type { Env, Variables } from '../env';
 export const mrpSupplierLeadTimes = new Hono<{ Bindings: Env; Variables: Variables }>();
 mrpSupplierLeadTimes.use('*', supabaseAuth);
 
-/* The five categories have ONE home — LEAD_CATEGORIES in lib/lead-time.ts, the
-   same list the resolver and the base table use. Imported, not re-declared, so
-   this route cannot drift from them (duplicatedDecisionGate). */
 const CATEGORIES = LEAD_CATEGORIES;
 type Category = LeadCategory;
 
@@ -50,8 +24,6 @@ const deleteSchema = z.object({
 
 type DbRow = { supplier_id: string; category: string; lead_days: number };
 
-// GET /?supplierId= — one supplier's 5-category bucket. A category the owner has
-// NOT overridden is null (the base applies), NOT 0 — the two are different facts.
 mrpSupplierLeadTimes.get('/', async (c) => {
   const supplierId = c.req.query('supplierId');
   if (!supplierId) return c.json({ error: 'supplier_id_required' }, 400);
@@ -77,15 +49,6 @@ mrpSupplierLeadTimes.get('/', async (c) => {
   return c.json({ leadTimes });
 });
 
-// PUT / — upsert one (supplier, category) override. Uniqueness is
-// (company_id, supplier_id, category).
-//
-// Config-write gated (canWriteScmConfig — flat `scm.config.write` OR the position
-// policy canWriteConfig flag, see houzs-perms.ts), like the base /mrp-lead-times
-// PUT. The /mrp-supplier-lead-times/* area guard is scm.procurement.mrp, which
-// falls through for a non-L2-configured caller (a flat scm.access holder), so the
-// coarse umbrella alone would let any SCM user rewrite overrides. GET stays open —
-// the supplier page reads the overrides.
 mrpSupplierLeadTimes.put('/', async (c) => {
   if (!canWriteScmConfig(c)) {
     return c.json({ error: 'forbidden', reason: 'missing_scm_config_write' }, 403);
@@ -112,10 +75,6 @@ mrpSupplierLeadTimes.put('/', async (c) => {
   return c.json({ ok: true, ...parsed.data });
 });
 
-// DELETE / — clear one override so the base applies again. The company_id +
-// supplier_id + category predicate is the whole tenant boundary on this write
-// (the SCM client is service-role and bypasses RLS). Config-write gated, same as
-// PUT above — a DELETE here is a master-data write like the upsert.
 mrpSupplierLeadTimes.delete('/', async (c) => {
   if (!canWriteScmConfig(c)) {
     return c.json({ error: 'forbidden', reason: 'missing_scm_config_write' }, 403);

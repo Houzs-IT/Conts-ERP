@@ -1,23 +1,3 @@
-// ----------------------------------------------------------------------------
-// SalesInvoiceNew — full-page Create Sales Invoice at /sales-invoices/new.
-//
-// An editable Create form, clone of DeliveryOrderNew (itself an SO-clone): the
-// same Customer / Invoice Info / Emergency / Address cards + SoLineCard list +
-// PaymentsTable in DRAFT mode.
-//
-// Prefill: when navigated with ?fromDo=<DO id>, it fetches the DO header +
-// items and seeds every field (debtor, salesperson/agent, address, phone, line
-// items with variants + prices) so the operator can review/edit before Saving
-// to create the invoice. Payments are NOT copied: the sales order is the one
-// place money is taken, and its ledger is shown read-only below. Without
-// ?fromDo it is a blank Create-Invoice form.
-//
-// On Save: POST /sales-invoices (header + items) — the server records revenue
-// (Dr Accounts Receivable / Cr Sales Revenue) on create — then replay the
-// payment drafts through POST /:id/payments before navigating to the new
-// invoice detail.
-// ----------------------------------------------------------------------------
-
 import { transferFromLabel } from '../../lib/convertScope';
 import { todayMyt } from '../../vendor/scm/lib/dates';
 import { contentKeyFor, outcomeOfError, unansweredSaveQuestion, useContentBoundIdempotencyKey } from '../../lib/idempotency';
@@ -94,12 +74,7 @@ export const SalesInvoiceNew = () => {
   const addPayment = useAddSalesInvoicePayment();
   const loc = useLocalities();
 
-  // Prefill source — the DO this invoice is being raised from (if any).
   const doDetail = useMfgDeliveryOrderDetail(fromDo);
-  /* `include` carries the salesperson already on the SOURCE document this one is
-     being raised from, so someone the onlySales narrowing hides is still named.
-     "(former staff)" below is then only reachable for a row that genuinely is
-     gone. Declared after the source query so the id is in scope. */
   const staffQ = usePickableStaff({
     onlySales: true,
     include: [(doDetail.data?.deliveryOrder as Record<string, unknown> | undefined)?.salesperson_id as string | undefined],
@@ -112,7 +87,6 @@ export const SalesInvoiceNew = () => {
   const buildingTypeOpts = optionsOrFallback('building_type', buildingTypeOptsQ.data);
   const relationshipOpts = optionsOrFallback('relationship', relationshipOptsQ.data);
 
-  // ── Customer ──
   const [debtorCode, setDebtorCode] = useState('');
   const [debtorName, setDebtorName] = useState('');
   const [phone, setPhone] = useState('');
@@ -121,7 +95,6 @@ export const SalesInvoiceNew = () => {
   const [customerType, setCustomerType] = useState('');
   const [customerSoNo, setCustomerSoNo] = useState('');
 
-  // ── Invoice info ──
   const [buildingType, setBuildingType] = useState('');
   const [venue, setVenue] = useState('');
   const [venueId, setVenueId] = useState('');
@@ -130,7 +103,6 @@ export const SalesInvoiceNew = () => {
   const [customerDeliveryDate, setCustomerDeliveryDate] = useState('');
   const [note, setNote] = useState('');
 
-  // ── Address ──
   const [address1, setAddress1] = useState('');
   const [address2, setAddress2] = useState('');
   const [state, setState] = useState('');
@@ -139,29 +111,19 @@ export const SalesInvoiceNew = () => {
   const [salesLocation, setSalesLocation] = useState('');
   const [branding, setBranding] = useState('');
 
-  // ── Provenance (Transfer From) — carried silently from the source DO so the
-  //    invoice keeps its SO reference, customer PO and free-text ref. ──
   const [soDocNo, setSoDocNo] = useState('');
   const [poDocNo, setPoDocNo] = useState('');
   const [ref, setRef] = useState('');
 
-  // ── Emergency ──
   const [emergencyName, setEmergencyName] = useState('');
   const [emergencyRel, setEmergencyRel] = useState('');
   const [emergencyPhone, setEmergencyPhone] = useState('');
 
-  // ── Items + payments ──
   const [lines, setLines] = useState<DraftLine[]>(() => [newLine()]);
   const [paymentDrafts, setPaymentDrafts] = useState<PaymentDraft[]>([]);
-  /* The source order's OWN collected payments (read-only) — shown so the operator
-     sees what already settles this invoice while transferring. #2681 applies it on
-     the CREATED invoice's detail; this is a preview that records nothing here. */
   const soPaymentsQ = useSalesOrderPayments(soDocNo || null);
   const [createdInvoice, setCreatedInvoice] = useState<{ id: string; number: string } | null>(null);
 
-  /* Prefill from the DO once its detail loads. Guarded so we only
-     seed once (when the form is still pristine) — re-fetches don't clobber
-     the operator's edits. */
   const [prefilled, setPrefilled] = useState(false);
   useEffect(() => {
     if (!fromDo || prefilled) return;
@@ -195,11 +157,6 @@ export const SalesInvoiceNew = () => {
     setEmergencyRel((doc.emergency_contact_relationship as string) ?? '');
     setEmergencyPhone((doc.emergency_contact_phone as string) ?? '');
 
-    // Line items. When we arrived from the DO→SI picker (fromPicks) the operator
-    // already chose specific lines + quantities — build from that stash, carrying
-    // each line's doItemId so the invoice stays linked to its DO line (the server's
-    // remaining-to-invoice tracking depends on it). Otherwise (plain ?fromDo) seed
-    // every DO line at its full quantity.
     type Stash = {
       doItemId: string; itemCode: string; itemGroup: string | null;
       description: string | null; uom: string | null; qty: number;
@@ -222,9 +179,6 @@ export const SalesInvoiceNew = () => {
         discountSen: Number(s.discountSen ?? 0),
         unitCostSen: Number(s.unitCostSen ?? 0),
         variants: (s.variants as Record<string, unknown>) ?? {},
-        /* Carry the DO line's delivery date onto the SI line; fall back to the DO
-           header's delivery date when the line has none (most DOs carry ONE
-           order-level date, not a per-line one — so this fills the column). */
         lineDeliveryDate: s.lineDeliveryDate ?? (doc.customer_delivery_date as string | null) ?? null,
       })));
       removeScmHandoff('siFromDoPicks');
@@ -253,9 +207,6 @@ export const SalesInvoiceNew = () => {
   const staffList = useMemo(() => (staffQ.data ?? []).filter((s) => s.active), [staffQ.data]);
 
   const locRows = useMemo(() => loc.data ?? [], [loc.data]);
-  /* Shared address cascade, BOTH directions (address-cascade.ts). Three atoms,
-     so each pick writes all three back — the raw setters keep the value just
-     chosen, which routing through the State picker's handler would clear. */
   const { cities, postcodes } = useAddressCascade(locRows, state, city);
   const applyTriple = (next: { state: string; city: string; postcode: string }) => {
     setState(next.state); setCity(next.city); setPostcode(next.postcode);
@@ -276,9 +227,6 @@ export const SalesInvoiceNew = () => {
 
   const canSave = debtorName.trim().length > 0;
 
-  /* Unsaved fields kept in this browser (lib/formDraft.ts), offered back after a reload. What the form shows only:
-     payment rows (their slips cannot be kept), photos not yet uploaded and the source DO's hidden references stay
-     out. Each line keeps the cost it was picked with, which the save sends. */
   const draftValue = {
     debtorCode, debtorName, phone, email, salespersonId, customerType, customerSoNo,
     buildingType, venue, venueId, invoiceDate, dueDate, customerDeliveryDate, note,
@@ -431,9 +379,6 @@ export const SalesInvoiceNew = () => {
         onSuccess: async (res: { id: string; invoiceNumber: string; priceWarningMessage?: string; revenue?: { reason?: string } }) => {
           siKeys.settle('succeeded');
           draft.clear();
-          /* A DRAFT invoice cannot take payments yet (the server 409s a draft
-             payment). Skip the payment flush — the operator records payments
-             after confirming on the detail page. */
           const intents = asDraft ? [] : paymentIntents();
           const staged = intents.length === 0 || writePaymentRetryHandoff('si', res.id, intents);
           const { failedDrafts } = staged
@@ -450,25 +395,13 @@ export const SalesInvoiceNew = () => {
               tone: 'error',
             });
           }
-          /* Price differs from the price agreed on the order (server-side
-             comparison against the source DO line, which carries the SO's
-             agreed price). ADVISORY, never a block — the selling price is the
-             operator's to author (Commander 2026-05-29), so this states the
-             discrepancy and gets out of the way. Not tone:'error': nothing
-             failed, and the invoice was created. */
           if (res.priceWarningMessage) {
             await notify({
               title: `Invoice ${res.invoiceNumber} was created, but a price does not match the order.`,
               body: res.priceWarningMessage,
             });
           }
-          /* THE ACCOUNTS MAY HAVE IT WITHOUT ALL OF IT — an invoice raised
-             from a delivery order is TRANSFERRED into AutoCount, and the
-             transfer route applies a narrower set of header fields than an edit
-             does. Said before either exit, so the early return below cannot
-             swallow it. Never blocks: the invoice exists. */
           await notifyAcNotSent(notify, res, 'Invoice');
-          /* Issued, but its revenue did not reach the ledger: said here, or finance finds out at month end. */
           if (res.revenue?.reason) {
             await notify({
               title: `Invoice ${res.invoiceNumber} was created, but it is not in the ledger yet.`,
@@ -508,7 +441,6 @@ export const SalesInvoiceNew = () => {
           : undefined}
         actions={
           <div className={styles.actions}>
-            {/* Pull lines from a Delivery Order — mirrors the purchase-side New forms. */}
             {!createdInvoice && (
               <Button variant="ghost" size="md" onClick={() => navigate('/scm/sales-invoices/from-do')}>
                 <ArrowRightLeft {...ICON} /> {transferFromLabel('do')}
@@ -549,7 +481,6 @@ export const SalesInvoiceNew = () => {
         </div>
       )}
 
-      {/* ── CUSTOMER ── */}
       <section className={styles.card}>
         <header className={styles.cardHeader}><h2 className={styles.cardTitle}>Customer</h2></header>
         <div className={styles.cardBody}>
@@ -599,7 +530,6 @@ export const SalesInvoiceNew = () => {
         </div>
       </section>
 
-      {/* ── INVOICE INFO ── */}
       <section className={styles.card}>
         <header className={styles.cardHeader}><h2 className={styles.cardTitle}>Invoice info</h2></header>
         <div className={styles.cardBody}>
@@ -640,7 +570,6 @@ export const SalesInvoiceNew = () => {
         </div>
       </section>
 
-      {/* ── EMERGENCY CONTACT ── */}
       <section className={styles.card}>
         <header className={styles.cardHeader}>
           <h2 className={styles.cardTitle}>Emergency contact</h2>
@@ -673,7 +602,6 @@ export const SalesInvoiceNew = () => {
         </div>
       </section>
 
-      {/* ── BILLING / DELIVERY ADDRESS ── */}
       <section className={styles.card}>
         <header className={styles.cardHeader}><h2 className={styles.cardTitle}>Billing / delivery address</h2></header>
         <div className={styles.cardBody}>
@@ -686,7 +614,6 @@ export const SalesInvoiceNew = () => {
               <span className={styles.fieldLabel}>{ADDRESS_LINE_2_LABEL}</span>
               <input className={styles.fieldInput} value={address2} onChange={(e) => setAddress2(e.target.value)} placeholder={ADDRESS_LINE_2_PLACEHOLDER} />
             </label>
-            {/* Owner spec 2026-07-23 — StatePicker (MY-default, click Others for CN/SG, Search). Same shared component as Warehouse / Supplier / Venue / MobileNewSO / SalesOrderNew. No `(legacy)` sneak-through, no free-text fallback. */}
             <label className={styles.field}>
               <span className={styles.fieldLabel}>State</span>
               <StatePicker
@@ -720,7 +647,6 @@ export const SalesInvoiceNew = () => {
         </div>
       </section>
 
-      {/* ── LINE ITEMS ── */}
       <section className={styles.card}>
         <header className={styles.cardHeader}><h2 className={styles.cardTitle}>Line items ({lines.length})</h2></header>
         <div className={styles.cardBody} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
@@ -732,14 +658,6 @@ export const SalesInvoiceNew = () => {
               onChange={(patch) => updateLine(line.rid, patch)}
               onRemove={() => dropLine(line.rid)}
               canRemove={lines.length > 1}
-              /* Downstream document: the items were already specified on the
-              originating order and their variants ride in with them, so they
-              are NOT re-required here. Same rule DeliveryOrderNewV2 states
-              for the DO. Verified 2026-08-13: this document's server does no
-              variant enforcement at all (findIncompleteVariantLines appears
-              0 times in its route), so the default `= true` was pure
-              client-side invention - a red ring and a ` *` for a field the
-              backend never asked for. */
               variantsRequired={false}
               seedSofaLegDefault={false}
             />
@@ -778,7 +696,6 @@ export const SalesInvoiceNew = () => {
         </section>
       )}
 
-      {/* ── PAYMENTS (shared draft-mode ledger) ── */}
       <PaymentsTable
         docNo={null}
         payments={paymentDrafts}

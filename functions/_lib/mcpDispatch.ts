@@ -35,7 +35,6 @@ export async function dispatchRequest(request: Request, env: Env, waitUntil: (p:
     if (used) return fail('INTERNAL', 'The request was answered twice.', 500);
     used = true;
     const req = input === undefined ? request : typeof input === 'string' ? new Request(new URL(input, request.url), init) : input;
-    // The middleware may hand on a new request (the connector's own, with its cookie): gated again where it lands.
     const again = landingRefusal(req);
     if (again) return again;
     const path = new URL(req.url).pathname;
@@ -56,5 +55,4 @@ export async function dispatchRequest(request: Request, env: Env, waitUntil: (p:
   }
 }
 
-/** The reads' name for it. */
 export const dispatchGet = dispatchRequest;

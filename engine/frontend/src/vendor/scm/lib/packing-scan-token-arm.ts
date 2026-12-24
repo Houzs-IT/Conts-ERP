@@ -16,7 +16,6 @@ import { authedFetch } from './authed-fetch';
 // wrong document.
 // ----------------------------------------------------------------------------
 
-/** The run's public scan token, or `null` when it could not be obtained. */
 export async function armPackingScanToken(tripId: string): Promise<string | null> {
   if (!tripId) return null;
   try {
@@ -25,7 +24,6 @@ export async function armPackingScanToken(tripId: string): Promise<string | null
     );
     return scanToken ?? null;
   } catch {
-    /* Never block a print on the QR. The operator asked for the sheet. */
     return null;
   }
 }

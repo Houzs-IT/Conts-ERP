@@ -1,5 +1,3 @@
-// node --test src/lib/guestDocumentPdfFile.test.mjs. The issued Invoice / Official Receipt as a real PDF (live test,
-// 14 Dec 2026: get_pdf answered a guest document with HTML). Synthetic snapshot only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';

@@ -1,8 +1,3 @@
-// A booking from a booking site reaches its owner statement (functions/_lib/channexBookingSync.ts sets collected_revenue).
-// Feeds one Airbnb booking and one change to it through the real booking sync, with Channex's answers stubbed, then
-// builds that unit's month with the owner-statement rules. Throwaway database only:
-//   1. PORT=55461 node scripts/dev-pglite.mjs            (leave it running)
-//   2. npx tsx scripts/api-checks/channex-collected-revenue.mjs [postgres://pos_app:local@127.0.0.1:55461/postgres]
 import { all, run } from '../../functions/_lib/db.ts';
 import { processChannexBookingFeed } from '../../functions/_lib/channexBookingSync.ts';
 import { loadInputs, computeMonth, statementSettings } from '../../functions/_lib/ownerStatement.ts';
@@ -12,12 +7,10 @@ if (!/@(127\.0\.0\.1|localhost):/.test(url)) { console.error('Refused: local dat
 let fails = 0;
 const check = (name, ok, detail = '') => { if (!ok) fails++; console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${ok ? '' : ` :: ${detail}`}`); };
 
-// The app's own database helper throughout: PGlite takes one connection at a time.
 const env = { HYPERDRIVE: { connectionString: url }, CHANNEX_API_KEY: 'stub', CHANNEX_BASE_URL: 'http://channex.stub' };
 const [unit] = await all(env, 'SELECT id FROM units WHERE owner_id IS NOT NULL ORDER BY unit_number LIMIT 1');
 await run(env, "UPDATE units SET channex_property_id = 'cx-prop-test', channex_room_type_id = 'cx-room-test', channex_rate_plan_id = 'cx-rate-test' WHERE id = ?", unit.id);
 
-// What Channex would send: Airbnb's amount is the host payout; the host fee is in the notes (channexAmounts.ts).
 let feed = [];
 const revision = (id, checkOut, payout, fee) => ({ id, attributes: {
   booking_id: 'cx-booking-test', property_id: 'cx-prop-test', status: 'new', ota_name: 'AirBNB', ota_reservation_code: 'HMTEST01',
@@ -36,7 +29,6 @@ globalThis.fetch = async (input, init) => {
 
 const reservation = async () => (await all(env, "SELECT gross_booking_value, channel_fee, collected_revenue, state FROM reservations WHERE channex_booking_id = 'cx-booking-test'"))[0];
 const marchIncome = async () => {
-  // loadInputs asks for four things at once; PGlite serves one connection at a time, so they queue here.
   let chain = Promise.resolve();
   const q = (text, ...args) => { const p = chain.then(() => all(env, text, ...args)); chain = p.catch(() => {}); return p; };
   const settings = await statementSettings(q);

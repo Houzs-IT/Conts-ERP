@@ -23,13 +23,10 @@
 // screens and false on the fifth.
 // ---------------------------------------------------------------------------
 
-/** The caller's visibility, taken from positionPolicy — not re-derived here. */
 export interface AssistantScope {
-  /** Wildcard/owner. Sees everything; still passes through the same code path. */
   wildcard?: boolean;
   canSeeMargin: boolean;
   canSeeCommission: boolean;
-  /** 'all' = whole company, 'own_downline' = their own reporting line only. */
   orderScope: 'all' | 'own_downline' | 'own';
 }
 
@@ -58,14 +55,6 @@ export const ASSISTANT_DENIED_POSITIONS: ReadonlySet<string> = new Set([
   'helper',
   'storekeeper',
   'storekeeper supervisor',
-  /* SALES — owner 2026-07-19: "我説的是吧assistant從sales 那邊移除先"
-   * ("remove the Assistant from Sales first"). All four Sales-Department
-   * positions on the live positions table, exact normalised names —
-   * owner-confirmed 2026-07-19.
-   *
-   * NOT about CS. There is no CS department and no CS position in this system;
-   * the only "CS" is an AI agent in the Agent Console (services/agents/
-   * cs-agent.ts), a different feature, untouched. */
   'sales director',
   'sales manager',
   'sales executive',
@@ -226,10 +215,7 @@ export function scopeForUser(
  *  to. Gated wholesale, because redacting the numbers out of a receivables brief
  *  leaves a brief about nothing. */
 const CAPABILITY_REQUIREMENTS: Record<string, (s: AssistantScope) => boolean> = {
-  // "Who owes us money" is a finance view. Margin visibility is the existing proxy
-  // for finance-grade access in positionPolicy.
   receivables: (s) => s.canSeeMargin,
-  // Commercial intelligence IS margin + per-salesperson performance.
   sales_intel: (s) => s.canSeeMargin || s.canSeeCommission,
 };
 
@@ -246,9 +232,6 @@ const CAPABILITY_REQUIREMENTS: Record<string, (s: AssistantScope) => boolean> = 
 const MARGIN_KEYS = /(margin|gross_?profit|grossProfit|profit|cost_?centi|costSen|unit_?cost|unitCost|landed_?cost|markup)/i;
 const COMMISSION_KEYS = /(commission|payout|incentive)/i;
 
-/** Value substituted for a redacted number — visible, not silently dropped, so an
- *  answer built on it can say "hidden" rather than "zero". A missing key would let
- *  the model treat the figure as absent and reason as if it were nil. */
 export const REDACTED = '[hidden for your role]';
 
 export function isCapabilityAllowed(key: string, scope: AssistantScope): boolean {
@@ -261,10 +244,6 @@ export function allowedCapabilityKeys(keys: readonly string[], scope: AssistantS
   return keys.filter((k) => isCapabilityAllowed(k, scope));
 }
 
-/**
- * Deep-redact a gathered payload in place-free fashion (returns a new value).
- * Arrays and nested objects are walked; scalars are returned as-is.
- */
 export function redactFacts<T>(facts: T, scope: AssistantScope): T {
   if (scope.wildcard) return facts;
   const hideMargin = !scope.canSeeMargin;
@@ -289,8 +268,6 @@ export function redactFacts<T>(facts: T, scope: AssistantScope): T {
   return walk(facts) as T;
 }
 
-/** A one-line note appended to the model's instructions so an answer built on a
- *  redacted payload says so, instead of quietly reporting less than it knows. */
 export function scopeNote(scope: AssistantScope): string | null {
   if (scope.wildcard) return null;
   const hidden: string[] = [];

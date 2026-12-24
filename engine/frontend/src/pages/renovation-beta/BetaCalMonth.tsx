@@ -1,6 +1,3 @@
-/* Calendar > Calendar: the mockup's renderCal. A month grid with deadline and event chips, the legend, "+ Add work"
-   and the side list ("Coming up", or the picked day). */
-
 import type { CSSProperties, ReactElement, ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { BETA, BETA_CHIP, GLASS, PILL_GLASS, PILL_MAIN, TONES } from "./renovationBetaTheme";
@@ -48,8 +45,6 @@ function DeadlineChip({ x, who }: { x: DueItem; who: Viewing }): ReactElement {
   );
 }
 
-/* The project is named on the chip, as on a deadline chip: before, two bookings on one day read the same and only the
-   side list said which unit each was for. */
 function EventChip({ e, who, project }: { e: CalEvent; who: Viewing; project: string }): ReactElement {
   const [ink, bg] = e.done ? BETA_CHIP.meet : BETA_CHIP[groupOf(e.type)];
   const text = `${e.t ? `${e.t} ` : ""}${e.note || typeLabel(e.type)}${project ? ` · ${project}` : ""}`;
@@ -67,7 +62,6 @@ export function BetaCalMonth({ m, who, view, selDay, onPrev, onNext, onToday, on
   const monthName = MONTHS[view.m];
   const arrow: CSSProperties = { ...PILL_GLASS, width: 40, height: 40, cursor: "pointer", fontSize: 16 };
   const first = m.people[0];
-  /* A phone fits the seven days on the screen: each day shows coloured dots, and a tap lists that day below the month. */
   const phone = useIsPhone();
   const cellH = phone ? 52 : 118;
 

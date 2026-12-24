@@ -11,13 +11,11 @@ type Db = { q<T = Record<string, unknown>>(text: string, params?: readonly unkno
 
 export type AdvanceKind = 'RENOVATION' | 'INHOUSE_RENOVATION';
 
-/** The parent each kind's advance sub-accounts sit under. */
 export const ADVANCE_PARENT: Record<AdvanceKind, { code: string; label: string }> = {
   RENOVATION: { code: '480-0000', label: 'renovation (Dream Crafter)' },
   INHOUSE_RENOVATION: { code: '481-0000', label: 'inhouse renovation (The Conts)' },
 };
 
-/** The letter of an advance code: the project name's first letter or digit, upper case; a digit (or nothing) is 0. */
 export function projectLetter(name: string): string {
   const first = name.trim().toUpperCase().match(/[A-Z0-9]/)?.[0] ?? '0';
   return /[0-9]/.test(first) ? '0' : first;
@@ -35,13 +33,9 @@ export async function advanceParent(db: Db, companyId: number, kind: AdvanceKind
   return row;
 }
 
-/** Open the project's advance sub-account and return its code: parent prefix + the project's letter + the next running
-    number (three digits at least, unbounded), named after the project, its type and section copied from the parent.
-    A code taken a moment ago is skipped and the next tried, so the transaction never aborts on a clash. */
 export async function openAdvanceAccountSql(db: Db, companyId: number, p: { kind: AdvanceKind; projectName: string }): Promise<string> {
   const parent = ADVANCE_PARENT[p.kind];
   const row = await advanceParent(db, companyId, p.kind);
-  /* Project names often carry a leading "SO - " (chew, 30 Oct 2026): not part of the project's letter or name. */
   const name = p.projectName.trim().replace(/^so\s*-\s*/i, '').trim();
   if (!name) throw refuse(422, 'no_project_name', 'The project has no name to open its advance account with.');
   const prefix3 = parent.code.slice(0, 3);

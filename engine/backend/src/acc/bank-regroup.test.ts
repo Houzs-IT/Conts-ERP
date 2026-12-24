@@ -1,12 +1,3 @@
-/* A statement uploaded before 2026-10-15 holds Maybank's gross-and-fee pair as
-   two rows (owner: 这一笔RM4048.00是要扣RM18.22的). bank-regroup writes them
-   into the shape the upload now writes: one credit row with the net and the
-   charge, decided against today's reports; no fee row. Pinned here:
-     • the plan finds exactly 2990's pair and decides it PAYOUT for report 96;
-     • the write joins it, removes the fee row and keeps the statement's count;
-     • rows somebody decided, rows already joined and repeats are left alone;
-     • a closed month refuses before anything moves. */
-
 /* eslint-disable no-restricted-syntax -- the fake database is untyped: its rows are handed to the code under test `as never`, as Houzs wrote this test */
 import { describe, expect, it } from 'vitest';
 import { fakeSb, type Row } from '../scm/lib/fake-postgrest';
@@ -27,7 +18,6 @@ const row = (id: number, lineNo: number, over: Partial<StoredLine> & Row = {}): 
   state: 'OPEN', kind: 'OTHER', note: null, acquirer_code: null, trading_date: null, merchant_no: null,
   matched_batch_id: null, split: null, posted_je_no: null, ...over,
 });
-/* Production's statement 15 on 2026-10-15, cut down to the pair and its neighbours. */
 const ROWS = (): Row[] => [
   row(365, 10, { amount_sen: -500000, description: 'CIB Instant Transfer', reference: null }),
   row(366, 11, { amount_sen: 404800, kind: 'PAYOUT_UNSURE', acquirer_code: 'MBB', merchant_no: '2649949', note: 'MBB paid RM 4,048.00, and no single report of theirs is owed that.' }),

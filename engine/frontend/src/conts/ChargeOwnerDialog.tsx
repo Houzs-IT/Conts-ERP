@@ -1,16 +1,3 @@
-// Conts only (not part of Houzs's code): Charge owner on a payment finance made itself, from Maintenance spend's
-// "Paid by finance" (chew, 4 Dec 2026: "那边他们会计算要 charge 多少，或者说直接fully cover by owner"; backend
-// conts/finance-payments.ts, migration 0440). Finance chooses which units' owners pay how much; one payment for
-// several units is split between them. The owners may pay more than the payment, a markup (chew: "这个我要可以markup",
-// migration 0444): the dialog shows it, and how much it is on top of the payment. Each charge says where it goes on the
-// owner's statement ("每笔让财务自己选"): O2, the owner's alone after the split (the default), or Add. ded., shared
-// before the split. The statement lists an O2 charge with what was paid for, and an Add. ded. only as "Additional
-// Deduction" ("O2可以list， deduction 不要detail"); the dialog says so. Nothing is charged until Save.
-// The payment opens from its row with a double-click, laid out as a document: the payment, who pays, then what the
-// owners and the company bear ("做好看整齐，要可以双击点开"). Anyone who may not charge owners sees it without the editing.
-// A payment no owner is charged for yet opens with the whole of it on its own unit, as O2, the amount picked so a
-// figure typed replaces it ("那个amount 可以让他自动填吗，就是我点开时"); not when an owner pays the request back. That
-// is what Owner pays all did, so the button is gone (chew: "拿掉").
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { Modal } from "../vendor/scm/components/Modal";
@@ -23,7 +10,6 @@ import { monthName } from "./months";
 import { UnitPicker } from "./Pickers";
 
 export type Placement = "o2" | "deduction";
-/** Where a charge goes on the owner's statement, in the statement's own words. */
 export const PLACEMENT: Record<Placement, string> = {
   o2: "O2: the owner's alone, after the split",
   deduction: "Add. ded.: before the split, shared",
@@ -41,13 +27,10 @@ export type FinanceRow = {
   requestRecoveries: Array<{ unitId: string; unitLabel: string | null; amountSen: number; charged: boolean }>;
   charges: FinanceCharge[];
 };
-/** A payment's document, in words. */
 export const SOURCE: Record<FinanceSource, string> = { PV: "Payment voucher", API: "AP invoice", ACJ: "AutoCount" };
 
-/** What a payment's owners are charged, in sen. */
 export const chargedOf = (r: FinanceRow): number => r.charges.reduce((n, c) => n + c.amountSen, 0);
 
-/** Where a payment stands with its owners, one word for the list and the payment. */
 export type ChargeState = "none" | "all" | "part" | "request" | "reversed";
 export function chargeState(r: FinanceRow): ChargeState {
   if (r.reversed) return "reversed";
@@ -67,7 +50,6 @@ export function ChargeBadge({ row }: { row: FinanceRow }) {
   return <Badge tone={s.tone} size="sm" caseless title={s.about}>{s.label}</Badge>;
 }
 
-/** RM typed by hand, in sen ("1,234.5" is 123450); null when it is not an amount. */
 export function senOf(text: string): number | null {
   const t = text.replace(/[,\s]/g, "").replace(/^RM/i, "");
   if (!/^\d+(\.\d{0,2})?$/.test(t)) return null;
@@ -91,7 +73,6 @@ export function checkCharges(drafts: Array<Omit<Draft, "key">>, paidBack: Map<st
     else if (paidBack.has(d.unitId)) problem ??= `${paidBack.get(d.unitId)}'s owner already pays this back on the payment request.`;
     if (d.unitId && sen != null && sen > 0) charges.push({ unitId: d.unitId, amountSen: sen, placement: d.placement });
   }
-  /* More than the payment in all is a markup, and allowed (0444). */
   const totalSen = charges.reduce((n, c) => n + c.amountSen, 0);
   return { charges: problem ? [] : charges, totalSen, problem };
 }
@@ -110,10 +91,8 @@ const toggleButton = (on: boolean, first: boolean): CSSProperties => ({
   padding: "5px 12px", border: 0, borderLeft: first ? 0 : "1px solid var(--line-strong)", cursor: "pointer", whiteSpace: "nowrap",
   fontSize: "var(--fs-12)", fontWeight: 600, background: on ? "var(--c-ink)" : "transparent", color: on ? "var(--c-paper)" : MUTED,
 });
-/** A line under the one before it, but not under the table's head. */
 const ruled = (i: number): CSSProperties => (i > 0 ? { borderTop: "1px solid var(--line)" } : {});
 
-/** The payment, as its document has it. */
 function PaymentPanel({ row }: { row: FinanceRow }) {
   const facts: Array<[string, string]> = [["Date", row.date], ["Paid to", row.paidTo ?? "—"], ["Booked on", row.unitLabel ?? "—"]];
   return (
@@ -130,7 +109,6 @@ function PaymentPanel({ row }: { row: FinanceRow }) {
           </span>
         </div>
       </div>
-      {/* Each as wide as it needs, so a unit or a payee is not cut short; they wrap on a narrow screen. */}
       <dl style={{ display: "flex", flexWrap: "wrap", gap: "8px 32px", margin: 0 }}>
         {facts.map(([k, v]) => (
           <div key={k} style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0, maxWidth: k === "Paid to" ? 320 : "100%" }}>
@@ -143,7 +121,6 @@ function PaymentPanel({ row }: { row: FinanceRow }) {
   );
 }
 
-/** The dialog's head: what it does, the payment's number, and its document and journal entry. */
 function Title({ doing, row }: { doing: string | null; row: FinanceRow }) {
   return (
     <span>
@@ -160,7 +137,6 @@ function RequestNote({ row }: { row: FinanceRow }) {
   return <p style={note}>{`The payment request behind it already has ${who} pay it back: that owner is not charged again here.`}</p>;
 }
 
-/** What the owners are charged, as saved. */
 function ChargesTable({ charges }: { charges: FinanceCharge[] }) {
   if (!charges.length) return <p style={{ ...note, fontSize: "var(--fs-13)" }}>No owner is charged for this payment.</p>;
   return (
@@ -189,7 +165,6 @@ function ChargesTable({ charges }: { charges: FinanceCharge[] }) {
   );
 }
 
-/** O2 or Add. ded., both in sight. */
 function PlacementToggle({ value, onChange, label }: { value: Placement; onChange: (p: Placement) => void; label: string }) {
   return (
     <div role="radiogroup" aria-label={label} style={toggle}>
@@ -203,11 +178,9 @@ function PlacementToggle({ value, onChange, label }: { value: Placement; onChang
   );
 }
 
-/** "+50%", "+15.4%": a markup on top of the payment. */
 export const markupPercent = (markupSen: number, paymentSen: number): string | null =>
   paymentSen > 0 ? `+${Math.round((markupSen / paymentSen) * 1000) / 10}%` : null;
 
-/** The payment, what the owners pay, and what the company bears; when the owners pay more, the markup instead. */
 function Figures({ paymentSen, ownersSen }: { paymentSen: number; ownersSen: number }) {
   const markup = ownersSen - paymentSen;
   const figures: Array<[string, number, string | null]> = [
@@ -230,12 +203,10 @@ function Figures({ paymentSen, ownersSen }: { paymentSen: number; ownersSen: num
   );
 }
 
-/** `may`: this person may charge owners here now; `whyNot` says why not, when they may not. */
 export function ChargeOwnerDialog({ row, may, whyNot, onClose, onSaved }: {
   row: FinanceRow; may: boolean; whyNot?: string | null; onClose: () => void; onSaved: () => void;
 }) {
   const paidBack = new Map(row.requestRecoveries.map((x) => [x.unitId, x.unitLabel ?? "This unit"]));
-  /* The payment's own unit to start with, unless its owner already pays the request back. */
   const ownUnit = row.unitId && !paidBack.has(row.unitId) ? row.unitId : null;
   /* Nothing charged yet: the whole payment, filled in. Left empty when an owner already pays the request back, so a
      Save never charges a second owner for it unasked. */
@@ -247,9 +218,7 @@ export function ChargeOwnerDialog({ row, may, whyNot, onClose, onSaved }: {
   const [nextKey, setNextKey] = useState(start.length);
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  /* What is wrong shows once something is typed or chosen, not on opening. */
   const [touched, setTouched] = useState(false);
-  /* On opening, the first amount has the cursor, picked, so a figure typed replaces it. */
   const firstAmount = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (row.charges.length) return;
@@ -261,7 +230,6 @@ export function ChargeOwnerDialog({ row, may, whyNot, onClose, onSaved }: {
   const edit = (next: (ds: Draft[]) => Draft[]) => { setTouched(true); setProblem(null); setDrafts(next); };
   const change = (key: number, part: Partial<Draft>) => edit((ds) => ds.map((d) => (d.key === key ? { ...d, ...part } : d)));
   const add = () => { edit((ds) => [...ds, { key: nextKey, unitId: null, amount: "", placement: "o2" }]); setNextKey((k) => k + 1); };
-  /* An amount typed as "400" reads "400.00" once the field is left. */
   const tidy = (d: Draft) => { const sen = senOf(d.amount); if (sen != null && fmtSenPlain(sen) !== d.amount) change(d.key, { amount: fmtSenPlain(sen) }); };
   const save = async (charges: Wanted[]) => {
     setSaving(true);
@@ -279,7 +247,6 @@ export function ChargeOwnerDialog({ row, may, whyNot, onClose, onSaved }: {
   };
   const alert = (text: string | null) => text && <div role="alert" style={{ color: "var(--c-error)", fontSize: "var(--fs-13)" }}>{text}</div>;
 
-  /* Anyone who may not charge owners: the payment and its charges, nothing to change. */
   if (!may) {
     return (
       <Modal title={<Title doing={null} row={row} />} onClose={onClose} width="min(720px, 100%)" ariaLabel="Payment">

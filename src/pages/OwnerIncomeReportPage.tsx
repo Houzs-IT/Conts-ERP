@@ -8,12 +8,6 @@ import { parsePhone } from '../lib/phone';
 import { o2Label } from '../lib/o2Label';
 import { INCOME_TERM, contractTerm, operatorTerm, type IncomeKind } from '../lib/statementTerms';
 
-/** `/finance/statements/:id/report[?unit=|?view=owner]` — the Owner Income Report, laid out as the owner's own report:
- *  page 1 the unit's month (OWNER INCOME REPORT), page 2 its year to date. `view=owner` puts the owner's whole
- *  account first: every unit of the statement on one month page and one year-to-date page, then each unit. A4, printed by the browser:
- *  "Download PDF" opens the print dialog with Save as PDF. Rendered outside the app shell so nothing else prints.
- *  Letterhead and terms come from Settings (company.*, report.*). */
-
 interface Row { key: string; label: string; quantity: number | null; uom: string | null; price: number | null; amount: number }
 interface YearRow { month: string; label: string; gross: number | null; deductions: number | null; operator: number | null; net: number | null; source: string }
 export interface Unit {
@@ -22,7 +16,6 @@ export interface Unit {
   operatorShare: number; guarantee: number; topUp: number; fixedRent: number; payoutBeforeAdjustments: number;
   adjustments: { id: string; description: string; amount: number }[]; netPayout: number;
   year: YearRow[]; yearTotal: { gross: number; deductions: number; operator: number; net: number };
-  /** Package D (PS YGRR): the contract year's Guaranteed Rent Subsidy Tracker (functions/_lib/grrTracker.ts), for page 1 and page 3. */
   grr?: { fromMonth: string; toMonth: string; refNo: string; cumulative: number; receivedToDate: number;
     rows: { month: string; monthlyRental: number | null; grrMonthly: number; lastTotal: number | null; beforeGrr: number | null; owner: number | null; subsidy: number | null }[] };
 }
@@ -35,7 +28,6 @@ export interface Report {
 
 const MON = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 const MON_TITLE = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-/** 4,998.81; a deduction in brackets (397.12); nothing as '-'. */
 const money = (sen: number | null, opts: { brackets?: boolean; dash?: boolean } = {}) => {
   if (sen === null || (sen === 0 && opts.dash !== false)) return '-';
   const v = amount(Math.abs(sen));
@@ -43,9 +35,7 @@ const money = (sen: number | null, opts: { brackets?: boolean; dash?: boolean } 
 };
 const pct = (n: number) => `${Number(n.toFixed(2))}%`;
 const dayMonYear = (iso: string) => `${iso.slice(8, 10)}-${MON_TITLE[Number(iso.slice(5, 7)) - 1]}-${iso.slice(0, 4)}`;
-/** "No. 2" never splits across lines (the letterhead's address wraps as on the owner's report). */
 const keepNumbers = (text: string) => text.replace(/\b(No\.?)\s+(?=\d)/gi, '$1\u00a0');
-/** As the owner's report prints a phone: a Malaysian number as dialled at home (011-6133 3289), any other with its code. */
 export const printedPhone = (raw: string | null | undefined) => {
   const p = parsePhone(raw);
   if (!p?.possible) return (raw ?? '').trim();
@@ -64,7 +54,6 @@ export default function OwnerIncomeReportPage() {
   const r = data?.data;
   const choices = (unit ? all.data?.data.units : r?.units) ?? [];
 
-  // A4 is 210 mm (794 px) wide; on a phone the sheets are scaled to fit rather than scrolled sideways.
   const [scale, setScale] = useState(1);
   useEffect(() => {
     const fit = () => setScale(Math.min(1, (window.innerWidth - 32) / 794));
@@ -124,9 +113,6 @@ export default function OwnerIncomeReportPage() {
   );
 }
 
-/** `/finance/statements/print?ids=a,b,c` — several owner statements on one page (the Payouts list's "PDF statements"
- *  export): each statement as the By owner view lays it out, then "Download PDF" prints them all as one file. Months
- *  paid before Property OS have no unit figures and are listed instead, with their old statement link. */
 export function StatementsPrintPage() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
@@ -138,7 +124,6 @@ export function StatementsPrintPage() {
   useEffect(() => {
     let live = true;
     setReports([]); setFailed([]); setDone(0);
-    // Four at a time, in the order asked, so a long list does not fire a hundred requests at once.
     void (async () => {
       const out: (Report | null)[] = [];
       for (let i = 0; i < ids.length && live; i += 4) {
@@ -216,9 +201,6 @@ function Letterhead({ r }: { r: Report }) {
   );
 }
 
-/** The owner's details on the left, the report's on the right, row for row as on the owner's report: REF. NO. beside
- *  OWNER, DATE (or MONTH) beside UNIT, MONTHS beside TEL, TERMS beside EMAIL. `right` is indexed by left row; null
- *  leaves the place empty. TEL and EMAIL stand a little apart, as printed. */
 type Pair = [string, string] | null;
 function PartyRows({ left, right }: { left: [string, string][]; right: Pair[] }) {
   return (
@@ -280,13 +262,11 @@ function MonthPage({ r, u }: { r: Report; u: Unit }) {
             <tr className="oir-gap"><td><b>Net Income Before Deduct Management Fees</b></td><td /><td /><td /><td className="r">{money(u.net, { dash: false })}</td></tr>
             <tr><td><b>{operatorTerm(u.incomeKind, u.operatorPct ?? 0)}</b></td><td /><td /><td className="r">{u.incomeKind === 'fee' ? '' : pct(u.operatorPct ?? 0)}</td><td className="r">{money(-u.operatorShare, { dash: false })}</td></tr>
             {u.grr ? <>
-              {/* Package D, as finance's own statements print it (statementPdf.ts draws the same). */}
               <tr><td><b>Owner Share – This Month</b></td><td /><td /><td /><td className="r oir-box">{money(u.payoutBeforeAdjustments - u.topUp, { dash: false })}</td></tr>
               <tr className="oir-gap"><td><b>Cumulative GRR ({monthSpan(u.grr.fromMonth, r.period)})</b></td><td /><td /><td className="r">{money(u.grr.cumulative, { dash: false })}</td><td /></tr>
               <tr><td><b>Less: Owner Received To Date (incl. this month)</b></td><td /><td /><td className="r" style={{ borderBottom: '1.5px solid #000' }}>{money(-u.grr.receivedToDate, { dash: false })}</td><td /></tr>
               <tr><td><b>GRR Top-up Due to Owner</b></td><td /><td /><td /><td className="r">{money(u.topUp)}</td></tr>
             </> : u.topUp > 0 && <>
-              {/* Split + minimum topped up, as finance's report (statementPdf.ts draws the same). */}
               <tr><td /><td /><td /><td /><td className="r oir-box">{money(u.payoutBeforeAdjustments - u.topUp, { dash: false })}</td></tr>
               <tr className="oir-gap"><td><b>Operator Addition Payout Due to GRR</b></td><td /><td /><td className="r">{money(u.guarantee)}</td><td className="r">{money(u.topUp)}</td></tr>
             </>}
@@ -305,13 +285,11 @@ function MonthPage({ r, u }: { r: Report; u: Unit }) {
   );
 }
 
-/** 'Jun – Oct' (or 'Oct' alone): the months a cumulative figure covers. */
 const monthSpan = (from: string, to: string) => {
   const t = (m: string) => MON_TITLE[Number(m.slice(5, 7)) - 1];
   return from === to ? t(to) : `${t(from)} – ${t(to)}`;
 };
 
-/** Package D's third page: the contract year's Guaranteed Rent Subsidy Tracker (functions/_lib/grrTracker.ts). */
 function TrackerPage({ r, u }: { r: Report; u: Unit }) {
   const g = u.grr!;
   const yr = (m: string) => `${MON[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
@@ -372,7 +350,6 @@ function YearPage({ r, u }: { r: Report; u: Unit }) {
   );
 }
 
-/** By owner, page 1: every unit of the statement on one page, with the owner's total. */
 function OwnerMonthPage({ r }: { r: Report }) {
   const mon = MON[Number(r.period.slice(5, 7)) - 1];
   const sum = (f: (u: Unit) => number) => r.units.reduce((n, u) => n + f(u), 0);
@@ -419,7 +396,6 @@ function OwnerMonthPage({ r }: { r: Report }) {
   );
 }
 
-/** By owner, page 2: the year to date of all the units, month by month. */
 function OwnerYearPage({ r }: { r: Report }) {
   const year = r.period.slice(0, 4);
   const months = MON.map((label, i) => {

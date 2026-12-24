@@ -1,10 +1,3 @@
-// Revenue models (migration 0093): the five models in the statement engine (functions/_lib/ownerStatement.ts),
-// the backfill rule (functions/_lib/revenueModel.ts modelOf), contract history, and "Paid by" (only owner-paid
-// expenses reach the statement). Pure checks run with no database; with BIGDATA_PORT set (the local real-data
-// database from hostplatform-import.mjs --serve) it also checks the data, inside a transaction that is rolled back.
-//
-// Run: node scripts/api-checks/revenue-models.mjs
-//      BIGDATA_PORT=55493 node scripts/api-checks/revenue-models.mjs      (also against the local database)
 import { writeFileSync, mkdtempSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -36,7 +29,6 @@ const cost = (id, category, amount, day = '2026-09-15', description = category) 
 const month = (u, stays, costs, adj = []) => M.computeUnitMonth('2026-09', u, M.termsFor(u, 25), stays, costs, adj, 10000);
 const adds = m => m.gross - m.deductions === m.net && m.payoutBeforeAdjustments + m.adjustmentsTotal === m.netPayout;
 
-/* ---------- 1. The backfill rule: what each existing contract reads as ---------- */
 console.log('1. Backfill rule (modelOf)');
 check('GRR contract -> grr', M.modelOf({ contract_id: 'c', model: 'grr', minimum_guarantee: 0, package: 'Package C' }) === 'grr');
 check('GRR contract on Package D stays grr (the engine always paid it as rent)', M.modelOf({ contract_id: 'c', model: 'grr', package: 'Package D' }) === 'grr');
@@ -47,7 +39,6 @@ check('a chosen model wins', M.modelOf({ contract_id: 'c', revenue_model: 'long_
 check('no contract, GRR split -> grr', M.modelOf({ contract_id: null, split_kind: 'GRR — guaranteed rent', split_value: 300000 }) === 'grr');
 check('no contract, profit share -> management', M.modelOf({ contract_id: null, split_kind: 'Profit share', split_value: 75 }) === 'management');
 
-/* ---------- 2. Existing models give the same terms with or without the stored model ---------- */
 console.log('\n2. Stored revenue_model vs the rule: same terms');
 for (const [what, over, stored] of [
   ['management 75/25', { model: 'management', management_fee_pct: 25 }, 'management'],
@@ -59,7 +50,6 @@ for (const [what, over, stored] of [
   check(`${what}: identical`, keys.every(k => a[k] === b[k]), keys.map(k => `${k} ${a[k]}`).join(', '));
 }
 
-/* ---------- 3. Each model on one month ---------- */
 console.log('\n3. One month per model (September, 30 days)');
 const stays = [stay('2026-09-01', '2026-09-11', 300000), stay('2026-09-15', '2026-09-25', 400000)];
 const costs = [cost('e1', 'electricity', 30000), cost('c1', 'cleaning', 8000), cost('c2', 'cleaning', 8000), cost('i1', 'sewerage', 800, '2026-09-20', 'Indah Water')];
@@ -90,7 +80,6 @@ const costs = [cost('e1', 'electricity', 30000), cost('c1', 'cleaning', 8000), c
 {
   const u = unit({ revenue_model: 'long_term', grr_amount: 300000, management_fee_pct: 10, tenant_name: 'Tenant A' });
   const m = month(u, stays, costs);
-  // Its costs are the company's, none off the owner (owner, 19 Nov 2026: "long term 是我们自己出的").
   check('long_term: rent 3,000.00, no owner-paid costs off, 10% fee of the rent; bookings ignored',
     m.gross === 300000 && m.nights === 0 && m.deductions === 0 && m.operatorShare === 30000 && m.payoutBeforeAdjustments === 300000 - 30000 && adds(m) && M.hasActivity(m),
     `income ${rm(m.gross)} costs ${rm(m.deductions)} fee ${rm(m.operatorShare)} payout ${rm(m.payoutBeforeAdjustments)}`);
@@ -111,10 +100,8 @@ const costs = [cost('e1', 'electricity', 30000), cost('c1', 'cleaning', 8000), c
   check('long_term: no miscellaneous charge even if flagged', month({ ...u, contract_misc: 1 }, [], []).deductionGroups.find(g => g.category === 'misc').amount === 0);
 }
 
-/* ---------- 3b. A contract that ended for good (not renewed, 0450c) ---------- */
 console.log('\n3b. Not renewed: the rent stops at the end date (0450c)');
 {
-  // 8TH-A2907: a long-term let of RM 2,500.00 whose rent was paid until July (chew, 7 Dec 2026).
   const lt = unit({ revenue_model: 'long_term', grr_amount: 250000, management_fee_pct: 0, starts_on: '2024-11-01', ends_on: '2026-07-31' });
   const runsOn = month(lt, [], []);
   check('long_term ended in July, not marked: the rent runs on in September (owner, 19 Nov 2026)',
@@ -141,13 +128,11 @@ console.log('\n3b. Not renewed: the rent stops at the end date (0450c)');
   const july = M.computeUnitMonth('2026-07', { ...lt, not_renewed: 1 }, M.termsFor({ ...lt, not_renewed: 1 }, 25), [], [], [], 10000);
   check('long_term not renewed: July, its last month, keeps its whole rent', july.gross === 250000, `income ${rm(july.gross)}`);
   check('not renewed without an end date changes nothing', !M.termsFor({ ...lt, ends_on: null, not_renewed: 1 }, 25).notRenewed);
-  // October 2026 of 8TH-A2907: its income was locked with the rent before the contract was ended. A lock never changes.
   const ltDone = { ...lt, not_renewed: 1 };
   const lockedLt = M.computeUnitMonth('2026-10', ltDone, M.termsFor(ltDone, 25), [], [], [], 10000, { stays: [], rent: { rentExact: 250000, tenancyDays: 31 } });
   check('long_term not renewed: a month locked with its rent keeps it, and says so',
     lockedLt.gross === 250000 && lockedLt.warnings.some(w => /not renewed, but this month's income was locked with the rent in it/.test(w)) && !lockedLt.warnings.some(w => /so there is no rent/.test(w)),
     `income ${rm(lockedLt.gross)} :: ${lockedLt.warnings.join(' | ')}`);
-  // The Unit report reads a long-term let as GRR (unitReport.ts asTrading): the same locked month keeps the rent there too.
   const asGrr = { ...ltDone, revenue_model: 'grr' };
   const lockedGrr = M.computeUnitMonth('2026-10', asGrr, M.termsFor(asGrr, 25), [], [], [], 10000, { stays: [], rent: { rentExact: 250000, tenancyDays: 31 } });
   const openGrr = M.computeUnitMonth('2026-10', asGrr, M.termsFor(asGrr, 25), [], [], [], 10000);
@@ -174,15 +159,12 @@ console.log('\n3b. Not renewed: the rent stops at the end date (0450c)');
   check('an earlier contract keeps its not renewed (unitForMonth)', M.unitForMonth(hist, '2026-07').not_renewed === 1);
 }
 
-/* ---------- 3c. Listing management let by the month (0527) ---------- */
 console.log('\n3c. Listing management: the tenant\'s rent and the operator share of it (0527)');
 {
   const DEC = '2026-12';
-  // We collect: RM 4,000.00 a month at 5%, the tenant pays electricity and water. The owner collects: RM 3,000.00 at 10%.
   const ours = unit({ contract_id: 'm1', revenue_model: 'management', management_fee_pct: 5, grr_amount: 400000, contract_misc: 1, rent_collected_by: 'company', tenant_pays: 'electricity,water' });
   const theirs = unit({ contract_id: 'm2', revenue_model: 'management', management_fee_pct: 10, grr_amount: 300000, rent_collected_by: 'owner', tenant_pays: null });
   const run = (mth, u, { stays = [], costs = [], adj = [], frozen, kept } = {}) => M.computeUnitMonth(mth, u, M.termsFor(u, 25), stays, costs, adj, 10000, frozen, kept);
-  // As the reports ask for a month (computeMonth, unitForMonth): what a month before the start or locked without rent goes through.
   const whole = (mth, u, { stays = [], costs = [] } = {}) => M.computeMonth(mth, { units: [u], stays, costs, adjustments: [] }, { defaultFeePct: 25, miscMonthly: 10000 }, 'dated')[0];
   const bills = [cost('e', 'electricity', 16000, '2026-12-08'), cost('w', 'water', 1200, '2026-12-08'), cost('i', 'internet', 9000, '2026-12-09')];
   const booked = [{ ...stay('2026-12-01', '2026-12-04', 60000), channel: 'direct' }];
@@ -208,7 +190,6 @@ console.log('\n3c. Listing management: the tenant\'s rent and the operator share
   const agent = run(DEC, { ...ours, management_fee_pct: 10, agent_fee_pct: 4 });
   check('an agent\'s part is a % of the rent, inside the operator share', agent.managed.agent === 16000 && agent.operatorShare === 40000 && a.managed.agent === 0);
 
-  // The dates of the contract, by the long-term let's rules.
   const first = run(DEC, { ...ours, starts_on: '2026-12-20' });
   check('its first month is paid in full', first.gross === 400000 && /from 2026-12-20, the first month in full/.test(first.lines[0].description));
   check('a month before it starts has nothing', !M.hasActivity(run('2026-11', { ...ours, starts_on: '2026-12-20' })));
@@ -220,7 +201,6 @@ console.log('\n3c. Listing management: the tenant\'s rent and the operator share
   check('no Owner (RM) on the contract: still listed, with a line at RM 0 and what to fill in', noRent.gross === 0 && M.hasActivity(noRent) && noRent.lines.length === 1
     && noRent.warnings.some(w => /has no Owner \(RM\) amount, so no operator share is worked out/.test(w)), noRent.warnings.join(' | '));
 
-  // Locks. An income lock keeps the month's rent, so a rent changed later does not change it; the operator % applies to it.
   const frozen = M.freezeIncome('u', DEC, booked, M.termsFor(ours, 25));
   check('an income lock keeps the rent', frozen.rent?.rentExact === 400000 && frozen.rent.tenancyDays === 31);
   check('a locked month keeps its rent when the contract\'s rent changes', run(DEC, { ...ours, grr_amount: 450000 }, { frozen }).gross === 400000);
@@ -229,7 +209,6 @@ console.log('\n3c. Listing management: the tenant\'s rent and the operator share
   const kept = { utilities: { lockId: 'l', costs: bills } };
   check('a utilities lock that kept the tenant\'s bill still does not deduct it', run(DEC, ours, { kept }).deductions === 9000 && run(DEC, theirs, { kept }).deductions === 0);
 
-  // The months before the start, and a month whose income was locked before the rent was there, stay as they were.
   const plain = u => ({ ...u, rent_collected_by: null, tenant_pays: null });
   const oct = { stays: [{ ...stay('2026-10-01', '2026-10-04', 60000), channel: 'direct' }], costs: [cost('o', 'electricity', 16000, '2026-10-08')] };
   const october = whole('2026-10', ours, oct);
@@ -238,7 +217,6 @@ console.log('\n3c. Listing management: the tenant\'s rent and the operator share
   const lockedNov = whole('2026-11', { ...ours, locked_without_rent: ['2026-11'] }, nov);
   check('a month whose income was locked without the rent stays as it was locked', same(lockedNov, whole('2026-11', plain(ours), nov)) && lockedNov.gross === 0 && !lockedNov.managed);
   check('the same month not locked, and the month after it, have the rent', whole('2026-11', ours, nov).gross === 400000 && whole('2026-12', { ...ours, locked_without_rent: ['2026-11'] }).gross === 400000);
-  // An earlier contract is read with its own rent and who collected it.
   const changed = { ...ours, contract_id: 'new', starts_on: '2027-01-01', history: [
     { ...plain(ours), id: 'new', unit_id: 'u', starts_on: '2027-01-01', ends_on: null, misc_charges: 0, rent_collected_by: 'company', tenant_pays: 'electricity,water' },
     { ...plain(ours), id: 'old', unit_id: 'u', starts_on: '2026-01-01', ends_on: '2026-12-31', misc_charges: 0, management_fee_pct: 10, grr_amount: 300000, rent_collected_by: 'owner', tenant_pays: null }] };
@@ -246,7 +224,6 @@ console.log('\n3c. Listing management: the tenant\'s rent and the operator share
   check('a managed unit whose contract does not say who collects reads as a share, as before', !M.letByMonth(M.termsFor(plain(ours), 25)) && M.letByMonth(M.termsFor(ours, 25)));
 }
 
-/* ---------- 4. Contract history ---------- */
 console.log('\n4. Contract history (unitForMonth)');
 {
   const u = unit({ contract_id: 'new', starts_on: '2026-09-01', revenue_model: 'management', management_fee_pct: 25,
@@ -262,7 +239,6 @@ console.log('\n4. Contract history (unitForMonth)');
   check('with no earlier contract, the current one applies (as before 0093)', only.terms.model === 'management' && only.terms.source === 'contract');
 }
 
-/* ---------- 5. The Contract tab's rules ---------- */
 console.log('\n5. Contract form rules (invalidDraft / draftColumns)');
 check('owner + management + agent must add to 100', !!invalidDraft({ revenueModel: 'management', ownerPct: 75, managementPct: 20, agentPct: 10, startsOn: '2026-09-01' }).ownerPct);
 check('75/20/5 is valid', Object.keys(invalidDraft({ revenueModel: 'management', ownerPct: 75, managementPct: 20, agentPct: 5, startsOn: '2026-09-01' })).length === 0);
@@ -274,7 +250,6 @@ check('WH LT is gone (migration 0181)', !M.isRevenueModel('wh_long_term'));
   const fixedOwner = { ...M.legacyOptions('', 'management'), hasFixedOwnerAmount: true };
   check('a type with a fixed owner amount needs the amount, whatever its code', !!invalidDraft(share, fixedOwner).ownerAmount && !invalidDraft(share).ownerAmount);
   check('and stores it', draftColumns({ ...share, ownerAmount: 150000 }, fixedOwner).grr_amount === 150000 && draftColumns({ ...share, ownerAmount: 150000 }).grr_amount === 0);
-  // Who collects a managed unit's rent, and the bills its tenant pays (0527).
   const managed = { ...share, ownerAmount: 150000, rentCollectedBy: 'company', tenantPays: ['water', 'electricity', 'gas'] };
   check('such a type needs who collects the rent; no other type asks', !!invalidDraft({ ...managed, rentCollectedBy: null }, fixedOwner).rentCollectedBy && !!invalidDraft({ ...managed, rentCollectedBy: 'agent' }, fixedOwner).rentCollectedBy
     && Object.keys(invalidDraft(managed, fixedOwner)).length === 0 && !invalidDraft(share).rentCollectedBy);
@@ -304,7 +279,6 @@ check('WH LT is gone (migration 0181)', !M.isRevenueModel('wh_long_term'));
   check('management stores the operator share 25% (agent 5%) and no rent', d.management_fee_pct === 25 && d.agent_fee_pct === 5 && d.grr_amount === 0);
 }
 
-/* ---------- 5b. Yearly guarantee (PS YGRR, staff sheet 17 Oct 2026) ---------- */
 console.log('5b. Yearly guarantee');
 {
   const yu = (over = {}) => unit({ revenue_model: 'management_yearly_guarantee', starts_on: '2025-10-01', minimum_guarantee_annual: 3600000, ...over });
@@ -313,7 +287,6 @@ console.log('5b. Yearly guarantee');
   check('Aug 2026 is inside the year, no true-up', M.yearlyFor('2026-08', '2025-10-01', null, 3600000)?.trueUp === false);
   check('a contract ending in Mar 2026 trues up in Mar, guarantee prorated 6/12', (() => { const z = M.yearlyFor('2026-03', '2025-10-01', '2026-03-31', 3600000); return z?.trueUp && z.due === 1800000; })());
   const s1 = [stay('2026-09-01', '2026-09-11', 200000)];
-  // Package D (9 Dec 2026, from November 2026): the guarantee is earned month by month and topped up at once (grrTracker.ts).
   const before = M.computeUnitMonth('2026-09', { ...yu(), grr_last_total: 1650000 }, M.termsFor(yu(), 25), s1, [], [], 10000);
   check('before Nov 2026: no top-up here (the owner workbook paid any)', before.topUp === 0 && before.payoutBeforeAdjustments === 150000, rm(before.topUp));
   const y2 = (over = {}) => unit({ revenue_model: 'management_yearly_guarantee', starts_on: '2026-10-01', minimum_guarantee_annual: 3600000, ...over });
@@ -341,12 +314,10 @@ console.log('5b. Yearly guarantee');
   check('the anniversary month ends the old year: Jun 2027 counts to 20 Jun, RM 37,200.00', (() => { const y = yr('2027-06'); return y.yearFrom === '2026-06' && y.cumulative === 3720000; })());
   check('the next year starts on 1 Jul 2027 (21-30 Jun not counted again) and ends on the contract end date, 20 Jun 2028', (() => {
     const j = yr('2027-07'), e = yr('2028-06'); return j.yearFrom === '2027-07' && j.cumulative === 310000 && e.yearTo === '2028-06' && e.cumulative === 3616667; })());
-  // A split pair (C-12-10 (A+B)): the operator's 25% is rounded once on the two nets together, the lead takes the sen.
   const lead = pd({ grr_role: 'lead', grr_last_total: 0, grr_partner_share: 141223, grr_partner_net: 188297, grr_partner_operator: 47074 });
   const pl = M.computeUnitMonth('2027-01', lead, M.termsFor(lead, 25), [stay('2027-01-01', '2027-01-31', 277894)], [], [], 10000);
   check('pair: 25% of 4,661.91 = 1,165.48 (not 694.74 + 470.74 = 1,165.49), owner 3,496.43 on A + B', pl.operatorShare === 116548 - 47074 && pl.ownerShare + 141223 === 349643, `${rm(pl.operatorShare)} ${rm(pl.ownerShare)}`);
   check('existing models unchanged: PS GRR still tops up monthly', (() => { const g = unit({ revenue_model: 'management_guarantee', minimum_guarantee: 300000 }); const m = month(g, s1, []); return m.topUp === 150000 && m.payoutBeforeAdjustments === 300000; })());
-  // A-47-12 and A-47-12 (2): one monthly guarantee for the two (grr_units), from November 2026.
   const mg = (over) => unit({ revenue_model: 'management_guarantee', minimum_guarantee: 310000, ...over });
   const run = (m, u, s) => M.computeUnitMonth(m, u, M.termsFor(u, 25), s, [], [], 10000);
   const s4 = [stay('2026-11-03', '2026-11-08', 100000)];
@@ -360,7 +331,6 @@ console.log('5b. Yearly guarantee');
   check("pair: before November each unit's own guarantee as before", oct.topUp > 0 && oct.payoutBeforeAdjustments === 310000);
 }
 
-/* ---------- 6. Against the local database (optional) ---------- */
 if (process.env.BIGDATA_PORT) {
   const { default: postgres } = await import('postgres');
   const db = postgres(`postgres://postgres@127.0.0.1:${process.env.BIGDATA_PORT}/postgres`, { max: 1, onnotice: () => {}, connection: { search_path: 'pos' } });
@@ -371,7 +341,6 @@ if (process.env.BIGDATA_PORT) {
   console.log(`   contracts by revenue model: ${JSON.stringify(by)} (${rows.length} contracts)`);
   const sameAsRule = rows.filter(r => r.revenue_model).every(r => r.revenue_model === M.modelOf({ ...r, revenue_model: null, contract_id: r.id }));
   check('every stored revenue_model agrees with the rule', sameAsRule);
-  // Paid by: a company-paid bill never reaches the statement, an owner-paid one does. Rolled back.
   const target = (await db.unsafe(`SELECT u.id FROM units u JOIN owner_contracts c ON c.id = u.contract_id WHERE c.model = 'management' ORDER BY u.id LIMIT 1`))[0];
   await db.begin(async tx => {
     const q = (s, ...a) => tx.unsafe(numbered(s), a);

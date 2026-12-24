@@ -1,9 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 
-// The sub-department picker on bill, journal and receipt lines (SOP 1.1; chew 4 Nov 2026): grouped by Rental,
-// Renovation and Company; picking one sets the line's department too; a retired one shows only on its own line; an
-// older line with a department and no sub-department shows its department until one is picked.
 vi.mock("./subDepartmentQueries", () => ({
   useSubDepartments: () => ({ data: { subDepartments: [
     { id: "s-gen", department: "rental", name: "Rental (general)", fixedKey: "rental_general", staffDepartmentId: null, active: true, sort: 10 },

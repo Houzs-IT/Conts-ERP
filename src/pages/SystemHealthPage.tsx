@@ -11,10 +11,6 @@ import { cx } from '../lib/design-tokens';
 import { BUILD_ID } from '../lib/buildId';
 import { StatRow, StatTile, Segmented } from '../components/Metric';
 
-// System Health, laid out like the Hookka /admin/health page so the two can be moved between systems:
-// a status banner, a grid of stat cards fed by one live payload, then the audit feed with its range and
-// "sensitive only" switches. The audit feed is also the system's audit trail: a row opens to its before/after. `db`, `r2` and `counts` are the shared core; `checks` are this system's own.
-
 type Status = 'ok' | 'warning' | 'critical' | 'off';
 interface Check { key: string; label: string; value: string; status: Status; summary: string; detail?: string; link?: { label: string; path: string } }
 interface LivePayload {
@@ -31,7 +27,6 @@ interface AuditFeed { total: number; data: AuditRow[]; summary: { byAction: { ac
 
 type Range = '24h' | '7d' | '30d' | '90d';
 const RANGES: Range[] = ['24h', '7d', '30d', '90d'];
-// A warm database ping is well under a second; a pooled connection that went cold takes several.
 const SLOW_MS = 2500, VERY_SLOW_MS = 6000;
 const REFRESH_MS = 60_000;
 const fmtMs = (ms: number) => (ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${ms} ms`);
@@ -42,7 +37,6 @@ const INK: Record<CardTone, string> = { neutral: 'var(--color-ink)', warning: 'v
 const CHECK_TONE: Record<Status, CardTone> = { ok: 'neutral', warning: 'warning', critical: 'critical', off: 'neutral' };
 const toneOf = (t: CardTone) => (t === 'neutral' ? undefined : t);
 
-/** A StatTile with the check's long explanation as its tooltip. `contents` keeps the tile itself as the grid item. */
 function Tile({ title, ...p }: Parameters<typeof StatTile>[0] & { title?: string }) {
   return <div title={title} className="contents"><StatTile {...p} /></div>;
 }
@@ -85,11 +79,9 @@ function Breakdown({ title, items }: { title: string; items: { label: string; co
   );
 }
 
-/** What an audit entry changed: each field's value before and after. */
 function AuditDiff({ before, after }: { before: Detail; after: Detail }) {
   if (!before && !after) return <div className="py-2 text-meta text-muted-ink">No before/after detail was recorded for this entry.</div>;
   const keys = Array.from(new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})])).sort();
-  // Codes such as operations_staff or builtIn read as words; a timestamp reads as a date. Free text is shown as typed.
   const show = (v: unknown) => (v === undefined ? '—' : v === null ? 'empty' : typeof v === 'boolean' ? (v ? 'Yes' : 'No')
     : typeof v === 'object' ? JSON.stringify(v)
     : typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(v) ? dateTime(v)
@@ -278,7 +270,6 @@ const AUDIT_COLUMNS: Column<AuditRow>[] = [
   { key: 'record', label: 'Record', type: 'ref', value: r => String(r.entity_id), hidden: true, width: 150 },
 ];
 
-/** Phone audit row: who did what to which record, and when. Danger actions (delete, fail, payout, password) in red. */
 const RISKY = /delete|remove|fail|payout|password|role|disable/i;
 function AuditCard({ r }: { r: AuditRow }) {
   const who = r.actor_label || 'System';

@@ -1,5 +1,3 @@
-// node --test src/lib/airbnbRecon.test.mjs. Airbnb reconciliation: reading Airbnb's CSV and sorting each booking by
-// rule (chew's spec, 10 Nov 2026, section 8: real October 2026 bookings, with chew's answers the same day).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readAirbnbRows, usDate, senOf } from '../../functions/_lib/airbnbCsv.ts';
@@ -7,7 +5,6 @@ import { classify, reconcileMonth } from '../../functions/_lib/airbnbRecon.ts';
 
 const ctx = { month: '2026-10', today: '2026-11-10' };
 let n = 0;
-/** One Airbnb line; amounts in RM as in the CSV. */
 const tx = (type, code, amount, o = {}) => ({
   id: `t${++n}`, txnDate: o.date ?? '2026-10-10', type, code, startDate: o.start ?? '2026-10-10', endDate: o.end ?? '2026-10-13',
   nights: o.nights ?? 3, guest: 'Guest', listing: 'Listing', details: o.details ?? null, amount: Math.round(amount * 100), paidOut: 0,
@@ -48,7 +45,6 @@ test('a CSV line becomes one transaction with a key that finds it again', () => 
   assert.equal(txns[1].type, 'Payout');
   assert.equal(txns[1].paidOut, 451230);
   assert.equal(txns[1].arrivingBy, '2026-11-02');
-  // The same file again gives the same keys, so nothing is recorded twice (chew: "duplicate 的不要录到两次").
   assert.deepEqual(readAirbnbRows([RES, PAYOUT]).txns.map(t => t.dedupeKey), txns.map(t => t.dedupeKey));
 });
 
@@ -68,7 +64,6 @@ test('a file without Airbnb columns is refused, and a bad line is named', () => 
   assert.equal(readAirbnbRows([RES, csvRow([])]).txns.length, 1, 'a blank line is skipped');
 });
 
-// chew's spec section 8, with the system amounts of the spec's export.
 test('R1 equal: HMQB5SZBM5', () => {
   const l = classify('HMQB5SZBM5', [res('HMQB5SZBM5', 386.66)], [stay('HMQB5SZBM5', 386.66)], ctx);
   assert.equal(l.rule, 'R1');
@@ -129,7 +124,6 @@ test('R6 only for a long stay Airbnb has really paid part of', () => {
   assert.equal(l.rule, 'R6');
   assert.equal(l.action, 'wait');
   assert.equal(l.needsConfirm, false);
-  // Its next payment in a later file makes the whole booking equal.
   const later = classify('HMLONG0001', [res('HMLONG0001', 3000, o), res('HMLONG0001', 3000, { ...o, date: '2026-11-02' })], [stay('HMLONG0001', 6000)], { month: '2026-11', today: '2026-12-10' });
   assert.equal(later.rule, 'R1');
 });
@@ -226,8 +220,6 @@ test('the month: every code with a line in it, check-ins not paid yet, and the b
     stay('HMCANCEL01', 300, { checkIn: '2026-10-05', state: 'cancelled' }),
   ];
   const m = reconcileMonth('2026-10', txns, stays, '2026-11-10');
-  // HMOLD00001's September payment was uploaded too, so the booking is compared whole: equal, with October's AirCover
-  // as company income. HMOLD00002 has no booking payment in any file.
   assert.deepEqual(m.lines.map(l => [l.code, l.rule]), [['HMOLD00001', 'R1'], ['HMQB5SZBM5', 'R1'], ['HMNOTPAID1', 'R12'], ['HMOLD00002', 'R13']]);
   const old = m.lines.find(l => l.code === 'HMOLD00001');
   assert.equal(old.payments[0].inMonth, false);
@@ -241,8 +233,6 @@ test('the month: every code with a line in it, check-ins not paid yet, and the b
   assert.deepEqual(m.summary.map(s => [s.rule, s.count]), [['R1', 2], ['R12', 1], ['R13', 1]]);
 });
 
-// chew, 27 Nov 2026 ("认 booking number"): D-49-03A's 58-night stay HMFA323EHS was paid in two instalments, RM 6,329.03
-// (September, held in the system from the owner workbook) and RM 6,580.77 (the October file). Only October was uploaded.
 test('R14 an earlier instalment already in the system counts: HMFA323EHS', () => {
   const o = { start: '2026-09-03', end: '2026-10-31', nights: 58, date: '2026-10-04' };
   const rows = [res('HMFA323EHS', 6580.77, o), resolution('HMFA323EHS', 99.99, { ...o, date: '2026-10-05' })];
@@ -256,10 +246,8 @@ test('R14 an earlier instalment already in the system counts: HMFA323EHS', () =>
   assert.deepEqual(l.payments.map(p => [p.amount, !!p.recorded, p.inMonth]), [[632903, true, false], [658077, false, true]]);
   assert.match(l.suggestion, /RM 6,329\.03 already in the system .* RM 6,580\.77 in these files, RM 12,909\.80 in all/);
   assert.equal(l.income.length, 1, 'the resolution payout is still company income');
-  // Once the reservation holds the whole stay, it is equal.
   const fixed = classify('HMFA323EHS', rows, [stay('HMFA323EHS', 12909.79, { checkIn: '2026-09-03', checkOut: '2026-10-31' })], ctx, sep);
   assert.equal(fixed.rule, 'R1');
-  // Without the recorded instalment, as before: one payment more than the system.
   assert.equal(classify('HMFA323EHS', rows, stays, ctx).rule, 'R8');
 });
 
@@ -296,8 +284,6 @@ test('a reservation paid before these files, with only AirCover here, stays R13 
   assert.equal(l.action, 'none');
 });
 
-// chew, 2 Dec 2026 ("公司付"): a host cancellation fee is the company's, never the owner's. Airbnb's lines as in the
-// November 2026 files: B-61-06 (B), B-56-05 and B-32-02 paid one each, C-13-13A's was refunded.
 const nov = { month: '2026-11', today: '2026-12-02' };
 const fee = (code, amount, o) => tx('Cancellation Fee', code, amount, o);
 const feeBack = (code, amount, o) => tx('Cancellation Fee Refund', code, amount, o);

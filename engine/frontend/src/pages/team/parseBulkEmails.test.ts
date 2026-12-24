@@ -1,8 +1,3 @@
-// parseBulkEmails — the bulk-invite paste parser (owner 2026-08-26). The server
-// does the authoritative validation; this only decides which tokens enter the
-// send loop and the visible count, so the rules that matter are: it accepts the
-// separators people actually paste, it survives "Name <addr>", and it never
-// sends the same address (or an obvious non-email) twice.
 import { describe, expect, it } from "vitest";
 import { parseBulkEmails } from "./TeamInviteModal";
 

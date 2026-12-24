@@ -1,8 +1,3 @@
-// Conts only (not part of Houzs's code): the journals petty cash makes (SOP 6; design
-// docs/superpowers/specs/2026-10-28-payment-requests-petty-cash-design.md §4.5). Money paid to a keeper is an ordinary
-// payment voucher (Dr petty cash, Cr bank). A receipt on a float is booked when finance checks it: Dr each line's
-// account, Cr petty cash. A rejected receipt the person never repays is written off to an account finance picks.
-// Each float books to its own account in the chart (chew 29 Oct 2026), e.g. 315-0101 PETTY CASH - AMIN for Maintenance.
 import { postJournal, type PostJournalResult } from '../acc/engine';
 import { type RuleLine } from '../acc/rules';
 import { loadLedgerSettings } from '../acc/ledger-settings';
@@ -10,7 +5,6 @@ import { loadLedgerSettings } from '../acc/ledger-settings';
 
 export interface ReceiptLineForJournal {
   accountCode: string; amountSen: number; department: string; description?: string | null; projectId?: number | null;
-  /* SOP 1.1 (chew 4 Nov 2026): the line's sub-department, and its unit for Rental Unit Costs. */
   subDepartmentId?: string | null; unitId?: string | null;
 }
 
@@ -21,7 +15,6 @@ async function bookingDate(sb: any, companyId: number, date: string): Promise<st
   return start && date < start ? start : date;
 }
 
-/** Until finance gives the float its account, nothing is booked: the receipt waits. */
 const NOT_SET: PostJournalResult = { ok: false, status: 'account_invalid', reason: "Choose this float's account first (Petty cash, the float's settings)." };
 
 const dept = (d: string): RuleLine['department'] => (d === 'rental' || d === 'supply' || d === 'shared' ? d : 'shared');

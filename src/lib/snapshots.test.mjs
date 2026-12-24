@@ -1,5 +1,3 @@
-// node --test src/lib/snapshots.test.mjs (NODE_OPTIONS=--experimental-strip-types). The saved snapshots of the main
-// screens (lib/snapshots.ts) and the display-only lock while one is shown (lib/snapshotView.ts).
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
@@ -15,7 +13,6 @@ const { api, remember, writeCount } = await import('./api.ts');
 const view = await import('./snapshotView.ts');
 const { sharedGet } = await import('./useApi.ts');
 
-/** Storage the tests can look into. */
 function memoryBackend(initial = []) {
   const rows = new Map(initial.map(e => [e.id, e]));
   return {
@@ -44,7 +41,6 @@ beforeEach(async () => {
   await snaps.snapshotsReady();
 });
 
-/** Keeps an answer the way a screen's read does: sent now, no write in between. */
 async function keep(path, data) { remember(path, data, writeCount()); await idle(); }
 
 test('a kept read comes back for the same person and is stored', async () => {
@@ -80,7 +76,6 @@ test('stored entries are only adopted by their own person after a reload', async
   snaps.setSnapshotOwner(ana);
   await keep('/owners', { o: 1 });
   const saved = [...store.rows.values()];
-  // A new page load: storage read again, then the session arrives.
   const again = memoryBackend(saved);
   snaps.setSnapshotBackend(again);
   await snaps.snapshotsReady();
@@ -132,10 +127,8 @@ test('a snapshot is only used while the session may still open that read', async
   snaps.setSnapshotOwner(ben);
   await keep('/reservations/calendar?from=2026-11-10&to=2026-12-09', { units: [] });
   assert.ok(snaps.snapshotOf('/reservations/calendar?from=2026-11-10&to=2026-12-09'));
-  // Same person, the Calendar area taken away: the key changes and the snapshot is gone.
   snaps.setSnapshotOwner({ ...ben, access: { ...ben.access, calendar: 'none' } });
   assert.equal(snaps.snapshotOf('/reservations/calendar?from=2026-11-10&to=2026-12-09'), undefined);
-  // The area check itself, with the key unchanged.
   assert.equal(snaps.snapshotAllowed({ ...ben, access: { calendar: 'none' } }, '/reservations/calendar?from=2026-11-10&to=2026-12-09'), false);
   assert.equal(snaps.snapshotAllowed(ben, '/reservations'), true);
   assert.equal(snaps.snapshotAllowed(ben, '/owners'), false, 'no Owners access');
@@ -193,7 +186,7 @@ test('money screens, users, health, reveals and no-store answers are never kept'
 
 test('at most 2 MB per person, the oldest go first', async () => {
   snaps.setSnapshotOwner(ana);
-  const big = 'x'.repeat(380_000); // about 760 kB as the browser counts it
+  const big = 'x'.repeat(380_000);
   await keep('/owners', { big });
   await new Promise(r => setTimeout(r, 3));
   await keep('/units', { big });
@@ -206,9 +199,6 @@ test('at most 2 MB per person, the oldest go first', async () => {
   assert.equal(snaps.snapshotOf('/maintenance/issues'), undefined, 'one answer over the cap is not kept');
 });
 
-// ---- Rule 2: display-only while a snapshot is shown -------------------------------------------------------------
-
-/** A stand-in for a DOM element: `closest` answers from the selectors each level of its tree matches, element first. */
 function el(...chain) {
   const make = i => ({
     closest(selector) {

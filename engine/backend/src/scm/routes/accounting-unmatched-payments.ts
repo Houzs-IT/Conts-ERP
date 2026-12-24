@@ -39,13 +39,11 @@ type Fail = { ok: false; reason: string };
 type Row = Record<string, any>;
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
-/** How far back the lists reach when the screen names no From. */
 export const UNMATCHED_DEFAULT_DAYS = 180;
 
 const shiftDays = (day: string, days: number): string =>
   new Date(Date.parse(`${day}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 
-/** The page's one gate and its one window, for both lists. */
 const opened = (c: Ctx): { ok: true; companyId: number; from: string; to: string; today: string } | { ok: false; response: Response } => {
   if (!canReadBooks(c)) {
     return { ok: false, response: c.json({ error: "You don't have permission to see the reconciliation lists." }, 403) };
@@ -82,7 +80,6 @@ const LINE_FIELDS = 'id, statement_id, line_no, booked_on, description, referenc
 
 const dayOf = (v: unknown): string => String(v ?? '').slice(0, 10);
 
-/** Every OPEN line dated in the window, decided as Bank recon decides it today. */
 async function loadUnmatchedBankLines(
   sb: any, companyId: number, window: { from: string; to: string; today: string },
 ): Promise<{ ok: true; rows: UnmatchedBankLine[] } | Fail> {
@@ -98,7 +95,6 @@ async function loadUnmatchedBankLines(
     .gte('booked_on', window.from).lte('booked_on', window.to)
     .order('id').range(lo, hi));
   if (read.error) return { ok: false, reason: `bank lines: ${read.error.message}` };
-  /* Before the books start here nothing can be matched: those movements are inside the opening balances. */
   const open = (read.data ?? []).filter((l) => accountOf.get(Number(l.statement_id))
     && Number(l.amount_sen ?? 0) !== 0 && !isBeforeLedgerStart(dayOf(l.booked_on), ls.settings));
   if (open.length === 0) return { ok: true, rows: [] };
@@ -112,7 +108,6 @@ async function loadUnmatchedBankLines(
   if (!payouts.ok) return { ok: false, reason: `payment advices: ${payouts.reason}` };
   if (accounts.error) return { ok: false, reason: `accounts: ${accounts.error.message}` };
 
-  /* Decided again against today's reports and advices, as a statement reads it. */
   const fresh = freshDecisions(open, rules.rules, batches.batches, payouts.payouts);
   const lines = open.map((l) => ({ ...l, ...(fresh.get(Number(l.id)) ?? {}) }) as Row);
 
@@ -122,7 +117,6 @@ async function loadUnmatchedBankLines(
     const mine = lines.filter((l) => accountOf.get(Number(l.statement_id)) === account);
     const toMatch = mine.filter((l) => whatOf(String(l.kind ?? 'OTHER'), Number(l.amount_sen ?? 0)) !== 'CARD');
     if (toMatch.length > 0) {
-      /* What every POSTED line of the account already holds, and what is older than its first statement: never offered. */
       const elsewhere = await loadClaimedElsewhere(sb, companyId, account, null);
       if (!elsewhere.ok) return { ok: false, reason: `bank claims on ${account}: ${elsewhere.reason}` };
       const last = toMatch.map((l) => dayOf(l.booked_on)).sort().at(-1)!;
@@ -132,7 +126,6 @@ async function loadUnmatchedBankLines(
       const candidates = new Map<number, EntryCandidate[]>(toMatch.map((l) => [Number(l.id), entryCandidatesFor(
         { bookedOn: dayOf(l.booked_on), amountSen: Number(l.amount_sen ?? 0) }, ledger.movements, claimed,
       )]));
-      /* Named the way a person knows them — only the ones the list shows. */
       const shown = [...new Map([...candidates.values()].flatMap((list) => list.slice(0, MAX_ENTRY_OFFERS)).map((e) => [e.jeNo, e])).values()];
       const named = await withJournalRefs(sb, companyId, shown);
       if (!named.ok) return { ok: false, reason: `entry names on ${account}: ${named.reason}` };

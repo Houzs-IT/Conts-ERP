@@ -1,14 +1,3 @@
-// Three owner defects on the SCM document-list chips (2026-08-01), pinned so
-// they cannot creep back:
-//
-//   1. A Delivered chip must NOT print "x1" — the chip already names one DO, so
-//      the multiplier only earns its place above 1.
-//   2. The "MRP guess · not linked" CAPTION is gone, but the fact it stated is
-//      not: an unlinked assignment must still say so in the chip's tooltip, and
-//      the floating chip must still carry its "~".
-//   3. A Source PO chip is the stored batch_no VERBATIM. This suite asserts the
-//      exact strings render unchanged, because "unifying" the company prefix
-//      would rename evidence on the batch -> lot -> COGS trail.
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -100,13 +89,6 @@ describe("Assigned SO — the caption is gone, the warning is not", () => {
   });
 });
 
-// ── Three chip identities (Decision, docs/modules/purchase-order.md 2026-08-06) ──
-//
-// "Soft until DO, hard from DO": only a delivered chip may dress as execution.
-// A stored PO→SO link is procurement provenance — muted, "bought for", never
-// the word "Locked" — and an MRP allocation is floating: dashed, live,
-// recomputed on every view. These pins keep provenance from re-hardening into
-// execution on any surface.
 describe("Three chip identities — anchored / provenance / floating", () => {
   const anchored = { soDocNo: "SO-ANCH", deliveryDate: null, locked: true, source: "delivered" as const };
   const provenance = { soDocNo: "SO-PROV", deliveryDate: null, locked: true, source: "linked" as const };
@@ -127,20 +109,16 @@ describe("Three chip identities — anchored / provenance / floating", () => {
     const a = chipFor(container, "SO-ANCH");
     const p = chipFor(container, "SO-PROV");
     const f = chipFor(container, "SO-FLOT");
-    // Anchored: solid accent tone, delivered wording — unchanged.
     expect(a.className).toContain("bg-surface-2");
     expect(a.className).not.toContain("border-dashed");
     expect(a.title).toContain("Delivered");
-    // Provenance: muted tone, "bought for", and NEVER the word "Locked".
     expect(p.className).toContain("bg-surface-dim");
     expect(p.className).not.toContain("border-dashed");
     expect(p.title).toContain("Bought for SO-PROV");
     expect(p.title).toContain("procurement provenance, not the live assignment");
     expect(p.title).not.toMatch(/locked/i);
-    // Floating: dashed border + the live-recompute warning.
     expect(f.className).toContain("border-dashed");
     expect(f.title).toContain("recomputed on every view");
-    // The three tones are pairwise distinct.
     expect(a.className).not.toBe(p.className);
     expect(p.className).not.toBe(f.className);
     expect(f.className).not.toBe(a.className);
@@ -162,7 +140,6 @@ describe("Three chip identities — anchored / provenance / floating", () => {
     expect(p.title).not.toMatch(/locked/i);
     const f = chipFor(container, "SO-FLOT");
     expect(f.className).toContain("border-dashed");
-    // Only the floating chip carries the "~" marker.
     expect(f.textContent).toContain("~");
     expect(p.textContent).not.toContain("~");
   });
@@ -184,9 +161,6 @@ describe("Three chip identities — anchored / provenance / floating", () => {
   });
 
   it("a stored link without source metadata degrades to provenance, not execution", () => {
-    // Older/cached payloads carry locked:true with no `source`. Reading that as
-    // anchored would re-dress provenance as execution — the exact confusion the
-    // Decision retires.
     const { container } = render(
       <AssignedSoCell assignments={[{ soDocNo: "SO-OLD", deliveryDate: null, locked: true }]} />,
     );
@@ -196,15 +170,6 @@ describe("Three chip identities — anchored / provenance / floating", () => {
   });
 });
 
-// ── PR-3: the coverage wire's PARALLEL provenance slot, rendered side by side ──
-//
-// The wire now carries `provenance` (layer-b stored-origin SOs) beside the
-// precedence winner in `assignments`. Rendering rule: AFTER the precedence
-// chips, ALSO render muted "bought for" chips for provenance SOs not already
-// shown (dedupe by soDocNo). The case this exists for: the floating allocator
-// re-assigned (dashed chips) while the stored links remain — after an SO
-// amendment both truths must be visible. Additive and optional: no provenance
-// field → exactly the pre-PR-3 rendering.
 describe("Provenance slot beside execution (PR-3)", () => {
   const floating = { soDocNo: "SO-FLOT", deliveryDate: null, locked: false, source: "mrp" as const };
   const bought = { soDocNo: "SO-PROV", deliveryDate: "2026-09-01", locked: true, source: "linked" as const };
@@ -248,8 +213,6 @@ describe("Provenance slot beside execution (PR-3)", () => {
     );
     expect(screen.getByText("SO-FLOT")).toBeTruthy();
     expect(screen.getByText("SO-PROV")).toBeTruthy();
-    // Exactly ONE status pill — the floating assignment's PENDING. Provenance
-    // is not the live assignment, so it carries no DELIVERED/PENDING verdict.
     expect(screen.getAllByText(/DELIVERED|PENDING/)).toHaveLength(1);
   });
 
@@ -286,15 +249,11 @@ describe("Provenance slot beside execution (PR-3)", () => {
         lines={[line({ assignedSos: [floating] })]}
       />,
     );
-    // One chip, dashed — and no muted provenance chip anywhere.
     expect(container.querySelectorAll("[title]")).toHaveLength(1);
     expect(container.querySelector('[title*="Bought for"]')).toBeNull();
   });
 
   it("provenance chips never flip to the no-stored-link wording even when the line's sourceLinked is false", () => {
-    // sourceLinked=false describes the ASSIGNMENT slot (an MRP guess with no
-    // link behind it). The provenance chip exists precisely BECAUSE a stored
-    // origin names it — it must keep the "bought for" words.
     const { container } = render(
       <DocumentLinesExpansion
         isLoading={false}
@@ -329,13 +288,10 @@ describe("Paired per-SO sub-table (2026-08-02 — one row per assigned SO)", () 
         lines={[line({ assignedSos: assigned, deliveredDos: delivered })]}
       />,
     );
-    // Both SO rows render; the shipped one says DELIVERED, the future-dated
-    // unshipped one says PENDING (never blank).
     expect(screen.getByText("2990-SO-2606-021")).toBeTruthy();
     expect(screen.getByText("2990-SO-2606-030")).toBeTruthy();
     expect(screen.getByText("DELIVERED")).toBeTruthy();
     expect(screen.getByText("PENDING")).toBeTruthy();
-    // The multi-DO SO row shows EVERY qty (x1 allowed on multi-chip rows).
     expect(screen.getByText(/x1/)).toBeTruthy();
     expect(screen.getByText(/x2/)).toBeTruthy();
   });
@@ -399,8 +355,6 @@ describe("Source PO chips render the stored doc number verbatim", () => {
     );
     expect(screen.getByText("2990-PO-2606-003")).toBeTruthy();
     expect(screen.getByText("PO-2607-002")).toBeTruthy();
-    // The bare one must NOT acquire a prefix: a `2990-PO-2607-002` may be a
-    // different, real purchase order.
     expect(screen.queryByText("2990-PO-2607-002")).toBeNull();
   });
 
@@ -410,16 +364,6 @@ describe("Source PO chips render the stored doc number verbatim", () => {
   });
 });
 
-// ── Accessories do not list their orders on a purchase document ──────────────
-//
-// Owner, 2026-08-04, on a GRN line for NTYR MEMORY CONTOUR PILLOW that had grown
-// eight SO/DO rows of its own: "因为我的枕头进 500 粒，然后分配的话，它整个的
-// listing 会太长了 … 关于整个 accessories 它不需要显示出来，没关系的。不过，你的
-// Stock Movement Control 那边一定要有这个".
-//
-// The list goes; the COUNTS stay. A blank assignment cell would read as "this
-// stock is unassigned", and a document under-stating its own linkage is the
-// ambiguity behind the duplicate-delivery incident (docs/unlinked-line-duplicate-coe.md).
 describe("Accessory lines collapse their per-order list", () => {
   const eightOrders = Array.from({ length: 8 }, (_, i) => ({
     soDocNo: `2990-SO-2606-0${20 + i}`,
@@ -441,7 +385,6 @@ describe("Accessory lines collapse their per-order list", () => {
     );
     expect(screen.getByText(/8 orders/)).toBeTruthy();
     expect(screen.getByText(/9 deliveries/)).toBeTruthy();
-    // Not one of the individual documents.
     expect(screen.queryByText("2990-SO-2606-020")).toBeNull();
     expect(screen.queryByText("2990-DO-2607-010")).toBeNull();
   });
@@ -468,8 +411,6 @@ describe("Accessory lines collapse their per-order list", () => {
   });
 
   it("leaves a NON-accessory line listing every order, unchanged", () => {
-    // The whole point is that this is an accessory-only rule. A mattress line
-    // on the same GRN must still name its orders.
     render(
       <DocumentLinesExpansion
         isLoading={false}
@@ -513,28 +454,18 @@ describe("Accessory lines collapse their per-order list", () => {
 });
 
 describe("Committed batch — the hard-from-DO anchor (mig 0230, Decision 2026-08-06)", () => {
-  // The DO detail surfaces `delivery_order_items.committed_po_batch_no`: which
-  // incoming PO batch a ship-before-arrival line committed to at DO creation.
-  // ANCHORED identity — solid chip, never dashed, no "~" — because it is a
-  // stored fact, not a floating MRP allocation.
-
   it("renders the anchored solid chip with the hard-from-DO tooltip when present", () => {
     const { container } = render(<CommittedBatchCell poNo="2990-PO-2607-014" />);
     const chip = screen.getByText("2990-PO-2607-014") as HTMLElement;
     expect(chip).toBeTruthy();
-    // Anchored tone: solid border + surface fill + accent ink — and NOT the
-    // floating dashed treatment.
     expect(chip.className).toContain("bg-surface-2");
     expect(chip.className).toContain("text-accent-ink");
     expect(chip.className).not.toContain("border-dashed");
     expect(container.textContent).not.toContain("~");
-    // Tooltip states the anchor: committed at DO creation — hard from DO.
     expect(chip.title).toMatch(/committed/i);
     expect(chip.title).toMatch(/when the Delivery Order was created/i);
     expect(chip.title).toMatch(/hard from DO/);
-    // The batch number renders VERBATIM (company-prefix namespacing rule).
     expect(chip.textContent).toBe("2990-PO-2607-014");
-    // The cell labels itself so a bare PO chip cannot be misread as Source PO.
     expect(screen.getByText(/Committed PO/i)).toBeTruthy();
   });
 

@@ -1,14 +1,4 @@
 #!/usr/bin/env node
-// Uploads the design PDFs an import left pending (a design file row that still links to its Notion page) into the
-// engine's R2 bucket, then points that row at the uploaded copy. The PDFs come from the Notion export zips.
-// Dry run unless --apply. It names the database and bucket before doing anything and refuses a pair that does not
-// belong together (staging database with the staging bucket, production with production).
-//
-//   DATABASE_URL=... node scripts/notion-import/upload-files.mjs --export <dir with the export zips> --bucket <name> [--apply]
-//   node scripts/notion-import/upload-files.mjs --export <dir> --bucket <name> --env-file=<file with DATABASE_URL="..."> [--apply]
-//
-// Uploads go through `npx wrangler r2 object put --remote` on the Conts ERP Cloudflare account (pinned below), so wrangler
-// must be signed in with access to that account (`npx wrangler login`, or CLOUDFLARE_API_TOKEN set in your own terminal).
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -21,17 +11,14 @@ const BUCKET_OF = { ecgyrmblqfxvbfjlqkdq: "theconts-scm-staging", cweomoenhsjvsx
 // The Conts ERP Cloudflare account (same id as the engine deploy workflows). Pinned, so a wrangler signed in to
 // another account (Houzs's, on a shared machine) fails instead of writing there.
 const CONTS_ACCOUNT_ID = "3a9ff01edda85702f9e2649fb340f1cc";
-const MAX_BYTES = 25 * 1024 * 1024; // DESIGN_FILE_MAX in the engine
+const MAX_BYTES = 25 * 1024 * 1024;
 
-/** File names as Notion writes them in the CSV and as the zip stores them compare equal: "A B.pdf" vs "A_B.pdf",
-    "A%20B%EF%BC%88x).pdf" (escaped, full-width bracket) vs "A B（x).pdf". */
 export function fileKey(name) {
   let s = path.posix.basename(String(name));
   try { s = decodeURIComponent(s); } catch { /* a bare % stays as it is */ }
   return s.normalize("NFKC").toLowerCase().replace(/[\s_]+/g, "_");
 }
 
-/** basename key -> { zip, entry }, from every zip in the folder; a name found twice is left out (ambiguous). */
 export function exportFiles(dir) {
   const seen = new Map();
   const twice = new Set();
@@ -107,11 +94,9 @@ async function main() {
           { cwd: backend, shell: process.platform === "win32", encoding: "utf8", env: { ...process.env, CLOUDFLARE_ACCOUNT_ID: CONTS_ACCOUNT_ID } });
         if (put.status !== 0) {
           console.error(`  upload failed: #${p.id} ${p.file_name}\n${(put.stderr || put.stdout || "").slice(-400)}`);
-          // the same failure for every file (not signed in to the Conts account): stop after the first
           if (done === 0) { console.error("Stopped at the first failure. Nothing was changed in the database."); break; }
           continue;
         }
-        // only a row that is still pending; the note stops saying the upload is pending
         const upd = await sql`
           update public.project_design_files
              set r2_key = ${key}, size_bytes = ${buf.length}, content_type = 'application/pdf', external_url = null,

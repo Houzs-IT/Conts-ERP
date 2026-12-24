@@ -1,13 +1,3 @@
-// Service prices and profit by job (owner, 17 Oct 2026): the item list with owner price and internal cost, dated prices,
-// jobs priced from it, maintenance jobs built from items, invoices as a job's actual cost (else an estimate), profit per
-// job and the report, CSV import/export, and owner statements unchanged throughout.
-// Needs a local server (harness.mjs) on demo data.
-//
-//   Before/after the migration (proves a past statement is unchanged by 0127):
-//     1. database at 0126:  node scripts/api-checks/service-prices.mjs --before=<file>   (seeds the old price tables, records)
-//     2. apply 0127 to that database
-//     3.                    node scripts/api-checks/service-prices.mjs --after=<file>    (compares, then runs the rest)
-//   On a database already at 0127: node scripts/api-checks/service-prices.mjs
 import { readFileSync, writeFileSync } from 'node:fs';
 import { call, check, done, cookieFor, receiptFor } from './harness.mjs';
 
@@ -27,7 +17,6 @@ async function figures() {
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 if (beforeFile) {
-  // The old tables (0126): a price table, one unit's own price, a maintenance catalog item.
   let r = await call('PUT', '/api/housekeeping/prices', { rows: [
     { kind: 'turnover', layout: 'studio', internalCost: 4500, externalCharge: 8000 },
     { kind: 'turnover', layout: '2_bedroom', internalCost: 6500, externalCharge: 12000 },
@@ -44,7 +33,6 @@ if (beforeFile) {
   done();
 }
 
-/* ---------------- after 0127 ---------------- */
 let r = await call('GET', '/api/operations/service-prices');
 check('the service list is on (migration 0127)', r.status === 200 && r.json.ready === true, r.text.slice(0, 200));
 let items = r.json.items;
@@ -62,7 +50,6 @@ if (afterFile) {
   const own = r.json.rows.find(x => x.unitId === units[0].id)?.prices.turnover;
   check('migration: the unit\'s own price came across', own?.override?.externalCharge === 10000 && own.override.internalCost === 5000 && own.externalCharge === 10000, JSON.stringify(own));
 } else {
-  // A fresh 0127 database: the same starting prices, set through the new screens.
   const std = byCode('CLN-STANDARD');
   r = await call('POST', `/api/operations/service-prices/${std.id}/prices`, { effectiveFrom: '2000-01-01', rows: [{ layout: 'studio', ownerPrice: 8000, internalCost: 4500 }, { layout: '2_bedroom', ownerPrice: 12000, internalCost: 6500 }] });
   check('fresh: standard clean prices set', r.status === 200, r.text);
@@ -76,7 +63,6 @@ const start = await figures();
 const std = byCode('CLN-STANDARD') ?? items.find(i => i.code === 'CLN-STANDARD');
 const ac = items.find(i => i.code === 'AC-SVC');
 
-// Who may do what. The demo data may have no operations staff account; those checks are then skipped.
 const staff = (await call('GET', '/api/operations/service-prices', undefined, 'operations_staff')).status !== 401;
 const asStaff = async (label, fn) => { if (staff) await fn(); else console.log(`skip ${label} (no operations staff account in this data)`); };
 r = await call('GET', '/api/operations/service-prices', undefined, 'housekeeper');
@@ -90,7 +76,6 @@ check('a sub-category of the other type is refused (422)', r.status === 422, r.t
 r = await call('POST', '/api/operations/service-prices', { code: 'CLN-STANDARD', name: 'Again', domain: 'cleaning', category: 'turnover' });
 check('a code in use is refused (409)', r.status === 409, r.text);
 
-// Dated prices: a change from a date reaches jobs on or after it only.
 r = await call('POST', `/api/operations/service-prices/${std.id}/prices`, { effectiveFrom: '2031-01-01', note: 'New rates', rows: [{ layout: 'studio', ownerPrice: 9900, internalCost: 5200 }] });
 check('a price change from 1 Jan 2031 is scheduled', r.status === 200, r.text);
 r = await call('GET', `/api/operations/service-prices/${std.id}`);
@@ -104,8 +89,6 @@ let a = (await call('GET', `/api/housekeeping/tasks/${extOld}`)).json, b = (awai
 check('an external job charges the owner price as the client charge, by its day', a?.cost?.amount === 8000 && b?.cost?.amount === 9900, `${a?.cost?.amount} ${b?.cost?.amount}`);
 check('and its cleaner\'s pay is the internal cost of that day', a?.cost?.cleanerPay === 4500 && b?.cost?.cleanerPay === 5200, `${a?.cost?.cleanerPay} ${b?.cost?.cleanerPay}`);
 
-// A clean on a unit: priced from the list (the unit's own figures first), charged to the owner, cost by the cleaner's pay
-// and then by an invoice.
 const today = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10), month = today.slice(0, 7);
 r = await call('POST', '/api/housekeeping/tasks', { unitId: units[0].id, date: today, kind: 'turnover' });
 check('a clean on the unit is added', r.status === 201, r.text);
@@ -139,7 +122,6 @@ check('The Conts\' P&L shows the charge and its actual cost', cp.includes('Clean
 r = await call('GET', `/api/operations/job-money?kind=cleaning&id=${clean}`, undefined, 'housekeeper');
 check('a cleaner cannot see a job\'s cost (403)', r.status === 403, r.text);
 
-// Maintenance: items picked with quantities make the owner price; the estimate until an invoice comes in.
 r = await call('POST', `/api/operations/service-prices/${ac.id}/prices`, { effectiveFrom: '2000-01-01', rows: [{ layout: 'all', ownerPrice: 8000, internalCost: 5000 }] });
 check('the aircon item gets its internal cost', r.status === 200, r.text);
 r = await call('POST', '/api/maintenance/issues', { unitId: units[1].id, title: 'Aircon not cooling', category: 'aircon',
@@ -171,7 +153,6 @@ r = await call('DELETE', `/api/operations/job-invoices/${second.json.id}`);
 m = (await call('GET', `/api/operations/job-money?kind=maintenance&id=${job}`)).json;
 check('management takes one back; the cost follows', r.status === 200 && m.actual === 10000 && m.profit === 14000, JSON.stringify(m).slice(0, 200));
 
-// Profit by job.
 r = await call('GET', `/api/operations/job-profit?kind=maintenance&month=${month}`);
 const row = r.json?.rows?.find(x => x.id === job);
 check('the report lists the job with billed, cost and profit', r.status === 200 && row?.billed === 24000 && row.actual === 10000 && row.profit === 14000 && row.actualSource === 'invoice', JSON.stringify(row));
@@ -185,7 +166,6 @@ await asStaff('staff profit', async () => {
   check('operations staff do not see profit by job (403)', r.status === 403, r.text);
 });
 
-// The spreadsheet: export, then import a new item and a price change.
 const exp = await fetch(`${BASE}/api/operations/service-prices/export`, { headers: { cookie: cookieFor('management') } });
 const csv = await exp.text();
 check('export: a CSV with the columns and every item', exp.status === 200 && csv.includes('"Owner price (RM)"') && csv.includes('"CLN-STANDARD"') && csv.includes('"AC-SVC"'), csv.slice(0, 200));
@@ -211,7 +191,6 @@ check('import: the new price is dated, the old one still in force, the blank int
 items = (await call('GET', '/api/operations/service-prices?domain=cleaning')).json.items;
 check('import: the new cleaning item is on the list, priced from the date', items.some(i => i.code === 'CLN-LAUNDRY' && i.current.all.ownerPrice === null && i.next?.rows.all.ownerPrice === 2500 && i.next.rows.all.internalCost === 1200), JSON.stringify(items.find(i => i.code === 'CLN-LAUNDRY')));
 
-// Past statements: none of the above moved a past month.
 const end = await figures();
 const moved = MONTHS.slice(0, 2).flatMap(mo => units.map(u => `${u.id}:${mo}`)).filter(k => !same(start[k], end[k]));
 check('past owner statements (Aug, Sep) are unchanged after all of it', moved.length === 0, moved.join(', '));

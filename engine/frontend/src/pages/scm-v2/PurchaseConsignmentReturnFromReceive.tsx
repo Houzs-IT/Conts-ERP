@@ -1,21 +1,3 @@
-// ----------------------------------------------------------------------------
-// PurchaseConsignmentReturnFromReceive — LINE-LEVEL, QUANTITY-BASED Purchase
-// Consignment Receive → Return picker. Mirrors DeliveryReturnFromDo on the
-// purchase-consignment side: the operator picks individual PC Receive LINES,
-// each with a return qty 1..remaining (remaining = qty_accepted − returned,
-// derived LIVE by the server). A line can be returned across several returns
-// until remaining reaches 0.
-//
-// A supplier-lock keeps the merge clean: once one line is ticked, lines of a
-// DIFFERENT supplier grey out — a return is for ONE supplier.
-//
-// Continue stashes the picked lines in the scoped SCM handoff store
-// and opens the normal New Purchase Consignment Return form prefilled for review
-// (?fromPicks=1). No inventory moves until Create.
-//
-// Routing: /purchase-consignment-return/from-receive.
-// ----------------------------------------------------------------------------
-
 import { useMemo, useState, type CSSProperties } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { writeScmHandoff } from '../../lib/scmHandoffStorage';
@@ -158,12 +140,6 @@ export const PurchaseConsignmentReturnFromReceive = () => {
       searchValue: (r) => r.itemCode ?? '',
     },
     {
-      /* Owner rule 2026-08-19 — "只要有 variants 的，你就应该要显示 variants".
-         Same reasoning as the PC-Receive picker: sofa/bedframe modules share a
-         material name, so returning "the wrong one" is a naming accident unless
-         the variant summary is on the row. `variants` already ride in on this
-         read (routes/purchase-consignment-returns.ts:340 selects them; :366
-         returns them). */
       key: 'materialName', label: 'Material', width: 240, sortable: true,
       accessor: (r) => (
         <div>
@@ -320,22 +296,6 @@ export const PurchaseConsignmentReturnFromReceive = () => {
         toolbar={toolbar}
         groupBanner={false}
         isLoading={linesQ.isLoading}
-        /* A failed read must NEVER render as the sentence below. "We couldn't
-           load the lines" and "there are no lines left to do" are opposite
-           facts, and the operator acts on the second one by walking away from
-           work that is still outstanding.
-
-           NEITHER MAY AN EMPTY ONE (owner 2026-08-17). This screen used to
-           report an empty result as a finished job — "every line has been
-           fully ...". An empty result is only ever evidence that THE QUERY
-           FOUND NOTHING: the read is scoped to the active company and
-           scopeToCompany FAILS CLOSED (scm/lib/companyScope.ts ->
-           .in('company_id', []) returns [] with error: null), PostgREST
-           truncates at db-max-rows without saying so, and a swallowed read
-           error is shaped identically to an empty one. The same claim was
-           removed from the from-PO picker in #2367 and reintroduced five
-           commits later, which is why backend/scripts/check-empty-state-claims.mjs
-           now gates it instead of a comment asking nicely. */
         emptyMessage={linesQ.isError
           ? "We couldn't load the outstanding lines, so this list is incomplete. That is not the same as there being none left — please refresh and try again."
           : "This search came back with no returnable PC Receive lines. That is not the same as everything having been returned — the list only covers the company you are working in, and lines it cannot see look identical to lines that are done. Open the consignment receive and check its balance before treating this as nothing left to return."}

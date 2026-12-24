@@ -1,15 +1,3 @@
-/* The browser half of the service-case sub-status list — docs/bugs/0890.
- *
- * The screens offered Pending Customer Pickup and the server's save refused it:
- * the list lived in vendor/scm/lib/assr/stages.ts and, separately, as a
- * hand-kept allowlist in backend/src/routes/assr.ts. The desktop select then
- * swallowed the refusal, so a user saw the choice snap back with no word.
- *
- * What is pinned here: this file and the server's copy are the same bytes;
- * stages.ts hands the screens THIS list rather than a copy; and the desktop
- * select says so when a save is refused.
- */
-
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, test } from 'vitest';

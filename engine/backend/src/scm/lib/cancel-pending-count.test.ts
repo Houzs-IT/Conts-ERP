@@ -1,6 +1,3 @@
-/* The count runs the approve gate's OWN rule (approvalRefusal). No document
-   takes a signature now, so a leftover open row waits for nobody. */
-
 import { describe, expect, it } from 'vitest';
 import { countCancelRequestsAwaitingSigner } from './cancel-pending-count';
 import type { CancelRequestLike } from '../shared/document-cancel';

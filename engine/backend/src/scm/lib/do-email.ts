@@ -1,38 +1,8 @@
-// Delivery Order → customer email, on CONFIRM.
-//
-// Owner ruling (2026-07-17): trigger "A" — tell the customer when the DO is
-// CONFIRMED, not when it is delivered and not by hand. In this codebase the DO
-// "Confirm" action is exactly the pre-ship → DISPATCHED transition
-// (delivery-orders-mfg.ts:3768), and a DO created without `asDraft` is BORN
-// DISPATCHED (:2472, :2858) — so "confirmed" has three call sites, all of which
-// are the same event: goods have left for the customer.
-//
-// WHY THE BACKEND SENDS, and not the browser:
-//   HOOKKA wired the same feature frontend-only and 128 DOs were never emailed —
-//   the browser simply was not open. The send lives here so do_email_sent_at is
-//   set by the thing that actually delivered the mail, which makes that silent
-//   miss structurally impossible. This module renders NO PDF: Houzs's PDF
-//   generator is frontend jsPDF (vendor/scm/lib/pdf-common.ts) which verifies
-//   the embedded font's cmap covers every codepoint and throws rather than
-//   corrupt; a backend generator would be a SECOND engine that regresses Chinese
-//   customer names to '?', which is exactly the divergence HOOKKA now maintains
-//   forever. backend/package.json has no pdf dependency — keep it that way.
-//
-// SAFETY — this ships OFF. `email.delivery_order` is seeded {"value":false}
-// (mig 098:22-25) and `delivery_order` is in email.ts's FAIL_CLOSED_PURPOSES, so
-// a missing toggle row also reads OFF. The gate is checked HERE before any write
-// and again inside sendEmail; nothing is sent, claimed or stamped while it's off.
-
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Env } from '../env';
 import { sendEmail, documentEmailHtml, isChannelEnabled } from '../../services/email';
 import { getBrandingForCompany } from '../../services/branding';
 
-/* The recipient is delivery_orders.email — the DO's OWN column (HEADER, :133),
-   snapshotted from the SO at create (:2451, :2787, :2840). NOT
-   sales_orders.customer_email (mig 098): that column belongs to the CORE
-   AutoCount SO of the delivery module the strip-to-core cutover deleted, and it
-   keys nothing an SCM DO can reach. */
 const DO_EMAIL_COLS =
   'id, company_id, do_number, email, debtor_name, do_email_sent_at, ' +
   'address1, address2, city, postcode, state, ' +
@@ -56,10 +26,6 @@ export interface DoEmailRow {
   vehicle: string | null;
 }
 
-/** Build the customer-facing DO email from the DO's own snapshot. Returns null
- *  when the DO has no recipient — the caller treats null as "nothing to send",
- *  never as an error: a customer with no email on file is an ordinary state,
- *  not an operator fault, and the goods still ship. */
 export function buildDeliveryOrderEmail(
   row: DoEmailRow,
   companyName: string,
@@ -101,14 +67,6 @@ export function buildDeliveryOrderEmail(
   };
 }
 
-/**
- * Send the DO email exactly once, on confirm. Best-effort: NEVER throws and
- * never blocks the confirm — the goods are already out and the DO is the source
- * of truth for that; an email problem must not fail the document.
- *
- * Returns a short reason when the customer was NOT emailed and the operator
- * could act on it, else null. Callers surface it beside movementErrors.
- */
 export async function maybeSendDeliveryOrderEmail(
   sb: SupabaseClient<any, any, any>,
   env: Env,
@@ -133,13 +91,8 @@ export async function maybeSendDeliveryOrderEmail(
     if (error || !data) return null;
     const row = data as unknown as DoEmailRow;
 
-    // Already told this customer — the once-only guard.
     if (row.do_email_sent_at) return null;
 
-    /* No recipient. NOT an error — a customer with no email on file is an
-       ordinary state and the goods still ship — but it is the difference between
-       the customer knowing and not knowing, so say it plainly instead of
-       swallowing it. Actionable: the address is on the DO/SO header. */
     if (!(row.email ?? '').trim()) {
       return 'No delivery email was sent: this customer has no email address on the order.';
     }
@@ -164,7 +117,7 @@ export async function maybeSendDeliveryOrderEmail(
       .is('do_email_sent_at', null)
       .select('id')
       .maybeSingle();
-    if (!claimed) return null; // lost the race — the winner is sending it
+    if (!claimed) return null;
 
     const result = await sendEmail(env, {
       to: msg.to,
@@ -172,15 +125,10 @@ export async function maybeSendDeliveryOrderEmail(
       html: msg.html,
       purpose: 'delivery_order',
       refType: 'delivery_order',
-      /* email_log.ref_id is INTEGER (mig 022:15) and a DO id is a uuid, so the
-         id does not fit — the do_number is in the subject, which is what an ops
-         trace greps. companyCode takes the DO's company_id: sendEmail resolves
-         it through the same getBrandingForCompany used above, so a 2990 DO mails
-         out under the 2990 display name. */
       companyCode: row.company_id != null ? String(row.company_id) : null,
     });
 
-    if (result.status === 'sent') return null; // claim stands = the customer was told
+    if (result.status === 'sent') return null;
 
     /* NOT sent → RELEASE the claim, so the stamp only ever means "this customer
        was successfully emailed at this time".
@@ -212,7 +160,6 @@ export async function maybeSendDeliveryOrderEmail(
     }
     return null;
   } catch {
-    /* Best-effort: the DO is committed and the goods are out. Never rethrow. */
     return null;
   }
 }

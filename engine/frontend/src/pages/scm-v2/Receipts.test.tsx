@@ -1,8 +1,3 @@
-/* Receipts — the page contract (owner 2026-09-03): one month-windowed list of
-   GENERAL + DEBTOR + CUSTOMER money-in; general receipts raise here (录入即
-   过账, payer typed free) and void by reversal. The server half is
-   backend/tests/receipts.test.ts. */
-
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, test, vi } from 'vitest';
@@ -11,20 +6,16 @@ const createAsync = vi.fn(async (_b: unknown) => ({ ok: true, receipt: { receipt
 const voidAsync = vi.fn(async (_id: unknown) => ({ ok: true }));
 const updateAsync = vi.fn(async (_b: unknown) => ({ ok: true, reposted: true, jeNo: 'JE-2608-009', receipt: { receiptNumber: 'HC-OR-2609-001', totalSen: 88800, receiptDate: '2026-08-28' } }));
 
-/* ONE stable object, as react-query would hand back — a fresh literal per
-   render would re-fire the seeding effect forever. */
 const DETAIL_G1 = {
   receipt: { id: 'g1', receipt_number: 'HC-OR-2609-001', payer_name: 'ALLIANZ INSURANCE', receipt_date: '2026-09-03', bank_account_code: '310-0010', total_sen: 88800, status: 'POSTED', notes: null },
   lines: [{ id: 'l1', line_no: 1, description: '车险赔偿', credit_account_code: '700-0000', amount_sen: 88800, department: 'shared' }],
 };
-/* Which month the page asked the list for — undefined = every month. */
 const receiptsAsked: Array<string | undefined> = [];
 const LIST = { month: null, receipts: [
   { kind: 'GENERAL', id: 'g1', number: 'HC-OR-2609-001', date: '2026-09-03', payer: 'ALLIANZ INSURANCE', moneyAccount: '310-0010', totalSen: 88800, status: 'POSTED' },
   { kind: 'DEBTOR', id: 'dr1', number: 'HC-ODR-2609-001', date: '2026-09-02', payer: 'AHMAD BIN ALI', moneyAccount: '310-0010', totalSen: 20000, status: 'POSTED', debtorId: 'd1' },
   { kind: 'CUSTOMER', id: 'p1', number: 'HC-SO-2609-004', date: '2026-09-01', payer: 'Customer deposit', moneyAccount: 'EDC', totalSen: 350000, status: 'RECEIVED' },
 ] };
-/* The sub-departments a line names (SOP 1.1; chew 4 Nov 2026): one built-in row per department. */
 vi.mock('../../conts/subDepartmentQueries', () => ({
   useSubDepartments: () => ({ data: { subDepartments: [
     { id: 's-gen', department: 'rental', name: 'Rental (general)', fixedKey: 'rental_general', staffDepartmentId: null, active: true, sort: 10 },
@@ -33,9 +24,8 @@ vi.mock('../../conts/subDepartmentQueries', () => ({
   ] } }),
 }));
 vi.mock("../../conts/Pickers", () => ({ ProjectPicker: () => null, UnitPicker: () => null }));
-vi.mock('../../components/doc-attachments/DocAttachments', () => ({ DocAttachments: () => null, LineFilesButton: () => null })); // has its own tests and API check
+vi.mock('../../components/doc-attachments/DocAttachments', () => ({ DocAttachments: () => null, LineFilesButton: () => null }));
 vi.mock('../../vendor/scm/lib/accounting-queries', async (importOriginal) => ({
-  /* The real pure helpers stay (postableAccounts — docs/bugs/0693); only the hooks are stubbed. */
   ...(await importOriginal<typeof import('../../vendor/scm/lib/accounting-queries')>()),
   useReceiptDetail: (id: string | null) => ({ data: id === 'g1' ? DETAIL_G1 : undefined, isLoading: false }),
   useUpdateReceipt: () => ({ mutateAsync: updateAsync, isPending: false }),
@@ -47,8 +37,6 @@ vi.mock('../../vendor/scm/lib/accounting-queries', async (importOriginal) => ({
   useReceipts: (month?: string) => { receiptsAsked.push(month); return { data: LIST, isLoading: false }; },
   useCreateReceipt: () => ({ mutateAsync: createAsync, isPending: false }),
   useVoidReceipt: () => ({ mutateAsync: voidAsync, isPending: false }),
-  /* The Other Debtor door (owner 2026-09-08): the registry, one debtor's open
-     bills, and the raise-and-post mutation. */
   useOtherDebtors: () => ({ data: { debtors: [
     { id: 'd1', name: 'AHMAD BIN ALI', phone: null, notes: null, is_active: true, outstanding_sen: 30000 },
     { id: 'd2', name: 'OLD DEBTOR', phone: null, notes: null, is_active: false, outstanding_sen: 0 },
@@ -66,7 +54,6 @@ const DETAIL_D1 = {
   receipts: [],
 };
 vi.mock('../../auth/AuthContext', () => ({ useAuth: () => ({ can: () => true }) }));
-/* The official receipt print (chew, 4 Dec 2026): the detail read and the PDF are faked; what the page hands over is checked. */
 const { printFn, fetchFn } = vi.hoisted(() => ({ printFn: vi.fn(async () => {}), fetchFn: vi.fn() }));
 vi.mock('../../vendor/scm/lib/general-receipt-pdf', () => ({ generateGeneralReceiptPdf: printFn }));
 vi.mock('../../vendor/scm/lib/authed-fetch', async (importOriginal) => ({
@@ -87,14 +74,11 @@ describe('the unified money-in list', () => {
     expect(screen.getByText('Receipt')).toBeTruthy();
     expect(screen.getByText('Other Debtor')).toBeTruthy();
     expect(screen.getByText('Customer')).toBeTruthy();
-    /* 888.00 + 200.00 + 3,500.00 */
     expect(screen.getByText('RM 4,588.00')).toBeTruthy();
     expect(screen.getByText('HC-SO-2609-004').closest('a')!.getAttribute('href')).toBe('/scm/sales-orders/HC-SO-2609-004');
     expect(screen.getByText('HC-ODR-2609-001').closest('a')!.getAttribute('href')).toBe('/scm/other-debtors');
   });
 
-  /* 月份只是筛选 (owner 2026-09-08): the page opens on every month; picking one
-     narrows the list, and "All months" widens it again. */
   test('opens on every month; the month field filters and can be cleared', () => {
     receiptsAsked.length = 0;
     draw();
@@ -107,10 +91,6 @@ describe('the unified money-in list', () => {
     expect(receiptsAsked.at(-1)).toBeUndefined();
   });
 
-  /* 不可能链接起来吗? … receipt 页我也希望这样 → 用这个方式 (owner 2026-09-08):
-     an Other Debtor's money is received from THIS New receipt — pick the
-     debtor, tick the bill, Post — and it books at once through the debtor
-     module's own route with postNow. */
   test('an Other Debtor\'s money is received here: the debtor\'s open bills, tick in full, Post books it in one call', async () => {
     debtorReceiptAsync.mockClear();
     createAsync.mockClear();
@@ -119,11 +99,9 @@ describe('the unified money-in list', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Other Debtor' }));
     expect(screen.getByText('New receipt — other debtor — posts when saved')).toBeTruthy();
     expect(screen.getByText('Pick the debtor to list what they still owe.')).toBeTruthy();
-    /* The registry: active debtors only, what each still owes beside the name. */
     const debtor = screen.getByLabelText('Debtor') as HTMLSelectElement;
     expect([...debtor.options].map((o) => o.textContent)).toEqual(['— pick the debtor —', 'AHMAD BIN ALI — owes RM 300.00']);
     fireEvent.change(debtor, { target: { value: 'd1' } });
-    /* Only the bill with money outstanding is offered; the paid one is not. */
     expect(screen.getByText('HC-ODB-2609-001')).toBeTruthy();
     expect(screen.queryByText('HC-ODB-2608-009')).toBeNull();
     fireEvent.click(screen.getByLabelText('Collect HC-ODB-2609-001 in full'));
@@ -137,7 +115,6 @@ describe('the unified money-in list', () => {
       allocations: [{ billId: 'b1', amountSen: 30000 }],
     });
     expect(createAsync).not.toHaveBeenCalled();
-    /* The pop-out closes on the post. */
     await waitFor(() => expect(screen.queryByText(/posts when saved/)).toBeNull());
   });
 
@@ -145,8 +122,6 @@ describe('the unified money-in list', () => {
     createAsync.mockClear();
     draw();
     fireEvent.click(screen.getByText('New receipt'));
-    /* The date is the receipt's own (owner 2026-09-07: 没办法输入日期) —
-       typed year-first, sent ISO; the number's month follows it server-side. */
     const date = screen.getByLabelText('Receipt date') as HTMLInputElement;
     fireEvent.focus(date);
     fireEvent.change(date, { target: { value: '02092026' } });
@@ -154,18 +129,16 @@ describe('the unified money-in list', () => {
     expect(date.value).toBe('02/09/2026');
     fireEvent.change(screen.getByLabelText(/Received from/), { target: { value: 'ALLIANZ INSURANCE' } });
     const combos = screen.getAllByRole('combobox');
-    fireEvent.focus(combos[0]!); // Received into — money only
+    fireEvent.focus(combos[0]!);
     fireEvent.mouseDown(screen.getByText('310-0010 · MAYBANK'));
     fireEvent.change(screen.getByPlaceholderText('Description'), { target: { value: '车险赔偿' } });
     fireEvent.focus(screen.getAllByRole('combobox')[1]!);
     fireEvent.mouseDown(screen.getByText('700-0000 · Other Income'));
-    /* MoneyInput commits on blur and re-dresses at rest (1,800.00 style). */
     const amount = screen.getByLabelText('line 1 amount') as HTMLInputElement;
     fireEvent.focus(amount);
     fireEvent.change(amount, { target: { value: '888' } });
     fireEvent.blur(amount);
     expect(amount.value).toBe('888.00');
-    /* Conts: each line's department (finance phase 1, spec 3.5) — Post waits for it. */
     expect((screen.getByText('Post receipt').closest('button') as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(screen.getByLabelText('Line 1 department'), { target: { value: 's-gen' } });
     fireEvent.click(screen.getByText('Post receipt'));
@@ -183,16 +156,13 @@ describe('the unified money-in list', () => {
     fireEvent.click(screen.getByText('New receipt'));
     const date = screen.getByLabelText('Receipt date') as HTMLInputElement;
     expect(date.value).toMatch(/^\d{2}\/\d{2}\/\d{4}$/);
-    /* Payer, both account pickers, the description and the amount all carry
-       the PV form's fieldInput class — no more bordered boxes beside bare
-       selects (owner 2026-09-07: 有些有格子有些没有). */
     const dressed = [
       screen.getByLabelText(/Received from/),
       ...screen.getAllByRole('combobox'),
       screen.getByPlaceholderText('Description'),
       screen.getByLabelText('line 1 amount'),
     ];
-    expect(dressed).toHaveLength(6); // the line's department is a select: a combobox too
+    expect(dressed).toHaveLength(6);
     for (const el of dressed) expect(el.className, el.outerHTML.slice(0, 80)).toMatch(/fieldInput/);
     expect(date.closest('span')!.className).toMatch(/fieldInput/);
   });
@@ -200,7 +170,7 @@ describe('the unified money-in list', () => {
   test('void confirms with the reversal sentence, then sends the id — offered on GENERAL rows only', async () => {
     voidAsync.mockClear(); confirmFn.mockClear();
     draw();
-    expect(screen.getAllByLabelText(/^Void /)).toHaveLength(1); // only the GENERAL row
+    expect(screen.getAllByLabelText(/^Void /)).toHaveLength(1);
     fireEvent.click(screen.getByLabelText('Void HC-OR-2609-001'));
     await waitFor(() => expect(voidAsync).toHaveBeenCalledWith('g1'));
     expect(JSON.stringify(confirmFn.mock.calls[0]![0])).toMatch(/reversed/);
@@ -229,7 +199,6 @@ describe('edit a posted receipt and re-post (owner 2026-09-07: 收钱的日期�
       bankAccountCode: '310-0010',
       lines: [{ description: '车险赔偿', creditAccountCode: '700-0000', amountSen: 88800, department: 'shared' }],
     }));
-    /* The form closes and the next New starts clean. */
     await waitFor(() => expect(screen.queryByText(/saving re-posts it/)).toBeNull());
   });
 });
@@ -252,7 +221,6 @@ describe('the official receipt of a general receipt (chew, 4 Dec 2026)', () => {
     expect(printFn.mock.calls[0]).toEqual([{
       receipt_number: 'HC-OR-2609-001', receipt_date: '2026-09-03', payer_name: 'ALLIANZ INSURANCE', status: 'POSTED',
       money_account: 'MAYBANK',
-      /* A line's unit; another line with no unit names its project (without "SO - "). */
       unit: 'SKYLINE EMBASSY B-43A-08, SKYLINE RENO',
       lines: [{ description: '车险赔偿', amount_sen: 88800 }, { description: 'Other Income', amount_sen: 0 }],
       total_sen: 88800,

@@ -5,10 +5,8 @@ import { hasServicePrices, serviceBook, setPriceToday } from '../../_lib/service
 
 const CATEGORIES = ['plumbing', 'electrical', 'aircon', 'furniture', 'appliance', 'cleaning', 'general', 'other'];
 const UNIT_LABELS = ['job', 'unit', 'hour'];
-// Who may maintain the catalog. Same set as inventory master data.
-const WRITE_ROLES = ['management']; // everyone else follows the area's level (mayWork / maySee / mayRun)
+const WRITE_ROLES = ['management'];
 
-/** GET /api/maintenance/skus?q=&active= — the repair-item catalog with its preset selling price. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -20,7 +18,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const where: string[] = ['1 = 1'];
   const args: unknown[] = [];
   if (activeOnly) where.push('active = 1');
-  // Since Service prices (0127) the list holds cleaning items too; this is the maintenance part, priced from there.
   const service = await hasServicePrices(env);
   if (service) where.push("domain = 'maintenance'");
   if (q) { where.push('(name ILIKE ? OR code ILIKE ?)'); args.push(`%${q}%`, `%${q}%`); }
@@ -47,7 +44,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   });
 };
 
-/** POST /api/maintenance/skus { code, name, category, unitLabel, defaultPrice, notes } */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

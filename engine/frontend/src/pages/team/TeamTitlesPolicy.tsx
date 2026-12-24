@@ -5,13 +5,6 @@ import { cn } from "../../lib/utils";
 import { Badge } from "../../components/Badge";
 import { Eyebrow } from "./teamShared";
 
-/* Roles & Permissions › Titles (owner 2026-09-16, review part B). One row per
- * Title: which cohort it is (god / full / restricted / sales), which whitelist
- * or sales tier, and the three per-Title flags. Each change saves at once
- * (PUT /api/position-policy/:id) and reaches every member of that Title on
- * their next request. The vocabularies come from the API; nothing here
- * restates a backend rule. */
-
 export type {
   PolicyCohort,
   TitlePolicyRow,

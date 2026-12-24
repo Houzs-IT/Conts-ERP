@@ -1,19 +1,3 @@
-// ----------------------------------------------------------------------------
-// GET <document>/:id/renovation-info — what a renovation-mode DO, SI, PO or GR
-// carries from upstream (owner, 14 Oct 2026, "batch 4"; migration 0116): its
-// project, building and unit, the sales orders it came from, and each line's
-// room (and, on a PO or GR, the product's category / sub-category, and the
-// project the line is for: one PO can buy for several, migration 0491).
-//
-// The copying itself is done by the 0116 triggers; this only reads it back for
-// the document page and its print. One small router per document, mounted on
-// that document's own prefix in scm/index.ts (the "new file, same prefix"
-// pattern of delivery-order-item-photos.ts), so the document's area guard and
-// company scope apply unchanged and no Houzs route file is edited.
-//
-// Answers { ready: false } outside renovation mode or before 0116 is applied;
-// the pages then show nothing new.
-// ----------------------------------------------------------------------------
 import { Hono, type Context } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import { activeCompanySql } from '../lib/companyScope';
@@ -27,7 +11,6 @@ export type RenoDocKind = 'do' | 'si' | 'po' | 'gr' | 'pro';
 
 export interface RenoDocLine {
   room: string; categoryGroup: string; subCategory: string;
-  /** On a PO or GR: the project the line is for, null for none. */
   project?: { id: number; code: string | null; name: string | null } | null;
 }
 export interface RenoDocInfo {
@@ -41,7 +24,6 @@ export interface RenoDocInfo {
     unitNo: string;
     soDocNos: string[];
     poNumbers: string[];
-    /** A renovation PO's one category (and sub-category while its lines share one); '' elsewhere. */
     categoryGroup: string;
     subCategory: string;
   } | null;
@@ -53,7 +35,6 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const t = (v: unknown): string => (v == null ? '' : String(v));
 
 let columnsKnown = false;
-/** Migration 0116 is in this database (its last-added columns exist). */
 export async function docFlowColumnsReady(db: Db): Promise<boolean> {
   if (columnsKnown) return true;
   const r = await db.prepare(
@@ -64,8 +45,6 @@ export async function docFlowColumnsReady(db: Db): Promise<boolean> {
   return columnsKnown;
 }
 
-/* Per kind: the header row (project, building, unit, its own SO link) and the lines (id, room, category; on a PO or GR
-   also the project). */
 const NO_CAT = `NULL::text AS category_group, NULL::text AS sub_category`;
 const LINE_PROJECT = `p.id::int AS project_id, p.code AS project_code, p.name AS project_name`;
 const SQL: Record<RenoDocKind, { head: (co: string) => string; lines: string; so: string; po: string | null }> = {
@@ -122,8 +101,6 @@ export async function readRenoDocInfo(db: Db, kind: RenoDocKind, id: string, com
     q.po ? db.prepare(q.po).bind(id).all<{ po_number: string }>() : Promise.resolve({ results: [] as Array<{ po_number: string }> }),
   ]);
   const rows = lines.results ?? [];
-  /* What a PO or GR is for is what its lines are for while they all say the same; its own project is the default they
-     follow, so it speaks for the document only when they differ, or while it has none. */
   const shared = rows.at(0)?.project_id;
   const projectId = shared !== undefined && rows.every((l) => l.project_id === shared) ? shared : head.project_id;
   const project = projectId == null ? null : await db.prepare(
@@ -151,8 +128,6 @@ export async function readRenoDocInfo(db: Db, kind: RenoDocKind, id: string, com
 
 function router(kind: RenoDocKind) {
   const app = new Hono<{ Bindings: Env; Variables: Variables }>();
-  /* The SCM bridge every sub-router declares; it runs once per request even though this router shares its
-     prefix with the document's main router (middleware/auth.ts). */
   app.use('*', supabaseAuth);
   app.get('/:id/renovation-info', async (c: C) => {
     const db = dbOf(c);

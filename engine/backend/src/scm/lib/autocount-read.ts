@@ -1,15 +1,3 @@
-// ----------------------------------------------------------------------------
-// autocount-read — the ERP reads the write-back composes FROM, and the one rule
-// they all share: a read that FAILED must never look like a read that found
-// nothing.
-//
-// SPLIT OUT OF autocount-outbox.ts on 2026-08-15, when the BALANCE UDF (module
-// guide 7q) pushed that file back over the 2,000-line cap. It is the same kind
-// of seam `autocount-masters.ts` was: `readOrThrow` and `AcReadError` are one
-// self-contained idea that everything else in the outbox depends on, and
-// `readSoOutstandingSen` is the only DB read in that module that is about
-// MONEY — which is precisely the read worth being able to find.
-// ----------------------------------------------------------------------------
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { poTransferShape, type PoTransferShape } from '../shared/po-transfer-shape';
 import { soOutstandingSen } from '../shared/so-outstanding';
@@ -138,30 +126,10 @@ export async function readSoOutstandingSen(
     headerDepositSen: Number(h.deposit_sen ?? 0),
     ledgerPaidSen,
     depositInLedger,
-    /* AutoCount knocks its own invoice receipts off; it only needs the order's. */
     invoiceReceiptsSen: 0,
   });
 }
 
-/**
- * Hang the AutoCount stock location on each line.
- *
- * `warehouse_id` is a `scm.warehouses` UUID; AutoCount's `dbo.Location` is
- * keyed by the short code (KL, PG, HQ...), so one lookup per document turns
- * the ids into codes. Lines share warehouses, so this is one `in` query, not
- * one per line.
- *
- * A line with no warehouse keeps `location: null` and the caller decides:
- * a create refuses it (MissingLocationError), an edit simply omits the key so
- * the account book keeps its own value.
- *
- * MOVED HERE FROM `autocount-outbox.ts` ON 2026-08-26, to sit beside
- * `readWarehouseCode` — its single-row twin, whose own note already said the
- * two answer different questions about the same table. Keeping them apart is
- * what let one of them go eight days without `LOCATION_MAP` while the other
- * had it (#0549). The outbox file is also at its 2,000-line cap, and this is a
- * READ, which is the reason this module exists at all.
- */
 export async function withLocations(
   sb: Sb,
   rows: Record<string, unknown>[],
@@ -173,9 +141,6 @@ export async function withLocations(
     sb.from('warehouses').select('id, code, name').in('id', ids));
   const byId = new Map<string, string>();
   for (const w of (wh ?? []) as Array<Record<string, unknown>>) {
-    /* THROUGH THE BOOK'S SPELLING: `LocationCode` is eight characters, and
-       AutoCount SKIPS an over-long value rather than refusing the document, so
-       `KL WAREHOUSE` left the line with no warehouse at all (#0549). */
     const raw = (w.code as string | null) ?? (w.name as string | null);
     const code = bookSpellingOrOwn(raw, LOCATION_MAP);
     if (w.id && code) byId.set(String(w.id), code);
@@ -187,60 +152,16 @@ export async function withLocations(
   });
 }
 
-/**
- * One warehouse id -> the `dbo.Location` code AutoCount keys its stock by.
- *
- * The single-row twin of `withLocations` (autocount-outbox.ts), for a document's
- * HEADER warehouse (`scm.purchase_orders.purchase_location_id`). Not folded into
- * it because the two answer different questions: that one resolves a SET of line
- * warehouses and tolerates a line with none, this one resolves the order's own
- * default. It lives HERE for the reason this whole module exists — the outbox
- * file is at its 2,000-line cap, and this is a READ.
- *
- * A FAILED READ THROWS, the rule the top of this file states: null here means
- * "this purchase order has no ship-to warehouse", which `composeCreatePo` turns
- * into a refusal naming a remedy, and an unreadable `scm.warehouses` must not be
- * able to look like that.
- */
 export async function readWarehouseCode(sb: Sb, warehouseId: unknown): Promise<string | null> {
   const id = typeof warehouseId === 'string' ? warehouseId.trim() : '';
   if (!id) return null;
   const row = await readOrThrow('warehouses',
     sb.from('warehouses').select('id, code, name').eq('id', id).maybeSingle());
   const w = row as { code?: string | null; name?: string | null } | null;
-  /* `code` first, `name` as the fallback, THEN THROUGH THE BOOK'S OWN SPELLING —
-     exactly what `withLocations` does, so a warehouse row resolves the same way
-     on a header as it does on a line.
-
-     The map is load-bearing, not cosmetic. `dbo.Location.LocationCode` is eight
-     characters and `KL WAREHOUSE` is twelve, and AutoCount answers an over-long
-     assignment by SKIPPING it and saving the document anyway — measured on the
-     host log 2026-08-25:
-       set skipped: Cannot set column 'PurchaseLocation'. The value violates the
-                    MaxLength limit of this column.
-     So the purchase order landed in a licensed book with no ship-to warehouse,
-     showing the book's default, and nothing anywhere reported it. Owner
-     2026-08-24: 「我的 PO 明明应该是 Bintang Warehouse，但去到 AutoCount 里面它
-     却变成了 HQ」. LOCATION_MAP is the book's NAME for each warehouse — an
-     unmapped one still travels as its own code, unchanged. */
   const code = bookSpellingOrOwn((w?.code ?? w?.name ?? null), LOCATION_MAP);
   return code || null;
 }
 
-/**
- * The payment REFERENCES this order carries, oldest first, for the `PAYEMENT`
- * UDF.
- *
- * A SEPARATE READ FROM THE BALANCE ABOVE, on purpose. That one needs two
- * numeric columns off every row and collapses them to one figure; this one
- * needs two text columns and the ORDER they were taken in, because the field it
- * builds is read by a person. Merging them would make one caller pay for the
- * other's columns on every document, and would tie a money rule to a text one.
- *
- * Ordered by `paid_at` then `id` — `paid_at` is a DATE on this table, so a
- * day with two payments has no order of its own and would otherwise reshuffle
- * between reads, rewriting the account book's text for no reason on every edit.
- */
 export async function readSoPaymentRefs(
   sb: Sb,
   docNo: string,
@@ -257,18 +178,6 @@ export async function readSoPaymentRefs(
   }));
 }
 
-/**
- * What SHAPE each purchase-order line has, for the SO-to-PO transfer decision.
- *
- * Three reads, because the answer lives in three tables and no join is
- * available through PostgREST's shape here: the lines, their allocations (mig
- * 0235 — present means CONSOLIDATED and authoritative), and the AutoCount key
- * of the sales-order line each one points at.
- *
- * A line whose source sales line the account book has never seen comes back
- * with a null key, which the decision reads as "cannot transfer" — correctly,
- * since a transfer is addressed by that key and by nothing else.
- */
 export async function readPoTransferFacts(
   sb: Sb,
   poId: string,
@@ -317,20 +226,6 @@ export async function readPoTransferFacts(
       codeOf.set(String(l.id), l.item_code == null ? null : String(l.item_code));
     }
 
-    /* IS THE SALES ORDER IN THE BOOK YET — the fact that tells a MISSING key
-       apart from an IMPOSSIBLE one.
-
-       `linked_ac_dtlkey` is written when the sales order reaches AutoCount and
-       the create hands back its line keys. A purchase order raised in the same
-       minute therefore sees NULL keys, and poTransferShape used to read that as
-       "the book has no key for these lines, so a transfer cannot address them"
-       — true at that instant, false five minutes later, and never revisited.
-       Measured on production 2026-08-25: HC-PO-2608-007 was raised from
-       HC-SO-2608-008 and went as `create_po`, so the account book holds no link
-       between them at all. Owner the next morning: 「明明我的 PO 是通过 Transfer
-       from Sales Order 来开的，可是进到 AutoCount 那边…没有建立 Transaction
-       Relationship」. The five POs before it transferred correctly — they were
-       raised long enough after their sales orders. It is a race, not a rule. */
     const soDocNos = [...new Set([...docOf.values()])];
     if (soDocNos.length) {
       const sos = ((await readOrThrow('mfg_sales_orders',
@@ -357,15 +252,6 @@ export async function readPoTransferFacts(
   });
 }
 
-/**
- * The SO-to-PO decision.
- *
- * The read and the rule in ONE call, because autocount-outbox.ts is at its size
- * cap — the same reason `mastersOf` and the reads above left that file. The rule
- * itself stays pure in `scm/shared/po-transfer-shape.ts`; this is the IO around
- * it. The source orders' numbers and reference no longer ride on the answer:
- * both arms carry them from `readPoHeader` (docs/bugs/0926).
- */
 export async function readPoEnqueueShape(
   sb: Sb,
   poId: string,

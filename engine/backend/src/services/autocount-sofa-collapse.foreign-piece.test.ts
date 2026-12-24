@@ -2,12 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { collapseSofaLines, type CollapsibleLine } from './autocount-sofa-collapse';
 import { parseSofa } from '../../scripts/lib/parse-sofa.mjs';
 
-/* A PIECE OF ANOTHER MODEL INSIDE ONE BOOK LINE (docs/bugs/0913).
- * Rows below are HC-SO-002861 as production held them on 2026-09-15, in ERP line
- * order (identity fields, Desc2 and variants only). The book holds the sofa as
- * ONE line, DSL-8060 SOFA 184398; an amendment approved 2026-09-14 turned one of
- * its pieces into a corner of model 8069. HC-PO-009827 carries the same rows
- * under book line 892697. */
 const MOD = 'MODENZA-01 HOUSTON CREAM / SEAT 28 / LEG DEFAULT / SPECIAL:';
 const variants = (over: Record<string, unknown>) => ({
   colourId: 'MODENZA-01', fabricId: 'MODENZA', legHeight: 'Default', fabricCode: 'MODENZA-01',

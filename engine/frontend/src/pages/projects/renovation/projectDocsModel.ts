@@ -1,7 +1,3 @@
-/* A renovation project's transaction documents (owner, 14 Oct 2026, "batch 4"; migration 0116), as read from
-   GET /api/renovation/:id/documents (engine/backend/src/services/renovation/documents.ts). Types only, plus today's
-   date in Kuala Lumpur; Procurement details counts goods with procurementStatusModel.ts. */
-
 export interface ProjectPo {
   id: string; poNumber: string; status: string; poDate: string | null; expectedAt: string | null; totalSen: number;
   supplierName: string | null; categoryGroup: string | null; subCategory: string | null;
@@ -25,7 +21,6 @@ export interface ProjectDocuments {
   purchaseReturns?: ProjectReturn[];
 }
 
-/** Today in Kuala Lumpur, YYYY-MM-DD. */
 export function todayKl(now = new Date()): string {
   return new Date(now.getTime() + 8 * 3600_000).toISOString().slice(0, 10);
 }

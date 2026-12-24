@@ -1,4 +1,3 @@
-/* The owner's 2026-09-15 per-line freeze, with no database in it. */
 import { describe, expect, test } from 'vitest';
 import {
   soDownstreamHardLocked,

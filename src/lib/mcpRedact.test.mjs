@@ -1,5 +1,3 @@
-// node --test src/lib/mcpRedact.test.mjs. The owner's MCP security review (14 Dec 2026): role-based masking (item 4),
-// quoted data and plain 5xx text (item 13). Synthetic data only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';

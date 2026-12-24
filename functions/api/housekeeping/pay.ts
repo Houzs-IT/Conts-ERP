@@ -24,8 +24,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   if (!(await hasCleanPrices(env))) return json({ month, ready: false, rows: [] });
   const ready = await taskCleanersReady(env);
   const layout = (await hasColumn(env, 'units', 'layout_type')) ? 'u.layout_type' : 'NULL::text';
-  // Every finished clean of the month by either day: `done_in` (finished in it) for the cleaners' pay, `day_in` (its own
-  // day in it) for the units.
   const doneIn = `substr(${MYT_DATE('t.completed_at')}, 1, 7) = ?`, dayIn = `substr(${TASK_DAY_SQL('t')}, 1, 7) = ?`;
   const jobs = await all<any>(env, `
     SELECT t.id, t.kind, t.unit_id, COALESCE(NULLIF(u.unit_code, ''), u.unit_number) AS unit_number, p.name AS property_name, t.cleaner_pay, t.amount, t.cleaner_id, COALESCE(t.scheduled_for, t.due_at, t.created_at) AS day_at, u.bedrooms, ${layout} AS layout_type,

@@ -1,7 +1,3 @@
-/* A multi-page 2D PDF as one picture per page, so each page becomes its own sheet (owner, 24 Oct 2026: "each sheet is
-   its own picture"). Pages are drawn by pdf.js, which loads only when a PDF is picked. A page is kept sharp enough to
-   read dimensions (up to 3000 px on its long side) and saved as PNG. */
-
 const LONG_SIDE = 3000;
 
 async function load(file: File) {
@@ -12,7 +8,6 @@ async function load(file: File) {
 
 export const isPdf = (f: File): boolean => f.type === "application/pdf" || /\.pdf$/i.test(f.name);
 
-/** The number of pages, or 1 when the file cannot be read (it then goes up whole, as before). */
 export async function pdfPageCount(file: File): Promise<number> {
   try {
     const doc = await load(file);
@@ -22,7 +17,6 @@ export async function pdfPageCount(file: File): Promise<number> {
   }
 }
 
-/** One PNG file per page, named "<base> p<n>.png". */
 export async function splitPdf(file: File, base: string): Promise<File[]> {
   const doc = await load(file);
   const out: File[] = [];

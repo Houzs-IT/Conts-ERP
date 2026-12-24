@@ -1,19 +1,3 @@
-// GET /purchase-returns/export/rows — the Purchase Returns list's ONE export
-// over EVERY return its filters match (owner 2026-09-15), and GET / — the list
-// read that shares its filter and its line attach.
-//
-// Harness follows grn-exports.test.ts: a bare Hono app whose middleware injects
-// the fake PostgREST client and a company context, mounting the EXPORTED
-// handlers.
-//
-// WHAT IS ASSERTED is the owner's requirement:
-//   1. The export reads every return past the list's 300-row screen cap and
-//      PostgREST's response ceiling.
-//   2. It follows the list's server filter (status, supplier) and company scope
-//      on the header, the line and every lookup.
-//   3. Each row carries its lines in the list's shape: AutoCount's item code
-//      spelling (HOUZS only), Item Description 2 from the variants, Location as
-//      the short code, the GRN / PO links.
 import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
 import type { Env, Variables } from '../env';

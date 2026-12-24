@@ -1,23 +1,3 @@
-// ----------------------------------------------------------------------------
-// Consignment Note query hooks — a faithful clone of the Delivery Order (mfg)
-// hooks in flow-queries.ts, repointed at the parallel backend route mounted at
-// `/consignment-notes` (which mirrors `/delivery-orders-mfg` 1:1: same create
-// body, same detail shape, same line/payment endpoints).
-//
-// Numbering on the backend is `CN-YYMM-NNN`. The request/response types are
-// intentionally kept identical to the DO hooks so the cloned ConsignmentNoteNew
-// / ConsignmentNoteDetail / ConsignmentNotes pages can render exactly like the
-// DO ones with only the endpoint + query key swapped.
-//
-// Query key namespace: ['consignment-note'] (+ '-detail') so consignment-note
-// cache invalidation never collides with the DO cache.
-//
-// ── HOUZS VENDOR NOTES ──────────────────────────────────────────────────────
-//   - All reads/writes route through the vendored authedFetch (→ /api/scm/...),
-//     NOT 2990's supabase REST. The supabase import is dropped.
-//   - serviceNotify maps to the vendored dialog-service serviceNotify.
-// ----------------------------------------------------------------------------
-
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { authedFetch } from './authed-fetch';
 import { writeFailed, writeFailedAs } from './mutation-error';
@@ -26,7 +6,6 @@ import { serviceNotify } from './dialog-service';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
 import { useDocByRef, type DocRefSpec } from '../../../lib/docRef';
 
-/* ── List ────────────────────────────────────────────────────────────── */
 export const useConsignmentNotes = (status?: string) => useQuery({
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   queryKey: ['consignment-note', 'list', status ?? 'all'],
@@ -37,14 +16,6 @@ export const useConsignmentNotes = (status?: string) => useQuery({
   retry: retryUnlessClientError,
 });
 
-/* ── List (opt-in server-side pagination) ────────────────────────────────
-   Sending `page` switches /consignment-notes into its paginated contract
-   ({ deliveryOrders, total, page, pageSize }); the legacy useConsignmentNotes
-   above (no page) still returns the historical unpaginated array. `q` searches
-   do_number + debtor_name (columns the CN list already searches + in the header
-   select). `sort` is 'col:dir' over
-   { do_date, do_number, debtor_name, status, local_total_sen } (default
-   do_date:desc). placeholderData keepPrevious so paging doesn't flash empty. */
 /* Full-set money KPIs returned by the paginated CN list (mirrors the SO list
    `aggregates` contract) — summed over the SAME filters as the page.
    costSen / marginSen are FINANCE-ONLY: the server omits them for a
@@ -76,7 +47,6 @@ export const useConsignmentNotesPaged = (params: {
   });
 };
 
-/* ── Detail ──────────────────────────────────────────────────────────── */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type ConsignmentNoteDetail = { deliveryOrder: any; items: any[] };
 export const CONSIGNMENT_NOTE_REF: DocRefSpec<ConsignmentNoteDetail> = {
@@ -89,7 +59,6 @@ export const CONSIGNMENT_NOTE_REF: DocRefSpec<ConsignmentNoteDetail> = {
 };
 export const useConsignmentNoteDetail = (ref: string | null) => useDocByRef(CONSIGNMENT_NOTE_REF, ref);
 
-/* ── Deliverable Consignment Order lines (From-Order multi-picker) ────── */
 export type DeliverableOrderLine = {
   orderItemId: string;
   orderDocNo: string;
@@ -118,7 +87,6 @@ export const useDeliverableOrderLines = () => useQuery({
   retry: retryUnlessClientError,
 });
 
-/* ── Create ──────────────────────────────────────────────────────────── */
 /* `idempotencyKey` is OPTIONAL and must be destructured OUT of the body — the
    rest-spread would otherwise post it as a note field. Pass one per note intent
    (see lib/idempotency.ts): the middleware replays the first response — the SAME
@@ -139,7 +107,6 @@ export const useCreateConsignmentNote = () => {
   });
 };
 
-/* ── Status update ───────────────────────────────────────────────────── */
 export const useUpdateConsignmentNoteStatus = () => {
   const qc = useQueryClient();
   return useMutation({
@@ -157,7 +124,6 @@ export const useUpdateConsignmentNoteStatus = () => {
   });
 };
 
-/* ── Header update ───────────────────────────────────────────────────── */
 export const useUpdateConsignmentNoteHeader = () => {
   const qc = useQueryClient();
   return useMutation({
@@ -172,7 +138,6 @@ export const useUpdateConsignmentNoteHeader = () => {
   });
 };
 
-/* ── Line items ──────────────────────────────────────────────────────── */
 export const useAddConsignmentNoteItem = () => {
   const qc = useQueryClient();
   return useMutation({
@@ -214,7 +179,6 @@ export const useDeleteConsignmentNoteItem = () => {
   });
 };
 
-/* ── Payments ledger ─────────────────────────────────────────────────── */
 export type ConsignmentNotePayment = {
   id: string;
   delivery_order_id: string;
@@ -242,8 +206,6 @@ export const useConsignmentNotePayments = (id: string | null) => useQuery({
   retryDelay: 800,
 });
 
-/* `idempotencyKey` — optional, destructured OUT of the body. See
-   useAddSalesOrderPayment / lib/idempotency.ts for the one-key-per-intent rule. */
 export const useAddConsignmentNotePayment = () => {
   const qc = useQueryClient();
   return useMutation({

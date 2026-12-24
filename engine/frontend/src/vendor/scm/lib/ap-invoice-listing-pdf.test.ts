@@ -1,10 +1,3 @@
-/* The supplier-invoice listing (owner 2026-09-06: print listing 功能我也想要)
-   prints what the screen shows. Pinned: the table's cells come from the rows
-   in list order with the kind spelled out, the description printed, and the
-   three money columns totalled; the drawn document carries the title, the
-   filter words in its meta block, and leaves through deliverPdf as a preview.
-   Ordinary ASCII in the fixture: no CJK font fetch, no logo fetch, no network. */
-
 import { describe, expect, test, vi } from 'vitest';
 import type { ApListRow } from './ap-invoice-queries';
 

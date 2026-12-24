@@ -1,5 +1,3 @@
-/* Payment-term templates (customer and PO) and brand letterhead profiles. */
-
 import { z } from 'zod';
 import { auditEntity, auditSo, refuse, type RenoDb } from './renovation-db';
 import type { RenoActor } from './renovation-quotation';
@@ -32,7 +30,6 @@ export async function listTermTemplates(db: RenoDb, companyId: number, kind?: 'C
 const termBody = z.object({
   kind: z.enum(['CUSTOMER', 'PO']),
   name: z.string().trim().min(1).max(100),
-  /* Blank: every brand. */
   brandId: z.number().int().positive().nullable().optional().default(null),
   isDefault: z.boolean().optional().default(false),
   active: z.boolean().optional().default(true),
@@ -153,7 +150,6 @@ export function matchesTermTemplate(rows: SplitRow[], templates: SplitTemplate[]
     && template.lines.every((line, index) => line.pctBp === rows[index].pctBp && normaliseSplitLabel(line.label) === normaliseSplitLabel(rows[index].label)));
 }
 
-/** Whether this split is one of the active customer payment terms, any brand's. */
 export async function isActiveCustomerTerm(db: RenoDb, companyId: number, rows: NormInstalment[]): Promise<boolean> {
   const templates = await listTermTemplates(db, companyId, 'CUSTOMER');
   const orderedRows = [...rows].sort((left, right) => left.seq - right.seq);

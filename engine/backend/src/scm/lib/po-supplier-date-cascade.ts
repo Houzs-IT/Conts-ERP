@@ -1,16 +1,3 @@
-/* Set ONE supplier-revised delivery date slot on a purchase order and cascade it
- * down to every line — the write behind the bulk supplier-date action
- * (POST /mfg-purchase-orders/bulk-supplier-date, owner 2026-08-03) and behind the
- * PO line import's Estimate Delivery Date 1/2/3 (owner 2026-09-15). One writer,
- * so the two doors cannot disagree about what "move the estimate date" does.
- *
- * The line write is UNCONDITIONAL (no `.is(col, null)`), because the point is the
- * SECOND revision, when every line already carries the first one.
- *
- * NOT here, on purpose: the downstream-lock check and the AutoCount enqueue. The
- * caller checks the lock before it calls, and enqueues once per purchase order
- * after ALL of that order's writes — an import that moves a date and edits three
- * lines of the same PO must queue one edit, not two. */
 import { diffFields, recordEntityAudit, type AuditActor } from './entity-audit';
 import { scopeToCompanyId } from './companyScope';
 
@@ -21,22 +8,13 @@ export const SUPPLIER_DATE_SLOT_COL = {
 } as const;
 export type SupplierDateSlot = keyof typeof SUPPLIER_DATE_SLOT_COL;
 
-/* A postgres.js transaction hands a date column back as a JS Date; the audit's
-   from-value must still read as the day, not "Tue Sep 15 2026 ...". */
 const dayOrRaw = (v: unknown): unknown => (v instanceof Date ? v.toISOString().slice(0, 10) : v);
 const dayOf = (v: unknown): string => (v == null || v === '' ? '' : String(dayOrRaw(v)).slice(0, 10));
 
-/* A recorded supplier date is history (Houzs 2e66d226b, #5035): the bulk action
-   asks this before it writes and never overwrites a filled slot. The line import
-   and the delivery-sheet sync are not gated (they pass requireEmpty: false). */
 export function recordedSupplierDate(header: Record<string, unknown>, slot: SupplierDateSlot): string | null {
   return dayOf(header[SUPPLIER_DATE_SLOT_COL[slot]]) || null;
 }
 
-/* The header PATCH may fill an empty Date 2/3/4 but not change or clear a filled
-   one (the same value sent again is not a change). `fill` = the slots this PATCH
-   newly fills; the write is made conditional on them still being NULL, so two
-   people filling the same slot cannot overwrite each other. */
 export function supplierDatePatchGate(before: Record<string, unknown>, updates: Record<string, unknown>) {
   const slots = ([2, 3, 4] as const).filter((s) => SUPPLIER_DATE_SLOT_COL[s] in updates);
   const was = (s: SupplierDateSlot) => dayOf(before[SUPPLIER_DATE_SLOT_COL[s]]);
@@ -59,16 +37,12 @@ export async function cascadePoSupplierDate(
   args: {
     companyId: number;
     poId: string;
-    /** The header row read BEFORE the write: po_number, status, company_id and the slot column. */
     before: Record<string, unknown>;
     slot: SupplierDateSlot;
-    /** null clears the slot, as the PO editor's own blank does. */
     date: string | null;
     applyToLines: boolean;
     actor: AuditActor | null;
     note: string | null;
-    /** true = write only while the slot is still empty (bulk action: a double
-     *  click or a second person must not overwrite a just-recorded date). */
     requireEmpty: boolean;
   },
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
@@ -86,8 +60,6 @@ export async function cascadePoSupplierDate(
       sb.from('purchase_order_items').update({ [col]: date }).eq('purchase_order_id', poId),
       companyId,
     );
-    /* The header already moved, so a line failure is reported rather than
-       swallowed: the operator has to know this PO is half-applied. */
     if (lineErr) return { ok: false, reason: `Header updated but lines failed: ${lineErr.message}` };
   }
 

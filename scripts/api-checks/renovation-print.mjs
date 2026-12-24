@@ -1,9 +1,3 @@
-// Draws the renovation print formats from the fixtures transcribed from the owner's sample PDFs
-// (engine/frontend/src/lib/renovation/print-fixtures.ts) with the same jsPDF renderer the screens use,
-// writes the PDFs, and prints each page's TOTAL so they can be compared with the samples side by side.
-//
-// Run: node scripts/api-checks/renovation-print.mjs <out folder> [--logo-dream=<png>] [--logo-conts=<png>]
-// (logos optional: without them the brand name prints as text, as it does until a logo is uploaded.)
 import { mkdirSync, readFileSync, writeFileSync, mkdtempSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';

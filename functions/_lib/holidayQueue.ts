@@ -2,10 +2,6 @@ import { type Env, audit } from './db';
 import { queueNights } from './channexQueue';
 import { unitsInState } from './holidays';
 
-/** After a public holiday is added, moved or removed: re-queue the prices of those nights (and the nights before them,
- *  for units that price holiday eves) for every unit the holiday applies to, so Channex gets the holiday price, or
- *  the normal price again. The whole thing, lookups included, is wrapped: a queue problem is audited and never fails
- *  the holiday save. Returns how many units were queued, or null when queueing failed. */
 export async function requeueForHolidays(env: Env, changes: { date: string; state: string | null }[], source: string): Promise<number | null> {
   try {
     const byUnit = new Map<string, Set<string>>();
@@ -17,7 +13,6 @@ export async function requeueForHolidays(env: Env, changes: { date: string; stat
         byUnit.set(id, set);
       }
     }
-    // Units with the same nights go in one call (a holiday for every state is every unit with the same dates).
     const groups = new Map<string, string[]>();
     for (const [id, dates] of byUnit) { const key = [...dates].sort().join(','); groups.set(key, [...(groups.get(key) ?? []), id]); }
     let units = 0;

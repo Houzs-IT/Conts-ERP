@@ -13,15 +13,12 @@ import { pendingFor } from '../../_lib/approvals';
 import { passKeyFor } from '../../_lib/passKeyJobs';
 import { unitMoveNote } from '../../_lib/unitMoves';
 
-/** Per-booking money columns added by migration 0052. Read only where they exist, so this works before and after it. */
 const OPTIONAL_MONEY = {
   room_revenue: 'roomRevenue', guest_cleaning_fee: 'guestCleaningFee', extra_fees: 'extraFees', sst_amount: 'sstAmount',
   tourism_tax: 'tourismTax', ota_tax: 'otaTax', payment_processing_fee: 'paymentProcessingFee',
   deposit_collected: 'depositCollected', deposit_refunded: 'depositRefunded', payout_amount: 'payoutAmount',
   payout_date: 'payoutDate', payment_method: 'paymentMethod', rate_plan: 'ratePlan', guest_nationality: 'guestNationality',
 } as const;
-/** Which optional columns this database has. Remembered once all are there, so opening a booking stops paying a
- *  catalogue query on every request; until then it is asked each time, so a migration applied later is seen. */
 let optionalSeen: { column_name: string }[] | null = null;
 async function optionalColumns(env: Env): Promise<{ column_name: string }[]> {
   if (optionalSeen) return optionalSeen;
@@ -48,14 +45,12 @@ interface TimelineEvent { at: string; label: string; detail?: string; actor?: st
 const ringgit = (sen: number) => rmText(sen);
 const parse = (s: string | null) => { try { return s ? JSON.parse(s) : null; } catch { return null; } };
 
-/** One audit row in words. Rows the drawer has nothing to say about return null. */
 function describe(a: { action: string; actor_label: string; before_state: string | null; after_state: string | null }): Omit<TimelineEvent, 'at'> | null {
   const before = parse(a.before_state) ?? {}, after = parse(a.after_state) ?? {};
   switch (a.action) {
     case 'reservation.create': return { label: 'Reservation created', actor: a.actor_label };
     case 'reservation.block': return { label: after.channel === 'owner_stay' ? 'Owner stay created' : 'Block created', detail: after.reason ? `Note: ${after.reason}` : undefined, actor: a.actor_label };
     case 'reservation.duplicate': return { label: 'Created as a copy of another reservation', actor: a.actor_label };
-    // A data fix that makes a reservation an owner stay (0450i): the owner's own stay sent as a direct reservation.
     case 'reservation.channel': return { label: after.channel === 'owner_stay' ? 'Marked as owner stay' : `Channel changed to ${CHANNEL_LABEL[after.channel] ?? after.channel}`, detail: after.reason || undefined, actor: a.actor_label };
     case 'reservation.status':
     case 'reservation.cancel': {
@@ -99,8 +94,6 @@ function describe(a: { action: string; actor_label: string; before_state: string
   }
 }
 
-/** GET /api/reservations/:id — one booking in the list's row shape, plus its real money lines, a timeline
- *  built only from what was recorded, and the status moves this user may make now. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -132,13 +125,11 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
       WHERE t.reservation_id = ? ORDER BY m.sent_at LIMIT 50`, id),
     all<any>(env, `SELECT template, channel, state, queued_at, sent_at FROM notification_log
       WHERE entity_table = 'reservations' AND entity_id = ? ORDER BY queued_at LIMIT 50`, id),
-    // The review this stay left, shown in the drawer (Reviews, owner 2 Nov 2026).
     one<any>(env, `SELECT ${REVIEW_COLUMNS}, ${cleanColumn()} ${REVIEW_FROM} WHERE v.reservation_id = ? ORDER BY v.reviewed_at DESC LIMIT 1`, id),
     one<{ id: string }>(env, 'SELECT id FROM message_threads WHERE reservation_id = ? ORDER BY last_message_at DESC LIMIT 1', id),
   ]);
 
   const channel = CHANNEL_LABEL[row.channel] ?? row.channel;
-  // A block or an owner stay is not a booking: its events say so, and it has a start and an end, not a check-in.
   const what = row.channel === 'maintenance_block' ? 'Block' : row.channel === 'owner_stay' ? 'Owner stay' : null;
   const timeline: TimelineEvent[] = [];
   if (!auditRows.some(a => a.action === 'reservation.create' || a.action === 'reservation.duplicate' || a.action === 'reservation.block')) {
@@ -177,7 +168,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
     ...lines,
   } as any;
   const ota = OTA_CHANNELS.includes(row.channel);
-  // Documents and money requests arrive with the booking, so the money section never fills in after it opens.
   const moneyRole = can(session, 'finance', 'view');
   const [documents, approvals] = moneyRole
     ? await Promise.all([documentsFor(env, id), pendingFor(env, session, 'reservations', id).catch(() => [])])
@@ -194,7 +184,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
     notes: row.notes ?? null,
     staffNotes: hasStaffNotes ? row.staff_notes ?? null : null,
     passKey: await passKeyFor(env, id),
-    // The guest moved to another unit part-way (Unit report): each unit's owner is credited with their own nights.
     unitMove: demo ? null : await unitMoveNote(env, id),
     money,
     ledger: ledger({ ...money, channel: row.channel, state: row.state, nights: n.nights, fromWorkbook }, payments, CHANNEL_LABEL[row.channel] ?? row.channel),
@@ -205,10 +194,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
     can: {
       issueDocuments: moneyRole,
       invoiceReason: invoiceRefusal({ channel: row.channel, state: row.state, gross_booking_value: Number(row.gross_booking_value) }, payments),
-      // A booking site owns its bookings' dates and price: they change on the site and come back through Channex.
       changeDates: live && !ota,
       changeDatesReason: !live ? 'A past, cancelled or no-show reservation cannot move.' : ota ? `This reservation came from ${CHANNEL_LABEL[row.channel]}: its dates and price are set on ${CHANNEL_LABEL[row.channel]}. Change them there; the change comes back here by itself.` : null,
-      // A direct reservation's guest total, after the guest has left too (PATCH .../amount).
       changeAmount: !ota && row.channel !== 'maintenance_block' && row.channel !== 'owner_stay' && row.state !== 'cancelled' && row.state !== 'no_show'
         && can(session, 'reservations', 'edit'),
       recordPayment: schema.payments && can(session, 'finance', 'edit') && row.channel !== 'maintenance_block' && row.channel !== 'owner_stay',

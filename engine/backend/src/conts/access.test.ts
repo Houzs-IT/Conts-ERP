@@ -4,11 +4,8 @@ import { canViewAllSales } from "../scm/lib/houzs-perms";
 
 const all = (level: string, extra: Record<string, string> = {}) => ({ ...Object.fromEntries(CONTS_AREAS.map((k) => [k, level])), ...extra });
 
-// Finance sees every salesperson's orders and invoices (chew, 1 Dec 2026): the Finance Admin, Sales at View and
-// Invoices at Full, saw only orders with no salesperson or open to all, never one another salesperson made.
 describe("Conts Invoices area and whose sales documents show", () => {
   const keys = (extra: Record<string, string>) => contsPermissions(parseContsAccess(all("none", extra))!);
-  /** The engine's own answer for an account holding these keys, as the SCM routes ask it (no title in the engine). */
   const seesEveryOrder = (perms: string[]) => {
     const caller: Parameters<typeof canViewAllSales>[0] = {
       get: () => ({ id: 22, permissions: perms, permissions_set: new Set(perms), position_name: null, department_name: null, position_policy: null }),
@@ -35,7 +32,6 @@ describe("Conts Invoices area and whose sales documents show", () => {
   });
 });
 
-// Mail Center (CONTS-0004): the Mail area on Property OS's chart opens the engine's inbox.
 describe("Conts Mail area", () => {
   it("is none when a sign-on leaves it out, and refuses an unknown level", () => {
     expect(parseContsAccess(all("none"))?.[MAIL_AREA]).toBe("none");
@@ -65,7 +61,6 @@ describe("Conts Mail area", () => {
   });
 });
 
-// Production (split permission areas, part 2b): its own box, split off Procurement.
 describe("Conts Production area", () => {
   it("takes Procurement's level when a sign-on leaves it out", () => {
     expect(parseContsAccess(all("none", { scProcurement: "edit" }))?.scProduction).toBe("edit");
@@ -92,7 +87,6 @@ describe("Conts Production area", () => {
   });
 });
 
-// Split permission areas, part 2c: Quality metrics, Defects, Handover checklists and Finances are their own boxes.
 describe("Conts Projects and Service cases boxes", () => {
   it("each takes its parent's level when a sign-on leaves it out", () => {
     const access = parseContsAccess(all("none", { projects: "edit", serviceCases: "view" }))!;
@@ -141,7 +135,6 @@ describe("Conts Projects and Service cases boxes", () => {
   });
 });
 
-// One box per menu item: Project settings, Case settings and My cases follow their own boxes.
 describe("Conts settings and My cases boxes", () => {
   it("each takes its parent's level when a sign-on leaves it out", () => {
     const access = parseContsAccess(all("none", { projects: "full", serviceCases: "edit" }))!;

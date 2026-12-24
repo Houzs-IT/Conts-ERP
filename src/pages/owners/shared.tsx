@@ -18,31 +18,19 @@ import type { RevenueModel, ContractCode } from '../../lib/revenueModel';
 import { GROSS_TERM, TERMS, operatorTermOf, type IncomeKind } from '../../lib/statementTerms';
 import { Link } from 'react-router-dom';
 
-/**
- * Shared owner-side building blocks. Extracted verbatim from OwnersPage so the
- * slim list, the right-hand drawer and the full owner profile all render the
- * same rows and drive the exact same create/link/contract flows — no forked
- * copies of the statement math or the fee model.
- */
-
 export type FeeModel = 'management' | 'grr';
-/** Where a unit's management fee is set: on the unit's own contract, on the
- *  owner as a default, or the system fallback (25%). */
 export type FeeSource = 'unit' | 'owner-default' | 'fallback';
 
 export interface UnitFigures {
   income: number; costs: number; operatorShare: number; guarantee: number; topUp: number; fixedRent: number;
   payoutBeforeAdjustments: number; adjustments: number; netPayout: number; nights: number; costLines: { label: string; amount: number }[];
-  /** What the income is: stays, the tenant's monthly rent, or our fee on a rent the owner collects. */
   incomeKind: IncomeKind;
 }
 export interface UnitLine {
   unitId: string; unitLabel: string; model: FeeModel; feePct?: number; grrAmount?: number;
   feeSource?: FeeSource; buildingId?: string;
   occupancy: number; adr: number; gross: number; net: number;
-  /** The five revenue models (0093) and short terms; figures are the statement engine's for the month (money roles). */
   revenueModel?: RevenueModel; termsLabel?: string; figures?: UnitFigures;
-  /** The staff's contract code (PS, PS GRR, WH, ...), null with no contract record (0125). */
   contractCode?: ContractCode | null;
 }
 export interface Owner {
@@ -51,26 +39,19 @@ export interface Owner {
   /** The API sends only the last four characters; the full number needs an audited reveal. */
   icLast4?: string | null; bankAccountLast4?: string | null;
   portalInvited: boolean;
-  /** Whether a bank and account number are on file (for the list's filter). */
   hasBankDetails?: boolean;
-  /** The portal login's state and when the newest invitation went out (owners GET, portalStates). */
   portal?: PortalLogin;
-  /** Owner-level default management fee, applied to units with no per-unit override. Null = none set. */
   defaultManagementFeePct: number | null;
   contract: { feePct: number; startedOn: string; renewsOn: string | null; endsOn?: string | null } | null;
-  /** Owner details card. Address and alternate contact need migration 0110 (Payload.detailsReady). */
   legalName?: string | null; notes?: string | null;
   address?: OwnerAddress | null; altContact?: { name: string | null; phone: string | null; relation: string | null } | null;
-  /** The owner's statement for the month asked for, if generated. */
   statement?: { id: string; state: StatementState; hasUnits?: boolean } | null;
   units: UnitLine[];
 }
 export interface PortalLogin { state: 'none' | 'invited' | 'active' | 'off'; invitedAt: string | null; lastLoginAt: string | null }
 export interface OwnerAddress { lines: string | null; postcode: string | null; city: string | null; state: string | null; country: string | null }
-/** False until migration 0110 is applied on this database: the address and alternate contact are then hidden. */
 export interface Payload { data: Owner[]; generatedAt: string; month?: string; detailsReady?: boolean }
 
-/** An address as it is written on an envelope: the street lines, then "postcode city", then "state, country". */
 export function addressLines(a: OwnerAddress | null | undefined): string[] {
   if (!a) return [];
   return [
@@ -90,7 +71,6 @@ export const FALLBACK: Payload = {
     { id: 'o2', displayName: 'Wong Mei Ling', email: 'wongml@example.com', phone: '+60 12-333 0002', ic: '900101-14-0018', bankName: 'MBBE', bankAccount: '0000000022', accountHolder: 'Wong Mei Ling', portalInvited: true, defaultManagementFeePct: 25, contract: { feePct: 25, startedOn: '2025-06-01', renewsOn: '2027-06-01' }, units: [line('u2', 'Arcoris #B-08-11', 'management', 25, undefined, 79, 23100, 634000, 475500)] },
     { id: 'o3', displayName: 'Rajesh Kumar', email: 'rajesh@example.com', phone: '+60 12-333 0003', ic: '900101-14-0019', bankName: 'CIBB', bankAccount: '0000000023', accountHolder: 'Rajesh A/L Kumar', portalInvited: false, defaultManagementFeePct: null, contract: { feePct: 0, startedOn: '2025-11-01', renewsOn: '2026-11-01' }, units: [line('u3', 'Tribeca #2207', 'grr', undefined, 350000, 88, 31800, 901000, 350000)] },
     { id: 'o4', displayName: 'Chong Wei Han', email: 'chongwh@example.com', phone: '+60 12-333 0004', ic: '900101-14-0020', bankName: 'PBBB', bankAccount: '0000000024', accountHolder: 'Chong Wei Han', portalInvited: false, defaultManagementFeePct: 20, contract: { feePct: 25, startedOn: '2025-08-01', renewsOn: '2027-08-01' }, units: [line('u4', 'Scarletz #15-06', 'management', 25, undefined, 74, 26500, 588000, 441000)] },
-    // A multi-unit owner: the record rolls all three units into one combined net payout and one combined statement history.
     { id: 'o5', displayName: 'Goh Family Trust', email: 'gohtrust@example.com', phone: '+60 12-333 0005', ic: null, bankName: 'HLBB', bankAccount: '0000000025', accountHolder: 'Goh Family Trust', portalInvited: true, defaultManagementFeePct: 22, contract: { feePct: 25, startedOn: '2025-02-01', renewsOn: '2027-02-01' }, units: [
       line('u5', 'Sunway Velocity #V-18-07', 'management', 25, undefined, 91, 30200, 742000, 556500),
       line('u6', 'Sunway Velocity #V-22-03', 'management', 25, undefined, 84, 27800, 681000, 510750),
@@ -101,23 +81,16 @@ export const FALLBACK: Payload = {
 
 export const netOf = (o: Owner) => o.units.reduce((s, u) => s + u.net, 0);
 export const grossOf = (o: Owner) => o.units.reduce((s, u) => s + u.gross, 0);
-/** Guaranteed rent (GRR) units pay the owner a fixed amount whatever the bookings brought in, so their "net"
- *  is the guarantee, not a share of gross. Shown separately so net is never read as a cut of gross. */
 export const guaranteedOf = (o: Owner) => o.units.reduce((s, u) => s + (u.model === 'grr' ? u.net : 0), 0);
 export const managedGrossOf = (o: Owner) => o.units.reduce((s, u) => s + (u.model === 'grr' ? 0 : u.gross), 0);
 export const managedNetOf = (o: Owner) => o.units.reduce((s, u) => s + (u.model === 'grr' ? 0 : u.net), 0);
-// Exact, because terms sit beside owner money (net payout, P&L) that is shown with sen.
 export const terms = (u: UnitLine) => u.termsLabel ?? (u.model === 'grr' ? `GRR ${rm(u.grrAmount ?? 0)}/mo` : `${u.feePct ?? 0}% fee`);
 
-// One statement per past period, combined across all of an owner's units.
 export interface OwnerStatement { id: string; period: string; grossBookingValue: number; netPayout: number; state: StatementState; hasUnits?: boolean }
 export interface StatementsPayload { data: OwnerStatement[]; generatedAt: string }
 
 export const periodLabel = (p: string) => monthLabel(p);
 
-// Dev fallback until GET /api/owners/:id/statements is live: synthesise the last
-// few settled months from the owner's current combined gross/net. A brand-new
-// owner with no units has no history yet.
 export function statementsFallback(o: Owner): StatementsPayload {
   if (o.units.length === 0) return { generatedAt: '', data: [] };
   const gross = grossOf(o), net = netOf(o);
@@ -131,7 +104,6 @@ export function statementsFallback(o: Owner): StatementsPayload {
   };
 }
 
-/** `value` undefined while the figures load: a block the figure's own height stands in for it. */
 export function Roll({ label, value, strong }: { label: string; value: string | undefined; strong?: boolean }) {
   return (
     <div className="flex flex-col gap-2 min-w-0">
@@ -154,7 +126,6 @@ export function Section({ title, action, children }: { title: string; action?: R
   );
 }
 
-/** Deduction lines of a statement, in the order the report prints them, in the owner's words. */
 const DEDUCTION_LABEL: Record<string, string> = {
   cleaning_basic: 'Cleaning fees', cleaning_deep: 'Cleaning fees (deep clean)', electricity: 'Utilities: electricity', water: 'Utilities: water',
   internet: 'Utilities: Wi-Fi', sewerage: 'Utilities: IndahWater', additional: 'Maintenance repair and other fees', misc: 'Other fees',
@@ -166,8 +137,6 @@ interface StatementDetail {
   lines: { id: string; unitId: string | null; type: string; category: string | null; description: string; amount: number }[];
 }
 
-/** One statement's make-up, opened in place: income, each deduction, To Operator, what comes off after the split, and
- *  the Net Payout to Owner, with links to the full statement and the Owner Income Report. */
 function StatementMakeUp({ s }: { s: OwnerStatement }) {
   const { data, loading, error } = useApi<{ data: StatementDetail }>(`/statements/${encodeURIComponent(s.id)}`);
   const d = data?.data;
@@ -213,8 +182,6 @@ function StatementMakeUp({ s }: { s: OwnerStatement }) {
 }
 
 export function StatementHistory({ o }: { o: Owner }) {
-  // Combined statement history across the owner's units. Hydrates from the live
-  // endpoint when present; the computed fallback keeps the section rendering in dev.
   const { data, loading, error, reload } = useApi<StatementsPayload>(`/owners/${o.id}/statements`, statementsFallback(o));
   const [open, setOpen] = useState<string | null>(null);
   const rows = data?.data ?? [];
@@ -248,7 +215,6 @@ export function StatementHistory({ o }: { o: Owner }) {
   );
 }
 
-/* ---------- form modals ---------- */
 export function Modal({ title, sub, onClose, onSubmit, submitLabel, canSubmit, children }: {
   title: string; sub?: string; onClose: () => void; onSubmit: () => void; submitLabel: string; canSubmit: boolean; children: ReactNode;
 }) {
@@ -258,12 +224,10 @@ export function Modal({ title, sub, onClose, onSubmit, submitLabel, canSubmit, c
 export function AddOwnerModal({ onClose, onSubmit }: { onClose: () => void; onSubmit: (o: Omit<Owner, 'id' | 'units' | 'portalInvited' | 'contract' | 'defaultManagementFeePct'>) => void }) {
   const [f, setF] = useState({ displayName: '', email: '', phone: '', ic: '', bankName: '', bankAccount: '', accountHolder: '' });
   const [holderIsOwner, setHolderIsOwner] = useState(true);
-  // A field's error shows once it has been typed in and left, never because the cursor merely passed through it.
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [typed, setTyped] = useState<Record<string, boolean>>({});
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => { setF(s => ({ ...s, [k]: e.target.value })); setTyped(t => ({ ...t, [k]: true })); };
   const blur = (k: string) => () => setTouched(t => ({ ...t, [k]: !!typed[k] }));
-  // Email is optional: an owner is often added before their email is known. If given, it must look like one.
   const emailBad = f.email.trim() !== '' && !/.+@.+\..+/.test(f.email);
   const accountBad = f.bankAccount.trim() !== '' && !/^\d{6,20}$/.test(f.bankAccount.replace(/[\s-]/g, ''));
   const holder = holderIsOwner ? f.displayName.trim() : f.accountHolder.trim();

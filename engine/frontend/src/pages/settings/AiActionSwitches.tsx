@@ -26,8 +26,6 @@ function ModuleRow({ row, isMainOn, disabled, onSet }: { row: ActionSwitch; isMa
   );
 }
 
-/* Conts: card 1 "Allow AI actions" (main switch, Turn all on / off, the daily limits) and card 2 "AI write actions" (one
-   row per module, then High-risk actions). Every single switch is disabled while one is saving or Turn all runs. */
 export function AiActionSwitches({ a, reload }: { a: ActionsState; reload: () => void }) {
   const toast = useToast();
   const [busyKey, setBusyKey] = useState<string | null>(null);

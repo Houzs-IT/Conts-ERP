@@ -35,12 +35,6 @@ type SettingsTab = "connection" | "sync" | "email" | "branding" | "documents" | 
 
 const SETTINGS_KEYS = ["tab"] as const;
 
-/**
- * Settings page — split into four tabs so each section owns its own
- * surface instead of stacking as a long scroll. Connection and Sync
- * share the `/api/sync/status` fetch, hoisted to the wrapper so both
- * tabs see the same state. Email and Activity Log are self-contained.
- */
 export function Settings() {
   const [params, setParams] = useStickyFilters("settings", SETTINGS_KEYS);
 
@@ -128,11 +122,6 @@ export function Settings() {
       {active === "ai" && <AiConnectorTab />}
       {active === "logs" && <ActivityLog />}
 
-      {/* Third-party asset attribution (owner 2026-07-24: keep the Icons8
-          free-licence credit rather than buy a licence). The Assistant
-          launcher's robot face is Icons8's "Nolan" artwork; the free tier
-          requires one visible, clickable link back to icons8.com. A quiet
-          Settings footer is the standard, low-prominence home for it. */}
       <footer className="mt-10 border-t border-border-subtle pt-3 text-[11px] text-ink-muted">
         Robot icon by{" "}
         <a
@@ -148,8 +137,6 @@ export function Settings() {
   );
 }
 
-// ── Connection tab ───────────────────────────────────────────
-
 function ConnectionTab() {
   const toast = useToast();
   const [testing, setTesting] = useState(false);
@@ -158,11 +145,6 @@ function ConnectionTab() {
   async function testConnection() {
     setTesting(true);
     try {
-      /* A non-2xx does NOT reject fetch, so testing only the throw reported
-         "Connection OK" for a server answering 500/502/404 — every failure
-         except a DNS/network drop. This button is what IT presses to decide
-         whether the server is the problem, so a false green sends them to
-         look somewhere else. */
       const res = await correlatedFetch(`${api.baseUrl}/health`);
       if (!res.ok) {
         setConnectionOk(false);
@@ -205,8 +187,6 @@ function ConnectionTab() {
     </section>
   );
 }
-
-// ── Sync tab (filtered cron + full refresh) ───────────────────
 
 function SyncTab({
   status,
@@ -310,8 +290,6 @@ function SyncTab({
     </div>
   );
 }
-
-// ── Email tab ────────────────────────────────────────────────
 
 interface EmailSettingsResponse {
   settings: Record<string, { value: boolean }>;
@@ -477,19 +455,8 @@ function EmailTab() {
   );
 }
 
-// ── Branding tab ─────────────────────────────────────────────
-//
-// One editable record for the company identity that used to be hardcoded
-// across the PDF letterheads, the app chrome, and the login screen. Reads
-// GET /api/branding, saves via PUT /api/branding behind an in-app confirm
-// (no window.confirm). The save is gated to settings.manage admins; non-admins
-// see the values read-only.
-
 interface BrandingResponse {
   branding?: unknown;
-  /** Active company this branding row belongs to ('HOUZS' | '2990') — the
-   *  top-bar switcher IS the company selector for this tab. Absent on a
-   *  pre-multi-company backend. */
   companyCode?: string | null;
 }
 
@@ -499,7 +466,6 @@ const BRANDING_FIELDS: {
   placeholder: string;
   hint?: string;
   optional?: boolean;
-  /** A textarea of this many rows instead of a one-line box. */
   rows?: number;
 }[] = [
   { key: "companyName", label: "Company name", placeholder: "The Conts Sdn Bhd" },
@@ -568,20 +534,6 @@ const BRANDING_FIELDS: {
   },
 ];
 
-/**
- * One of the two company logo slots (owner 2026-08-06).
- *
- * `app`   → logoR2Key      — what the app chrome and the login screen render.
- *                            Those surfaces are DARK, so this is normally the
- *                            light/white artwork.
- * `print` → printLogoR2Key — what document letterheads use. That's white paper,
- *                            so it is normally the dark artwork. Empty means
- *                            "print the app logo", which is what every company
- *                            did before this slot existed.
- *
- * One file genuinely can't serve both: 2990's white logo is right in the
- * sidebar and prints as a near-invisible watermark on a Delivery Order.
- */
 const LOGO_SLOT_COPY = {
   app: {
     label: "Company logo",
@@ -622,16 +574,11 @@ function LogoSlot({
   const toast = useToast();
   const dialog = useDialog();
   const copy = LOGO_SLOT_COPY[variant];
-  // ?variant=print addresses the second slot; no param = the on-screen one, so
-  // this collapses to the exact pre-2026-08 request for the app slot.
   const query = variant === "print" ? "?variant=print" : "";
   const inputRef = useRef<HTMLInputElement>(null);
   const [url, setUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // Preview is a blob URL — the serve endpoint needs the bearer, so <img src>
-  // can't hit it directly (same pattern as Avatar). Keys carry a Date.now()
-  // stamp, so passing the key as a query param busts stale caches.
   useEffect(() => {
     if (!storedKey) {
       setUrl(null);
@@ -710,10 +657,6 @@ function LogoSlot({
         <span className="ml-1 font-normal text-ink-muted">(optional)</span>
       </label>
       <div className="flex items-center gap-3 rounded-md border border-border bg-bg/50 px-3 py-3">
-        {/* Preview each logo ON THE SURFACE IT IS FOR — the app slot against the
-            dark sidebar colour, the print slot against paper white. A white
-            logo previewed on a light card is invisible, which is exactly the
-            confusion this whole feature exists to clear up. */}
         {url ? (
           <img
             src={url}
@@ -778,15 +721,11 @@ function BrandingTab() {
   const [form, setForm] = useState<Branding | null>(null);
   const [saving, setSaving] = useState(false);
 
-  // Active company for this tab (echoed by GET /api/branding). Drives the
-  // default set — a blank 2990 field must stay blank, never snap to a Houzs
-  // literal — and the "editing <company>" hint in the header.
   const companyCode = (
     q.data?.companyCode?.trim() || hostDefaultCompanyCode()
   ).toUpperCase();
   const companyDefaults = defaultBrandingForCompany(companyCode);
 
-  // Hydrate the editable form once the fetch lands (and on reloads).
   useEffect(() => {
     if (q.data) setForm(normalizeBranding(q.data.branding, defaultBrandingForCompany((q.data.companyCode?.trim() || hostDefaultCompanyCode()).toUpperCase())));
   }, [q.data]);
@@ -795,17 +734,11 @@ function BrandingTab() {
     setForm((f) => (f ? { ...f, [key]: value } : f));
   }
 
-  /** Apply the server-confirmed branding after a logo change: form + module
-   *  cache + PDF logo memo, so the next generated PDF is immediately right. */
   function applyBranding(raw: unknown) {
-    // A logo route always echoes the saved row; fall back to the current form
-    // so a truncated response can never blank the fields on screen.
     const next = normalizeBranding(raw ?? form ?? {}, companyDefaults);
     setForm(next);
     setBrandingCache(next, companyCode);
     clearBrandingLogoCache();
-    // postBinary (unlike api.put/del) doesn't auto-invalidate the SWR family —
-    // drop /api/branding explicitly so the reload below fetches fresh.
     invalidate("/api/branding");
     q.reload();
   }
@@ -828,8 +761,6 @@ function BrandingTab() {
       const res = await api.put<BrandingResponse>("/api/branding", form);
       const next = normalizeBranding(res?.branding ?? form, companyDefaults);
       setForm(next);
-      // Push to the module cache so PDFs generated this session use the new
-      // values immediately, without waiting for a refetch.
       setBrandingCache(next, companyCode);
       q.reload();
       toast.success("Branding saved");
@@ -844,8 +775,6 @@ function BrandingTab() {
     <section className="relative overflow-hidden rounded-md border border-border bg-surface p-6 shadow-stone">
       <h2 className="mb-4 flex items-center gap-2 text-[10px] font-semibold uppercase tracking-brand text-accent">
         <Building2 size={12} /> Company identity
-        {/* Which company's row this tab edits — switch companies in the top
-            bar to edit the other one. */}
         <span className="rounded border border-border px-1.5 py-0.5 text-[9px] font-semibold text-ink-muted">
           {companyCode}
         </span>
@@ -892,9 +821,6 @@ function BrandingTab() {
             );
           })}
 
-          {/* Two logo slots: the app chrome is DARK and paper is WHITE, so one
-              file can't serve both. The print slot is optional — blank means
-              "print the app logo", the pre-2026-08 behaviour. */}
           <LogoSlot
             variant="app"
             storedKey={form.logoR2Key}
@@ -935,8 +861,6 @@ function BrandingTab() {
     </section>
   );
 }
-
-// ── Activity Log ──────────────────────────────────────────────
 
 function ActivityLog() {
   const [type, setType] = useState("");

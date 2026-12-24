@@ -1,15 +1,3 @@
-/* The Goods Received list's ONE Export (owner 2026-09-15: "exactly like
- * AutoCount — one row per line, the columns I show").
- *
- * Mounts the real page with its data hooks faked; the network and the sheet
- * writer are the seams asserted:
- *   - the Export asks /grns/export/rows with the list's tab and search, no page;
- *   - the file holds one row per LINE of every receipt, not the page on screen;
- *   - a fresh grid's columns are AutoCount's Goods Received Detail Listing
- *     (layout "S"), in its order, with its captions;
- *   - money cells are ringgit numbers, never sen;
- *   - a stopped read writes no file.
- */
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -99,7 +87,6 @@ const all = [
 ];
 
 beforeEach(() => {
-  // The SCREEN holds one receipt; the filtered set holds two with three lines.
   h.rows = [all[0]!];
   h.aoa = [];
   h.written = [];

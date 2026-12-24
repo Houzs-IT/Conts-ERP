@@ -1,13 +1,6 @@
-/**
- * The two rules the AI Connector's approval page (src/pages/AiApprovals.tsx) applies to a waiting action. They live
- * here so they are tested as themselves (src/lib/mcpRecheck.test.mjs), not read off the page as text.
- */
-
-/** What a waiting action tells the page about itself. */
 export interface WaitingAction {
   status: string;
   unsafe?: boolean;
-  /** Set by the server when the action takes a row away, judged by the route, not by the word DELETE. */
   removes?: boolean;
   removal?: { takes: string; permanent: boolean; afterwards: string } | null;
   needsSecret?: { kind: string; label: string; min: number; optional?: true } | null;
@@ -18,7 +11,6 @@ export interface WaitingAction {
 export function secretNotReady(need: WaitingAction['needsSecret'], typed: string): string | null {
   if (!need) return null;
   const noun = need.kind === 'pin' ? 'PIN' : need.kind === 'code' ? 'code' : 'password';
-  // Where the route keeps what it has when nothing is sent, an empty box is an answer: leave it as it is.
   if (!typed) return need.optional ? null : `Type the ${noun} to approve this.`;
   if (/[\r\n\t]/.test(typed)) return `The ${noun} must be on one line.`;
   if (typed.length < need.min) return `The ${noun} must be at least ${need.min} characters.`;

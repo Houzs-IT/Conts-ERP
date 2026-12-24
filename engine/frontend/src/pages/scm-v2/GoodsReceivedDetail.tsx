@@ -1,38 +1,3 @@
-// ----------------------------------------------------------------------------
-// GoodsReceivedDetail — full-page route at /grns/:id.
-//
-// EXACT clone of PurchaseOrderDetail (the gold standard): a draft-style View →
-// Edit → Save/Back machine, Print PDF, Cancel. The ONLY difference from the PO
-// page is the status label — a GRN reads as "Confirmed" (no Draft/lifecycle).
-//
-//   1. Header: back button + GRN# · supplier + status pill + actions
-//   2. Supplier card: editable supplier + received date + DN ref + receive-into
-//      warehouse + currency + notes (inputs in Edit, read-only InfoCells in View)
-//   3. Line items table: code + group + variants summary + qty(received) + unit
-//      + disc + total + delivery (inline-editable in Edit)
-//   4. Totals card: subtotal + total (live from line items)
-//
-// Draft model (mirrors PO #194):
-//   • Edit  → snapshots header + lets you edit Qty(received) / Unit / Disc /
-//             Delivery INLINE per row. Nothing persists until the single top Save.
-//   • Save  → commits header changes + every changed line's field edits.
-//   • Back  → leaves the page, discarding the field-edit draft (no auto-save).
-//   • Delete (trash) removes the line immediately (no confirm popup).
-//   • Changing the header Received Date cascades to every line's delivery date.
-//
-// grn_status: POSTED → "Confirmed" (editable). CANCELLED → "Cancelled" (locked).
-// CLOSED → "Closed" (locked). isLocked = CANCELLED or CLOSED.
-//
-// HOUZS VENDOR — re-vendored from apps/backend/src/pages/GoodsReceivedDetail.tsx
-// (2990 T12, 2026-06-19). Import boundary only: react-router → react-router-dom;
-// the GRN flow hooks resolve from the vendored split module grn-queries (NOT the
-// 2990 flow-queries barrel); suppliers / inventory / warehouse / category-badges
-// / mfg-products + the PDF helper → ../../vendor/scm/*; back / from-PO links
-// repointed to /scm/*. Carries 2990's T12 in-place variant editor verbatim
-// (editable Description + per-category SOFA/BEDFRAME variant editor + bedframe
-// total-height auto-compute) for existing bedframe/sofa lines in Edit mode.
-// ----------------------------------------------------------------------------
-
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
@@ -87,9 +52,6 @@ const fmtRm = (centi: number | null | undefined, currency = 'MYR'): string => {
   return fmtMoneySen(v, currency);
 };
 
-/* T12 — existing GRN lines whose product is a bedframe/sofa get the SAME
-   per-category variant editor as New GRN. Small local copy of GrnNew's
-   VariantSelect (not exported there). */
 const VariantSelect = ({
   label, options, value, onChange, disabled = false,
 }: {
@@ -115,12 +77,6 @@ const VariantSelect = ({
   </label>
 );
 
-/* Draft state shapes (mirror PO #194). HeaderDraft mirrors the editable GRN
-   header fields; LineDraft holds the inline-editable per-line fields where qty
-   maps to qty_received. T12 widens it with the line's identity/variant fields
-   (materialName / itemGroup / variants) so an EXISTING GRN line can edit its
-   description + bedframe/sofa variants in Edit mode; the server re-buckets
-   inventory on save. */
 type HeaderDraft = {
   supplierId: string;
   receivedAt: string;
@@ -130,7 +86,7 @@ type HeaderDraft = {
   notes: string;
 };
 type LineDraft = {
-  qty: number;            // maps to qty_received
+  qty: number;
   unitPriceSen: number;
   discountSen: number;
   deliveryDate: string | null;
@@ -151,8 +107,6 @@ type GrnItemRow = Record<string, unknown> & {
   id: string;
   item_code: string;
   material_name: string;
-  /* Supplier-facing dual-code rule (Commander) — grn_items snapshots the
-     supplier's own SKU at receive time; surfaced read-only on the line card. */
   supplier_sku?: string | null;
   qty_received: number;
   unit_price_sen: number;
@@ -163,19 +117,12 @@ type GrnItemRow = Record<string, unknown> & {
   material_kind?: string | null;
   description?: string | null;
   variants?: Record<string, unknown> | null;
-  /* Commander 2026-06-04 — destination rack chosen at receiving time (nullable).
-     Resolved to its label via the GRN's warehouse racks for display. */
   rack_id?: string | null;
-  /* migration 0280 — zero-cost receipt acknowledgement + who set it. */
   zero_cost_ack?: boolean | null;
   zero_cost_reason?: string | null;
-  /* Bug #2 (2026-05-31) — server-resolved per-line source PO number + the GRN's
-     receive date, so each line surfaces "received from which PO" + "receive date". */
   source_po_number?: string | null;
   source_po_id?: string | null;
   received_at?: string | null;
-  /* Downstream "Transfer To" breakdown (read-only): the Purchase Invoice(s) and
-     Purchase Return(s) this GRN line was carried into, resolved server-side. */
   downstream?: { docNumber: string; docType: 'PI' | 'PR'; qty: number; status: string }[];
 };
 
@@ -211,7 +158,7 @@ type AddDraft = {
   materialName: string;
   supplierSku: string | null;
   itemGroup: string | null;
-  qty: number;            // maps to qty_received
+  qty: number;
   unitPriceSen: number;
 };
 const BLANK_ADD: AddDraft = {
@@ -220,8 +167,6 @@ const BLANK_ADD: AddDraft = {
 
 export const GoodsReceivedDetail = () => {
   const { id: docRef } = useParams<{ id: string }>();
-  /* "Add line" from the detail page — at the TOP with the other hooks; this
-     editor returns early while the GRN loads (docs/bugs/0853). */
   const addLineHandoff = useAddLineHandoff();
   const navigate = useNavigate();
   const detail = useGrnDetail(docRef ?? null);
@@ -237,9 +182,6 @@ export const GoodsReceivedDetail = () => {
   const grn = detail.data?.grn ?? null;
   const items = (detail.data?.items ?? []) as GrnItemRow[];
 
-  /* Commander 2026-06-04 — resolve each line's rack_id to its label. Racks are
-     warehouse-scoped, so we load the racks of THIS GRN's receive-into warehouse
-     (grn.warehouse_id) and build an id → label map for the Rack column below. */
   const racksQ = useRacks({ warehouseId: grn?.warehouse_id ?? undefined });
   const rackLabelById = useMemo(() => {
     const m = new Map<string, string>();
@@ -247,9 +189,6 @@ export const GoodsReceivedDetail = () => {
     return m;
   }, [racksQ.data?.racks]);
 
-  /* T12 — maintenance config + special-orders pools drive the per-category
-     variant editor on EXISTING bedframe/sofa lines in Edit mode (same dropdown
-     pools as New GRN). */
   const maintQ = useMaintenanceConfig('master');
   const maint  = maintQ.data?.data ?? null;
   const specialAddonsQ = useSpecialAddons();
@@ -258,33 +197,17 @@ export const GoodsReceivedDetail = () => {
       .filter((r) => r.active)
       .slice()
       .sort((a, b) => a.sortOrder - b.sortOrder || (a.code ?? '').localeCompare(b.code ?? ''));
-    // FULL rows feed the shared SpecialOrders block (owner 2026-07-20 unify).
     const pick = (cat: string) => rows.filter((r) => r.categories.includes(cat));
     return { bedframe: pick('BEDFRAME'), sofa: pick('SOFA') };
   }, [specialAddonsQ.data]);
 
-  /* View → Edit gate (mirror PO) — default read-only View; click Edit to flip
-     into draft mode. The GRN list's right-click "Edit" lands here with ?edit=1. */
   const [searchParams] = useSearchParams();
   const [isEditing, setIsEditing] = useState(() => searchParams.get('edit') === '1');
 
-  /* Draft buffers. headerDraft is null until the first header field is touched
-     (then seeded from the GRN). lineDrafts overlays per-line edits keyed by item
-     id; any line without an entry shows its stored values. None of this persists
-     until Save. */
   const [headerDraft, setHeaderDraft] = useState<HeaderDraft | null>(null);
   const [lineDrafts, setLineDrafts] = useState<Record<string, LineDraft>>({});
   const [savingDraft, setSavingDraft] = useState(false);
 
-  /* Manual "extra item" add-row (owner 2026-09-10) — the detail page can now
-     receive an item that was NOT on the source PO, mirroring the New-GRN manual
-     line. This intentionally softens the 2026-05-31 "never by free add-line"
-     rule: the primary path stays convert-from-PO, but a genuinely-free receipt
-     (a supplier extra, a sample) no longer needs a whole new GRN. The picker is
-     supplier-binding-aware like New GRN / New PO: once resolved to this supplier
-     the datalist lists its bound SKUs, else it falls back to the gated
-     full-catalogue search. The add commits immediately via POST /:id/items
-     (like the From-PO append + line delete). */
   const addGrnItem = useAddGrnItem();
   const [showAddItem, setShowAddItem] = useState(false);
 
@@ -319,9 +242,6 @@ export const GoodsReceivedDetail = () => {
   addLineHandoff.current = { enabled: isEditing && !isLocked, onTrigger: () => setShowAddItem(true) };
   const lockedDueToChildren = grn ? (grn.status === 'POSTED' && hasChildren) : false;
 
-  /* Only a HARD lock (Cancelled / Closed) drops us out of Edit — a GRN with a
-     PI/PR stays editable for its own-stage fields, so children must NOT kick us
-     back to View. */
   useEffect(() => {
     if (hardLocked && isEditing) {
       setIsEditing(false);
@@ -330,19 +250,8 @@ export const GoodsReceivedDetail = () => {
     }
   }, [hardLocked, isEditing]);
 
-  /* HOOKS MUST ALL BE ABOVE THE GUARDS BELOW. usePrintPreview sat under them
-     until 2026-08-17, so the loading render called fewer hooks than the loaded
-     one and React threw #310 ("rendered more hooks than during the previous
-     render") the moment the query resolved — a blank "Something went wrong
-     loading this page." on every direct URL / refresh of a GRN. Arriving from
-     the list hid it: react-query already had the detail cached, so the
-     isPending branch never rendered first. `deliverPrintPdf` therefore has to
-     tolerate a null grn; it can only ever be CALLED from the preview dialog,
-     which does not exist until the record has loaded. */
   const deliverPrintPdf = (action: PdfAction) => {
     if (!grn) return;
-    // GRN PDF (AutoCount layout) — mirrors PO's print wiring its own
-    // purchase-order-pdf helper, here the GRN-specific grn-pdf helper.
     return import('../../vendor/scm/lib/grn-pdf').then(({ generateGrnPdf }) =>
       generateGrnPdf(grn, items as any, { action }),
     ).catch((e) => notify({ title: 'PDF generation failed', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' }));
@@ -367,7 +276,6 @@ export const GoodsReceivedDetail = () => {
     );
   }
 
-  /* ── Draft helpers (grn is guaranteed non-null past the guards above) ── */
   const visibleItems = items;
   const lineOf = (it: GrnItemRow): LineDraft => lineDrafts[it.id] ?? lineSnapshot(it);
   const lineTotalOf = (it: GrnItemRow): number => {
@@ -377,7 +285,6 @@ export const GoodsReceivedDetail = () => {
   };
   const itemsSubtotal = visibleItems.reduce((s, it) => s + lineTotalOf(it), 0);
   const grandTotal = itemsSubtotal + (grn.tax_sen ?? 0);
-  // Freight/service lines are charges, not units received (mirror New GRN's Line Summary).
   const totalQty = visibleItems.reduce((s, it) => {
     const d = lineOf(it);
     return isServiceLine({ itemGroup: d.itemGroup, itemCode: it.item_code }) ? s : s + (isEditing ? d.qty : it.qty_received);
@@ -387,12 +294,7 @@ export const GoodsReceivedDetail = () => {
 
   const setHeaderField = (k: keyof HeaderDraft, v: string) => {
     setHeaderDraft((h) => ({ ...(h ?? headerSnapshot(grn)), [k]: v }));
-    /* When a PI/PR exists the LINES are locked, so a Received-Date edit must NOT
-       fan down into the line drafts — that would mark a locked line "changed" and
-       Save would 409 on the line PATCH (owner 2026-08-20, §8 GAP-1). */
     if (lockedDueToChildren) return;
-    // Received Date cascades to every line's delivery date (mirror PO's Expected
-    // Delivery cascade).
     if (k === 'receivedAt') {
       setLineDrafts((prev) => {
         const next = { ...prev };
@@ -407,8 +309,6 @@ export const GoodsReceivedDetail = () => {
   const setLine = (it: GrnItemRow, patch: Partial<LineDraft>) =>
     setLineDrafts((prev) => ({ ...prev, [it.id]: { ...(prev[it.id] ?? lineSnapshot(it)), ...patch } }));
 
-  /* T12 — patch one variant key on a line + auto-compute bedframe Total Height
-     (= Divan + Leg + Gap), mirroring New GRN's setVariant. */
   const setVariant = (it: GrnItemRow, key: string, value: string) =>
     setLineDrafts((prev) => {
       const cur = prev[it.id] ?? lineSnapshot(it);
@@ -432,10 +332,6 @@ export const GoodsReceivedDetail = () => {
     setProductQuery('');
   };
 
-  /* Mirror New GRN's manual line picker: a supplier binding fills name + unit
-     price + supplier SKU + category; a bare catalogue hit fills name + category;
-     free typing keeps the text and drops any stale supplier code (a code must
-     not outlive the pick it belonged to). */
   const onAddCodeChange = (code: string) => {
     setProductQuery(code);
     const bound = grn.supplier_id ? bindings.find((b) => b.item_code === code) : undefined;
@@ -475,7 +371,7 @@ export const GoodsReceivedDetail = () => {
     try {
       await addGrnItem.mutateAsync({
         grnId:               grn.id,
-        purchaseOrderItemId: null,            // manual line — no PO rollup
+        purchaseOrderItemId: null,
         materialKind:        'mfg_product',
         itemCode:            code,
         materialName:        name,
@@ -487,19 +383,10 @@ export const GoodsReceivedDetail = () => {
       });
       resetAddItem();
     } catch (e) {
-      /* The server's unlinked-PO guard (receiving a material the parent PO
-         already orders, by hand), the zero-cost receipt gate, and any lock /
-         over-receipt surface here as a plain sentence. Keep the row open so the
-         operator can adjust the code / price or switch to the From-PO picker.
-         A zero-cost refusal is then resolved on the added line's own card
-         (its zero-cost acknowledgement) once the line exists. */
       setAddError(e instanceof Error ? e.message : "Couldn't add this item.");
     }
   };
 
-  /* Single Save — commit header (only if touched) + every changed line's field
-     edits, then drop back to View. Back discards the field-edit draft.
-     (Line delete already committed server-side — see the trash handler.) */
   const handleSave = async () => {
     if (savingDraft) return;
     setSavingDraft(true);
@@ -516,13 +403,9 @@ export const GoodsReceivedDetail = () => {
           d.unitPriceSen !== it.unit_price_sen ||
           d.discountSen !== (it.discount_sen ?? 0) ||
           (d.deliveryDate ?? null) !== (it.delivery_date ?? null) ||
-          /* T12 — identity/variant edits participate in the dirty check. */
           d.materialName !== snap.materialName ||
           (d.itemGroup ?? '') !== (snap.itemGroup ?? '') ||
           JSON.stringify(d.variants ?? {}) !== JSON.stringify(snap.variants ?? {}) ||
-          /* The zero-cost waiver participates: without this a line ticked and
-             saved on its own would look unchanged and never reach the server,
-             leaving the operator to hit the same refusal again. */
           d.zeroCostAck !== snap.zeroCostAck ||
           d.zeroCostReason.trim() !== snap.zeroCostReason.trim();
         if (changed) {
@@ -530,9 +413,6 @@ export const GoodsReceivedDetail = () => {
             grnId: grn.id, itemId: it.id,
             qty: d.qty, unitPriceSen: d.unitPriceSen,
             discountSen: d.discountSen, deliveryDate: d.deliveryDate,
-            /* T12 — send the line's identity + variants; useUpdateGrnItem
-               forwards them and the server re-buckets inventory + recomputes
-               description2. materialName maps to both description + name. */
             materialName: d.materialName,
             description:  d.materialName,
             itemGroup:    d.itemGroup ?? undefined,
@@ -556,7 +436,6 @@ export const GoodsReceivedDetail = () => {
 
   return (
     <div className={styles.page}>
-      {/* ── Header ──────────────────────────────────────────────── */}
       <div className={styles.headerRow}>
         <div className={styles.titleBlock}>
           <Link to="/scm/grns" className={styles.backBtn}>
@@ -571,20 +450,12 @@ export const GoodsReceivedDetail = () => {
           </div>
         </div>
         <div className={styles.actions}>
-          {/* Total KPI tile — tracks the live line items (incl. unsaved draft edits). */}
           <div className={styles.totalRail}>
             <span className={styles.totalRailLabel}>Total</span>
             <span className={styles.totalRailValue}>{fmtRm(grandTotal, grn.currency)}</span>
           </div>
-          {/* A GRN is Confirmed the moment it exists (no Draft/lifecycle). */}
           <StatusPill docType="grn" status={grn.status} />
           <RelationshipMapButton type="grn" id={id} />
-          {/* From Purchase Order — Commander 2026-05-31: the EDIT flow uses the
-              SAME top-level convert-from-PO picker as Create GR (a GRN is built by
-              CONVERTING from POs, aggregating the supplier's outstanding PO lines
-              for THIS warehouse — not a free line-by-line add). Mirrors GrnNew's
-              header action; appends the picked lines into THIS GRN. Shown only in
-              Edit mode and never while locked (cancelled / closed / has PI-PR). */}
           {isEditing && !isLocked && (
             <Button
               variant="ghost" size="md"
@@ -611,10 +482,6 @@ export const GoodsReceivedDetail = () => {
             ]}
             {...print.handlers}
           />
-          {/* Cancel — when the GRN is still editable (Draft or Confirmed) AND has
-              no downstream PI/PR (unified model). Confirm dialog → cancel mutation.
-              For a Confirmed GRN this reverses the receipt; for a Draft the server
-              short-circuits (nothing committed to reverse) and just voids it. */}
           {(grn.status === 'POSTED' || grn.status === 'DRAFT') && !hasChildren && (
             <Button variant="ghost" size="md"
               onClick={async () => {
@@ -635,9 +502,6 @@ export const GoodsReceivedDetail = () => {
               <span>{cancel.isPending ? 'Cancelling…' : 'Cancel'}</span>
             </Button>
           )}
-          {/* View → Edit gate. Default View shows Edit (disabled while locked);
-              editing flips into draft mode and the button becomes the single
-              "Save" that commits the whole draft. Back (top-left) discards. */}
           {!isEditing ? (
             <Button variant="primary" size="md" onClick={enterEdit} disabled={hardLocked}>
               <Pencil {...ICON} />
@@ -652,9 +516,6 @@ export const GoodsReceivedDetail = () => {
         </div>
       </div>
 
-      {/* Child-lock note — POSTED with a downstream PI/PR. The supplier, currency
-          and line items are locked (the invoice/return was billed against them);
-          the received date, notes and warehouse stay editable (§8 GAP-1). */}
       {lockedDueToChildren && (
         <div className={styles.bannerWarn}>
           <strong>Has a Purchase Invoice / Return.</strong> Its supplier, currency and line items are
@@ -663,12 +524,6 @@ export const GoodsReceivedDetail = () => {
         </div>
       )}
 
-      {/* ── DRAFT banner + Confirm (Draft/Confirmed flow, mirrors SO) ───────
-          A GRN saved as a draft has committed NOTHING: no stock IN, no PO
-          received-rollup. Review the lines, then Confirm to receive — that runs
-          postGrnAndRollup server-side (inventory IN + PO rollup) and flips the
-          status to Confirmed. Stays out of inventory + the PI/PR pickers until
-          then. */}
       {isDraft && (
         <div style={{
           display: 'flex', alignItems: 'center', justifyContent: 'space-between',
@@ -703,9 +558,6 @@ export const GoodsReceivedDetail = () => {
         </div>
       )}
 
-      {/* ── Supplier / dates / warehouse / currency / notes ─────── */}
-      {/* In View the card renders read-only text; in Edit it shows inputs bound
-          to the draft (committed by the single top Save). */}
       <SupplierCard
         grn={grn}
         draft={headerView}
@@ -715,7 +567,6 @@ export const GoodsReceivedDetail = () => {
         isEditing={isEditing}
       />
 
-      {/* ── Line items ──────────────────────────────────────────── */}
       <section className={styles.card}>
         <header className={styles.cardHeader}>
           <h2 className={styles.cardTitle}>Line items ({visibleItems.length})</h2>
@@ -730,11 +581,6 @@ export const GoodsReceivedDetail = () => {
         {visibleItems.length === 0 ? (
           <p className={styles.emptyRow}>No items on this GRN.</p>
         ) : (
-          /* Card-per-line layout — Commander 2026-05-31: "全部用卡片带框", GR first
-             to match Create GR. Each line is a bordered card with LINE N + category
-             pill + line value + remove at top, a read-only identity row (code +
-             description), the variant summary, then a fields row. Qty(received) /
-             Unit / Disc / Delivery are inline-editable in Edit; read-only in View. */
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
             {visibleItems.map((it, idx) => {
               const d = lineOf(it);
@@ -755,7 +601,6 @@ export const GoodsReceivedDetail = () => {
                     gap: 'var(--space-3)',
                   }}
                 >
-                  {/* Card header — LINE N · category pill · line value · remove */}
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--space-3)' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
                       <span style={{
@@ -771,9 +616,6 @@ export const GoodsReceivedDetail = () => {
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}>
                       <span className={styles.previewPrice}>{fmtRm(lineValueSen, grn.currency)}</span>
-                      {/* Remove — Edit mode only. Commander 2026-06-15 — confirm
-                          before delete (no more 裸奔). On confirm the line is
-                          removed and the server releases the PO's received_qty back. */}
                       {isEditing && (
                         <button
                           type="button"
@@ -805,9 +647,6 @@ export const GoodsReceivedDetail = () => {
                     </div>
                   </div>
 
-                  {/* Identity row — Item Code (always read-only; a GRN line's
-                      code comes from the source PO / SKU). T12: Description is now
-                      EDITABLE in Edit mode (read-only in View). */}
                   <div className={styles.formGrid2}>
                     <label className={styles.field}>
                       <span className={styles.fieldLabel}>Item Code (Internal)</span>
@@ -843,28 +682,9 @@ export const GoodsReceivedDetail = () => {
                     </label>
                   </div>
 
-                  {/* T12 — variants. View shows the read-only summary; Edit shows
-                      the per-category editor (bedframe / sofa) for EXISTING lines,
-                      mirroring New GRN. The server re-buckets inventory on save.
-
-                      Owner 2026-08-20: a line RECEIVED FROM A PO inherits its
-                      variant from that PO — it is what the supplier was told to
-                      make, so it is READ-ONLY here even in Edit (the backend
-                      refuses the change too). To change it, cancel this GRN and
-                      edit the PO. Only a MANUAL line (source_po_number null) keeps
-                      the editor. You always still SEE the variant summary. */}
                   {isEditing && !it.source_po_number && specialOrderSurface({
                     category: d.itemGroup ?? '', hasItemCode: Boolean(it.item_code), pickedSpecialCount: 0,
                   }).block && (
-                    /* THE SPECIAL ORDER on a MANUAL line whose category has no
-                       variant grid — mattress, accessory, dining. The read-only
-                       summary below already SHOWS the note for every line
-                       (buildVariantSummary appends the SPECIAL segment whatever
-                       the group), so this adds the ability to TYPE it, not to
-                       see it. Owner 2026-09-10, 「POGR 是不是也是要能看得到这些
-                       数据？」. Empty pool: this document carries no catalogue
-                       for those categories, and choosing WHAT to build is the
-                       sales order's job. */
                     <div style={{ background: 'var(--c-cream)', border: '1px solid var(--line)', borderRadius: 'var(--radius-md)', padding: 'var(--space-3)', marginBottom: 'var(--space-2)' }}>
                       <SpecialOrders
                         options={[]}
@@ -889,8 +709,6 @@ export const GoodsReceivedDetail = () => {
                             value={String(d.variants?.gap ?? '')} onChange={(v) => setVariant(it, 'gap', v)} />
                           <VariantSelect label="Leg Height" disabled={isLocked} options={activeOptions(maint.legHeights, String(d.variants?.legHeight ?? ''))}
                             value={String(d.variants?.legHeight ?? '')} onChange={(v) => setVariant(it, 'legHeight', v)} />
-                          {/* Total Height auto-computed (see setVariant). Special
-                              Orders moved to the shared block below. */}
                         </div>
                       ) : (
                         <div className={styles.formGrid4}>
@@ -905,8 +723,6 @@ export const GoodsReceivedDetail = () => {
                           </label>
                         </div>
                       )}
-                      {/* Special Orders — shared editor (owner 2026-07-20),
-                          writing variants.specials (array). */}
                       <div style={{ marginTop: 'var(--space-2)' }}>
                         <SpecialOrders
                           options={d.itemGroup === 'bedframe' ? specialsPools.bedframe : specialsPools.sofa}
@@ -933,10 +749,6 @@ export const GoodsReceivedDetail = () => {
                     )
                   )}
 
-                  {/* Bug #2 (2026-05-31) — "received from which PO" + "receive date"
-                      per line. source_po_number is server-resolved from the line's
-                      purchase_order_item_id (null for manual lines); received_at
-                      mirrors the GRN header date. */}
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-4)', fontSize: 'var(--fs-12)', color: 'var(--fg-muted)' }}>
                     <span>
                       Received from PO:{' '}
@@ -962,8 +774,6 @@ export const GoodsReceivedDetail = () => {
                     </span>
                   </div>
 
-                  {/* Fields row — Received · Unit Price · Discount · Delivery Date.
-                      Editable inline in Edit; read-only display in View. */}
                   <div className={styles.formGrid4}>
                     <label className={styles.field}>
                       <span className={styles.fieldLabel}>Received</span>
@@ -996,11 +806,6 @@ export const GoodsReceivedDetail = () => {
                         />
                       )}
                     </label>
-                    {/* Zero-cost acknowledgement (migration 0280). Rendered only
-                        while the line actually carries no price — on a priced
-                        line the gate cannot fire, and a permanent "received
-                        free" tick next to every line is exactly the kind of
-                        control people learn to tick without reading. */}
                     {(isEditing ? d.unitPriceSen : it.unit_price_sen) === 0 && (
                       <label className={styles.field}>
                         <span className={styles.fieldLabel}>Received free</span>
@@ -1061,10 +866,6 @@ export const GoodsReceivedDetail = () => {
                         />
                       )}
                     </label>
-                    {/* Commander 2026-06-04 — destination Rack this line went to.
-                        Read-only: rack_id is set at receiving time (New GRN form).
-                        Resolved to its label via the GRN warehouse's racks; "—"
-                        when the line has no rack. */}
                     <label className={styles.field}>
                       <span className={styles.fieldLabel}>Rack</span>
                       <input
@@ -1081,11 +882,6 @@ export const GoodsReceivedDetail = () => {
           </div>
         )}
 
-        {/* Manual / extra item — receive an item that was NOT on the source PO
-            (a supplier extra, a sample). Edit + unlocked only (isLocked already
-            covers Cancelled/Closed AND has-PI/PR). Commits at once via
-            POST /:id/items with no purchase_order_item_id, like the From-PO
-            append + line delete already do. */}
         {isEditing && !isLocked && (
           <div style={{ marginTop: 'var(--space-3)' }}>
             {!showAddItem ? (
@@ -1130,8 +926,6 @@ export const GoodsReceivedDetail = () => {
                   {addDraft.itemGroup && <ItemGroupPill group={addDraft.itemGroup} />}
                 </div>
 
-                {/* Identity row — Item Code picker (supplier-binding-aware) +
-                    Supplier SKU (resolved) + Description. Mirrors New GRN. */}
                 <div className={styles.formGrid3}>
                   <label className={styles.field}>
                     <span className={styles.fieldLabel}>Item Code (Internal)</span>
@@ -1177,9 +971,6 @@ export const GoodsReceivedDetail = () => {
                   </label>
                 </div>
 
-                {/* Received qty + Unit Price. Discount / variants / delivery /
-                    zero-cost ack are edited on the resulting line card once
-                    it's added. */}
                 <div className={styles.formGrid4}>
                   <label className={styles.field}>
                     <span className={styles.fieldLabel}>Received</span>
@@ -1221,9 +1012,6 @@ export const GoodsReceivedDetail = () => {
         )}
       </section>
 
-      {/* ── Line Summary — mirror New GRN: one row per line + Total Quantity /
-          Total Amount, computed LIVE from the visible line items (incl.
-          unsaved draft edits). GRN has no tax. ─────────────────────────── */}
       <section className={styles.card}>
         <header className={styles.cardHeader}>
           <h2 className={styles.cardTitle}>Line summary</h2>
@@ -1271,38 +1059,25 @@ export const GoodsReceivedDetail = () => {
   );
 };
 
-/* ════════════════════════════════════════════════════════════════════════
-   Supplier / header card — controlled by the page's draft (mirror PO).
-   In View it renders read-only InfoCells; in Edit it shows inputs bound to the
-   page draft (committed by the single top Save).
-   ════════════════════════════════════════════════════════════════════════ */
-
 const SupplierCard = ({
   grn, draft, onField, locked, identityLocked = false, isEditing = true,
 }: {
   grn: any;
-  /** Draft header values (page-owned). In View these mirror the saved GRN. */
   draft: HeaderDraft;
-  /** Update a single header field on the page draft. */
   onField: (k: keyof HeaderDraft, v: string) => void;
-  /** Hard lock — Cancelled / Closed: every field read-only. */
   locked: boolean;
   /** A live Purchase Invoice / Purchase Return exists: the INHERITED fields
    *  (supplier / currency) freeze because that PI/PR was billed against them,
    *  but the GRN's own received date / delivery-note ref / warehouse / notes stay
    *  editable (owner 2026-08-20, §8 GAP-1). */
   identityLocked?: boolean;
-  /** View → Edit gate. When false the card renders read-only display text. */
   isEditing?: boolean;
 }) => {
-  // Inherited fields freeze on EITHER a hard lock or a live PI/PR; own fields on
-  // the hard lock only.
   const inheritedLocked = locked || identityLocked;
   const suppliersQ = useSuppliers();
   const suppliers = suppliersQ.data ?? [];
   const warehousesQ = useWarehouses();
   const warehouses = warehousesQ.data ?? [];
-  // In Edit follow the draft's picked supplier; in View follow the saved GRN.
   const supplierIdForDetail = isEditing ? (draft.supplierId || null) : (grn.supplier_id ?? null);
   const supplierDetail = useSupplierDetail(supplierIdForDetail);
   const supplier: SupplierRow | null = supplierDetail.data?.supplier ?? null;
@@ -1314,7 +1089,6 @@ const SupplierCard = ({
       </header>
       <div className={styles.cardBody}>
         {!isEditing ? (
-          /* View mode — read-only display text sourced from the saved GRN. */
           <div
             style={{
               display: 'grid',
@@ -1378,8 +1152,6 @@ const SupplierCard = ({
           <div />
           <label className={styles.field}>
             <span className={styles.fieldLabel}>Received Date</span>
-            {/* Changing this cascades to every line's Delivery Date (handled in
-                the page's setHeaderField). */}
             <DateField
               fullWidth
               className={styles.fieldInput}
@@ -1393,7 +1165,6 @@ const SupplierCard = ({
             <input className={styles.fieldInput} value={draft.deliveryNoteRef} disabled={locked}
               onChange={(e) => onField('deliveryNoteRef', e.target.value)} />
           </label>
-          {/* Receive-into warehouse: where the inventory IN landed. */}
           <label className={styles.field}>
             <span className={styles.fieldLabel}>Receive Into</span>
             <span className={styles.selectWrap}>
@@ -1415,7 +1186,6 @@ const SupplierCard = ({
         </div>
         )}
 
-        {/* Supplier-info auto-fill card. Read-only display from /suppliers/:id. */}
         {supplier && (
           <div
             style={{
@@ -1452,7 +1222,6 @@ const SupplierCard = ({
   );
 };
 
-/* Read-only label/value cell for the supplier auto-fill card. */
 function InfoCell({ label, value }: { label: string; value: string | null | undefined }) {
   return (
     <div>

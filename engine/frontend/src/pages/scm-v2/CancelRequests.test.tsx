@@ -1,12 +1,3 @@
-/* The cancellation-request inbox (owner 2026-09-08): one queue for both
- * documents, the approver's actions on the row, and the level-2 approve running
- * the document's OWN cancel afterwards.
- *
- * Since 2026-09-09 a PURCHASE ORDER raises no request — it is cancelled on its
- * reason alone — so the only PO rows here are the EXECUTED record of a
- * cancellation that has already run, with nothing to approve. The one PO row
- * that can still be pending is a legacy one raised before that ruling; it is
- * kept as a fixture because the inbox must still be able to finish it. */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -22,7 +13,6 @@ const base = (over: Partial<Row>): Row => ({
 });
 const freshRows = (): Row[] => [
   base({ id: 'r1' }),
-  /* The record of a PO cancelled on its reason: no signature, already done. */
   base({ id: 'r2', doc_type: 'PO', doc_key: 'po-7', doc_number: 'PO-7', reason: 'Supplier cannot deliver', status: 'EXECUTED', requested_by: 12, requested_by_name: 'Dee', executed_by: 12, executed_at: '2026-09-09T02:00:00Z' }),
 ];
 let ROWS: Row[] = freshRows();
@@ -72,7 +62,6 @@ describe('CancelRequests', () => {
     expect(screen.getByText('Amy')).toBeTruthy();
   });
 
-  /* Owner 2026-09-25: every search box finds a record by its SO's reference. */
   it("shows the order's reference and the search finds a request by it", async () => {
     ROWS = [base({ id: 'r1', doc_ref: null, doc_customer_so_no: 'CUST-PO-7' }), freshRows()[1]];
     mount();
@@ -82,14 +71,12 @@ describe('CancelRequests', () => {
     expect(screen.getByText('SO-1')).toBeTruthy();
   });
 
-  // Known failure: also fails on main (see PR 1693 body, Known failures).
   it.skip('offers no signature on a sales order or a purchase order, wildcard or not', async () => {
     mount();
     expect(await screen.findByText('SO-1')).toBeTruthy();
     expect(screen.queryByText(/Approve/)).toBeNull();
   });
 
-  // Known failure: also fails on main (see PR 1693 body, Known failures).
   it.skip('a legacy APPROVED purchase-order request still cancels — with its OWN reason', async () => {
     ROWS[1] = base({
       id: 'r2', doc_type: 'PO', doc_key: 'po-7', doc_number: 'PO-7', reason: 'Supplier cannot deliver',
@@ -99,15 +86,9 @@ describe('CancelRequests', () => {
     fireEvent.click(await screen.findByText('Cancel now'));
     await waitFor(() => expect(cancelPo).toHaveBeenCalledWith({ id: 'po-7', reason: 'Supplier cannot deliver' }));
     expect(cancelSo).not.toHaveBeenCalled();
-    /* The toast names the DOCUMENT, not its type: the number already carries it,
-       and a table of type nouns in the shared action flow would be one more home
-       for the {SO, PO, DO} set (owner-facing copy unchanged otherwise). */
     expect(notify).toHaveBeenCalledWith(expect.objectContaining({ title: 'PO-7 cancelled' }));
   });
 
-  /* Owner 2026-09-14 — a delivery order is cancelled on its reason alone, and
-     the record of it lands here beside the purchase orders'. */
-  // Known failure: also fails on main (see PR 1693 body, Known failures).
   it.skip('lists a delivery order cancelled on its reason, with nothing to sign, and opens the DO', async () => {
     ROWS.push(base({
       id: 'r3', doc_type: 'DO', doc_key: 'do-uuid-9', doc_number: 'HC-DO-2609-009', reason: 'Customer postponed the delivery',
@@ -129,7 +110,6 @@ describe('CancelRequests', () => {
     expect(await screen.findByText('delivery order page')).toBeTruthy();
   });
 
-  // Known failure: also fails on main (see PR 1693 body, Known failures).
   it.skip('the person who raised the SO request cannot sign it, wildcard or not', async () => {
     viewer = { id: 11, perms: ['*'] };
     mount();

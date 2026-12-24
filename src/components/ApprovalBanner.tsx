@@ -8,11 +8,6 @@ import { decide, type Approval, type Decision } from '../lib/approvals';
 import { rm, date, dateTime } from '../lib/format';
 import { refreshNavCounts } from '../lib/navBadges';
 
-/**
- * Money requests waiting for a second person, shown on the record they are about (a booking, an owner, the payouts
- * screen). Whoever may decide sees Approve and Reject here; the person who asked sees Withdraw. Nothing in the
- * request has happened yet, and the banner says so.
- */
 export default function ApprovalBanner({ items, onChanged, compact }: { items: Approval[]; onChanged: () => void; compact?: boolean }) {
   const [open, setOpen] = useState<{ a: Approval; decision: Decision } | null>(null);
   if (!items.length) return null;
@@ -52,7 +47,6 @@ const COPY: Record<Decision, { title: (a: Approval) => string; confirm: string; 
   cancel: { title: a => `Withdraw this ${a.kindLabel.toLowerCase()} request?`, confirm: 'Withdraw request', tone: 'secondary' },
 };
 
-/** Approve, reject or withdraw one request. A note is required to reject, and to approve your own request. */
 export function DecisionDialog({ a, decision, onClose, onDone }: { a: Approval; decision: Decision; onClose: () => void; onDone: (a: Approval) => void }) {
   const toast = useToast();
   const [note, setNote] = useState('');

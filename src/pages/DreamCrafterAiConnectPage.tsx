@@ -5,12 +5,6 @@ import { api, errorMessage } from '../lib/api';
 
 interface Consent { app: string; clientName: string; unverifiedAppName?: string; appVerified?: boolean; warning?: string | null; redirectHost: string; user: { name: string; email: string }; allowed: boolean; refusal: string | null }
 
-/**
- * /dream-crafter-ai-connect?request=... : the "Allow?" screen Claude or ChatGPT sends a person to when they add the
- * Dream Crafter AI Connector (the supply chain engine's connector, engine/backend/src/conts/mcp). Shown after sign-in,
- * without the app's menu, on desktop and phone. The servers decide everything (functions/api/supply-chain/mcp-consent.ts
- * and the engine); this shows the question, sends the answer, then returns the browser to the AI app.
- */
 export default function DreamCrafterAiConnectPage() {
   const id = new URLSearchParams(window.location.search).get('request') ?? '';
   const [data, setData] = useState<Consent | null>(null);
@@ -67,7 +61,6 @@ export default function DreamCrafterAiConnectPage() {
           <>
             <h1 className="m-0 text-[18px] font-semibold text-ink">{data.app} wants to use Dream Crafter ERP as you</h1>
             <p className="m-0 text-copy text-muted-ink">Signed in as <b className="text-ink">{data.user.name}</b></p>
-            {/* Security review 12: the app is named by its return address; the name it registered with is anyone's to set. */}
             {data.unverifiedAppName && <p className="m-0 text-meta text-muted-ink">Unverified app name: {data.unverifiedAppName}</p>}
             {(data.warning || data.appVerified === false) && (
               <p role="alert" className="m-0 rounded-md border border-danger/40 bg-danger/5 p-3 text-copy text-danger">

@@ -48,7 +48,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     pay.push({ reservationId: id, amount: owed });
     recorded++; total += owed;
   }
-  // Every payout and its audit row land together, or none of them does.
   await transaction(env, async tx => {
     const made = await insertPayments(tx, pay.map(p => ({ ...p, receivedOn: b.receivedOn, method: 'Booking site payout', reference, kind: 'ota_payout', note: 'Marked received in bulk', userId: session.userId })));
     await auditMany(tx, made.map((p, i) => ({ actorId: session.userId, actorLabel: session.fullName, action: 'reservation.payment', entityTable: 'reservations', entityId: pay[i].reservationId,

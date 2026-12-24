@@ -1,5 +1,3 @@
-/* The other half of an On-site receipt or delivery (owner, 6 Nov 2026): which PO a delivery goes with, what was raised
-   with it, and a retry if that second step did not finish. */
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useOnsiteTwin, syncOnsiteTwin } from "../../vendor/scm/lib/onsite-twin-queries";

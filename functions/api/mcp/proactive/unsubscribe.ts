@@ -10,7 +10,6 @@ import { logSend, proactiveReady, unsubscribeWithToken, UNSUB_TOKEN_RE } from '.
  *                email before the person does; a GET that unsubscribed would switch people off without them knowing.
  *   POST t=...   the button: turns the brief and the alerts off, logged in mcp_proactive_sends.
  */
-// Fixed colours: a stand-alone page outside the app's theme (as the email itself).
 const page = (title: string, inner: string, status = 200): Response => new Response(
   `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${escapeHtml(title)}</title></head>
 <body style="margin:0;background:#F5F5F3;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1F1F1C">

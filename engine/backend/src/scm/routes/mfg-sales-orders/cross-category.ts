@@ -5,14 +5,7 @@ import { normalizePhone } from '../../shared/phone';
 import { pickCrossCategoryMatch, type AutoMatchCandidate } from '../../lib/cross-category-match';
 import { checkCrossCategorySource, crossCatReasonText } from '../../lib/cross-category-source';
 
-/* GET /cross-category-eligibility, GET /cross-category-match — moved out of mfg-sales-orders.ts, which calls this where the block
-   stood, so registration order is unchanged. The body is moved verbatim and left
-   unindented on purpose: source tests anchor on `\nmfgSalesOrders.<verb>(`. */
 export function registerCrossCategoryRoutes(mfgSalesOrders: Hono<{ Bindings: Env; Variables: Variables }>): void {
-// GET /cross-category-eligibility?docNo&phone — live check for the handover
-// preview so the cross-category delivery discount only applies for a real,
-// eligible SO (sales can no longer "type anything" and get the reduced rate).
-// Static path is registered before /:docNo so it isn't captured as a docNo.
 mfgSalesOrders.get('/cross-category-eligibility', async (c) => {
   const sb = c.get('supabase');
   const docNo = (c.req.query('docNo') ?? '').trim();
@@ -41,11 +34,8 @@ mfgSalesOrders.get('/cross-category-match', async (c) => {
   const name = (c.req.query('name') ?? '').trim();
   const phoneRaw = (c.req.query('phone') ?? '').trim();
   const normPhone = phoneRaw ? (normalizePhone(phoneRaw) ?? phoneRaw) : null;
-  // Both halves of the identity key are required to find a customer's orders.
   if (!name || !normPhone) return c.json({ found: false });
 
-  // Candidate earlier SOs for this phone, newest first. Name is matched in the
-  // pure helper with the same lower(trim) rule as the customers unique index.
   const { data: rows } = await scopeToCompany(
     sb
       .from('mfg_sales_orders')
@@ -60,7 +50,6 @@ mfgSalesOrders.get('/cross-category-match', async (c) => {
     .map((r) => ({ docNo: r.doc_no, debtorName: r.debtor_name }));
   if (candidates.length === 0) return c.json({ found: false });
 
-  // Which of those candidate SOs are already linked-from by another order.
   const { data: usedRows } = await scopeToCompany(
     sb
       .from('mfg_sales_orders')

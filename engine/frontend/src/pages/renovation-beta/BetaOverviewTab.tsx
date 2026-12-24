@@ -1,6 +1,3 @@
-/* Beta workspace > Overview: Payments across the top, then Sales order, Unit key, Final drawings and Client & team in one
-   line of four, then Design progress, Needs attention and Site progress side by side in one line of three (owner, 27 Oct 2026). */
-
 import { useId, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { Download, ExternalLink, MessageCircle } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
@@ -30,8 +27,6 @@ import type { DesignFile } from "../projects/renovation/simpleApi";
 export function BetaOverviewTab(p: BetaTabProps): ReactElement {
   const { detail: d, workspace, today } = p;
   const [viewing, setViewing] = useState<ViewedFile | null>(null);
-  // Design rows come from the board logic Calendar uses; payment and defect rows from the workspace.
-  // Past design, the step bar's step leads To do; design leftovers stay listed under it.
   const step = flowStepRow(d.flow, d.tasks, today, d.poCount ?? 0);
   const merged = mergeTodo(
     designTodoRows(p.board.m, p.board.p, p.canWrite, d.project.customer_phone),
@@ -45,14 +40,12 @@ export function BetaOverviewTab(p: BetaTabProps): ReactElement {
   return (
     <>
       <PaymentsCard p={p} />
-      {/* .ov-four (BetaWsUi CSS): the four reference cards in one line, two across on a narrow frame, one on a phone. */}
       <div className="ov-four">
         <OrderCard p={p} />
         <BetaWsKeyCard d={d} canWrite={p.canWrite} today={today} onDone={p.onDone} />
         <FinalDrawingsCard p={p} onOpen={openFile} />
         <TeamCard p={p} onEdit={() => p.openDialog({ t: "assign", projectId: p.projectId })} />
       </div>
-      {/* .ov-three (BetaWsUi CSS): Design progress, Needs attention and Site progress side by side, stacked below 1100px. */}
       <div className="ov-three">
         <BetaWsDesignCard board={p.board} canWrite={p.canWrite} openDialog={p.openDialog} onDone={p.onDone} onError={p.onError} />
         <TodoCard rows={todo} p={p} />
@@ -63,9 +56,6 @@ export function BetaOverviewTab(p: BetaTabProps): ReactElement {
   );
 }
 
-/* ---------- Payments ---------- */
-
-/* The design's tiles: paid is a teal glass gradient, needs attention a pink one, and a payment still to come plain glass. */
 const PAY_LOOK = {
   paid: { border: `1px solid ${BETA.payEdge}`, bg: BETA.payPaid, tone: TONE_PAID },
   alert: { border: `1px solid ${BETA.payEdge}`, bg: BETA.payAlert, tone: TONE_ALERT },
@@ -76,7 +66,6 @@ function PaymentsCard({ p }: { p: BetaTabProps }): ReactElement {
   const { payments } = p.workspace;
   const { detail: d } = p;
   const strip = paymentStrip(payments);
-  // Before a sales order is linked the four payments still show, empty, so the card never changes shape.
   const rows = strip ? strip.rows : payments.state === "none" ? emptyPaymentRows() : [];
   const handoverOn = d.project.handed_over_at ?? d.project.planned_handover_date;
   const paid = rows.filter((r) => r.status === "paid").length;
@@ -94,7 +83,6 @@ function PaymentsCard({ p }: { p: BetaTabProps }): ReactElement {
       {payments.state === "hidden" && <p style={{ fontSize: 14, color: BETA.muted }}>Payment figures are hidden for your role.</p>}
       {payments.state === "none" && <p style={{ fontSize: 14, color: BETA.muted }}>No sales order is linked yet. Once one is, each payment recorded on it fills the next box here. <Link to={`/scm/renovation/quotations/new?projectId=${p.projectId}`}>New Quotation</Link></p>}
       {rows.length > 0 && (
-        // .pay-grid (BetaWsUi CSS): four across, two on a narrow frame or a phone; auto-fit left a lone fourth tile.
         <ol aria-label="Payments" className="pay-grid" style={{ listStyle: "none", margin: 0, padding: 0 }}>
           {rows.map((r) => {
             const v = paymentCard(r, d.currentStage, handoverOn);
@@ -102,7 +90,6 @@ function PaymentsCard({ p }: { p: BetaTabProps }): ReactElement {
             const part = r.paidSen > 0 && r.paidSen < r.amountSen;
             return (
               <li key={r.seq} style={{ border: look.border, background: look.bg, borderRadius: 18, padding: 16, display: "flex", flexDirection: "column", gap: 6, minWidth: 0 }}>
-                {/* Wraps so the badge drops under the name on a half-width phone tile. */}
                 <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: "4px 8px" }}>
                   <span style={{ fontWeight: 600, overflowWrap: "anywhere" }}>{r.label}</span>
                   <WsBadge tone={look.tone}>{v.badge}</WsBadge>
@@ -118,7 +105,6 @@ function PaymentsCard({ p }: { p: BetaTabProps }): ReactElement {
   );
 }
 
-/** Total, received and outstanding side by side, with a thin bar for the share received. */
 function PaymentTotalsRow({ totals, linked }: { totals: PaymentTotals; linked: boolean }): ReactElement {
   const pct = totals.totalSen > 0 ? Math.min(100, Math.round((totals.receivedSen / totals.totalSen) * 100)) : 0;
   const cells: ReadonlyArray<{ label: string; value: string; note: string; ink?: string }> = [
@@ -132,7 +118,6 @@ function PaymentTotalsRow({ totals, linked }: { totals: PaymentTotals; linked: b
   ];
   return (
     <div style={{ border: `1px solid ${BETA.line}`, borderRadius: 16, background: WS.panel, overflow: "hidden" }}>
-      {/* .pay-totals (BetaWsUi CSS): three across; on a phone one row each, label left and amount right. */}
       <dl aria-label="Payment totals" className="pay-totals" style={{ margin: 0, background: BETA.line }}>
         {cells.map((c) => (
           <div key={c.label} style={{ padding: "12px 16px", background: WS.panel, minWidth: 0 }}>
@@ -149,8 +134,6 @@ function PaymentTotalsRow({ totals, linked }: { totals: PaymentTotals; linked: b
   );
 }
 
-/* ---------- To do ---------- */
-
 const DOT: Record<TodoRow["tone"], string> = { err: WS.redDot, warn: WS.amberDot, muted: TONES.grey.dot };
 
 function TodoCard({ rows, p }: { rows: TodoRow[]; p: BetaTabProps }): ReactElement {
@@ -159,7 +142,6 @@ function TodoCard({ rows, p }: { rows: TodoRow[]; p: BetaTabProps }): ReactEleme
   const { next, rest } = nextStep(rows);
   const { m, raw } = p.board;
 
-  // One design write from a row button, the same calls Calendar makes.
   async function design(action: Extract<TodoAction, { type: "design" }>): Promise<void> {
     try {
       switch (action.op) {
@@ -200,15 +182,12 @@ function TodoCard({ rows, p }: { rows: TodoRow[]; p: BetaTabProps }): ReactEleme
       </WsBtn>
     );
   };
-  // The first action is the row's main button, the blue pill; the others sit beside it as glass pills.
   const act = (r: TodoRow, kind: "dark", size: "sm" | "lg"): ReactNode => (
     <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
       {button(r, r.action, kind, size)}
       {(r.more ?? []).map((a) => button(r, a, a.type === "design" && a.op === "approve" ? "confirm" : a.type === "design" && a.op === "amend" ? "danger" : "outline", size))}
     </div>
   );
-  /* One row as the design draws it: a coloured bar, the words, then the blue pill. The buttons drop under the words
-     when the card is too narrow for both, instead of running past its edge. */
   const row = (r: TodoRow, key: string, bar: string, lead: ReactNode, size: "sm" | "lg"): ReactElement => (
     <motion.li
       key={key}
@@ -246,11 +225,8 @@ function TodoCard({ rows, p }: { rows: TodoRow[]; p: BetaTabProps }): ReactEleme
   );
 }
 
-/* ---------- Sales order ---------- */
-
 export function OrderCard({ p }: { p: BetaTabProps }): ReactElement {
   const { detail: d } = p;
-  /* Open SO shows the order's PDF, not its page (feedback 11 Nov 2026). */
   const soDoc = (d.so ?? d.signedSo)?.doc_no ?? null;
   const [opening, setOpening] = useState(false);
   const rooms = [...new Set((d.lines ?? []).flatMap((l) => (l.room?.trim() ? [l.room.trim()] : [])))];
@@ -297,8 +273,6 @@ export function OrderCard({ p }: { p: BetaTabProps }): ReactElement {
   );
 }
 
-/* ---------- Final drawings ---------- */
-
 const drawingRow: CSSProperties = { display: "flex", flexDirection: "column", gap: 8, padding: "12px 0", borderTop: `1px solid ${BETA.lineSoft}` };
 
 function FinalDrawingsCard({ p, onOpen }: { p: BetaTabProps; onOpen: (f: DesignFile) => void }): ReactElement {
@@ -309,7 +283,6 @@ function FinalDrawingsCard({ p, onOpen }: { p: BetaTabProps; onOpen: (f: DesignF
   const sheetsQ = useQuery(["renovation-beta", "sheets", p.projectId], () => sheetsApi.list(p.projectId), [p.projectId]);
   const sheets = sheetsQ.data?.sheets ?? [];
   const [making, setMaking] = useState(false);
-  // A 2D version made of sheets downloads as one PDF of its whole set, not only its first sheet.
   async function download2d(f: DesignFile): Promise<void> {
     if (!sheets.length) { onOpen(f); return; }
     const parts = sheetSetAt(records.files, sheets, f.version).filter((x) => x.key).map((x) => ({ key: x.key ?? "", fileName: x.fileName }));
@@ -324,7 +297,6 @@ function FinalDrawingsCard({ p, onOpen }: { p: BetaTabProps; onOpen: (f: DesignF
     }
   }
   return (
-    // Rows split by a line, as the design draws them, not a boxed card inside the card.
     <WsCard title="Final drawings" gap={0} right={<button type="button" className="link" onClick={() => p.openTab("drawings")}>All versions →</button>}>
       <div style={drawingRow}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
@@ -354,8 +326,6 @@ function FinalDrawingsCard({ p, onOpen }: { p: BetaTabProps; onOpen: (f: DesignF
   );
 }
 
-/* ---------- Client & team ---------- */
-
 export function TeamCard({ p, onEdit }: { p: BetaTabProps; onEdit: () => void }): ReactElement {
   const { detail: d } = p;
   const id = useId();
@@ -367,8 +337,6 @@ export function TeamCard({ p, onEdit }: { p: BetaTabProps; onEdit: () => void })
     ["Site PIC", p.board.p.site?.name ?? "-"],
   ];
   if (attending) rowsList.push(["Attending", attending]);
-  /* chew, 10 Nov 2026: the brand (and its finance type) set here too, as on the project page — the sales order and its
-     letterhead follow the brand; the finance type is settled once there is a contract. */
   rowsList.push(["Brand", <BrandFact projectId={d.project.id} value={d.project.brand ?? null} canWrite={p.canWrite} onDone={p.onDone} onError={p.onError} />]);
   if (!d.financeHidden) {
     rowsList.push(["Finance type", <FinanceKindFact projectId={d.project.id} value={d.project.finance_kind ?? null} canWrite={p.canWrite && !d.so} onDone={p.onDone} onError={p.onError} />]);

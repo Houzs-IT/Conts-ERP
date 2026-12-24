@@ -1,10 +1,3 @@
-// The owner's four layers (2026-09-02), question by question. Every cell of
-// the state machine in pv-approval.ts is asserted here so a route can never
-// quietly disagree with the screen about what a voucher in the cycle may do.
-//
-//   Draft -> Prepared (still editable) -> Checked (still editable; chew, 2 Dec 2026) -> Approved (=GL, locked)
-//   any reject -> Draft. Bank truth stays with reconciliation.
-
 import { describe, expect, test } from 'vitest';
 import { pvCanEdit, pvCanPrepare, pvCanCheck, pvCanApprove, pvCanReject, pvCanWithdraw, pvCanPost } from './pv-approval';
 

@@ -1,15 +1,3 @@
-/* The Purchase Order list's ONE export — every order the list's CURRENT tab,
-   search and sort match, across all pages, one row per line with the grid's
-   visible columns (owner 2026-09-15).
-
-   The server reads (GET /mfg-purchase-orders/export/rows, backend
-   routes/purchase-order-exports.ts) through the list's own filter and attaches
-   each order's lines. DataTable `exportLines` applies the grid's funnels and
-   sort to that set and writes the file. This module owns the request: the SAME
-   parameters the list sends (poListParams is also what usePurchaseOrdersPaged
-   builds its request from), and the refusal of a stopped read — a short file
-   that looks complete is exactly the defect this replaces. */
-
 import { authedFetch } from './authed-fetch';
 import { applyListMrpEnrichment, type EnrichableMrpRow, type ListMrpEnrichment } from '../../../lib/listMrpEnrichment';
 import type { PoListLine } from './po-line-export-columns';
@@ -19,18 +7,12 @@ export type PoListFilterParams = { from?: string; to?: string;
   supplierId?: string;
   q?: string;
   sort?: string;
-  /* Server-filterable column funnels (owner 2026-09-16): the Creditor Name /
-     Code and Currency funnels the grid pushes down so pagination runs over the
-     filtered set. Sent as JSON arrays in one param each — a creditor name may
-     contain a comma. */
   creditorNames?: string[];
   creditorCodes?: string[];
   currencies?: string[];
-  /** Doc Date funnel: ticked `po_date` values (YYYY-MM-DD). */
   docDates?: string[];
 };
 
-/** The list's filter as query parameters — no paging. */
 export function poListParams(f: PoListFilterParams): URLSearchParams {
   const usp = new URLSearchParams();
   if (f.from) usp.set('from', f.from);
@@ -55,21 +37,11 @@ export class ExportTruncatedError extends Error {
   }
 }
 
-/* The server's cap on ids per enrichment request (MAX_IDS in
-   routes/mfg-purchase-orders-list-enrichment.ts). Each request runs one
-   company-wide MRP, so they go two at a time, not all at once. */
 const ENRICH_CHUNK = 200;
 const ENRICH_CONCURRENCY = 2;
 
-/** The MRP-derived columns: only these need /list-mrp-enrichment. */
 const MRP_COLUMNS = new Set(['assigned_so', 'delivered']);
 
-/**
- * Every PO row the list's filters match, in the list's row shape, each with its
- * `lines`. The MRP-derived columns are healed exactly as the screen heals them,
- * but only when the file shows Delivered or a funnel reads an MRP column (Assigned
- * SO exports each line's own SO number and needs no MRP).
- */
 export async function fetchPoExportRows<T extends EnrichableMrpRow & { id: string; lines?: PoListLine[] }>(
   f: PoListFilterParams,
   need: { exportKeys: string[]; filterKeys: string[] },

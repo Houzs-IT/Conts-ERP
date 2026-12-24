@@ -1,42 +1,3 @@
-// ----------------------------------------------------------------------------
-// /quotes — saved POS quotes (port of 2990 apps/api/src/routes/quotes.ts, #386).
-//
-// A quote is a saved cart, NOT yet promoted to an order. "Open" = not yet
-// promoted and not cancelled (promoted_to_order_id IS NULL AND cancelled_at IS
-// NULL).
-//
-//   GET    /quotes          — list open quotes (company- + row-scoped)
-//   POST   /quotes          — save the current cart as a quote
-//   PATCH  /quotes/:id      — update an OPEN quote's cart in place
-//   PATCH  /quotes/:id/cancel — retire a quote (mig 0278; replaced DELETE)
-//
-// There is NO delete. Owner rule 不可以删只可以 cancel — see the block at the
-// bottom of this file, and docs/hard-delete-inventory.md.
-//
-// Houzs port notes (mirror sofa-quick-picks.ts + the companyScope helpers):
-//   * `supabaseAuth` attaches the scm-scoped service-role client (c.get('supabase'))
-//     whose `.from('quotes')` resolves to scm.quotes (db.schema='scm').
-//   * created_by = the caller's REAL scm.staff uuid via resolveCallerStaffId
-//     (mig-0066 staff.user_id link). NOT `c.get('user').id` — the scm auth
-//     bridge pins that to one shared system staff row, so every quote was
-//     stamped "system" and the list could not answer WHO quoted this customer.
-//     created_by is now LOAD-BEARING: GET / row-scopes on it (owner ruling
-//     2026-07-16, aligning with the RLS rule 2990 had and this port dropped).
-//     An unresolvable caller still degrades to the pinned row — created_by is
-//     NOT NULL, so the alternative is refusing the save — but note the
-//     consequence: such a quote is visible only to a view-all caller, never
-//     back to its author. It cannot leak the OTHER way (the pinned row belongs
-//     to no user's downline: mig 0066 leaves its staff.user_id NULL).
-//   * EVERY query is company_2-scoped: scopeToCompany on read/update/delete,
-//     stampCompany (via activeCompanyId) on insert. No-op only when the active
-//     company is unresolved (pre-migration / cold-start), keeping single-company
-//     Houzs working unchanged.
-//   * 2990's showroom resolution (staff.showroom_id + elevated-role fallback) is
-//     POS-staff-specific and does not translate to the Houzs system-staff bridge;
-//     showroom_id is left NULL (the column stays in the wire shape). company_id
-//     scoping replaces showroom-based isolation.
-// ----------------------------------------------------------------------------
-
 import { Hono } from 'hono';
 import type { Env, Variables } from '../env';
 import { supabaseAuth } from '../middleware/auth';
@@ -55,8 +16,6 @@ const QUOTE_PRICING_VERSION = 'v1';
 const QUOTE_COLUMNS =
   'id, created_by, showroom_id, customer_name, customer_phone, customer_email, cart, addons, subtotal, addon_total, total, pricing_version, expires_at, promoted_to_order_id, cancelled_at, cancelled_by, created_at, updated_at';
 
-// GET /quotes — list open quotes (company- AND row-scoped). "Open" = not yet
-// promoted.
 quotes.get('/', async (c) => {
   const supabase = c.get('supabase');
   /* Row-level visibility — the SAME rule and source of truth as the sibling
@@ -86,9 +45,6 @@ quotes.get('/', async (c) => {
     c.get('houzsUser')?.id,
     canViewAllSales(c),
   );
-  /* "Open" is now two conditions, not one: not yet promoted AND not cancelled.
-     Before mig 0278 a quote could only leave this list by being converted or
-     DELETED, which is exactly why the delete existed. */
   let q = supabase.from('quotes').select(QUOTE_COLUMNS)
     .is('promoted_to_order_id', null)
     .is('cancelled_at', null);
@@ -102,19 +58,11 @@ quotes.get('/', async (c) => {
   return c.json({ quotes: data ?? [] });
 });
 
-// POST /quotes — save the current cart as a quote. id is generated server-side
-// (TEXT PK, no default), mirroring 2990.
 quotes.post('/', async (c) => {
   const supabase = c.get('supabase');
-  // Real per-salesperson attribution; the pinned system row is the last resort
-  // (see the created_by note in the header).
   const userId =
     (await resolveCallerStaffId(supabase, c.get('houzsUser')?.id)) ?? c.get('user').id;
 
-  // scm.quotes.company_id is NOT NULL with NO default (mig 0101, created after the
-  // 0091 default backfill), so an insert with an unresolved company_id (Hyperdrive
-  // cold-start negative-cache, up to 30s) would 500 on the NOT NULL constraint.
-  // Guard up front with a clean 409 — mirrors sales-analysis.ts PUT /targets.
   if (activeCompanyId(c) == null) {
     return c.json({ error: 'company_unresolved' }, 409);
   }
@@ -127,9 +75,6 @@ quotes.post('/', async (c) => {
   }
 
   const customerName = String(body?.customerName ?? '').trim();
-  // E.164 like every other customer phone the SCM routes write, so a quote
-  // that later becomes an SO does not carry a differently-formatted number
-  // into the order it seeds.
   const customerPhone = normalizePhone(body?.customerPhone as string | null | undefined);
   const customerEmail = body?.customerEmail ? String(body.customerEmail).trim() : null;
   const cart = body?.cart ?? body?.lines;
@@ -174,8 +119,6 @@ quotes.post('/', async (c) => {
   return c.json({ quote: data }, 201);
 });
 
-// PATCH /quotes/:id — update an OPEN quote's cart in place (company-scoped).
-// Customer name/phone are intentionally left untouched (the cart is what changes).
 /* NO PER-SALESPERSON ROW SCOPE ON THE WRITES, DELIBERATELY — owner decision
    2026-08-13, asked directly.
 
@@ -211,8 +154,6 @@ quotes.patch('/:id', async (c) => {
     return c.json({ error: 'invalid_total' }, 400);
   }
 
-  // Multi-company: a write refuses on an unresolved company rather than
-  // degrading to every company (strict, like the create path above).
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
   const { data, error } = await scopeToCompanyId(
@@ -224,8 +165,8 @@ quotes.patch('/:id', async (c) => {
         total: Math.round(total),
       })
       .eq('id', id)
-      .is('promoted_to_order_id', null)  // never edit an already-converted quote
-      .is('cancelled_at', null),         // ...nor a cancelled one
+      .is('promoted_to_order_id', null)
+      .is('cancelled_at', null),
     co.companyId,
   )
     .select('id, customer_name, total, updated_at')
@@ -235,28 +176,11 @@ quotes.patch('/:id', async (c) => {
     return c.json({ error: 'db_update_failed', detail: error.message }, 500);
   }
   if (!data) {
-    // Missing, wrong company, already promoted to an order, or cancelled.
     return c.json({ error: 'not_found_or_converted' }, 404);
   }
   return c.json({ quote: data });
 });
 
-/* PATCH /quotes/:id/cancel — retire a quote WITHOUT destroying it.
- *
- * This replaces the DELETE that used to sit here (see the block below). A quote
- * is the only pre-sale document in the SCM surface, and until mig 0278 it had no
- * retirement path at all: no status column, `expires_at` written by nothing, and
- * `promoted_to_order_id` set only by a conversion that already happened. Delete
- * was the sole way to get an unwanted quote off the list, so removing the delete
- * without adding this would have left callers with no way to close one.
- *
- * `cancelled_at` / `cancelled_by` mirror the sibling documents' cancel shape
- * (purchase_consignment_orders, delivery_orders). The row stays, with who and
- * when on it.
- *
- * A PROMOTED quote is refused rather than cancelled: once it has become an
- * order, the order is the live document and cancelling belongs there. Already
- * cancelled is idempotent — the same 200, so a retry is safe. */
 quotes.patch('/:id/cancel', async (c) => {
   const id = c.req.param('id');
   const supabase = c.get('supabase');
@@ -279,8 +203,6 @@ quotes.patch('/:id/cancel', async (c) => {
   }
   if (row.cancelled_at) return c.json({ quote: { id: row.id, cancelled_at: row.cancelled_at } });
 
-  // Same attribution source as the create path, so "who cancelled it" reads in
-  // the same vocabulary as "who quoted it".
   const cancelledBy =
     (await resolveCallerStaffId(supabase, c.get('houzsUser')?.id)) ?? c.get('user').id;
 

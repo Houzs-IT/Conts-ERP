@@ -1,7 +1,3 @@
-/* Who is told what when a cancellation request moves (owner 2026-09-08).
- * The keys here are literals so the Houzs-side service does not import the
- * SCM bundle; the first test is the referee that keeps them equal to the
- * gate's own table, so the desk notified is always the desk that can sign. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Env } from '../types';
 
@@ -35,9 +31,6 @@ describe('cancelRequestNotify', () => {
     expect(posted).not.toHaveBeenCalled();
   });
 
-  /* Owner 2026-09-09 — a Purchase Order cancel needs no approval, so there is
-     no desk to notify at any step. The cancellation is still recorded with its
-     reason; nobody is asked to act on it. */
   it('a Purchase Order tells nobody, at any step', async () => {
     for (const event of ['raised', 'level1', 'approved'] as const) {
       await notifyCancelRequest(env, event, { ...base, docType: 'PO', docNumber: 'PO-7', actorUserId: 11 });
@@ -46,8 +39,6 @@ describe('cancelRequestNotify', () => {
     expect(posted).not.toHaveBeenCalled();
   });
 
-  /* Owner 2026-09-14 — a Delivery Order cancel asks for its reason, not for
-     anybody's approval, exactly like the Purchase Order. */
   it('a Delivery Order tells nobody, at any step', async () => {
     for (const event of ['raised', 'level1', 'approved'] as const) {
       await notifyCancelRequest(env, event, { ...base, docType: 'DO', docNumber: 'DO-7', actorUserId: 11 });

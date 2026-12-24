@@ -3,44 +3,16 @@ import { useMfgProductSearch, type MfgCategory, type MfgProductRow } from "../ve
 import "./mobile.css";
 import { useCategoryOptions } from "../vendor/scm/lib/renovation-catalog-queries";
 
-/* Perf cap (parity with SalesOrderNewFromProducts, PR #342) — never render more
-   than this many rows at once. The full active catalog is ~1141 SKUs; painting
-   every one as a bottom-sheet button froze the sheet on open + on each keystroke.
-   Beyond the cap a hint tells the operator to narrow by search / category. */
 const RENDER_CAP = 60;
 
-/* ---------------------------------------------------------------------------
- * MobileSkuPicker — searchable bottom-sheet SKU catalog picker for the mobile
- * Sales Order line editor. Queries the REAL catalog through
- * useMfgProductSearch({ category, search }) (GET /mfg-products?limit=), so a tapped row
- * seeds the line with a genuine item_code + item_group + name (+ the catalog
- * selling price, which still BINDS on tap to default the line's unit price —
- * it is just no longer displayed here; Owner 2026-07-16: "amount 不需要").
- * The server recomputes the honest price on save — this picker never asserts
- * a price.
- *
- * Category is a FILTER chip row inside the sheet (never a mandatory pre-select
- * that blocks item selection): "All" shows every SKU, tapping a chip narrows
- * the list. Presentation reuses the app's bottom-sheet chrome (.sheet-bd /
- * .sheet / .grab / .sheet-head / .sheet-x / .sheet-scroll) + .searchbar /
- * .chips / .chip classes from mobile.css.
- * ------------------------------------------------------------------------- */
-
-/* The line's category axis maps 1:1 to a catalog category. "" (General item)
-   shows every SKU with no category filter. */
 export type SkuPickerCat = "" | "sofa" | "bedframe";
 
-/** What a picked SKU hands back to the line: the canonical catalog code, the
- *  lowercase item_group the backend variant rule reads, the display name, and
- *  the catalog SELLING price in centi (defaults the line's unit price; the
- *  server recompute stays authoritative on save). */
 export type PickedSku = {
   itemCode: string;
   itemGroup: string;
   name: string;
   unitPriceSen: number;
   category: MfgCategory;
-  /* The SKU's unit; FT, SQFT and the like allow a decimal qty (owner, 2 Dec 2026). */
   uom?: string | null;
 };
 
@@ -50,14 +22,8 @@ export function MobileSkuPicker({
   onPickMany,
   onClose,
 }: {
-  /* The line's current category seeds the sheet's default chip so a bedframe
-     line opens pre-filtered to bedframes — but the operator can switch to
-     "All" or any other chip, so it never BLOCKS selecting another category. */
   initialCat?: SkuPickerCat;
   onPick: (sku: PickedSku) => void;
-  /* Optional multi-select. When provided, rows become toggleable and a footer
-     "Add N products" button hands back every selected SKU at once. When absent,
-     the sheet keeps the single-tap-to-add behaviour (back-compat). */
   onPickMany?: (skus: PickedSku[]) => void;
   onClose: () => void;
 }) {
@@ -66,10 +32,6 @@ export function MobileSkuPicker({
     initialCat === "sofa" ? "SOFA" : initialCat === "bedframe" ? "BEDFRAME" : "";
   const [cat, setCat] = useState<string>(seedCat);
   const categoryOptions = useCategoryOptions();
-  /* Search is DEBOUNCED (PR #342 parity) — `searchInput` is the live text box;
-     only after a 250ms idle does it commit to `search`, the value that drives the
-     server query. Without this every keystroke refetched the whole catalog and
-     repainted the sheet, freezing the input while typing. */
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   useEffect(() => {
@@ -78,13 +40,8 @@ export function MobileSkuPicker({
     }, 250);
     return () => window.clearTimeout(t);
   }, [searchInput, search]);
-  /* Multi-select order-preserving pick list (keyed by catalog id → the picked
-     SKU) so "Add N products" hands back selections in the order tapped. */
   const [picked, setPicked] = useState<Array<{ id: string; sku: PickedSku }>>([]);
 
-  // The server searches (audit 20 Nov 2026): the sheet asks for the first RENDER_CAP active SKUs matching the search
-  // and the category chip, instead of loading the whole catalogue (2,291 SKUs) to filter here. Below 2 characters
-  // and no category chip it still prompts instead of listing arbitrary rows.
   const trimmedSearch = search.trim();
   const gateOpen = trimmedSearch.length >= 2 || cat !== "";
   const productsQ = useMfgProductSearch({ search: trimmedSearch, category: cat, limit: RENDER_CAP });
@@ -159,7 +116,6 @@ export function MobileSkuPicker({
                   type="button"
                   onClick={() => {
                     if (multi) {
-                      // Toggle this row in/out of the running selection.
                       setPicked((prev) =>
                         prev.some((x) => x.id === p.id)
                           ? prev.filter((x) => x.id !== p.id)
@@ -193,15 +149,6 @@ export function MobileSkuPicker({
                       )}
                     </span>
                   )}
-                  {/* Description only — desktop parity (SoLineCard picker rows,
-                      Commander 2026-05-27: "picker rows show description only —
-                      one scannable line per SKU. The code still binds on click").
-                      Owner 2026-07-16: mobile still stacked a redundant
-                      "<code> · <CATEGORY>" line under the name and squeezed the
-                      name into a nowrap/ellipsis column. The name now takes the
-                      row's full width and WRAPS instead of truncating; category
-                      stays available as the chip filter above. skuOf() still
-                      binds p.code / p.category on tap — display-only change. */}
                   <span style={{ flex: 1, minWidth: 0, fontSize: 13, fontWeight: 700, color: "#11140f", overflowWrap: "anywhere" }}>{p.name}</span>
                 </button>
               );
@@ -229,10 +176,6 @@ export function MobileSkuPicker({
                 onPickMany?.(picked.map((x) => x.sku));
                 onClose();
               }}
-              /* width:auto overrides the shared `.hz-m .btn`'s width:100% —
-                 without it the button forces itself to the whole sheet's
-                 content width, squishes "N selected" to a strip and overflows
-                 past the viewport's right edge (owner screenshot 2026-09-11). */
               style={{ flex: "none", width: "auto", opacity: picked.length === 0 ? 0.5 : 1, padding: "10px 16px" }}
             >
               {picked.length <= 1 ? "Add product" : `Add ${picked.length} products`}

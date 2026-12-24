@@ -8,7 +8,6 @@ export type TaskCategory = (typeof TASK_CATEGORIES)[number];
 export const TASK_CATEGORY_LABEL: Record<TaskCategory, string> = { keys: 'Keys & access', check: 'Check', delivery: 'Delivery', other: 'Other' };
 export const isTaskCategory = (v: unknown): v is TaskCategory => typeof v === 'string' && (TASK_CATEGORIES as readonly string[]).includes(v);
 
-/** What a kind asks for or does, as switches on the kind. */
 export const TASK_FLAGS = ['asksOutsource', 'needsCheckTarget', 'needsFreeText', 'directOutsource', 'withHelper'] as const;
 export type TaskFlag = (typeof TASK_FLAGS)[number];
 export const TASK_FLAG_LABEL: Record<TaskFlag, string> = {
@@ -18,7 +17,6 @@ export const TASK_FLAG_LABEL: Record<TaskFlag, string> = {
   directOutsource: 'Straight to a contractor',
   withHelper: 'A helper may join',
 };
-/** The flag in the words of the list's one-line summary under a job's name. */
 export const TASK_FLAG_SHORT: Record<TaskFlag, string> = {
   asksOutsource: 'Done or Need outsource',
   needsCheckTarget: 'what to check',
@@ -35,7 +33,6 @@ export const TASK_FLAG_HINT: Record<TaskFlag, string> = {
 };
 
 export const NAME_MAX = 80;
-/** The first prices start on 1 Nov 2026 (chew, 9 Dec 2026): the date a kind's first price is set from. */
 export const FIRST_PRICE_FROM = '2026-11-01';
 
 export interface TaskPrice { effectiveFrom: string; deptCharge: number | null; techPay: number | null }
@@ -49,24 +46,20 @@ const realDay = (s: string): boolean => {
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
 };
 
-/** The prices in force on a day (YYYY-MM-DD): the latest dated on or before it; null before the first. */
 export function priceOn(prices: readonly TaskPrice[], day: string): TaskPrice | null {
   let best: TaskPrice | null = null;
   for (const p of prices) if (p.effectiveFrom <= day && (!best || p.effectiveFrom > best.effectiveFrom)) best = p;
   return best;
 }
 
-/** The next change dated after a day, or null. */
 export function nextPrice(prices: readonly TaskPrice[], day: string): TaskPrice | null {
   let best: TaskPrice | null = null;
   for (const p of prices) if (p.effectiveFrom > day && (!best || p.effectiveFrom < best.effectiveFrom)) best = p;
   return best;
 }
 
-/** The date a new price is set from by default: the first price from FIRST_PRICE_FROM, a change from today. */
 export const defaultPriceFrom = (prices: readonly TaskPrice[], today: string): string => (prices.length ? today : FIRST_PRICE_FROM);
 
-/** The one-line summary under a job's name: what it asks for, in list order. */
 export const flagSummary = (f: Partial<TaskFlags>): string => TASK_FLAGS.filter(k => f[k]).map(k => TASK_FLAG_SHORT[k]).join(' · ');
 
 const money = (v: unknown): number | null | undefined => {
@@ -75,9 +68,6 @@ const money = (v: unknown): number | null | undefined => {
   return v;
 };
 
-/** A kind as sent to POST (`creating`: category and name required) or PATCH (only what is sent). Errors are keyed by
- *  field, for the form; `value` holds what passed. A kind sent straight to a contractor cannot also ask Need outsource
- *  or take a helper (there is no technician): the checked result says so against the flag that was turned on. */
 export function checkTaskType(b: unknown, creating: boolean, current?: Partial<TaskFlags>): { value: Partial<TaskTypeInput>; errors: Record<string, string> } {
   const errors: Record<string, string> = {};
   const value: Partial<TaskTypeInput> = {};
@@ -114,27 +104,18 @@ export function checkTaskType(b: unknown, creating: boolean, current?: Partial<T
   return { value, errors };
 }
 
-/* ---------- a job added from the job list (migration 0461, step 2 of the task flow) ---------- */
-
-/** What a Check item is about: the repair categories (functions/_lib/maintenance.ts CATEGORIES), kept as the job's
- *  category, so a repair it leads to later files under the same one. */
 export const CHECK_TARGETS = ['plumbing', 'electrical', 'aircon', 'furniture', 'appliance', 'other'] as const;
 export type CheckTarget = (typeof CHECK_TARGETS)[number];
 export const CHECK_TARGET_LABEL: Record<CheckTarget, string> = { plumbing: 'Plumbing', electrical: 'Electrical', aircon: 'Aircon', furniture: 'Furniture', appliance: 'Appliance', other: 'Other' };
 const isCheckTarget = (v: unknown): v is CheckTarget => typeof v === 'string' && (CHECK_TARGETS as readonly string[]).includes(v);
 
-/** The kind of Pass key jobs. They keep their own form and job type, so a job never names this kind. */
 export const PASS_KEY_CODE = 'pass_key';
 export const TITLE_MAX = 160;
 
-/** The kind as a job is added from it. */
 export interface TaskKindForJob extends Pick<TaskFlags, 'needsCheckTarget' | 'needsFreeText' | 'directOutsource'> {
   id: string; code: string | null; name: string; active: boolean;
 }
 
-/** A job added from a kind on the job list: its title and category, set from the kind so every job of a kind reads the
- *  same on the office list and the technician's phone ("Duplicate key", "Check item: Plumbing"). Only a kind that asks
- *  for the job in words takes the office's words as its title. `kind` null: the id named no kind. */
 export function checkTaskJob(kind: TaskKindForJob | null, input: { checkTarget?: unknown; title?: unknown }): {
   value: { title: string; category: CheckTarget } | null; errors: Record<string, string>;
 } {
@@ -158,7 +139,6 @@ export function checkTaskJob(kind: TaskKindForJob | null, input: { checkTarget?:
   return { value: { title: title.slice(0, TITLE_MAX), category }, errors };
 }
 
-/** A dated price as sent to PUT: the date and the two amounts in sen (null = not set; at least one set). */
 export function checkTaskPrice(b: unknown): { value: TaskPrice | null; errors: Record<string, string> } {
   const errors: Record<string, string> = {};
   const o = (b && typeof b === 'object' ? b : {}) as Record<string, unknown>;

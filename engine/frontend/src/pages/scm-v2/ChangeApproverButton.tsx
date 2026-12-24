@@ -33,7 +33,6 @@ const LANES = Object.keys(SO_AMENDMENT_LANE_APPROVE_PERM) as AmendmentLaneKey[];
 
 export const CHANGE_APPROVER_NOTE_TOO_SHORT = "Say why the approver is changing — the new desk reads it.";
 
-/** The desks an open lane row can be moved to, or [] when the caller may not. */
 export function changeApproverTargets(a: ReassignableAmendment | null | undefined, isSuperAdmin: boolean): AmendmentLaneKey[] {
   if (!a || !isSuperAdmin || a.status !== "REQUESTED") return [];
   if (a.lane !== "LINES" && a.lane !== "DELIVERY" && a.lane !== "PRICE") return [];

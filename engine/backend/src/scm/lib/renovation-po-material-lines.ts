@@ -1,7 +1,3 @@
-/* A New Purchase Order line raised from Transfer from Production Order carries `productionMaterialId` (owner, 23 Nov
-   2026: review in the New PO form before saving). The create handler checks those lines here and links each saved line
-   to its material, the way /production-orders/material-pos does: only a submitted order that is not held, the same item,
-   and no more than the material still has no live PO for. */
 import { orderedByMaterial, type PickerPoLine } from './renovation-material-picker';
 
 export type MaterialForLine = {
@@ -14,8 +10,6 @@ type LineIn = { itemCode?: unknown; qty?: unknown; soItemId?: unknown; productio
 export const materialIdOf = (it: LineIn): string | null =>
   typeof it.productionMaterialId === 'string' && it.productionMaterialId ? it.productionMaterialId : null;
 
-/** Why these lines cannot be saved, or null. `materials` is what the company can see, `poLines` the PO lines already
-    linked to them. A PO line counts whole units, so a material needing 2.5 may take 3. */
 export function materialLineRefusal(items: readonly LineIn[], materials: readonly MaterialForLine[], poLines: readonly PickerPoLine[]): MaterialLineRefusal | null {
   const byId = new Map(materials.map((m) => [m.id, m]));
   const ordered = orderedByMaterial(poLines);
@@ -46,7 +40,6 @@ export function materialLineRefusal(items: readonly LineIn[], materials: readonl
   return null;
 }
 
-/** The project a PO raised only for one project's materials belongs to, else null. */
 export function singleMaterialProject(items: readonly LineIn[], materials: readonly MaterialForLine[]): number | null {
   const byId = new Map(materials.map((m) => [m.id, m]));
   const projects = new Set<number | null>();
@@ -60,7 +53,6 @@ export function singleMaterialProject(items: readonly LineIn[], materials: reado
   return projects.size === 1 && only != null ? only : null;
 }
 
-/** Read the materials the lines name, scoped to the company, and the PO lines already linked to them. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the SCM routes carry an untyped supabase-js client
 export async function loadMaterialsForLines(sb: any, companyId: number | null, items: readonly LineIn[]): Promise<{ materials: MaterialForLine[]; poLines: PickerPoLine[]; error: string | null }> {
   const ids = [...new Set(items.map(materialIdOf).filter((x): x is string => Boolean(x)))];
@@ -75,8 +67,6 @@ export async function loadMaterialsForLines(sb: any, companyId: number | null, i
   return { materials: (mats.data ?? []) as MaterialForLine[], poLines: (lines.data ?? []) as PickerPoLine[], error: null };
 }
 
-/** The columns a material line adds to its PO line: the link, the material's unit, and from_mrp as production_link_po
-    sets it, so the line never counts against a Sales Order's quota. */
 export function materialLineFields(materialId: string | null, uomOf: ReadonlyMap<string, string | null>): Record<string, unknown> {
   if (!materialId) return {};
   const uom = uomOf.get(materialId);

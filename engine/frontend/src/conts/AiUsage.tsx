@@ -1,7 +1,3 @@
-// AI usage — /scm/ai-usage (Houzs pages/AiUsage.tsx, #4700; TODO item 19). What the AI reader (Scan bills, receipt
-// and request bill reads, utility bills) cost each month, how often it answered (the read rate), and the latest calls
-// that failed. Read from public.ai_usage_events (backend services/aiUsage.ts) for the active company. An estimate:
-// Anthropic's invoice is the final figure.
 import { useState, type CSSProperties } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { PageHeader } from "../components/Layout";
@@ -28,11 +24,8 @@ const card: CSSProperties = { border: "1px solid var(--line)", borderRadius: 12,
 const rm = (v: number): string => new Intl.NumberFormat("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(v);
 const int = new Intl.NumberFormat("en-MY");
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-/** "2026-11" as "Nov 2026". */
 export const monthLabel = (ym: string): string => `${MONTHS[Number(ym.slice(5, 7)) - 1] ?? ym.slice(5, 7)} ${ym.slice(0, 4)}`;
-/** A read rate as words: none with no calls. */
 export const rateText = (pct: number | null): string => (pct == null ? "–" : `${pct.toFixed(1)}%`);
-/** Under 90% read is worth a look (an outage, a bad key, the reader refusing). */
 const rateColour = (pct: number | null) => (pct != null && pct < 90 ? "var(--c-festive-b, #b3261e)" : undefined);
 
 export function AiUsage() {

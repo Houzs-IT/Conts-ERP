@@ -1,6 +1,3 @@
-// Counts are taken before the stock check, so they are upper bounds.
-// facetValue must return the exact text the grid column shows, or the grid's own funnel hides a ticked row.
-
 import { paginateAll, chunkIn } from './paginate-all';
 import { readMfgProductBindings } from './supplier-bindings';
 import { poPickerOffers } from './renovation-po-split';
@@ -41,7 +38,6 @@ export interface OutstandingSoPageQuery {
   sort: PickerSort | null;
 }
 
-/** One open SO line, as much of it as the funnels, the sort and the search read. */
 export interface PickerLine {
   id: string; docNo: string; itemCode: string; description: string | null; itemGroup: string | null;
   qty: number; poQtyPicked: number;
@@ -49,12 +45,10 @@ export interface PickerLine {
   debtorName: string | null; ref: string | null; customerSoNo: string | null;
   projectId: number | null; projectCode: string | null; projectName: string | null;
   mainSupplierCode: string | null; mainSupplierName: string | null;
-  /** Each supplier's own code for this item, [supplier code, supplier SKU]: the search box matches them too. */
   supplierSkus?: Array<[string, string]>;
 }
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
-/* Funnel condition tokens (date / number rules) start with \u0001; the text columns the server filters never hold them. */
 const CONDITION_TOKEN = '\u0001';
 
 export function encodeCursor(k: PageCursor): string {
@@ -75,7 +69,6 @@ export function decodeCursor(raw: string | undefined | null): PageCursor | null 
   }
 }
 
-/** Search text as typed, minus the characters PostgREST or LIKE would read as syntax. */
 export function cleanSearch(raw: string | undefined | null): string {
   return String(raw ?? '').replace(/["\\*%]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100);
 }
@@ -83,8 +76,6 @@ export function cleanSearch(raw: string | undefined | null): string {
 const isFacetCol = (k: string): k is PickerFacetCol => (PICKER_FACET_COLS as readonly string[]).includes(k);
 const isSortCol = (k: string): k is PickerSortCol => (PICKER_SORT_COLS as readonly string[]).includes(k);
 
-/** `cols` is the grid's funnel state as JSON (`{"project":["KL 48"]}`). Columns the server does not know are left to
-    the grid, which still applies them to the rows it holds. */
 function parseColFilters(raw: string | undefined): Partial<Record<PickerFacetCol, string[]>> | null {
   if (!raw) return {};
   let parsed: unknown;
@@ -104,10 +95,6 @@ function parseSort(raw: string | undefined): PickerSort | null {
   return key && isSortCol(key) && (dir === 'asc' || dir === 'desc') ? { key, dir } : null;
 }
 
-/**
- * The paged mode's parameters, or `null` when the caller did not ask for a page (no `limit`): that caller gets the
- * whole list, unchanged. An unreadable cursor or funnel state is an error, not a silent first page.
- */
 export function parseOutstandingSoPageQuery(query: Record<string, string | undefined>):
   { ok: true; page: OutstandingSoPageQuery | null } | { ok: false; reason: string } {
   const groups = query.groups === '1';
@@ -136,20 +123,16 @@ export function parseOutstandingSoPageQuery(query: Record<string, string | undef
   };
 }
 
-/** doc_no DESC, id ASC — the order of the whole list, and every sort's tie-break. */
 export function compareKeys(a: { d: string; i: string }, b: { d: string; i: string }): number {
   if (a.d !== b.d) return a.d > b.d ? -1 : 1;
   return a.i < b.i ? -1 : a.i > b.i ? 1 : 0;
 }
 
-/* The grid's blank key (DataTable filterKeyOf): null and '' both read as an em dash. */
 const keyOf = (v: string | null | undefined): string => (v == null || v === '' ? '—' : v);
 
-/** The SO's own reference, by the one display rule (frontend lib/customer-ref.ts customerRefOf). */
 const refText = (l: PickerLine): string => (l.ref || l.customerSoNo || '').trim();
 const projectTitle = (l: PickerLine): string => l.projectName?.trim() || l.projectCode?.trim() || '';
 
-/** The value a line shows in one column's funnel: the same text the page's column gives the grid. */
 export function facetValue(l: PickerLine, col: PickerFacetCol): string {
   switch (col) {
     case 'soDocNo': return keyOf(l.docNo);
@@ -183,7 +166,6 @@ function sortValue(l: PickerLine, key: PickerSortCol): string | number {
 const compareValues = (a: string | number, b: string | number): number =>
   typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b));
 
-/** The search box, category and date range, applied as the screen applied them before. */
 export function passesTopBar(l: PickerLine, page: OutstandingSoPageQuery): boolean {
   if (page.category) {
     const s = String(l.itemGroup ?? '').toUpperCase();
@@ -201,7 +183,6 @@ export function passesTopBar(l: PickerLine, page: OutstandingSoPageQuery): boole
   if (page.q) {
     const q = page.q.toLowerCase();
     const hay = [l.docNo, l.itemCode, l.description, l.debtorName, l.ref, l.customerSoNo, l.projectCode, l.projectName];
-    // With a supplier chosen, only that supplier's SKU counts; without one, any supplier's.
     const skus = (l.supplierSkus ?? []).filter(([code]) => !page.supplier || code === page.supplier).map(([, sku]) => sku);
     if (![...hay, ...skus].some((v) => v != null && v.toLowerCase().includes(q))) return false;
   }
@@ -210,10 +191,6 @@ export function passesTopBar(l: PickerLine, page: OutstandingSoPageQuery): boole
 
 export interface PickerPage { ids: string[]; nextCursor: PageCursor | null; total: number; facets: PickerFacets | null }
 
-/**
- * From the light list to one page. Each funnel's counts are taken under every OTHER funnel (the grid's own rule,
- * dataTableRows facetedFilterValues), so the choices narrow as filters are added. Facets come with the first page only.
- */
 export function buildPickerPage(lines: readonly PickerLine[], page: OutstandingSoPageQuery): PickerPage {
   const active = (Object.entries(page.colFilters) as Array<[PickerFacetCol, string[]]>)
     .filter(([, v]) => v.length > 0)
@@ -261,7 +238,6 @@ export function buildPickerPage(lines: readonly PickerLine[], page: OutstandingS
   return { ids: slice.map((k) => k.id), nextCursor, total: matched.length, facets };
 }
 
-// Must match frontend lib/projectCustomerHeading.ts.
 export function groupHeading(l: PickerLine): string {
   const p = projectTitle(l);
   const c = l.debtorName?.trim();
@@ -336,11 +312,6 @@ interface IndexRow {
 interface SupplierRef { code: string; name: string }
 interface Bind { item_code: string; supplier_sku: string | null; supplier: SupplierRef | SupplierRef[] | null }
 
-/**
- * The light list: every open SO line in scope, with its project and main supplier, filtered by what the database can
- * filter (status, hold, SO, location, SO / processing date). Lines the picker never offers (works, services, client
- * supplied) are dropped, as the route drops them.
- */
 export async function readPickerLines(
   sb: any,
   scopeQuery: (q: any) => any,
@@ -353,7 +324,6 @@ export async function readPickerLines(
       .not('so.status', 'in', '(CANCELLED,DRAFT,ON_HOLD)')
       .not('so.on_hold', 'is', true);
     if (page.docNo) q = q.eq('doc_no', page.docNo);
-    // Narrows the read only; the Project and Customer funnels still pick the exact group.
     if (page.projectIds.length > 0 && !page.noProject) q = q.in('so.project_id', page.projectIds);
     if (page.noProject && page.projectIds.length === 0) q = q.is('so.project_id', null);
     if (page.debtor) q = q.eq('so.debtor_name', page.debtor);
@@ -385,7 +355,6 @@ export async function readPickerLines(
 
   const projectById = new Map<number, { code: string | null; name: string | null }>();
   for (const p of projects.data) projectById.set(Number(p.id), { code: p.code, name: p.name });
-  // Bindings arrive main supplier first (readMfgProductBindings order), as the route reads them.
   const supplierByCode = new Map<string, SupplierRef>();
   const skusByCode = new Map<string, Array<[string, string]>>();
   for (const b of binds.data) {

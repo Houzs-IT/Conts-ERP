@@ -5,53 +5,14 @@
 import { computeVariantKey, isServiceLine, type VariantAttrs } from '../shared';
 import { pgrestIn } from './pgrest-in-list';
 
-/* ── Downstream-consumption guard (bug #2) ─────────────────────────────────
-   Moved out of grns.ts on 2026-09-07, when the migrated-document guard pushed
-   that file past its size ceiling. A MOVE, not a rewrite — the body is
-   unchanged. Same reasoning as grn-cancel-reversal.ts, extracted from the same
-   file for the same gate (docs/modules/grn.md 7b).
-
-   Reversing a GRN receipt (whole-cancel or line-delete) writes an inventory OUT
-   per line. The FIFO trigger (migration 0053) ALLOWS negative stock, so if the
-   received goods were ALREADY consumed downstream (shipped on a DO / drawn into
-   production), that reversing OUT eats some OTHER lot's FIFO batch → negative
-   stock + wrong COGS. grnHasDownstream only catches PI/PR draws, NOT physical
-   consumption.
-
-   This guard checks, per (warehouse, product, variant) bucket, whether the
-   CURRENT on-hand (inventory_balances) still covers the qty we're about to
-   reverse out. If on-hand < what we'd reverse, the received stock is (at least
-   partly) already gone downstream — BLOCK the cancel/delete.
-
-   IT CANNOT SEE A MIGRATED DOCUMENT, AND CALLERS MUST NOT TREAT IT AS IF IT
-   COULD. It asks whether the units are on hand. Behind a `migrated_no_stock`
-   receipt (migration 0276) they ARE — put there by the AutoCount balance
-   snapshot rather than by this document — so it PASSES and the phantom OUT is
-   written with every guard reporting satisfied. That is how a cancel that
-   removes 879 units it never received read as safe for a month. Callers skip
-   this guard for those documents entirely, because with no IN to reverse
-   "already consumed" names a cause that does not exist. See
-   lib/migrated-no-stock.ts and docs/bugs/0675-*.md.
-
-   `lines` carry each reversing line's accepted qty + variant; warehouseId is the
-   GRN's receive-into warehouse (same one the OUT would target). Returns the
-   blocking JSON, or null when every bucket still has enough on-hand to reverse
-   safely. Best-effort read: if the balance query errors we DON'T block (the
-   primary lock semantics in grnHasDownstream still apply). */
 export async function grnReverseWouldGoNegative(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- unchanged from grns.ts: the PostgREST-shaped client has no honest type until schema.pg.ts covers the SCM tables.
   sb: any,
   warehouseId: string | null,
-  /* qty_accepted NULLABLE, and qty below likewise: both are read straight off a
-     PostgREST `any` client whose columns accept NULL, and the `?? 0` guards are
-     the only thing standing between a null and a wrong verdict. Typing them
-     `number` because a caller's hand-written cast says so is what makes the
-     linter call those guards redundant. Same reasoning as GrnCancelLine. */
   lines: Array<{ qty_accepted: number | null; item_code: string; item_group?: string | null; variants?: VariantAttrs | null }>,
   grnId?: string | null,
 ): Promise<{ error: string; message: string } | null> {
   if (!warehouseId) return null;
-  // Sum the qty we'd reverse OUT per (item_code, variant_key) bucket.
   const needByBucket = new Map<string, { item_code: string; variant_key: string; need: number }>();
   for (const l of lines) {
     /* SERVICE lines never entered inventory, so they cannot be reversed out of
@@ -77,14 +38,11 @@ export async function grnReverseWouldGoNegative(
     .from('inventory_balances')
     .select('item_code, variant_key, qty')
     .eq('warehouse_id', warehouseId), 'item_code', itemCodes);
-  if (error) return null; // best-effort: don't block on a balance read failure
+  if (error) return null;
   const onHand = new Map<string, number>();
   for (const r of (balRows ?? []) as Array<{ item_code: string; variant_key: string | null; qty: number | null }>) {
     onHand.set(`${r.item_code}::${r.variant_key ?? ''}`, Number(r.qty ?? 0));
   }
-  /* On-hand alone misreads a bucket that was negative before the receipt (click sweep 2, G3): -2 then +4 leaves 2 on
-     hand, so a GRN nobody drew on read as consumed and could never be cancelled. Its own lots say what really
-     happened: FIFO lowers qty_remaining when anything draws on them, so a lot still holding the qty was not touched. */
   const ownLeft = new Map<string, number>();
   if (grnId) {
     const { data: lots, error: lotErr } = await pgrestIn(sb

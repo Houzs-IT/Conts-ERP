@@ -1,32 +1,3 @@
-// A unit's costs, end to end (feat/unit-costs): every cost reaches a unit by its date, and the unit's Costs panel,
-// its table, the owner page and the owner statement draft all read the same rows by the same month rule.
-//   1. a cleaning job is finished -> one cleaning cost on the unit, dated today
-//   2. a bill is added with a bill date in an earlier month -> it lands in that month, not this one
-//   3. GET /api/expenses/breakdown (the unit's cards and table, and the owner page) shows each in its own month,
-//      the cards total the table, and the owner statement draft of each month carries the same expense at the same amount
-//   4. with DB_URL set: a clean imported as done without a cost is listed as uncharged, and
-//      POST /api/expenses/clean-charges charges it dated the day it was finished
-//   5. a bill without a date is refused; operations staff cannot charge cleans
-//   6. with DB_URL set: a clean the owner workbook charged on its own day (a cleaning cost with no job) and closed the
-//      next month is not listed and never charged again, by clean-charges or by finishing it late; a clean closed late
-//      with no charge anywhere is still listed and charged (3 Dec 2026: 68 October cleans closed on 2 Nov); Cleaning >
-//      Pay by unit (GET /api/housekeeping/pay `units`) counts these cleans in the month of their own day, not this one
-//   7. with DB_URL set: the unit's pass key fee (PATCH /api/units/:id { passKeyFee }) is charged once when its Pass key
-//      job is marked done, owner pays, dated the check-in day, with Other fees, and on the statement draft; done again
-//      after a reopen charges nothing more, and the job can no longer be deleted; with no fee nothing is charged
-//   8. with DB_URL set: a held debt released a part each month (PATCH .../adjustments/:id { action: 'release', monthly })
-//      becomes one open owner adjustment a month, the last what is left; the debt is settled; this month's statement
-//      draft takes the first part (or, over HTTP, carries it to next month when the month's payout cannot take it) and
-//      never a later one; a part as large as the debt, or more than 60 months, is refused
-//
-// Run against a throwaway database (scripts/ci-api-db.mjs, or any local copy of it) and a local server:
-//   npm run dev:os  (SESSION_SECRET=smoke-test-secret-not-real-0123456789), then
-//   node scripts/api-checks/unit-costs.mjs                          (API only)
-//   DB_URL=postgres://postgres@127.0.0.1:5432/ci node scripts/api-checks/unit-costs.mjs   (also step 4)
-// STATEMENTS=lib (with DB_URL) builds the statement drafts with the generator's own code (functions/_lib/ownerStatement.ts
-// loadInputs + computeMonth, what POST /api/statements/generate runs) instead of over HTTP: a PGlite stand-in serves one
-// connection at a time, and generate's transaction needs a second one, so it waits forever there. CI uses HTTP.
-// It adds a cleaning job, a bill and draft statements; it does not clean up, so use a database made for checks.
 import postgres from 'postgres';
 import { writeFileSync, mkdtempSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -38,7 +9,6 @@ const BASE = process.env.API_BASE ?? 'http://localhost:8788';
 const DB_URL = process.env.DB_URL ?? '';
 const VIA_LIB = process.env.STATEMENTS === 'lib' && !!DB_URL;
 const numbered = sql => { let i = 0; return sql.replace(/\?/g, () => `$${++i}`); };
-// One connection per query, one query at a time: a PGlite stand-in serves one connection at a time.
 let queue = Promise.resolve();
 const db = (text, ...values) => {
   const next = queue.then(async () => {
@@ -50,7 +20,6 @@ const db = (text, ...values) => {
   return next;
 };
 
-/** The owner's statement draft for a month: expense lines (or `type` lines) on the unit, as { expenseId, adjustmentId, amount }. */
 let S = null;
 async function statementLines(month, ownerId, unitId, type = 'expense') {
   if (!VIA_LIB) {
@@ -81,7 +50,6 @@ const today = myt(), thisMonth = today.slice(0, 7), lastMonth = shiftMonth(thisM
 const sum = xs => xs.reduce((n, x) => n + x, 0);
 const breakdown = async (month, q) => (await call('GET', `/api/expenses/breakdown?month=${month}&${q}`)).json;
 
-/** The cards are a summary of the table: each owner-paid row adds to exactly one card and to "deducted". */
 function reconciles(b, unitId) {
   const u = b.units.find(x => x.unitId === unitId);
   const items = b.items.filter(i => i.unitId === unitId);
@@ -92,16 +60,13 @@ function reconciles(b, unitId) {
     && t.cleaning === by('cleaning') && t.maintenance === by('maintenance') && t.utilities === by('utilities') && t.other === by('other');
 }
 
-/* ---------- a unit whose statement deducts its costs, with no final statement this month or last ---------- */
 const units = (await call('GET', '/api/units?pageSize=200')).json?.data ?? [];
 check('units listed', units.length > 0);
 let unit = null, ownerId = null;
 for (const u of units) {
   const b = await breakdown(thisMonth, `unitId=${encodeURIComponent(u.id)}`);
   if (!b?.units?.[0]?.deductsFromOwner) continue;
-  // A probe bill of RM 0.00 tells whether either month is already final for this owner.
   const probe = await call('POST', '/api/expenses', { unitId: u.id, category: 'other', amount: 0, incurredOn: `${lastMonth}-02`, description: 'probe' });
-  // Open: refused only for its missing receipt (422); a final month answers 409 first.
   if (probe.status === 409) continue;
   unit = u; break;
 }
@@ -111,7 +76,6 @@ ownerId = unit.ownerId;
 const q = `unitId=${encodeURIComponent(unit.id)}`;
 const before = { now: await breakdown(thisMonth, q), last: await breakdown(lastMonth, q) };
 
-/* ---------- 1. finish a clean ---------- */
 let r = await call('POST', '/api/housekeeping/tasks', { unitId: unit.id, kind: 'turnover', title: 'Unit costs check clean' });
 check('cleaning job created', r.status === 201, r.text);
 const taskId = r.json?.id;
@@ -131,7 +95,6 @@ check('finishing it twice does not charge twice', nowB.items.filter(i => i.taskI
 check('Cleaning fees card went up by exactly the clean', nowB.units[0].totals.cleaning === before.now.units[0].totals.cleaning + cleanAmount,
   `${before.now.units[0].totals.cleaning} -> ${nowB.units[0].totals.cleaning}`);
 
-/* ---------- 2. a bill dated last month ---------- */
 const billDay = `${lastMonth}-17`, billAmount = 12345;
 r = await call('POST', '/api/expenses', { unitId: unit.id, category: 'water', amount: billAmount, incurredOn: billDay, chargeTo: 'owner', reference: 'CHK-WATER', description: 'Water check bill', receiptDocumentId: await receiptFor(unit.id) });
 check('bill with a past bill date recorded', r.status === 201, r.text);
@@ -146,7 +109,6 @@ check('the bill is in its bill-date month, as a bill, with its date', !!bill && 
 check('the bill is not in this month', !nowB2.items.some(i => i.id === billId));
 check('Utilities card of that month went up by exactly the bill', lastB.units[0].totals.utilities === before.last.units[0].totals.utilities + billAmount);
 
-/* ---------- 3. cards total the table; the owner page and the statement read the same rows ---------- */
 check(`${thisMonth}: the cards total the table`, reconciles(nowB2, unit.id));
 check(`${lastMonth}: the cards total the table`, reconciles(lastB, unit.id));
 if (ownerId) {
@@ -170,7 +132,6 @@ if (ownerId) {
   }
 } else check('owner id of the unit found', false);
 
-/* ---------- 4. a clean imported as done without a cost ---------- */
 if (DB_URL) {
   const doneDay = `${lastMonth}-09`, id = `wb-clean-check-${Date.now()}`;
   await db(`INSERT INTO tasks (id, unit_id, kind, state, title, due_at, completed_at, requires_photo, created_at, updated_at)
@@ -190,11 +151,9 @@ if (DB_URL) {
   const audits = await db(`SELECT action FROM audit_log WHERE entity_id = $1 AND action = 'expense.clean_catch_up'`, unit.id);
   check('the catch-up is audited', audits.length >= 1);
 
-  /* ---------- 6. a clean the owner workbook already charged, closed the next month ---------- */
   // The workbook recorded each clean as a cleaning cost with no job, dated on the clean's own day; 68 October jobs were
   // only closed on 2 Nov, so November listed them as uncharged and "Charge" dated them 2 Nov: a second charge.
   const stamp = Date.now(), closedOn = `${thisMonth}-01`, closedAt = `${closedOn}T10:00:00+08:00`;
-  // Cleaning > Pay by unit: the unit's Basic and Deep jobs of a month, before this step adds its three cleans.
   const payJobs = async month => {
     const u = ((await call('GET', `/api/housekeeping/pay?month=${month}`)).json?.units ?? []).find(x => x.unitId === unit.id);
     return (u?.basic.jobs ?? 0) + (u?.deep.jobs ?? 0);
@@ -218,7 +177,6 @@ if (DB_URL) {
   b = await breakdown(thisMonth, q);
   check(`${thisMonth}: the cards still total the table`, reconciles(b, unit.id));
 
-  // Finished late in the app (POST /complete, dated today): chargeClean looks at the clean's own day too.
   await workbookClean(`${lastMonth}-22`, 2);
   await clean6(late, `${lastMonth}-22`, 'open', null);
   const fd6 = new FormData();
@@ -230,14 +188,10 @@ if (DB_URL) {
     r.status === 200 && r.json?.cost?.created === false && r.json.cost.reason === 'a clean is already charged on this unit on the day of this clean', r.text);
   check('and it has no charge of its own', (await db(`SELECT id FROM expenses WHERE task_id = $1`, late)).length === 0);
 
-  // Pay by unit counts a clean on its own day, however late it was marked done (chew, 3 Dec 2026: MK2-27-16's 30 Oct
-  // clean, marked done on 2 Nov, counted 12 in November's Pay against 11 on the jobs list and the owner statement).
   const payAfter = { last: await payJobs(lastMonth), now: await payJobs(thisMonth) };
   check('pay by unit: the three cleans of last month closed this month count in last month', payAfter.last - payBefore.last === 3, JSON.stringify({ payBefore, payAfter }));
   check('pay by unit: and not in this month, the month they were closed', payAfter.now === payBefore.now, JSON.stringify({ payBefore, payAfter }));
 
-  /* ---------- 7. the unit's pass key fee, charged when its Pass key job is done ---------- */
-  // chew, 4 Dec 2026: Star 1-45-10's owner pays RM 20 a pass key; set on the unit, charged as each job is marked done.
   r = await call('PATCH', `/api/units/${unit.id}`, { passKeyFee: -1 });
   check('a pass key fee below RM 0.00 is refused', r.status === 422, r.text);
   r = await call('PATCH', `/api/units/${unit.id}`, { passKeyFee: 2000 });
@@ -246,7 +200,6 @@ if (DB_URL) {
   const listed = (props?.units ?? props?.data?.units ?? []).find(x => x.id === unit.id);
   check('the unit reads back RM 20.00 a pass key', listed?.passKeyFee === 2000, JSON.stringify(listed?.passKeyFee));
   const stamp7 = Date.now(), checkIn = `${lastMonth}-05`;
-  // A Pass key job with its photo (the photo is stored by hand: the check server may have no file storage).
   const passKeyJob = async id => {
     await db(`INSERT INTO maintenance_issues (id, unit_id, state, title, category, urgency, source, job_type, severity, due_on, reported_at, created_at, updated_at)
       VALUES ($1, $2, 'open', 'Pass key: check guest', 'other', 'normal', 'staff', 'pass_key', 'minor', $3, $4, now()::text, now()::text)`, id, unit.id, checkIn, today);
@@ -281,8 +234,6 @@ if (DB_URL) {
   check('with no fee, Pass key done charges nothing', r.status === 200 && r.json?.charged === null, r.text);
   check('and that job has no cost', (await db(`SELECT id FROM expenses WHERE maintenance_id = $1`, job7b)).length === 0);
 
-  /* ---------- 8. a held debt released a part each month ---------- */
-  // chew, 4 Dec 2026: Skyline C-10-13's renovation balance RM 7,000 comes off at RM 1,000 a month after GRR.
   if (ownerId) {
     const debtId = `debt-check-${Date.now()}`;
     await db(`INSERT INTO owner_adjustments (id, owner_id, unit_id, kind, amount, description, occurred_on, state, source, created_at, updated_at)
@@ -308,9 +259,6 @@ if (DB_URL) {
     check('it cannot be released twice', r.status === 409, r.text);
     const adj8 = await statementLines(thisMonth, ownerId, unit.id, 'adjustment');
     const first = parts.find(p => p.occurred_on === `${thisMonth}-01`);
-    // Over HTTP, generate carries an owner charge the month's payout cannot take to the 1st of next month, whole or the
-    // part it cannot take (statements/generate.ts, owner 24 Nov 2026). This unit may have no income this month, so there
-    // the first part can move to next month. The generator code alone (STATEMENTS=lib) never moves it.
     const [firstNow] = await db(`SELECT occurred_on, amount FROM owner_adjustments WHERE id = $1`, first?.id ?? '');
     const onDraft = adj8.some(l => l.adjustmentId === first?.id && l.amount === Number(firstNow?.amount));
     const carried = !VIA_LIB && !onDraft && firstNow?.occurred_on === `${shiftMonth(thisMonth, 1)}-01` && Number(firstNow?.amount) === -100000;

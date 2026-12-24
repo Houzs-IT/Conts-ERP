@@ -1,10 +1,3 @@
-// Utility bills with receipts reaching the owner statement (staff comment sheet, Oct 2026). A Water bill and an
-// Additional deduction ("Other fees") paid by the owner, each with a receipt, entered on a unit through the bill form's
-// calls (POST /api/documents, POST /api/expenses); a Wi-Fi bill the company pays. Then the owner's statement for the
-// month: each owner-paid bill is a line with its receipt (staff statement and the owner portal), the deduction keeps its
-// description, the company's bill is not there, and only that owner can open the receipt.
-// Needs a fresh local database (see harness.mjs) and DB_URL pointing at it, e.g.
-//   DB_URL=postgres://postgres@127.0.0.1:55492/postgres API_BASE=http://localhost:8891 node scripts/api-checks/utility-bills.mjs
 import postgres from 'postgres';
 import { call, callAsUser, cookieFor, check, done } from './harness.mjs';
 
@@ -16,13 +9,11 @@ const db = async (text, ...values) => {
   try { return await c.unsafe(text, values); } finally { await c.end({ timeout: 5 }); }
 };
 
-// A unit whose owner has a portal login, and another owner's login to check the receipt is not theirs to open.
 const [unit] = await db(`SELECT u.id, u.owner_id, o.user_id, ou.email, ou.full_name FROM units u JOIN owners o ON o.id = u.owner_id JOIN users ou ON ou.id = o.user_id
   WHERE u.parent_unit_id IS NULL ORDER BY u.id LIMIT 1`);
 check('a unit whose owner has a portal login', !!unit, 'none in the demo data');
 const owner = { userId: unit.user_id, email: unit.email, role: 'owner', fullName: unit.full_name };
 const [other] = await db(`SELECT o.user_id, ou.email, ou.full_name FROM owners o JOIN users ou ON ou.id = o.user_id WHERE o.id <> $1 LIMIT 1`, unit.owner_id);
-// A month this owner has no statement for yet, so it is open.
 const taken = new Set((await db(`SELECT substr(period_start, 1, 7) AS m FROM owner_statements WHERE owner_id = $1`, unit.owner_id)).map(x => x.m));
 const month = ['2026-10', '2026-11', '2026-12', '2025-12', '2025-11'].find(m => !taken.has(m));
 check('an open month for this owner', !!month, [...taken].join(','));

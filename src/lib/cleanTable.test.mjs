@@ -1,5 +1,3 @@
-// node --test src/lib/cleanTable.test.mjs. The cleaning price table by number of beds (chew, 10 Nov 2026): Basic and Deep
-// clean side by side, each with the owner's charge, the guest's charge and the cleaner's pay, saved from one date.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkCleanTable } from '../../functions/_lib/cleanTable.ts';

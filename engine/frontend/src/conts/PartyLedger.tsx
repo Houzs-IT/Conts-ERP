@@ -1,7 +1,3 @@
-// Conts only (not part of Houzs's code): /scm/party-ledger — one customer's or supplier's ledger (finance phase 1.5;
-// SOP 2.1: "每个顾客看得到欠款、所有往来和余额"). Pick a customer or a supplier and a period: what was owed at the start,
-// every line of the period with a running balance, and what is owed at the end. The choice lives in the address
-// (?kind=debtor&code=301-M001&from=&to=), so the Debtors list links straight to one customer's ledger.
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { PageHeader } from "../components/Layout";
@@ -59,9 +55,7 @@ export function PartyLedger() {
   const parties = useMemo(() => (kind === "debtor"
     ? (debtors.data?.controls ?? []).flatMap((c) => c.debtors.map((d) => ({ code: d.code, name: d.name })))
     : (suppliers.data ?? []).map((s) => ({ code: s.code, name: s.name }))), [kind, debtors.data, suppliers.data]);
-  /* What is typed; the ledger follows only once it names a real code (picked from the list or typed in full). */
   const [text, setText] = useState(code);
-  /* The address can change under the box (the sidebar, Back): the box follows it. */
   useEffect(() => { setText(code); }, [code, kind]);
   const q = usePartyLedger({ kind, code, from, to });
   const rows = useMemo<Row[]>(() => (q.data?.lines ?? []).map((l, i) => ({ ...l, key: `${l.jeNo}-${i}` })), [q.data]);
@@ -85,7 +79,6 @@ export function PartyLedger() {
             onChange={(e) => {
               setText(e.target.value);
               const picked = e.target.value.split(" — ")[0].trim().toUpperCase();
-              /* Only a whole code, or a line picked from the list, opens a ledger; anything else closes it. */
               const hit = parties.find((p) => p.code.toUpperCase() === picked);
               set({ code: hit ? hit.code : "" });
             }} />

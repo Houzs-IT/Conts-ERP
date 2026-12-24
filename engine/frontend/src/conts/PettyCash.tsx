@@ -1,7 +1,3 @@
-// Conts only (not part of Houzs's code): /scm/petty-cash — every department's float at a glance, and people pointed at
-// another department's float (SOP 6; the claims finance pays back by transfer are on Payment requests since 16 Nov 2026;
-// design docs/superpowers/specs/2026-10-28-payment-requests-petty-cash-design.md §4.5, §4.7). A float opens on its own
-// page with its receipts.
 import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { PageHeader } from "../components/Layout";
@@ -36,7 +32,6 @@ export function PettyCash() {
     setNote(null);
     try {
       const res = await act.mutateAsync({ path, body, method });
-      /* A check answers 207 when a receipt was not checked: say why. */
       const failed = (res.results as Array<{ ok: boolean; message?: string }> | undefined)?.filter((x) => !x.ok) ?? [];
       if (failed.length) setNote(failed.map((x) => x.message ?? "Not checked.").join(" "));
       return res;
@@ -64,7 +59,6 @@ export function PettyCash() {
     if (!account) return;
     const amount = await prompt({ title: "How much is the float?", placeholder: "RM, e.g. 1000", confirmLabel: "Next", validate: (v) => (!ringgitToSen(v) ? "Enter an amount in RM, more than 0." : null) });
     if (amount == null) return;
-    /* A float that already exists outside the ERP starts from the cash counted in the keeper's hands (chew 29 Oct 2026). */
     const opening = await prompt({
       title: "Cash the keeper holds now", body: "For a float that is already running: count the cash in hand. Leave it at 0 for a new float paid out by voucher.",
       defaultValue: "0", placeholder: "RM", confirmLabel: "Set the float", validate: (v) => (ringgitToSen(v || "0") == null ? "Enter an amount in RM, or 0." : null),
@@ -127,7 +121,6 @@ export function PettyCash() {
   );
 }
 
-/** People who hand receipts in to another department's float than their own. */
 function Overrides({ run, floats }: { run: (path: string, body: unknown, method?: "POST" | "PATCH" | "PUT") => Promise<Record<string, unknown> | null>; floats: FloatRow[] }) {
   const q = useOverrides();
   const opts = usePettyOptions();

@@ -6,14 +6,12 @@ import { differingAccountTails } from '../../_lib/ownerBank';
 import { deductionTerm } from '../../../src/lib/statementTerms';
 import { movesReadyIn, reservationParts } from '../../_lib/unitMoves';
 
-/** GET /api/owner/summary?period=YYYY-MM — the gross-to-net for one finalised statement (the latest by default), payout and month stats. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   const url = new URL(request.url);
   const owner = await ownerFor(env, session, url);
   if (owner instanceof Response) return owner;
-  // View as owner (Owner B): staff opening an owner's portal is recorded on that owner's History, once per opening.
   if (session.role !== 'owner' && url.searchParams.get('viewAs') === '1') {
     await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'owner.view_as', entityTable: 'owners', entityId: owner.id, after: { viewedAs: owner.display_name } });
   }
@@ -35,7 +33,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   if (st) {
     const lines = await all<any>(env, 'SELECT * FROM statement_lines WHERE statement_id = ? ORDER BY sort_order', st.id);
     if (lines.length) {
-      // One fee line per unit: the owner sees their total, so a second unit's share is never dropped.
       const fees = lines.filter(l => l.line_type === 'management_fee');
       const fee = fees.length ? {
         label: fees.length === 1 ? String(fees[0].description).replace(/ (\d+(\.\d+)?)%$/, ' · $1%') : `To Operator · ${fees.length} units`,
@@ -68,8 +65,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   // Accounts the units are paid to when any is not the main one (0180): bank and last four of each, never a number. [] otherwise.
   const accounts = st ? await differingAccountTails(env, st.id) : [];
 
-  // A guest who moved to another unit part-way (unitMoves.ts) counts on each unit for its own nights and that share of
-  // the money, as on the statement.
   const parts = reservationParts(['id', 'state', 'channel', 'collected_revenue'], await movesReadyIn(env));
   const perf = await one<any>(env, `
     SELECT COUNT(DISTINCT r.id) AS bookings, COALESCE(SUM(r.check_out::date - r.check_in::date), 0) AS nights,

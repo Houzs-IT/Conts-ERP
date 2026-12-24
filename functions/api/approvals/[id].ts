@@ -3,7 +3,6 @@ import { can } from '../../_lib/access';
 import { requireSession } from '../../_lib/auth';
 import { VIEW_SQL, decideContext, toView, decide, type Decision } from '../../_lib/approvals';
 
-/** GET /api/approvals/:id — one request with what this person may do with it. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

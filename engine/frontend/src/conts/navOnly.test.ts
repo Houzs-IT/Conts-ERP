@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { contsNavOnly, isContsHiddenPath } from "./navOnly";
 
-// Owner decision C7 (11 Oct 2026): Conts does not use consignment, HR commission, POS or AutoCount,
-// nor forecasting and the finance dashboard. Their menus go, and their addresses open the home page.
-// The accounting ledger was switched back on for finance phase 1 (owner, 21 Oct 2026).
 describe("Conts switched-off modules", () => {
   it("matches the module addresses, with or without a query, and nothing that merely shares a prefix", () => {
     for (const p of ["/scm/forecast", "/scm/forecast?x=1", "/scm/finance-dashboard", "/scm/consignment-notes/abc",

@@ -64,9 +64,6 @@ type Header = {
 
 const text = (v: unknown): string | null => (v == null ? null : String(v).trim() || null);
 
-/** The body's lines as the engine reads them — every figure a whole number of
-    sen (a string "1920698" from a client is a number here; "19,206.98" is not,
-    and the engine's `bad_line` says so). */
 const linesOf = (raw: unknown): EngineLine[] =>
   (Array.isArray(raw) ? (raw as LineIn[]) : []).map((l) => ({
     accountCode: String(l.accountCode ?? '').trim(),
@@ -76,12 +73,9 @@ const linesOf = (raw: unknown): EngineLine[] =>
     partyCode: text(l.partyCode),
     partyName: text(l.partyName),
     notes: text(l.notes),
-    // Conts: the line's department (spec 3.5); the engine refuses one it does not know.
     department: text(l.department) as Department | null,
   }));
 
-/* The same key the create, post and reverse routes ask for (accounting.ts:
-   requireGlPost) — an edit is a post and a reversal in one. */
 const GL_POST = 'scm.payment_voucher.post';
 
 export const journalEntryEdit = async (c: Ctx) => {
@@ -108,15 +102,10 @@ export const journalEntryEdit = async (c: Ctx) => {
     return c.json({ error: 'already_reversed', message: `${je.je_no} was reversed — it is history now. Copy it into a new journal instead.` }, 409);
   }
 
-  /* The corrected entry, as the engine will see it. A blank date keeps the
-     entry's own day — an edit of the figures is not a move to today. */
   const entryDate = dateOrNull(body.entryDate) ?? String(je.entry_date).slice(0, 10);
   const narration = body.narration === undefined ? je.narration : text(body.narration);
   const lines = linesOf(body.lines);
-  /* Conts (chew 2 Nov 2026): each line's project or unit, checked as on a voucher line. */
   const raw = Array.isArray(body.lines) ? (body.lines as LineIn[]) : [];
-  /* Conts (SOP 1.1; chew 4 Nov 2026): each line's sub-department sets its department; one the entry already had is
-     kept even after it was retired. */
   const { data: hadSubs } = await sb.from('journal_entry_lines').select('line_no, sub_department_id').eq('journal_entry_id', je.id).order('line_no');
   const subs = await resolveLinesSub(sb, co.companyId, raw, ((hadSubs ?? []) as Array<{ sub_department_id?: string | null }>).map((h) => h.sub_department_id ?? null));
   if (!subs.ok) return c.json({ error: subs.error, message: subs.message }, subs.status);
@@ -129,12 +118,10 @@ export const journalEntryEdit = async (c: Ctx) => {
   }
   const badTag = await unknownTags(sb, co.companyId, lines.map((l) => ({ projectId: l.projectId ?? null, unitId: l.unitId ?? null })));
   if (badTag) return c.json(badTag, badTag.error === 'load_failed' ? 500 : 400);
-  /* Each named project fits its line's sub-department (SOP 1.1). */
   const fit = await checkProjectsFit(sb, co.companyId, subs.list, lines.map((l) => ({ subDepartmentId: l.subDepartmentId ?? null, department: String(l.department ?? DEFAULT_DEPARTMENT), projectId: l.projectId ?? null })));
   if (fit) return c.json({ error: 'project_mismatch', message: fit }, 400);
   const draft = { companyId: co.companyId, entryDate, sourceType: 'MANUAL', sourceDocNo: null, narration, lines };
 
-  /* 1 — validated before a single write: a bad edit reverses nothing. */
   const v = await validateJournal(sb, draft);
   if (!v.ok) {
     const client = v.status === 'min_2_lines' || v.status === 'bad_line' || v.status === 'unbalanced'
@@ -150,7 +137,6 @@ export const journalEntryEdit = async (c: Ctx) => {
     if (refused) return c.json({ error: refused.error }, refused.failed ? 500 : 409);
   }
 
-  /* A draft has booked nothing: rewrite it in place, same number. */
   if (je.posted !== true) {
     const { data: oldLines, error: oldErr } = await sb.from('journal_entry_lines')
       .select('journal_entry_id, line_no, account_code, debit_sen, credit_sen, party_type, party_code, party_name, notes, company_id, department, project_id, unit_id')
@@ -180,22 +166,17 @@ export const journalEntryEdit = async (c: Ctx) => {
       ...(l.subDepartmentId ? { sub_department_id: l.subDepartmentId } : {}),
     })));
     if (insErr) {
-      /* The old lines go back so the draft is never a header alone. */
       if (oldLines.length > 0) await sb.from('journal_entry_lines').insert(oldLines);
       return c.json({ error: 'update_failed', reason: insErr.message }, 500);
     }
-    /* The draft IS rewritten at this point — a failed read-back degrades the
-       response body, never the outcome (the create route's own rule). */
     const { data: after, error: afterErr } = await sb.from('journal_entries').select('*').eq('id', je.id).maybeSingle();
     const header = afterErr ? null : after;
     return c.json({ journalEntry: header ?? { id: je.id, je_no: je.je_no }, lineCount: lines.length, replaced: null });
   }
 
-  /* 2 — the corrected entry as a draft: nothing in the books moves yet. */
   const made = await postJournal(sb, { ...draft, postNow: false });
   if (!made.ok) return c.json({ error: made.status, reason: made.reason }, 500);
 
-  /* 3 — the old entry reversed on its own day, the contra naming its successor. */
   const undone = await reverseJournal(sb, {
     sourceType: 'MANUAL',
     jeId: je.id,
@@ -204,15 +185,12 @@ export const journalEntryEdit = async (c: Ctx) => {
     narration: (orig) => `Reversal of ${orig.je_no} — edited, replaced by ${made.jeNo}`,
   });
   if (!undone.ok) {
-    /* The books are untouched; the draft that would have replaced the entry
-       is paperwork that never happened. */
     await sb.from('journal_entry_lines').delete().eq('journal_entry_id', made.jeId);
     await sb.from('journal_entries').delete().eq('id', made.jeId);
     return c.json({ error: 'reverse_failed', reason: `${undone.status}${undone.reason ? `: ${undone.reason}` : ''}` }, 500);
   }
   const contraJeNo = undone.status === 'reversed' ? undone.jeNo : null;
 
-  /* 4 — the corrected entry posted. */
   const { data: posted, error: postErr } = await scopeToCompanyId(
     sb.from('journal_entries').update({ posted: true }).eq('id', made.jeId),
     co.companyId,

@@ -26,11 +26,8 @@ const done = (body: unknown, target: string, note = ''): Outcome => ({ result: t
 const refuse = (msg: string, status: number, target: string, note = ''): Outcome => ({ result: text(msg, true), status, note: note || msg.slice(0, 120), target });
 
 const refused = (r: ReadValue) => !r.ok && (r.status === 401 || r.status === 403);
-/** "you don't have access to X" for a refused read, or the ERP's own error. */
 const why = (what: string, r: ReadValue) => (r.ok ? '' : refused(r) ? `Your account does not have access to ${what}.` : `${what} could not be read: ${r.message}`);
 
-/** A quick answer made of several reads: answers with what it could read, names what it could not; an error only
- *  when nothing at all could be read. */
 function partial(target: string, parts: { what: string; r: ReadValue }[], body: () => Record<string, unknown>): Outcome {
   const failed = parts.filter(p => !p.r.ok);
   if (failed.length === parts.length) {
@@ -49,7 +46,6 @@ async function occupancyTool(c: ToolCtx, args: Record<string, unknown>): Promise
   const [perf, kpis, inhouse] = await Promise.all([
     c.read('/api/portfolio/performance', { period: month }),
     c.read('/api/dashboard/kpis', { period: month }),
-    // Only the counts are used; size 25 is the list's smallest page.
     c.read('/api/reservations', { view: 'inhouse', size: 25 }),
   ]);
   if (!perf.ok) return refuse(why('Portfolio (occupancy by unit)', perf), perf.status, target, perf.note);
@@ -74,7 +70,6 @@ async function statementsTool(c: ToolCtx, args: Record<string, unknown>): Promis
   const asked = /^\d{4}-(0[1-9]|1[0-2])$/.test(m);
   q.period = asked ? m : latestClosedMonth(mytToday());
   const target = `statements:${q.period ?? 'latest'}${owner ? `:${owner}` : ''}`;
-  // One owner (round 4, C10): that owner's statements over the months and their payouts, beside the month's summary.
   const [r, os, op] = await Promise.all([
     c.read('/api/statements', q),
     owner ? c.read('/api/statements', { period: 'all', q: owner, pageSize: 24 }) : Promise.resolve(null),
@@ -117,10 +112,7 @@ async function briefTool(c: ToolCtx): Promise<Outcome> {
     approvals: c.read('/api/approvals', { view: 'pending', pageSize: 50 }),
     salesOrders: c.read('/api/sales-orders'),
     purchaseOrders: c.read('/api/purchase-orders'),
-    // The Maintenance screen's first view: open jobs only, its cheaper path.
     maintenance: c.read('/api/maintenance/issues', { view: 'open', limit: 200 }),
-    // Mail Center's waiting-for-my-reply count, read server to server from the engine (round 4, C1).
-    // list=1 (round 4b): the waiting threads too, each with its threadId for propose_mail_reply.
     mail: c.read('/api/supply-chain/mail-waiting', { list: '1' }),
   };
   const keys = Object.keys(reads) as (keyof typeof reads)[];
@@ -128,13 +120,10 @@ async function briefTool(c: ToolCtx): Promise<Outcome> {
   const v = Object.fromEntries(keys.map((k, i) => [k, got[i].ok ? (got[i] as Extract<ReadValue, { ok: true }>).value : null])) as Record<keyof typeof reads, unknown>;
   const NAMES: Record<string, string> = { badges: 'the menu counts', tasks: 'Tasks', approvals: 'Approvals', salesOrders: 'Sales orders', purchaseOrders: 'Purchase orders', maintenance: 'Maintenance', mail: 'Mail Center' };
   const noAccess = keys.filter((_k, i) => refused(got[i])).map(k => NAMES[k]);
-  // Mail Center not set up on this system (501) is not a failure: the brief says it is not included.
   const failed = keys.filter((k, i) => !got[i].ok && !refused(got[i]) && !(k === 'mail' && got[i].status === 501)).map(k => NAMES[k]);
   const brief = buildBrief({ today, origin: c.origin, name: c.id.user.fullName, ...v, noAccess });
   return done(failed.length ? { ...brief, couldNotRead: failed } : brief, 'brief', failed.length ? `unread: ${failed.join(', ')}` : '');
 }
-
-/* ---------- export_excel ---------- */
 
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -154,7 +143,6 @@ async function exportTool(c: ToolCtx, args: Record<string, unknown>): Promise<Ou
   const part = partArg(args.part);
   if (part === null) return refuse(BAD_PART, 400, target, 'bad part');
 
-  // As the person, up to the one all_pages cap (mcpAllPages.ts readAllPages, the same rule as erp_get all_pages).
   let rows: Record<string, unknown>[];
   let total: number | null = null;
   let capped = false;
@@ -197,7 +185,6 @@ async function exportTool(c: ToolCtx, args: Record<string, unknown>): Promise<Ou
   };
 }
 
-/** One of the tools above, or null when `name` is not one of them. */
 export async function runMoreTool(name: string, args: Record<string, unknown>, c: ToolCtx): Promise<Outcome | null> {
   switch (name) {
     case 'occupancy_summary': return occupancyTool(c, args);

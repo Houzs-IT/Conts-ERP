@@ -2,7 +2,6 @@ import { type Env, all, json } from '../../_lib/db';
 import { requireSession } from '../../_lib/auth';
 import { ownerFor, VISIBLE } from '../../_lib/ownerScope';
 
-/** GET /api/owner/trend?months=8 — net payout per finalised statement, oldest first. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

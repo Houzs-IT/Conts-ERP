@@ -1,25 +1,3 @@
-// ----------------------------------------------------------------------------
-// Delivery Date Arrangement — stage 2 of the delivery pipeline (Planning ->
-// Date -> Time -> Last Mile). Owner spec 2026-08-07/08: dates first, lorries
-// later, never lump-sum ("不用搞得太麻烦").
-//
-// The page IS the queue board — the EXACT shared DeliveryPlanningBoard locked
-// to PENDING_SCHEDULE, split Pending Date Arrangement vs Date arranged over the
-// server-stamped arrangement_stage. The flow: MULTISELECT rows -> "Propose
-// dates (N)" -> a proposal grouped by DAY (postcode-zone based, NO lorry
-// dimension anywhere) -> "Apply proposed dates" writes each order's
-// amended_delivery_date through the ESTABLISHED schedule path (PATCH
-// /delivery-planning/so/:id/schedule) — never customer_delivery_date.
-//
-// The backend propose endpoint is still the A1 capacity packer (that is how it
-// knows how many orders fit a day); this page passes it only the selected SO
-// doc numbers + a start date (default today, tucked beside the button) and lets
-// the server defaults carry the capacity numbers silently. The per-lorry
-// packing view, "Sequence & assign" and the 3PL overflow tools MOVED to the
-// Delivery Time Arrangement page (Trips.tsx) — the lorry dimension lives THERE.
-// Day locks stay (reversible freezes, per date).
-// ----------------------------------------------------------------------------
-
 import { useMemo, useRef, useState, type CSSProperties } from 'react';
 import { JobDetailPanel, panelTargetOf, rowDocumentPath, type JobPanelTarget } from '../../components/scm-v2/JobDetailPanel';
 import { useNavigate } from 'react-router-dom';
@@ -74,21 +52,14 @@ const groupLabel = (g: string): string => (g === 'KLANG_VALLEY' ? 'Klang Valley 
 
 export const AutoSchedule = () => {
   const navigate = useNavigate();
-  // Single click opens the job panel; double click goes to the document.
   const [jobPanel, setJobPanel] = useState<JobPanelTarget | null>(null);
   const propose = useProposeDelivery();
   const schedule = useScheduleDelivery();
-  /* The board's inline Driver / Lorry cells share the fleet option lists — the
-     cells are part of the shared board, not this page's propose flow. */
   const drivers = useDrivers();
   const lorries = useLorries();
   const notify = useNotify();
   const askConfirm = useConfirm();
 
-  /* ── The queue: every Pending Schedule order, FULL board fidelity (owner
-     pipeline 2026-08-07: "该有的资料全部都要进到去") — the EXACT shared board
-     (columns, region chips, line-item drill-down, inline editors, multiselect),
-     split by the server-stamped date side. */
   const [queueRegion, setQueueRegion] = useState<string>('ALL');
   const queue = useDeliveryPlanning({ region: queueRegion, state: 'PENDING_SCHEDULE' });
   const [dateSide, setDateSide] = useState<'ALL' | DateArrangement>('PENDING_DATE');
@@ -110,14 +81,8 @@ export const AutoSchedule = () => {
     [queueOrders, dateSide],
   );
 
-  /* ── Propose dates — over the SELECTED rows (SO-only, like every board bulk
-     action). Start date defaults to today; everything else (depot, capacity
-     ceilings) rides the server defaults silently. */
   const [startDate, setStartDate] = useState<string>(todayMY());
   const [result, setResult] = useState<ProposeResponse | null>(null);
-  /* The proposal renders BELOW the whole queue board; without a scroll the
-     click looks dead from the bulk bar (owner 2026-08-08: "点 proposed date
-     没有反应"). Success scrolls the section into view + toasts the count. */
   const proposalRef = useRef<HTMLDivElement | null>(null);
   const [applying, setApplying] = useState(false);
 
@@ -146,8 +111,6 @@ export const AutoSchedule = () => {
     });
   };
 
-  /* The DAY-grouped proposal view (pure fold, propose-days.ts) — the lorry
-     dimension is dropped before render, so it cannot leak onto this page. */
   const proposalDays = useMemo<ProposalDay[]>(
     () => (result ? groupProposalsByDay(result.proposals) : []),
     [result],
@@ -162,7 +125,6 @@ export const AutoSchedule = () => {
     }))) return;
     setApplying(true);
     let ok = 0; let failed = 0;
-    // Cap concurrency at 4, like the schedule drawer's fan-out.
     const jobs = [...result.proposals];
     const worker = async () => {
       while (jobs.length > 0) {
@@ -186,15 +148,7 @@ export const AutoSchedule = () => {
     queue.refetch();
   };
 
-  /* ── Option B side map (owner 2026-08-08): board left, sticky map right.
-     The map owns a REQUIRED picked date (default today) + its own region
-     chips; the fetch is once per (date, region), only while OPEN. While open
-     the board narrows to the essential columns (a render-time overlay — the
-     user's own column prefs are untouched). */
   const [mapOpen, setMapOpen] = useMapPanelOpen('date-arrangement');
-  /* Compact columns: a per-page-persisted DEFAULT, never a lock — the pill on
-     the panel header toggles it, and any explicit Columns-panel choice while
-     the map is open switches it off (the user's picks win instantly). */
   const [mapCompact, setMapCompact] = useMapCompactColumns('date-arrangement');
   const [mapDate, setMapDate] = useState<string>(todayMY());
   const [mapRegion, setMapRegion] = useState<string>('ALL');
@@ -205,8 +159,6 @@ export const AutoSchedule = () => {
     () => zoneSummary(geo.data?.points ?? [], queueRegionTabs, mapRegion),
     [geo.data?.points, queueRegionTabs, mapRegion],
   );
-  /* Two-way linkage: board row click → enlarge + pan; pin click → scroll +
-     highlight the board row (rowIdOf keys SO rows as `so:<docNo>`). */
   const [selectedPin, setSelectedPin] = useState<string | null>(null);
   const [scrollTo, setScrollTo] = useState<{ key: string; nonce: number } | null>(null);
   const onPinClick = (ref: string) => {
@@ -214,7 +166,6 @@ export const AutoSchedule = () => {
     setScrollTo({ key: `so:${ref}`, nonce: Date.now() });
   };
 
-  /* ── Day locks — reversible freezes per DATE (no depot dimension here). */
   const locks = useDayLocks({});
   const lockedDates = useMemo(() => new Set((locks.data ?? []).map((l) => l.deliveryDate)), [locks.data]);
   const lockByDate = useMemo(() => new Map((locks.data ?? []).map((l) => [l.deliveryDate, l])), [locks.data]);
@@ -240,11 +191,9 @@ export const AutoSchedule = () => {
         description="Tick pending orders and propose delivery dates by postcode zone — apply writes the amended date only; lorries and times are arranged next in Delivery Time Arrangement."
       />
 
-      {/* ── Option B split: board (left) / sticky map (right). ─────────────── */}
       <div className="lg:flex lg:items-start lg:gap-4">
       <div className="min-w-0 space-y-4 lg:flex-1">
 
-      {/* Split chips — the derived date side of the pipeline. */}
       <div className="flex flex-wrap gap-1.5">
         {(['ALL', 'PENDING_DATE', 'DATE_ARRANGED'] as const).map((side) => (
           <button
@@ -284,7 +233,6 @@ export const AutoSchedule = () => {
         onRegionChange={setQueueRegion}
         isLoading={queue.isLoading}
         error={queue.error}
-        /* No stateTabs — the fetch is locked to PENDING_SCHEDULE, split above. */
         selectedKeys={queueSel}
         onToggle={(k) => setQueueSel((p) => {
           const n = new Set(p);
@@ -303,15 +251,10 @@ export const AutoSchedule = () => {
         lorries={lorries.data ?? []}
         storageKey="dg-date-arrangement-v2"
         exportName="DeliveryDateArrangement"
-        /* Map-open narrowing (a DEFAULT — the compact pill / an explicit
-           Columns-panel choice turns it off) + two-way linkage (Option B). */
         visibleColumnsOverride={mapOpen && mapCompact ? MAP_ESSENTIAL_COLUMNS : null}
         onUserAdjustColumns={() => { if (mapOpen && mapCompact) setMapCompact(false); }}
         onRowClick={(o) => { if (mapOpen && o.row_type === 'so') setSelectedPin(o.so_doc_no); setJobPanel(panelTargetOf(o)); }}
         scrollToRow={scrollTo}
-        /* Default queue order on entry (owner 2026-08-07): delivery date
-           OLDEST first, then state, then postcode — both sides. A clicked
-           column header still overrides. */
         defaultSort={arrangementQueueCompare}
         emptyMessage={dateSide === 'PENDING_DATE'
           ? 'No orders waiting for a delivery date.'
@@ -319,7 +262,6 @@ export const AutoSchedule = () => {
         onRowDoubleClick={(o) => { const to = rowDocumentPath(o); if (to) navigate(to); else setJobPanel(panelTargetOf(o)); }}
         bulkExtras={
           <>
-            {/* The packer walks days forward from here — default today. */}
             <DateField
               value={startDate}
               onChange={(iso) => setStartDate(iso)}
@@ -343,8 +285,6 @@ export const AutoSchedule = () => {
           : [])}
       />
 
-      {/* ── The proposal: DAY -> orders (postcode-zone grouped). NO lorry
-          dimension — sets / revenue appear only as day summary numbers. */}
       <div ref={proposalRef} />
       {result && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -392,7 +332,7 @@ export const AutoSchedule = () => {
         </div>
       )}
 
-      </div>{/* /board column */}
+      </div>
 
       {mapOpen && (
         <DeliveryMapPanel
@@ -401,7 +341,6 @@ export const AutoSchedule = () => {
           onClose={() => setMapOpen(false)}
           headerControls={
             <>
-              {/* REQUIRED picked date — the map always shows exactly one day. */}
               <DateField
                 required
                 value={mapDate}
@@ -409,8 +348,6 @@ export const AutoSchedule = () => {
                 title="The day the map shows"
                 style={{ ...selStyle, width: 140 }}
               />
-              {/* Region chips zoom/filter the map viewport (server-side filter,
-                  same buckets as the board's chips). */}
               {queueRegionTabs.map((r) => (
                 <button
                   key={r.key}
@@ -442,13 +379,11 @@ export const AutoSchedule = () => {
           isLoading={geo.isLoading}
         />
       )}
-      </div>{/* /split */}
+      </div>
     </div>
   );
 };
 
-/* One proposed DAY (+ zone group): the date, the zone, summary numbers, the
-   orders — and the reversible day lock. No lorry appears here by design. */
 const ProposalDayCard = ({ day, locked, onToggleLock, lockBusy }: {
   day: ProposalDay; locked: boolean; onToggleLock: () => void; lockBusy: boolean;
 }) => (

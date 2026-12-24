@@ -4,22 +4,18 @@ import { CLEAN_KINDS_SQL } from './cleaning';
 import { overdueCleans } from './cleanOverdue';
 import { hostplatformConfigured, hostplatformProperties } from './hostplatform';
 
-/** Audit actions worth a second look: accounts and passwords, settings, money leaving, and anything deleted
- *  or cleared. A SQL condition on audit_log.action, shared by the health counts and the audit feed. */
 export const SENSITIVE_SQL = `(action LIKE 'user.%' OR action LIKE 'account.%' OR action LIKE 'settings.%' OR action LIKE 'payout.%'
   OR action LIKE '%.delete' OR action LIKE 'data.%' OR action LIKE '%fail%')`;
 
 export const RANGES: Record<string, number> = { '24h': 1, '7d': 7, '30d': 30, '90d': 90 };
 
 export type Status = 'ok' | 'warning' | 'critical' | 'off';
-/** One stat card: `value` is the large figure, `summary` the line under it. */
 export interface Check { key: string; label: string; value: string; status: Status; summary: string; detail?: string; link?: { label: string; path: string } }
 
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-/** What a recorded failure means in plain words. Keep in sync with the `*_failed` audit actions. */
 const PROBLEM: Record<string, string> = {
   'channex.push_failed': 'An update to the channels was refused',
   'channex.enqueue_failed': 'An update for the channels could not be set to send',
@@ -30,19 +26,13 @@ const PROBLEM: Record<string, string> = {
   'unit.import_undo_failed': 'A failed Airbnb import could not be undone',
 };
 
-/** Channex's public status page. Conts reaches Booking.com, Airbnb and Agoda through Channex, so the states it
- *  publishes for each channel are the ones that matter here (it recorded the Booking.com outage of 22 Oct 2026
- *  the same morning). Names as Channex spells them; `API` is Channex itself. */
 const CHANNEL_STATUS_URL = 'https://status.channex.io/index.json';
 const WATCHED: [name: string, label: string][] = [['API', 'Channex'], ['Booking.com', 'Booking.com'], ['Airbnb', 'Airbnb'], ['Agoda', 'Agoda']];
 
-/** What a provider's answer to a read with our key says about the key (CONTS-0005). A refusal (4xx, other than
- *  "too many requests") means the key or the id beside it no longer works; no answer or a 5xx says nothing about it. */
 export type KeyAnswer = 'accepted' | 'refused' | 'unknown';
 export const keyAnswer = (status: number): KeyAnswer =>
   status >= 200 && status < 300 ? 'accepted' : status >= 400 && status < 500 && status !== 429 ? 'refused' : 'unknown';
 
-/** Asks a provider for something harmless with the key; never throws. */
 async function askWithKey(url: string, headers: Record<string, string>): Promise<{ answer: KeyAnswer; status: number; name?: string }> {
   try {
     const res = await fetch(url, { headers: { accept: 'application/json', ...headers }, signal: AbortSignal.timeout(8_000) });
@@ -53,8 +43,6 @@ async function askWithKey(url: string, headers: Record<string, string>): Promise
   }
 }
 
-/** One card for what the channels themselves report. Their page being unreadable is not our outage, so it
- *  reads "off" rather than red, and only a channel the page names as down or having problems raises it. */
 export async function channelStatus(): Promise<Check> {
   const card = (c: Omit<Check, 'key' | 'label'>): Check => ({ key: 'channels', label: 'Channel status', ...c });
   let states: Map<string, string>;
@@ -77,12 +65,6 @@ export async function channelStatus(): Promise<Check> {
   return card({ value: 'All up', status: 'ok', summary: `${watched.map(w => w.label).join(', ')} working` });
 }
 
-/** The live state of every moving part, measured now and never read from a stored status. `db`, `r2` and
- *  `counts` are the portable core (the same shape as the Hookka /admin/health live payload); `checks` are
- *  this system's own integrations, one stat card each. Every check runs on its own: one that cannot be
- *  measured says so and does not hide the rest. `origin` is this site's own address (the Channex callback
- *  is registered against it). Shared by GET /api/system/health and the report the cron worker sends the
- *  Houzs IT Hub. */
 export async function measureHealth(env: Env, origin: string) {
   const guarded = async (key: string, label: string, run: () => Promise<Omit<Check, 'key' | 'label'>>): Promise<Check> => {
     try { return { key, label, ...(await run()) }; }
@@ -129,9 +111,7 @@ export async function measureHealth(env: Env, origin: string) {
              min(queued_at) FILTER (WHERE state = 'queued') AS oldest
       FROM notification_log WHERE channel = 'email'`, ago(7 * DAY), ago(7 * DAY));
     const week = `${s?.sent ?? 0} sent in 7 days`;
-    // The bell counts these failures and links here, so they are named even when the key is missing.
     if (!configured) return { value: 'Missing', status: 'off', summary: `Mail key not set${(s?.failed ?? 0) > 0 ? ` · ${s!.failed} failed in 7 days` : ''}`, detail: 'Owner statements, invitations and password resets cannot be emailed until a mail key is added.' };
-    // A send-only key may not list domains: Resend answers that one 401 restricted_api_key, which still proves the key.
     const key = await askWithKey('https://api.resend.com/domains', { authorization: `Bearer ${(env as { MAIL_API_KEY?: string }).MAIL_API_KEY}` });
     if (key.answer === 'refused' && key.name !== 'restricted_api_key') return { value: 'Refused', status: 'critical', summary: `Mail key refused (${key.status})`, detail: 'Resend no longer accepts the mail key, so owner statements, invitations, password resets and these alerts are not emailed. Replace MAIL_API_KEY in Cloudflare.' };
     if ((s?.failed ?? 0) > 0) return { value: 'Set', status: 'warning', summary: `${s!.failed} failed · ${week}` };
@@ -139,7 +119,6 @@ export async function measureHealth(env: Env, origin: string) {
     return { value: 'Set', status: 'ok', summary: (s?.waiting ?? 0) > 0 ? `${week} · ${s!.waiting} waiting` : week };
   });
 
-  // One live question to Channex answers both whether it is reachable and whether it is set to notify us.
   const hooks = channexConfigured(env) ? await (async () => { const t = Date.now(); const r = await channexListWebhooks(env).catch(() => null); return { r, ms: Date.now() - t }; })() : null;
   const integrations = { label: 'Open Integrations', path: '/system/integrations' };
 
@@ -197,10 +176,8 @@ export async function measureHealth(env: Env, origin: string) {
     return { value: '—', status: 'warning', summary: r?.status ? `HostPlatform answered ${r.status}` : 'HostPlatform could not be reached', detail: 'Checked again in a few minutes.' };
   });
 
-  // The background worker leaves no record of running, so it is judged by the work it should have done.
   const jobs = guarded('jobs', 'Background jobs', async () => {
     const other = await one<{ n: number }>(env, `SELECT count(*)::int AS n FROM tasks WHERE state IN ('open','assigned','in_progress') AND kind NOT IN ${CLEAN_KINDS_SQL} AND due_at IS NOT NULL AND due_at < ?`, ago(HOUR));
-    // A cleaning job falls due by the one overdue rule (src/lib/cleanOverdue.ts); an hour past it, the sweep should have marked it.
     const cleans = (await overdueCleans(env, Date.now() - HOUR)).filter(t => ['open', 'assigned', 'in_progress'].includes(t.state)).length;
     const tasks = { n: (other?.n ?? 0) + cleans };
     const mail = await one<{ n: number }>(env, "SELECT count(*)::int AS n FROM notification_log WHERE state = 'queued' AND channel <> 'in_app' AND queued_at < ?", ago(DAY));
@@ -221,7 +198,6 @@ export async function measureHealth(env: Env, origin: string) {
   const problems = recent.map(r => {
     let error = '';
     try { error = String(JSON.parse(r.after_state ?? '{}')?.error ?? ''); } catch { /* not JSON */ }
-    // Channex reports a refusal as JSON; keep its own sentence rather than the wrapper.
     try { const e = JSON.parse(error)?.errors; const first = Object.values(e?.details ?? {})[0]; error = String((Array.isArray(first) ? first[0] : first) ?? e?.title ?? error); } catch { /* plain text */ }
     return { at: r.occurred_at, what: PROBLEM[r.action] ?? r.action.replace(/[._]/g, ' '), where: r.entity_table === 'units' ? unitName.get(r.entity_id) ?? null : null, error: error.slice(0, 160) || null };
   });

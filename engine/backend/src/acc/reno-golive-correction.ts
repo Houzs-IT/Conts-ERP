@@ -29,26 +29,19 @@ export const GOLIVE_CORRECTION_TITLE = 'Corrected to AutoCount contract';
 
 export interface GoLiveCorrectionInput { soDocNo: string; contractSen: number; receivedSen: number }
 
-/** What the contract holds now, as the checks read it. */
 export interface GoLiveCorrectionState {
   soDocNo: string;
   soKind: string | null;
   status: string | null;
-  /** reno_so_contracts exists for the order. */
   hasContract: boolean;
   goLiveContractSen: number | null;
   billedBeforeGoLiveSen: number;
   autocountReceivedSen: number | null;
   originalContractSen: number | null;
-  /** Live lines (not cancelled, not RENO-CREDIT) with a price. */
   pricedLines: Array<{ id: string; itemCode: string | null; qty: number; unitPriceSen: number; totalSen: number }>;
-  /** The lump-sum section whose RENO-ADJUST row is the one priced line, when there is one. */
   lumpSum: { sectionId: string; sen: number } | null;
-  /** Every live line's total: the contract as it stands. */
   contractSen: number;
-  /** The contract's own journals still counting (RCON / RVO / RCAN, not reversed). */
   liveJournals: number;
-  /** Revenue allocated on it by the ERP's own documents (invoice, credit note, bill credit). */
   allocations: number;
 }
 
@@ -59,7 +52,6 @@ export interface GoLiveCorrectionPreview {
   after: { contractSen: number; paidSen: number };
 }
 
-/** The problems that stop the correction (see the header). Pure: the facts come from readGoLiveCorrectionState. */
 export function goLiveCorrectionProblems(s: GoLiveCorrectionState, input: GoLiveCorrectionInput): string[] {
   const p: string[] = [];
   const doc = s.soDocNo;
@@ -83,8 +75,6 @@ export function goLiveCorrectionProblems(s: GoLiveCorrectionState, input: GoLive
 
 const num = (v: unknown): number => Number(v ?? 0) || 0;
 
-/** The facts the checks need, read through the renovation SQL connection. `lock` takes the contract row FOR UPDATE
-    (inside the apply transaction). */
 export async function readGoLiveCorrectionState(db: RenoDb, companyId: number, soDocNo: string, lock = false): Promise<GoLiveCorrectionState> {
   type ContractRow = { golive_contract_sen: string | number | null; billed_before_golive_sen: string | number | null; autocount_received_sen: string | number | null; original_contract_sen: string | number | null };
   const [so]: Array<{ so_kind: string | null; status: string | null } | undefined> = await db.q(
@@ -126,7 +116,6 @@ export async function readGoLiveCorrectionState(db: RenoDb, companyId: number, s
   };
 }
 
-/** The preview finance sees: what changes, and what stops it. `paidNowSen` is the paid figure the order shows today. */
 export function goLiveCorrectionPreview(s: GoLiveCorrectionState, input: GoLiveCorrectionInput, paidNowSen: number | null): GoLiveCorrectionPreview {
   return {
     soDocNo: s.soDocNo,
@@ -136,14 +125,12 @@ export function goLiveCorrectionPreview(s: GoLiveCorrectionState, input: GoLiveC
   };
 }
 
-/** Steps 1-3 of the header, inside one transaction. `s` is the state read with the contract row locked, already checked. */
 export async function applyGoLiveCorrection(db: RenoDb, companyId: number, s: GoLiveCorrectionState, input: GoLiveCorrectionInput, actorName: string | null): Promise<void> {
   const line = s.pricedLines[0];
   const delta = input.contractSen - line.totalSen;
   if (delta !== 0 && s.lumpSum) {
     await db.q('update scm.reno_doc_sections set lump_sum_sen = $2::bigint where id = $1::uuid', [s.lumpSum.sectionId, input.contractSen]);
     await db.q(
-      /* Every figure cast: one parameter feeding int and bigint columns cannot have its type deduced. */
       `update scm.mfg_sales_order_items set unit_price_sen = $2::bigint, total_sen = $2::bigint, total_inc_sen = $2::bigint,
           balance_sen = balance_sen + $3::bigint, line_margin_sen = $2::bigint - coalesce(line_cost_sen, 0)
         where id = $1::uuid and company_id = $4::int`,

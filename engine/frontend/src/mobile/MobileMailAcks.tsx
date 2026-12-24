@@ -1,5 +1,3 @@
-// Phone side of Mail Center read state and acknowledgement (DEV-03 P2); the
-// desktop twin is pages/MailCenter/mail-acks.tsx, which owns the API calls.
 import { useState } from "react";
 import { api } from "../api/client";
 import { useQuery } from "../hooks/useQuery";
@@ -100,7 +98,6 @@ export function MobileNeedsAck({ checked, onChange, disabled }: { checked: boole
   );
 }
 
-/** "To acknowledge" strip above the phone's thread list. */
 export function MobilePendingAcks({ onOpen }: { onOpen: (threadId: string) => void }) {
   const { data } = useQuery<OwedAck[]>("/api/mail-center/acks/pending", () => api.get("/api/mail-center/acks/pending"), []);
   const owed = data ?? [];

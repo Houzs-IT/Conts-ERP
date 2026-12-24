@@ -1,25 +1,3 @@
-// ----------------------------------------------------------------------------
-// ReceiptsPayments — the Cash Flow tab (owner 2026-09-06/07: 我希望做一个
-// receipt & Payment 版式 … 做; named Cash Flow on 2026-09-18 — 我认为 cash flow
-// 其实就等于我的 R&P). AutoCount's shape: RECEIPTS above PAYMENTS, opening and
-// closing per column. The Total column covers EVERY bank and cash account and
-// is what shows by default (owner 2026-09-18: default 看 total); a tick adds
-// that account's own column beside it, on paper as on the screen;
-// rows in the owner's own accounts (a supplier payment read through what it
-// settled, rule A), or by debtor/creditor on the toggle. Pick the period,
-// tick the accounts, click a figure to see the entries behind it; Excel and
-// PDF carry the table AS SHOWN — the ticked columns, the lines at the level
-// chosen (owner 2026-09-19: 我这页显示什么就要 export 什么).
-// The rows sit on the report's LAYOUT (docs/bugs/0912 — the big groups the
-// owner asked for on 2026-09-07, showroom 费用 / operation 费用 …) — since
-// 2026-09-18 the Cash Flow tree: every top category is In or Out and prints
-// as a section with its own subtotal name, a running subtotal is a bold
-// line, the unassigned groups sit last, then Cash Surplus / (Deficit),
-// Balance b/f and Balance c/f. A category sums its rows per column, every
-// line carries % of its side's total; L1..Ln buttons, the Layout button for
-// whoever may read the statements.
-// ----------------------------------------------------------------------------
-
 import { Fragment, useMemo, useState } from 'react';
 import { Download, Printer } from 'lucide-react';
 import { Button } from '@2990s/design-system';
@@ -44,8 +22,6 @@ const soft: React.CSSProperties = { fontSize: 'var(--fs-12)', color: 'var(--fg-m
 const card: React.CSSProperties = { background: 'var(--c-paper, #fff)', border: '1px solid var(--border-weak, #e3e1da)', borderRadius: 8, padding: 'var(--space-3)' };
 const th: React.CSSProperties = { padding: '6px 10px', fontSize: 'var(--fs-11)', fontWeight: 600, letterSpacing: '0.04em', textTransform: 'uppercase', color: 'var(--fg-muted)', borderBottom: '1px solid var(--border-weak, #e3e1da)', whiteSpace: 'nowrap' };
 const num: React.CSSProperties = { textAlign: 'right', fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' };
-/** Which entries a node's figure opens: an In line the receipts, an Out line
-    the payments, a Net line both — a category whatever its lines carry. */
 const sidesOf = (n: LaidNode): Array<'R' | 'P'> => {
   const flows = new Set<string>();
   const walk = (x: LaidNode): void => { if (x.children.length === 0) flows.add(x.flow ?? 'net'); else x.children.forEach(walk); };
@@ -67,11 +43,8 @@ export const ReceiptsPaymentsTab = () => {
   const [byParty, setByParty] = useState(false);
   const accountsQ = useAccounts();
   const money = useMemo(() => (accountsQ.data?.accounts ?? []).filter((a) => a.acc_money === true && a.is_active), [accountsQ.data]);
-  /* The accounts whose OWN column shows beside Total — none by default. The
-     report itself always covers every money account. */
   const [shown, setShown] = useState<Set<string>>(() => new Set());
   const q = useRpReport(from, to, [], byParty);
-  /* A figure clicked: the rows under it (one, or a whole category's), the column or the total. */
   const [drill, setDrill] = useState<{ sides: Array<'R' | 'P'>; id: string; label: string; rowKeys: string[]; column: string | null } | null>(null);
   const [level, setLevel] = useState<Level>('all');
   const tree = useReportTree(level);
@@ -79,8 +52,6 @@ export const ReceiptsPaymentsTab = () => {
   const [monthly, setMonthly] = useState(false);
   const { can } = useAuth();
   const canArrange = can('scm.payment_voucher.post');
-  /* By month: the Total column, one request per column to the same endpoint
-     (the party toggle applies). */
   const fetchColumn = (col: MonthColumn) => authedFetch<RpReport>(rpReportPath(col.from, col.to, [], byParty));
 
   const toggleColumn = (code: string) => setShown((prev) => {
@@ -97,7 +68,6 @@ export const ReceiptsPaymentsTab = () => {
   const drillRows = useMemo<DrillEntry[]>(() => entries.map((e, idx) => ({ ...e, idx })), [entries]);
   const pick = (node: LaidNode, column: string | null) =>
     setDrill({ sides: sidesOf(node), id: node.id, label: node.label, rowKeys: leafKeys(node), column });
-  /* The levels count inside a side: L1 is the first layer under RECEIPTS / PAYMENTS. */
   const treeDepth = r ? Math.max(0, ...r.layout.tree.map((n) => laidDepth(n.children))) : 0;
   const surplusPer: Record<string, number> = r ? Object.fromEntries(r.columns.map((c) => [c.code, (r.totals.receipts[c.code] ?? 0) - (r.totals.payments[c.code] ?? 0)])) : {};
   const columns = r ? r.columns.filter((c) => shown.has(c.code)) : [];
@@ -167,7 +137,6 @@ export const ReceiptsPaymentsTab = () => {
               <BalanceLine label="Cash Surplus / (Deficit)" columns={columns} per={surplusPer} total={r.totals.receiptsTotalSen - r.totals.paymentsTotalSen} strong />
               <BalanceLine label="Balance b/f" columns={columns} per={r.opening} total={r.totals.openingTotalSen} />
               <BalanceLine label="Balance c/f" columns={columns} per={r.totals.closing} total={r.totals.closingTotalSen} strong />
-              {/* The card money the bank has not received (owner 2026-09-28): the columns cannot carry it, the memo can. */}
               <MemoLine label="Card takings this period (swiped, not yet in the bank)" columns={columns} total={r.card.takingsSen}
                 title={`Every movement on the card-machine clearing accounts (${r.card.codes.join(', ')}) in the period, the settlement module's own aside — counted in the columns only once the acquirer pays it out.`} />
               <MemoLine label="Card money in transit at period end" columns={columns} total={r.card.transitSen}
@@ -231,8 +200,6 @@ const BalanceLine = ({ label, columns, per, total, strong, pct }: { label: strin
   </tr>
 );
 
-/* A memo under the foot: a figure the columns cannot carry — the card money still
-   on its way to the bank (owner 2026-09-28). Italic, soft, in the Total column only. */
 const MemoLine = ({ label, columns, total, title }: { label: string; columns: RpReport['columns']; total: number; title: string }) => (
   <tr title={title} data-memo="card">
     <td style={{ padding: '6px 10px', fontStyle: 'italic', ...soft }}>{label}</td>

@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { collapseSofaLines } from './autocount-sofa-collapse';
 
-/* A DOCUMENT THAT STORES ITS SOFA PIECES AS SEPARATE BOOK LINES (docs/bugs/0909).
- * Rows below are HC-PO-2609-063 and HC-PO-2609-047 as production held them on
- * 2026-09-14, in AutoCount line order (identity fields and Desc2 only). */
 const row = (over: Record<string, unknown>): Record<string, unknown> => ({
   item_group: 'sofa', description: null, qty: 1, unit_price_sen: 0, location: null, delivery_date: null, variants: null, ...over,
 });

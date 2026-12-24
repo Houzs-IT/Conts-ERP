@@ -93,15 +93,8 @@ function PendingRow(props: {
 }) {
   const { row, onAssign, busy } = props;
   const [pick, setPick] = useState<string>('');
-  /* The SAME options the salesperson saw, resolved for THIS order's date — not
-     today's. An order from last week must be settled against the fairs that were
-     running last week, or the screen offers an attribution that is wrong by
-     construction. */
   const optionsQ = useFairOptions(row.so_date);
   const options = [...(optionsQ.data?.running ?? []), ...(optionsQ.data?.earlier ?? [])];
-  /* Only fairs at the venue the order already records. The place is evidence
-     from the floor; this screen decides WHICH BOOTH, never where the sale
-     happened. */
   const atVenue = options.filter(
     (o) => o.venue.trim().toLowerCase() === (row.venue ?? '').trim().toLowerCase(),
   );
@@ -123,8 +116,6 @@ function PendingRow(props: {
           {atVenue.length === 0 ? 'No fair at that place on that date' : '— choose a fair —'}
         </option>
         {atVenue.map((o) => (
-          /* One row can cover several brand booths. Offer each project id, since
-             the point of this screen is choosing between them. */
           o.projectIds.map((id) => (
             <option key={`${o.key}:${id}`} value={String(id)}>{`${fairLabel(o)} #${id}`}</option>
           ))

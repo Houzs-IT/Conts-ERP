@@ -3,11 +3,6 @@ import { isOnTask } from '../../../../_lib/taskCleaners';
 import { requireSession, isFieldRole } from '../../../../_lib/auth';
 import { cleanStage } from '../../../../_lib/media';
 
-/** GET /api/housekeeping/tasks/:id/photos — the proof-of-delivery gallery for one
- *  clean. Lists the photos and videos uploaded through POST /api/tasks/:id/photos (R2, binding
- *  MEDIA), newest first, each with a /api/documents/:id/download URL to render.
- *  Upload stays on the shared tasks endpoint; this is the read side the POD gallery
- *  and the completion proof both use. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

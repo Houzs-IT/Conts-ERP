@@ -4,7 +4,6 @@ r = await call('GET', '/api/analytics?range=3m'); check('analytics 3m', r.status
 r = await call('GET', '/api/analytics?range=ytd'); check('analytics ytd', r.status === 200 && r.json.points.length === 9, r.text.slice(0, 200));
 r = await call('GET', '/api/analytics?range=9y'); check('analytics bad range 422', r.status === 422, r.text);
 r = await call('GET', '/api/analytics?range=3m', undefined, 'housekeeper'); check('analytics field role 403', r.status === 403, r.text);
-// expenses
 r = await call('GET', '/api/finance/expenses'); check('expenses list has locked + sentPeriods', r.status === 200 && r.json.data.every(e => 'locked' in e && e.unitNumber) && Array.isArray(r.json.sentPeriods), r.text.slice(0, 250));
 const before = r.json.data.length;
 r = await call('POST', '/api/expenses', { unitId: '#B-08-11', propertyName: 'Arcoris', category: 'internet', amount: 12900, incurredOn: '2026-09-10', description: 'Internet Sep', reference: 'INV-1', receiptDocumentId: await receiptFor() }); check('expense create (unit number)', r.status === 201, r.text); const eid = r.json?.id;
@@ -13,7 +12,6 @@ r = await call('POST', '/api/expenses', { unitId: '#B-08-11', category: 'water',
 r = await call('POST', '/api/expenses', { unitId: '#B-08-11', category: 'water', amount: 4500, incurredOn: '2026-09-10' }, 'housekeeper'); check('field role 403', r.status === 403, r.text);
 r = await call('PATCH', `/api/expenses/${eid}`, { amount: 13900, description: 'Internet Sep (corrected)' }); check('expense patch', r.status === 200, r.text);
 r = await call('GET', '/api/expenses/report?period=2026-09'); check('expense report csv', r.status === 200 && r.text.includes('Filters applied') && r.text.includes('Internet Sep'), r.text.slice(0, 200));
-// statements
 r = await call('POST', '/api/statements/generate', { period: '2026-09' }); check('generate 2026-09', r.status === 202 && r.json.count >= 1, r.text);
 const gen = r.json.count;
 r = await call('GET', '/api/statements?period=all&pageSize=500'); const rows = r.json.data.filter(x => x.period === '2026-09'); check('statements have period', rows.length === gen && rows.every(x => x.state === 'provisional'), JSON.stringify(rows.slice(0, 1)));

@@ -55,8 +55,6 @@ const amend = (over: Partial<AmendmentLineRow>): AmendmentLineRow => ({
   cur_item_code: null, cur_description: null, cur_qty: null, cur_total_sen: null, product_name: null, ...over,
 });
 
-/* What the PO tab's "Save & post to VO" sends for an edit that costs nothing: the line's own price and qty, a new
-   colour and remark. The VO must still read as a record of what moved. */
 describe("a VO raised from a PO tab edit", () => {
   it("a colour and remark change is recorded at no money, with the words of the change", () => {
     const v = amendmentLineChange(amend({

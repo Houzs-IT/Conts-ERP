@@ -16,40 +16,24 @@
 //   normal    everything else.
 import type { CatalogEntry, DeleteOnlyWhen, DeleteScan, KeepLines, Tier, WriteMethod } from "./types";
 
-/* ---------- no delete, ever (owner rule, 15 Dec 2026) ---------- */
-
-/** Words in an address (or an action value) that mean taking something away. "cancel", "void", "reverse" and
- *  "deactivate" are not deletes: they keep the record. Keep in step with Property OS functions/_lib/mcpCatalog.ts. */
 export const DELETE_WORD = /^(delete|deletes|deleted|remove|removes|removed|removal|destroy|purge|trash|trashed|hide|hidden|archive|archived|erase|wipe|discard|prune|cleanup|scrap|drop|merge|dedupe|dedup|revoke)$/i;
 export const NO_DELETE_REASON = "delete, remove, hide or archive: the AI connector never deletes anything (owner rule, 15 Dec 2026); no switch or setting turns it on";
 export const ROWS_DELETE_REASON = "it deletes rows (DELETE FROM, a soft delete or a stored file, in the handler or a helper it calls): the AI connector never deletes anything (owner rule, 15 Dec 2026)";
 
-/** An address segment's words: split at "-", "_", "." and camelCase, ALLCAPS runs too (bulkDelete, bulkDELETE,
- *  DELETEAll -> bulk, delete / delete, all). */
 const segWords = (seg: string): string[] =>
   seg.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2").split(/[-_.\s]+/).filter(Boolean);
-/** The roots of a delete inside a run-together word or another form of it ("deleteall", "bulkremove", "softdelete",
- *  "deletion", "archival", "unitdelete", "undoremove"). */
 const DELETE_ROOT = /(delet|remov|destroy|destruct|purg|trash|archiv|erase|erasure|wipe|discard)/i;
-/** The way back, not a delete: only these exact words (a known list, not "starts with un"). Keep in step with
- *  functions/_lib/mcpCatalog.ts in Property OS. */
 const UNDO_WORD = /^(unarchive|unarchived|unhide|unhidden|undelete|undeleted|undo|unremove|unremoved)$/i;
 const saysDeleteWord = (w: string): boolean => DELETE_WORD.test(w) || (!UNDO_WORD.test(w) && DELETE_ROOT.test(w));
 const pathWords = (p: string): string[] =>
   p.split("?")[0].split("/").filter((s) => s && !s.startsWith(":") && s !== "*").flatMap(segWords);
-/** Every HTTP DELETE, and any route whose path says delete, remove, destroy, purge, trash, hide, archive (DELETE_WORD,
- *  or a delete root inside a run-together word). */
 export function isDeleteRoute(method: string, path: string): boolean {
   return method.toUpperCase() === "DELETE" || pathWords(path).some(saysDeleteWord);
 }
-/** Body keys that name the action a write takes ({ action: "delete" }, { mode: "remove" }, { status: "archived" }). */
 const ACTION_WORD = /^(action|actions|op|ops|operation|operations|intent|do|verb|mode|type|kind|command|cmd|method|status|state)$/i;
-/** A key names the action when one of its words does (statusCode, actionKind). */
 const ACTION_KEY = { test: (k: string): boolean => segWords(k).some((w) => ACTION_WORD.test(w)) };
 const saysDelete = (v: string): boolean => segWords(v).some(saysDeleteWord);
-/** A flag that turns a delete on: true, 1, "true", "yes", "y", "on". */
 const flagOn = (v: unknown): boolean => v === true || v === 1 || (typeof v === "string" && /^(true|yes|y|on|1)$/i.test(v.trim()));
-/** A soft-delete stamp set to something ({ deleted_at: "2026-12-15" }, { archivedAt: "now" }). */
 const STAMP_KEY = /^(deleted|archived|trashed|hidden|removed)_?at$/i;
 /** Whether a write's body asks for a delete, at any depth (nested objects and arrays), case-insensitive: an action key
  *  whose value says delete ({ op: "deleteAll" }), a delete-word key set on ({ delete: true }, { remove: "Y" }), or a
@@ -68,19 +52,14 @@ export function isDeleteAction(body: unknown, depth = 0): boolean {
   return false;
 }
 
-/** A reviewed place where deleting is not a delete of anything anyone keeps, with the reason. Only two kinds count. */
 export interface DeleteAllow {
   tables: readonly string[];
   soft?: boolean;
   why: "own lines" | "internal recompute";
   reason: string;
-  /** Route allowances only: the lists of lines the edit replaces, each checked so none is dropped. */
   keepLines?: readonly KeepLines[];
-  /** Route allowances only: offered only while the record is in this state. */
   onlyWhen?: DeleteOnlyWhen;
 }
-
-/* ---------- keep every line (a dropped line is a delete) ---------- */
 
 const pick = (rec: unknown, key: string): unknown => {
   if (!rec || typeof rec !== "object" || Array.isArray(rec)) return undefined;
@@ -103,8 +82,6 @@ const lineKey = (l: unknown, keys: readonly string[]): string | null => {
   return null;
 };
 const DEFAULT_KEYS = ["id"];
-/** Null when a proposal keeps every line the record has now and the record is in the state its allowance needs; else
- *  why not. A list that is sent must be a list, and the record read before must have that list to compare with. */
 export function keepLinesRefusal(e: Pick<CatalogEntry, "keepLines" | "deleteOnlyWhen">, body: unknown, before: unknown): string | null {
   if (!e.keepLines?.length && !e.deleteOnlyWhen) return null;
   if (before === null || before === undefined) return "it rewrites the record's own lines, and the record could not be read to check that none is dropped (a dropped line is a delete)";
@@ -116,7 +93,6 @@ export function keepLinesRefusal(e: Pick<CatalogEntry, "keepLines" | "deleteOnly
   const b: Record<string, unknown> = body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
   for (const kl of e.keepLines ?? []) {
     if (!(kl.body in b)) {
-      // A list the handler replaces even when it is left out: leaving it out drops every line (review of #1768).
       if (kl.required) return `${kl.body} must be sent, every line the record has now: without it the record's lines are all replaced by none (a dropped line is a delete)`;
       continue;
     }
@@ -169,24 +145,15 @@ export function deleteScanVerdict(
 }
 
 export interface TierRules {
-  /** Paths never offered, by prefix, with the reason. */
   excludedPrefixes: ReadonlyArray<readonly [string, string]>;
-  /** Modules where every write is high (money, people and access). */
   highModules: readonly string[];
-  /** Paths where every write is high, by prefix, with the reason (outside sends, broadcasts). */
   highPrefixes: ReadonlyArray<readonly [string, string]>;
-  /** Per-route decisions after review ("METHOD /path" -> tier and reason). */
   overrides: Readonly<Record<string, { tier: Tier; reason?: string }>>;
-  /** When given, the ONLY routes that may be normal ("METHOD /path", reviewed one by one as low risk); every other
-   *  route that is not excluded is high. A new route therefore starts high until someone reviews it. */
   normalAllow?: ReadonlySet<string>;
 }
 
-/** Segments that mark internal maintenance / dev / sync (never through the connector). */
 export const INTERNAL_SEGMENT = /^(seed|seeds|test|tests|dev|debug|backfill|backfills|recompute.*|resync.*|sync.*|run-.*|cron|drain|reindex|repair.*|migrate.*|rebuild.*|refresh-all|self-heal|warm.*)$/i;
-/** POST / PUT on these segments upload a file (files are handled separately). */
 export const UPLOAD_SEGMENT = /^(scan-.*|upload|uploads|upload-url|presign|attachments?|photos?|files?|media|media-upload|thumb|logo|signature|slip|images?|scan|import|line-import)$/i;
-/** Segments of a high-risk action. */
 export const HIGH_SEGMENT =
   /^(approve.*|approval|reject.*|confirm.*|unconfirm.*|supplier-confirm|adjust.*|adjustments?|receive|receives|received|receipt|post-.*|.*-link|status|credit|release|revert|submit|apply|override|cost-anchor|cost-rates|cancel.*|void.*|reverse.*|reversal.*|archive.*|delete.*|remove.*|revoke.*|purge|wipe|write-?off|refund.*|pay|pays|payments?|payouts?|settle.*|invoice.*|bill.*|deposit.*|price.*|pricing|commission.*|payroll|salary|salaries|claims?|post|unpost|allocate.*|knock-?off|reset.*|password.*|pin|totp|permissions?|roles?|access|api-?keys?|tokens?|impersonate|send.*|email.*|whatsapp|sms|notify|broadcast|remind.*|blast|bulk.*|mass.*|push-.*|publish|outbox|autocount.*|e-?invoice.*|lhdn|submit-to-.*|track-link|survey-token|share.*|.*-share|portal-link|public-link)$/i;
 
@@ -195,7 +162,6 @@ export function classifyRoute(
   rules: TierRules,
 ): { tier: Tier; reason?: string } {
   const key = `${r.method} ${r.path}`;
-  // No delete, ever: before the per-route overrides, which can never lift it.
   if (isDeleteRoute(r.method, r.path)) return { tier: "excluded", reason: NO_DELETE_REASON };
   const o = rules.overrides[key] as { tier: Tier; reason?: string } | undefined;
   if (o) return o;

@@ -1,10 +1,7 @@
-// node --test src/lib/airbnbConfirm.test.mjs. Airbnb reconciliation step 2: what confirming a reservation changes
-// (chew, 11 Nov 2026): the reservation's guest total for Airbnb's net, and the owner's share for final months.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { adjustmentText, bulkEligible, checkIncomeType, incomeKey, netOf, openMonthFrom, ownerShareOfChange, planLine, splitNet, stayMonths, undoProblem } from '../../functions/_lib/airbnbConfirm.ts';
 
-// HMQFZYBTXQ, S-30-12: guest total RM 281.96, Airbnb's fee RM 44.25, so RM 237.71 net; Airbnb paid RM 297.66.
 const stay = (over = {}) => ({ id: 'r1', unitId: 'u1', checkIn: '2026-10-26', checkOut: '2026-10-30', state: 'checked_out', gross: 28_196, fee: 4_425, ...over });
 const none = () => new Set();
 const oct = () => new Set(['2026-10']);
@@ -26,14 +23,11 @@ test('a new net is shared over a code’s units by their nets now, to the sen', 
 test('the owner’s share of a change, for final months only, by the owner’s percentage', () => {
   assert.deepEqual(ownerShareOfChange(5_995, stay(), oct(), pct70), { sen: 4_197, months: ['2026-10'] });
   assert.deepEqual(ownerShareOfChange(5_995, stay(), none(), pct70), { sen: 0, months: [] });
-  // Fixed rent, master lease, long-term let: the owner's income does not follow the stay.
   assert.deepEqual(ownerShareOfChange(5_995, stay(), oct(), () => null), { sen: 0, months: [] });
-  // Before Oct 2026 statements read collected revenue, so a change to the net gives nothing there.
   assert.deepEqual(ownerShareOfChange(5_995, stay({ checkIn: '2026-09-26', checkOut: '2026-09-30' }), new Set(['2026-09']), pct70), { sen: 0, months: [] });
 });
 
 test('a stay over two months: only the final month’s nights', () => {
-  // 29 Oct to 2 Nov: 3 nights in October, 1 in November; October final.
   const s = stay({ checkIn: '2026-10-29', checkOut: '2026-11-02' });
   assert.deepEqual(ownerShareOfChange(4_000, s, oct(), pct70), { sen: 2_100, months: ['2026-10'] });
   assert.deepEqual(ownerShareOfChange(4_000, s, new Set(['2026-10', '2026-11']), pct70), { sen: 2_800, months: ['2026-10', '2026-11'] });
@@ -91,7 +85,6 @@ test('the open month a final month’s share goes on', () => {
 
 test('nothing to set, and a stay before Oct 2026, are refused', () => {
   assert.equal(planLine({ code: 'HMNEG', action: 'set_amount', newAmount: -500 }, [stay()], '2026-11-11', none, pct70).ok, false);
-  // 29 Sep to 2 Oct: September's statement read the money collected, which a cancellation would take off whole.
   const sep = planLine({ code: 'HMSEP', action: 'cancel', newAmount: 0 }, [stay({ checkIn: '2026-09-29', checkOut: '2026-10-02' })], '2026-11-11', none, pct70);
   assert.equal(sep.ok, false);
   assert.match(sep.message, /nights before Oct 2026/);
@@ -107,7 +100,6 @@ test('only lines that just record company income are confirmed together; R10 one
   assert.equal(incomeKey({ txnIds: ['t1', 't2'] }), 't1,t2');
 });
 
-// chew's types, 11 Nov 2026: Additional charge (Early check-in / late checkout, Pickup, Others), Compensation, AirCover…
 const types = [
   { id: 'add', parentId: null, name: 'Additional charge', active: true },
   { id: 'early', parentId: 'add', name: 'Early check-in / late checkout', active: true },
@@ -151,8 +143,6 @@ test('undo: refused once the reservation moved on, a statement with the change i
 });
 
 test('a confirmed change on a final month is posted past a month whose O2 is locked', () => {
-  // October is final, so the owner's share of the change goes on the next open month; November's O2 is locked for the
-  // unit (owner statement close), so that is December.
   const novO2 = () => new Set(['2026-11']);
   const p = planLine({ code: 'HMQFZYBTXQ', action: 'set_amount', newAmount: 29_766 }, [stay()], '2026-11-11', oct, pct70, none, novO2);
   assert.deepEqual(p.shares, [{ unitId: 'u1', reservationId: 'r1', sen: 4_197, months: ['2026-10'], onMonth: '2026-12' }]);

@@ -2,8 +2,6 @@ import { radius, text } from '../theme';
 import { RowsSkeleton } from './Loading';
 import { Button } from './Button';
 
-/** Shown above content that failed to refresh. The stale figures stay visible —
- *  blanking a screen the user was reading is worse than a labelled staleness. */
 export function StaleBanner({ message, onRetry }: { message: string; onRetry: () => void }) {
   return (
     <div role="status" style={{
@@ -17,7 +15,6 @@ export function StaleBanner({ message, onRetry }: { message: string; onRetry: ()
   );
 }
 
-/** Skeleton rows for a list that has never loaded: the same rows DataTable draws (Loading.tsx), without its header. */
 export function TableSkeleton({ rows = 5, cols = 5 }: { rows?: number; cols?: number }) {
   return <RowsSkeleton rows={rows} cols={cols} header={false} />;
 }

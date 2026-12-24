@@ -6,15 +6,6 @@ import { useToast } from '../components/Toast';
 import { api, errorMessage } from '../lib/api';
 import { dateTimeShort, plural } from '../lib/format';
 
-/**
- * System > AI Connector > "Morning brief & urgent alerts by email" (AI Connector round 4d, owner 26 Nov 2026). Each
- * person opts in for themselves (off by default): the brief's time (Malaysia time, on the half hour), weekdays or every
- * day, and urgent alerts. The alert rules are shown read-only; they live in one place on the server
- * (functions/_lib/mcpProactive.ts PROACTIVE_CONFIG). Everything is built AS the person, so an email only ever shows what
- * their own ERP access allows. Preview builds the brief here without sending it; "Send me a test brief" emails it to
- * the person's own address, at most once per 10 minutes.
- */
-
 type Sub = { briefEnabled: boolean; briefTime: string; briefDays: 'weekdays' | 'daily'; alertsEnabled: boolean };
 type Sent = { at: string; kind: string; items: number; status: string; note: string };
 type Settings = { allowed: boolean; email: string; saved: boolean; subscription: Sub; thresholds: { label: string; value: string }[]; schedule: string; recent: Sent[] };

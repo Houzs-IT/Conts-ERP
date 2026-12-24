@@ -1,4 +1,3 @@
-// Refusals that send only a code (audit 20 Nov 2026, item 15) used to read "Some of the details weren't accepted".
 import { describe, expect, test } from "vitest";
 import { codeToWords, humanApiError } from "./authed-fetch";
 

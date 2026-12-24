@@ -18,24 +18,16 @@ function pushRecent(id: string) {
 }
 
 const code = (u: RosterUnit) => u.unitCode || u.unitNumber;
-/** "2 bed · 2 bath", "Studio · 1 bath". */
 export function bedBath(u: Pick<RosterUnit, 'bedrooms' | 'bathrooms'>): string {
   const bed = u.bedrooms == null ? null : u.bedrooms === 0 ? 'Studio' : `${u.bedrooms} bed`;
   const bath = u.bathrooms == null ? null : `${u.bathrooms} bath`;
   return [bed, bath].filter(Boolean).join(' · ');
 }
-/** "C13-13A · Agile · 2 bed · 2 bath": the line a unit reads as everywhere a unit is picked. */
 export const unitLine = (u: RosterUnit) => [code(u), u.propertyName, bedBath(u)].filter(Boolean).join(' · ');
 
 interface Row { u: RosterUnit; group: string; pinned?: boolean }
-/** A choice that is not a unit (e.g. External), always listed first above the buildings. */
 export interface PinnedChoice { id: string; label: string }
 
-/**
- * The one unit picker (owner, 11 Oct 2026, request M2): the units grouped by building under sticky headings, each
- * read as "C13-13A · Agile · 2 bed · 2 bath", the last few picked on this device first, and a search on building and
- * unit together ("agile 13a"). Keyboard: type to search, arrows to move, Enter to pick, Escape to close.
- */
 export function UnitPicker({ units, value, onChange, label = 'Unit', placeholder = 'Search building or unit', disabled, error, autoFocus, pinned }: {
   units: RosterUnit[]; value: string; onChange: (id: string) => void; label?: string; placeholder?: string; disabled?: boolean; error?: string; autoFocus?: boolean;
   pinned?: PinnedChoice;
@@ -54,7 +46,6 @@ export function UnitPicker({ units, value, onChange, label = 'Unit', placeholder
     const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const hit = (u: RosterUnit) => {
       const hay = `${u.propertyName} ${code(u)} ${u.unitNumber}`.toLowerCase();
-      // Every word must match somewhere; "c1313a" also matches "C13-13A".
       return words.every(w => hay.includes(w) || hay.replace(/[^a-z0-9]/g, '').includes(w.replace(/[^a-z0-9]/g, '')));
     };
     const sorted = [...units].filter(hit).sort((a, b) =>
@@ -70,7 +61,6 @@ export function UnitPicker({ units, value, onChange, label = 'Unit', placeholder
     setActive(Math.max(0, rows.findIndex(r => r.u.id === value)));
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setActive(0); }, [q]);
-  // Keep the highlighted unit in view below the sticky heading.
   useEffect(() => {
     if (!open) return;
     list.current?.querySelector<HTMLElement>(`[data-i="${active}"]`)?.scrollIntoView({ block: 'nearest' });
@@ -93,7 +83,6 @@ export function UnitPicker({ units, value, onChange, label = 'Unit', placeholder
     else if (e.key === 'Tab') { setOpen(false); setQ(''); trigger.current?.focus(); }
   }
 
-  // Grouped for sticky headings: a run of rows under each building (or Recent).
   const groups: { name: string; rows: { r: Row; i: number }[] }[] = [];
   rows.forEach((r, i) => {
     const last = groups[groups.length - 1];
@@ -118,7 +107,6 @@ export function UnitPicker({ units, value, onChange, label = 'Unit', placeholder
           : <span className="flex-1 min-w-0 truncate text-muted-ink">Pick the unit</span>}
         <Icon name="ChevronDown" size="sm" color="var(--color-muted-ink)" />
       </button>
-      {/* Drawn on top of the page, so the dialog it sits in cannot cut the list off. */}
       <Floating anchor={trigger} open={open} onClose={() => { setOpen(false); setQ(''); }} label={label}
         width={Math.max(trigger.current?.offsetWidth ?? 0, 280)}>
           <div className="flex items-center gap-2 px-3 h-11 [border-bottom:1px_solid_var(--color-line-soft)]">

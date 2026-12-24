@@ -31,8 +31,6 @@ export type SoHeaderFieldPolicy = {
   reason: string;
 };
 
-/* MIRROR of the backend table — column / payloadKey / label / cls must match
-   row-for-row and in order. `reason` is prose and is NOT drift-tested. */
 export const SO_HEADER_FIELD_POLICY: readonly SoHeaderFieldPolicy[] = [
   {
     column: 'processing_date',
@@ -76,8 +74,6 @@ export const SO_HEADER_FIELD_POLICY: readonly SoHeaderFieldPolicy[] = [
     cls: 'CONTROLLED',
     reason: 'Same as Postcode: part of the PO delivery destination.',
   },
-  /* Two-lane rework phase 2 (owner 2026-07-27): the delivery-address block +
-     disposal note are Logistics-approved amendment fields (DELIVERY lane). */
   {
     column: 'address1',
     payloadKey: 'address1',
@@ -134,9 +130,6 @@ export const SO_HEADER_FIELD_POLICY: readonly SoHeaderFieldPolicy[] = [
     cls: 'CONTROLLED',
     reason: 'The disposal add-on — changes the delivery job. Logistics\' own Delivery Planning drawer still writes it directly (they are the lane approver).',
   },
-  /* Customer info (owner 2026-08-21) — name / phone / email join CONTROLLED and
-     ride the DELIVERY lane. Partial reversal of the 2026-07-17 "contact details
-     stay free" ruling; emergency contacts / customer type / note remain FREE. */
   {
     column: 'debtor_name',
     payloadKey: 'debtorName',
@@ -160,16 +153,12 @@ export const SO_HEADER_FIELD_POLICY: readonly SoHeaderFieldPolicy[] = [
   },
 ];
 
-/** payloadKeys an amendment may carry, in table order. */
 export const soAmendableHeaderKeys = (): string[] =>
   SO_HEADER_FIELD_POLICY.filter((f) => f.cls === 'CONTROLLED').map((f) => f.payloadKey);
 
-/** Columns the server freezes on a processing-locked header PATCH. */
 export const soProcessingLockColumns = (): Set<string> =>
   new Set(SO_HEADER_FIELD_POLICY.map((f) => f.column));
 
-/** Classify a payload key. 'FREE' for anything absent from the table — the
-    documented default, not a lookup miss. */
 export const soHeaderFieldClass = (payloadKey: string): SoFieldClass => {
   const hit = SO_HEADER_FIELD_POLICY.find((f) => f.payloadKey === payloadKey);
   return hit ? hit.cls : 'FREE';
@@ -205,25 +194,15 @@ export type PaymentMutationKind = 'ADD' | 'EDIT' | 'DELETE';
 
 export type PaymentRowMutability = {
   mutable: boolean;
-  /** Plain-language reason when it may not — shown verbatim. null when it may. */
   problem: string | null;
-  /** WHY it may, when it may — null when it may not. 'amend' means the amend
-      right opened the door, so the client must ask for a reason first. */
   via: PaymentChangeVia;
 };
 
 export type PaymentChangeVia = 'draft' | 'same_day' | 'amend' | null;
 
-/** WHAT has already reconciled a payment, when something has. Three kinds,
-    because there are three genuinely different places the books can have
-    closed over it, and an operator told only "it is reconciled" cannot go and
-    look at the one that did. */
 export type PaymentReconciledBy =
-  /** Matched into a merchant settlement report — its fee is booked. */
   | { kind: 'merchant'; on: string }
-  /** Its journal entry has been claimed by a movement on a bank statement. */
   | { kind: 'bank'; jeNo: string }
-  /** Its month on that account has been closed and reported. */
   | { kind: 'month'; accountCode: string; month: string };
 
 export type PaymentAmendContext = {
@@ -236,16 +215,7 @@ export type PaymentAmendContext = {
   reconciled?: PaymentReconciledBy | null;
 };
 
-/** Why a reconciled payment is closed, naming the reconciliation so it can be
-    found, and saying what to do instead. Same constraints as the message
-    below: plain language, no braces, no error codes, short enough to survive
-    the client's humanApiError sentence filter. */
 export const paymentReconciledMessage = (by: PaymentReconciledBy): string => {
-  /* UNDER 200 CHARACTERS WITH THE DATE, ENTRY OR ACCOUNT INSIDE — the client's
-     sentence filter (authed-fetch.ts, isPlain) drops anything longer, and at
-     209–219 all three of these were dropped and the operator saw the generic
-     "That clashes with something already in the system" (docs/bugs/0821).
-     Each names what to undo first, because that IS the way to change it. */
   const what =
     by.kind === 'merchant' ? `it was confirmed on a merchant settlement report on ${by.on}. Undo that confirmation first`
     : by.kind === 'bank' ? `its entry ${by.jeNo} is matched on a bank statement. Undo that bank match first`
@@ -253,7 +223,6 @@ export const paymentReconciledMessage = (by: PaymentReconciledBy): string => {
   return `This payment is locked: ${what}, or record a new payment.`;
 };
 
-/** Why the control is gone. Operators must be told, not left guessing. */
 export const PAYMENT_WINDOW_CLOSED_MESSAGE =
   'This payment can only be changed or removed on the day it was keyed in. That day has passed, '
   + 'so it is now locked. Record a new payment instead, or ask Finance to adjust it.';
@@ -290,13 +259,3 @@ export const paymentRowMutable = (
   };
 };
 
-/* ── Delivery-address staleness — NARROWED 2026-07-27 ──────────────────────
-   The address block (address1-4 + ship/bill/install-to) is now CONTROLLED
-   (owner two-lane spec, rows above): a street/unit change on a locked SO moves
-   by Logistics-approved amendment, so the person who plans trips is the person
-   who signs the change. What this still does NOT do is re-plan an
-   already-SCHEDULED trip when the amendment applies — the trip holds its own
-   stop. The Logistics approver is at least now IN the loop by construction;
-   re-planning after applying remains a by-hand step. Surfacing a
-   scheduled-trip flag on the SO header (delivery-planning already knows; the
-   SO does not ask) is still the proper close, reported for the owner. */

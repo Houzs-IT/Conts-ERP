@@ -1,36 +1,3 @@
-// ----------------------------------------------------------------------------
-// pv-refund — the Customer Refund voucher (owner 2026-09-07: 按 1、2、3 的顺序做).
-//
-// A refund is the SAME paper as a payment voucher — money leaves a bank or
-// the drawer through Draft → Prepared → Checked → Approved, with attachments,
-// print, batch and audit — with the customer where the supplier would be:
-//
-//     Dr 300-0000 (AR, that customer)   the refund
-//         Cr bank / cash                the refund
-//
-// which offsets the Cr AR the customer's own payment booked (SOPAY / SIPAY).
-// Purpose CUSTOMER_REFUND (mig 20260907T1700); the source document and the
-// customer ride the header (mig 20260907T1705). The formal number mints on
-// its own series — {co}{letter}RF-YYMM-NNN, cash {co}CRF — at CHECKED, the
-// way a PV takes {letter}PV (his word: 用 rf).
-//
-// 认单为主 — the operator names the document, not the customer: the Sales
-// Order (any status — a deposit is a Cr AR with no revenue against it, so the
-// refund simply nets it) or the Sales Invoice, which must be CANCELLED (its
-// revenue reversed) — a live invoice refunded would leave the customer owing
-// again, and the paper for THAT is the credit note, which is not built yet.
-//
-// THE HEADROOM IS WHAT THIS LEDGER BOOKED. Only payments that reached the
-// journal count (SOPAY / SIPAY, not reversed): an `imported` row or a
-// migrated invoice's payment lives in AutoCount's book, and refunding it here
-// would Dr an AR this ledger never credited. Every non-cancelled refund
-// voucher already on the document — draft or posted — is spoken for, the way
-// a draft AP Payment reserves its invoice (docs/bugs/0653).
-//
-// Route-file budget: payment-vouchers.ts sits at its size ceiling, so every
-// refund rule lives here; the route file holds one-line hooks.
-// ----------------------------------------------------------------------------
-
 import { requireActiveCompanyId, scopeToCompanyId } from './companyScope';
 import { resolveRoles } from '../../acc/rules';
 import { resolveDebtorRoles } from '../../conts/parties';
@@ -49,7 +16,6 @@ export type RefundPayment = {
   method: string;
   provider: string | null;
   amountSen: number;
-  /** Reached this ledger (an active SOPAY / SIPAY journal) — only these count. */
   booked: boolean;
 };
 
@@ -61,17 +27,11 @@ export type RefundSource = {
   status: string | null;
   customer: { name: string | null; phone: string | null; customerId: string | null; debtorCode: string | null };
   payments: RefundPayment[];
-  /** Money this ledger booked for the document (the refundable base). */
   bookedSen: number;
-  /** Every non-cancelled refund voucher on the document, draft or posted. */
   refunds: RefundVoucherRow[];
   refundedSen: number;
-  /** Money already moved to other orders (docs/bugs/0927) — spoken for, like a voucher. */
   convertedSen: number;
   refundableSen: number;
-  /** Deposit invoices still standing on the order (none closed them), and
-      what is left on them after earlier refunds — posting the refund raises
-      a credit note against them (docs/bugs/0860). Zero on an invoice refund. */
   deposits: { count: number; standingSen: number };
   eligible: boolean;
   reason: string | null;
@@ -82,9 +42,6 @@ const normType = (raw: unknown): RefundSourceType | null => {
   return v === 'SO' || v === 'SI' ? v : null;
 };
 
-/** Which payment ids carry an ACTIVE journal of the given source type — for
-    an order, the transfer a converted row booked counts as its booking too
-    (docs/bugs/0927): money moved onto this order is refundable from it. */
 async function bookedIds(sb: any, companyId: number, sourceType: 'SOPAY' | 'SIPAY', ids: string[]): Promise<{ ok: true; ids: Set<string> } | { ok: false; reason: string }> {
   const out = new Set<string>();
   if (ids.length === 0) return { ok: true, ids: out };
@@ -96,7 +53,6 @@ async function bookedIds(sb: any, companyId: number, sourceType: 'SOPAY' | 'SIPA
   return { ok: true, ids: out };
 }
 
-/** Every non-cancelled refund voucher already raised on the document. */
 async function refundsOn(sb: any, companyId: number, docNo: string, excludePvId: string | null): Promise<{ ok: true; rows: RefundVoucherRow[] } | { ok: false; reason: string }> {
   const { data, error } = await sb.from('payment_vouchers')
     .select('id, pv_number, status, voucher_date, total_sen')
@@ -108,11 +64,6 @@ async function refundsOn(sb: any, companyId: number, docNo: string, excludePvId:
   return { ok: true, rows };
 }
 
-/**
- * The document, its customer, what it collected and what may still be
- * refunded. `excludePvId` leaves one voucher out of the reserved sum — the
- * one being edited.
- */
 export async function loadRefundSource(
   sb: any,
   companyId: number,
@@ -142,7 +93,6 @@ export async function loadRefundSource(
     const { data: pays, error: pErr } = await sb.from('mfg_sales_order_payments')
       .select('id, paid_at, method, merchant_provider, amount_sen').eq('so_doc_no', docNo).order('paid_at');
     if (pErr) return { ok: false, status: 500, error: 'load_failed', message: pErr.message };
-    /* A mirror row (money that left, negative; lib/so-payment-row.ts) is not money in. */
     const rows = ((pays ?? []) as Array<{ id: string; paid_at: string | null; method: string; merchant_provider: string | null; amount_sen: number }>).filter((r) => Number(r.amount_sen ?? 0) >= 0);
     const booked = await bookedIds(sb, companyId, 'SOPAY', rows.map((r) => String(r.id)));
     if (!booked.ok) return { ok: false, status: 500, error: 'load_failed', message: booked.reason };
@@ -209,7 +159,6 @@ export async function loadRefundSource(
   };
 }
 
-/* ── GET /payment-vouchers/refund-source?type=SO&docNo=… ─────────────────── */
 export const refundSourceHandler = async (c: any): Promise<Response> => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
@@ -269,14 +218,11 @@ export async function refundCreateGuard(
       refund_source_doc_no: s.docNo,
       customer_id: s.customer.customerId,
       debtor_code: s.customer.debtorCode,
-      /* The payee IS the customer — from the document, never retyped. */
       payee_name: s.customer.name ?? String(body.payeeName ?? '').trim(),
     },
   };
 }
 
-/** The refund's own control (roles.AR) — what the typing-time control lock
-    exempts, the way a supplier payment's own AP control is exempt. */
 export async function refundOwnControl(sb: any, companyId: number | null | undefined): Promise<string | null> {
   if (companyId == null) return null;
   return (await resolveRoles(sb, companyId)).AR;
@@ -325,12 +271,6 @@ export async function bookRefundCredit(
   }
 }
 
-/**
- * The deposit-invoice half of a POSTED refund (docs/bugs/0860): what the
- * route hands acc/deposit-refunds, or null when there is nothing to credit
- * — an invoice refund, no document, no company. Composed here so the route
- * file keeps its one-line hook.
- */
 export const refundHookInput = (
   pv: {
     id: string; pv_number: string; voucher_date: string; company_id: number | null; purpose: unknown;

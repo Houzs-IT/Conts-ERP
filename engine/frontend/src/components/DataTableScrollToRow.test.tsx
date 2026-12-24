@@ -2,10 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render } from "@testing-library/react";
 import { DataTable, type Column } from "./DataTable";
 
-/* Conts (2026-10-26): coming back to the Suppliers list scrolls to the supplier you opened. The app scrolls
-   inside its <main> panel, not the window, so a row not drawn yet must be brought near through that panel;
-   scrolling the window did nothing and the row was never found. */
-
 type Row = { id: string };
 const columns: Column<Row>[] = [{ key: "id", label: "Id", render: (r) => r.id, getValue: (r) => r.id }];
 const rows: Row[] = Array.from({ length: 100 }, (_, i) => ({ id: String(i) }));
@@ -46,8 +42,6 @@ describe("DataTable scroll to a row that is not drawn yet", () => {
   });
 });
 
-/* Chrome 156 made scrollIntoView return a Promise. The effect returned it as its cleanup, so leaving the
-   Suppliers list after Back crashed with "l is not a function" (prod client_errors, 20 Nov 2026). */
 describe("DataTable scroll to a row that is already drawn", () => {
   it("leaves the page without crashing when scrollIntoView returns a Promise", () => {
     const proto = Element.prototype as { scrollIntoView?: unknown };

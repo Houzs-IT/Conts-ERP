@@ -25,15 +25,12 @@ const lines = [
 ];
 
 
-// These are Dream Crafter screens: dates read day first (YH, 11 Nov 2026).
-
 describe("DO and GR rows", () => {
   it("show the PO number, Client PO and delivery date the PO tab shows", () => {
     const d = doc({ lines: [{ soItemId: "a", poLineId: null, qty: 1 }, { soItemId: "b", poLineId: null, qty: 1 }] });
     const s = docSummary(d, lines, [d]);
     expect(s.pos).toEqual(["TC-PO-1"]);
     expect(s.clientPo).toBe(true);
-    // a: the PO line's date (not the plan's); b: no PO, so the line's plan.
     expect(s.deliverOn).toEqual(["2026-10-30", "2026-11-05"]);
     expect(datesText(s.deliverOn, dayMonth)).toBe("30/10, 05/11");
     expect(datesText(["2026-10-01", "2026-10-02", "2026-10-09"], dayMonth)).toBe("01/10 to 09/10");
@@ -61,7 +58,6 @@ describe("DO and GR rows", () => {
     expect(byCat[0].lines[0].clientPo).toBe(true);
     const byArea = deliveredGroups([d1, d2], lines, "area");
     expect(byArea.map((g) => g.label)).toEqual(["Kitchen", "Living", "No area"]);
-    // The kitchen line keeps the whole-DO POD but not the photo tagged Living.
     expect(byArea[0].lines[0].photos.map((p) => p.id)).toEqual(["p1"]);
     expect(byArea[1].lines[0].photos.map((p) => p.id)).toEqual(["p1", "p2"]);
   });

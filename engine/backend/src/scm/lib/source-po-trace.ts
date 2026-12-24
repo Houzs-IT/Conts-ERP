@@ -1,52 +1,3 @@
-/* ---------------------------------------------------------------------------
-   source-po-trace — the ONE resolver for "which purchase order did these goods
-   come from", in BOTH directions, shared by every surface (owner 2026-08-01:
-   "在我的 SO、DO、SI 里，应该看到的数据都是一致的…只对应同一张 SO"). Before this
-   file the consumption→lot→batch chain lived in four near-copies
-   (soLineShippedSourcePos / resolveDoLineSourcePos / resolveDoSourcePosForDos in
-   delivery-orders-mfg.ts, plus po-so-coverage.ts's deliveredLedger + DO-lock
-   bucket builds); a fix to one silently missed the others. Now:
-
-     FORWARD  (sales side: SO line / DO line / DO row → source PO chips)
-       traceDoShipmentSources() — one ledger read per DO set:
-         OUT movements' batch_no (sofa / drop-ship carry the batch on the OUT)
-         ∪ FIFO lot consumptions → consumed lots' batch_no (plain-FIFO bed
-           frame / mattress / accessories: the OUT is un-batched but the lots
-           are, GRN-stamped per mig 0120).
-       NULL-batch lots are not dropped blindly any more — they CLASSIFY:
-         · source GRN  → the PO is resolved LIVE via grns.purchase_order_id
-           (the same evidence backfill-lot-batch-from-docs.mjs stamps durably;
-           resolving it at read time means the UI heals before the backfill runs)
-         · source ADJUSTMENT → counted as adjustment-shipped units. Free gifts /
-           cancel add-backs are legitimately PO-less; the UI shows "STOCK ADJ"
-           instead of a dash (owner rule: READY/DELIVERED must never be blank).
-         · anything else (pre-import receipts, seeded lots pre-backfill) → no
-           chip; the check-so-source-trace.mjs report counts them per class.
-
-     READY    (the new rule, owner verbatim: "系统里只要显示 Ready，肯定就代表
-       有货；既然有货，Inventory 里就绝对会有记录，写明这批货对应的是哪一个 PO")
-       soLineReadySourcePos() — a READY (allocated, un-shipped) line resolves
-       the PO(s) it WILL draw from by projecting the SAME deterministic order
-       the engine consumes at DO time: open lots received_at ASC, id ASC
-       (fn_consume_fifo's ORDER BY, 0057→0230), earlier claims first (the MRP
-       allocation order — sku.lines array order, delivery date then doc_no).
-       Read-time derivation only; nothing is written. Sofa lines skip the
-       projection: the batch allocator already stored the answer
-       (mfg_sales_order_items.allocated_batch_no, mig 0121).
-
-     REVERSE  (purchase side: PO number → the DOs that shipped its goods)
-       tracePoDeliveredLedger() — the same batch linkage read from the PO end:
-       consumptions of this PO's lots (primary qty source) ∪ batched OUT
-       movements (drop-ship gap only — a batched movement whose bucket a
-       consumption already covered is SKIPPED, or a sofa ship would count 2x).
-       Returns qty per (po, do) and per (po, do, code) PLUS the
-       (do::code::variant) bucket keys, so po-so-coverage's Assigned-SO DO-lock
-       and its Delivered column read ONE ledger pass and can never disagree.
-
-   Everything here is read-only and best-effort: an absent table / column
-   yields empty results, never a 500. All Maps key on trimmed strings.
---------------------------------------------------------------------------- */
-
 import { computeVariantKey, type VariantAttrs } from '../shared';
 import { isServiceLine } from '../shared/service-sku';
 import { resolveExpectedBatchBySoItem } from './dropship-batch';
@@ -55,18 +6,14 @@ import { mapBounded } from './concurrency';
 import type { MrpResult } from '../routes/mrp';
 import { pgrestIn } from './pgrest-in-list';
 
-/* One bucket's forward trace: the source PO numbers (sorted, GRN-healed) plus
-   how many of its shipped units came out of a PO-less stock ADJUSTMENT. */
 export type BucketTrace = { pos: string[]; adjQty: number };
 
 export type ReadySourceChip = {
-  po: string | null;          // PO number (batch_no / GRN-resolved / sofa allocated batch)
-  qty: number;                // units of the line this chip covers
-  kind: 'po' | 'adjustment';  // adjustment → the UI renders "STOCK ADJ"
+  po: string | null;
+  qty: number;
+  kind: 'po' | 'adjustment';
 };
 
-/* Sized in URL BYTES, not rows: every list this slices is uuids, and the old
-   literal 300 was ~11.7KB of `in.(…)` filter. See UUID_CHUNK. */
 const CHUNK = UUID_CHUNK;
 
 const bucketKey = (doId: string, code: string, vk: string | null): string =>
@@ -135,9 +82,6 @@ type LotClassRow = {
   source_doc_id: string | null;
 };
 
-/* Classify a set of lots for the forward trace: batch_no verbatim where
-   present; NULL-batch GRN lots healed via grns→PO; NULL-batch ADJUSTMENT lots
-   flagged. Returns lotId → { po, adjustment }. */
 async function classifyLots(
   sb: any,
   lotIds: string[],
@@ -165,11 +109,8 @@ async function classifyLots(
   return out;
 }
 
-/* ── FORWARD core: one ledger pass for a set of Delivery Orders ────────────── */
 export type DoShipmentTrace = {
-  /* `${doId}::${item_code}::${variant_key}` → trace (the ship's bucket key) */
   byBucket: Map<string, BucketTrace>;
-  /* delivery_order_id → rolled-up trace (the DO / SI list cells) */
   byDo: Map<string, BucketTrace>;
 };
 
@@ -195,7 +136,6 @@ export async function traceDoShipmentSources(
 
   for (let i = 0; i < ids.length; i += CHUNK) {
     const chunk = ids.slice(i, i + CHUNK);
-    // 1. Batched OUT movements (sofa allocated batch / drop-ship expected batch).
     try {
       const { data: movs } = await sb.from('inventory_movements')
         .select('source_doc_id, item_code, variant_key, batch_no')
@@ -207,7 +147,6 @@ export async function traceDoShipmentSources(
         if (m.source_doc_id && m.item_code) addPo(m.source_doc_id, m.item_code, m.variant_key, m.batch_no);
       }
     } catch { /* column/table absent — the consumption path still contributes */ }
-    // 2. FIFO lot consumptions → consumed lots, classified (batch / GRN-heal / adjustment).
     try {
       const { data: cons } = await sb.from('inventory_lot_consumptions')
         .select('source_doc_id, lot_id, item_code, variant_key, qty_consumed')
@@ -227,9 +166,6 @@ export async function traceDoShipmentSources(
   return { byBucket: freeze(byBucket), byDo: freeze(byDo) };
 }
 
-/* ── FORWARD adapters (the shapes each surface consumes) ───────────────────── */
-
-/* DO list / SI list rollup: delivery_order_id → trace. */
 export async function resolveDoSources(
   sb: any,
   doIds: Array<string | null | undefined>,
@@ -237,7 +173,6 @@ export async function resolveDoSources(
   return (await traceDoShipmentSources(sb, doIds)).byDo;
 }
 
-/* DO / SI detail per line: `${item_code}::${variant_key}` → trace, one DO. */
 export async function resolveDoLineSources(
   sb: any,
   deliveryOrderId: string,
@@ -251,9 +186,6 @@ export async function resolveDoLineSources(
   return out;
 }
 
-/* SO line: mfg_sales_order_items.id → trace. Walk SO line → its DO line(s) →
-   the SAME (item_code, variant_key) bucket the ship wrote them under
-   (movements are not keyed by so_item_id). */
 type ShippedDoLine = {
   so_item_id: string | null; delivery_order_id: string; item_code: string;
   item_group: string | null; variants: VariantAttrs | null;
@@ -264,8 +196,6 @@ const SHIPPED_DO_LINE_SELECT = 'so_item_id, delivery_order_id, item_code, item_g
 type ShippedTraceClient = Parameters<typeof soLineShippedSources>[0];
 
 async function readShippedDoLinesBySoItem(sb: ShippedTraceClient, ids: string[]): Promise<ShippedDoLine[]> {
-  // Chunked: the SO LIST now walks this for a whole page (hundreds of SOs →
-  // thousands of line ids); one giant `.in()` would blow the PostgREST URL cap.
   const idChunks: string[][] = [];
   for (let chunkStart = 0; chunkStart < ids.length; chunkStart += CHUNK) idChunks.push(ids.slice(chunkStart, chunkStart + CHUNK));
   const doLinesByChunk = await mapBounded(idChunks, CHUNK_CONCURRENCY, async (idChunk) => {
@@ -324,8 +254,6 @@ export async function soLineShippedSources(
   return freeze(out);
 }
 
-/* ── Legacy-shaped wrappers (kept so existing callers/import sites survive) ── */
-
 export async function soLineShippedSourcePosImpl(
   sb: any,
   soItemIds: string[],
@@ -354,40 +282,15 @@ export async function resolveDoSourcePosForDosImpl(
   return out;
 }
 
-/* ── HEADER ≡ ∪(lines) — the one derivation rule for header/list chip sets ──
-   2026-08-02 (owner, off 2990-DO-2607-017): the DO list "Source PO" cell showed
-   FOUR chips while the drill's items resolved THREE. Mechanism: the old header
-   rollup (`byDo`) unioned EVERY ledger row keyed to the DO — including rows in
-   buckets NO physical item line owns any more (a consumption re-pointed by the
-   over-consumed correction, a movement whose stored variant_key drifted from
-   the line's computed key, a line edited after ship). Those orphan buckets are
-   invisible to the per-line lookup, so the header grew chips the lines could
-   not explain. THE RULE, now enforced structurally: a header/list chip set is
-   derived ONLY as the union of the per-line resolver output over the document's
-   own PHYSICAL lines (services excluded) — one derivation path, so
-   header ≡ ∪(lines) by construction, never by coincidence. Orphan ledger
-   buckets remain visible to the read-only check (check-so-source-trace.mjs
-   section: DO header-vs-line-union), never to the header cell. */
-
 export type HeaderUnionLine = {
-  /* Rollup key of the document whose header cell we are deriving
-     (delivery_order_id for a DO row, sales_invoice id for an SI row). */
   docKey: string;
-  /* The DO whose ledger buckets this line's goods shipped under. */
   bucketDoId: string;
   itemCode: string | null;
   itemGroup: string | null;
   variants: VariantAttrs | null;
-  /* Bound-PO display fallback for a line whose ledger trace is empty — the
-     SAME fallback the DO drill renders (SO-line bound PO), so the header stays
-     ≡ the union of what the lines actually SHOW, fallback included. */
   fallbackPo?: string | null;
 };
 
-/* PURE core: union the per-line resolver output into one trace per docKey.
-   Service lines are excluded (they move no goods, so a stray ledger row must
-   not resurface through them); a bucket shared by two lines of one document
-   counts ONCE (adjQty is per distinct bucket, not per line). */
 export function unionLineTraces(
   byBucket: Map<string, BucketTrace>,
   lines: HeaderUnionLine[],
@@ -420,9 +323,6 @@ export function unionLineTraces(
   return out;
 }
 
-/* DO list header cells: delivery_order_id → union of ITS lines' traces (the
-   exact set the drill renders, bound-PO fallback included). Replaces the byDo
-   rollup for every header/list surface. */
 export async function resolveDoHeaderSources(
   sb: any,
   doIds: Array<string | null | undefined>,
@@ -442,8 +342,6 @@ export async function resolveDoHeaderSources(
       for (const r of (data ?? []) as DoLine[]) doLines.push(r);
     }
     const { byBucket } = await traceDoShipmentSources(sb, ids);
-    // Bound-PO fallback for lines whose ledger trace is empty — the drill's rule
-    // verbatim (resolveExpectedBatchBySoItem; adjustment-shipped lines resolved).
     const unresolvedSoIds = doLines
       .filter((l) => {
         if (!l.item_code || !l.so_item_id) return false;
@@ -455,9 +353,6 @@ export async function resolveDoHeaderSources(
       .map((l) => l.so_item_id as string);
     let boundPoBySoItem = new Map<string, { poNumber: string | null }>();
     if (unresolvedSoIds.length > 0) {
-      /* 'latest' — same read-only drill-down rule as the DO detail: this
-         names a likely source PO, it never stamps a batch, so the ambiguous
-         line is better answered than blank. The stamping paths block (H3). */
       try { boundPoBySoItem = await resolveExpectedBatchBySoItem(sb, unresolvedSoIds, { onMultiPo: 'latest' }); } catch { /* fallback only */ }
     }
     return unionLineTraces(byBucket, doLines.map((l) => ({
@@ -473,10 +368,6 @@ export async function resolveDoHeaderSources(
   }
 }
 
-/* SI list header cells: sales_invoice id → union of the SI's OWN lines' traces
-   (each line matched into its DO's ledger buckets — the exact per-line rule the
-   SI detail applies). An SI with no delivery_order_id (manual invoice) yields
-   nothing. */
 export async function resolveSiHeaderSources(
   sb: any,
   sis: Array<{ id: string | null | undefined; delivery_order_id: string | null | undefined }>,
@@ -513,15 +404,6 @@ export async function resolveSiHeaderSources(
   }
 }
 
-/* ── SO LIST "PO No." union (defect 2026-08-02-A) — the list column must show
-   the SAME union of per-line source chips the drill shows: SHIPPED/DELIVERED
-   lines' consumed-batch POs ∪ READY lines' projection POs (sofa allocated
-   batch / FIFO projection). PURE: the route feeds it the two per-line maps it
-   already derives for the drill, so the two surfaces CANNOT diverge. Ready
-   chips are suppressed for fully-shipped lines (the drill's rule — the shipped
-   trace is the durable answer there); incoming MRP coverage (stock_state 'po')
-   is deliberately NOT part of the union — the column answers "他拿的货是谁的货",
-   not "what is on the way". */
 export function unionSoLineChips(
   items: Array<{ id: string; docNo: string }>,
   shipped: Map<string, BucketTrace>,
@@ -556,27 +438,16 @@ export function unionSoLineChips(
   return out;
 }
 
-/* ── READY projection (pure core) ──────────────────────────────────────────
-   One (warehouse, code, variant) bucket: claims in ALLOCATION order (MRP's
-   sku.lines array — delivery date then doc_no, the exact order computeMrp
-   consumed the stock pool in), lots in CONSUMPTION order (received_at ASC,
-   id ASC — fn_consume_fifo's ORDER BY). Claim N's stock slice occupies
-   [sum of earlier claims' stockQty, +stockQty) of the bucket's pooled stock,
-   so spreading the slices across the lots FIFO answers "which lot — and so
-   which PO — will THIS line draw when it ships". Deterministic, no writes;
-   agrees with the reservations drawer's spread (distributeAssignedToLots) by
-   construction because both walk the same orders. A lot tail beyond the open
-   lots (balances drift) yields no chip — honest, never a guess. */
 export function projectReadyFifo(
   claims: Array<{ soItemId: string; stockQty: number }>,
   lots: Array<{ qty: number; po: string | null; adjustment: boolean }>,
 ): Map<string, ReadySourceChip[]> {
   const out = new Map<string, ReadySourceChip[]>();
   let lotIdx = 0;
-  let lotUsed = 0; // units of lots[lotIdx] already claimed by earlier claims
+  let lotUsed = 0;
   for (const claim of claims) {
     let need = Math.max(0, Math.floor(claim.stockQty));
-    const chips = new Map<string, ReadySourceChip>(); // key: po ?? '::adj'
+    const chips = new Map<string, ReadySourceChip>();
     while (need > 0 && lotIdx < lots.length) {
       const lot = lots[lotIdx];
       if (!lot) break;
@@ -593,15 +464,11 @@ export function projectReadyFifo(
       }
       if (lotUsed >= Math.floor(lot.qty)) { lotIdx += 1; lotUsed = 0; }
     }
-    // need > 0 here = the MRP stock figure exceeded the open lots (drift) — the
-    // uncovered tail simply carries no chip.
     if (chips.size > 0) {
       const arr = [...chips.values()].sort((a, b) =>
         (a.po ?? '￿').localeCompare(b.po ?? '￿', undefined, { numeric: true }));
       const prev = out.get(claim.soItemId);
       if (prev) {
-        // Same SO line split across buckets cannot happen (one line = one
-        // bucket), but merge defensively rather than drop.
         for (const ch of arr) {
           const hit = prev.find((p) => p.po === ch.po && p.kind === ch.kind);
           if (hit) hit.qty += ch.qty;
@@ -615,13 +482,6 @@ export function projectReadyFifo(
   return out;
 }
 
-/* ── READY projection (query wrapper) ──────────────────────────────────────
-   items: the SO's item rows (id / item_group / qty / stock_status /
-   allocated_batch_no). mrp: the SAME computeMrp result the caller already ran
-   for coverage (null → sofa-only resolution). Sofa lines surface their stored
-   allocated_batch_no directly (mig 0121 — the batch allocator's hard answer);
-   non-sofa lines project over open lots. Fail-soft: any read error resolves to
-   an empty map, never a 500. */
 export async function soLineReadySourcePos(
   sb: any,
   companyId: number | null,
@@ -638,7 +498,6 @@ export async function soLineReadySourcePos(
   const wanted = new Set(items.map((it) => it.id).filter(Boolean));
   if (wanted.size === 0) return out;
 
-  // SOFA: the allocator already bound ONE batch (= one PO) per READY set.
   for (const it of items) {
     const isSofa = String(it.item_group ?? '').toUpperCase().includes('SOFA');
     const batch = (it.allocated_batch_no ?? '').trim();
@@ -649,7 +508,6 @@ export async function soLineReadySourcePos(
   if (!mrp) return out;
 
   try {
-    // Buckets that hold at least one of OUR lines with a stock slice.
     type Bucket = {
       warehouseId: string | null;
       itemCode: string;
@@ -671,9 +529,6 @@ export async function soLineReadySourcePos(
     }
     if (buckets.length === 0) return out;
 
-    // Open lots for those buckets — FIFO order (received_at ASC, id ASC), the
-    // exact ORDER BY fn_consume_fifo walks. A WH_NONE bucket has no physical
-    // warehouse, so it can match no lot — honest empty.
     const codes = [...new Set(buckets.map((b) => b.itemCode))];
     const whIds = [...new Set(buckets.map((b) => b.warehouseId).filter((x): x is string => Boolean(x)))];
     if (whIds.length === 0) return out;
@@ -701,8 +556,6 @@ export async function soLineReadySourcePos(
     }
     if (lots.length === 0) return out;
 
-    // Classify NULL-batch lots once (GRN-heal + adjustment), reusing the same
-    // rules the shipped side applies — the two traces must speak one language.
     const nullBatch = lots.filter((l) => !l.batch_no);
     const grnIds = nullBatch
       .filter((l) => (l.source_doc_type ?? '').toUpperCase() === 'GRN' && l.source_doc_id)
@@ -735,29 +588,17 @@ export async function soLineReadySourcePos(
         }),
       );
       for (const [soItemId, chips] of projected.entries()) {
-        if (!wanted.has(soItemId)) continue; // competing claims are walked, not shown
-        if (!out.has(soItemId)) out.set(soItemId, chips); // sofa direct answer wins
+        if (!wanted.has(soItemId)) continue;
+        if (!out.has(soItemId)) out.set(soItemId, chips);
       }
     }
   } catch { /* projection is display-only — degrade to no chips */ }
   return out;
 }
 
-/* ── REVERSE core: PO numbers → the DOs that shipped their goods ───────────
-   Moved VERBATIM in behaviour from po-so-coverage.ts (deliveredLedger…), plus
-   the (do::code::variant) bucket keys per PO so the Assigned-SO DO-lock and
-   the Delivered column derive from ONE ledger pass.
-
-   Qty MUST NOT double-count: a sofa/allocated-batch OUT writes BOTH a batched
-   movement AND a consumption of that same batched lot, so consumptions are the
-   PRIMARY qty source and a batched OUT only fills the DROP-SHIP gap (its
-   bucket has no consumption — it shipped before receipt). Plain-FIFO OUTs are
-   un-batched so the movement filter never matches them; their consumed lots
-   ARE batched and carry them. */
 export type PoDeliveredLedger = {
   qtyByPoDo: Map<string, Map<string, number>>;
   qtyByPoDoCode: Map<string, Map<string, Map<string, number>>>;
-  /* poNumber → `${doId}::${code}::${variantKey}` bucket keys (the DO-lock's input) */
   bucketsByPo: Map<string, Set<string>>;
   doIds: Set<string>;
 };
@@ -794,12 +635,7 @@ export async function tracePoDeliveredLedger(
     doIds.add(doId);
   };
   if (poNumbers.length === 0) return { qtyByPoDo, qtyByPoDoCode, bucketsByPo, doIds };
-  // 1. Consumptions FIRST (the primary qty source, no double count).
   try {
-    /* chunkIn — `poNumbers` is every PO on a LIST PAGE (po-so-coverage hands
-       this the page's whole PO set), so it went into the URL un-batched and past
-       the 1000-row cap un-paged. The two maps built from it are keyed, so the
-       merge is order-free. */
     const { data: lots } = await chunkIn<{ id: string; batch_no: string | null }>(poNumbers, (batch, from, to) =>
       sb.from('inventory_lots').select('id, batch_no').in('batch_no', batch).order('id').range(from, to));
     const lotPo = new Map<string, string>();
@@ -823,13 +659,7 @@ export async function tracePoDeliveredLedger(
       }
     }
   } catch { /* consumption / lot table absent — movement batches stand alone */ }
-  // 2. Batched OUT movements — buckets always (the ship DID come from this PO);
-  //    qty only where NO consumption covered the bucket (drop-ship).
   try {
-    /* chunkIn — same page-sized `poNumbers` as the lot read above. This one also
-       gains PAGING, which it needs more: OUT movements are the highest-volume
-       table here, so the un-paged form was dropping shipped qty past row 1000 —
-       an under-count of what a PO delivered. */
     const { data: movs } = await chunkIn<{ source_doc_id: string | null; item_code: string | null; variant_key: string | null; batch_no: string | null; qty: number | null }>(poNumbers, (batch, from, to) => sb.from('inventory_movements')
       .select('source_doc_id, item_code, variant_key, batch_no, qty')
       .eq('source_doc_type', 'DO').eq('movement_type', 'OUT').in('batch_no', batch).order('id').range(from, to));
@@ -837,7 +667,7 @@ export async function tracePoDeliveredLedger(
       addBucket(m.batch_no, m.source_doc_id, m.item_code, m.variant_key);
       if (m.batch_no && m.source_doc_id && m.item_code
         && consumedBuckets.has(`${m.batch_no}::${m.source_doc_id}::${m.item_code}`)) {
-        continue; // already counted via its lot consumption — skip to avoid 2x
+        continue;
       }
       bump(m.batch_no, m.source_doc_id, m.item_code, Number(m.qty ?? 0));
     }
@@ -845,29 +675,6 @@ export async function tracePoDeliveredLedger(
   return { qtyByPoDo, qtyByPoDoCode, bucketsByPo, doIds };
 }
 
-/* The SOs a Delivery Order's LINES actually draw on — not the label on its
- * header.
- *
- * WHY. Owner, 2026-08-04, looking at two DOs both showing 2990-SO-2606-019 in
- * "From SO": "为什么一张SO可以开两张DO？？". The read-only split check answered it:
- * that SO's six lines are covered exactly once, by ONE delivery order. The other
- * DO merely DISPLAYS the number.
- *
- * `delivery_orders.so_doc_no` is a header label, and `from-sos` sets it to the
- * FIRST pick's SO — so a DO merging lines from several SOs shows one of them and
- * hides the rest. Two DOs then appear to ship the same Sales Order when neither
- * line-level quantity overlaps at all. The screen looks like double-shipping
- * precisely when the data is right, which is the worst way for a screen to be
- * wrong: it invites a hunt for a bug that is not there.
- *
- * This is the same correction `resolveDoHeaderSources` already applied to the
- * Source PO column — "Header ≡ ∪(lines) by construction". One idea, applied to
- * the other anchor.
- *
- * Ad-hoc lines carry no so_item_id and contribute nothing; a DO made only of
- * them returns an empty list, and the caller falls back to the header label
- * rather than showing a blank cell.
- */
 export async function resolveDoSourceSos(
   sb: any,
   doIds: Array<string | null | undefined>,
@@ -876,11 +683,6 @@ export async function resolveDoSourceSos(
   const out = new Map<string, string[]>();
   if (ids.length === 0) return out;
   try {
-    /* chunkIn on both hops — `ids` is a whole DO LIST PAGE of uuids
-       (delivery-orders-mfg hands this `rows.map(r => r.id)`), and `soItemIds` is
-       one more uuid per line of it. resolveDoHeaderSources above already chunks
-       the identical read on the identical table; this path did not. Both results
-       feed keyed maps / per-DO Sets, so batching cannot change the answer. */
     const { data: rows } = await chunkIn<{ delivery_order_id: string; so_item_id: string | null }>(ids, (batch, from, to) => sb
       .from('delivery_order_items')
       .select('delivery_order_id, so_item_id')
@@ -913,8 +715,6 @@ export async function resolveDoSourceSos(
     for (const [doId, set] of byDo) out.set(doId, [...set].sort());
     return out;
   } catch {
-    /* Best-effort, exactly like the PO trace beside it: a failed lookup must
-       leave the list rendering its header label, never break the page. */
     return out;
   }
 }

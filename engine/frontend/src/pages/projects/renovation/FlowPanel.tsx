@@ -1,8 +1,3 @@
-/* The six main steps of a project (owner decisions 11 Oct 2026). The step follows
-   the data in the modules (SO, PO, site tasks, handover, payments); staff can move
-   it by hand with a reason, and it holds until the data moves past it. The hold
-   flag (IN DEFECT / ON HOLD) is separate and can be set or cleared any time. */
-
 import { useState, type ReactNode } from "react";
 import { AlertTriangle, CheckCircle2, Circle, Hand, History } from "lucide-react";
 import { Button } from "../../../components/Button";
@@ -25,12 +20,10 @@ export function StepStrip({ flow, hold, compact = false }: { flow: FlowView; hol
   return (
     <ol aria-label="Project steps" className={cn("grid gap-1", compact ? "grid-cols-6" : "grid-cols-3 sm:grid-cols-6")}>
       {flow.steps.map((s, i) => {
-        /* Closed is the last step: reaching it means it is done, so it shows a tick, not an empty circle. */
         const done = i < flow.currentIndex || (i === flow.currentIndex && s.key === "closed");
         const cur = i === flow.currentIndex;
         return (
           <li key={s.key} aria-current={cur ? "step" : undefined}
-            /* text-xs on a phone: "Renovation" was cut to "Renovati..." in a third of 375px */
             className={cn("flex min-w-0 items-center gap-1 rounded-md px-1.5 py-1.5 text-xs sm:gap-1.5 sm:px-2 sm:text-sm",
               cur ? (hold ? "bg-err-bg ring-1 ring-err/40" : "bg-primary/10 ring-1 ring-primary/40") : "bg-surface-dim")}>
             {done ? <CheckCircle2 size={15} className="shrink-0 text-synced" /> : <Circle size={15} className={cn("shrink-0", cur ? "text-primary fill-primary/20" : "text-ink-secondary")} />}
@@ -44,9 +37,7 @@ export function StepStrip({ flow, hold, compact = false }: { flow: FlowView; hol
 
 export function FlowPanel({ projectId, flow, hold, canWrite, onChanged, facts, sla }: {
   projectId: number; flow: FlowView; hold: Hold | null; canWrite: boolean; onChanged: (text: string) => void;
-  /** The project's few meaningful facts (contract, received, key, handover), shown under the steps. */
   facts?: ReactNode;
-  /** The current step against its SLA; absent before migration 0121 and in Closed. */
   sla?: StepSlaView | null;
 }) {
   const [moving, setMoving] = useState(false);
@@ -64,7 +55,6 @@ export function FlowPanel({ projectId, flow, hold, canWrite, onChanged, facts, s
     <section className="rounded-lg border border-border bg-surface p-3 mb-3">
       <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
         <div className="flex flex-wrap items-center gap-2 text-sm">
-          {/* Owner, 14 Oct 2026: plain words, e.g. "Closed (set by hand)" with a small "use data" link. */}
           <span className="font-semibold text-ink">{flow.currentLabel}</span>
           {flow.manualInEffect && (
             <span className="inline-flex items-center gap-1 text-xs text-ink-secondary" title={`The data says ${derivedLabel}`}>

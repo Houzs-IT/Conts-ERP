@@ -8,20 +8,17 @@ import type { PublicHoliday } from '../../_lib/leaveRules';
 import { readPayRules } from '../../_lib/payroll';
 import { hasWorkingHours, NOT_MIGRATED, MAX_RANGE_DAYS, entriesBetween, saveBody, saveHours, homeDepartment, punchesBetween, punchHours, type Department, type HourEntry } from '../../_lib/workingHours';
 
-const MANAGE = ['management']; // everyone else follows their level in HR (functions/_lib/access.ts)
+const MANAGE = ['management'];
 
 export interface HoursPerson {
   id: string | null; cleanerId: string | null; technicianId: string | null; name: string; employeeId: string | null;
   hoursPerDay: number; home: Department; departments: Department[];
 }
-/** A phone punch in the range, with the hours it gives under today's pay rules (Hookka's hoursFromPunch). */
 export interface HoursPunch { attendanceId: string; employeeId: string; date: string; clockInAt: string; clockOutAt: string | null; forgotOut: boolean; hours: number }
 export interface HoursPayload { from: string; to: string; today: string; shiftRules: boolean; people: HoursPerson[]; entries: HourEntry[]; punches: HoursPunch[]; holidays: PublicHoliday[] }
 
 const isDay = (v: string | null): v is string => !!v && /^\d{4}-\d{2}-\d{2}$/.test(v);
 
-/** GET /api/working-hours?from&to — HR > Employees > Working Hours: everyone's logged hours in the range (this month by
- *  default, at most two months), their phone punches to fill from, and the public holidays. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -58,8 +55,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   return json(payload);
 };
 
-/** PUT /api/working-hours { rows, removed } — save the grid: every row written (one per employee, day and department),
- *  removed rows dropped. Payroll reads these hours from the next refresh. */
 export const onRequestPut: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

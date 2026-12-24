@@ -1,7 +1,3 @@
-/* The working parts of a production order (owner, 6 Nov 2026), shared by the desktop page and the phone screen: the actions,
-   their dialogs, the change notice, the day strip. Start with everything ready starts at once; only unready materials bring
-   one short reminder. Complete has no pop-up. Before Start it is Add raw material; after it, Request more and Return stock. */
-
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -31,12 +27,10 @@ import { dayStrip, initialDay, materialTally, mytTime, pageStart, peopleOn, phot
 const FIELD = "mt-1 block h-10 w-full rounded-md border border-border bg-surface px-2.5 text-[14px] text-ink";
 const message = (e: unknown): string => (e instanceof Error ? e.message : "Something went wrong.");
 
-/* A number typed over a leading zero reads 020 otherwise. */
 const wholeEntry = (v: string): string => v.replace(/^0+(?=\d)/, "");
 
 export function useOrderFiles(orderId: string) {
   const q = useQuery({ queryKey: docFilesKey("production_order", orderId), queryFn: () => listDocFiles("production_order", orderId), staleTime: 30_000 });
-  /* The day strip is the order's own photos, wherever on it they were added; a photo shown from its PO stays on the PO. */
   const photos = useMemo(() => {
     const d = q.data;
     return [...(d?.files ?? []), ...(d?.lines ?? []).flatMap((l) => l.files)].filter((f) => (f.kind === "image" || f.kind === "video") && !f.from);
@@ -52,7 +46,6 @@ export function useAddPhotos(orderId: string) {
   );
 }
 
-/** Start and Complete, with their one reminder. The screen supplies the buttons; both behave alike on desktop and phone. */
 export function useProductionPress(order: { id: string; po_number: string; title: string }, refetch: () => void) {
   const materials = useProductionMaterials(order.id);
   const statuses = useMaterialStatus(order.id);
@@ -72,7 +65,6 @@ export function useProductionPress(order: { id: string; po_number: string; title
       onError: (e) => notify({ title: "Not started", body: message(e), tone: "error" }),
     });
   };
-  /* The reminder must read today's stock, so a list still loading or refreshing is waited for. */
   const pressStart = async () => {
     const list = (materials.isFetching ? (await materials.refetch()).data : materials.data) ?? [];
     const fresh = statuses.isFetching || !statuses.data ? (await statuses.refetch()).data : statuses.data;
@@ -103,7 +95,6 @@ export function useProductionPress(order: { id: string; po_number: string; title
   return { pressStart, starting: start.isPending, complete, completing, dialog, tally, materials: rows, statuses: statuses.data };
 }
 
-/** Add raw material before Start, on the phone. The desktop page has the same panel inline. */
 export function AddMaterialDialog({ orderId, taken, open, onClose }: { orderId: string; taken: ReadonlySet<string>; open: boolean; onClose: () => void }) {
   const add = useAddProductionMaterial(orderId);
   const toast = useToast();
@@ -131,8 +122,6 @@ export function RequestMoreDialog({ orderId, open, onClose }: { orderId: string;
   const [code, setCode] = useState("");
   const [qty, setQty] = useState("");
   const [neededBy, setNeededBy] = useState("");
-  /* A double press sent two requests and Complete issued both (click sweep 2, G2): isPending re-renders too late to stop
-     the second click, so a ref holds the press, and one key per opening lets the server replay a retry. */
   const sending = useRef(false);
   const keys = useRef(createContentBoundKey());
   useEffect(() => { if (open) { setCode(""); setChosen(null); setSearch(""); setQty(""); setNeededBy(""); keys.current = createContentBoundKey(); } }, [open]);
@@ -312,7 +301,6 @@ function DayChip({ day, on, fixed, onClick }: { day: { label: string; date: stri
 
 const STRIP_PAGE = 8;
 
-/** One line of days and the photos of the day picked. The desktop pages through a long job, the phone scrolls. */
 export function ProgressPhotos({ orderId, progress, holidays, phone, canAdd, finishedOn }: { orderId: string; progress: ProductionProgress; holidays: readonly string[]; phone?: boolean; canAdd: boolean; finishedOn?: string | null }) {
   const today = todayMyt();
   const files = useOrderFiles(orderId);
@@ -327,7 +315,6 @@ export function ProgressPhotos({ orderId, progress, holidays, phone, canAdd, fin
   const paged = !phone && days.length > STRIP_PAGE;
   const start = offset ?? pageStart(selected, days.length, STRIP_PAGE);
   const shown = paged ? days.slice(start, start + STRIP_PAGE) : days;
-  /* Sideways only: scrollIntoView would also pull the whole page down to the strip. */
   useEffect(() => {
     const strip = stripRef.current;
     const chip = strip?.querySelector<HTMLElement>("[data-on]");
@@ -395,7 +382,6 @@ export function ProgressSummary({ progress, hours, phone }: { progress: Producti
   );
 }
 
-/** The right heading words for the upper case labels both screens use. */
 export function Eyebrow({ children }: { children: ReactNode }) {
   return <span className="font-mono text-[9.5px] font-semibold uppercase tracking-brand text-ink-muted">{children}</span>;
 }

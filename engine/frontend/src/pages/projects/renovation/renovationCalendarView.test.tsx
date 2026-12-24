@@ -1,5 +1,3 @@
-/* Projects > Calendar in renovation mode: Notion-style coloured cards from the feed, filters kept in the URL,
-   a card opens the item with a link to its project, "+N more" opens the day. */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
@@ -81,7 +79,6 @@ describe("renovation calendar (Notion layout)", () => {
     expect(within(card).getByText("Design")).toBeTruthy();
     expect(within(card).getByText("Jernih B-28-09")).toBeTruthy();
     expect(h.paths).toContain("/api/projects/calendar/events?from=2026-09-27&to=2026-10-31&items=1");
-    // A multi-day task is ONE card.
     expect(screen.getAllByRole("button", { name: /HACKING/ })).toHaveLength(1);
   });
 

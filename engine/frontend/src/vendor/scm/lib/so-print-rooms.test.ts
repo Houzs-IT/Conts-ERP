@@ -16,7 +16,6 @@ describe('lines room by room', () => {
 });
 
 describe('categoryRooms (By category, owner 31 Oct 2026)', () => {
-  /* names and order as the catalog tables hold them, not as this code guesses them */
   const names = {
     groups: [{ code: 'WORKS', label: 'Works' }, { code: 'BUILTIN', label: 'Built-in' }, { code: 'SOFT', label: 'Soft furnishing' }],
     subs: [

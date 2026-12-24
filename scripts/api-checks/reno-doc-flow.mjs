@@ -1,23 +1,3 @@
-// Renovation document flow (owner, 14 Oct 2026, "batch 4"; migration 0116), through a local engine's HTTP API.
-// Field list: docs/superpowers/plans/2026-10-14-reno-doc-flow-fields.md.
-//
-//   project (customer + property) -> quotation (starts from the project, keeps its own site address / property /
-//   rooms, a new revision copies them) -> converted contract SO (address, building, unit, property, room list,
-//   line rooms) -> Raise POs: 3 POs in 2 categories, one category each, a mixed line refused (project, room, category)
-//   -> GR against a PO (project, room, category) -> the project lists every document, POs under their category
-//   -> Procurement details reads each item line as ordered / received / delivered with its GRs and DOs (15 Oct); a
-//   sub-category is Ready only when all its lines are delivered, stock lines included (owner ruling, 15 Oct)
-//   -> progress-billing SI (phone, email, address, project, building, unit)
-//   and a renovation-mode standard SO (lines in rooms) -> DO from the SO (project, building, unit, rooms, phone,
-//   address) -> SI from the DO (the same) -> the document pages' GET /:id/renovation-info.
-//
-// Runs against a local engine (wrangler dev in engine/backend, default http://localhost:8790, set ENGINE for another
-// port) with its CONTS_SSO_SECRET from engine/backend/.dev.vars, on a throwaway local Postgres with every migration applied and
-// a local PostgREST behind SUPABASE_URL (the engine's SCM routes read and write through it; PGlite cannot serve that).
-// It WRITES a project, a supplier, a quotation and its documents named "TEST RF <run>". Refuses any ENGINE that is
-// not localhost. Needs migrations 0112 and 0116 and renovation mode (migration 0082) in that database.
-//
-// Run: ENGINE=http://localhost:8791 node scripts/api-checks/reno-doc-flow.mjs
 import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
@@ -56,7 +36,6 @@ const SO = '/api/scm/mfg-sales-orders';
 const today = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
 const roomsOf = (info) => Object.values(info?.lines ?? {}).map((l) => l.room).filter(Boolean).sort();
 
-/* ---------- project with its customer and property ---------- */
 const types = await call('GET', `${R}/types`);
 const type = types.json?.data?.find((t) => t.slug === 'full_renovation') ?? types.json?.data?.[0];
 let r = await call('POST', R, { projectTypeId: type?.id, customerName: `TEST RF Customer ${run}`, building: `TEST RF Vista ${run}`, unitNo: 'B-8-2' });
@@ -69,7 +48,6 @@ r = await call('PATCH', `${R}/${projectId}/customer-info`, {
 });
 if (!check('the project holds the customer and property', r.status === 200, show(r))) stop('project not saved');
 
-/* ---------- two suppliers, a warehouse, and generic products of two categories ---------- */
 r = await call('POST', '/api/scm/suppliers', { code: `TRF${run}`, name: `TEST RF Supplier ${run}` });
 const supplierId = r.json?.id ?? r.json?.supplier?.id ?? r.json?.data?.id;
 if (!check('a supplier for the purchase orders', (r.status === 201 || r.status === 200) && !!supplierId, show(r))) stop('no supplier');
@@ -92,7 +70,6 @@ const works2 = products.find((p) => p.group === 'WORKS' && p.code !== works?.cod
 const service = products.find((p) => p.group === 'SERVICE');
 if (!check('generic RN- products of two categories, Works and Service (migration 0085)', !!works && !!works2 && !!service, show(r))) stop('no RN- products');
 
-/* ---------- quotation: starts from the project ---------- */
 const sections = [
   { heading: 'Living hall', lines: [{ kind: 'ITEM', itemCode: works.code, description: 'TEST power points', qty: 2, unitPriceSen: 15000, supplierId, unitCostSen: 9000 }] },
   { heading: 'Bedroom 1', lines: [
@@ -112,7 +89,6 @@ check('a new quotation starts from the project: customer, phone, email, site add
   && h?.siteAddress === 'B-8-2 TEST Vista Harmoni\nJalan Ampang' && h?.building === `TEST RF Vista ${run}` && h?.unitNo === 'B-8-2', show(r));
 check('and its property: type, layout with counts, sq ft', h?.propertyType === 'Condo' && h?.layoutLabel === '3 bed 2 bath' && h?.bedrooms === 3 && h?.bathrooms === 2 && h?.builtUpSqft === 1100, show(r));
 
-/* the quotation keeps its own values */
 let version = r.json.quotation.version;
 r = await call('PUT', `${RS}/quotations/${quotationId}`, { version, header: { ...h, siteAddress: 'B-8-2 TEST Vista Harmoni\nJalan Ampang\n50450 Kuala Lumpur', builtUpSqft: 1150.5, layoutLabel: '4 bed 3 bath', bedrooms: 4, bathrooms: 3 } });
 check('the quotation saves its own site address, layout and sq ft', r.status === 200, show(r));
@@ -123,7 +99,6 @@ h = r.json?.revision?.header;
 check('and reads them back', h?.siteAddress === 'B-8-2 TEST Vista Harmoni\nJalan Ampang\n50450 Kuala Lumpur' && h?.builtUpSqft === 1150.5 && h?.bedrooms === 4, show(r));
 version = r.json.quotation.version;
 
-/* a new revision copies the block */
 r = await call('POST', `${RS}/quotations/${quotationId}/status`, { status: 'SENT', version });
 r = await call('POST', `${RS}/quotations/${quotationId}/revisions`, { version: r.json?.version });
 check('start revision R2', r.status === 201 && r.json?.revNo === 2, show(r));
@@ -135,7 +110,6 @@ r = await call('POST', `${RS}/quotations/${quotationId}/status`, { status: 'SENT
 r = await call('POST', `${RS}/quotations/${quotationId}/status`, { status: 'ACCEPTED', version: r.json?.version });
 check('R2 sent and accepted', r.status === 200 && r.json?.status === 'ACCEPTED', show(r));
 
-/* ---------- convert: the contract SO carries the block and the rooms ---------- */
 r = await call('POST', `${RS}/quotations/${quotationId}/convert`, { version: r.json.version, soDate: today });
 if (!check('convert to the sales order', r.status === 200 || r.status === 201, show(r))) stop('no contract');
 const contract = r.json.docNo;
@@ -153,7 +127,6 @@ check('the contract room list follows the quotation sections and line rooms',
 check('each SO line has its room (section heading, or the line\'s own)',
   JSON.stringify(Object.values(r.json?.itemRooms ?? {}).sort()) === JSON.stringify(['Bedroom 1', 'Bedroom 1 bathroom', 'Living hall']), show(r));
 
-/* ---------- Raise POs: one per supplier AND category, each with the project, room and category ---------- */
 r = await call('POST', `${RS}/sales-orders/${encodeURIComponent(contract)}/po-split`, { poDate: today, expectedAt: today });
 const created = r.json?.created ?? [];
 if (!check('raising POs for the contract makes 3 POs in 2 categories (supplier A Works, supplier A Service, supplier B Works)',
@@ -174,7 +147,6 @@ check('adding a Service line to the Works PO is refused, naming both categories'
 r = await call('GET', `/api/scm/mfg-purchase-orders/${poId}/renovation-info`);
 check('and the Works PO still has its one line', Object.keys(r.json?.lines ?? {}).length === 1, show(r));
 
-/* ---------- GR against the Works PO ---------- */
 r = await call('GET', `/api/scm/mfg-purchase-orders/${poId}`);
 const poItems = r.json?.items ?? [];
 r = await call('POST', '/api/scm/grns', {
@@ -191,7 +163,6 @@ if (check('receive the Works PO (goods receipt)', (r.status === 201 || r.status 
   check('and names its PO and SO', r.json?.info?.poNumbers?.length === 1 && JSON.stringify(r.json?.info?.soDocNos) === JSON.stringify([contract]), show(r));
 }
 
-/* ---------- progress billing SI ---------- */
 r = await call('GET', `${RS}/sales-orders/${encodeURIComponent(contract)}/billing`);
 const next = r.json?.instalments?.find((i) => i.isNext);
 r = await call('POST', `${RS}/sales-orders/${encodeURIComponent(contract)}/instalments/${next?.id}/bill`, { invoiceDate: today, expectedAmountSen: next?.amountSen });
@@ -205,7 +176,6 @@ if (check('bill the deposit (progress-billing invoice)', (r.status === 200 || r.
   check('and the project, building and unit', r.json?.info?.projectId === projectId && r.json?.info?.building === `TEST RF Vista ${run}` && r.json?.info?.unitNo === 'B-8-2', show(r));
 }
 
-/* ---------- renovation-mode standard SO -> DO -> SI ---------- */
 const line = (desc, room) => ({ itemGroup: 'RENOVATION', itemCode: works.code, description: desc, uom: 'UNIT', qty: 1, unitPriceSen: 10000, discountSen: 0, unitCostSen: 0, room });
 r = await call('POST', SO, {
   debtorName: `TEST RF SO ${run}`, phone: '+60198765432', email: 'so@example.test', address1: 'No 8 TEST Jalan Bukit', address2: 'Taman TEST', customerState: 'Selangor',
@@ -241,7 +211,6 @@ if (check('a delivery order from the SO', (r.status === 201 || r.status === 200)
   }
 }
 
-/* ---------- the project's documents (Procurement details rows and the Project documents card) ---------- */
 r = await call('GET', `${R}/${projectId}/documents`);
 const pd = r.json;
 check('the project lists its quotation', pd?.ready === true && pd?.quotations?.some((q) => q.id === quotationId), show(r));
@@ -256,9 +225,6 @@ check('and the delivery order and both sales invoices (progress billing, from th
 check('the DO hangs under its SO, the DO invoice under the DO, the progress invoice under the contract',
   pd?.deliveryOrders?.[0]?.soDocNo === soNo && pd?.salesInvoices?.some((s) => s.deliveryOrderId === pd.deliveryOrders[0].id) && pd?.salesInvoices?.some((s) => s.soDocNo === contract && !s.deliveryOrderId), show(r));
 
-/* ---------- Procurement details: each item line ordered -> received -> delivered (owner, 15 Oct 2026) ---------- */
-/* Ready (owner ruling, 15 Oct 2026, option B) is counted by the card's own model: every item line delivered, stock lines
-   included, and every line that went through a PO also received. */
 const { stageOf, categoryStage } = await import(new URL('../../engine/frontend/src/pages/projects/renovation/procurementStatusModel.ts', import.meta.url).href);
 const readStatus = async () => {
   const res = await call('GET', `${R}/${projectId}/procurement-status`);
@@ -274,7 +240,6 @@ check('the two renovation-mode SO lines are on the DO, not ordered (they come fr
   onDo.length === 2 && onDo.every((l) => l.orderedQty === 0 && l.deliveredQty === 0 && l.dos[0].delivered === false), show(rs));
 check('Electrical is not Ready: nothing is delivered yet', stageOf(elec).ready === false, JSON.stringify(stageOf(elec)));
 
-/* deliver the power points (the PO line) from the contract; the stock lines still wait on their DO */
 r = await call('GET', `${SO}/${encodeURIComponent(contract)}`);
 const powerLine = (r.json?.items ?? r.json?.lines ?? []).find((it) => it.item_code === works.code && Number(it.qty) === 2);
 r = await call('POST', '/api/scm/delivery-orders-mfg/from-sos', { picks: powerLine ? [{ soItemId: powerLine.id, qty: 2 }] : [], confirmShortStock: true, dropShip: true });
@@ -290,7 +255,6 @@ let es = stageOf(elec);
 check('Electrical reads Ordered 1/3, Received 1/1, Delivered 1/3', es.items === 3 && es.ordered === 1 && es.toReceive === 1 && es.received === 1 && es.delivered === 1, JSON.stringify(es));
 check('and is NOT Ready: its two stock lines are not delivered (before 15 Oct this read Ready)', es.ready === false, JSON.stringify(es));
 
-/* deliver the stock lines' DO */
 r = await call('PATCH', `/api/scm/delivery-orders-mfg/${doId}/status`, { status: 'DISPATCHED' });
 const dispatched = r.status;
 r = await call('PATCH', `/api/scm/delivery-orders-mfg/${doId}/status`, { status: 'DELIVERED' });
@@ -309,7 +273,6 @@ check('the second Works line (other supplier) is ordered and not received', othe
 r = await call('GET', `${R}/999999/procurement-status`);
 check('another project is not found (404)', r.status === 404, show(r));
 
-/* ---------- a bad id is refused, not a crash ---------- */
 r = await call('GET', '/api/scm/delivery-orders-mfg/not-a-uuid/renovation-info');
 check('a malformed document id is refused (400)', r.status === 400, show(r));
 

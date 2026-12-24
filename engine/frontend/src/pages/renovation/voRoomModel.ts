@@ -2,7 +2,6 @@ import { lineAmounts, roundDiv } from '../../vendor/shared/renovation-money';
 import { isMeasuredUom } from '../../vendor/scm/lib/so-line-measure';
 import type { DocLine, DocSection, LineSpec, VoEdits, VoLineAdd, VoLineEdit } from '../../lib/renovation/api';
 
-// `gone`: an edit to a contract line another VO already took out; it can only be undone.
 export type RowKind = 'same' | 'changed' | 'removed' | 'added' | 'gone';
 
 export interface RoomRow {
@@ -19,9 +18,7 @@ export interface RoomRow {
   oldQty: number | null;
   unitPriceSen: number;
   oldPriceSen: number | null;
-  /* The qty shown is a size (20.5 FT), and the price is per unit of it. */
   measured: boolean;
-  /* The SKU sells by length or area, so its qty may be a decimal (owner, 2 Dec 2026). */
   sizable: boolean;
   amountSen: number;
   deltaSen: number;
@@ -47,18 +44,14 @@ export function editableLines(sections: DocSection[]): Array<{ room: string; lin
     (line.kind === 'ITEM' || line.kind === 'CHILD') && line.soItemId && !line.omittedByVoId && !line.soItemCancelled
       ? [{ room: line.room.trim() || section.heading.trim() || NEW_ROOM_FALLBACK, line, soItemId: line.soItemId }]
       : []))));
-  /* In the sales order's own line order, as Edit SO shows it: each approved VO adds a section of its own, so section
-     order alone would keep a VO's lines below the rest whatever order they were dragged to (owner, 1 Dec 2026). */
   return lines.map((x, i) => ({ x, i }))
     .sort((a, b) => (a.x.line.soLineNo ?? Number.MAX_SAFE_INTEGER) - (b.x.line.soLineNo ?? Number.MAX_SAFE_INTEGER) || a.i - b.i)
     .map(({ x }) => x);
 }
 
-// Lines reach the editor only through editableLines, so each has its SO line.
 const soItemOf = (line: DocLine): string => line.soItemId ?? '';
 
 export function sameOptions(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
-  // Only filled-in values count, so a cleared pick and a missing key read the same.
   const filled = (o: Record<string, unknown>): string => JSON.stringify(Object.entries(o)
     .filter(([key, value]) => key !== 'remark' && value !== null && value !== undefined && value !== '')
     .sort(([x], [y]) => x.localeCompare(y)));
@@ -152,16 +145,13 @@ function settle(edits: VoEdits, line: DocLine, e: VoLineEdit, spec?: LineSpec | 
   const out: VoLineEdit = { soItemId: e.soItemId };
   if (e.itemCode !== undefined && e.itemCode !== line.itemCode) { out.itemCode = e.itemCode; if (e.label) out.label = e.label; }
   if (e.qty !== undefined && e.qty !== line.qty) out.qty = e.qty;
-  /* A size only when it differs from the line's own; a size replaces the qty (the line is then one piece). */
   if (e.measure !== undefined) {
     const lineSize = line.measureMilli != null ? line.measureMilli / 1000 : null;
     if (e.measure !== lineSize) out.measure = e.measure;
     if (typeof out.measure === 'number') delete out.qty;
   }
   if (e.unitPriceSen !== undefined && e.unitPriceSen !== line.unitPriceSen) out.unitPriceSen = e.unitPriceSen;
-  // Without the line's spec, options and remark already on the edit are kept as they are.
   if (e.variants !== undefined && !(spec && sameOptions(e.variants, spec.variants))) out.variants = e.variants;
-  // A swapped line is replaced on the server, so its remark goes along even when unchanged.
   if (e.remark !== undefined && (out.itemCode !== undefined || !(spec && e.remark.trim() === (spec.remark ?? '').trim()))) out.remark = e.remark;
   return { ...edits, lines: Object.keys(out).length > 1 ? [...rest, out] : rest };
 }
@@ -169,7 +159,6 @@ function settle(edits: VoEdits, line: DocLine, e: VoLineEdit, spec?: LineSpec | 
 export function setLineOptions(edits: VoEdits, line: DocLine, spec: LineSpec, patch: Record<string, unknown>): VoEdits {
   const e = editOf(edits, line);
   const next: Record<string, unknown> = { ...(e.variants ?? spec.variants), ...patch };
-  // The remark is its own field, never one of the options.
   delete next.remark;
   return settle(edits, line, { ...e, variants: next }, spec);
 }
@@ -192,8 +181,6 @@ export function setLineQty(edits: VoEdits, line: DocLine, qty: number): VoEdits 
   if (!(qty > 0)) return removeLine(edits, line);
   const e = editOf(edits, line);
   const lineSize = line.measureMilli != null ? line.measureMilli / 1000 : null;
-  /* A decimal on a SKU sold by length or area is a size (20.5 FT); a whole number is a count, which on a measured line
-     turns it back into one unless it is the same size as before (owner, 2 Dec 2026). */
   if (!Number.isInteger(qty) && (lineSize !== null || isMeasuredUom(line.measureUom ?? line.uom))) {
     return settle(edits, line, { ...e, qty: undefined, measure: Math.round(qty * 1000) / 1000 });
   }
@@ -227,10 +214,8 @@ export function addLine(edits: VoEdits, room: string, p: { code: string; name: s
 }
 
 export function setAddQty(edits: VoEdits, i: number, qty: number): VoEdits {
-  // Stops at 1: taking an added line out is dropAdd, never a minus tap.
   return { ...edits, adds: edits.adds.map((a, j) => {
     if (j !== i) return a;
-    /* A decimal on a SKU sold by length or area is a size: one piece of that size. */
     if (!Number.isInteger(qty) && qty > 0 && isMeasuredUom(a.uom)) return { ...a, qty: 1, measure: Math.round(qty * 1000) / 1000 };
     return { ...a, qty: Math.max(1, Math.trunc(qty)), measure: undefined };
   }) };
@@ -251,7 +236,6 @@ export function packageAdds(edits: VoEdits, sections: DocSection[], packageId: s
   for (const s of sections) {
     for (const l of s.lines) {
       if (l.kind !== 'ITEM' && l.kind !== 'CHILD') continue;
-      // The room editor adds a SKU at a unit price, so measured, free or discounted package lines are skipped.
       if (!l.itemCode || l.qty < 1 || l.measureMilli != null || l.isFoc || l.discountBp || l.amountOverrideSen != null) { skipped += 1; continue; }
       added.push({ room: s.heading.trim() || fallbackRoom.trim() || NEW_ROOM_FALLBACK, itemCode: l.itemCode, label: l.description, qty: l.qty, unitPriceSen: l.unitPriceSen, fromPackageId: packageId,
         ...(l.remark ? { remark: l.remark } : {}), ...(l.variants && Object.keys(l.variants).length > 0 ? { variants: l.variants } : {}) });

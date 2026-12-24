@@ -9,7 +9,6 @@ import { cx } from '../../lib/design-tokens';
 import { RENT_BY, TENANT_BILLS, type RentBy, type TenantBill } from '../../lib/managedRent';
 import { MODEL, MODEL_TONE, typeOf, codeName, codeFromModel, isTenancy, isShare, offeredTypes, optionsOfType, type ContractType, type ContractTypeOptions, type RevenueModel, type ContractCode } from '../../lib/revenueModel';
 
-/** The rent-to-rent grid beyond the rent and deposit (0161): what else we pay the owner, and what we rent it out for. */
 export const RENT_TO_RENT_KEYS = ['depositUtilities', 'depositCard', 'rentOutAmount', 'rentOutDeposit', 'rentOutDepositUtilities', 'rentOutDepositCard'] as const;
 export type RentToRentKey = typeof RENT_TO_RENT_KEYS[number];
 
@@ -17,19 +16,13 @@ export interface ContractView {
   id: string | null; revenueModel: RevenueModel; termsLabel: string;
   ownerPct: number | null; managementPct: number | null; agentPct: number | null; agentName: string | null;
   minimumGuarantee: number; guaranteeStartsOn: string | null; guaranteeEndsOn: string | null;
-  /** PS YGRR: the guarantee for each contract year, sen. */
   yearlyGuarantee?: number; contractCode?: ContractCode; agreementDocumentId?: string | null;
-  /** False while the code is only read from the terms; the tab then asks for the type before saving. */
   typeStored?: boolean;
   monthlyRent: number; deposit: number | null; tenantName: string | null;
   startsOn: string | null; endsOn: string | null; renewsOn: string | null; miscCharges: boolean; sharedWith: number; createdAt: string | null;
-  /** Ended for good on its end date: no rent after it. */
   notRenewed?: boolean;
-  /** MANAGE: the tenant's rent a month, sen. */
   ownerAmount?: number | null;
-  /** MANAGE: who collects that rent, and the bills the tenant pays when we do (0527). */
   rentCollectedBy?: RentBy | null; tenantPays?: TenantBill[];
-  /** Rent to rent (0161), recorded only. Sen or null. */
   rentToRent?: Partial<Record<RentToRentKey, number | null>>;
 }
 
@@ -75,7 +68,6 @@ export interface ContractBody extends Partial<Record<RentToRentKey, number | nul
   monthlyRent?: number; ownerAmount?: number; rentCollectedBy?: RentBy | null; tenantPays?: TenantBill[]; deposit?: number | null; tenantName?: string;
   startsOn: string; endsOn: string | null; renewsOn: string | null; notRenewed?: boolean;
 }
-/** Whether the contract has a monthly rent, which its end date can stop ("Not renewed"): every type but a plain split. */
 const hasRent = (m: RevenueModel, options: ContractTypeOptions): boolean => !isShare(m) || options.hasFixedOwnerAmount;
 export function bodyOf(d: Draft, options: ContractTypeOptions): ContractBody {
   const m = d.revenueModel, share = isShare(m);
@@ -93,7 +85,6 @@ export function bodyOf(d: Draft, options: ContractTypeOptions): ContractBody {
     ...(hasRent(m, options) && d.endsOn ? { notRenewed: d.notRenewed } : {}),
   };
 }
-/** Problems the form can see before asking the server (the server checks the same and more). */
 export function problems(d: Draft, options: ContractTypeOptions): Record<string, string> {
   const f: Record<string, string> = {}, m = d.revenueModel;
   if (isShare(m)) {
@@ -112,12 +103,10 @@ export function problems(d: Draft, options: ContractTypeOptions): Record<string,
 }
 
 const agentPctOf = (d: Draft, options: ContractTypeOptions): number => (options.hasAgentShare ? d.agentPct ?? 0 : 0);
-/** A fixed owner amount has no Owner % box: the owner's part of the rent is what management and agent leave. */
 const ownerPctOf = (d: Draft, options: ContractTypeOptions): number =>
   (options.hasFixedOwnerAmount ? Number((100 - (d.managementPct ?? 0) - agentPctOf(d, options)).toFixed(2)) : d.ownerPct ?? 0);
 export { isShare };
 
-/** What the owner is paid on a type with a fixed owner amount, as each model says it (MODEL[].statement). */
 const MANAGED_STATEMENT = 'The Conts collects the rent: the owner gets it less the operator share and owner-paid costs. The owner collects it: only the operator share is income, and nothing is paid to the owner.';
 
 export function ModelChip({ model, label }: { model: RevenueModel; label?: string }): ReactElement {
@@ -128,14 +117,12 @@ export interface ContractFieldsProps {
   d: Draft; set: (p: Partial<Draft>) => void;
   errors: Record<string, string>;
   types: readonly ContractType[];
-  /** Default: the active types and the draft's own. */
   offered?: readonly ContractType[];
   label?: string;
   afterSelect?: ReactNode;
   onPickType?: () => void;
 }
 
-// Renders as direct children: the parent lays them out in a column.
 export function ContractFields({ d, set, errors, types, offered, label = 'Income model', afterSelect, onPickType }: ContractFieldsProps): ReactElement {
   const m = d.revenueModel;
   const share = isShare(m);
@@ -177,7 +164,6 @@ export function ContractFields({ d, set, errors, types, offered, label = 'Income
       {d.contractCode && <>
         <div className={formGrid}>
           {share && <>
-            {/* A fixed owner amount: the tenant's rent in RM instead of a %; our fee is Management % of it. */}
             {options.hasFixedOwnerAmount ? money('ownerAmount', 'Owner (RM)', "The tenant's monthly rent.") : pct('ownerPct', 'Owner %')}
             {pct('managementPct', 'Management %')}
             {options.hasAgentShare && <>
@@ -233,7 +219,6 @@ export function ContractFields({ d, set, errors, types, offered, label = 'Income
           </div>
         )}
         {options.hasRentOutGrid && (() => {
-          // One row per thing, one column per side: the row name is printed once, so the two sides read across.
           const rows = [
             ['Monthly rent', 'monthlyRent', 'rentOutAmount'],
             ['Deposit rental', 'deposit', 'rentOutDeposit'],
@@ -275,7 +260,6 @@ export function ContractFields({ d, set, errors, types, offered, label = 'Income
               <span>Deduct miscellaneous charges <span className="block text-meta text-muted-ink">RM 100 x the occupancy rate, never more than RM 100 (e.g. 80% occupied = RM 80)</span></span>
             </label>
           )}
-          {/* A rent past its end date runs on until the contract is renewed; ticked, it stops at the end date. */}
           {hasRent(m, options) && d.endsOn && (
             <label className="flex items-start gap-2 pt-[26px] text-copy cursor-pointer">
               <input type="checkbox" checked={d.notRenewed} onChange={e => set({ notRenewed: e.target.checked })} className="mt-[3px] accent-[var(--color-gold-ink)]" />

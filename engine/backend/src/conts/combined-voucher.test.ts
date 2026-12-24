@@ -1,8 +1,3 @@
-/* One voucher for several payment requests and staff claims (chew, 16 Nov 2026). Pinned:
-     · ticked requests to different payees and a claim become one ordinary voucher ("Various"), each line on the account
-       finance chose and naming what it pays; the bank on the claim goes into the notes;
-     · posting settles each by its own lines (a part paid one, the rest later); cancelling puts them back;
-     · a request already on a draft, or paid through an AP invoice, is refused by name and nothing is made. */
 import { Hono } from 'hono';
 import { afterEach, describe, expect, test } from 'vitest';
 import { fakeSb, publicTablesOnly } from '../scm/lib/fake-postgrest';
@@ -52,7 +47,6 @@ describe('one voucher for what was ticked', () => {
   test('different payees and a claim: one ordinary voucher, each line naming what it pays', async () => {
     const sb = world();
     const bodies = capture(sb);
-    /* No account on L2: refused by name, nothing made. */
     const missing = await post(finance(sb), { requestIds: ['Q1', 'Q2'], receiptIds: ['R1'], bankAccountCode: '310-0010', accounts: { L1: '601-0001' } });
     expect(missing.status).toBe(409);
     expect((await missing.json() as { message: string }).message).toContain('PRQ-2611-002');
@@ -65,7 +59,6 @@ describe('one voucher for what was ticked', () => {
     expect(sb.tables.payment_voucher_lines.map(l => [l.payment_request_id, l.staff_receipt_id, l.unit_id])).toEqual([['Q1', null, 'UNIT-A01'], ['Q2', null, null], [null, 'R1', null]]);
     expect(sb.tables.payment_vouchers[0]).toMatchObject({ payment_request_id: null, staff_receipt_id: null });
     expect(sb.tables.staff_receipts[0].payback_pv_id).toBe('PV1');
-    /* Ticked again while on the draft: refused, the same money is never on two vouchers. */
     expect((await post(finance(sb), { requestIds: ['Q1'], bankAccountCode: '310-0010', accounts: { L1: '601-0001' } })).status).toBe(409);
 
     sb.tables.payment_vouchers[0]!.status = 'POSTED';
@@ -91,8 +84,6 @@ describe('one voucher for what was ticked', () => {
   });
 });
 
-/* The New voucher form opened from payment requests (chew, 16 Nov 2026: the accounts are chosen on the voucher): each
-   line names what it pays; checked before the voucher is written, linked after. */
 describe('a voucher made on the New voucher form from requests', () => {
   test('links checked first; then each line names its request, a claim takes the voucher', async () => {
     const { checkClaimLinks, linkClaimsToVoucher } = await import('./combined-voucher');
@@ -109,11 +100,9 @@ describe('a voucher made on the New voucher form from requests', () => {
     expect(await linkClaimsToVoucher(sb, 'PV9', ok.links)).toBeNull();
     expect(sb.tables.payment_voucher_lines.map(l => [l.payment_request_id, l.staff_receipt_id])).toEqual([['Q1', null], [null, 'R1']]);
     expect(sb.tables.staff_receipts[0].payback_pv_id).toBe('PV9');
-    /* Q1 is on that draft now: a second voucher for it is refused. */
     expect(await checkClaimLinks(sb, CO, [{ paymentRequestId: 'Q1' }], 1)).toMatchObject({ ok: false, body: { message: expect.stringContaining('PV9') } });
   });
 
-  /* chew, 17 Dec 2026: finance split claims over projects on their vouchers, and each claim came to its first line. */
   test('a line naming nothing pays what the line above it pays; one above them all, the first named', async () => {
     const { checkClaimLinks } = await import('./combined-voucher');
     const links = async (raw: unknown[]) => { const r = await checkClaimLinks(world(), CO, raw, raw.length); return r.ok ? r.links.map(l => l.paymentRequestId ?? l.staffReceiptId) : r.body; };
@@ -123,7 +112,6 @@ describe('a voucher made on the New voucher form from requests', () => {
   });
 });
 
-/* chew, 16 Dec 2026: KENG hands claims in for others, so the money goes to another person's account. */
 describe('claims one person hands in for others', () => {
   const forOther = (sb: ReturnType<typeof world>) => {
     sb.tables.staff_receipts.push({ id: 'R3', company_id: CO, receipt_no: 'RC-2611-003', submitter_user_id: 'u-siti', float_id: null, status: 'CHECKED', payback_pv_id: null,
@@ -149,9 +137,6 @@ describe('claims one person hands in for others', () => {
   });
 });
 
-/* A claim needs no Check of its own (chew, 30 Nov 2026: 选account的动作本来就应该是在pv 还是ap invoice): one handed in
-   goes on the voucher, which checks it, its owner recovery brought within the voucher's lines, and the account chosen
-   on the voucher carried back to the claim. */
 describe('a handed-in claim paid back by voucher', () => {
   test('the voucher takes it, checks it and gives it its accounts', async () => {
     const sb = world();

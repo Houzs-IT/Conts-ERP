@@ -1,21 +1,3 @@
-// ----------------------------------------------------------------------------
-// mrp-lead-times — per-category MRP lead time (Commander 2026-05-29), now also
-// per-WAREHOUSE (Commander 2026-06-22, migration 0184 / SCM mig 0036).
-//
-// Backs the "Lead Times" dialog on the MRP page + feeds the MRP server's
-// order-by-date calc and the PO-from-SO delivery-date calc. Five fixed
-// categories, one integer each (days to order BEFORE the SO delivery date),
-// scoped by warehouse. `warehouse_id = NULL` = the GLOBAL DEFAULT; a warehouse
-// row overrides the global for that (warehouse, category). Lookup cascade
-// everywhere: (warehouse, category) → (NULL, category) → 0. See migrations
-// 0099 + 0184 (SCM mig 0036).
-//
-// Endpoints:
-//   GET /     — { leadTimes: { "null": {sofa,…}, "<wh-uuid>": {sofa,…} } }
-//               ("null" = the global-defaults bucket; one bucket per warehouse)
-//   PUT /     — body { warehouseId: string|null, category, leadDays } → upsert
-// ----------------------------------------------------------------------------
-
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { supabaseAuth } from '../middleware/auth';
@@ -29,7 +11,6 @@ mrpLeadTimes.use('*', supabaseAuth);
 const CATEGORIES = ['sofa', 'bedframe', 'mattress', 'accessory', 'service'] as const;
 type Category = (typeof CATEGORIES)[number];
 const putSchema = z.object({
-  // null = the GLOBAL DEFAULT bucket; a uuid = that warehouse's override.
   warehouseId: z.string().uuid().nullable(),
   category: z.enum(CATEGORIES),
   leadDays: z.number().int().min(0),
@@ -37,15 +18,11 @@ const putSchema = z.object({
 
 type DbRow = { warehouse_id: string | null; category: string; lead_days: number };
 
-// The global-defaults bucket lives under the string key "null"; each warehouse
-// under its uuid. Every bucket defaults its 5 categories to 0.
 const GLOBAL_KEY = 'null';
 const emptyBucket = (): Record<Category, number> => ({
   sofa: 0, bedframe: 0, mattress: 0, accessory: 0, service: 0,
 });
 
-// GET / — per-warehouse map { [warehouseKey]: { sofa, bedframe, … } }. The
-// global-defaults bucket is under "null"; missing categories default to 0.
 mrpLeadTimes.get('/', async (c) => {
   const sb = c.get('supabase');
   const { data, error } = await scopeToCompany(
@@ -65,15 +42,6 @@ mrpLeadTimes.get('/', async (c) => {
   return c.json({ leadTimes });
 });
 
-// PUT / — upsert one (warehouse, category)'s lead days. warehouseId null = the
-// global default. Uniqueness is (warehouse_id, category) (migration 0184).
-//
-// Config-write gated (canWriteScmConfig — flat `scm.config.write` OR the position
-// policy canWriteConfig flag, see houzs-perms.ts), mirroring the FE "Lead Times"
-// button. The /mrp-lead-times/* area guard is scm.procurement.mrp, which falls
-// through for a non-L2-configured caller (a flat scm.access holder), so the coarse
-// umbrella alone would let any SCM user rewrite lead times without this gate. GET
-// stays open — the MRP page reads lead times for its order-by-date calc.
 mrpLeadTimes.put('/', async (c) => {
   if (!canWriteScmConfig(c)) {
     return c.json({ error: 'forbidden', reason: 'missing_scm_config_write' }, 403);

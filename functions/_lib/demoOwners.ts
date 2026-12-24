@@ -7,14 +7,12 @@ import { todayMyt } from './ops';
  *  asked, sample reservations and reviews over the last three months so the portal has something to show. All of it
  *  is in schema demo and goes with Clear demo. */
 
-/** Unit columns a sample copy never takes: links to real contracts, accounts, channels and other units. */
 const NOT_COPIED = new Set(['id', 'owner_id', 'unit_number', 'contract_id', 'bank_account_id', 'bank_account_chosen', 'parent_unit_id', 'unit_code', 'shadow_of', 'demo_by', 'demo_at']);
 
 const GUESTS = ['Aisyah Rahman', 'Daniel Lim', 'Priya Nair', 'Kenji Watanabe', 'Sophie Martin', 'Hafiz Ismail', 'Mei Ling Tan', 'Arjun Mehta', 'Chloe Wong', 'Lucas Silva', 'Nurul Izzah', 'Ethan Brooks'];
 const COMMENTS = ['Spotless and exactly as described.', 'Great location and a very comfortable bed.', 'Check-in was easy and the host answered quickly.', 'Lovely view, we would stay again.', 'Clean, quiet and well equipped kitchen.'];
 const CHANNELS = ['airbnb', 'booking_com', 'airbnb', 'agoda', 'direct'];
 
-/** A small seeded generator, so the same sample owner always gets the same stays. */
 function seeded(seed: string) {
   let h = 2166136261;
   for (const c of seed) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
@@ -42,15 +40,12 @@ export async function createSampleOwner(env: Env, b: NewSampleOwner, actor: stri
   await run(env, `INSERT INTO demo.owners (id, display_name, email, default_management_fee_pct, created_at, updated_at, demo_by, demo_at)
     VALUES (?, ?, 'sample-owner@example.com', ?, ?, ?, ?, ?)`, ownerId, name, share, at, at, actor, at);
 
-  // The columns both tables have, so a later column on units comes along by itself (demo.sync keeps them level).
   const cols = (await all<{ c: string }>(env, `SELECT a.column_name AS c FROM information_schema.columns a
     JOIN information_schema.columns b ON b.table_schema = 'demo' AND b.table_name = 'units' AND b.column_name = a.column_name
     WHERE a.table_schema = 'pos' AND a.table_name = 'units' ORDER BY a.ordinal_position`)).map(r => r.c)
     .filter(c => !NOT_COPIED.has(c) && !c.startsWith('channex_'));
   const list = cols.map(c => `"${c}"`).join(', ');
   const copies = real.map(u => ({ id: newDemoId('u'), from: u.id, unit_number: `${u.unit_number} (sample)`, base_rate: Number(u.base_rate) }));
-  /* Guaranteed rent is no longer offered and the units table refuses a new GRR unit, so a GRR unit is shown to a prospect
-     as profit share, the model sold today (11 Nov 2026: the copy failed on a GRR unit and left a sample owner with none). */
   const pick = (c: string) => c === 'split_kind' ? `CASE WHEN p."split_kind" = 'GRR — guaranteed rent' THEN 'Profit share' ELSE p."split_kind" END` : `p."${c}"`;
   let reservations = 0, reviews = 0;
   try {
@@ -79,15 +74,12 @@ export async function createSampleOwner(env: Env, b: NewSampleOwner, actor: stri
     reservations = made.stays.length; reviews = made.reviews.length;
   }
   } catch (e) {
-    /* Never leave half a sample owner behind: the list would show one with no units and nothing to open. */
     await removeSampleOwner(env, ownerId).catch(() => undefined);
     throw e;
   }
   return { id: ownerId, units: copies.length, reservations, reviews };
 }
 
-/** Three months of sample stays per unit, up to two weeks ahead, about four nights in five booked, at around the
- *  unit's nightly price; about two past stays in three leave a four- or five-star review. */
 function sampleStays(ownerId: string, units: { id: string; base_rate: number }[]) {
   const today = todayMyt();
   const start = `${addDays(today, -95).slice(0, 7)}-01`, end = addDays(today, 14);
@@ -117,7 +109,6 @@ function sampleStays(ownerId: string, units: { id: string; base_rate: number }[]
   return { guests, stays, reviews };
 }
 
-/** Removes a sample owner with its sample units and everything on them. */
 export async function removeSampleOwner(env: Env, id: string): Promise<Response | { removed: string }> {
   if (!id.startsWith('demo-')) return fail('NOT_FOUND', 'That sample owner no longer exists.', 404);
   const o = await one<{ id: string }>(env, 'SELECT id FROM demo.owners WHERE id = ? AND shadow_of IS NULL', id);

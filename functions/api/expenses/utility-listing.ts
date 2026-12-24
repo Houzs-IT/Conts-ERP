@@ -5,19 +5,6 @@ import { LOCKED_SQL } from '../../_lib/expenses';
 import { lateFromSetting } from '../../_lib/ownerLocks';
 import { months } from '../../../src/lib/utilityGrid';
 
-/** GET /api/expenses/utility-listing?from=YYYY-MM&to=YYYY-MM[&building=<propertyId>][&unit=<unitId>][&by=request]
- *  Each bill carries its payment request (number, engine status, the MYT month it was made) and each unit its purpose
- *  (rental, showroom, warehouse). by=request (chew, 5 Nov 2026; SOP 3.10) picks the bills whose payment request was
- *  made in the range instead, whatever month they are for.
- *  The utility listing (plan docs/superpowers/plans/2026-10-28-utility-listing.md): every unit, its electricity, water,
- *  internet and Indah Water bills whose bill month is in the range, each with whether its deduction month's owner
- *  statement is final, and the nights booked per unit and month (the stays the owner statement counts). Read only.
- *  A bill is on an owner report (`reported`; chew, 1 Dec 2026: "还没算在owner report就黄色background，要算在11月owner
- *  report") when its deduction month's statement is final, or that month was paid outside the system (before settings
- *  report.lateFrom: October 2026 and earlier were paid from the owner workbook). Any other owner bill is still to be
- *  charged, on its deduction month's report.
- *  Default range: the twelve months ending this month; at most 24 months. Bills and nights of the three months before
- *  the range come too (`months` does not list them): the unusual-bill check compares a month with the three before it. */
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 const shift = (m: string, by: number) => {
   const t = Number(m.slice(0, 4)) * 12 + Number(m.slice(5, 7)) - 1 + by;
@@ -42,7 +29,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const start = `${lookBack}-01`, endEx = `${shift(to, 1)}-01`;
   const lateFrom = await lateFromSetting(env);
 
-  // Units: every whole unit, and any other unit (a room of a split flat) that has a utility bill in the range.
   const row = await one<{ units: any[] | null; bills: any[] | null; nights: any[] | null }>(env, `
     WITH b AS (
       SELECT e.id, e.unit_id, e.category, e.incurred_on, e.deduct_month, e.amount, e.charge_to, e.record_only, e.rolled, coalesce(e.owner_paid, false) AS owner_paid,
@@ -91,16 +77,12 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     bills: (row?.bills ?? []).map(b => ({
       id: b.id, unitId: b.unit_id, kind: b.category, billMonth: String(b.incurred_on).slice(0, 7), deductMonth: b.deduct_month,
       amount: Number(b.amount), chargeTo: b.charge_to, recordOnly: !!b.record_only, final: !!b.final, reported: !!b.reported, ownerPaid: !!b.owner_paid,
-      // The whole printed bill: the shared part plus the owner's own part (typed, or the days outside the contract).
       whole: Number(b.whole_sen),
-      // The printed period and the bill's note ("22 of 30 days in the contract"), to check a scanned bill's split.
       description: b.description ?? null, periodFrom: b.period_from ?? null, periodTo: b.period_to ?? null, scanned: !!b.scanned,
-      // Split across units: the bill it was split from (on a part), or how many parts it has (on the bill).
       splitOf: b.split_of ?? null, parts: Number(b.parts ?? 0),
       receiptId: b.receipt_document_id ?? null, reference: b.reference ?? null, rolled: !!b.rolled,
       request: b.payment_request_id && b.request_status
         ? { id: b.payment_request_id, no: b.payment_request_no ?? null, status: b.request_status, month: b.request_month, amount: Number(b.request_sen),
-            // Why finance sent it back, and who (migration 0327), so its bills can be fixed and the request sent again.
             reason: b.request_reason ?? null, decidedBy: b.request_decided_by ?? null }
         : null,
     })),

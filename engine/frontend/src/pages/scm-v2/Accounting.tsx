@@ -1,20 +1,3 @@
-// ----------------------------------------------------------------------------
-// Accounting page — the ledger's face (accounting module, phase 1).
-//
-// Tab strip:
-//   1. Chart of Accounts — the ACTIVE company's tree, read-only (maintenance
-//      lives on the union page /scm/chart-of-accounts — one door only)
-//   2. Journal Entries — list w/ filter, drill into lines, NEW manual journal,
-//      post a draft, reverse a posted manual journal
-//   3. General Ledger — flat GL stream, filter by account / date
-//   4. Trial Balance — Σ Dr / Σ Cr per account + the report's own self-check:
-//      the difference tile is 0.00 or the ledger is broken (brief §3.7)
-//   5. AR Aging / 6. AP Aging — the debtor / creditor aging from the control
-//      accounts' own lines (aging/AgingReport.tsx; Conts, ported 21 Nov 2026)
-//   7. Self-check — reconciliation layer 1: control account vs documents,
-//      drift named to the document (brief §3.5)
-// ----------------------------------------------------------------------------
-
 import { useEffect, useMemo, useState } from 'react';
 import { todayMyt } from '../../vendor/scm/lib/dates';
 import { DepartmentSelect, type Department } from '../../conts/department';
@@ -65,20 +48,11 @@ import { humaniseStatusKey } from '../../vendor/scm/lib/status-pill';
 import { DateField } from "../../vendor/scm/components/DateField";
 
 
-// The ONE guarded centi→"RM …" formatter — returns "—" for an absent/non-finite
-// amount, never "RM NaN". Kept under the local name so callsites are unchanged.
 const fmt = (sen: number | null | undefined) => fmtSen(sen);
 
 type Tab = AccountingTab;
 
 export const Accounting = () => {
-  /* THE TAB THE URL NAMES (docs/bugs/0824). The Finance sidebar deep-links
-     every tab (/scm/accounting?tab=pnl …) and is the ONE way between them
-     (owner 2026-09-12: 只靠侧栏就好，不然太乱了 — the strip of sixteen buttons
-     that used to sit here repeated the sidebar's three groups; docs/bugs/0841).
-     The page opens on the tab asked for, follows a sidebar click made while it
-     is already open, and names the tab in its title. A name the page does not
-     know falls back to the journal. */
   const [params] = useSearchParams();
   const wanted = accountingTabFromSearch(params.get('tab'));
   const [tab, setTabState] = useState<Tab>(wanted ?? 'je');
@@ -88,7 +62,6 @@ export const Accounting = () => {
 
   return (
     <div className="space-y-4">
-      {/* One entry opened from another page (?entry=JE-…) has a way back to it; the tabs themselves are lists. */}
       <PageHeader eyebrow="Finance" title={`Accounting · ${ACCOUNTING_TAB_TITLES[tab]}`} back={params.has('entry') ? '/scm/accounting?tab=je' : undefined} />
 
       {tab === 'coa'   && <CoaTab />}
@@ -111,7 +84,6 @@ export const Accounting = () => {
   );
 };
 
-/* ── Chart of Accounts ───────────────────────────────────────────────── */
 const ACCOUNT_TYPE_ORDER = ['ASSET', 'LIABILITY', 'EQUITY', 'INCOME', 'EXPENSE'];
 
 const CoaTab = () => {
@@ -169,10 +141,6 @@ const CoaTab = () => {
           {
             key: 'name', label: 'Name',
             getValue: (r) => r.account_name,
-            /* 父子 account 不是很明显 (the owner, 2026-09-03, this very table
-               in hand): headers now carry WEIGHT like the union page's —
-               bold, tagged — and children step in behind a tree glyph
-               instead of a barely-there 18px. */
             render: (r) => (
               parents.has(r.account_code)
                 ? (
@@ -219,28 +187,15 @@ const CoaTab = () => {
   );
 };
 
-/* ── Journal Entries ─────────────────────────────────────────────────── */
-
-/* The Journal page grouped per entry — the AutoCount way (docs/bugs/0935).
-   Its filters live in the URL; the entry card and the draft form ride with it. */
 const JeTab = () => <JournalTab />;
 
-/* ── GL ──────────────────────────────────────────────────────────────── */
-/* The General Ledger the AutoCount way — per-account blocks, BALANCE B/F, a
-   running balance, the journal's references (docs/bugs/0924). Its filters
-   live in the URL, so a figure on a statement opens it on that account. */
 const GlTab = () => <GeneralLedger />;
-
-/* ── Trial Balance ───────────────────────────────────────────────────── */
 
 export const TrialBalanceTab = () => {
   const [department, setDepartment] = useState<Department | ''>('');
-  /* As at a day (spec 3.7): every posted line up to it — today by default; a From date reads one period's movements. */
   const [to, setTo] = useState(() => todayMyt());
   const [from, setFrom] = useState('');
   const q = useAccountBalances({ department, from, to });
-  // Pre-sort into the canonical statement order — DataTable's groupBy buckets
-  // in first-seen row order, so this IS the group order until the user sorts.
   const rows = useMemo(() => {
     const all = q.data?.balances ?? [];
     const rank = (t: string) => {
@@ -344,8 +299,6 @@ export const TrialBalanceTab = () => {
   );
 };
 
-/* ── Self-check (control accounts vs documents) ──────────────────────── */
-
 const SelfCheckTab = () => {
   const q = useControlCheck();
   const checks = q.data?.checks ?? [];
@@ -356,7 +309,6 @@ const SelfCheckTab = () => {
       {checks.map((check) => <ControlCheckCard key={check.accountCode} check={check} />)}
       {q.data?.payments && <UnbookedPaymentsCard p={q.data.payments} />}
       {q.data?.paymentDrift && <PaymentDriftCard d={q.data.paymentDrift} />}
-      {/* Money on cancelled orders with no exit taken yet (docs/bugs/0931). */}
       <CancelledWithMoneyCard />
       <ReceiptBackfillCard />
       <OrdersToSignCard />
@@ -375,11 +327,6 @@ const SelfCheckTab = () => {
    ever booked one; a card that silently spoke about a period nobody could see
    would be its own kind of lie. */
 
-/* docs/bugs/0652: a company whose hook had refused EVERY payment read "all of
-   them" here — nothing had ever booked, so there was "no period to check". The
-   card now says so in red, with the money, and the Why? button puts each
-   unbooked payment through the gate's own checks (dry run, nothing written) and
-   prints the verdict and reason the console-only hook never showed anyone. */
 export const UnbookedPaymentsCard = ({ p }: { p: UnbookedPayments }) => {
   const good = 'var(--c-secondary-a, #2F5D4F)';
   const bad = 'var(--c-festive-b, #B8331F)';
@@ -417,8 +364,6 @@ export const UnbookedPaymentsCard = ({ p }: { p: UnbookedPayments }) => {
 
       {p.error && <div style={{ fontSize: 'var(--fs-13)', color: bad }}>The check could not run: {p.error}</div>}
 
-      {/* The period this card is speaking about, always — including when it is
-          speaking about nothing. */}
       <div style={{ fontSize: 'var(--fs-12)', color: 'var(--c-ink-soft, #777)' }}>
         {p.since == null
           ? (never
@@ -492,8 +437,6 @@ export const PaymentDriftCard = ({ d }: { d: PaymentDrift }) => {
   const bad = 'var(--c-festive-b, #B8331F)';
   const soft = 'var(--c-ink-soft, #777)';
   const clean = d.ok && d.rows.length === 0;
-  /* Nothing booked here yet is not the same statement as everything agrees,
-     and the card must not borrow the second one's words for the first. */
   const nothingToCompare = clean && d.scanned === 0;
 
   return (
@@ -518,8 +461,6 @@ export const PaymentDriftCard = ({ d }: { d: PaymentDrift }) => {
             + 'Editing a payment does not re-post its entry, so a change made after the day it was keyed leaves the books behind.'}
       </div>
 
-      {/* Stays a plain table on purpose: this card reads and offers no button
-          at all (PaymentDriftCard.test), and a list grid brings its own. */}
       {d.rows.length > 0 && (
         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 'var(--fs-13)' }}>
           <thead>
@@ -559,8 +500,6 @@ export const PaymentDriftCard = ({ d }: { d: PaymentDrift }) => {
   );
 };
 
-/* The dry run's answer, row by row — the verdict column is the gate's own
-   status word (would_post, account_invalid, …) and the reason is its sentence. */
 const DryRunResult = ({ r }: { r: PaymentDryRun }) => {
   const good = 'var(--c-secondary-a, #2F5D4F)';
   const bad = 'var(--c-festive-b, #B8331F)';
@@ -686,11 +625,9 @@ export const ControlCheckCard = ({ check }: { check: ControlCheckRow }) => {
   );
 };
 
-/* ── AR aging / AP aging — from the books (aging/AgingReport.tsx) ─────── */
 const ArAgingTab = () => <AgingReport side="ar" />;
 const ApAgingTab = () => <AgingReport side="ap" />;
 
-/* ── Helpers ─────────────────────────────────────────────────────────── */
 const SummaryTile = ({
   label, value, muted, bold,
 }: { label: string; value: string; muted?: boolean; bold?: boolean }) => (

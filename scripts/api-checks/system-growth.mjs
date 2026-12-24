@@ -1,7 +1,3 @@
-// Run against a local server signed in as dev@local.test (the real-data database from hostplatform-import.mjs --serve):
-//   node scripts/api-checks/system-growth.mjs http://127.0.0.1:8802 .dev.vars
-// Creates one throwaway user (revoke-*@local.test) and switches it off. Local only.
-// Role change and deactivation take effect on the very next request (UI audit C11).
 import { readFileSync } from 'node:fs';
 import { createHmac } from 'node:crypto';
 const B = (process.argv[2] ?? 'http://127.0.0.1:8802') + '/api';
@@ -26,7 +22,6 @@ r = await call(cookie, 'GET', '/nav/badges'); check('same cookie, next request: 
 r = await call(mint({ userId: 'no-such-user', email: 'x@x', role: 'management', fullName: 'Ghost' }), 'GET', '/nav/badges'); check('a signed cookie for a user who does not exist: 401', r.status === 401, r.status);
 r = await call(admin, 'GET', '/nav/badges'); check('management still works', r.status === 200, r.status);
 
-// Search by OTA reference, payout run guard, owner reveal permission.
 const ref = (JSON.parse((await call(admin, 'GET', '/reservations?view=all&size=50')).text).data.find(x => x.externalRef) ?? {}).externalRef;
 r = await call(admin, 'GET', `/search?q=${encodeURIComponent(ref.toLowerCase())}`);
 check('search finds a booking by its OTA reference (any case)', JSON.parse(r.text).some(h => h.kind === 'reservation' && h.ref === ref), r.text.slice(0, 200));

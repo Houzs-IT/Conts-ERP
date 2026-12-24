@@ -5,9 +5,7 @@ import type { ReactNode } from "react";
 
 export function SetupCard({ title, description, aside, children }: {
   title: string;
-  /** One or two plain sentences under the title: what the block is for. */
   description?: ReactNode;
-  /** Something for the title's right side, e.g. a status badge. */
   aside?: ReactNode;
   children: ReactNode;
 }) {

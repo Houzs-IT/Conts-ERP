@@ -1,9 +1,3 @@
-// Conts only: what one payment voucher line is for, on the voucher screens (SOP 1.1, 3.2; chew 2 and 4 Nov 2026).
-// Each line picks its sub-department — Rental (general), Maintenance, Cleaning…, Renovation (Dream Crafter), In-house
-// Reno (The Conts), Company — and beside it a unit or a project: a renovation line one of its own brand's projects or
-// none (the brand's own cost); a Rental line a unit, or the company's own Rental project. A read-only tag shows the
-// department. conts/voucherPurpose.ts holds the older For rules; the server sets the final department (engine/backend
-// payment-vouchers lineSubs / lineProjects).
 import { useCallback, useMemo, type CSSProperties } from "react";
 import type { Department } from "./department";
 import { ProjectPicker, UnitPicker } from "./Pickers";
@@ -17,17 +11,14 @@ export { css as voucherLineCss };
 /** What a saved line held, kept until the line is changed: an untouched line is sent back exactly as it was, so opening
     and saving an older voucher (one project stamped on every line, a Rental line with no unit) changes nothing. */
 export type SavedPurpose = { department: Department; unitId: string | null; projectId: number | null; subDepartmentId?: string | null };
-/** What a draft line holds about its purpose. */
 export type PurposeDraft = {
   lineFor: LineFor; unitId: string | null; projectId: number | null; department: Department; subDepartmentId: string | null; saved?: SavedPurpose;
-  /** A line saved before sub-departments (SOP 1.1): edited, it keeps its For until someone picks a sub-department. */
   legacy?: boolean;
 };
 export type SideOf = (projectId: number | null) => ProjectSide | null;
 
 const BRAND_KIND: Partial<Record<NonNullable<SubDepartment["fixedKey"]>, string>> = { dreamcrafter: "RENOVATION", theconts: "INHOUSE_RENOVATION" };
 
-/** A project's funding, internal department and brand, from the list the project picker reads (null until loaded). */
 export function useProjectSides(): SideOf {
   const q = useProjectOptions();
   const byId = useMemo(() => new Map((q.data?.projects ?? []).map((p) => [
@@ -36,8 +27,6 @@ export function useProjectSides(): SideOf {
   return useCallback((id: number | null) => (id == null ? null : byId.get(id) ?? null), [byId]);
 }
 
-/** Does a project fit a sub-department? Its side (Rental for the company's own Rental project, else Renovation) must be
-    the sub-department's department, and a renovation one's brand must be the project's. Company names no project. */
 export function projectFits(sub: SubDepartment, side: ProjectSide | null): boolean {
   if (sub.department === "shared") return false;
   if (!side) return true;
@@ -46,8 +35,6 @@ export function projectFits(sub: SubDepartment, side: ProjectSide | null): boole
   return !want || !side.renoKind || side.renoKind === want;
 }
 
-/** The department a line carries. A line naming its sub-department carries that one's; an older Project line whose
-    project has not loaded keeps the department it had. */
 export function lineDepartment(l: Omit<PurposeDraft, "department" | "subDepartmentId"> & { department: Department | ""; subDepartmentId?: string | null }, side: ProjectSide | null): Department {
   if (l.saved) return l.saved.department;
   if (l.subDepartmentId && l.department) return l.department;
@@ -59,7 +46,6 @@ export function lineDepartment(l: Omit<PurposeDraft, "department" | "subDepartme
 const forOfDepartment = (d: Department, projectId: number | null): LineFor =>
   d === "shared" ? "company" : d === "supply" ? "project" : projectId != null ? "project" : "unit";
 
-/** A line changed to another sub-department, unit or project: what no longer fits is dropped and the department follows. */
 export function repurpose<T extends PurposeDraft>(
   l: T, patch: Partial<Pick<PurposeDraft, "lineFor" | "unitId" | "projectId" | "subDepartmentId">>, sideOf: SideOf, subs: readonly SubDepartment[] = [],
 ): T {
@@ -73,14 +59,12 @@ export function repurpose<T extends PurposeDraft>(
   let { unitId, projectId } = merged;
   if (sub.department !== "rental") unitId = null;
   if (projectId != null && !projectFits(sub, sideOf(projectId))) projectId = null;
-  /* On a Rental line a unit and a project exclude each other: the one just picked wins. */
   if (sub.department === "rental" && unitId && projectId != null) {
     if (patch.projectId != null) unitId = null; else projectId = null;
   }
   return { ...merged, unitId, projectId, department: sub.department, lineFor: forOfDepartment(sub.department, projectId) };
 }
 
-/** A saved line's purpose (an older voucher's included: see lineForOf). */
 export function purposeOfSaved(saved: { department: Department | ""; unitId: string | null; projectId: number | null; subDepartmentId?: string | null }): PurposeDraft {
   const lineFor = lineForOf(saved);
   const department = saved.department || lineDepartment({ lineFor, unitId: null, projectId: null, department: "" }, null);
@@ -95,7 +79,6 @@ export function purposeOfSaved(saved: { department: Department | ""; unitId: str
   };
 }
 
-/** A new line's purpose: the line above's sub-department, unit and project; the first line has none yet. */
 export function purposeOfNew(lines: ReadonlyArray<PurposeDraft>): PurposeDraft {
   const n = nextLine(lines);
   const above = lines[lines.length - 1];
@@ -108,7 +91,6 @@ export function purposeOfNew(lines: ReadonlyArray<PurposeDraft>): PurposeDraft {
   };
 }
 
-/** What a line sends: its department and sub-department, and its unit or its project (never a hidden one). */
 export function purposePayload(l: PurposeDraft, side: ProjectSide | null): { department: Department; unitId: string | null; projectId: number | null; subDepartmentId?: string } {
   if (l.saved) {
     const { subDepartmentId, ...rest } = l.saved;
@@ -122,11 +104,9 @@ export function purposePayload(l: PurposeDraft, side: ProjectSide | null): { dep
   return l.subDepartmentId ? { department: out.department, subDepartmentId: l.subDepartmentId, unitId: out.unitId, projectId: out.projectId } : out;
 }
 
-/** The first line still missing its department, as the save's sentence. A renovation line may leave its project empty
-    (the brand's own cost) and a Rental line its unit (a Rental general cost): SOP 1.1, 3.2. */
 export function missingTarget(lines: ReadonlyArray<PurposeDraft & { n: number }>): { title: string; body: string } | null {
   for (const l of lines) {
-    if (l.saved || l.legacy) continue; // as it was saved: an edit never forces a choice on an older line
+    if (l.saved || l.legacy) continue;
     if (!l.subDepartmentId) return { title: "Pick the department", body: `Line ${l.n}: pick its department.` };
   }
   return null;
@@ -134,7 +114,6 @@ export function missingTarget(lines: ReadonlyArray<PurposeDraft & { n: number }>
 
 const GROUP_LABEL: Record<Department, string> = { rental: "Rental", supply: "Renovation", shared: "Company" };
 
-/** Line N's sub-department, grouped by department: the active ones, and the line's own even if retired since. */
 export function LineSubSelect({ n, line, subs, onChange, disabled, className }: {
   n: number; line: PurposeDraft; subs: readonly SubDepartment[]; onChange: (id: string | null) => void; disabled?: boolean; className?: string;
 }) {
@@ -152,8 +131,6 @@ export function LineSubSelect({ n, line, subs, onChange, disabled, className }: 
   );
 }
 
-/** The picker beside a line's sub-department: a renovation line's project (its brand's, optional); a Rental line's unit,
-    or the company's own Rental project; nothing for the company. An older line without one keeps its For's picker. */
 export function LineTarget({ n, line, onUnit, onProject, inputClass, subs = [] }: {
   n: number; line: PurposeDraft; onUnit: (id: string | null) => void; onProject: (id: number | null) => void; inputClass?: string; subs?: readonly SubDepartment[];
 }) {
@@ -180,17 +157,13 @@ export function LineTarget({ n, line, onUnit, onProject, inputClass, subs = [] }
   return <span className={css.none}>Whole company</span>;
 }
 
-/** What a voucher line pays, on a voucher made from payment requests or staff claims. Finance adds lines to split one
-    over projects; those named nothing, and each claim came to its first line alone (chew, 17 Dec 2026). */
 export type LinePays = { no: string; paymentRequestId: string | null; staffReceiptId: string | null };
 type Paying = { pays?: LinePays };
 const paysKey = (p: LinePays): string => p.paymentRequestId ?? p.staffReceiptId ?? "";
 
-/** The requests and claims the lines pay, each once, as they come. */
 export const paidByLines = (pays: ReadonlyArray<LinePays | undefined>): LinePays[] =>
   [...new Map(pays.flatMap((p) => (p ? [[paysKey(p), p] as const] : []))).values()];
 
-/** What each saved line pays: the one it names, else the line above's, as the server reads it (combined-voucher.ts). */
 export function paysOfSaved(lines: ReadonlyArray<Record<string, unknown>>, numbers: Record<string, string> = {}): Array<LinePays | undefined> {
   const named = lines.map((l): LinePays | undefined => (l.payment_request_id || l.staff_receipt_id ? {
     no: numbers[String(l.id)] ?? "", paymentRequestId: l.payment_request_id ? String(l.payment_request_id) : null, staffReceiptId: l.staff_receipt_id ? String(l.staff_receipt_id) : null,
@@ -199,7 +172,6 @@ export function paysOfSaved(lines: ReadonlyArray<Record<string, unknown>>, numbe
   return named.map((p) => (above = p ?? above));
 }
 
-/** What a save says of the lines it sends: the request or claim each pays. Nothing on an ordinary voucher. */
 export const claimLinksOf = (lines: ReadonlyArray<Paying>): { claimLinks?: Array<{ paymentRequestId: string | null; staffReceiptId: string | null }> } =>
   (lines.some((l) => l.pays) ? { claimLinks: lines.map((l) => ({ paymentRequestId: l.pays?.paymentRequestId ?? null, staffReceiptId: l.pays?.staffReceiptId ?? null })) } : {});
 
@@ -208,9 +180,6 @@ export const missingAccount = (lines: ReadonlyArray<Paying & { amountSen: number
   (lines.some((l) => l.pays && l.amountSen > 0 && !l.debitAccountCode)
     ? { title: "Choose each line's account", body: "Every line paying a request or a claim needs its account." } : null);
 
-/** On a voucher for several, the request or claim line N pays, under its description: a line added pays what the line
-    above it pays until someone says otherwise here. `from`: everything the voucher was opened for, so a wrong choice can
-    be put back. */
 export function LinePaysSelect({ n, pays, from, onChange }: { n: number; pays?: LinePays; from: readonly LinePays[]; onChange: (p: LinePays) => void }) {
   if (from.length < 2 || !pays || from.some((p) => !p.no)) return null;
   return (
@@ -223,7 +192,6 @@ export function LinePaysSelect({ n, pays, from, onChange }: { n: number; pays?: 
 
 const TAG_STYLE: CSSProperties = { whiteSpace: "nowrap" };
 
-/** The read-only department tag on a line. */
 export function DepartmentTag({ department, n }: { department: Department; n?: number }) {
   return (
     <span className={css.tag} data-department={department} style={TAG_STYLE} aria-label={n != null ? `Line ${n} department tag` : undefined}>

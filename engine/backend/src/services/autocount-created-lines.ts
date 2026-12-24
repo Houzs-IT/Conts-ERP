@@ -1,12 +1,3 @@
-// ----------------------------------------------------------------------------
-// autocount-created-lines — the lines AcSyncService reports a document holds
-// after a create, a conversion, or an edit that added a line.
-//
-// Moved out of autocount-writeback.ts unchanged apart from `FromDocDtlKey`:
-// that file sits at the 2,000-line cap, and the field below is the whole reason
-// this seam was touched (docs/bugs/0898).
-// ----------------------------------------------------------------------------
-
 /**
  * One line AutoCount created, as the create and convert routes now report them.
  * Ordered by DtlKey, which is creation order. ItemCode travels with the key so
@@ -19,23 +10,9 @@ export interface AcCreatedLine {
   DtlKey: number;
   ItemCode: string;
   Desc2?: string | null;
-  /**
-   * The SOURCE line this line was transferred from, as AutoCount's own
-   * `DocTransfer` table records it — present only when the host names exactly
-   * one (AcSyncService.cs `CreatedLines`, built 2026-09-14 onward). Absent on a
-   * create, on an added line, and from any host built before that; a caller
-   * must treat absence as "not proved", never as "no source".
-   */
   FromDocDtlKey?: number;
 }
 
-/**
- * Read the `lines` array off a service response, keeping only entries that are
- * completely usable. A half-parsed entry is dropped rather than coerced: a
- * DtlKey guessed from a malformed row would be stored as line identity and used
- * to edit a live document. The same rule applies to `FromDocDtlKey`: anything
- * but a positive integer is left off the line, so it reads as unproved.
- */
 export function parseCreatedLines(raw: unknown): AcCreatedLine[] {
   if (!Array.isArray(raw)) return [];
   const out: AcCreatedLine[] = [];

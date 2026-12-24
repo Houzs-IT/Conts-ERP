@@ -12,7 +12,6 @@ export function specLockedMessage(itemCode: string, poNumber: string): string {
   return `${itemCode} has goods received on ${poNumber}, so its SKU, options and price are locked.`;
 }
 
-/** Does this edit move the line's SKU, options or price? An absent value means unchanged. */
 export function specMoved(
   cur: { itemCode: string | null; group: string | null; variants: unknown; unitPriceSen?: number | null },
   next: { itemCode?: string | null; variants?: unknown; unitPriceSen?: number | null },
@@ -27,7 +26,6 @@ export function specMoved(
 
 export interface AmendedLine { salesOrderItemId?: string | null; changeType?: string; newItemCode?: string | null; newVariants?: unknown; newUnitPriceSen?: number | null }
 
-/** The first line of an SO amendment that would change the spec or price of received goods, or null. Only a SPEC line can. */
 export async function receivedSpecRefusal(sb: any, docNo: string, lines: AmendedLine[]): Promise<{ itemCode: string; poNumber: string } | null> {
   const spec = lines.filter((l) => String(l.changeType ?? 'SPEC').toUpperCase() === 'SPEC' && l.salesOrderItemId);
   if (spec.length === 0) return null;

@@ -1,8 +1,6 @@
 import { type Env, all, json, fail, nowIso } from '../../_lib/db';
 import { requireSession } from '../../_lib/auth';
 
-/** GET /api/finance/filters — the buildings, units and owners the finance screens filter by. Small and
- *  stable, so the screens load it once instead of deriving choices from the rows they happen to hold. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

@@ -9,9 +9,6 @@ import { personName } from '../../lib/format';
 import type { Payload } from './shared';
 import { mayViewAsOwner } from './portalAccess';
 
-/** View as owner (`/owners/:id/portal`): this owner's real owner portal, read-only, under a band that names them. It
- *  moved from Owner B to the owner profile (owner, 12 Nov 2026) and is for Management and Finance only. The portal's
- *  own reads carry ?ownerId= (functions/_lib/ownerScope.ts) and record the view on the owner's History. */
 export default function ViewAsOwnerPage() {
   const { id = '' } = useParams();
   const ownerId = decodeURIComponent(id);
@@ -35,7 +32,6 @@ export default function ViewAsOwnerPage() {
 
   return (
     <div className="flex flex-col gap-5">
-      {/* Dark in both themes, so it keeps a border on the near-black dark page. */}
       <div role="status" className="dash-hero md:sticky md:top-0 md:z-10 flex items-center gap-3 flex-wrap rounded-card bg-black text-white px-4 py-3">
         <Icon name="Eye" size="sm" color="var(--color-gold)" />
         <span className="flex flex-col gap-px min-w-0 flex-1">

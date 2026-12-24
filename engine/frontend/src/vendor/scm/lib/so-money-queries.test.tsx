@@ -1,5 +1,3 @@
-// The money hooks' wire contract and the converted row's vocabulary
-// (docs/bugs/0931). authed-fetch is mocked at the module seam.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, test, vi } from 'vitest';

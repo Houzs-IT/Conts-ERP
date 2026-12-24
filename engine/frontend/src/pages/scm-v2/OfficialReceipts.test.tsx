@@ -1,13 +1,3 @@
-/* OfficialReceipts — the OR book (GL redesign 9b): drafts print with the
-   watermark, formal rows only print. Confirm received (SOP 4.2, 29 Oct 2026)
-   is finance's alone (scm.payment_voucher.post): it asks which bank the money
-   landed in, the default bank first, and says what it issued and posted. Since
-   2026-09-16 (owner: or 我如何查看 amount 是对的) the page opens on this month:
-   the list carries the month and sums under it, and the month's CHECK reads
-   the customer payments against the receipts and names every row behind a
-   difference. The server half is backend/tests/officialReceipts.test.ts and
-   backend/tests/receiptsCheck.test.ts. */
-
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -26,7 +16,6 @@ const { fetchMock, pdfMock, check, perms, chooseMock, notifyMock } = vi.hoisted(
       paid_at: '2026-09-03', channel_account_code: '300-0000', issued_at: '2026-09-03', issued_by: 'Chew', created_at: '2026-09-03',
     },
   ];
-  /* A dirty month: three payments came in, two have receipts. */
   const check = {
     current: {
       month: '2026-09',
@@ -78,7 +67,6 @@ describe('the OR book', () => {
     draw();
     await waitFor(() => expect(screen.getByText('HCDraftOR-2609-002')).toBeTruthy());
     expect(screen.getByText('HCCOR-2609-001')).toBeTruthy();
-    /* One Confirm received (the draft), two Prints (both rows). */
     expect(screen.getAllByText('Confirm received')).toHaveLength(1);
     expect(screen.getAllByText('Print')).toHaveLength(2);
   });
@@ -136,7 +124,6 @@ describe('the OR book', () => {
     expect(String(said.body)).toContain('HC-JV-2609-014');
   });
 
-  /* Payment before its invoice (renovation, spec 7.6): more confirmed than invoiced offers the next instalment. */
   test('a confirm that offers the next instalment bills it at the offered amount on "now", and nothing on "Later"', async () => {
     const offer = { soDocNo: 'HC-SO-2611-009', instalmentId: 'inst-2', seq: 2, label: 'Carpentry', amountSen: 400000, receivedSen: 400000, billedSen: 300000 };
     const base = fetchMock.getMockImplementation()!;
@@ -165,7 +152,6 @@ describe('the OR book', () => {
           await waitFor(() => expect(notifyMock).toHaveBeenCalled());
           expect(String(notifyMock.mock.calls.at(-1)![0].body)).toContain('HC-SI-2611-002');
         } else {
-          /* The choice itself said the payment is confirmed: Later bills nothing and says nothing more. */
           await new Promise((r) => setTimeout(r, 20));
           expect(bill()).toBeUndefined();
           expect(notifyMock).not.toHaveBeenCalled();

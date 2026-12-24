@@ -10,34 +10,10 @@ import {
 
 const app = new Hono<{ Bindings: Env }>();
 
-/**
- * "Active in the last N seconds" threshold. Two full frontend heartbeat
- * intervals (60s each, see frontend usePresence HEARTBEAT_MS) so a user
- * who just missed one beat (e.g. tab switched, request retried) still
- * appears online.
- */
 const ACTIVE_WINDOW_SECONDS = 120;
 
-/**
- * "Recently here" tier for the who's-online popover: quiet for more than the
- * active window but less than this shows as "away"; past it the user drops
- * off entirely. Heartbeats only fire from VISIBLE tabs, so "away" in practice
- * means the tab is hidden/idle.
- */
 const AWAY_WINDOW_SECONDS = 900;
 
-/**
- * POST /api/presence/heartbeat
- *
- * Bumps the current user's last_seen_at to now. Called by every open
- * browser tab on a 60-second interval (and once on mount). Service
- * accounts (id=0) are skipped — presence is for real humans only.
- *
- * Body (optional): { path: "/scm/sales-orders" } — the SPA pathname the tab
- * is on, stored to users.last_path so the who's-online popover can deep-link
- * each teammate's location. Old clients send no body; COALESCE keeps the
- * previous value so a missing/invalid path never blanks it.
- */
 app.post("/heartbeat", async (c) => {
   const me = c.get("user");
   if (!me || me.id === 0) return c.json({ ok: true });
@@ -62,18 +38,8 @@ app.post("/heartbeat", async (c) => {
   return c.json({ ok: true });
 });
 
-/**
- * GET /api/presence
- *
- * Returns everyone whose last_seen_at is within the active window, plus an
- * `away` tier (quiet for 2–15 min) for the who's-online popover. The current
- * user is included with a flag so the UI can mark "(you)" without doing a
- * separate /me lookup; consumers that don't want self filter on it.
- */
 app.get("/", async (c) => {
   const me = c.get("user");
-  // SQLite stores as "YYYY-MM-DD HH:MM:SS" with no timezone marker;
-  // strip the trailing 'Z' so the string comparison works.
   const cutoffAt = (windowSeconds: number) =>
     new Date(Date.now() - windowSeconds * 1000)
       .toISOString()
@@ -82,22 +48,6 @@ app.get("/", async (c) => {
   const activeCutoff = cutoffAt(ACTIVE_WINDOW_SECONDS);
   const awayCutoff = cutoffAt(AWAY_WINDOW_SECONDS);
 
-  // SHARED cache on the EDGE tier (caches.default), NOT KV. The away-window row
-  // set is IDENTICAL for every caller — the query reads nothing from `me`;
-  // is_self is derived per request from the rows below. presence is polled from
-  // every open tab of every user on a 60s cadence, so uncached this was one
-  // users-JOIN-roles query per user per minute, all competing for the Hyperdrive
-  // connection pool; under pressure some turned into the GET /api/presence 500s
-  // the client-error check surfaced.
-  //
-  // Why the edge cache and not KV: a first miss on a KV key is NEGATIVE-cached at
-  // the edge for up to 60s, so a 15s-TTL KV entry is never read back before it
-  // expires (verified live 2026-08-02: KV stayed 100% miss at 3/6/9s). The edge
-  // cache is read-your-write within the same colo, so a short shared TTL actually
-  // hits. Per-colo scope is fine — the win is collapsing concurrent same-colo
-  // polls off the DB pool. The active/away split still re-runs per request
-  // against the LIVE activeCutoff, so tiering stays correct off cached rows; only
-  // someone who became active in the last 15s waits a beat to appear.
   type PresenceRow = {
     id: number; email: string | null; name: string | null; role_id: number | null;
     role_name: string | null; last_seen_at: string | null; last_path?: string | null;
@@ -129,7 +79,7 @@ app.get("/", async (c) => {
     new URL(c.req.url).origin,
     "presence",
     scopeKey,
-    1, // no version bump: the 15s TTL is the only freshness lever presence needs
+    1,
   );
 
   let rowList: PresenceRow[] | null = null;
@@ -154,9 +104,6 @@ app.get("/", async (c) => {
       .bind(awayCutoff)
       .all<PresenceRow>();
     rowList = rows.results ?? [];
-    // Off the response path — the fill landing is not needed to answer THIS
-    // request. configCachePut is a colo-local ~ms write; waitUntil keeps even
-    // that off the critical path. Same shape as announcements/banner.
     if (cacheKeyUrl) {
       const fill = configCachePut(
         cacheKeyUrl,
@@ -179,8 +126,6 @@ app.get("/", async (c) => {
     is_self: me ? r.id === me.id : false,
   });
 
-  // Same "YYYY-MM-DD HH:MM:SS" shape on both sides, so the string compare
-  // that already orders the SQL works for the tier split too.
   const all = (rows.results || []).map(toMember);
   const active = all.filter(
     (r: { last_seen_at: string }) => r.last_seen_at >= activeCutoff

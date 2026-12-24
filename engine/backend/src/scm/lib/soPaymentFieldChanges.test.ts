@@ -1,15 +1,3 @@
-/* The UPDATE_PAYMENT audit's from → to list, lifted out of the PATCH handler
-   when the ledger hook was added (docs/bugs/0778) — the route file is over its
-   size ceiling and may only shrink, and this comparison was always a fact
-   about the ROW rather than about that route.
- *
- * It is a DIFFERENT question from acc/payment-repost's `ledgerBearingChange`,
- * and these cases exist to keep it that way: the audit records NINE columns,
- * the ledger reads FOUR. Collapsing them would either re-post the ledger every
- * time somebody fixes an approval code, or drop the approval code from the
- * audit trail — and both were one careless edit away once the two lists sat in
- * the same handler.
- */
 import { describe, expect, it } from 'vitest';
 import { soPaymentFieldChanges, type SoPaymentEditable } from './so-payment-row';
 
@@ -30,8 +18,6 @@ describe('soPaymentFieldChanges', () => {
       .toEqual([{ field: 'amountSen', from: 199_000, to: 199_100 }]);
   });
 
-  /* The order the audit has always printed, so a reader comparing an old entry
-     with a new one is not comparing two different orderings. */
   it('keeps the order the audit has always used', () => {
     const changed = soPaymentFieldChanges(row(), row({
       paid_at: '2026-09-04', method: 'merchant', amount_sen: 1,
@@ -44,8 +30,6 @@ describe('soPaymentFieldChanges', () => {
     ]);
   });
 
-  /* All NINE, not the four the ledger reads — an approval-code correction must
-     still reach the audit trail even though it books nothing. */
   it('records the five columns the ledger does not care about', () => {
     for (const [col, field] of [
       ['installment_months', 'installmentMonths'], ['online_type', 'onlineType'],

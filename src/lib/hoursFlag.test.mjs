@@ -1,4 +1,3 @@
-// node --test src/lib/hoursFlag.test.mjs. The Working Hours "short" flag judges the punch, not the box (Hookka #434).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { hoursFlag } from './hoursFlag.ts';

@@ -49,15 +49,6 @@ import { C2990, createMirrorMapper, mirrorAuthed, upsert } from '../lib/mirror-m
 
 export const customerMirror = new Hono<{ Bindings: Env }>();
 
-/* No prefixCols: a customer carries no doc number, and customer_code is left
-   verbatim (see the header). No forceCols: unlike mfg_sales_orders.venue_id there
-   is no customers column pointing at a master that isn't reconciled across
-   companies, and unlike so_amendments there is no Houzs-only column a 2990 row
-   must be asserted not to carry. The shared company_id stamp + dest-column
-   filtering + array coercion from lib/mirror-map.ts is the entire transform.
-   Passing an empty config is deliberate, not an oversight: it routes this
-   receiver through the SAME applyMap the other two use, so the verbatim-id rule
-   (D4) and the text[] coercion cannot drift away from them here. */
 const { tableMap, applyMap } = createMirrorMapper({ customers: {} });
 
 customerMirror.post('/', async (c) => {
@@ -80,24 +71,10 @@ customerMirror.post('/', async (c) => {
     if (!body.customer) return c.json({ error: 'customer_required' }, 400);
 
     const map = await tableMap(DB, 'customers');
-    // upsert by id (uuid PK, carried VERBATIM from 2990 per D4) — so a retry
-    // converges onto the same row, and the id the mirrored SO's customer_id holds
-    // is the id this row has. That verbatim rule is what makes the FK resolve at
-    // all; remapping is the documented cause of the previous mirror's 500s.
     await upsert(DB, 'customers', applyMap(body.customer, map), 'id');
 
     return c.json({ ok: true, customerId: id });
   } catch (e) {
-    // Non-2xx -> 2990's drainer keeps the outbox row pending and retries. Zero-loss.
-    // The reason lands in 2990's net._http_response.content, which is where an
-    // operator reads it. The one expected failure worth naming:
-    //   * customers_name_phone_unique / customers_customer_code_unique — these are
-    //     GLOBAL uniques in the ported schema, NOT company-scoped, so a 2990
-    //     customer sharing (name, phone) with a Houzs-native one is rejected even
-    //     though the two customer books are independent. That would wedge this
-    //     mirror exactly like the FK wedged the SO. Migration 0123 re-scopes both
-    //     indexes by company_id to make it structurally impossible; if this error
-    //     appears, 0123 has not applied.
     return c.json({ error: 'mirror_failed', reason: (e as Error).message }, 500);
   }
 });

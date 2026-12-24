@@ -1,9 +1,3 @@
-// Conts only (not part of Houzs's code): the papers staff handed in with a payment request or a claim (the invoice, the
-// receipt, a utility bill's scanned pages), copied onto the voucher or AP invoice made from it (chew, 16 Nov 2026: "prepare
-// pv 后不会自动 attached 文件"), so finance checks, approves and prints them with it. Each document gets its own copies:
-// removing one from the voucher never removes the request's. Best effort: a file that cannot be copied stays where it
-// was, and the document still stands.
-
 /* eslint-disable @typescript-eslint/no-explicit-any -- Hono context and PostgREST client, untyped as in the routes they sit beside */
 type Ctx = any;
 type Db = any;
@@ -13,12 +7,9 @@ const EXT: Record<string, string> = { 'application/pdf': 'pdf', 'image/jpeg': 'j
 export type PapersFrom = { requestIds?: string[]; receiptIds?: string[] };
 export type PapersTo = { table: 'acc_pv_files' | 'acc_ap_invoice_files'; fkColumn: 'pv_id' | 'ap_invoice_id'; keyPrefix: string; docId: string };
 
-/** The voucher's files table (routes/pv-files.ts PV_FILES), for `copyPapers`. */
 export const toVoucher = (pvId: string): PapersTo => ({ table: 'acc_pv_files', fkColumn: 'pv_id', keyPrefix: 'pv-files', docId: pvId });
-/** The AP invoice's files table (routes/ap-invoice-files.ts AP_INVOICE_FILES), for `copyPapers`. */
 export const toBill = (billId: string): PapersTo => ({ table: 'acc_ap_invoice_files', fkColumn: 'ap_invoice_id', keyPrefix: 'ap-invoice-files', docId: billId });
 
-/** Copies every paper of the requests and claims onto the document; the number copied. */
 export async function copyPapers(c: Ctx, sb: Db, companyId: number, from: PapersFrom, to: PapersTo): Promise<number> {
   const bucket = c.env?.SLIPS;
   if (!bucket) return 0;

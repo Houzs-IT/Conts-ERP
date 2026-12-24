@@ -7,8 +7,6 @@ import { Button } from './Button';
 import { RefreshLine } from './Loading';
 import { FieldNotificationBell } from './NotificationBell';
 
-/** Owners get one page and no staff navigation: a calm website header (the approved v2 prototype's owner portal,
- *  screens/portals.js) with the brand, their name, notifications, settings and log out. */
 export default function OwnerShell({ children }: { children: ReactNode }) {
   const { user, logout } = useSession();
   const atAccount = useLocation().pathname === '/account';
@@ -22,18 +20,15 @@ export default function OwnerShell({ children }: { children: ReactNode }) {
         </Link>
         <span className="max-sm:hidden flex-none rounded-full bg-gold-soft text-gold-ink text-caption font-bold tracking-[0.16em] px-2 py-[3px]">OWNER</span>
         <div className="flex flex-col gap-px flex-1 min-w-0 items-end text-right">
-          {/* Up to two lines, so a long or joint name is read whole on a phone instead of cut to "Lim Chee ...". */}
           <span className="line-clamp-2 [overflow-wrap:anywhere] leading-tight text-copy font-semibold text-ink">{user!.fullName}</span>
           <span className="text-meta text-muted-ink max-sm:hidden">Owner portal</span>
         </div>
-        {/* A repair quote waiting for their approval reaches them here, not only on the next visit to the portal. */}
         <FieldNotificationBell />
         <Link to={atAccount ? '/' : '/account'} aria-label={atAccount ? 'Back to my portal' : 'Settings'} title={atAccount ? 'Back to my portal' : 'Settings'}
           className="w-11 h-11 flex-none grid place-items-center rounded-control border border-solid border-line text-ink-2 hover:border-gold hover:text-gold-ink">
           <Icon name={atAccount ? 'House' : 'Settings'} size="nav" />
         </Link>
         <Button variant="secondary" size="touch" onClick={logout} icon={<Icon name="LogOut" size="nav" />} style={{ flex: 'none' }}>
-          {/* On a phone the word gives way to the owner's own name; the icon and the button's name stay. */}
           <span className="max-[479px]:sr-only">Log out</span>
         </Button>
       </header>

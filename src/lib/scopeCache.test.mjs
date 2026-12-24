@@ -1,5 +1,3 @@
-// node --test src/lib/scopeCache.test.mjs (NODE_OPTIONS=--experimental-strip-types). The dashboard's server-side
-// cache of heavy reads by scope (functions/_lib/scopeCache.ts).
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';

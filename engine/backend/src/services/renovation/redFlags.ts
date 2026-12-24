@@ -1,6 +1,3 @@
-/* Red flags on the project board. Phase 4 adds the closure checks; phase 3
-   raises what the site and billing can see today. */
-
 import type { BillingPrompt } from "./billing";
 import type { StageView } from "./stages";
 import { isTaskFlagged, type TaskStatus } from "./tradeTasks";
@@ -31,7 +28,6 @@ export interface RedFlagInput {
   plannedHandoverDate: string | null;
   handedOver: boolean;
   gateOpen: boolean;
-  /** What is missing when works start early (owner 11 Oct: the gate warns, it never blocks). */
   gateMessages?: readonly string[];
 }
 

@@ -19,7 +19,7 @@ r = await call('POST', '/api/units', { buildingId: BID, ownerId: (await call('GE
 const UID = r.json?.id;
 check('test unit created', !!UID, r.text);
 
-await call('PUT', '/api/rates', { unitId: UID, baseRate: 20000 });   // Channex setup needs a base price
+await call('PUT', '/api/rates', { unitId: UID, baseRate: 20000 });
 r = await call('POST', `/api/units/${UID}/channex-setup`, {}, 'housekeeper');
 check('housekeeper cannot set up (403)', r.status === 403, r.text);
 
@@ -43,7 +43,6 @@ check('unit page shows it as linked', detail.json?.unit?.channexLinked === true,
 r = await call('POST', `/api/units/${UID}/channex-setup`, {});
 check('setting up twice is refused (409)', r.status === 409, r.text);
 
-// Clean up: unlink locally, delete the sandbox listing, remove the test unit and building.
 await call('PATCH', `/api/units/${UID}/channex-mapping`, { clear: true });
 const del = await chx(`/properties/${ids.propertyId}`, { method: 'DELETE' });
 check('sandbox listing deleted again', del.status === 200 || del.status === 204, JSON.stringify(del.json).slice(0, 200));

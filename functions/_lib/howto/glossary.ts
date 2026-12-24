@@ -1,12 +1,6 @@
-/**
- * howto/glossary.ts: terms staff meet in the ERP (short-stay rental, owner money, renovation). `labels` are the exact
- * words on screen and are checked against the frontend; aliases include the industry words staff type (ADR, RevPAR,
- * OTA...) even where the ERP's own screens use plain words (docs/VOCABULARY.md).
- */
 import type { HowToTerm } from './types';
 
 export const GLOSSARY: HowToTerm[] = [
-  // ── short stay ──────────────────────────────────────────────────────────────
   { term: 'Reservation', aliases: ['booking'], keywords: ['订单', '订房', 'tempahan'], company: 'conts', labels: ['Reservations'], page: '/reservations/bookings', guides: ['create-reservation'], // vocab-ok: glossary alias staff type
     definition: "One guest's stay in one unit, from a channel (Airbnb, Booking.com, Agoda) or direct. The ERP says reservation, never booking." },
   { term: 'Channel', aliases: ['OTA', 'booking site', 'platform'], keywords: ['渠道', '平台'], company: 'conts', labels: ['Channel'], guides: ['create-reservation'], // vocab-ok: glossary aliases staff type
@@ -41,7 +35,6 @@ export const GLOSSARY: HowToTerm[] = [
     definition: 'A repair on a unit or in the building, from report to done, with who pays and its final cost.' },
   { term: 'Pass key', aliases: ['door code', 'access code'], keywords: ['门锁密码'], company: 'conts', labels: ['Pass key'], page: '/properties/pass-keys',
     definition: "A unit's door / access codes. Seen only by people given Pass key; Full on it also reveals the codes." },
-  // ── owner money ─────────────────────────────────────────────────────────────
   { term: 'Owner statement', aliases: ['owner income report', 'monthly statement'], keywords: ['业主报表', '对账单'], company: 'conts', labels: ['Owner statements', 'Owner Income Report'], page: '/owners/statements', guides: ['owner-statement-generate'], // vocab-ok: glossary alias staff type
     definition: "An owner's month: income by night, cleaning, bills and deductions, the contract split, Owner Adjustments, and the Net Payout to Owner. Draft, then Final, then sent." },
   { term: 'Net Payout to Owner', aliases: ['owner payout amount'], keywords: ['业主应得'], company: 'conts', labels: ['Net Payout to Owner'],
@@ -62,7 +55,6 @@ export const GLOSSARY: HowToTerm[] = [
     definition: "A unit The Conts lets to a long-term tenant on the owner's behalf, for an agent fee." },
   { term: 'Sen vs RM', aliases: ['sen', 'ringgit'], keywords: ['仙'], company: 'both', labels: ['Amount (RM)'],
     definition: 'Screens show RM with two decimals; the system stores money in sen (RM x 100), so RM 12.50 is 1250 sen in exports and the AI Connector\'s raw reads.' },
-  // ── renovation (Dream Crafter) ──────────────────────────────────────────────
   { term: 'Quotation', aliases: ['quote', 'renovation quotation', 'revision'], keywords: ['报价单'], company: 'dream_crafter', labels: ['New Quotation', 'Convert to sales order'], page: '/sales/quotations', guides: ['dc-create-quotation'],
     definition: 'The priced renovation proposal, room by room, with payment terms. Each change after sending is a new revision (R1, R2...). Accepted, it converts to the sales order.' }, // vocab-ok: rooms of a renovation, not rental units
   { term: 'Sales order (contract)', aliases: ['contract', 'renovation sales order', 'SO'], keywords: ['合约', '销售单'], company: 'dream_crafter', labels: ['Progress billing', 'Variation orders'], page: '/sales/orders', guides: ['dc-convert-quotation'],

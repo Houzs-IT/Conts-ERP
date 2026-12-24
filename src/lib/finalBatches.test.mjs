@@ -1,5 +1,3 @@
-// The Unit report's Final column "Lock all" makes every ready owner final; the finalise route takes at most 200
-// statements a request (functions/api/statements/finalise.ts), so the owners go in batches (src/lib/finalBatches.ts).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 

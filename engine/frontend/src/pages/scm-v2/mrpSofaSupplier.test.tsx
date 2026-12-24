@@ -1,19 +1,3 @@
-// EVERY ROW THAT NAMES A SKU MUST NAME THAT SKU'S SUPPLIER.
-//
-// Owner, 2026-08-19: one sales order's three sofa modules — same fabric, same
-// seat, same leg, one item code each — rendered as three SHORT rows on the MRP
-// Sofa tab with two of them showing "— none —" in the Supplier cell and the
-// third offering the dropdown, while production held five identical bindings
-// for all three codes (verified byte-for-byte against the SO lines, run
-// 32264907247).
-//
-// The Sofa tab folds each SofaSet into a PER-MODULE MrpSku (sofaSetsToSkus) and
-// then groups those under one Sales Order row (groupBySo). This pins the half a
-// grouper can break: the supplier the row shows must come from the module the
-// row NAMES, never from the parent group or from whichever module sorted first.
-// Every grouper used to copy the first child's `suppliers` onto the group; the
-// field is gone, and this is the rendered claim it was one careless reader away
-// from breaking.
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, test, vi } from 'vitest';
@@ -45,7 +29,6 @@ const mrpData: MrpResponse = {
   totals: { skuCount: 0, shortageSkuCount: 0, shortageUnits: 0, sofaSetCount: 3, sofaSetShortageCount: 3 },
 };
 
-// The MRP tabs follow the product catalog when the server sends one; these tests run the Houzs tabs (no catalog).
 vi.mock('../../vendor/scm/lib/renovation-catalog-queries', () => ({ useRenovationCatalog: () => ({ query: { data: undefined }, groups: [] }) }));
 vi.mock('../../vendor/scm/lib/mrp-queries', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../vendor/scm/lib/mrp-queries')>()),
@@ -70,15 +53,10 @@ describe('MRP sofa tab — every module row names its own supplier', () => {
   test('three bound modules of one SO all show the supplier', () => {
     render(<MemoryRouter><Mrp /></MemoryRouter>);
     fireEvent.click(screen.getByRole('button', { name: 'Expand' }));
-    /* Leaf rows only — the outer table row that CONTAINS the module table also
-       matches on text, and counting it would make the length assertion pass for
-       the wrong reason. */
     const textOf = (el: Element): string => String(el.textContent);
     const moduleRows = screen.getAllByRole('row')
       .filter((r) => /9028-/.test(textOf(r)) && r.querySelectorAll('tr').length === 0);
     expect(moduleRows).toHaveLength(3);
-    /* The whole shape in one assertion, so a failure prints which module lost
-       its supplier rather than a bare "expected null". */
     const supplierShownIn = (row: Element): string => {
       const select = row.querySelector('select');
       if (!select) return '— none —';

@@ -1,9 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
-// The project and unit pickers (chew 2 Nov 2026: 打关键字眼找 project, 做成 table). Pinned: typing narrows the table;
-// clicking a row picks it; completed projects stay pickable under their own heading; the field shows the name
-// without "SO - ".
 let projectsFailed = false;
 vi.mock("./projectLimitQueries", () => ({
   useProjectOptions: () => projectsFailed ? { isLoading: false, isError: true, data: undefined } : ({ isLoading: false, data: { projects: [
@@ -24,7 +21,6 @@ describe("ProjectPicker", () => {
     const onChange = vi.fn();
     render(<ProjectPicker value={null} onChange={onChange} />);
     fireEvent.focus(field("Project"));
-    /* The heading, and the completed project's own status. */
     expect(screen.getAllByText("Completed")).toHaveLength(2);
     fireEvent.change(field("Project"), { target: { value: "amanda" } });
     expect(screen.queryByText("BARON C-20-08 MR ALBERT")).toBeNull();
@@ -40,7 +36,6 @@ describe("ProjectPicker", () => {
     expect(onChange).toHaveBeenCalledWith(8);
   });
 
-  /* It said "No project matches." to a purchaser whose list was refused (16 Dec 2026). */
   it("a list that could not be read says so, not that nothing matches", () => {
     projectsFailed = true;
     try {
@@ -69,9 +64,6 @@ describe("UnitPicker", () => {
   });
 });
 
-// chew 3 Nov 2026: "可以不可以把选project or unit 做成这样" (AutoCount's Proj. No. list), "可能是往下显示", then "我希望一点开
-// 就直接能search": the field itself is the search box, and the list drops down under it; the keyboard works it like
-// AutoCount's.
 describe("the drop-down", () => {
   afterEach(() => { cleanup(); Object.defineProperty(window, "innerWidth", { configurable: true, value: 1024 }); });
 
@@ -81,7 +73,6 @@ describe("the drop-down", () => {
     expect(screen.queryByTestId("modal")).toBeNull();
     const panel = screen.getByRole("dialog", { name: "Choose a project" });
     expect(panel.style.position).toBe("fixed");
-    /* No second search box inside the list. */
     expect(panel.querySelector("input")).toBeNull();
     fireEvent.change(field("Project"), { target: { value: "iris" } });
     expect(screen.getAllByRole("option")).toHaveLength(1);
@@ -105,7 +96,6 @@ describe("the drop-down", () => {
     const onChange = vi.fn();
     render(<ProjectPicker value={null} onChange={onChange} />);
     fireEvent.focus(field("Project"));
-    /* Rows in order: THE HIPSTER (newest open), ASTER HILL (open), BARON (completed). */
     fireEvent.keyDown(field("Project"), { key: "ArrowDown" });
     fireEvent.keyDown(field("Project"), { key: "ArrowDown" });
     fireEvent.keyDown(field("Project"), { key: "ArrowUp" });
@@ -161,7 +151,7 @@ describe("the drop-down", () => {
     render(<UnitPicker value={null} onChange={() => undefined} />);
     fireEvent.focus(field("Unit"));
     const down = fireEvent.mouseDown(screen.getByText("Building"));
-    expect(down).toBe(false); // default prevented: the field keeps the focus
+    expect(down).toBe(false);
     expect(screen.getByRole("dialog")).toBeTruthy();
   });
 

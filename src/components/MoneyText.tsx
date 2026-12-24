@@ -25,7 +25,6 @@ export function MoneyText({ sen, mode = 'exact', deduction, tone, strong, style,
   );
 }
 
-/** The plain-string twin, for titles, toasts and CSV. */
 export function moneyString(sen: number, mode: 'exact' | 'whole' | 'compact' = 'exact', deduction = false) {
   const abs = Math.abs(sen);
   const body = mode === 'compact' ? rmCompact(abs) : rm(abs, { cents: mode === 'exact' });

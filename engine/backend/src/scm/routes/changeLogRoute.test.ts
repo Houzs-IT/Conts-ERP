@@ -1,22 +1,3 @@
-// GET /api/scm/change-log — the page the owner opens after letting staff in.
-//
-// Harness follows autocountOutboxRoute.test.ts: a bare Hono app whose middleware
-// injects the fake PostgREST client and a company context, mounting the EXPORTED
-// handler rather than the router (the supabaseAuth bridge cannot run here).
-//
-// WHAT IS ASSERTED is the owner's requirement, not the shape of the JSON:
-//
-//   1. The system's own changes are NEVER counted as a person's, and the two
-//      numbers are BOTH reported whichever filter is on. This is the entire
-//      product — the check that preceded it reported "50 staff actions on
-//      migrated orders" and all fifty were the stock-allocation cron (#3177).
-//   2. Both audit tables answer as ONE list. A sales order lives in
-//      mfg_so_audit_log; a delivery order, purchase order and goods receipt live
-//      in entity_audit_log (mig 0139).
-//   3. Company scope holds, and the paired same-company request still works — a
-//      scope assertion that only checks the negative half passes just as
-//      happily when the endpoint returns nothing at all.
-//   4. A truncated read says so.
 import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
 import type { Env, Variables } from '../env';
@@ -40,7 +21,6 @@ const soRow = (over: Row = {}): Row => ({
   ...over,
 });
 
-/** The allocation cron, exactly as so-stock-allocation.ts:998 writes it. */
 const cronRow = (over: Row = {}): Row => soRow({
   actor_id: null,
   actor_name_snapshot: 'system (auto-allocate)',
@@ -71,9 +51,6 @@ function harness(opts: {
   entity?: Row[];
   companyId?: number | undefined;
   perms?: string[];
-  /* PostgREST's own response ceiling. Left off, the fake has none — which is
-     the state every other case here wants. The truncation suite passes one,
-     because a ceiling is the ONLY thing that makes a short read happen. */
   maxRows?: number;
 }) {
   const sb = fakeSb({
@@ -132,8 +109,6 @@ describe('the split between a person and the system', () => {
     expect(status).toBe(200);
     expect(body.totals?.changesByPerson).toBe(1);
     expect(body.totals?.changesBySystem).toBe(3);
-    /* The person view shows ONE document, and the system's three are not in it —
-       but the reader is still told there were three. */
     expect(docs(body)).toHaveLength(1);
     expect(docs(body)[0].people).toEqual(['Wei Siang']);
   });
@@ -144,14 +119,11 @@ describe('the split between a person and the system', () => {
     expect(body.totals?.changesByPerson).toBe(1);
     expect(body.totals?.changesBySystem).toBe(3);
     expect(docs(body)).toHaveLength(1);
-    /* A machine-only document credits nobody, so the page can say so rather than
-       showing a blank name. */
     expect(docs(body)[0].people).toEqual([]);
     expect(docs(body)[0].changes[0].author).toBe('machine');
   });
 
   it("a salesperson's edit is a PERSON even though actor_id is the pinned system uuid", async () => {
-    /* The whole of docs/bugs/0704 in one assertion, at the endpoint. */
     const app = harness({ so: [soRow()] });
     const { body } = await get(app);
     expect(body.totals?.changesByPerson).toBe(1);
@@ -263,15 +235,6 @@ describe('the window', () => {
   });
 });
 
-/* THE WARNING THAT MUST NEVER BE SILENT — frontend/src/lib/changeLog.ts's own
-   words for `clTruncationNote`, the banner telling the owner every count above
-   is a floor. It was silent, always: `truncated` was `rows.length >= ROW_CAP`
-   with ROW_CAP 4,000, and `rows` is the SUM of two reads that PostgREST caps
-   at `db-max-rows` each. At the 1,000 this repo assumes the sum tops out at
-   2,000, so the comparison could not be true however much the window held.
-
-   Only the POSITIVE case was ever missing. The suite above already asserted
-   the negative, which is why nothing went red for it. */
 describe('a read that stopped early SAYS so', () => {
   const many = (n: number, make: (i: number) => Row) =>
     Array.from({ length: n }, (_, i) => make(i));
@@ -295,9 +258,6 @@ describe('a read that stopped early SAYS so', () => {
   });
 
   it('stays false at exactly the ceiling with nothing behind it', async () => {
-    /* The boundary the old test got wrong in the other direction. A read that
-       returns every matching row is complete even when that number equals the
-       ceiling — Content-Range says so, and a `>=` against a cap could not. */
     const app = harness({
       so: many(1_000, (i) => soRow({ so_doc_no: `HC-SO-${String(i).padStart(6, '0')}` })),
       maxRows: 1_000,

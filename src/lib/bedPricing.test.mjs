@@ -1,4 +1,3 @@
-// node --test src/lib/bedPricing.test.mjs. A clean priced by the unit's beds: bed size price x quantity, summed.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { bedCountKey, bedCountRows, countedBeds, isBedGridKey, parseBeds, priceByBeds, priceFromBeds } from '../../functions/_lib/bedPricing.ts';
@@ -35,7 +34,6 @@ test('reads the stored beds list, as text or parsed, and drops bad rows', () => 
   assert.deepEqual(parseBeds(null), []);
 });
 
-// Priced by NUMBER of beds (chew, 10 Nov 2026: YJ's pay by beds, counted as the owners' charges always were).
 const yj = {
   'beds:1': { owner_price: null, internal_cost: 6000, effective_from: '2026-11-01' },
   'beds:2': { owner_price: null, internal_cost: 7000, effective_from: '2026-11-01' },
@@ -46,7 +44,6 @@ const yj = {
 const rowOf = key => yj[key] ?? null;
 
 test('a floor mattress or a sofa bed is not a bed when beds are counted', () => {
-  // Trion KL A29-02: 2 queens, 1 sofa bed, 2 floor mattresses is a 2-bed unit, as its owner is charged.
   assert.equal(countedBeds([{ size: 'queen', quantity: 2 }, { size: 'sofa_bed', quantity: 1 }, { size: 'single_floor_mattress', quantity: 2 }]), 2);
   assert.equal(countedBeds([{ size: 'king', quantity: 1 }, { size: 'queen', quantity: 2 }, { size: 'single', quantity: 1 }]), 4);
   assert.equal(countedBeds([]), 0);
@@ -58,9 +55,7 @@ test('by number of beds: the row for the count, six or more on the last row, non
   assert.equal(priceByBeds('count', [{ size: 'single', quantity: 7 }], rowOf).internal_cost, 16000);
   assert.equal(priceByBeds('count', [], rowOf).internal_cost, 5000);
   assert.equal(priceByBeds('count', [{ size: 'sofa_bed', quantity: 1 }], rowOf).internal_cost, 5000);
-  // A count with no row of its own is not priced: never a guess from the next row.
   assert.equal(priceByBeds('count', [{ size: 'queen', quantity: 4 }], rowOf), null);
-  // The owner price stays empty, so the owner is still charged the unit's own cleaning price.
   assert.equal(priceByBeds('count', [{ size: 'queen', quantity: 1 }], rowOf).owner_price, null);
 });
 

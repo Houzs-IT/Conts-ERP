@@ -1,5 +1,3 @@
-/* Review of #856: a completion receipt left as a draft, whose PO line was then received by hand, was refused by the
-   PO -> GRN cap (migration 0272) on every retry of Complete. It is now dropped and re-raised for what is still open. */
 import { describe, expect, it } from 'vitest';
 import { staleCompletionDraft } from './production-orders';
 

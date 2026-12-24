@@ -1,16 +1,7 @@
-// node --test src/lib/engineAccessEnd.test.mjs. Security finding DC-02 (15 Dec 2026): when a person's access ends here
-// the supply chain engine is told, with a one-minute statement signed by the shared secret and marked aud
-// 'end-access', so their engine sessions end at once instead of running out up to 7 days later. Pinned:
-//   · switching an office account off on Users (PATCH /api/users/:id) tells the engine, after the change is saved;
-//   · the statement is signed and names the account's email; field accounts and owners (no engine) are skipped;
-//   · an engine that refuses is logged, one that is down never fails the change, no engine configured sends nothing.
-// A stand-in database and engine; synthetic ZZTEST data only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
 
-// fieldAccess.ts uses TypeScript that type stripping cannot run (a parameter property); the Users handler only calls it
-// for field logins, which these tests never patch, so a stand-in answers for it.
 const FIELD_STUB = 'data:text/javascript,' + encodeURIComponent('export async function followLogin() { throw new Error("not a field login"); }');
 register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, next) {
   if (/\\/fieldAccess(\\.ts)?$/.test(s)) return { url: ${JSON.stringify(FIELD_STUB)}, shortCircuit: true };
@@ -25,7 +16,6 @@ const SECRET = 'zztest-sso-secret-0123456789abcdef0123456789';
 const SESSION_SECRET = 'zztest-session-secret-0123456789abcdef';
 const ENGINE = 'https://engine.zztest.invalid';
 
-/** Every statement the handler sends, in order, with a fetch marker between them. */
 let log = [];
 const USERS = {
   'u-office': { role: 'operations_staff', is_active: 1, email: 'ZZTest.Clerk@zztest.invalid' },
@@ -40,7 +30,6 @@ const env = {
       log.push(sql.replace(/\s+/g, ' ').trim());
       if (/information_schema\.columns/.test(sql)) return [{ n: 1 }];
       if (/SELECT email, role FROM users WHERE id = \$1/.test(sql)) return USERS[args[0]] ? [USERS[args[0]]] : [];
-      // Departments: a Cleaning department (d-clean) that still holds an office account, and an office one (d-desk).
       if (/FROM departments d ORDER BY/.test(sql)) return [
         { id: 'd-clean', name: 'ZZTEST Cleaning', kind: 'cleaning', side: 'both', sort: 1, head_count: 2 },
         { id: 'd-desk', name: 'ZZTEST Desk', kind: 'staff', side: 'both', sort: 2, head_count: 1 },

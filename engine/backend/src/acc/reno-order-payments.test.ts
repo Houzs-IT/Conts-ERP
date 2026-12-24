@@ -1,12 +1,3 @@
-/* The payments of an order that became a renovation contract, booked on the contract's own customer. Pinned:
-     • a payment booked on another customer is reversed on its own day and booked again on the right one: same bank, day
-       and amount, so the bank reads as before and the other customer nets to nothing;
-     • the bank statement line matched to the old entry follows it to the new one;
-     • a confirmed payment the books never took is booked; an unconfirmed one still waits;
-     • running it again changes nothing, and finishes a run that stopped halfway;
-     • nothing is reversed when the new booking would be refused or land elsewhere, the bank month is closed, or finance
-       has merged the customer it was booked on since;
-     • the contract itself then posts: whole on the go-live day with a baseline of 0, the difference with AutoCount's. */
 import { describe, expect, test } from 'vitest';
 import { fakeSb, type Row } from '../scm/lib/fake-postgrest';
 import { reverseJournal } from './engine';
@@ -49,7 +40,6 @@ function world(over: { debtor?: string | null; payments?: Row[]; receipts?: Row[
 }
 type World = ReturnType<typeof world>;
 
-/** The order as it was: copied from another customer's, its payment booked there and matched on the bank statement. */
 async function bookedOnAnother() {
   const sb = world({ debtor: '302-L900' });
   const r = await postSoPayment(sb, PAY as unknown as SoPaymentRow);
@@ -106,7 +96,6 @@ describe('a payment booked on the customer of the order this one was copied from
   test('a run that stopped after the reversal is finished by the next one, its bank line included', async () => {
     const { sb } = await bookedOnAnother();
     await reverseJournal(sb, { sourceType: 'SOPAY', sourceDocNo: 'pay-1', companyId: CO, entryDate: '2026-11-19', narration: () => 'stopped here' });
-    /* Finance has taken its confirmation back since: it was booked once, so it is booked again. */
     sb.tables.acc_official_receipts[0]!.status = 'DRAFT';
     const [p] = await only(sb);
     expect(p).toMatchObject({ status: 'booked', bankLines: 1 });

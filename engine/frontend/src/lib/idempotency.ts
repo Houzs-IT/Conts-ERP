@@ -50,8 +50,6 @@
 // ---------------------------------------------------------------------------
 import { useRef, useState } from "react";
 
-/** Mint a key for ONE payment intent. Opaque to the server, which binds it to
- *  the authenticated principal, company, route and exact request payload. */
 export function newIdempotencyKey(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return crypto.randomUUID();
@@ -64,9 +62,6 @@ export function newIdempotencyKey(): string {
     .slice(2, 12)}`;
 }
 
-/** Merge the key into a fetch init. No key → the init is returned untouched and
- *  the middleware stays a pass-through, i.e. exactly today's behaviour. Keeps
- *  the header name in ONE place so call sites can't misspell it into silence. */
 export function idempotentInit(key: string | undefined, init: RequestInit): RequestInit {
   if (!key) return init;
   return {
@@ -159,24 +154,16 @@ export function outcomeOfError(err: unknown): SubmitOutcome {
 export type ContentKeyDecision = { key: string; needsConfirm: false } | { key: null; needsConfirm: true };
 
 export type ContentBoundKey = {
-  /** The key for this content, or `needsConfirm` when the content changed after a try with an unknown outcome. */
   keyFor(content: unknown): ContentKeyDecision;
-  /** The operator confirmed saving the changed content although the last try may have written: mint its key. */
   confirmNewKey(content: unknown): string;
-  /** Record how the try that used the current key ended. */
   settle(outcome: SubmitOutcome): void;
-  /** The current key and the content it was minted for, kept with a form's local draft (lib/formDraft.ts). */
   snapshot(): ContentKeySnapshot | null;
-  /** Take back a key kept with a restored draft. Its outcome is unknown (the page went away before or during the
-      answer), so the same content replays under it and changed content asks first. */
   adopt(snap: unknown): void;
-  /** Called whenever the key or its content changes (not on settle). */
   subscribe(fn: () => void): () => void;
 };
 
 export type ContentKeySnapshot = { key: string; sig: string };
 
-/** Plain-object core of useContentBoundIdempotencyKey, so it can be tested without React. */
 export function createContentBoundKey(mint: () => string = newIdempotencyKey): ContentBoundKey {
   let current: { key: string; sig: string; outcome: SubmitOutcome | "pending" } | null = null;
   const sigOf = (content: unknown) => JSON.stringify(content);
@@ -206,8 +193,6 @@ export function createContentBoundKey(mint: () => string = newIdempotencyKey): C
         return { key: current.key, needsConfirm: false };
       }
       if (current.outcome === "unknown") return { key: null, needsConfirm: true };
-      /* Still running, or it succeeded (the page is about to leave): keep the key, so the server answers in_flight
-         or replays instead of starting a second document. */
       return { key: current.key, needsConfirm: false };
     },
     confirmNewKey(content) {
@@ -235,16 +220,12 @@ export function createContentBoundKey(mint: () => string = newIdempotencyKey): C
   return keys;
 }
 
-/** For a create form that opens inside a page that stays mounted (a modal or card on a list page): a fresh key set
- *  each time `intent` changes identity (the form state object set on open, or its open flag), so the next document
- *  is a new intent and two genuine identical documents never share a key. */
 export function useContentBoundIdempotencyKeyFor(intent: unknown): ContentBoundKey {
   const ref = useRef<{ intent: unknown; keys: ContentBoundKey } | null>(null);
   if (!ref.current || ref.current.intent !== intent) ref.current = { intent, keys: createContentBoundKey() };
   return ref.current.keys;
 }
 
-/** One create form's content-bound key, living as long as the form's mount (see createContentBoundKey). */
 export function useContentBoundIdempotencyKey(): ContentBoundKey {
   const ref = useRef<ContentBoundKey | null>(null);
   if (!ref.current) ref.current = createContentBoundKey();
@@ -278,7 +259,6 @@ export async function sendWithContentKey<T>(
   }
 }
 
-/** The usual question before a changed form goes out after a save that got no answer. */
 export function unansweredSaveQuestion(docLabel: string, whereToCheck: string) {
   return {
     title: "Your last save did not get an answer",
@@ -290,11 +270,6 @@ Save this changed version anyway?`,
   };
 }
 
-/**
- * The key for one press of Save on a content-keyed form, for call sites that settle the outcome themselves
- * (mutate with onSuccess / onError: call keys.settle("succeeded") and keys.settle(outcomeOfError(err))).
- * Returns null when the operator declined the "last save got no answer" question.
- */
 export async function contentKeyFor(
   keys: ContentBoundKey,
   content: unknown,
@@ -306,10 +281,6 @@ export async function contentKeyFor(
   return keys.confirmNewKey(content);
 }
 
-/**
- * Wraps a mutate() call's callbacks so the try's outcome is recorded on the content key before the form's own
- * onSuccess / onError run. The callbacks keep their types from the mutate() call they are passed to.
- */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function settleOutcome<C extends { onSuccess?: (...args: any[]) => unknown; onError?: (err: any, ...rest: any[]) => unknown }>(
   keys: ContentBoundKey,

@@ -21,11 +21,6 @@ import { writeRememberedEmail } from "../lib/rememberedEmail";
 import { hydrateTableLayouts } from "../lib/tableLayouts";
 import { forgetNativeSession, rememberNativeSession } from "../lib/nativeSession";
 
-/** Stage 2: store the signed staff pass beside the token when a login response
- *  carries one. Absent (`session_pass` undefined = the signing secret is unset
- *  on the server) → nothing stored, everything runs on the token as before. The
- *  pass is not sent or verified yet; stage 3 does that. Persistent tracks the
- *  same Remember-me choice the token used, so the two live in the same store. */
 function storeSessionPass(res: unknown, persistent?: boolean): void {
   const sp = (res as { session_pass?: string } | null)?.session_pass;
   if (sp) passStore.set(sp, persistent);
@@ -75,29 +70,18 @@ interface AuthState {
   hasUsers: boolean | null;
 }
 
-/** Login either completes, or stops at a 2FA challenge that needs a code. */
 export type LoginResult = { kind: "ok" } | { kind: "totp"; challenge: string };
 
 interface AuthContextValue extends AuthState {
   login: (email: string, password: string, remember?: boolean) => Promise<LoginResult>;
-  /** Second step of a 2FA login — exchange the challenge + code for a session. */
   verifyTotpLogin: (challenge: string, code: string, remember?: boolean) => Promise<void>;
   logout: () => Promise<void>;
   bootstrap: (email: string, name: string, password: string) => Promise<void>;
   acceptInvite: (token: string, name: string, password: string) => Promise<void>;
-  /** True if the current user has the given permission. O(1) via Set. */
   can: (perm: string) => boolean;
-  /** True if the user has at least one of `perms`. Short-circuits. */
   canAny: (perms: readonly string[]) => boolean;
-  /** True if the user has every perm in `perms`. */
   canAll: (perms: readonly string[]) => boolean;
-  /**
-   * Read the user's access level for a given page (mig 073). The `*`
-   * wildcard short-circuits to "full"; otherwise reads from
-   * `user.page_access[page]`. Missing key → "none".
-   */
   pageAccess: (page: string) => AccessLevel;
-  /** Reload /me — useful after role/permission changes. */
   reload: () => Promise<void>;
 }
 
@@ -111,11 +95,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   });
 
   const fetchMe = useCallback(async () => {
-    // Validate the stored token. CRUCIAL: only a genuine 401 means the session is
-    // gone — clear it and show login. A transient failure (cold-pool 503, a brief
-    // network drop, a timeout) must NOT wipe a still-valid 7-day session, or the
-    // user is logged out every time the app cold-starts. Retry a few times, and if
-    // it still fails, keep the token so a later reload re-validates in place.
     for (let attempt = 0; ; attempt++) {
       try {
         const res = await api.get<{ user: AuthUser }>("/api/auth/me");
@@ -133,8 +112,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           await new Promise((r) => setTimeout(r, 1500));
           continue;
         }
-        // Transient + exhausted: keep the token (do NOT log the user out); just
-        // drop the loading gate. A reload once the server is reachable restores them.
         setState((prev) => ({ ...prev, loading: false }));
         return;
       }
@@ -150,34 +127,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  // Boot: check if there are users at all, and try to validate any
-  // existing token.
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      // The token is read FIRST because it is the only thing the two hops ever
-      // shared, and it is synchronous — localStorage, not a request. Once it is
-      // in hand the hops are independent: /api/auth/status is a public
-      // COUNT(*) of active users (backend routes/auth.ts:39) that reads no
-      // token, and /api/auth/me validates the bearer header (:508) without
-      // consulting status. Awaiting status before starting me therefore bought
-      // nothing and cost a full round trip — and both paths sit in
-      // api/cache.ts NEVER_CACHE, so no dedupe layer absorbed it. AuthGate
-      // splashes until `loading` clears, so that dead RTT was in front of every
-      // app open, for every user, on every reload.
       const token = tokenStore.get();
       if (!token) {
-        // Nothing to validate, so there is no second hop to overlap. Keep
-        // awaiting status before dropping the gate: hasUsers === false picks
-        // the bootstrap screen (AuthScreens.tsx:713), and clearing `loading`
-        // first would show a flash of the login screen ahead of it.
         await fetchStatus();
         if (cancelled) return;
         setState((prev) => ({ ...prev, loading: false }));
         return;
       }
-      // Both in flight together; fetchMe clears `loading` on every one of its
-      // exits, exactly as it did when it ran second.
       await Promise.all([fetchStatus(), fetchMe()]);
     })();
     return () => {
@@ -185,17 +144,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [fetchMe, fetchStatus]);
 
-  /* Column layouts live on the server now (this user's own + each company's
-     admin-set default). Fetched ONCE per signed-in session, deliberately NOT
-     awaited by the boot gate: every table still renders from localStorage on
-     the first paint, and hydration only matters on a machine this user hasn't
-     arranged yet. Failure is silent by design — see lib/tableLayouts.ts. */
   useEffect(() => {
     if (!state.user) return;
     void hydrateTableLayouts();
   }, [state.user?.id]);
 
-  // Listen for global 401s — clear token + bounce.
   useEffect(() => {
     return onUnauthorized(() => {
       tokenStore.clear();
@@ -204,10 +157,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  // Another tab logging in/out (a `storage`-sourced token change) reboots this
-  // tab into the new session. A company switch in another tab deliberately does
-  // NOT — each window owns its company for its whole lifetime (multi-window,
-  // owner ask 2026-07-23; see lib/activeCompany.ts).
   useEffect(() => {
     let reloading = false;
     return subscribeAuthTokenChange((_token, source) => {
@@ -225,11 +174,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     async (email: string, password: string, remember = true): Promise<LoginResult> => {
       const res = await api.post<{ token?: string; totp_required?: boolean; challenge?: string }>(
         "/api/auth/login",
-        // `remember` now reaches the SERVER too (owner 2026-09-02: "cant keep
-        // permanently?"). Ticked mints a rolling session that renews on use, so
-        // the device stays signed in; unticked keeps the fixed 7-day session.
-        // It used to be a client-only choice between localStorage and
-        // sessionStorage, which is why everyone was signed out weekly.
         { email, password, remember },
       );
       // Remember the account (email ONLY, never the password) so the login screen
@@ -237,22 +181,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       try {
         writeRememberedEmail(remember ? email : null);
       } catch { /* storage disabled (private mode) — non-fatal */ }
-      // 2FA accounts get a challenge instead of a token — the caller collects a
-      // code and calls verifyTotpLogin. No token is stored yet.
       if (res.totp_required && res.challenge) {
         return { kind: "totp", challenge: res.challenge };
       }
-      // remember → persist in localStorage (survives close); else session-only.
       resetSessionCaches();
       tokenStore.set(res.token!, remember);
       storeSessionPass(res, remember);
-      /* Mirror into the Keychain so the next launch can unlock with Face ID
-         instead of a password. Flag-gated and fire-and-forget inside — a vault
-         write that fails costs one password entry, never the login. */
       rememberNativeSession(res.token!);
-      /* Register this device for APNs (native app only; permission prompt on
-         first call). After the token store is set so the POST rides the new
-         session; fire-and-forget inside — push must never gate a login. */
       void registerNativePush();
       await fetchMe();
       await fetchStatus();
@@ -300,7 +235,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         name,
         password,
       });
-      // A colleague may well be accepting the invite on a shared browser.
       resetSessionCaches();
       tokenStore.set(res.token);
       storeSessionPass(res);
@@ -345,9 +279,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     window.location.reload();
   }, []);
 
-  // Pre-compute a Set so every can() / canAny() / canAll() call is
-  // O(1). Rebuilt only when the actual permissions array reference
-  // changes (i.e. login / logout / role-update via reload()).
   const permSet = useMemo(
     () => new Set(state.user?.permissions ?? []),
     [state.user?.permissions],
@@ -388,8 +319,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await fetchMe();
   }, [fetchMe]);
 
-  // Memoize the context value so consumers don't re-render whenever
-  // AuthProvider rerenders for unrelated reasons (status poll, etc.).
   const value = useMemo<AuthContextValue>(
     () => ({
       ...state,
@@ -422,7 +351,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
-/** The session when there is one; null outside the provider (a component rendered on its own, as in tests). */
 export function useOptionalAuth(): AuthContextValue | null {
   return useContext(AuthContext);
 }

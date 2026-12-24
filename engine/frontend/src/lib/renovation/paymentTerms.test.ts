@@ -29,7 +29,6 @@ describe("findMatchingTerm", () => {
 });
 
 describe("the terms a brand offers and starts on", () => {
-  /* As the live terms are kept: one default for each brand, and one for every brand that is nobody's default. */
   const every = term("every", HALVES);
   const one = term("one", HALVES, { brandId: 1, isDefault: true });
   const two = term("two", HALVES, { brandId: 2, isDefault: true });

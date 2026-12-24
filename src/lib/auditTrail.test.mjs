@@ -1,7 +1,3 @@
-// node --test src/lib/auditTrail.test.mjs. The audit trail (owner, 13 Dec 2026): migration 0473's row trigger on real
-// SQL (PGlite), the app's audit() and sign-in record (functions/_lib/db.ts, twoFactor.ts) against a stand-in
-// transaction that keeps what was sent, the masking rule (auditMask.ts), and the AI Connector's audit_trail
-// (mcpAuditTrail.ts) against a stand-in ERP that refuses what the person may not open.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
@@ -14,8 +10,6 @@ const M = await import('../../functions/_lib/auditMask.ts');
 const D = await import('../../functions/_lib/db.ts');
 const F = await import('../../functions/_lib/twoFactor.ts');
 const T = await import('../../functions/_lib/mcpAuditTrail.ts');
-
-/* ---------- migration 0473 on real SQL ---------- */
 
 async function database() {
   const { PGlite } = await import('@electric-sql/pglite');
@@ -39,7 +33,6 @@ async function database() {
   const sql = fs.readFileSync(new URL('../../migrations-pg/0473_audit_trail.sql', import.meta.url), 'utf8')
     .split('\n').filter(l => !/^\s*(set local|select demo\.sync)/i.test(l)).join('\n');
   await db.exec(sql);
-  /** One statement as the API sends a write: in a transaction that first sets who is acting (db.ts STAMP). */
   const as = async (who, text) => db.transaction(async tx => {
     if (who) await tx.query(`select set_config('app.actor_id', $1, true), set_config('app.actor_label', $2, true), set_config('app.on_behalf_of', $3, true)`, [who.id, who.label, who.behalf ?? '']);
     await tx.exec(text);
@@ -127,9 +120,6 @@ test('the trail is append-only, a deleted person keeps their id, and a failing t
   await db.close();
 });
 
-/* ---------- the app's audit() and the sign-in record ---------- */
-
-/** An env whose transaction keeps every statement sent (audit() and logLogin write through env.TX). */
 function stand(fail = false) {
   const sent = [];
   const TX = { unsafe: async (sql, args) => { if (fail && /audit_log/.test(sql)) throw new Error('boom'); sent.push({ sql, args }); return []; } };
@@ -170,8 +160,6 @@ test('the masking rule: secrets go, look-alikes stay', () => {
   assert.deepEqual(M.maskSecrets({ a: [{ token: 'x' }], pin: null }), { a: [{ token: '***' }], pin: null });
 });
 
-/* ---------- the AI Connector's audit_trail ---------- */
-
 const SEARCH = {
   hma123: [{ kind: 'reservation', id: 'r1', label: 'Ali Baba', ref: 'HMA123', sub: 'Skyline D25-13', checkIn: '2026-11-02' }],
   hmb999: [{ kind: 'reservation', id: 'r2', label: 'Other', ref: 'HMB999', sub: 'Skyline A1' }],
@@ -186,7 +174,6 @@ const HISTORY = {
   ],
 };
 
-/** `deny`: paths the person may not read (the ERP's own 403); r2 is a reservation their role cannot open. */
 function erp(deny = []) {
   const reads = [];
   const deps = {

@@ -1,5 +1,3 @@
-/* The renovation SKU Master's Export must write a sheet Import SKUs reads back:
-   the importer's own headings, carrying the stored codes. */
 import { describe, expect, test } from 'vitest';
 import type { MfgProductRow } from '../../../vendor/scm/lib/mfg-products-queries';
 import { normalizeImportHeader } from '../products-import-headers';

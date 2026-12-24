@@ -1,5 +1,3 @@
-/* Beta polish run (owner, 24 Oct 2026): words on the Timeline, the Client PO area, and photos and videos without
-   a document of their own. */
 import { describe, expect, it } from "vitest";
 import { activityText, plainEntry, plainWords, taskCodeLabel } from "./timeline";
 import {
@@ -9,7 +7,6 @@ import {
 import { CLIENT_LINE_ROOM, loadClientItems } from "./betaVoPo";
 import type { Db } from "./load";
 
-/** Anything a person reads must not hold a stored code. */
 const CODE = /INTERNAL:|CAT:|\b[a-z]+_[a-z0-9_]+\b/;
 
 describe("Timeline words", () => {
@@ -64,7 +61,6 @@ describe("Client PO area", () => {
     } as unknown as Db;
     const r = await loadClientItems(db, 99, 1);
     expect(sql).toContain(CLIENT_LINE_ROOM);
-    // Only a line a live PO to the supplier CUSTOMER holds (owner, 4 Nov 2026), so a line with no such PO never shows.
     expect(sql).toMatch(/JOIN LATERAL \(\s+SELECT po\.id::text AS po_id/);
     expect(sql).toContain("sp.code = 'CUSTOMER'");
     expect(r.items[0]?.poNumber).toBe("TC-PO-1");

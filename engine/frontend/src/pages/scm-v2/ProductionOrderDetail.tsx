@@ -1,51 +1,13 @@
-// ----------------------------------------------------------------------------
-// ProductionOrderDetail — full-page route at /scm/production-orders/:id (PR #41).
-//
-// Apply SO Detail template to Production Order so Production Order→GRN→PI conversions preserve all
-// variant data (sofa color, bedframe D1/divan/leg/special).
-//
-//   1. Header: back button + Production Order# · supplier + status pill + actions
-//   2. Supplier card: editable supplier picker + dates + currency + notes
-//   3. Line items table: code + group + variants summary + qty + unit + total
-//   4. Totals card: subtotal + total
-//   5. Status flow: Draft → Submitted → Partially Received → Received | Cancelled
-//
-// Commander 2026-05-29 — Production Order Edit is a DRAFT (#194). Owner 2026-06-19 — Edit mode
-// now drives one PoLineCard per line, the SAME rich editor as Create: per-line
-// item/SKU picker, sofa/bedframe variant selects, Special Orders, +Add item,
-// cost auto-recompute, and the qty/price/disc/delivery/ship-to row. Nothing
-// persists until the single top Save:
-//   • Save  → commits header changes + add/update/deletes every line draft
-//   • Back  → leaves the page, discarding the draft (no auto-save)
-//   • Delete (trash) asks an in-app confirm first, then removes the line on
-//     confirm. A converted line's add/remove move SO quota server-side, so they
-//     are immediate — deleting a converted line releases its SO quota straight
-//     away so it reappears in the From-SO picker.
-//   • Changing the header Expected Delivery cascades to every line's delivery.
-//
-// HOUZS VENDOR — verbatim from apps/backend/src/pages/ProductionOrderDetail.tsx.
-// Import boundary only: react-router → react-router-dom; ../lib/* + ../components/*
-// → ../../vendor/scm/*; the @2990s/shared + @2990s/shared/mfg-pricing imports are
-// verbatim; <Link>/navigate repointed to /scm/*. The migration-0180 supplier-
-// revised header/line delivery-date inputs are DROPPED at the page level (Houzs's
-// Production Order schema lacks those columns): PoLineCard still renders its Supplier Date 2/3/4
-// inputs but the page never seeds or persists them (display-only, harmless).
-// ----------------------------------------------------------------------------
-
 import { useEffect, useMemo, useState } from 'react';
-// HOUZS VENDOR — Link + useSearchParams live on 'react-router-dom' in
-// react-router v6 (the version Houzs ships); 2990 used v7 where they're on the
-// unified 'react-router'. Only the import specifier changed.
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft, FileText, Pencil, Plus, Trash2, Printer, Save, Ban, ArrowRightLeft,
   ChevronDown, RotateCcw, History, Check, Download, Send,
 } from 'lucide-react';
 import { Button } from '@2990s/design-system';
-import { buildVariantSummary, fmtDate, fmtDateTime, fmtMoneySen } from '@2990s/shared'; // Commander 2026-05-28 — Description 2
+import { buildVariantSummary, fmtDate, fmtDateTime, fmtMoneySen } from '@2990s/shared';
 import { poDisplayNumber } from '../../vendor/scm/lib/po-status';
 
-/* dd/mm/yyyy — the one rule, under the name this file already uses. */
 const fmtDmy = fmtDate;
 import { formatPhone } from '@2990s/shared/phone';
 import { PrintPreviewModal, usePrintPreview } from '../../components/scm-v2/PrintPreviewModal';
@@ -110,7 +72,6 @@ import { useProductionRevisions } from '../../vendor/scm/lib/production-order-qu
 import { useRenoDocInfo } from './RenovationDocInfo';
 import { renoPoCategoryClashes, renoPoCategoryRefusal } from './renovationPoCategory';
 
-/** The one-category note: the same red as the SO-drift note on a line. */
 const RENO_CATEGORY_NOTE = {
   fontSize: 'var(--fs-12)', fontWeight: 700,
   color: 'var(--c-danger, #b8331f)',
@@ -128,9 +89,6 @@ const fmtRm = (centi: number | null | undefined, currency = 'MYR'): string => {
   return fmtMoneySen(v, currency);
 };
 
-/* Draft state shapes (#194). HeaderDraft mirrors the editable header fields.
-   Mig 0026 — supplier-revised header delivery dates ride through on save and
-   fan down to lines that don't carry their own revised date. */
 type HeaderDraft = {
   supplierId: string;
   poDate: string;
@@ -145,15 +103,8 @@ type HeaderDraft = {
   planStart: string;
 };
 
-/* Whole-line edit (owner 2026-06-19) — Edit mode now drives one PoLineCard per
-   line, the SAME rich editor as Create. EditLine = the shared PoLineDraft +
-   the persisted item id (absent on a freshly-added blank card). The page diffs
-   each draft against the server row on Save and calls add / update / delete. */
 type EditLine = PoLineDraft & { itemId?: string };
 
-/* The three supplier-revised date slots (mig 0026). Both the header draft and
-   every line draft key them identically, which is what lets "Apply to all"
-   copy one to the other by key. */
 type SupplierDateKey = 'supplierDeliveryDate2' | 'supplierDeliveryDate3' | 'supplierDeliveryDate4';
 const SUPPLIER_DATE_KEYS: readonly SupplierDateKey[] = [
   'supplierDeliveryDate2', 'supplierDeliveryDate3', 'supplierDeliveryDate4',
@@ -164,13 +115,6 @@ const SUPPLIER_DATE_LABEL: Record<SupplierDateKey, string> = {
   supplierDeliveryDate4: 'Supplier Date 4',
 };
 
-/* An unfilled <input type="date"> holds '', and the header draft is spread
-   straight into the PATCH — so a blank Supplier Date 2/3/4 posted "" and the
-   whole save came back 500 "invalid input syntax for type date" (production,
-   2026-08-17). The BACKEND is the fix (scm/lib/date-coerce coerces this on every
-   date write, and the mobile app and any direct API caller never pass through
-   this form at all); this is the second layer, so the payload says what it
-   means: a cleared date is NULL. */
 const blankDateToNull = (v: string | null | undefined): string | null => {
   const s = (v ?? '').trim();
   return s === '' ? null : s;
@@ -190,10 +134,6 @@ const headerSnapshot = (p: any): HeaderDraft => ({
   planStart: (p as { plan_start?: string | null }).plan_start ?? '',
 });
 
-/* Map a persisted Production Order line → an editable PoLineCard draft. item_group is the
-   Production Order's lowercase category convention; variants ride through untouched so the
-   variant editor + Description-2 recompute see the full spec. Mig 0026 — the
-   per-line supplier-revised dates are read so they round-trip on edit. */
 const draftFromItem = (it: PoItemRow): EditLine => ({
   rid:            `i${it.id}`,
   itemId:         it.id,
@@ -201,9 +141,6 @@ const draftFromItem = (it: PoItemRow): EditLine => ({
   materialKind:   it.material_kind,
   itemCode:   it.item_code,
   materialName:   it.material_name,
-  /* Per-line remarks (scm.purchase_order_items.notes). Seeded so Edit SHOWS
-     what is stored instead of blanking it on save — and this column is where
-     the AutoCount migration parked the book's own Description 2. */
   notes:          it.notes ?? '',
   supplierSku:    it.supplier_sku ?? undefined,
   qty:            it.qty,
@@ -216,10 +153,6 @@ const draftFromItem = (it: PoItemRow): EditLine => ({
   warehouseId:    it.warehouse_id ?? undefined,
   category:       it.item_group ?? undefined,
   variants:       (it.variants as Record<string, unknown> | null) ?? {},
-  /* Migration 0098 — the stored source SO line. Seeded so Edit can SHOW the
-     existing binding (and change it) instead of silently dropping it: without
-     this the draft always read null, so the Save diff could never tell a bound
-     line from an unbound one. */
   soItemId:       it.so_item_id ?? null,
   /* An existing line's stored price is authoritative — don't let the cost
      auto-recompute clobber it on enter-edit. Editing the variants re-arms it. */
@@ -229,15 +162,10 @@ const draftFromItem = (it: PoItemRow): EditLine => ({
 export const ProductionOrderDetail = () => {
   const { id: docRef } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  /* "Add line" from the detail page. At the TOP with the other hooks: this
-     editor returns early while the document loads, and a hook written below
-     that return is the rules-of-hooks violation the linter caught when this
-     was first pasted in per-file (docs/bugs/0853). */
   const addLineHandoff = useAddLineHandoff();
   const detail = useProductionOrderDetail(docRef ?? null);
   const id: string | undefined = detail.data?.purchaseOrder.id;
   const updateHeader = useUpdateProductionOrderHeader();
-  // PR-DRAFT-removal — Submit button removed (Production Orders are SUBMITTED on create).
   const { cancelPo, isPending: cancelling } = usePoCancelAction();
   const confirm = useConfirmProductionOrder();
   const reopen = useReopenProductionOrder();
@@ -246,40 +174,14 @@ export const ProductionOrderDetail = () => {
   const deleteItem = useDeleteProductionOrderItem();
   const askConfirm = useConfirm();
   const notify = useNotify();
-  /* The cancel itself — ask why, then cancel. Owner 2026-09-09: no approval,
-     but no silent cancel either (./use-production-cancel-action.ts, shared with the
-     read page, the list menu and mobile). */
   const executeCancel = (poNumber: string) => {
     if (!id) return;
     void cancelPo(id, poNumber);
   };
-  // PR #102 — Production Order PDF (AutoCount layout) needs the Purchase Location's
-  // human-readable name; the header only carries the warehouse id. Load
-  // warehouses once at the top so the print handler can resolve it.
   const warehousesQTop = useWarehouses();
-  /* Candidate source SO lines for the per-line binder (2026-07-31). REUSES the
-     stock-aware shortage view the From-SO picker and MobileConvertWizard read
-     (GET /mfg-purchase-orders/outstanding-so-items) rather than a second query:
-     it is already company-scoped, already drops cancelled / draft / on-hold SOs
-     and already hides lines with no remaining shortage, which is exactly the
-     "still short" rule this picker needs. */
   const outstandingSoQ = useOutstandingSoItems();
 
-  /* Phase 1-C — SO-amendment workflow (approve-po / send gates + revisions
-     list). The green "Revision ready" banner hosts Approve Production Order (at SO_APPROVED)
-     then Send + Download Revised Production Order (at PO_APPROVED); the Revisions tab lists
-     prior Production Order snapshots. Buttons are gated on the Houzs scm.amendment.approve_po
-     permission (the server 403 stays the real gate). */
   const { can, pageAccess } = useHouzsAuth();
-  /* LINE PHOTOS ON THE EDIT CARD (owner 2026-08-28: 「还是不能添加照片啊」).
-     #2759 put the strip on the Production Order's TABLE view and gave the server its upload
-     and delete routes; the rich line editor — the screen a purchaser is
-     actually on when they want to attach a photo — never got one, because this
-     card was written as "the same SHAPE as SoLineCard" rather than as a use of
-     it, so the rail SoLineCard grew later never arrived here.
-
-     Same component, same cohort gate and same helpers as the table view, so
-     there is one behaviour rather than two. */
   const mayEditPoPhotos = canOperateProductionOrders(can, pageAccess);
   const uploadLinePhoto = async (itemId: string, file: File) => {
     if (!po?.id) return;
@@ -293,22 +195,11 @@ export const ProductionOrderDetail = () => {
   };
   const approvePo = useApprovePo();
   const sendAmendment = useSendAmendment();
-  /* Main content tab — 'order' = the existing detail view; 'revisions' lists
-     prior Production Order snapshots read-only. Default 'order' so never-revised Production Orders are
-     unchanged. */
   const [activeTab, setActiveTab] = useState<'order' | 'revisions'>('order');
 
   const po = detail.data?.purchaseOrder ?? null;
-  /* Memoised so the edit-mode seed + cost-recompute effects don't re-fire on
-     every render (detail.data?.items is a fresh array each time otherwise). */
   const items = useMemo(() => detail.data?.items ?? [], [detail.data?.items]);
 
-  /* ── Whole-line editor data (owner 2026-06-19) — the SAME lookups Create
-     uses so PoLineCard renders identically in Edit. Bindings come from the Production Order's
-     supplier; allSkus is the catalogue fallback; maint + fabrics drive the
-     variant dropdowns; specialsPools feeds the Special Orders checkboxes. The
-     supplier-scoped maintenance surcharges feed the cost auto-recompute (same
-     supplier-then-master fallback as Create). */
   const poSupplierId = po?.supplier_id ?? '';
   const supplierDetailQ = useSupplierDetail(poSupplierId || null);
   const bindings = useMemo(() => supplierDetailQ.data?.bindings ?? [], [supplierDetailQ.data?.bindings]);
@@ -334,29 +225,15 @@ export const ProductionOrderDetail = () => {
     return { bedframe: pick('BEDFRAME'), sofa: pick('SOFA') };
   }, [specialAddonsQ.data]);
 
-  /* code → category (lowercased) lookup, mirroring Create's categoryForCode.
-     Tags a line with which variant editor to show when a SKU is picked. */
   const categoryForCode = (code: string): string | undefined =>
     allSkus.find((p) => p.code === code)?.category.toLowerCase();
 
-  /* View → Edit gate (Commander 2026-05-29) — default is read-only View; click
-     Edit to flip into draft mode. The Production Order list's right-click "Edit" lands here
-     with ?edit=1, so open straight into Edit in that case. */
   const [searchParams] = useSearchParams();
   const [isEditing, setIsEditing] = useState(() => searchParams.get('edit') === '1');
 
-  /* #194 draft buffers. headerDraft is null until the first header field is
-     touched (then seeded from the Production Order).
-     Owner 2026-06-19 — line edits are now WHOLE-LINE drafts (editLines), one
-     PoLineCard per line, mirroring Create + SalesOrderDetail. Existing lines
-     carry their itemId; a freshly-added blank card has none until Save inserts
-     it. None of this persists until the single top Save. */
   const [headerDraft, setHeaderDraft] = useState<HeaderDraft | null>(null);
   const [editLines, setEditLines] = useState<EditLine[]>([]);
   const [savingDraft, setSavingDraft] = useState(false);
-  /* Conts, renovation mode: a PO may mix categories since 19 Nov 2026 (migration 0345 lifted mig 0116's one-category
-     rule), so renoPoCategoryClashes holds nothing back; a database still on the old rule has its refusal shown here in
-     plain words instead of a generic failed save. */
   const reno = useRenoDocInfo('pro', id);
   const [categoryRefusal, setCategoryRefusal] = useState<string | null>(null);
 
@@ -366,9 +243,6 @@ export const ProductionOrderDetail = () => {
   // must be cancelled / deleted before editing again. Partial receiving (more
   // GRNs) is still allowed via the list's Convert-to-GRN action.
   const hasChildren = Boolean(po?.has_children);
-  /* Draft/Confirmed — a DRAFT Production Order is also editable (review + correct before
-     confirming), alongside SUBMITTED / PARTIALLY_RECEIVED. A DRAFT never has a
-     GRN child, so hasChildren can't lock it. RECEIVED / CANCELLED stay locked. */
   const isEditableStatus = po ? (po.status === 'DRAFT' || po.status === 'SUBMITTED' || po.status === 'PARTIALLY_RECEIVED') : false;
   /* Owner 2026-08-20 (§8 GAP-1) — a GRN no longer freezes the WHOLE Production Order. The
      lock is now field-level (matching the backend po-identity-lock):
@@ -383,28 +257,16 @@ export const ProductionOrderDetail = () => {
   const isLocked = po ? purchaseOrderLinesLocked({ status: po.status, has_children: po.has_children ?? null }) : true;
   const lockedDueToChildren = po ? (isEditableStatus && hasChildren) : false;
 
-  /* Only a HARD lock (Received / Cancelled) drops us out of Edit — a Production Order with a
-     GRN stays editable for its own-stage fields, so children must NOT kick us
-     back to View. */
   useEffect(() => {
     if (hardLocked && isEditing && docRef) navigate(PRODUCTION_ORDER_REF.pagePath(docRef), { replace: true });
   }, [hardLocked, isEditing]);
 
-  /* Seed/clear the whole-line drafts (owner 2026-06-19) — entering Edit
-     populates a PoLineCard draft for EVERY current line; leaving Edit wipes
-     them. Re-seeds whenever the underlying items change (e.g. after a Save
-     re-fetch). Mirrors SalesOrderDetail's edit-mode seed effect. */
   useEffect(() => {
     if (!isEditing) { setEditLines([]); return; }
     setEditLines(items.map(draftFromItem));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isEditing, items]);
 
-  /* Cost auto-recompute (mirrors Create) — resolve a line's supplier price
-     matrix + maintenance surcharges into a unit cost. Defined above the early
-     returns (rules-of-hooks) since the effect below depends on them; they only
-     close over bindings / fabrics / maint, none of which need `po`. A
-     manually-touched line (priceTouched) keeps its typed value. */
   const fabricTierForLine = (line: EditLine): MfgFabricTier | null => {
     const code = String(line.variants.fabricCode ?? '');
     if (!code) return null;
@@ -443,10 +305,6 @@ export const ProductionOrderDetail = () => {
     return breakdown.unitPriceSen;
   };
 
-  /* Cost auto-recompute effect — re-price every non-touched editLine off the
-     supplier matrix + maintenance surcharges whenever a binding / variant /
-     the maint or fabrics data changes. Only writes lines whose computed cost
-     differs, so it doesn't loop. Gated to Edit mode. */
   useEffect(() => {
     if (!isEditing) return;
     setEditLines((prev) => {
@@ -463,35 +321,13 @@ export const ProductionOrderDetail = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isEditing, bindings, fabrics, maint, editLines]);
 
-  /* Client-side Production Order PDF generator. Shared by the header "Print PDF" and the
-     amendment banner's "Download Revised Production Order" — the same generator, just an
-     optional docTitle so the revised copy prints "Revised Production Order". The
-     operator downloads / prints / WhatsApps it themselves (Houzs's "Send" only
-     marks the amendment SENT — mirroring 2990, no server email here).
-
-     HOOKS MUST ALL BE ABOVE THE GUARDS BELOW. usePrintPreview sat under them
-     until 2026-08-17, so the loading render called fewer hooks than the loaded
-     one and React threw #310 ("rendered more hooks than during the previous
-     render") the moment the query resolved — a blank "Something went wrong
-     loading this page." on every direct URL / refresh of a Production Order. Arriving from
-     the list hid it: react-query already had the detail cached, so the
-     isPending branch never rendered first. The generator therefore has to
-     tolerate a null po; it can only ever be CALLED from a button that does not
-     exist until the record has loaded. */
   const generatePoPdf = (docTitle?: string, action: PdfAction = 'save') => {
     if (!po) return;
-    // PR #102 — pre-resolve purchase_location name (PDF can't hit the API).
     const wh = (warehousesQTop.data ?? []).find((w) => w.id === po.purchase_location_id);
     const headerForPdf = {
       ...po,
-      // Owner 2026-07-24: DELIVER TO shows the warehouse CODE only (was the
-      // dual "code · name", which read as a duplicated warehouse name).
       purchase_location_name: wh ? wh.code : null,
-      // #1 (Commander 2026-06-18) — deliver-to address = the bound warehouse's
-      // location text, so the supplier knows where to ship.
       delivery_address: wh?.location ?? null,
-      // your_ref_no / source_so_doc_no don't have columns yet; pass through
-      // when present on po (forward-compat). Schema follow-up adds them.
       your_ref_no:      (po as unknown as { your_ref_no?: string | null }).your_ref_no      ?? null,
       source_so_doc_no: (po as unknown as { source_so_doc_no?: string | null }).source_so_doc_no ?? null,
     };
@@ -519,20 +355,8 @@ export const ProductionOrderDetail = () => {
     );
   }
 
-  /* ── Draft helpers (po is guaranteed non-null past the guards above) ── */
-  /* Owner 2026-06-19 — View shows the live server items; Edit drives editLines
-     (one PoLineCard per line). Deletes are immediate server actions (they move
-     SO quota), so a removed line's draft is dropped immediately and the delete
-     mutation fires straight away — only the field/variant edits are buffered
-     until the single top Save. */
   const visibleItems = items;
 
-  /* Source-SO-line options for one draft line. Only lines for the SAME SKU are
-     offered (the server refuses a mismatch anyway, and offering one would just
-     be a trap), and only lines the shortage view still reports as short. A line
-     that is ALREADY bound keeps its own option even when it has dropped off the
-     shortage view — otherwise a controlled select would fall back to the
-     placeholder and the operator would read a real binding as "none". */
   const soLinkOptionsFor = (l: EditLine): Array<{ value: string; label: string }> => {
     const code = l.itemCode.trim().toUpperCase();
     const opts: Array<{ value: string; label: string }> = [];
@@ -553,22 +377,13 @@ export const ProductionOrderDetail = () => {
     return opts;
   };
 
-  /* SO→Production Order drift (Commander 2026-06-16) — lines whose source SO was edited AFTER
-     this Production Order was raised, so the Production Order no longer matches the live SO. Only actionable
-     while the Production Order is still open (pre-receipt): a received / cancelled Production Order can't be
-     re-sent anyway, so we hide the warning there. */
   const driftCount = visibleItems.filter((it) => it.so_drift).length;
   const showDrift = po.status === 'SUBMITTED' || po.status === 'PARTIALLY_RECEIVED';
-  /* Totals — in Edit, sum the live editLines (incl. unsaved variant/qty/price
-     edits) so the rail can't drift; in View, the stored line totals. */
   const itemsSubtotal = isEditing
     ? editLines.reduce((s, d) => s + Math.max(0, d.qty * d.unitPriceSen - (d.discountSen ?? 0)), 0)
     : visibleItems.reduce((s, it) => s + (it.line_total_sen ?? 0), 0);
   const grandTotal = itemsSubtotal + (po.tax_sen ?? 0);
 
-  /* Per-line "Received" cell (View only) — which Goods Receipt took how much off
-     this line, plus the live balance still outstanding. Mirrors the SO
-     "Delivered" column. Cancelled GRNs are already excluded server-side. */
   const renderReceived = (it: PoItemRow) => {
     const receipts = it.receipts ?? [];
     if (receipts.length === 0) return <span className={styles.muted}>—</span>;
@@ -594,23 +409,10 @@ export const ProductionOrderDetail = () => {
 
   const setHeaderField = (k: keyof HeaderDraft, v: string) => {
     setHeaderDraft((h) => ({ ...(h ?? headerSnapshot(po)), [k]: v }));
-    /* Owner 2026-08-20 (§8 GAP-1) — when a GRN exists the LINES are locked
-       (they were received), so a header date edit must NOT fan down into
-       editLines: doing so would mark a locked line "changed" and Save would
-       then 409 on the line PATCH. The header date still saves on its own; the
-       backend fills only still-NULL line slots server-side. So skip every
-       line cascade below while `lockedDueToChildren`. */
     if (lockedDueToChildren) return;
-    // Commander 2026-05-29 — header Expected Delivery cascades to every line's
-    // delivery date ("上面的 Expected Delivery Date 换了之后，下面 Item 的
-    // Delivery Date 也要跟着跳").
     if (k === 'expectedAt') {
       setEditLines((prev) => prev.map((d) => ({ ...d, deliveryDate: v || undefined })));
     }
-    /* Mig 0026 — header supplier-revised dates fan down to every line that
-       doesn't already carry its own value for that slot. Lines that DO carry
-       one are left alone here on purpose (a line can be revised on its own);
-       to overwrite every line use "Apply to all" — see applySupplierDateToAll. */
     if (k === 'supplierDeliveryDate2') {
       setEditLines((prev) => prev.map((d) => (d.supplierDeliveryDate2 ? d : { ...d, supplierDeliveryDate2: v || undefined })));
     }
@@ -622,27 +424,16 @@ export const ProductionOrderDetail = () => {
     }
   };
 
-  /* Batch the supplier-revised date across the whole Production Order (owner 2026-08-03).
-     The fan-down above only fills EMPTY slots, which is right the first time a
-     supplier quotes a revised date — but a supplier that pushes the date a
-     SECOND time leaves every line already filled, so the header input moved
-     nothing and the only way through was editing each line by hand. This is
-     the explicit, opt-in overwrite: it exists as a button rather than as
-     header-input behaviour so a line that was revised on its own is never
-     silently flattened by someone touching the header. */
   const applySupplierDateToAll = (k: SupplierDateKey): number => {
     const v = (headerView[k] ?? '').trim();
-    if (!v) return 0;                     // nothing to apply; the button is disabled too
+    if (!v) return 0;
     setEditLines((prev) => prev.map((d) => ({ ...d, [k]: v })));
     return editLines.length;
   };
 
-  /* Patch one editLine by rid (mirrors Create's setLine). */
   const patchLine = (rid: string, patch: Partial<EditLine>) =>
     setEditLines((prev) => prev.map((l) => (l.rid === rid ? { ...l, ...patch } : l)));
 
-  /* Adopt a supplier binding into a line (mirrors Create's pickBinding) — fills
-     code + name + SKU + price + category and re-arms supplier-price auto-fill. */
   const pickBinding = (rid: string, b: BindingRow) =>
     patchLine(rid, {
       bindingId:      b.id,
@@ -655,10 +446,6 @@ export const ProductionOrderDetail = () => {
       priceTouched:   false,
     });
 
-  /* Patch one variant key + auto-compute bedframe Total Height (= Divan + Leg +
-     Gap, from vendor/shared/total-height.ts — the one home, no longer a copy of
-     Create's). Editing a variant re-arms the cost auto-recompute
-     (priceTouched ← false) so the line re-prices off the new spec. */
   const setVariant = (rid: string, k: string, v: unknown) =>
     setEditLines((prev) => prev.map((l) => {
       if (l.rid !== rid) return l;
@@ -669,9 +456,6 @@ export const ProductionOrderDetail = () => {
       return { ...l, variants, priceTouched: false };
     }));
 
-  /* Append a fresh blank PoLineCard (mirrors SalesOrderDetail.startAddLine) —
-     seeded with the Production Order's default ship-to + expected delivery so the new line
-     inherits the header context. Committed by the page-level Save. */
   const startAddLine = () =>
     setEditLines((prev) => [...prev, {
       ...emptyPoLine(),
@@ -680,9 +464,6 @@ export const ProductionOrderDetail = () => {
     }]);
   addLineHandoff.current = { enabled: isEditing && !isLocked, onTrigger: startAddLine };
 
-  /* Remove a line. A persisted line fires the delete mutation immediately (it
-     releases SO quota back to the From-SO picker — same as the old trash
-     handler); a never-saved blank card just drops from the draft array. */
   const removeLine = async (rid: string) => {
     const l = editLines.find((x) => x.rid === rid);
     if (!l) return;
@@ -707,15 +488,9 @@ export const ProductionOrderDetail = () => {
     setIsEditing(true);
   };
 
-  /* Single Save (owner 2026-06-19) — whole-line diff. For each draft:
-       · no itemId → ADD (full payload incl. variants / itemCode / SKU)
-       · itemId + changed any field → UPDATE (full payload)
-     Deletes already fired server-side in removeLine. Then commit the header (if
-     touched) and drop back to View. */
   const categoryClashes = renoPoCategoryClashes(reno, editLines, (code) => allSkus.find((p) => p.code === code)?.category_group);
   const handleSave = async () => {
     if (savingDraft) return;
-    // Guard: every line must reference a product before Save.
     const blankLine = editLines.find((d) => !d.itemCode.trim());
     if (blankLine) {
       notify({ title: 'Every line needs a product', body: 'Pick a product for each line, or remove the empty one before saving.', tone: 'error' });
@@ -734,10 +509,6 @@ export const ProductionOrderDetail = () => {
         await updateHeader.mutateAsync({
           id: po.id,
           ...(headerDraft as Record<string, unknown>),
-          /* Only the three OPTIONAL slots are nulled here. `po_date` is
-             `date DEFAULT now() NOT NULL` (scm-schema/2990s-full-schema.sql)
-             and both poDate and expectedAt are required inputs on this form, so
-             nulling them would trade one refusal for another. */
           supplierDeliveryDate2: blankDateToNull(headerDraft.supplierDeliveryDate2),
           supplierDeliveryDate3: blankDateToNull(headerDraft.supplierDeliveryDate3),
           supplierDeliveryDate4: blankDateToNull(headerDraft.supplierDeliveryDate4),
@@ -746,7 +517,6 @@ export const ProductionOrderDetail = () => {
       const byId = new Map(items.map((it) => [it.id, it]));
       for (const d of editLines) {
         if (!d.itemId) {
-          // New line — full insert payload.
           const added = await addItem.mutateAsync({
             poId: po.id,
             materialKind:   d.materialKind,
@@ -759,7 +529,6 @@ export const ProductionOrderDetail = () => {
             bindingId:      d.bindingId,
             discountSen:  d.discountSen,
             deliveryDate:   d.deliveryDate || undefined,
-            /* Mig 0026 — per-line supplier-revised delivery dates. */
             supplierDeliveryDate2: d.supplierDeliveryDate2 || undefined,
             supplierDeliveryDate3: d.supplierDeliveryDate3 || undefined,
             supplierDeliveryDate4: d.supplierDeliveryDate4 || undefined,
@@ -794,26 +563,21 @@ export const ProductionOrderDetail = () => {
           poId: po.id, itemId: d.itemId,
           itemCode:   d.itemCode,
           materialName:   d.materialName || d.itemCode,
-          /* Always sent, so CLEARING a remark actually reaches the server. */
           notes:          d.notes ?? '',
           supplierSku:    d.supplierSku,
           qty:            d.qty,
           unitPriceSen: d.unitPriceSen,
           discountSen:  d.discountSen ?? 0,
           deliveryDate:   blankDateToNull(d.deliveryDate),
-          /* Mig 0026 — per-line supplier-revised delivery dates. */
           supplierDeliveryDate2: blankDateToNull(d.supplierDeliveryDate2),
           supplierDeliveryDate3: blankDateToNull(d.supplierDeliveryDate3),
           supplierDeliveryDate4: blankDateToNull(d.supplierDeliveryDate4),
           warehouseId:    d.warehouseId ?? null,
           itemGroup:      d.category,
           variants:       d.variants ?? {},
-          /* Explicit null UNBINDS; the key is always sent so a cleared picker
-             actually reaches the server (an absent key means "keep"). */
           soItemId:       d.soItemId ?? null,
         });
       }
-      /* One page reads an order (owner, 4 Nov 2026): saving goes back to it. */
       navigate(`/scm/production-orders/${po.id}`);
     } catch (e) {
       const refusal = renoPoCategoryRefusal(e);
@@ -827,13 +591,6 @@ export const ProductionOrderDetail = () => {
     }
   };
 
-  /* ── SO-amendment banner state (Phase 1-C) ─────────────────────────────────
-     The bound Production Order detail stamps `open_amendment` when its source SO has an
-     in-flight amendment (status NOT IN SENT/REJECTED). Once the SO revision is
-     approved the amendment reaches SO_APPROVED → the Approve Production Order gate (revises
-     this Production Order in place, bumps `revision`, snapshots the prior version to
-     po_revisions) → PO_APPROVED → Send (marks SENT) + Download Revised Production Order. Perm
-     gate is FE-hint only; the server 403 is the real gate. */
   const openAmendment = (po as unknown as { open_amendment?: { id: string; status: string; amendment_no: string } | null }).open_amendment ?? null;
   const canAmendAction = can('scm.amendment.approve_po');
 
@@ -856,12 +613,6 @@ export const ProductionOrderDetail = () => {
              raw JSON. Any other error falls back to its humanised message. */
           const body = (e as { body?: Record<string, unknown> }).body ?? null;
           if (body && body.code === 'received_floor') {
-            /* Name the line by its MATERIAL, not by `poItemId.slice(0,8)` — a
-               truncated uuid is still a uuid, and the operator cannot match
-               "4bb54684" to anything on the page (owner 2026-07-16: 白話文).
-               The Production Order's items are already loaded, so resolve it; if the id
-               somehow isn't among them, say "One Production Order line" rather than print
-               the id. */
             const hit = items.find((it) => it.id === String(body.poItemId ?? ''));
             const lineName = (hit?.material_name || hit?.item_code || '').trim();
             const revised = Number(body.revisedQty ?? 0);
@@ -879,10 +630,6 @@ export const ProductionOrderDetail = () => {
           notify({ title: 'Could not approve the Production Order', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
         },
         onSuccess: (res) => {
-          /* The revision succeeded, but reconciliation may have left something for
-             a human: an already-received removed line kept on the Production Order, an added
-             item whose supplier has no open Production Order, or a Production Order now with no lines. Show
-             those plain-language notes rather than a bare "approved". */
           const warns = (res as { warnings?: string[] } | undefined)?.warnings ?? [];
           if (warns.length) {
             notify({ title: 'Production Order revision approved — please check a few items', body: warns.join(' '), tone: 'info' });
@@ -911,14 +658,7 @@ export const ProductionOrderDetail = () => {
 
   return (
     <div className={styles.page}>
-      {/* Commander 2026-05-29 — dropped the GRNs/Invoice/Returns smart-button
-          row + the "Production Order date · N lines · Expected" subtitle (not needed). */}
 
-      {/* ── Header — V2-parity chrome (owner 2026-07-27 "这里设计不对"): the
-          edit surface opens with the same header language as the V2 detail
-          pages — square back button, display-weight supplier title, status
-          pill, mono meta line (with the _R revision display number). The
-          action buttons keep their existing logic untouched. ── */}
       <div className="mb-3 border-b border-border pb-4">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex min-w-0 items-start gap-3">
@@ -958,25 +698,13 @@ export const ProductionOrderDetail = () => {
                   </>
                 )}
                 <span>·</span>
-                {/* Total rides the meta line (owner 2026-07-27) — out of the
-                    action row so the buttons stop wrapping. Tracks live draft
-                    edits. */}
                 <span className="font-money font-semibold text-ink">
                   Total {fmtRm(grandTotal, po.currency)}
                 </span>
               </div>
             </div>
           </div>
-          {/* styles.actions / styles.totalRail were RETIRED from the module css
-              ("header chrome is inline Tailwind now") but this page never
-              followed — the classNames resolved to undefined and the whole
-              action row rendered unstyled/overflowing. Real utilities now. */}
           <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2">
-          {/* Total + status pill now live in the title / meta rows (V2-parity
-              header, owner 2026-07-27) so this row carries ONLY action buttons
-              and stops wrapping a lone Save onto a second line. */}
-          {/* SO-amendment workflow — "Revised · rev N" badge once this Production Order has been
-              revised in place by an approved amendment (revision > 1). */}
           {((po as unknown as { revision?: number }).revision ?? 1) > 1 && (
             <span style={{
               display: 'inline-flex', alignItems: 'center', gap: 4,
@@ -988,9 +716,6 @@ export const ProductionOrderDetail = () => {
               Revised · rev {(po as unknown as { revision?: number }).revision}
             </span>
           )}
-          {/* View-only actions (owner 2026-07-27): hidden while editing so the
-              edit action row stays on ONE line — Receive Goods sits beside Save
-              instead of wrapping. Both return in view mode. */}
           {!isEditing && (
             <>
             <Button variant="ghost" size="md" onClick={print.openPreview}>
@@ -1010,9 +735,6 @@ export const ProductionOrderDetail = () => {
             />
             </>
           )}
-          {/* PR #78 — Transfer from Sales Order. Gated behind Edit mode (it
-              mutates line items). Commander 2026-05-29 — opens the full "Pick
-              Sales Orders for this Production Order" picker scoped to this Production Order's supplier. */}
           {isEditing && (po.status === 'SUBMITTED' || po.status === 'PARTIALLY_RECEIVED') && (
             <Button
               variant="ghost"
@@ -1023,9 +745,6 @@ export const ProductionOrderDetail = () => {
               <span>From Sales Order</span>
             </Button>
           )}
-          {/* Draft/Confirmed — a DRAFT Production Order shows a primary Confirm. Confirming
-              flips DRAFT -> SUBMITTED (commits the SO-quota advance + makes the
-              Production Order live MRP supply / GRN-receivable). Hidden once committed. */}
           {po.status === 'DRAFT' && !isEditing && (
             <Button variant="primary" size="md"
               onClick={async () => {
@@ -1042,11 +761,6 @@ export const ProductionOrderDetail = () => {
               <span>{confirm.isPending ? 'Confirming…' : 'Confirm Production Order'}</span>
             </Button>
           )}
-          {/* PR — Commander 2026-05-27: "Cancel/Delete Production Order 没反应".
-              Cancel: any pre-receipt status (incl. DRAFT). API blocks RECEIVED.
-              The Delete half of that report no longer exists: the endpoint and
-              both buttons were removed 2026-08-11 (#1939) under the owner rule
-              不可以删只可以 cancel. Cancel + Reopen are the whole surface. */}
           {/* Owner 2026-09-09 —「Production Order cancelled 不需要审批，只需要 remark 原因取消」:
               the approval this button briefly routed through is gone, the
               mandatory reason it introduced is not. Same for a DRAFT and a live
@@ -1059,9 +773,6 @@ export const ProductionOrderDetail = () => {
               <span>{cancelling ? 'Cancelling…' : 'Cancel Production Order'}</span>
             </Button>
           )}
-          {/* Reopen a cancelled Production Order (Commander 2026-06-16 — "Production Order cancel 了 不可以
-              uncancel 回来吗?"). Inverse of Cancel: back to SUBMITTED and the
-              converted SO lines re-claim their quota. In-app confirm (no 裸奔). */}
           {po.status === 'CANCELLED' && (
             <Button variant="ghost" size="md"
               onClick={async () => {
@@ -1080,14 +791,6 @@ export const ProductionOrderDetail = () => {
               <span>{reopen.isPending ? 'Reopening…' : 'Reopen'}</span>
             </Button>
           )}
-          {/* A CANCELLED Production Order used to offer "Permanently delete". Removed with its
-              endpoint (owner rule 2026-08-11: 不可以删只可以 cancel). Cancel is
-              the terminal state; the record stays so AutoCount can be
-              reconciled against it. */}
-          {/* View → Edit gate (Commander 2026-05-29). Default View shows a
-              primary Edit button (disabled while the Production Order is locked). Editing
-              flips into draft mode; the button becomes the single "Save" that
-              commits the whole draft. Back (top-left) discards. */}
           {!isEditing ? (
             <Button variant="primary" size="md" onClick={enterEdit} disabled={hardLocked}>
               <Pencil {...ICON} />
@@ -1103,14 +806,6 @@ export const ProductionOrderDetail = () => {
         </div>
       </div>
 
-      {/* ── Revision-ready banner (SO-amendment workflow, Phase 1-C) ───────────
-          Once the source SO revision is approved the amendment reaches SO_APPROVED
-          → this green banner hosts Approve Production Order (revises this Production Order in place). After
-          Approve Production Order the amendment is PO_APPROVED → the banner swaps to Send (marks
-          SENT — no server email) + Download Revised Production Order (the operator prints /
-          WhatsApps it themselves). Perm gate is FE-hint only; server 403 is the
-          real gate. Hidden for other amendment states (those are driven from the
-          SO detail). Mirrors SalesOrderDetail's amendment-pending banner. */}
       {openAmendment && (openAmendment.status === 'SO_APPROVED' || openAmendment.status === 'PO_APPROVED') && (
         <div style={{
           display: 'flex', alignItems: 'center', justifyContent: 'space-between',
@@ -1124,11 +819,6 @@ export const ProductionOrderDetail = () => {
         }}>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <History {...ICON} />
-            {/* Owner 2026-07-27 — the amendment number is a LINK to its detail,
-                where the full WAS → REQUESTING diff (what the customer changed)
-                lives. Approving the Production Order here doesn't show the change details
-                inline, so the operator needs one click to see exactly what was
-                revised. */}
             <span>
               Revision ready — amendment{' '}
               <button
@@ -1179,11 +869,6 @@ export const ProductionOrderDetail = () => {
       ) : (
       <>
 
-      {/* ── DRAFT banner + Confirm (Draft/Confirmed two-state) ──────────────
-          A DRAFT Production Order is uncommitted: it does NOT count as MRP supply, does NOT
-          lock its source SO lines, and is NOT GRN-receivable until confirmed.
-          Review + correct, then Confirm to make it live. Mirrors the SO detail
-          DRAFT banner. */}
       {po.status === 'DRAFT' && (
         <div style={{
           display: 'flex', alignItems: 'center', justifyContent: 'space-between',
@@ -1218,9 +903,6 @@ export const ProductionOrderDetail = () => {
         </div>
       )}
 
-      {/* Tier 2 downstream-lock — once any GRN is created from this Production Order the page
-          becomes read-only + un-cancellable. Partial receiving (more GRNs) is
-          still allowed via the list's Convert-to-GRN. */}
       {lockedDueToChildren && (
         <div className={styles.bannerWarn} style={{ marginBottom: 'var(--space-3)' }}>
           <strong>Locked — has a Goods Receipt.</strong>{' '}
@@ -1228,10 +910,6 @@ export const ProductionOrderDetail = () => {
         </div>
       )}
 
-      {/* ── Supplier / dates / currency / notes ─────────────────── */}
-      {/* In View the card renders read-only text; in Edit it shows inputs bound
-          to the draft (committed by the single top Save — the card no longer
-          has its own Save button). */}
       <SupplierCard
         po={po}
         draft={headerView}
@@ -1242,13 +920,9 @@ export const ProductionOrderDetail = () => {
         isEditing={isEditing}
       />
 
-      {/* ── Line items ──────────────────────────────────────────── */}
       <section className={styles.card}>
         <header className={styles.cardHeader}>
           <h2 className={styles.cardTitle}>Line items ({isEditing ? editLines.length : visibleItems.length})</h2>
-          {/* Owner 2026-06-19 — Edit mode restores the Create UI: a "+ Add item"
-              that appends a blank PoLineCard (committed by the page-level Save).
-              Hidden while the Production Order is locked. */}
           {isEditing && !isLocked && (
             <Button variant="primary" size="sm" onClick={startAddLine}>
               <Plus {...ICON} />
@@ -1264,16 +938,8 @@ export const ProductionOrderDetail = () => {
           </div>
         )}
 
-        {/* SO→Production Order drift banner — the source SO changed after this Production Order was raised.
-            We never auto-edit a Production Order that may already be with the supplier; the
-            purchaser syncs + re-sends. (Commander 2026-06-16.) */}
         {showDrift && driftCount > 0 && (
-          /* English copy (owner UI rule: no Chinese ships in the interface;
-             swept 2026-07-27 while fixing the missing edit-mode redline). */
           <div className={styles.bannerWarn} style={{ margin: 'var(--space-2) var(--space-3)' }}>
-            {/* bannerWarn is a COLUMN flex — bare text + <strong> children become
-                separate flex rows (the old Chinese copy broke the same way), so
-                the whole sentence rides in ONE span. */}
             <span>
               ⚠ <strong>{driftCount}</strong> line{driftCount === 1 ? "'s" : 's'} source SO changed after this
               Production Order was raised. Check the red notes below, sync the specs, then <strong>re-send to the
@@ -1283,19 +949,8 @@ export const ProductionOrderDetail = () => {
         )}
 
         {isEditing ? (
-          /* Whole-line inline edit (owner 2026-06-19) — every line is a
-             PoLineCard (the SAME editor as Create), all editable at once. The
-             card owns the item/SKU picker, variant selects, special orders, cost
-             auto-recompute, and the qty/price/disc/delivery/ship-to row. The ONE
-             page-level Save diffs each draft and add/update/deletes. */
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)', padding: 'var(--space-3)' }}>
             {editLines.map((l, idx) => {
-              /* Owner 2026-07-27 ("为什么没有 SO Request 的相关信息?") — the
-                 per-line SO-drift redline rendered ONLY in the View table, yet
-                 the drift banner AND the amendment's bound-Production Order jump both land in
-                 EDIT mode — the very place the spec must be synced before
-                 Approve Production Order. Surface the same redline above each affected card
-                 (matched by the draft's itemId; new manual lines have none). */
               const drift = showDrift
                 ? (visibleItems.find((it) => it.id === l.itemId)?.so_drift ?? null)
                 : null;
@@ -1328,9 +983,6 @@ export const ProductionOrderDetail = () => {
                   <PoLineCard
                     index={idx}
                     line={l}
-                    /* Per-line Remarks box — this parent carries `notes` in both
-                       the add-item and the update-item payload below, which is
-                       what the prop's contract requires. */
                     showRemarks
                     currency={po.currency}
                     supplierId={poSupplierId}
@@ -1343,20 +995,11 @@ export const ProductionOrderDetail = () => {
                     onChange={(patch) => patchLine(l.rid, patch)}
                     onPickBinding={(b) => pickBinding(l.rid, b)}
                     onSetVariant={(k, v) => setVariant(l.rid, k, v)}
-                    /* Item-first reverse lookup is a Create-only affordance (no
-                       supplier to narrow on an existing Production Order) — no-op here. */
                     onPendingItemPick={() => {}}
                     onRemove={() => removeLine(l.rid)}
                     disabled={isLocked}
                     soLinkOptions={soLinkOptionsFor(l)}
                     photos={
-                      /* A LINE THAT IS NOT SAVED YET HAS NOWHERE TO PUT A
-                         PHOTO. The keys are `po-items/<po>/<item id>/…`, so
-                         the item id is not a detail — it is the address. A
-                         brand-new card therefore says so instead of showing a
-                         control that would throw: silently omitting the rail
-                         is what sent the owner looking for it in the first
-                         place. Save the line, then attach. */
                       l.itemId ? (
                         <div style={{ display: 'grid', gap: 4 }}>
                           <span className={styles.fieldLabel}>Photos</span>
@@ -1406,9 +1049,6 @@ export const ProductionOrderDetail = () => {
             <thead>
               <tr>
                 <th>Item</th>
-                {/* Supplier-facing dual-code rule (Commander) — the supplier's
-                    own code prints on every purchasing doc; surface the
-                    snapshotted line supplier_sku here too. */}
                 <th>Supplier Code</th>
                 <th>Group</th>
                 <th className={styles.tableRight}>Qty</th>
@@ -1416,10 +1056,6 @@ export const ProductionOrderDetail = () => {
                 <th className={styles.tableRight}>Unit</th>
                 <th className={styles.tableRight}>Disc</th>
                 <th className={styles.tableRight}>Total</th>
-                {/* Commander 2026-05-29 — a Production Order line has ONE price (Unit = what
-                    we pay the supplier); the separate Unit Cost / Total Cost
-                    columns were dropped ("它的价钱到底是哪一个"). Keep the
-                    per-line delivery date. */}
                 <th className={styles.tableRight}>Delivery</th>
               </tr>
             </thead>
@@ -1427,8 +1063,6 @@ export const ProductionOrderDetail = () => {
               {visibleItems.map((it) => (
                 <tr key={it.id}>
                   <td>
-                    {/* Commander 2026-05-29 — show the item CODE only; the
-                        variant summary stays (that's WHAT was ordered). */}
                     <div className={styles.codeCell}>{it.item_code}</div>
                     {(() => {
                       const summary = buildVariantSummary(it.item_group, it.variants as Record<string, unknown> | null)
@@ -1437,8 +1071,6 @@ export const ProductionOrderDetail = () => {
                       return summary ? <div className={styles.muted} style={{ fontSize: 'var(--fs-11)' }}>{summary}</div> : null;
                     })()}
                     {showDrift && it.so_drift && (
-                      /* English copy (owner UI rule; swept 2026-07-27 with the
-                         edit-mode redline fix — both modes read identically). */
                       <div style={{ marginTop: 3, fontSize: 'var(--fs-11)', fontWeight: 700, color: 'var(--c-danger, #b8331f)', display: 'grid', gap: 2 }}>
                         {it.so_drift.itemChanged && (
                           <div>⚠ SO now orders {it.so_drift.itemSo} (this Production Order still has {it.so_drift.itemPo}) — cancel &amp; re-raise is safer than editing.</div>
@@ -1446,10 +1078,6 @@ export const ProductionOrderDetail = () => {
                         {!it.so_drift.itemChanged && it.so_drift.specSo !== it.so_drift.specPo && (
                           <div>⚠ SO spec now: {it.so_drift.specSo || '—'} (this Production Order still: {it.so_drift.specPo || '—'})</div>
                         )}
-                        {/* Staff #12 — SO line's ship-from warehouse moved after this Production Order
-                            was raised; the Production Order still points at the old warehouse. Rebind
-                            via Edit → change this line's warehouse → Save (the line PATCH
-                            is GRN-gated, so a received Production Order can't be rebound). */}
                         {it.so_drift.warehouseChanged && (
                           <div>⚠ SO warehouse moved — this Production Order still points at the old one. Edit → change this line's warehouse to the SO's → Save (blocked once received).</div>
                         )}
@@ -1471,15 +1099,11 @@ export const ProductionOrderDetail = () => {
         )}
       </section>
 
-      {/* ── Totals ────────────────────────────────────────────────── */}
       <section className={styles.card}>
         <header className={styles.cardHeader}>
           <h2 className={styles.cardTitle}>Totals</h2>
         </header>
         <div className={styles.cardBody}>
-          {/* Commander 2026-05-29 — subtotal/total computed LIVE from the visible
-              line items (incl. unsaved draft edits) so they can never drift.
-              Tax stays the stored header value. */}
           <div className={styles.totalsGrid}>
             <div className={styles.totalRow}>
               <span className={styles.totalLabel}>Subtotal</span>
@@ -1502,35 +1126,21 @@ export const ProductionOrderDetail = () => {
   );
 };
 
-/* ════════════════════════════════════════════════════════════════════════
-   Supplier / header card — controlled by the page's draft (#194)
-   ════════════════════════════════════════════════════════════════════════ */
-
 const SupplierCard = ({
   po, draft, onField, onApplySupplierDateToAll, locked, identityLocked = false, isEditing = true,
 }: {
   po: any;
-  /** Draft header values (page-owned). In View these mirror the saved Production Order. */
   draft: HeaderDraft;
-  /** Update a single header field on the page draft. */
   onField: (k: keyof HeaderDraft, v: string) => void;
-  /** Overwrite this supplier-date slot on EVERY line. Returns the line count. */
   onApplySupplierDateToAll: (k: SupplierDateKey) => number;
-  /** Hard lock — Received / Cancelled: every field read-only. */
   locked: boolean;
   /** A live GRN exists: the INHERITED fields (supplier / currency / purchase
    *  location) freeze because a GRN was received against them, but the Production Order's own
    *  dates + notes stay editable (owner 2026-08-20, §8 GAP-1). */
   identityLocked?: boolean;
-  /** View → Edit gate. When false the card renders read-only display text. */
   isEditing?: boolean;
 }) => {
-  // Inherited fields freeze on EITHER a hard lock or a live GRN; own fields on
-  // the hard lock only.
   const inheritedLocked = locked || identityLocked;
-  /* "Applied to N lines" acknowledgement. Deliberately an inline flash and not
-     a NotifyDialog: the dialog is modal with an OK button, which would turn a
-     one-tap batch into two taps for something the line cards show anyway. */
   const [appliedFlash, setAppliedFlash] = useState<{ key: SupplierDateKey; count: number } | null>(null);
   useEffect(() => {
     if (!appliedFlash) return;
@@ -1540,11 +1150,8 @@ const SupplierCard = ({
 
   const suppliersQ = useSuppliers();
   const suppliers = suppliersQ.data ?? [];
-  // PR #77 — header Purchase Location dropdown options.
   const warehousesQ = useWarehouses();
   const warehouses = warehousesQ.data ?? [];
-  // PR #75 — auto-fill supplier info card from /suppliers/:id. In Edit follow
-  // the draft's picked supplier; in View follow the saved Production Order.
   const supplierIdForDetail = isEditing ? (draft.supplierId || null) : (po.supplier_id ?? null);
   const supplierDetail = useSupplierDetail(supplierIdForDetail);
   const supplier: SupplierRow | null = supplierDetail.data?.supplier ?? null;
@@ -1553,12 +1160,9 @@ const SupplierCard = ({
     <section className={styles.card}>
       <header className={styles.cardHeader}>
         <h2 className={styles.cardTitle}>Job · dates · notes</h2>
-        {/* Commander 2026-05-29 — the card's own Save is gone; the single top
-            "Save" commits the whole Production Order draft (header + line edits). */}
       </header>
       <div className={styles.cardBody}>
         {!isEditing ? (
-          /* View mode — read-only display text sourced from the saved Production Order. */
           <div
             style={{
               display: 'grid',
@@ -1576,8 +1180,6 @@ const SupplierCard = ({
             <div />
             <InfoCell label="Production Order Date" value={po.po_date || null} />
             <InfoCell label="Expected Delivery" value={po.expected_at || null} />
-            {/* Mig 0026 — supplier-revised header delivery dates (shown only
-                when the supplier has pushed a revised date). */}
             {po.supplier_delivery_date_2 && <InfoCell label="Supplier Date 2" value={po.supplier_delivery_date_2} />}
             {po.supplier_delivery_date_3 && <InfoCell label="Supplier Date 3" value={po.supplier_delivery_date_3} />}
             {po.supplier_delivery_date_4 && <InfoCell label="Supplier Date 4" value={po.supplier_delivery_date_4} />}
@@ -1656,8 +1258,6 @@ const SupplierCard = ({
           </label>
           <label className={styles.field}>
             <span className={styles.fieldLabel}>Completion date</span>
-            {/* Commander 2026-05-29 — changing this cascades to every line's
-                Delivery Date (handled in the page's setHeaderField). */}
             <DateField
               fullWidth
               className={styles.fieldInput}
@@ -1666,11 +1266,6 @@ const SupplierCard = ({
               onChange={(iso) => onField('expectedAt', iso)}
             />
           </label>
-          {/* Mig 0026 — supplier-revised header delivery dates. Typing one fans
-              it down to lines that have NO value in that slot (setHeaderField).
-              "Apply to all" (owner 2026-08-03) is the explicit overwrite for a
-              supplier who revises a second time, when every line is already
-              filled and the fan-down therefore moves nothing. */}
           <label className={styles.field}>
             <span className={styles.fieldLabel}>Production Time (hours)</span>
             <input type="number" min="0" step="0.5" className={styles.fieldInput} value={draft.productionTimeHours} disabled={locked}
@@ -1710,7 +1305,6 @@ const SupplierCard = ({
   );
 };
 
-/* PR #75 — Read-only label/value cell for the supplier auto-fill card. */
 function InfoCell({ label, value }: { label: string; value: string | null | undefined }) {
   return (
     <div>
@@ -1726,14 +1320,6 @@ function InfoCell({ label, value }: { label: string; value: string | null | unde
   );
 }
 
-/* ════════════════════════════════════════════════════════════════════════
-   Phase 1-C — Production Order-amendment Revisions tab. HOUZS VENDOR port of 2990's
-   PoRevisionsTab / PoRevisionSnapshot.
-   ════════════════════════════════════════════════════════════════════════ */
-
-/* Read-only Revisions tab — lists prior Production Order snapshots (newest first) via
-   usePoRevisions. Clicking a revision expands its stored snapshot as read-only
-   detail. Mirrors SalesOrderDetail's RevisionsTab; no writes. */
 const PoRevisionsTab = ({ poId, currency }: { poId: string; currency: string }) => {
   const { data, isLoading, error } = useProductionRevisions(poId);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -1798,10 +1384,6 @@ const PoRevisionsTab = ({ poId, currency }: { poId: string; currency: string }) 
   );
 };
 
-/* Read-only render of a Production Order revision snapshot (header + lines). The snapshot JSON
-   is the full Production Order at that revision; surface the key header fields + line list and
-   keep the raw values available. Dual-reads snake/camel + snapshot key variants
-   defensively (the approve-po snapshot shape isn't frozen). */
 const PoRevisionSnapshot = ({ snapshot, currency }: { snapshot: unknown; currency: string }) => {
   const snap = (snapshot ?? {}) as Record<string, unknown>;
   const header = (snap.header ?? snap.purchaseOrder ?? snap) as Record<string, unknown>;
@@ -1833,10 +1415,6 @@ const PoRevisionSnapshot = ({ snapshot, currency }: { snapshot: unknown; currenc
           </thead>
           <tbody>
             {lines.map((l, i) => {
-              /* Owner 2026-07-27 — the snapshot listed only code/qty/price, so a
-                 fabric change (the common amendment) was invisible in the prior
-                 version. Show the spec: the stored variant summary if the
-                 snapshot line carries variants, else its description2 string. */
               const itemGroup = str(l.item_group ?? l.itemGroup ?? 'others');
               const variants = (l.variants ?? null) as Record<string, unknown> | null;
               const spec =

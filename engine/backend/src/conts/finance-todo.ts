@@ -28,7 +28,6 @@ export type TodoRule =
   | 'bank-missing' | 'bank-decide'
   | 'receipts' | 'deposit-invoices' | 'einvoice';
 
-/** Every rule, in the order the rules page lists them; each can be switched off in To do rules. */
 export const BUILT_IN_RULES = [
   'requests', 'utilities', 'claims-check', 'claims-pay', 'pv-check', 'pv-approve', 'ap-overdue', 'ap-due', 'limits',
   'bank-missing', 'bank-decide',
@@ -50,12 +49,10 @@ export type TodoJob = {
   amountSen: number | null;
   since: string | null;
   action: { label: string; to: string; primary: boolean };
-  /** Waiting on others only: who it waits for. */
   who: string | null;
 };
 
 export type TodoDone = { key: string; text: string; ref: string | null; at: string };
-/** `detail` is the line's explanation, shown on hover ("Debits equal credits"). */
 export type TodoCheck = { key: string; label: string; value: string; state: 'ok' | 'open' | 'late'; to: string | null; detail?: string };
 
 export type FinanceTodo = {
@@ -64,28 +61,18 @@ export type FinanceTodo = {
   others: TodoJob[];
   done: TodoDone[];
   checklist: { month: string; daysLeft: number; items: TodoCheck[] };
-  /** Reads that failed, by what they were for — said on the page, never shown as "nothing waiting". */
   problems: string[];
 };
 
-/* ── The facts the rules read ─────────────────────────────────────────────── */
-
-/** A payment request nobody has started on (finance-waiting.ts). `utility` when it came from Utility bills. */
 export type TodoRequest = { no: string; payee: string; amountSen: number; createdOn: string; wantedOn: string | null; utility: boolean };
-/** A staff claim: `stage` check = handed in; pay = checked, paid back by finance, no voucher yet. */
 export type TodoClaim = { no: string; who: string; amountSen: number; since: string; stage: 'check' | 'pay'; float: boolean };
 export type TodoVoucher = { stage: 'check' | 'approve'; payee: string; amountSen: number; since: string; by: string | null };
-/** An AP invoice posted and not fully paid, with a due date. */
 export type TodoBill = { no: string; supplier: string; outstandingSen: number; dueDate: string };
 export type TodoLimit = { project: string; by: string; byId: string | null; amountSen: number | null; since: string };
 export type TodoBankAccount = { accountCode: string; bankCode: string; accountName: string; createdOn: string };
-/** A statement line still OPEN, in a month that is not locked; `month` is the month the bank booked it in. */
 export type TodoBankLine = { accountCode: string; statementId: number; amountSen: number; periodTo: string | null; uploadedOn: string; month: string };
-/** A customer payment's receipt still DRAFT: the money is not confirmed in the bank yet. */
 export type TodoReceipt = { no: string; customer: string; amountSen: number; paidOn: string | null };
-/** A confirmed order payment still owed its deposit invoice (acc/deposit-invoices missingDepositInvoices). */
 export type TodoDeposit = { soDocNo: string; amountSen: number; paidOn: string | null };
-/** An e-invoice outbox row finance must act on: NOT_READY (details missing) or REJECTED. */
 export type TodoEInvoice = { no: string; status: 'NOT_READY' | 'REJECTED'; missing: string[]; since: string };
 
 export type TodoFacts = {
@@ -98,52 +85,40 @@ export type TodoFacts = {
   bankAccounts: TodoBankAccount[];
   lastStatementTo: Record<string, string | null>;
   bankLines: TodoBankLine[];
-  /** Accounts whose LAST month is locked. */
   lockedLastMonth: string[];
   receipts: TodoReceipt[];
   deposits: TodoDeposit[];
   einvoices: TodoEInvoice[];
-  /** Σ debit − Σ credit over every posted line (the trial balance); null when it was not read. */
   trialBalanceDiffSen: number | null;
   done: TodoDone[];
   problems: string[];
-  /** To do rules: the rules switched off. */
   rulesOff: string[];
 };
 
 export type TodoViewer = {
-  /** public.users id (as text) — a limit request is never on the desk of whoever asked. */
   id: string | null;
   name: string;
-  /** Works Finance (makes or edits vouchers): the Finance rules are theirs. */
   finance: boolean;
   checker: boolean;
   approver: boolean;
   limitApprover: boolean;
 };
 
-/* ── Small helpers ───────────────────────────────────────────────────────── */
-
 const DAY_MS = 86_400_000;
-/** The day `n` days after `ymd` (both YYYY-MM-DD). */
 export const addDays = (ymd: string, n: number): string =>
   new Date(Date.parse(`${ymd}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
-/** The ERP's one date format (DD/MM/YYYY). */
 export const showDate = (ymd: string): string => fmtDate(ymd);
 const plural = (n: number, one: string, many = `${one}s`): string => (n === 1 ? one : many);
 const minDay = (days: Array<string | null | undefined>): string | null =>
   days.filter((d): d is string => !!d).sort()[0] ?? null;
 const sum = (xs: number[]): number => xs.reduce((n, x) => n + x, 0);
-/** A month by its name ("October") — a period, not a date. */
 const monthOf = (ymd: string): string =>
   new Date(`${ymd.slice(0, 7)}-01T00:00:00Z`).toLocaleString('en-MY', { month: 'long', timeZone: 'UTC' });
-/** The first three, then how many more — a detail line stays one line. */
 const firstFew = (names: string[], n = 3): string => {
   const uniq = [...new Set(names.filter(Boolean))];
   return uniq.length > n ? `${uniq.slice(0, n).join(' · ')} · +${uniq.length - n} more` : uniq.join(' · ');
 };
 
-/** How the bank names itself to the people who use it (the setup carries only its code). */
 const BANK_NAMES: Record<string, string> = {
   MBB: 'Maybank', MAYBANK: 'Maybank', HLB: 'Hong Leong', PBB: 'Public Bank', PBE: 'Public Bank',
   CIMB: 'CIMB', UOB: 'UOB', ALLIANCE: 'Alliance', ABB: 'Alliance', ABMB: 'Alliance', RHB: 'RHB',
@@ -155,19 +130,14 @@ export const bankName = (code: string): string => BANK_NAMES[code.trim().toUpper
 const BANK_PAGE = '/scm/bank-recon';
 const REQUESTS_PAGE = '/scm/payment-requests';
 
-/** A bank account with no statement for 3 days (the design's rule). */
 export const STATEMENT_GRACE_DAYS = 3;
-/** Utility bills and supplier bills join To do this many days before they fall due. */
 export const DUE_SOON_DAYS = 7;
-
-/* ── The rules ───────────────────────────────────────────────────────────── */
 
 type Desk = 'finance' | 'checker' | 'approver' | 'limits' | 'asker';
 type Raised = Omit<TodoJob, 'who'> & { desk: Desk };
 
 function paymentJobs(f: TodoFacts): Raised[] {
   const out: Raised[] = [];
-  /* requests — what Property OS asked finance to pay, nobody started on (the menu's Waiting for payment). */
   const reqs = f.requests.filter((r) => !r.utility);
   if (reqs.length > 0) {
     const n = reqs.length;
@@ -179,7 +149,6 @@ function paymentJobs(f: TodoFacts): Raised[] {
       action: { label: 'Review', to: REQUESTS_PAGE, primary: true }, desk: 'finance',
     });
   }
-  /* utilities — utility bills waiting for payment, due within a week or past due (paid by due date). */
   const soon = addDays(f.today, DUE_SOON_DAYS);
   const utils = f.requests.filter((r) => r.utility && r.wantedOn != null && r.wantedOn <= soon);
   if (utils.length > 0) {
@@ -194,7 +163,6 @@ function paymentJobs(f: TodoFacts): Raised[] {
       action: { label: 'Pay', to: `${REQUESTS_PAGE}?tab=utilities`, primary: true }, desk: 'finance',
     });
   }
-  /* claims-check — staff receipts handed in, not checked yet. A float's are checked on Petty cash, the rest on Payment requests' Claims tab. */
   const check = f.claims.filter((c) => c.stage === 'check');
   if (check.length > 0) {
     const n = check.length;
@@ -206,7 +174,6 @@ function paymentJobs(f: TodoFacts): Raised[] {
       action: { label: 'Check', to: check.every((c) => c.float) ? '/scm/petty-cash' : `${REQUESTS_PAGE}?tab=claims`, primary: false }, desk: 'finance',
     });
   }
-  /* claims-pay — claims finance pays back, checked, with no voucher yet. */
   const pay = f.claims.filter((c) => c.stage === 'pay');
   if (pay.length > 0) {
     const n = pay.length;
@@ -240,7 +207,6 @@ function paymentJobs(f: TodoFacts): Raised[] {
       action: { label: 'Approve', to: '/scm/payment-vouchers?status=CHECKED', primary: true }, desk: 'approver',
     });
   }
-  /* ap-overdue / ap-due — supplier bills (AP invoices) not fully paid: past due, or due within a week. */
   const byDue = (bs: TodoBill[]) => [...bs].sort((a, b) => a.dueDate.localeCompare(b.dueDate));
   const overdue = byDue(f.bills.filter((b) => b.dueDate < f.today));
   if (overdue.length > 0) {
@@ -250,7 +216,6 @@ function paymentJobs(f: TodoFacts): Raised[] {
       title: `Pay ${n} overdue supplier ${plural(n, 'bill')}`,
       detail: firstFew(overdue.map((b) => `${b.no} ${b.supplier}`.trim())),
       amountSen: sum(overdue.map((b) => b.outstandingSen)),
-      /* A bill joins the list the day after it falls due. */
       since: addDays(overdue[0]!.dueDate, 1),
       action: { label: 'Open', to: '/scm/ap-invoices', primary: false }, desk: 'finance',
     });
@@ -269,7 +234,6 @@ function paymentJobs(f: TodoFacts): Raised[] {
   return out;
 }
 
-/** Limit requests: on the approvers' desk; the viewer's own wait on someone else. */
 function limitJobs(f: TodoFacts, v: TodoViewer): Raised[] {
   const own = (l: TodoLimit) => v.id != null && l.byId === v.id;
   const job = (ls: TodoLimit[], key: string, desk: Desk): Raised => ({
@@ -367,10 +331,7 @@ function moneyInJobs(f: TodoFacts): Raised[] {
   return out;
 }
 
-/** 1,234.56 — a figure the checklist prints. */
 const figure = (sen: number): string => (sen / 100).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
-/* ── The month's checklist ──────────────────────────────────────────────── */
 
 const lastDayOfMonth = (ymd: string): number => {
   const y = Number(ymd.slice(0, 4));
@@ -392,7 +353,6 @@ function checklist(f: TodoFacts): FinanceTodo['checklist'] {
     { key: 'bank-open', label: 'Bank lines open', value: String(bankOpen), state: bankOpen ? 'open' : 'ok', to: BANK_PAGE },
     {
       key: 'months-locked', label: `${monthOf(prevMonth)} locked`, value: `${locked} / ${accounts}`,
-      /* Last month should be shut by mid-month; until then it is simply still open. */
       state: locked >= accounts ? 'ok' : Number(f.today.slice(8, 10)) > 15 ? 'late' : 'open', to: BANK_PAGE,
     },
     {
@@ -418,8 +378,6 @@ function checklist(f: TodoFacts): FinanceTodo['checklist'] {
   return { month: f.today.slice(0, 7), daysLeft: lastDayOfMonth(f.today) - Number(f.today.slice(8, 10)), items };
 }
 
-/* ── The page ───────────────────────────────────────────────────────────── */
-
 function whoseDesk(desk: Desk, v: TodoViewer): { mine: boolean; who: string } {
   if (desk === 'checker') return { mine: v.checker, who: 'Checker' };
   if (desk === 'approver') return { mine: v.approver, who: 'Approver' };
@@ -428,7 +386,6 @@ function whoseDesk(desk: Desk, v: TodoViewer): { mine: boolean; who: string } {
   return { mine: v.finance, who: 'Finance' };
 }
 
-/** Every job the rules raise, split by whose desk it is on. A rule switched off raises nothing. */
 export function raiseJobs(f: TodoFacts, viewer: TodoViewer): { mine: TodoJob[]; others: TodoJob[] } {
   const off = new Set(f.rulesOff);
   const raised = [...paymentJobs(f), ...limitJobs(f, viewer), ...bankJobs(f), ...moneyInJobs(f)].filter((j) => !off.has(j.rule));

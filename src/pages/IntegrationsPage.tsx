@@ -20,15 +20,6 @@ import type { IntegrationState, Tone } from '../lib/types';
 import { CloseButton } from '../components/CloseButton';
 import { go } from '../lib/go';
 
-/**
- * Integrations · /system/integrations (BUTTONS §14, api.md §10).
- * Every connection is a card with an honest state chip — connected, expired,
- * degraded or failed — never all-green. Utilities are a manual source with no
- * API, so they carry a neutral "Manual" chip and only the Manage action; they
- * are not forced into the four-state sync vocabulary they do not belong to.
- */
-
-/** Local-only pseudo-state for the manual utilities source. Not a sync enum. */
 type RowState = IntegrationState | 'manual' | 'not_connected';
 
 const META: Record<RowState, { label: string; tone: Tone }> = {
@@ -53,17 +44,13 @@ interface Row {
   id: string;
   provider: string;
   state: RowState;
-  /** ISO 8601. Null when a channel has never completed a pull. */
   lastSyncedAt: string | null;
   lastError: string | null;
-  /** Airbnb, Booking.com and Agoda: connected per unit through Channex; status comes from the real connections. */
   viaChannex?: boolean;
   unitsLinked: number;
-  /** Null for a manual source. */
   syncInterval: string | null;
   /** Already masked. A raw value needs an audited reveal — not offered here. */
   credentialMasked: string | null;
-  /** Server's plain-English state and next step, where it knows better than the generic line. */
   detail?: string | null;
 }
 
@@ -81,7 +68,6 @@ const FALLBACK: Payload = {
   ],
 };
 
-/** The honest business meaning of each state (copy.md §12 system.sync.*). */
 function noteFor(row: Row): string {
   if (row.detail) return row.detail;
   const label = PROVIDER_LABEL[row.provider] ?? row.provider;
@@ -107,7 +93,6 @@ function syncedLine(row: Row): string {
   return row.lastSyncedAt ? `Last sent ${date(row.lastSyncedAt)} · ${timeWithZone(row.lastSyncedAt)}` : 'Nothing sent yet';
 }
 
-/** Which recovery actions a state offers. Never tease one that cannot work (13.1). */
 function actionsFor(state: RowState, row?: Row): { reconnect: boolean; retry: boolean } {
   // Only the booking sites have a sync to retry; email, WhatsApp, bank and utilities do not.
   if (row && !row.viaChannex) return { reconnect: false, retry: false };
@@ -133,14 +118,12 @@ export default function IntegrationsPage() {
   const toast = useToast();
 
   const rows: Row[] = (data?.data ?? []).map(r => ({ ...r, ...edits[r.id] }));
-  // The Channex panel above the provider cards counts as one more integration.
   const problems = rows.filter(r => r.state === 'expired' || r.state === 'degraded' || r.state === 'failed').length + (channex === 'attention' ? 1 : 0);
   const connected = rows.filter(r => r.state === 'connected' || r.state === 'degraded').length + (channex === 'connected' || channex === 'attention' ? 1 : 0);
   const notConnected = rows.filter(r => r.state === 'not_connected').length + (channex === 'not_connected' ? 1 : 0);
   const reconnectRow = reconnectId ? rows.find(r => r.id === reconnectId) ?? null : null;
   const manageRow = manageId ? rows.find(r => r.id === manageId) ?? null : null;
 
-  /** POST /api/integrations/:provider/sync — one provider, bumps last_synced_at. */
   async function retrySync(row: Row) {
     const label = PROVIDER_LABEL[row.provider] ?? row.provider;
     setSyncing(s => ({ ...s, [row.id]: true }));
@@ -155,7 +138,6 @@ export default function IntegrationsPage() {
     }
   }
 
-  /** POST /api/integrations/:provider/connect — new key, resumes from last pull. */
   async function reconnect(row: Row) {
     const label = PROVIDER_LABEL[row.provider] ?? row.provider;
     setReconnectBusy(true);
@@ -220,7 +202,6 @@ export default function IntegrationsPage() {
                   </div>
                 </div>
 
-                {/* The action strip only when it has an action; an empty grey band read as a broken card. */}
                 {(act.reconnect || act.retry || row.viaChannex || row.provider === 'utilities' || row.provider === 'hostplatform') && (
                 <div className="flex items-center gap-2 flex-wrap py-3 px-5 [border-top:1px_solid_var(--color-line-soft)]">
                   {act.reconnect && (
@@ -250,7 +231,6 @@ export default function IntegrationsPage() {
         </div>
       )}
 
-      {/* Reconnect confirmation — a new key is issued, so it states the consequence. */}
       <ConfirmDialog
         busy={reconnectBusy}
         onClose={() => setReconnectId(null)}
@@ -266,7 +246,6 @@ export default function IntegrationsPage() {
         }}
       />
 
-      {/* Manage — details panel: units linked, sync interval, credentials masked. */}
       <Drawer open={!!manageRow} onClose={() => setManageId(null)}>
         {manageRow && (
           <ManagePanel

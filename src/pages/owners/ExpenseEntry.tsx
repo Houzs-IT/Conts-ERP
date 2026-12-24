@@ -30,32 +30,24 @@ function Sheet({ title, sub, onClose, footer, children, wide }: { title: string;
 interface UtilityRow {
   accountId: string; unitId: string; unitLabel: string; kind: string; kindLabel: string; accountNo: string; provider: string | null;
   expenseId: string | null; amount: number | null; chargeTo: string | null; receiptDocumentId: string | null; recordedElsewhere: boolean;
-  /** The statement that deducts the bill entered here: a later month when it came after its own month was final. */
   deductMonth?: string | null; rolled?: boolean;
   /** "Owner paid this bill" on the bill entered, and the payment request it went out on (then it is not replaced here,
    *  unless the request came back: withdrawn, or rejected with its reason; chew, 13 Nov 2026). */
   ownerPaid?: boolean; paymentRequestNo?: string | null; paymentRequestStatus?: string | null; paymentRequestReason?: string | null;
-  /** Scanned and split at the contract (or record only): never changed here, also once its request came back. */
   splitScan?: boolean;
 }
 interface BareUnit { unitId: string; unitLabel: string; recorded?: { kind: string; kindLabel: string; amount: number; deductMonth?: string; rolled?: boolean }[] }
-/** A bill typed for a unit with no account number on file: recorded with no reference (POST rows with unitId + kind). */
 interface LooseLine { key: string; unitId: string; kind: string; amount: number | null; payer: string; file: File | null; ownerPaid?: boolean }
 
 const ACCOUNT_KINDS = [{ value: 'electricity', label: 'Electricity' }, { value: 'water', label: 'Water' }, { value: 'internet', label: 'Wi-Fi' }, { value: 'sewerage', label: 'IndahWater' }];
 
-/** A month's utility bills, one line per account number on the owner's (or the unit's, or every) unit. A bill the owner
- *  pays goes in with its receipt (src/lib/receipts.ts); one already on file for that bill is kept. Units with no
- *  account number on file are listed under the bills and take a bill too, so none is left out of the month. */
 export function UtilitiesModal({ ownerId, unitId, month: initial, onClose, onSaved }: { ownerId?: string; unitId?: string; month: string; onClose: () => void; onSaved: () => void }) {
   const toast = useToast();
   const [month, setMonth] = useState(initial);
   const scope = ownerId ? `&ownerId=${encodeURIComponent(ownerId)}` : unitId ? `&unitId=${encodeURIComponent(unitId)}` : '';
   const { data, loading, error, reload } = useApi<{ data: UtilityRow[]; unitsWithoutAccount?: BareUnit[]; rollsTo?: Record<string, string>; rollsWhy?: Record<string, 'final' | 'locked'> }>(`/expenses/utilities?month=${month}${scope}`);
-  // Units whose statement for this month is already final: their bills are deducted on the next open statement.
   const rollsTo = data?.rollsTo ?? {};
   const rollMonths = [...new Set(Object.values(rollsTo))].sort();
-  // Why each unit's bills go to a later statement: its month is final, or its deductions are locked (owner statement close).
   const lockedN = Object.keys(rollsTo).filter(u => data?.rollsWhy?.[u] === 'locked').length, finalN = Object.keys(rollsTo).length - lockedN;
   const units = (n: number) => (n === 1 ? 'one unit' : `${n} units`);
   const rollReason = [lockedN ? `${monthLabel(month)} deductions are locked for ${units(lockedN)}` : '', finalN ? `${monthLabel(month)} is final for ${units(finalN)}` : ''].filter(Boolean).join(', and ');
@@ -71,7 +63,6 @@ export function UtilitiesModal({ ownerId, unitId, month: initial, onClose, onSav
   const rows = data?.data ?? [];
   const bare = data?.unitsWithoutAccount ?? [];
   const [loose, setLoose] = useState<LooseLine[]>([]);
-  // One empty line per unit without an account, on the first bill kind it has nothing recorded for this month.
   useEffect(() => {
     setLoose((data?.unitsWithoutAccount ?? []).flatMap(u => {
       const kind = ACCOUNT_KINDS.find(k => !u.recorded?.some(x => x.kind === k.value))?.value;
@@ -83,18 +74,15 @@ export function UtilitiesModal({ ownerId, unitId, month: initial, onClose, onSav
   // A bill already sent for payment stays as it is (SOP 3.10): shown, not entered again. One whose request came back is
   // fixed here and keeps the request, which goes to finance again with Send again on Utility bills (chew, 13 Nov 2026).
   const cameBack = (r: UtilityRow) => r.paymentRequestStatus === 'WITHDRAWN' || r.paymentRequestStatus === 'REJECTED';
-  // A scanned bill split at the contract stays as it is even then: a new entry would drop its owner line (review).
   const fixed = (r: UtilityRow) => r.recordedElsewhere || (!!r.paymentRequestNo && (!cameBack(r) || !!r.splitScan));
   const value = (r: UtilityRow): number | null => r.accountId in amounts ? amounts[r.accountId] : (r.amount != null && !r.recordedElsewhere ? r.amount : null);
   const payer = (r: UtilityRow) => payers[r.accountId] ?? r.chargeTo ?? 'owner';
   const ownerPaid = (r: UtilityRow) => paidBy[r.accountId] ?? r.ownerPaid ?? false;
-  // A bill on a request that came back goes only when it was changed here; one left alone stays exactly as it was (review).
   const touched = (r: UtilityRow) => r.accountId in amounts || r.accountId in payers || r.accountId in paidBy || !!receipts[r.accountId];
   const entered = rows.filter(r => !fixed(r) && (value(r) ?? 0) > 0 && (!cameBack(r) || touched(r)));
   const needsReceipt = (r: UtilityRow) => receiptRequired(r.kind, payer(r)) && !receipts[r.accountId] && !r.receiptDocumentId;
   const missing = [...entered.filter(needsReceipt), ...looseMissing];
   const count = entered.length + looseEntered.length;
-  // How many bills of the month still have no amount, typed here or recorded before (finance, 26 Oct 2026).
   const lines = rows.length + loose.length;
   const toFill = lines - rows.filter(r => fixed(r) || (value(r) ?? 0) > 0).length - looseEntered.length;
 
@@ -121,7 +109,6 @@ export function UtilitiesModal({ ownerId, unitId, month: initial, onClose, onSav
           ...looseEntered.map(l => ({ unitId: l.unitId, kind: l.kind, amount: l.amount, chargeTo: l.payer, receiptDocumentId: uploaded[`${l.unitId}:${l.kind}`] ?? null, ownerPaid: !!l.ownerPaid })),
         ],
       });
-      // The bills the company pays go to finance, one payment request per provider (as on Scan bills).
       const requests = await sendUtilityRequests(r.toPay);
       const sentNote = requestsNote(requests);
       const skipped = r.locked.length + r.recordedElsewhere.length + (r.requested?.length ?? 0) + (r.scanned?.length ?? 0) + requests.failed.length;
@@ -226,7 +213,6 @@ export function OwnerPaidTick({ label, checked, onChange }: { label: string; che
   );
 }
 
-/** The receipt of one line: a new file picked here, the one already on that month's bill, or "Attach receipt". */
 function RowReceipt({ label, file, onPick, existing, needed, error }: {
   label: string; file: File | null; onPick: (f: File | null) => void; existing: string | null; needed: boolean; error?: string;
 }) {
@@ -256,9 +242,6 @@ function RowReceipt({ label, file, onPick, existing, needed, error }: {
   );
 }
 
-/** Units with no utility account number on file: listed so none is missed in the month. A bill goes in here as on an
- *  account line (bill, amount, who pays, receipt), recorded with no account number; "Add account" saves the number for
- *  next time. */
 function NoAccountUnits({ units, lines, setLines, errors, onAdded }: {
   units: BareUnit[]; lines: LooseLine[]; setLines: (f: (l: LooseLine[]) => LooseLine[]) => void; errors: Record<string, string>; onAdded: () => void;
 }) {

@@ -1,10 +1,3 @@
-/* Search on the "Bill a Goods-Received Note" picker (owner 2026-09-14:
- * 「需要加上search button」, 494 lines across 197 notes).
- *
- * Since audit 20 Nov 2026 the full picker reads one page at a time and the SERVER searches; given notes (?grnId=) are
- * read whole and searched here. Mounts the real picker under a real router with only the data hooks faked: the paged
- * hook stands in for the server by filtering with the same matcher, and records what it was asked.
- */
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -75,7 +68,6 @@ const open = (url = "/scm/purchase-invoices/from-grn", truncated = false) => {
   );
 };
 
-/** Type into the box and let the 300 ms pause pass, so the search reaches the (fake) server. */
 const search = (value: string) => {
   fireEvent.change(screen.getByLabelText("Search outstanding GRN lines"), { target: { value } });
   act(() => { vi.advanceTimersByTime(300); });
@@ -95,9 +87,6 @@ describe("Bill a Goods-Received Note: search", () => {
     expect(screen.queryByText(/This list is not complete/)).toBeNull();
   });
 
-  /* The server reads every note with something still to bill, up to a runaway
-     ceiling, and flags the answer when it stops there. A short list that looks
-     whole is exactly what the old newest-500 read produced in silence. */
   it("says the list is not complete when the server stopped reading at its ceiling", () => {
     open(convertToLink("grnToPi", "grn-66"), true);
     expect(screen.getByRole("alert").textContent).toMatch(/This list is not complete/);
@@ -128,7 +117,6 @@ describe("Bill a Goods-Received Note: search", () => {
     expect(screen.getByText("AKEMI IMMORTAL MATT (Q)")).toBeTruthy();
     expect(screen.queryByText("AKEMI MONARCH MATT (Q)")).toBeNull();
     expect(screen.queryByText("HC-GRN-2609-065")).toBeNull();
-    /* The server answered the search, so the count is of what it found. */
     expect(screen.getByText("2 lines across 1 GRN")).toBeTruthy();
   });
 

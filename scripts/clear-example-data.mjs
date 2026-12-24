@@ -33,7 +33,6 @@ const all = (await sql`select tablename from pg_tables where schemaname = 'pos' 
 const clear = all.filter((t) => !KEEP.includes(t));
 const count = async (t) => (await sql.unsafe(`select count(*)::int n from pos."${t}"`))[0].n;
 
-// A kept table that points at a table being emptied would be emptied too (or block the run). Stop instead.
 const fks = await sql`
   select cl.relname as child, pr.relname as parent from pg_constraint c
   join pg_class cl on cl.oid = c.conrelid join pg_class pr on pr.oid = c.confrelid

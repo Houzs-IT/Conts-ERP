@@ -1,5 +1,3 @@
-/* Pure helpers for the renovation screens: labels, tones, dates, error text. */
-
 import { fmtDate } from "@2990s/shared";
 import type { StageState, SupplyCondition, TaskStatus, UnitKeyStatus } from "./renovationApi";
 
@@ -82,7 +80,6 @@ export function shortDate(iso: string | null | undefined): string {
   return fmtDate(String(iso).slice(0, 10));
 }
 
-/** YYYY-MM-DD plus n days (calendar drag). */
 export function addDays(iso: string, n: number): string {
   const d = new Date(`${iso}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() + n);
@@ -93,15 +90,12 @@ export function daysBetween(a: string, b: string): number {
   return Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400000);
 }
 
-/** Every date from `from` to `to` inclusive. */
 export function dateRange(from: string, to: string): string[] {
   const out: string[] = [];
   for (let d = from; d <= to && out.length < 400; d = addDays(d, 1)) out.push(d);
   return out;
 }
 
-/** A task's planned range moved by `delta` days, keeping its length. A task with
-    only one date moves that date. */
 export function shiftRange(start: string | null, end: string | null, delta: number): { start: string | null; end: string | null } {
   return { start: start ? addDays(start, delta) : null, end: end ? addDays(end, delta) : null };
 }
@@ -132,7 +126,6 @@ const BLOCKER_TEXT: Record<string, string> = {
   already_done: "already done",
 };
 
-/** "3 checklist items open, 1 lines without proof of delivery" from ["checklist_open:3", "pod_missing:1"]. */
 export function blockerText(blockers: readonly string[]): string {
   return blockers
     .map((b) => {
@@ -143,8 +136,6 @@ export function blockerText(blockers: readonly string[]): string {
     .join(", ");
 }
 
-/** Human text for an API error thrown by api/client (HttpError carries the body). */
-/** The amount of an over-billed instalment the server wants confirmed as a credit note, else null. */
 export function creditNoteToConfirm(e: unknown): number | null {
   try {
     const j = JSON.parse(String((e as { rawBody?: string } | null)?.rawBody ?? (e as Error | null)?.message ?? "")) as { error?: string; amountSen?: number };
@@ -168,8 +159,6 @@ export function errorText(e: unknown): string {
   return String(raw);
 }
 
-/** Where a task's bar sits in a window of days: first column index and span,
-    clipped to the window; null when it falls outside or has no dates. */
 export function barPlacement(start: string | null, end: string | null, from: string, to: string): { col: number; span: number; clippedStart: boolean; clippedEnd: boolean } | null {
   const s = start ?? end;
   const e = end ?? start;
@@ -180,14 +169,12 @@ export function barPlacement(start: string | null, end: string | null, from: str
   return { col: daysBetween(from, cs), span: daysBetween(cs, ce) + 1, clippedStart: s < from, clippedEnd: e > to };
 }
 
-/** Monday of the week holding `iso`. */
 export function weekStart(iso: string): string {
   const d = new Date(`${iso}T00:00:00Z`);
   const dow = (d.getUTCDay() + 6) % 7;
   return addDays(iso, -dow);
 }
 
-/** Tasks active on a day (for the phone list). */
 export function activeOn<T extends { planned_start: string | null; planned_end: string | null }>(tasks: readonly T[], day: string): T[] {
   return tasks.filter((t) => {
     const s = t.planned_start ?? t.planned_end;

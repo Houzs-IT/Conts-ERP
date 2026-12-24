@@ -1,5 +1,3 @@
-// The browser's own confirm / alert / prompt boxes are banned: they cannot say what an action affects, cannot ask for
-// a reason, and look like a scam pop-up on a phone. Use <ConfirmDialog> (or useConfirm()) and toasts.
 import { runCheck, runIfMain, srcFiles, stripComments, lineHits } from './_lib.mjs';
 
 const PATTERNS = [

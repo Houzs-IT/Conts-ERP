@@ -1,7 +1,3 @@
-/* The editor's operations on a report layout (owner 2026-09-14, docs/bugs/0911).
-   Every one returns a new tree and leaves the given one alone; an account is
-   never lost by moving, deleting or unticking the shelf it sits on. */
-
 import { describe, expect, test } from 'vitest';
 import {
   accountKey, addCategory, addSubtotal, blockOfKey, categoryIds, flattenLaid, fmtPct, foldsChildren, folderOpen, itemKey, laidDepth, leafKeys, linesVisible, moveWithinSiblings, newCategoryId, newSubtotalId, pctOf, placeItem,
@@ -36,7 +32,6 @@ describe('moving among siblings', () => {
     const down = moveWithinSiblings(before, 'expenses', accountKey('900-A001'), 1);
     expect(shape(down.blocks.expenses!)).toEqual([{ 'acc:900-0000': [{ 'acc:900-A002': ['900-A014'] }, '900-A001'] }, '900-O001']);
     expect(JSON.stringify(before)).toBe(snapshot);
-    /* Already first: nothing moves, the same object comes back. */
     expect(moveWithinSiblings(before, 'expenses', 'acc:900-0000', -1)).toBe(before);
     expect(moveWithinSiblings(before, 'expenses', accountKey('nope'), 1)).toBe(before);
   });
@@ -56,7 +51,6 @@ describe('categories', () => {
     expect(shape(l.blocks.expenses!)).toEqual([
       { 'acc:900-0000': ['900-A001', { 'acc:900-A002': ['900-A014'] }] }, '900-O001', { 'cat:staff': [{ 'cat:sal': [] }] },
     ]);
-    /* Adding under an account, or a missing parent, changes nothing. */
     expect(addCategory(l, 'expenses', accountKey('900-O001'), 'X', 'cat:x')).toBe(l);
     l = removeCategory(l, 'acc:900-A002');
     expect(shape(l.blocks.expenses!)).toEqual([{ 'acc:900-0000': ['900-A001', '900-A014'] }, '900-O001', { 'cat:staff': [{ 'cat:sal': [] }] }]);
@@ -99,7 +93,6 @@ describe('placing an item', () => {
     expect(placeItem(before, 'expenses', op, { kind: 'into', categoryId: 'acc:900-0000' })).toBe(before);
     expect(placeItem(before, 'expenses', op, { kind: 'into', categoryId: 'acc:900-A002' })).toBe(before);
     expect(placeItem(before, 'expenses', op, { kind: 'before', key: accountKey('900-A014') })).toBe(before);
-    /* Sideways is fine: the whole subtree travels. */
     const moved = placeItem(before, 'expenses', op, { kind: 'end' });
     expect(shape(moved.blocks.expenses!)).toEqual(['900-O001', { 'acc:900-0000': ['900-A001', { 'acc:900-A002': ['900-A014'] }] }]);
   });
@@ -182,8 +175,6 @@ describe('figures and ids', () => {
   });
 });
 
-/* Folding a flattened tree: the level opens categories to a depth; a person
-   opens or closes any one of them past that. */
 describe('linesVisible', () => {
   const lines = [
     { id: 'blk', depth: 0 },
@@ -215,8 +206,6 @@ describe('linesVisible', () => {
     expect(folderOpen({ id: 'opex', depth: 1 }, 1, { opex: true })).toBe(true);
   });
 });
-
-/* ── the Cash Flow tree (owner 2026-09-18) ───────────────────────────────── */
 
 const cashFlow = (): Layout => ({
   version: 1,
@@ -275,7 +264,6 @@ describe('the Cash Flow tree', () => {
     l = addSubtotal(l, 'accounts', 'Net operation surplus / (deficit)', 'sub:ops');
     expect(l.blocks.accounts![2]).toEqual({ kind: 'subtotal', id: 'sub:ops', label: 'Net operation surplus / (deficit)' });
     const sub = l.blocks.accounts![2]!;
-    /* Between the sides: fine. Into a category, or above a nested line: refused. */
     const moved = placeItem(l, 'accounts', sub, { kind: 'before', key: 'side:out' });
     expect(shape(moved.blocks.accounts!).map((x) => Object.keys(x as object)[0])).toEqual(['side:in', 'subtotal', 'side:out']);
     expect(placeItem(l, 'accounts', sub, { kind: 'into', categoryId: 'side:in' })).toBe(l);
@@ -294,7 +282,6 @@ describe('the Cash Flow tree', () => {
     expect(codesOf(unplacedAccounts(l, cfBlock, cfAccounts, 'out'))).toEqual(['320-0000', '910-0000']);
     const net = setAccountFlow(unplaceAccount(l, 'accounts', '300-0000', 'in'), 'accounts', 'a:out:300-0000', 'net');
     expect(codesOf(unplacedAccounts(net, cfBlock, cfAccounts, 'in'))).toEqual(['601-0000', '601-0003', '910-0000']);
-    /* Without a side, the old reading: placed anywhere counts. */
     expect(codesOf(unplacedAccounts(l, cfBlock, cfAccounts))).toEqual(['910-0000']);
   });
 });

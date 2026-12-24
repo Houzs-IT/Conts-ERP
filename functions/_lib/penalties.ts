@@ -4,12 +4,6 @@ import { hasColumn } from './auth';
 import { employeeIdsFor } from './hr';
 import { BUILDING_JOB_LABEL } from './maintenance';
 
-/**
- * Worker Penalty (migration 0173), ported from Hookka's worker-penalties: a penalty raised against a cleaning or repair
- * job (Hookka: a production order), shared out to the workers responsible, approved, then taken off each one's payslip
- * for the payroll month it lands on.
- */
-
 export const hasPenalties = (env: Env): Promise<boolean> => hasColumn(env, 'worker_penalties', 'id');
 export const NOT_MIGRATED = 'Worker Penalty needs a database update (migration 0173) that has not been applied yet.';
 export const PENALTY_STATUSES = ['draft', 'pending', 'approved', 'posted'] as const;
@@ -24,7 +18,6 @@ export interface Penalty {
   lines: PenaltyLine[]; totalSen: number;
 }
 
-/** What the editor sends. Lines may be empty while it is a draft; submitting needs at least one. */
 export const penaltyInput = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Pick a date.'),
   jobKind: z.enum(['cleaning', 'repair']).nullable().default(null),
@@ -42,7 +35,6 @@ export type PenaltyInput = z.infer<typeof penaltyInput>;
 
 const PERSON_NAME = `COALESCE((SELECT c.full_name FROM cleaners c WHERE c.id = e.cleaner_id), (SELECT t.full_name FROM technicians t WHERE t.id = e.technician_id))`;
 
-/** Every penalty with its lines, newest first. ponytail: no paging; add it when the list passes a few hundred. */
 export async function listPenalties(env: Env, id?: string): Promise<Penalty[]> {
   const heads = await all<{ id: string; penalty_no: string; penalty_date: string; job_kind: JobKind | null; job_id: string | null; job_ref: string | null; reason: string; remarks: string | null;
     status: PenaltyStatus; rejected_reason: string | null; created_by: string | null; created_name: string | null; submitted_at: string | null; approved_name: string | null; approved_at: string | null }>(env, `
@@ -67,7 +59,6 @@ export async function listPenalties(env: Env, id?: string): Promise<Penalty[]> {
   });
 }
 
-/** The job's unit and title, kept on the penalty as written. Null when the job does not exist. */
 async function jobRef(env: Env, kind: JobKind, id: string): Promise<string | null> {
   const r = kind === 'cleaning'
     ? await one<{ unit: string | null; title: string }>(env, `SELECT COALESCE(COALESCE(NULLIF(u.unit_code, ''), u.unit_number), t.external_address) AS unit, t.title FROM tasks t LEFT JOIN units u ON u.id = t.unit_id WHERE t.id = ?`, id)
@@ -75,7 +66,6 @@ async function jobRef(env: Env, kind: JobKind, id: string): Promise<string | nul
   return r ? [r.unit, r.title].filter(Boolean).join(' · ') : null;
 }
 
-/** Write a draft: the penalty, then its lines replaced in one statement. Returns the penalty id. */
 export async function saveDraft(env: Env, p: PenaltyInput, userId: string, id?: string): Promise<string> {
   const ref = p.jobKind && p.jobId ? await jobRef(env, p.jobKind, p.jobId) : null;
   if (p.jobKind && p.jobId && !ref) throw new Error('That job no longer exists.');
@@ -119,13 +109,10 @@ export async function placeOnPayroll(env: Env, penaltyId: string): Promise<void>
   await run(env, `UPDATE worker_penalty_lines l SET payroll_period = r.period FROM jsonb_to_recordset(?::text::jsonb) AS r(id text, period text) WHERE l.id = r.id`, JSON.stringify(placed));
 }
 
-/** The approved penalties on a person's month, in sen, for payroll and its drift check. */
 export const PENALTY_SUM_SQL = `
   SELECT l.employee_id, SUM(l.amount_sen)::int AS total FROM worker_penalty_lines l JOIN worker_penalties p ON p.id = l.penalty_id
   WHERE p.status IN ('approved','posted') AND l.payroll_period = ?`;
 
-/** When a payslip is approved its month's penalty lines are posted, and a penalty whose lines are all posted is
- *  "posted". Reopening the payslip undoes both. */
 export async function postPenalties(env: Env, payslipId: string, employeeId: string, period: string): Promise<void> {
   await run(env, `UPDATE worker_penalty_lines l SET payslip_id = ?, posted_at = ? FROM worker_penalties p
     WHERE p.id = l.penalty_id AND p.status IN ('approved','posted') AND l.employee_id = ? AND l.payroll_period = ?`, payslipId, nowIso(), employeeId, period);
@@ -138,8 +125,6 @@ export async function unpostPenalties(env: Env, payslipId: string): Promise<void
     AND EXISTS (SELECT 1 FROM worker_penalty_lines l WHERE l.penalty_id = p.id AND l.posted_at IS NULL)`, nowIso());
 }
 
-/** Recent cleaning and repair jobs for the editor's job picker, by unit or title, with who did them (Hookka's order
- *  lookup suggests the job card's people). Last 120 days, at most 20. */
 const PEOPLE_JSON = z.array(z.object({ id: z.string(), name: z.string() }));
 export interface JobOption { kind: JobKind; id: string; ref: string; date: string | null; people: { cleanerId: string | null; technicianId: string | null; name: string }[] }
 export async function findJobs(env: Env, q: string): Promise<JobOption[]> {

@@ -7,14 +7,10 @@ import { makePhotoThumbUrl } from '../lib/photoStamp';
 import { Button } from './Button';
 import { useToast } from './Toast';
 
-/* One look for every upload in the app: a quiet label with a count, then either a thumbnail grid whose last tile
-   adds more (photos and videos), or a list of file rows ending in an "Add file" row (invoices, receipts, CSVs). */
-
 export const isPdfItem = (item: MediaItem) => item.kind === 'pdf' || item.mimeType === 'application/pdf';
 
 export interface MediaItem { id: string; kind: string; url: string; fileName: string; mimeType?: string; stage?: string | null }
 
-/** "Before · 2": the section label above an attachment area. `sub` is the quieter label of a column inside one. */
 export function AttachmentLabel({ title, count, hint, sub }: { title: string; count?: number; hint?: ReactNode; sub?: boolean }) {
   const Tag = sub ? 'span' : 'h3';
   return (
@@ -26,11 +22,8 @@ export function AttachmentLabel({ title, count, hint, sub }: { title: string; co
   );
 }
 
-/** Every photo on a job as one PDF, two to a page with the unit and the day and time each was added (Conts, Nov 2026).
- *  Shown once there is at least one photo; videos are left out and counted on the first page. */
 export function PhotosPdfButton({ items, title, sub, fileStem, label }: {
   items: (MediaItem & { uploadedAt?: string | null })[]; title: string; sub: string; fileStem: string;
-  /** A word printed beside each photo's time, e.g. "The problem" or "Fixed". */
   label?: (item: MediaItem) => string | null;
 }) {
   const toast = useToast();
@@ -58,14 +51,12 @@ export function PhotosPdfButton({ items, title, sub, fileStem, label }: {
 const DASHED = 'border border-dashed rounded-control transition-[border-color,background-color,color] duration-[var(--motion-fast)] outline-none';
 const DASHED_IDLE = 'border-line-strong bg-page text-muted-ink hover:border-gold hover:bg-gold-tint hover:text-ink focus-visible:border-gold focus-visible:bg-gold-tint focus-visible:text-ink focus-visible:[box-shadow:var(--focus-ring)]';
 const DASHED_OVER = 'border-gold bg-gold-tint text-ink';
-/** Phones get three large tiles a row; wider panels fit as many as there is room for. */
 const GRID = 'grid grid-cols-3 sm:grid-cols-[repeat(auto-fill,minmax(84px,1fr))] gap-2';
 
 function Spinner({ className }: { className?: string }) {
   return <span aria-hidden className={cx('w-5 h-5 rounded-full border-2 border-solid border-current [border-top-color:transparent] animate-spin', className)} />;
 }
 
-/** Dragging over a child fires dragleave on the parent; count enters so the highlight does not flicker. */
 function useDropTarget(onFiles: (files: FileList) => void, enabled: boolean) {
   const [over, setOver] = useState(false);
   const depth = useRef(0);
@@ -81,30 +72,18 @@ function useDropTarget(onFiles: (files: FileList) => void, enabled: boolean) {
   };
 }
 
-/* ---------- photos and videos ---------- */
-
 interface Pending { key: string; name: string; preview: string | null; video: boolean; state: 'queued' | 'uploading' | 'done' | 'failed'; error?: string }
 
-/** Thumbnails of the photos and videos already attached, then an "Add photo" tile. With `upload`, files picked or
- *  dropped go up one at a time (the caller's `upload` sends one file) and show on the grid while they do; refused
- *  files stay as a red tile saying why. Without `upload` the grid is read-only. */
 export function MediaGallery({ items, upload, onDone, addLabel = 'Add photo', capture, emptyText, showStage, onRemove, openAddRef }: {
-  /** `onDone` runs after each batch with how many files went up (0 when every one failed). */
   items: MediaItem[]; upload?: (file: File) => Promise<unknown>; onDone?: (uploaded: number) => void; addLabel?: string;
   capture?: boolean; emptyText?: string; showStage?: boolean;
-  /** Puts an X on each saved tile. The caller confirms and deletes. */
   onRemove?: (item: MediaItem) => void;
-  /** Filled with the add tile's action, so a button elsewhere on the page can open the same picker. */
   openAddRef?: { current: (() => void) | null };
 }) {
   const [view, setView] = useState<MediaItem | null>(null);
   const [pending, setPending] = useState<Pending[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
-  // One standard for every photo and video upload (owner, Oct 2026). On a phone the add tile asks where from:
-  // Take photo / Record video open the camera; after each shot the sheet comes back with "Take another", so
-  // several can be shot in a row without leaving the job. Photo library picks many at once. Desktop goes
-  // straight to the file picker and accepts drag-and-drop.
   const cameraPhoto = useRef<HTMLInputElement>(null);
   const cameraVideo = useRef<HTMLInputElement>(null);
   const [source, setSource] = useState<null | 'choose' | 'again'>(null);
@@ -114,7 +93,6 @@ export function MediaGallery({ items, upload, onDone, addLabel = 'Add photo', ca
   if (openAddRef) openAddRef.current = upload ? openAdd : null;
   const busy = pending.some(p => p.state === 'queued' || p.state === 'uploading');
 
-  // An uploaded tile stays until the reloaded list carries the file, so the grid does not blink.
   const shown = items.length;
   useEffect(() => {
     setPending(ps => {
@@ -198,7 +176,6 @@ export function MediaGallery({ items, upload, onDone, addLabel = 'Add photo', ca
                 </span>
               )}
             </button>
-            {/* 32px dot inside a 44px tap area, so a gloved thumb hits it without opening the photo. */}
             {onRemove && (
               <button type="button" onClick={() => onRemove(m)} aria-label={`Remove ${m.fileName}`}
                 className="absolute top-0 right-0 w-11 h-11 grid place-items-center border-0 bg-transparent p-0 cursor-pointer outline-none group/x">
@@ -247,10 +224,8 @@ export function MediaGallery({ items, upload, onDone, addLabel = 'Add photo', ca
 
       {upload && (
         <>
-          {/* Library: many at once, photos and videos. `capture` is kept for callers that want camera-only. */}
           <input ref={input} type="file" multiple accept="image/*,video/*" {...(capture ? { capture: 'environment' as const } : {})} className="hidden"
             onChange={e => { if (e.target.files?.length) void send(e.target.files); e.target.value = ''; }} />
-          {/* Camera: one shot per open (the OS camera returns one file), then "Take another" re-opens it. */}
           <input ref={cameraPhoto} type="file" accept="image/*" capture="environment" className="hidden"
             onChange={e => { if (e.target.files?.length) { void send(e.target.files); setLastKind('photo'); setSource('again'); } e.target.value = ''; }} />
           <input ref={cameraVideo} type="file" accept="video/*" capture="environment" className="hidden"
@@ -278,7 +253,6 @@ const MAX_ZOOM = 5;
 const BUTTON_ZOOM_STEP = 1.25;
 const WHEEL_ZOOM_STEP = 1.1;
 const DOUBLE_TAP_ZOOM = 2.5;
-// A press that travels less than this is a tap, so letting go on the dark area still closes the viewer.
 const TAP_SLOP_PX = 4;
 
 interface PhotoView { scale: number; rotationDeg: number; offsetX: number; offsetY: number }
@@ -311,7 +285,6 @@ function usePhotoPanZoom(stageRef: React.RefObject<HTMLDivElement | null>) {
   function handlePointerDown(event: React.PointerEvent<HTMLDivElement>) {
     event.currentTarget.setPointerCapture(event.pointerId);
     activePointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
-    // Pointer capture retargets the later click to the stage, so remember where the press began.
     if (activePointers.current.size === 1) { didMove.current = false; didPressBackdrop.current = event.target === event.currentTarget; }
     snapshotGesture();
     setIsGesturing(true);
@@ -342,7 +315,6 @@ function usePhotoPanZoom(stageRef: React.RefObject<HTMLDivElement | null>) {
   useEffect(() => {
     const stage = stageRef.current;
     if (!stage) return;
-    // React registers wheel listeners as passive, so preventDefault (stop the page behind from scrolling) needs a native one.
     const handleWheel = (event: WheelEvent) => {
       event.preventDefault();
       setView(current => withScale(current, current.scale * (event.deltaY < 0 ? WHEEL_ZOOM_STEP : 1 / WHEEL_ZOOM_STEP)));
@@ -362,7 +334,6 @@ function usePhotoPanZoom(stageRef: React.RefObject<HTMLDivElement | null>) {
   };
 }
 
-// The global `a { color }` in tokens.css is unlayered, so it beats Tailwind text colours on links over this dark cover.
 const UNSTYLED_LINK_COLOR = { color: 'inherit' } as const;
 const GOLD_LINK_COLOR = { color: 'var(--color-gold)' } as const;
 const VIEWER_ICON_BUTTON = 'w-11 h-11 grid place-items-center rounded-control border-0 bg-transparent p-0 text-white cursor-pointer hover:bg-[var(--color-border-on-dark)] focus-visible:outline-none focus-visible:[box-shadow:var(--focus-ring)]';
@@ -463,11 +434,8 @@ export function MediaViewer({ item, onClose }: { item: MediaItem; onClose: () =>
   );
 }
 
-/* ---------- documents ---------- */
-
 export interface FileRowItem { id: string; name: string; label?: string; size?: number | null; href?: string; onOpen?: () => void; onRemove?: () => void; removeLabel?: string }
 
-/** "1.2 MB" / "340 KB". */
 export function fileSizeLabel(bytes: number) {
   if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   return `${Math.max(1, Math.round(bytes / 1024))} KB`;
@@ -480,7 +448,6 @@ function fileIcon(name: string) {
   return 'FileText';
 }
 
-/** Whether a dropped file is one the picker's `accept` would have offered (".csv,text/csv", "image/*,application/pdf"). */
 function accepts(file: File, accept?: string) {
   if (!accept) return true;
   const name = file.name.toLowerCase(), type = (file.type || '').toLowerCase();
@@ -488,7 +455,6 @@ function accepts(file: File, accept?: string) {
     a.startsWith('.') ? name.endsWith(a) : a.endsWith('/*') ? type.startsWith(a.slice(0, -1)) : type === a);
 }
 
-/** One attached file: icon, name, size, open and remove. */
 export function FileRow({ file }: { file: FileRowItem }) {
   const open = file.href || file.onOpen;
   const meta = [file.label, file.size != null ? fileSizeLabel(file.size) : null].filter(Boolean).join(' · ');
@@ -514,12 +480,9 @@ export function FileRow({ file }: { file: FileRowItem }) {
   );
 }
 
-/** The dashed "Add file" row: click to browse or drop a file on it. Dropped files are held to `accept` as the
- *  picker would be. With `chosen`, a single-file picker shows what was picked and offers to change it. */
 export function FileDropRow({ label = 'Add file', hint, accept, multiple, onPick, busy, chosen, disabled, ariaLabel, tall, compact }: {
   label?: string; hint?: ReactNode; accept?: string; multiple?: boolean; onPick: (files: FileList) => void;
   busy?: boolean; chosen?: string | null; disabled?: boolean; ariaLabel?: string;
-  /** A tall centred drop zone instead of a row, for forms where attaching is the point (IT Support). */
   tall?: boolean;
   compact?: boolean;
 }) {
@@ -572,7 +535,6 @@ export function FileDropRow({ label = 'Add file', hint, accept, multiple, onPick
   );
 }
 
-/** Attached documents as rows, then the "Add file" row when more can be added. */
 export function FileList({ files, add, emptyText }: { files: FileRowItem[]; add?: Parameters<typeof FileDropRow>[0]; emptyText?: string }) {
   if (!files.length && !add) return emptyText ? <span className="text-copy text-muted-ink">{emptyText}</span> : null;
   return (
@@ -583,14 +545,9 @@ export function FileList({ files, add, emptyText }: { files: FileRowItem[]; add?
   );
 }
 
-/** A single cover photo: the empty state is one dashed tile to click or drop on; once there is a photo it fills the
- *  frame and a "Replace photo" chip appears on hover or focus. */
-/** A building's own soft hue (0-359) from its name, so each building's stand-in looks different and stays the same. */
 const hueOfPlace = (seed: string) => { let h = 0; for (const c of seed) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
 const initialsOf = (name: string) => name.replace(/[^A-Za-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase();
 
-/** `standIn`: with no photo yet, show the building-coloured banner (building name, unit code, initials) with a small
- *  "Add photos" button instead of the dashed drop box (prototype ui.uphoto). Leave it out for the dashed box. */
 export function CoverPhotoDrop({ photo, onPick, busy, label = 'Add a photo', hint = 'Drop an image here, or click to browse', className, standIn, canAdd = true }: {
   photo: string | null; onPick: (file: File) => void; busy?: boolean; label?: string; hint?: string; className?: string;
   standIn?: { place: string; code?: string }; canAdd?: boolean;
@@ -660,8 +617,6 @@ const SINGLE_PICK_BROWSER_PATTERN = /MiuiBrowser|VivoBrowser|HeyTapBrowser/i;
 const isSinglePickBrowser = (): boolean => typeof navigator !== 'undefined' && SINGLE_PICK_BROWSER_PATTERN.test(navigator.userAgent);
 const singlePickNotice = <span className="text-meta text-muted-ink px-1 pt-2">This browser adds one photo at a time. Open this page in Chrome to pick several.</span>;
 
-/** Where a photo or video comes from. After a camera shot it reopens as "Take another", so shooting a whole room
- *  is: shot, tap, shot, tap, Done. Rows are 52px for gloves and wet hands. */
 export function MediaSourceSheet({ again, lastKind, count, onPhoto, onVideo, onLibrary, onClose }: {
   again: boolean; lastKind: 'photo' | 'video'; count: number;
   onPhoto: () => void; onVideo: () => void; onLibrary: () => void; onClose: () => void;

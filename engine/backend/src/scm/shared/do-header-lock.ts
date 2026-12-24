@@ -36,11 +36,8 @@
 import { normalizePhone } from './phone';
 
 export type DoHeaderLockField = {
-  /** DB column on scm.delivery_orders. */
   col: string;
-  /** The PATCH body key(s) that write it. */
   body: readonly string[];
-  /** What the refusal and the screen call it. */
   label: string;
 };
 
@@ -77,7 +74,6 @@ export const DO_HEADER_LOCKED_FIELDS: readonly DoHeaderLockField[] = [
   { col: 'agent', body: ['agent'], label: 'salesperson' },
 ];
 
-/** Header columns that stay editable with a live Sales Invoice / Delivery Return. */
 export const DO_HEADER_OPEN_COLS: ReadonlySet<string> = new Set([
   'driver_id', 'driver_name', 'vehicle',
   'expected_delivery_at',
@@ -95,24 +91,17 @@ export const DO_HEADER_LOCK_LABELS: Record<string, string> =
 export const DO_HEADER_LOCK_BODY_KEYS: ReadonlySet<string> =
   new Set(DO_HEADER_LOCKED_FIELDS.flatMap((f) => [...f.body]));
 
-/** What the refusal says stays open — one sentence, used by the 409 body. */
 export const DO_HEADER_OPEN_DESCRIPTION =
   'driver, vehicle, expected delivery date and delivery-execution times';
 
-/** The screen's lock decision. `has_children` is what GET /delivery-orders-mfg/:id
-    stamps from the SAME non-cancelled SI / DR counts the server's PATCH checks. */
 export function doHeaderLocked(deliveryOrder: { has_children?: unknown } | null | undefined): boolean {
   return deliveryOrder?.has_children === true;
 }
 
-/** True when this PATCH body key may not be edited on a locked DO. */
 export function isDoHeaderKeyLocked(bodyKey: string, locked: boolean): boolean {
   return locked && DO_HEADER_LOCK_BODY_KEYS.has(bodyKey);
 }
 
-/** Drop the locked keys from a PATCH body. A locked field is disabled on screen,
-    so it cannot have changed — sending it anyway only invites a false refusal
-    when the stored value is in an older format than the form re-sends. */
 export function stripLockedDoHeaderKeys<T extends Record<string, unknown>>(body: T, locked: boolean): Partial<T> {
   if (!locked) return body;
   const out: Partial<T> = {};
@@ -125,10 +114,6 @@ export function stripLockedDoHeaderKeys<T extends Record<string, unknown>>(body:
 const PHONE_COLS: ReadonlySet<string> = new Set(['phone', 'emergency_contact_phone']);
 const DATE_COLS: ReadonlySet<string> = new Set(['do_date', 'customer_delivery_date']);
 
-/** Compare a stored value and a written value the way a person would: blank is
-    blank, a phone is compared normalised (the PATCH normalises what it writes and
-    a legacy row may hold "012-345 6789"), and a date by its calendar day (a form
-    re-sends YYYY-MM-DD while a row may read back with a time part). */
 export function sameDoHeaderValue(col: string, a: unknown, b: unknown): boolean {
   const s = (v: unknown): string => (v === null || v === undefined ? '' : String(v).trim());
   let x = s(a);
@@ -143,8 +128,6 @@ export function sameDoHeaderValue(col: string, a: unknown, b: unknown): boolean 
   return x === y;
 }
 
-/** The locked columns this patch genuinely CHANGES. `updates` is the snake-keyed
-    column map the route is about to write; `before` is the stored row. */
 export function doLockedHeaderChanges(
   updates: Record<string, unknown>,
   before: Record<string, unknown>,

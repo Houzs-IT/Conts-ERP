@@ -43,15 +43,12 @@ describe('a receipt delivers what is not yet delivered', () => {
     expect(deliveriesToRaise(new Map([['s1', 3]]), new Map(), [], rest(1)).raise).toEqual([{ soItemId: 's1', qty: 1 }]);
   });
   it('the drafts it is about to deliver use up what the order has left (database cap 0270)', () => {
-    // 5 arrived, 4 left on the line, a draft of 2 is planned: only 2 more may be raised, not 3.
     const drafts = [{ doId: 'd1', soItemId: 's1', qty: 2 }];
     expect(deliveriesToRaise(new Map([['s1', 5]]), new Map(), drafts, rest(4))).toEqual({ raise: [{ soItemId: 's1', qty: 2 }], planned: ['d1'] });
-    // A draft already covering all that is left: nothing raised.
     expect(deliveriesToRaise(new Map([['s1', 5]]), new Map(), [{ doId: 'd1', soItemId: 's1', qty: 4 }], rest(4)).raise).toEqual([]);
   });
   it('a draft planned through another line still counts against the line it also carries', () => {
     const drafts = [{ doId: 'd1', soItemId: 's1', qty: 1 }, { doId: 'd1', soItemId: 's2', qty: 2 }];
-    // d1 carries both lines: once planned, its 2 on s2 use up s2's remaining too.
     const out = deliveriesToRaise(new Map([['s1', 1], ['s2', 3]]), new Map([['s2', 0]]), drafts, rest(3));
     expect(out.planned).toEqual(['d1']);
     expect(out.raise).toEqual([{ soItemId: 's2', qty: 1 }]);

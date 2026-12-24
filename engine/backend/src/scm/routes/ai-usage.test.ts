@@ -1,9 +1,6 @@
-/* GET /accounting/ai-usage — the active company's months and its latest failures; months clamped to 1..24; no company,
-   no report. The Accounting area guard and the Ledger in front of it are scm/index.ts's (mounted on /accounting). */
 import { Hono } from 'hono';
 import { describe, expect, test, vi } from 'vitest';
 
-/* The router now declares the supabaseAuth bridge itself; stub it here the way the sibling route tests do. */
 vi.mock('../middleware/auth', () => ({ supabaseAuth: async (_c: unknown, next: () => Promise<void>) => next() }));
 
 const { aiUsageRoutes } = await import('./ai-usage');
@@ -45,7 +42,6 @@ describe('GET /accounting/ai-usage', () => {
     expect(((await (await appFor(4, []).req('?months=0')).json()) as { months: unknown[] }).months).toHaveLength(1);
   });
 
-  /* Review of #860: a database error is logged, never sent to the browser. */
   test('a failed read answers a fixed sentence, not the database error', async () => {
     const a = new Hono<{ Variables: Record<string, unknown> }>();
     a.use('*', async (c, next) => { c.set('companyId', 4); await next(); });

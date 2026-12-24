@@ -16,7 +16,6 @@ export type RenoProjectRow = {
   overBudget: boolean; lossExpected: boolean; goliveCostMissing: boolean;
   expectedGpBp: number | null; gpToDateBp: number | null;
   workAheadOfMoney: boolean;
-  /** SOP 4.2.2: the close-out check of a handed-over project; null before handover. */
   closeOut: CloseOut | null;
 };
 export type CloseOutCheck = { key: "billed" | "suppliers" | "deposit" | "advance"; ok: boolean | null; text: string };
@@ -28,14 +27,10 @@ export const useRenoProjects = (asOf: string) => useQuery({
   staleTime: 60_000,
 });
 
-/** What is left of the expected cost: below zero, more is spent than expected (owner, 21 Dec 2026). */
 export const costLeftSen = (r: RenoProjectRow): number => r.expectedCostSen - r.costSpentSen;
-/** The two margins in RM, beside their percentages expectedGpBp and gpToDateBp, and null where those are: before anything
- *  is invoiced there is no margin to date, and the cost alone would read as a loss. */
 export const expectedGpSen = (r: RenoProjectRow): number | null => (r.expectedGpBp == null ? null : r.revisedContractSen - r.expectedCostSen);
 export const gpToDateSen = (r: RenoProjectRow): number | null => (r.gpToDateBp == null ? null : r.invoicedSen - r.costSpentSen);
 
-/** The alerts a row raises, in plain words (SOP 4.2.1, 4.2.3). */
 export function alertsOf(r: RenoProjectRow): string[] {
   const out: string[] = [];
   if (r.overBudget) out.push("Over budget");
@@ -47,7 +42,6 @@ export function alertsOf(r: RenoProjectRow): string[] {
   return out;
 }
 
-/** The KPI row, worked out once from the rows the table shows. */
 export function kpisOf(rows: RenoProjectRow[]): { revisedSen: number; invoicedSen: number; earnedSen: number; overBudget: number } {
   return rows.reduce((k, r) => ({
     revisedSen: k.revisedSen + r.revisedContractSen, invoicedSen: k.invoicedSen + r.invoicedSen,

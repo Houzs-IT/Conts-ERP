@@ -5,10 +5,6 @@ import { useApi } from '../lib/useApi';
 import { SectionTitle, StatRow, StatTile } from '../components/Metric';
 import { statusOf, statusLabel } from '../lib/status';
 
-/** Coverage & Fleet — ported from 2990's SCM (Coverage & Fleet), drawn in Conts. A read-only
- *  overview of which vehicles and drivers are available today, aggregating the fleet masters +
- *  open maintenance + today's driver leave. */
-
 type VState = 'AVAILABLE' | 'MAINTENANCE' | 'INACTIVE';
 type DState = 'AVAILABLE' | 'ON_LEAVE' | 'INACTIVE';
 interface Veh { id: string; code: string; plate: string; vehicleType: string; active: boolean; openMaintenance: number; overdue: number; state: VState }

@@ -1,10 +1,3 @@
-/* Two asks from the owner on the amendment queues, 2026-09-14:
-     「purchaser / logistic - approver需要更明显得看 - 那个是归类purchaser哪个是归类Logistic」
-     「要加上reference number」 (on the Sales Order Amendment queue)
-
-   Each surface is rendered with only the data hooks faked, and the assertions
-   read what the operator sees: which badge a row carries, and which reference. */
-
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, test, vi } from 'vitest';
@@ -16,8 +9,6 @@ type Row = {
   so_ref?: string | null; so_customer_so_no?: string | null;
 };
 
-/* Dates run newest-first in id order so every row is Requested and the open
-   order is simply the order written here. */
 const row = (id: string, day: number, over: Partial<Row> = {}): Row => ({
   id, so_doc_no: `SO-${id}`, po_number: `PO-${id}`, amendment_no: `A-${id}`, status: 'REQUESTED',
   reason: null, requested_by: null, created_at: `2026-09-${String(day).padStart(2, '0')}T08:00:00Z`,
@@ -32,10 +23,6 @@ vi.mock('../../vendor/scm/lib/so-amendment-queries', () => ({
 vi.mock('../../vendor/scm/lib/po-amendment-queries', () => ({
   usePoAmendments: () => ({ data: { amendments: poRows }, isLoading: false, error: null }),
 }));
-/* The queue also lists CANCELLATION requests since owner 2026-09-24. This file
-   is about the amendment rows, so the cancellation half is stubbed empty — and
-   its hooks are stubbed rather than provided, because they want a QueryClient,
-   an AuthProvider and a ConfirmProvider this render deliberately does without. */
 vi.mock('../../vendor/scm/lib/document-cancel-queries', async (orig) => ({
   ...(await orig<typeof import('../../vendor/scm/lib/document-cancel-queries')>()),
   useCancelRequests: () => ({ data: { requests: [] }, isLoading: false, error: null }),

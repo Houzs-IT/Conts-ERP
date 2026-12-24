@@ -1,9 +1,3 @@
-/* SearchCombo by keyboard (owner 2026-09-06: SUPPLIER 选的时候我希望可以按往下
-   选). ↓ moved the highlight but the panel never scrolled with it, so past
-   the seventh row the key looked dead. Pinned: the highlighted option is
-   scrolled into view as ↓ moves; a closed panel opens ON the first option;
-   Enter picks the highlighted one. */
-
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { SearchCombo, type ComboOption } from './SearchCombo';

@@ -6,8 +6,6 @@ import { refusalOf, searchProducts, type ProductPick } from '../../lib/renovatio
 import { useToast } from '../../hooks/useToast';
 import { cn } from '../../lib/utils';
 
-/* VO add and change item (owner, 24 Nov 2026): the purchase order's Select items window. The list is the SKU catalogue
-   the PO uses; the picked SKU's VO price and cost come from the renovation product lookup. */
 const BUTTON = 'flex h-11 w-full items-center gap-1 rounded border px-1.5 text-left text-[13px] font-semibold lg:h-8 lg:text-[11.5px]'; // ds-allow-hardcode: ProductPicker's tall button sizes
 
 export function VoItemPicker({ mode, value, title, disabled, onPick, onClose }: {
@@ -17,7 +15,6 @@ export function VoItemPicker({ mode, value, title, disabled, onPick, onClose }: 
   const toast = useToast();
   const [open, setOpen] = useState(false);
   const skus = useMfgProducts({ enabled: open });
-  /* Several Adds can be in flight at once: each must land on the latest edits, not the ones from when it was clicked. */
   const latestPick = useRef(onPick);
   latestPick.current = onPick;
   const rows = useMemo<ItemPickerRow[]>(() => (skus.data ?? [])

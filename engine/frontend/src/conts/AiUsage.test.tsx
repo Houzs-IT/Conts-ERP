@@ -4,8 +4,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import type { AiUsageReport } from "./AiUsage";
 
-// AI usage (TODO item 19, Houzs AiUsage.tsx): this month's cost, calls and read rate; each month with calls as a table
-// per feature; the latest failed calls named. The report itself is pinned in backend services/aiUsage.test.ts.
 const feature = (over: Record<string, unknown>) => ({
   feature: "bill_extract", label: "Scan bills (payment vouchers, AP invoices)", calls: 0, failures: 0, readRatePct: null, rm: 0,
   inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, ...over,
@@ -52,11 +50,9 @@ describe("AI usage", () => {
     expect(within(scan).getByText("81.3%")).toBeTruthy();
     expect(within(scan).getByText("3.00")).toBeTruthy();
     expect(within(nov).getByText("Utility bills")).toBeTruthy();
-    /* The first recorded month says recording started part way through. */
     expect(screen.getByText(/Recording started on 2026-10-20/)).toBeTruthy();
     const failed = screen.getByRole("table", { name: "Latest failed calls" });
     expect(within(failed).getByText("529 · overloaded_error: Overloaded")).toBeTruthy();
-    /* Newest month first. */
     const headings = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent ?? "");
     expect(headings.findIndex((h) => h.startsWith("Nov 2026"))).toBeLessThan(headings.findIndex((h) => h.startsWith("Oct 2026")));
   });

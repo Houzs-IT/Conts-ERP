@@ -6,9 +6,6 @@ import { stayMonths, activeMetrics, dashboardUnits, liveWindows, groupBy, monthE
 import { ownerMonths } from '../../_lib/ownerEstimate';
 import { scopeCached } from '../../_lib/scopeCache';
 
-/** GET /api/dashboard/trend?range=3m|12m|ytd|next — reservation income and occupancy per month (next: this month and the
- *  five after it, from the reservations already taken). Worked out at most once a minute per
- *  scope (functions/_lib/scopeCache.ts), like the tiles: it runs the statement engine over every month of the range. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env, waitUntil }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -25,12 +22,9 @@ async function trend(env: Env, range: string, finance: boolean) {
   const today = mytToday();
   const current = today.slice(0, 7);
   const count = range === '3m' ? 3 : range === '12m' ? 12 : Number(today.slice(5, 7));
-  // Upcoming: this month and the five after it (the last of six months back from five months ahead).
   const ahead = (n: number) => { const [y, m] = today.split('-').map(Number); const d = new Date(Date.UTC(y, m - 1 + n, 1)); return d.toISOString().slice(0, 10); };
   const periods = range === 'next' ? monthsBack(ahead(5), 6) : monthsBack(today, count);
 
-  // functions/_lib/revenue.ts: each stay's income and nights split by night into the months it covers, over rental
-  // units without rent to rent; a month counts the units live in it by the share of the month (owner, 19 Nov 2026).
   const [allRows, counted, live, ownerByMonth] = await Promise.all([
     stayMonths(env, `${periods[0]}-01`, monthEndExclusive(periods[periods.length - 1])),
     dashboardUnits(env), liveWindows(env, today),
@@ -45,15 +39,10 @@ async function trend(env: Env, range: string, finance: boolean) {
       isCurrent: p === current, isFuture: p > current };
   });
 
-  // Operator share and owner payout for every month of the range by the statement engine (the Owners page's figures).
-  // They used to sum only the stored statements, so months without one counted nothing and the four totals could not
-  // be read together. Income less owner costs = operator share + owner payout before adjustments and top-ups.
   const owners = [...ownerByMonth.values()];
   const ownerSum = (k: 'income' | 'ownerCosts' | 'operatorShare' | 'netPayout') => Math.round(owners.reduce((n, m) => n + m[k], 0));
 
   const sum = (k: 'gross' | 'collected') => Math.round(rows.reduce((n, r) => n + r[k], 0));
-  // The month in progress is only part-way, so set against a whole month it always reads as a fall. The
-  // change compares the last two complete months instead, and says which.
   const complete = points.filter(p => !p.isCurrent && !p.isFuture);
   const lastP = complete[complete.length - 1], prevP = complete[complete.length - 2];
   const last = lastP?.revenue ?? 0, prev = prevP?.revenue ?? 0;

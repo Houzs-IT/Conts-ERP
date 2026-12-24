@@ -7,7 +7,6 @@ const COLS = `id, code, name, status, contact_person, attention, phone, mobile, 
               address, area, postcode, state, country, payment_terms, credit_limit_sen, currency, statement_type,
               aging_basis, supplier_type, category, business_nature, tin_number, business_reg_no, rating, notes`;
 
-/** GET /api/suppliers?status=&search=&category= — supplier master, ordered by name. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -31,7 +30,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   return json({ generatedAt: nowIso(), data: rows.map(toSupplierPayload) });
 };
 
-/** POST /api/suppliers — create a supplier. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

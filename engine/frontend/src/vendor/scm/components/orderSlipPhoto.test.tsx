@@ -1,12 +1,3 @@
-/* The photo taken on the phone must be visible on the computer.
- *
- * Owner, 2026-09-13: 「如果电话版本我用 upload 照片 OCR 的话，那这个照片 OCR 它是会
- * 秀在我的电脑版本的哪里呢？」 The answer was: nowhere he would look. The slip is
- * kept on the order and the phone shows it, but the desktop route serves
- * SalesOrderDetailV2, which had no reference to it — 0 hits in that page's
- * shipped production chunk. It rendered only on the older page reached by
- * pressing Edit.
- */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, waitFor } from '@testing-library/react';
 
@@ -34,9 +25,6 @@ describe('OrderSlipPhoto', () => {
   });
 
   it('says a failure OUT LOUD instead of rendering an empty card', async () => {
-    /* "This order has no slip" and "the slip would not load" look identical
-       when a failure is silent, and on a document the first one is a fact
-       about the order. */
     fetchSlip.mockRejectedValue(new Error('not found'));
     render(<OrderSlipPhoto imageKey="k3" />);
     await waitFor(() => {

@@ -1,9 +1,3 @@
-/**
- * The issued Invoice / Official Receipt as a real PDF file, drawn on the server from the same frozen snapshot as the
- * print page (guestDocumentPdf.ts renderDocument): the same title, numbers, parties, lines, totals, amount in words,
- * void mark and "Issued by" footer. GET /api/guest-documents/:id/pdf?format=pdf answers it; the AI Connector's get_pdf
- * and get_document return it (owner, 14 Dec 2026: a guest document comes back as a PDF, not HTML).
- */
 import { PDFDocument, StandardFonts, rgb, type PDFFont } from 'pdf-lib';
 import type { Snapshot } from './guestDocuments';
 import { amountInWords } from './guestDocumentPdf';
@@ -29,7 +23,6 @@ export async function guestDocumentPdf(s: Snapshot, voided: { at: string; reason
     page.drawText(txt, { x: o.right ? x - f.widthOfTextAtSize(txt, size) : x, y: at, size, font: f, color: o.color ?? INK });
   };
   const rule = (at: number, thick = 0.8) => page.drawLine({ start: { x: L, y: at }, end: { x: R, y: at }, thickness: thick, color: LINE });
-  /** Words wrapped to `width` points; returns the lines. */
   const wrap = (str: string, width: number, size = 10, f: PDFFont = font) => {
     const out: string[] = [];
     let cur = '';
@@ -42,7 +35,6 @@ export async function guestDocumentPdf(s: Snapshot, voided: { at: string; reason
   };
   const room = (need: number) => { if (y - need < 20 * MM) { page = doc.addPage([W, H]); y = H - 16 * MM; } };
 
-  // Letterhead, as the print page's: the company, its number, address and contact (phone in +60 form for guests).
   t(s.company.legalName.toUpperCase(), L, y, { size: 16, f: bold }); y -= 13;
   if (s.company.companyNumber) { t(`(${s.company.companyNumber})`, L, y, { size: 9 }); y -= 11; }
   for (const line of s.company.address.split('\n').filter(Boolean)) { t(line.toUpperCase(), L, y, { size: 9, f: bold }); y -= 10.5; }

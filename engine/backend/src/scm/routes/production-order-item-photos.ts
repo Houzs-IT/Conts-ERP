@@ -1,36 +1,3 @@
-// ----------------------------------------------------------------------------
-// Purchase Order per-line photos — the WRITE path (owner 2026-08-28).
-//
-//   POST   /api/scm/production-orders/:id/items/:itemId/photos
-//   DELETE /api/scm/production-orders/:id/items/:itemId/photos/:photoKey
-//
-// Owner: 如果我要 add on 照片在 PO 而已的话 — a purchaser must be able to attach
-// photos DIRECTLY on a PO line (a supplier's counter-sample, a revised drawing)
-// without routing them through the Sales Order. Until now the PO column was
-// read-only by design (mig 0274: authored on the SO, carried across).
-//
-// TWO OWNERSHIP CLASSES now live in one photo_urls column, told apart by KEY
-// PREFIX, and the split is the whole design:
-//
-//   so-items/...  carried from the SO line (mig 0274) — SAME R2 objects, so
-//                 they stay SO-owned here: deleting one from the PO is REFUSED
-//                 (403 carried_photo_readonly); delete it on the SO and the
-//                 carry semantics remove it from the PO view too.
-//   po-items/...  authored on the PO — this route's uploads, and the AutoCount
-//                 importer's historical po-items/... keys. PO-owned: deletable
-//                 here, invisible to the SO, printed on the PO PDF only.
-//
-// A SEPARATE FILE mounted at the same prefix, same reason as
-// delivery-order-item-photos.ts: mfg-purchase-orders.ts is at its file-size
-// ceiling and a ceiling may only fall. The READ routes (signed + proxy) stay
-// where they are in that file — this router adds only the writes.
-//
-// AUTHZ mirrors the SO upload route's shape: company-scoped parent + item
-// membership before any byte is uploaded (service-role client bypasses RLS —
-// the predicate here is the entire boundary, on the WRITE too). A CANCELLED PO
-// refuses new photos; annotations on a live document move no stock and no
-// money, so no downstream (GRN) lock applies.
-// ----------------------------------------------------------------------------
 import { Hono, type Context } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
@@ -42,10 +9,8 @@ productionOrderItemPhotos.use('*', supabaseAuth);
 
 type Ctx = Context<{ Bindings: Env; Variables: Variables }>;
 
-const MAX_PHOTO_BYTES = 10 * 1024 * 1024; // 10 MB — same ceiling as the SO route
+const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
 
-/** PO-owned keys live under this prefix; everything else in photo_urls is a
- *  carried SO key (or a future producer) and is not this route's to delete. */
 export const PO_PHOTO_KEY_PREFIX = 'pro-items/';
 
 export const isPoOwnedPhotoKey = (key: string): boolean => key.startsWith(PO_PHOTO_KEY_PREFIX);
@@ -53,8 +18,6 @@ export const isPoOwnedPhotoKey = (key: string): boolean => key.startsWith(PO_PHO
 export const proItemPhotoKey = (poId: string, itemId: string, photoId: string, ext: string): string =>
   `${PO_PHOTO_KEY_PREFIX}${poId}/${itemId}/${photoId}.${ext}`;
 
-/* Same conservative whitelist as the SO upload route — the key suffix is
-   cosmetic (Content-Type lives in R2 metadata). */
 const extFromMime = (mime: string): string => {
   const m = mime.toLowerCase();
   if (m === 'image/jpeg' || m === 'image/jpg') return 'jpg';
@@ -71,9 +34,6 @@ const extFromMime = (mime: string): string => {
 type PoRow = { id: string; po_number: string; status: string };
 type PoItemRow = { id: string; production_order_id: string; item_code: string; photo_urls: string[] | null };
 
-/* One membership check for both routes: company-scoped PO, then the line, then
-   the parent match. `maybeSingle` — the company predicate can legitimately
-   match zero rows and that honest 404 must not surface as a 500. */
 async function loadOwned(c: Ctx, poId: string, itemId: string): Promise<
   { ok: true; po: PoRow; item: PoItemRow } | { ok: false; res: Response }
 > {
@@ -148,20 +108,12 @@ productionOrderItemPhotos.post('/:id/items/:itemId/photos', async (c) => {
     return c.json({ error: 'r2_put_failed', reason: e instanceof Error ? e.message : String(e) }, 500);
   }
 
-  /* Client-generated thumbnail from the same multipart body, stored at
-     `<photoKey>.thumb`. Best-effort — but it is what the PO PDF prints
-     (pdf-item-photos fetches thumbs only), so the client should always send
-     one (prepareImageForUpload does). */
   await putOptionalThumb(c.env.SO_ITEM_PHOTOS, form.thumb, photoKey, {
     poNumber: owned.po.po_number,
     itemId,
     uploadedBy: user.id,
   });
 
-  /* Append on the WRITE with the parent predicate re-stated AND the company
-     predicate on the statement itself — nothing re-checks between two
-     PostgREST round trips (CLAUDE.md company-scope rules a+b; the line table
-     carries company_id, stamped on every insert). */
   const co = requireActiveCompanyId(c);
   if (!co.ok) {
     await c.env.SO_ITEM_PHOTOS.delete(photoKey).catch((e: unknown) =>
@@ -214,8 +166,6 @@ productionOrderItemPhotos.delete('/:id/items/:itemId/photos/:photoKey', async (c
     .eq('production_order_id', poId), co.companyId);
   if (updErr) return c.json({ error: 'db_update_failed', reason: updErr.message }, 500);
 
-  /* R2 cleanup AFTER the row no longer lists the key — a failed delete leaves
-     an orphan blob (harmless), never a listed key with no object. */
   // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- same runtime-absent-binding guard as the upload route
   if (c.env.SO_ITEM_PHOTOS) {
     await c.env.SO_ITEM_PHOTOS.delete(photoKey).catch((e: unknown) =>

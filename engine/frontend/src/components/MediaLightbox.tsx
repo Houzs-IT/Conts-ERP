@@ -9,14 +9,6 @@ export interface MediaItem {
   caption?: string | null;
 }
 
-/**
- * Fullscreen previewer for R2-backed assets — images render inline with
- * prev/next nav, anything else (PDF / xlsx / docx) shows a centred
- * filename + Download button so the user can open it in a new tab.
- *
- * Mirrors the StaffLightbox pattern in ServiceCases. Navigation jumps
- * through image items only; non-image items show standalone.
- */
 export function MediaLightbox({
   items,
   index,
@@ -30,15 +22,10 @@ export function MediaLightbox({
   index: number;
   onChange: (i: number) => void;
   onClose: () => void;
-  /** API base path that streams an R2 key, e.g. "/api/projects/attachments". */
   baseUrl: string;
-  /** Optional small label rendered at top-left (e.g. "Setup"). */
   badge?: string;
-  /** Optional panel under the item in place of the plain caption (document attachments: caption, who/when, remove). */
   footer?: (index: number) => ReactNode;
 }) {
-  // Both images and videos participate in prev/next navigation —
-  // documents (PDF/xlsx/docx) are dead-ends visually so they stay out.
   const mediaIndices = useMemo(
     () =>
       items
@@ -54,13 +41,6 @@ export function MediaLightbox({
   const isImage = !!item && (item.content_type || "").startsWith("image/");
   const isVideo = !!item && (item.content_type || "").startsWith("video/");
   const isPdf = !!item && ((item.content_type || "").includes("pdf") || /\.pdf$/i.test(item.r2_key));
-  // PDFs render inline via <iframe> — but MOBILE browsers (Android Chrome in
-  // particular) have no inline PDF viewer, so the iframe paints an EMPTY box:
-  // reported as "sales can't see the file in Unfilled plan" (owner 2026-09-01).
-  // On phone-sized screens fall back to the file card (name + Open/Download).
-  // `matchMedia` is optional-chained and falls back to innerWidth — the same
-  // shape hooks/useSmallViewport.ts uses — because the test DOM does not define
-  // it and an unguarded call threw for EVERY item type, PDF or not.
   const pdfInline =
     typeof window !== "undefined" &&
     // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- lib.dom types matchMedia as always present; the test DOM does not define it and an unguarded call threw for every item type (CI run 33636445782).
@@ -101,8 +81,6 @@ export function MediaLightbox({
     setUrl(null);
     let revoked = false;
     api
-      // Re-type octet-stream blobs from the item's known MIME so a PDF renders
-      // inline in the <iframe> below instead of triggering a download.
       .fetchBlobUrl(`${baseUrl}/${item.r2_key}`, item.content_type)
       .then((u) => {
         if (!revoked) setUrl(u);

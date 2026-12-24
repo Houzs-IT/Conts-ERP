@@ -1,14 +1,3 @@
-/* The DESKTOP Delivery Order edit form reads the same header-lock rule the
- * server refuses on (vendor/shared/do-header-lock.ts, owner ruling 2026-09-14)
- * and sends its header through the same shared body builder the phone uses
- * (vendor/scm/lib/do-header-form.ts).
- *
- * FAILS ON THE PRE-FIX CODE — the form left every field editable on a DO that
- * already had a Sales Invoice, and re-sent the whole header on save.
- *
- * Mounts the REAL page at the real edit URL. Faked: authedFetch (the requests
- * are the assertions) and the two dialog hooks.
- */
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";

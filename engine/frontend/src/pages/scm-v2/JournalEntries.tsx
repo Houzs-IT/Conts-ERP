@@ -1,21 +1,3 @@
-// ----------------------------------------------------------------------------
-// JournalEntries — the Journal page grouped per entry, the AutoCount way
-// (owner 2026-09-14, from his screenshots: the journal list, 660 rows, should
-// group the lines under their entry — date / entry / references / description
-// once, then the account lines; docs/bugs/0935). Every entry of the period is
-// a group: its header row carries the date, the number, the journal, Ref. 1
-// and Ref. 2 (the GL page's own references, acc/journal-refs), the narration,
-// the totals and the status; beneath it one row per line — the account (code
-// over name), the party, the note, debit or credit. Tapping the header opens
-// the entry's card (Post / Reverse / Copy / Edit); "New manual journal" opens
-// the draft form. Reversed entries and their contras are listed and marked —
-// the journal keeps the record (docs/bugs/0923); the GL page leaves them out.
-//
-// The filters live in the URL (/scm/accounting?tab=je&from=…&to=…&source=…
-// &journal=…) so a period can be handed on as a link; the search box filters
-// what is loaded.
-// ----------------------------------------------------------------------------
-
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Button } from '@2990s/design-system';
@@ -33,10 +15,8 @@ import { useDebouncedSearchTerm } from '../../hooks/useServerSearch';
 import { NewJournalForm, JeDetailCard, AccountCell, jeStatus, btnStyle, type DraftSeed, type EditSeed } from './JournalEntryCards';
 import styles from './Suppliers.module.css';
 
-/* The five journals, AutoCount's own vocabulary — the chips and the label. */
 export const JOURNALS: readonly LedgerJournal[] = ['SALES', 'PURCHASE', 'BANK', 'CASH', 'GENERAL'];
 const isJournal = (j: string): j is LedgerJournal => (JOURNALS as readonly string[]).includes(j);
-/** The journal's word for a class the server stamped; the class itself when it is not one of the five. */
 export const journalWord = (j: string): string => (isJournal(j) ? journalLabel(j) : j);
 
 const SOURCES: ReadonlyArray<[string, string]> = [
@@ -63,7 +43,6 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 export type JournalPageParams = JournalGroupedFilters & { journal: string };
 
-/** The page's filters as the URL carries them — one reader for the page and for a test. */
 export const journalParamsFromSearch = (params: URLSearchParams): JournalPageParams => {
   const from = params.get('from') ?? '';
   const to = params.get('to') ?? '';
@@ -76,10 +55,8 @@ export const journalParamsFromSearch = (params: URLSearchParams): JournalPagePar
   };
 };
 
-/** A contra — the entry that undid another — is named by its source type. */
 export const isContra = (r: Pick<JournalEntryGrouped, 'source_type'>): boolean => /_REVERSAL$/.test(r.source_type);
 
-/** What the search box reads of an entry: its head, its references, its accounts. */
 const haystack = (r: JournalEntryGrouped, nameOf: (code: string) => string): string =>
   [r.je_no, r.entry_date, r.source_type, r.doc ?? '', r.doc2 ?? '', r.narration ?? '', r.who ?? '', journalWord(r.journal_class), jeStatus(r),
     ...r.lines.flatMap((l) => [l.account_code, nameOf(l.account_code), l.party_name ?? '', l.notes ?? ''])]
@@ -91,13 +68,10 @@ export const filterEntries = (rows: JournalEntryGrouped[], journal: string, sear
   return term ? inJournal.filter((r) => haystack(r, nameOf).includes(term)) : inJournal;
 };
 
-/** The page's columns — ONE home for the screen and the CSV. */
 export const JOURNAL_COLUMNS = ['Date', 'Entry', 'Journal', 'Ref. 1', 'Ref. 2', 'Description', 'Debit', 'Credit', 'Status'] as const;
 
 const csvCell = (s: string): string => (/[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
 
-/** The journal as a flat CSV: one row per line, the entry's head repeated in
-    front of it, the line's account, party and note behind. */
 export function journalCsv(rows: JournalEntryGrouped[], nameOf: (code: string) => string): string {
   const out: string[][] = [[...JOURNAL_COLUMNS, 'Account', 'Account name', 'Party', 'Note', 'Line debit', 'Line credit']];
   for (const r of rows) {
@@ -151,7 +125,6 @@ export const JournalTab = () => {
     return (code: string) => m.get(code) ?? '';
   }, [accounts.data]);
 
-  /* Every filter change is written to the URL — the page has no state of its own but the search box. */
   const update = (patch: Partial<JournalPageParams>) => {
     const next = { ...p, ...patch };
     setPageIndex(0);
@@ -166,14 +139,11 @@ export const JournalTab = () => {
   };
 
   const rangeOk = p.from <= p.to;
-  /* ?entry=JE-… : a link to one entry. It is searched for by its number, and its card opens once it has loaded. */
   const askedEntry = params.get('entry') ?? '';
   const [search, setSearch] = useState(askedEntry);
   const { requestTerm } = useDebouncedSearchTerm(search);
   const [pageIndex, setPageIndex] = useState(0);
   const [pageSize, setPageSize] = useLocalStorage<number>('scm:perpage:journal-entries', 50);
-  /* The journal class is derived from each entry's lines (cash vs bank leg), so a journal chip cannot be a query:
-     with one picked the page reads the period whole, as before, and filters it here. */
   const isServerPaged = p.journal === '';
   const pagedQuery = useJournalEntriesGroupedPaged({ from: p.from, to: p.to, sourceType: p.sourceType, page: pageIndex, pageSize, q: requestTerm }, rangeOk && isServerPaged);
   const wholeQuery = useJournalEntriesGrouped({ from: p.from, to: p.to, sourceType: p.sourceType }, rangeOk && !isServerPaged);
@@ -209,9 +179,6 @@ export const JournalTab = () => {
     setSelectedId(askedId);
     setToOpen('');
   }, [askedId]);
-  /* A copy of an opened manual journal: the seed the draft form opens with,
-     and a fresh key so a second Copy starts a fresh form (docs/bugs/0920).
-     An EDIT carries the entry as well — the form then saves to it (docs/bugs/0932). */
   const [seed, setSeed] = useState<{ key: number; draft: DraftSeed; editing?: EditSeed } | null>(null);
 
   return (

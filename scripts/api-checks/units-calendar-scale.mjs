@@ -1,7 +1,3 @@
-// Read-only checks for the paged unit bookings, the building-scoped calendar and the portfolio/trend fields.
-// Works against any data set. Defaults match harness.mjs (npm run dev:os on :8788 with the smoke-test secret);
-// API_BASE and SESSION_SECRET point it at another local server, e.g. the real-sized import:
-//   API_BASE=http://127.0.0.1:8794 SESSION_SECRET=... node scripts/api-checks/units-calendar-scale.mjs
 import { createHmac } from 'node:crypto';
 import { check, done } from './harness.mjs';
 
@@ -18,7 +14,6 @@ async function get(path, role = 'management') {
   return { status: r.status, json: j, text: t };
 }
 
-// A unit with the most bookings, so paging has something to page.
 let r = await get('/api/properties');
 check('properties loads', r.status === 200 && r.json.units.length > 0, r.text.slice(0, 200));
 const units = r.json.units;
@@ -55,7 +50,6 @@ check('stays: unknown unit 404', (await get('/api/units/stays?unitId=nope')).sta
 const detail = await get(`/api/units/detail?unitId=${encodeURIComponent(unit)}`);
 check('detail: stays are current and upcoming only', detail.status === 200 && detail.json.stays.every(s => s.checkOut >= up.json.today), JSON.stringify(detail.json?.stays?.[0] ?? {}));
 
-// Calendar: the whole board, then one building.
 const from = up.json.today, to = new Date(Date.parse(from) + 29 * 864e5).toISOString().slice(0, 10);
 const all = await get(`/api/reservations/calendar?from=${from}&to=${to}`);
 check('calendar: buildings cover every unit', all.status === 200 && all.json.buildings.reduce((n, b) => n + b.units, 0) === all.json.units.length, all.text.slice(0, 200));
@@ -68,7 +62,6 @@ check('calendar: its bookings only', one.json.blocks.every(b => ids.has(b.unitId
 check('calendar: still lists every building', one.json.buildings.length === all.json.buildings.length, '');
 check('calendar: smaller answer for one building', one.text.length < all.text.length || all.json.buildings.length === 1, `${one.text.length} vs ${all.text.length}`);
 
-// Portfolio and trend fields the screens rely on.
 const pf = await get('/api/portfolio/performance');
 check('portfolio: rows carry nights and building', pf.status === 200 && typeof pf.json.days === 'number' && pf.json.rows.every(x => typeof x.nights === 'number' && x.propertyId), pf.text.slice(0, 200));
 const tr = await get('/api/dashboard/trend?range=12m');

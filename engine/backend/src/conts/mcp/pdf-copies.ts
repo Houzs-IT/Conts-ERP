@@ -1,18 +1,3 @@
-// Conts only (Dream Crafter AI Connector), PDF option (c), owner 13 Dec 2026: the engine draws document PDFs in the
-// browser (jsPDF), so the server cannot make one. Instead, every time the screen prints, saves or previews a document
-// PDF, it uploads that exact PDF in the background, and the connector returns the latest stored copy as the file itself.
-//
-// One copy per document (doc kind + number): a new print REPLACES the old one in storage, so the connector always
-// answers with the latest print and storage stays one file per document. Each copy records the document's version
-// (its updated_at) when it was drawn, who printed it, when, the company, the size and whether it may show cost.
-//
-// Both directions check the person through the document's OWN route (`open`). Uploading (independent review of
-// 8cbe2dde, blocker 3) also needs edit access to that document (what its Print button needs on the screen), a version
-// the server has seen (the updated_at the screen drew from, never newer than the server's), and the PDF must carry the
-// document's number; a refused upload leaves the previous copy as it was, and every kept copy is audited. Fetching
-// needs the copy's company among the person's companies and cost visibility when the copy may show cost (review 3).
-// Storage and the document route are behind PdfCopyStore / open, so the Carres engine plugs in its own.
-
 export type PdfCopyMeta = {
   docKind: string;
   docNumber: string;
@@ -26,13 +11,11 @@ export type PdfCopyMeta = {
 };
 
 export interface PdfCopyStore {
-  /** Replace the document's stored copy (bytes first, then the row, so a row never points at missing bytes). */
   put(meta: PdfCopyMeta, bytes: Uint8Array): Promise<void>;
   meta(docKind: string, docNumber: string): Promise<PdfCopyMeta | null>;
   bytes(meta: PdfCopyMeta): Promise<Uint8Array | null>;
 }
 
-/** The document as the person's own route opens it now, or why it cannot be opened. */
 export type Opened = { ok: true; kind: string; number: string; version: string | null } | { ok: false; status: number; reason: string };
 
 export const PDF_COPY_MAX_BYTES = 15 * 1024 * 1024;
@@ -40,7 +23,6 @@ export const PDF_COPY_MAX_BYTES = 15 * 1024 * 1024;
 /** Supplier-price documents: their PDF always shows cost, whatever the screen says. */
 const COST_PDF_KINDS = new Set(["purchase_order", "grn", "purchase_invoice"]);
 
-/** The document's version as its route returns it: updated_at on the record or its header. */
 export function docVersionOf(v: unknown): string | null {
   if (!v || typeof v !== "object") return null;
   const o = v as Record<string, unknown>;
@@ -53,18 +35,16 @@ export function docVersionOf(v: unknown): string | null {
   return null;
 }
 
-/** "13 Dec 2026, 4:05 pm" in Malaysia time (MYT, UTC+8). */
 export function mytTime(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
   return `${new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kuala_Lumpur", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true }).format(d)} MYT`;
 }
 
-const isPdf = (b: Uint8Array): boolean => b.length > 4 && b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46; // %PDF
+const isPdf = (b: Uint8Array): boolean => b.length > 4 && b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46;
 
 export type Accepted = { ok: true; meta: PdfCopyMeta } | { ok: false; status: number; reason: string };
 
-/** A PDF the screen just printed: stored as the document's latest copy when the person may open that document. */
 export async function acceptPdfCopy(x: {
   store: PdfCopyStore;
   open: (number: string) => Promise<Opened>;
@@ -73,12 +53,10 @@ export async function acceptPdfCopy(x: {
   mayPrint: (kind: string) => boolean | Promise<boolean>;
   number: string;
   bytes: Uint8Array;
-  /** The document's updated_at the screen drew the PDF from (null when the screen did not have one). */
   renderedVersion: string | null;
   person: { id: number; name: string };
   companyId: number | null;
   now: Date;
-  /** Writes the audit row of a kept copy. Must not throw. */
   audit: (meta: PdfCopyMeta) => Promise<void>;
 }): Promise<Accepted> {
   if (x.bytes.byteLength === 0 || x.bytes.byteLength > PDF_COPY_MAX_BYTES) return { ok: false, status: 413, reason: "The PDF is empty or over 15 MB." };
@@ -113,7 +91,6 @@ const latin1 = (b: Uint8Array): string => {
   return out;
 };
 
-/** Most inflated bytes read across one PDF's streams (a decompression bomb stops here, re-review of c86e7181). */
 export const INFLATE_BUDGET_BYTES = 30 * 1024 * 1024;
 
 /** The inflated bytes of one stream, at most `budget` of them: reading stops (and the stream is cancelled) the moment
@@ -158,11 +135,6 @@ const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 export const mentionsToken = (text: string, number: string): boolean =>
   new RegExp(`(?<![A-Za-z0-9_-])${escapeRe(number)}(?![A-Za-z0-9])`).test(text);
 
-/**
- * Whether the PDF carries the document number as a whole token: in its plain text or metadata (jsPDF writes text and
- * the document title uncompressed; the screen sets the title to the number), else inside its compressed streams (a
- * PDF merged with stored attachments). At most 200 streams and INFLATE_BUDGET_BYTES of inflated bytes are read.
- */
 export async function pdfMentions(bytes: Uint8Array, number: string, budget = INFLATE_BUDGET_BYTES): Promise<boolean> {
   const raw = latin1(bytes);
   if (mentionsToken(raw, number)) return true;
@@ -202,7 +174,6 @@ export const COPY_SCAN_CODE_REFUSED =
   "This document carries a driver scan code, so it is not shared with the AI app. Open it in Dream Crafter ERP.";
 export const COPY_COMPANY_REFUSED = "The stored PDF belongs to a company you do not have access to.";
 
-/** The latest stored PDF of a document, for a person who may open that document now and may see what it shows. */
 export async function servePdfCopy(x: {
   store: PdfCopyStore;
   open: (number: string) => Promise<Opened>;

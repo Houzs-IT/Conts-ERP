@@ -26,10 +26,6 @@ const TABS: { key: Tab; label: string }[] = [
   { key: 'outstanding', label: 'Outstanding' },
 ];
 
-/** Reviews (owner, 2 Nov 2026; Airbnb's way, 3 Nov 2026): the overall picture with a switch to see it by building or
- *  by unit; every review; every bad review (BAD_REVIEW_MAX stars or fewer); reviewing Airbnb guests; how each unit is
- *  rated by category and month; cleanliness by cleaner; and the finished reservations that have not left a review yet. The tab
- *  and every filter live in the address, so a link (from a unit page, a row in Overview) opens the same view. */
 export default function ReviewsPage() {
   const url = useUrlState();
   const { user } = useSession();
@@ -38,7 +34,6 @@ export default function ReviewsPage() {
   const tab: Tab = (TABS.some(t => t.key === raw) ? raw : 'overview') as Tab;
   const demoOn = useDemoOn();
   const [adding, setAdding] = useState(false);
-  // A new sample review shows on the next read of the list.
   const [round, setRound] = useState(0);
 
   return (
@@ -47,7 +42,6 @@ export default function ReviewsPage() {
         primary={demoOn ? <Button size="sm" variant="primary" icon={<Icon name="FlaskConical" size="sm" />} onClick={() => setAdding(true)}>Sample review</Button> : undefined} />
       {adding && <DemoReviewModal onClose={() => setAdding(false)} onSaved={() => { setAdding(false); setRound(n => n + 1); url.set({ tab: 'all' }); }} />}
       <TabBar id="reviews" label="Reviews views" tabs={TABS} value={tab}
-        // Drill-down filters carry across tabs (a unit picked in Overview stays picked); the list's own ones do not.
         onChange={k => url.set({ tab: k === 'overview' ? null : k, page: null, rating: null, reply: null, window: null, from: null, to: null, q: null, matched: null, hidden: null, tag: null, lowClean: null, cleaner: null, gview: null, months: null })} />
       <div key={round} id={panelId('reviews')} role="tabpanel" className="flex flex-col gap-4 min-w-0">
         {tab === 'overview' && <ReviewsOverview />}

@@ -3,10 +3,6 @@ import { requireSession, isFieldRole } from '../../../../_lib/auth';
 import { hasOfficeReason } from '../../../../_lib/maintenance';
 import { releaseRepairBlocks } from '../../../../_lib/repairBlocks';
 
-/** POST /api/maintenance/issues/:id/no-job — the office closes a report waiting for it (Maintenance > Waiting for office,
- *  migration 0462) because nothing needs doing. The report is finished with no cost, and keeps its reason, photos and
- *  history, so it reads "No job needed" under Done and History; Reopen puts it back on the office's list. Only a report
- *  still waiting: one the office made a job, or named someone for, is closed as a job. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -21,7 +17,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   if (!cur.office_reason) return fail('CONFLICT', 'Only a report waiting for the office can be closed with no job. Close a job with Mark done.', 409);
 
   const now = nowIso();
-  // Only while it still waits: a second office person who made it a job a moment ago wins.
   const closed = await one<{ id: string }>(env, `UPDATE maintenance_issues SET state = 'resolved', resolved_at = ?, blocks_unit = 0, updated_at = ?
     WHERE id = ? AND state != 'resolved' AND office_reason IS NOT NULL RETURNING id`, now, now, id);
   if (!closed) return fail('CONFLICT', 'That report changed while you looked at it. Refresh the job.', 409);
@@ -31,7 +26,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   }
   await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'maintenance.no_job', entityTable: 'maintenance_issues', entityId: id,
     before: { state: cur.state }, after: { state: 'resolved' } });
-  // Nights blocked for it are given back, as when a job is closed.
   await releaseRepairBlocks(env, [id], { id: session.userId, label: session.fullName });
   return json({ ok: true, state: 'resolved' });
 };

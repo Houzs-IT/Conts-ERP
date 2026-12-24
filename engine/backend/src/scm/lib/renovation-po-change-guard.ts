@@ -6,7 +6,6 @@ export const VO_CHANGE_WAITING = 'po_change_waiting';
 
 const refusal = (message: string) => ({ error: VO_CHANGE_WAITING, message });
 
-/** The refusal when a VO's PO change is still waiting on any of these PO lines, else null. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- called from routes with differently typed clients
 export async function voChangeWaiting(sb: any, poItemIds: ReadonlyArray<string | null | undefined>): Promise<{ error: string; message: string } | null> {
   const ids = [...new Set(poItemIds.filter((x): x is string => !!x))];

@@ -1,38 +1,3 @@
-// /sales-invoices — we bill the customer (B2B sales side).
-//
-// Ported from 2990's apps/api/src/routes/sales-invoices.ts. A faithful clone of
-// the Delivery Order API (delivery-orders-mfg.ts), itself a Sales Order clone:
-// editable SO-style header, line-item CRUD, a payments ledger, a recomputeTotals
-// rollup, plus a convert-from-DO that copies a Delivery Order's header + all line
-// items (with variants + prices) into a new invoice.
-//
-// REVENUE: a Sales Invoice records revenue the moment it is created/confirmed.
-// The POST handler calls the shared idempotent poster (post-si-revenue) which
-// writes Dr 1100 (AR) / Cr 4000 (Sales Revenue) = total_sen into
-// journal_entries + journal_entry_lines, keyed on (source_type='SI',
-// source_doc_no=invoice_number) so it can never double-post. Posting failures
-// never roll back the invoice (audit-DLQ pattern).
-//
-// ISSUED = FROZEN: this is the ONE document that leaves the building, so once it
-// is issued (any status but DRAFT — see isIssuedSi) its money and identity stop
-// being writable: line items are frozen wholesale, and the header freezes
-// invoice_date / currency / debtor_name / debtor_code (SI_ISSUED_FROZEN_FIELDS)
-// while every neutral field stays editable. The correction path is cancel → fix
-// → reopen, which already re-derives revenue, credit and paid status. Without
-// this gate a PAID invoice could be re-priced under a customer holding the PDF,
-// and moving an issued invoice's date stranded its JE in the original period
-// (post-si-revenue fixes entry_date from invoice_date; resyncSiRevenue compares
-// only the total). The resync's void+repost is the owner's 2026-06-01 ruling and
-// is CORRECT — the bug was the missing gate in front of it, not the mechanic.
-//
-// Houzs adaptation: same plumbing as the sibling SCM routes — supabaseAuth bridge
-// + scm-scoped service client via c.get('supabase'). Imports repointed from
-// @2990s/shared → ../shared. NOTE: GL posting needs scm.accounts seeded with at
-// least codes 1100 / 4000; customer-credit + payment paths need the two tables
-// in scripts/scm-schema/0103-0110-si-payments-and-credits.sql applied.
-//
-// Mounted at '/sales-invoices' in scm/index.ts.
-
 import { readStatusMoney } from '../lib/status-money';
 import { lineDiscountShare } from '../shared/line-discount-share';
 import { Hono } from 'hono';
@@ -85,8 +50,6 @@ import { withSoRefDocNos } from '../lib/so-ref-search';
 import { dbWriteFailure } from '../lib/pg-rule-error';
 import { readDistinctCustomerNames } from '../lib/customer-names';
 
-/* ERP -> AutoCount Sales Invoice edit. AutoCount calls it IV
-   (AcSyncService.cs:443). See queueAcDoEdit for the shape. */
 async function queueAcSiEdit(c: any, id: string, retire: AcRetiredLine[] = [], newLineIds: string[] = []): Promise<void> {  // newLineIds: docs/bugs/0588
   await enqueueEdit(c.get('supabase'), {
     companyId: activeCompanyId(c),
@@ -100,34 +63,6 @@ async function queueAcSiEdit(c: any, id: string, retire: AcRetiredLine[] = [], n
 export const salesInvoices = new Hono<{ Bindings: Env; Variables: Variables }>();
 salesInvoices.use('*', supabaseAuth);
 
-/* ── Audit trail (migration 0139 / lib/entity-audit) ───────────────────────────
-   The action vocabulary is the shared six. How this module maps onto it:
-     POST   — the invoice leaves DRAFT and revenue is posted to AR/GL.
-     CANCEL — the status flips to CANCELLED (the document event).
-     REVERSE— the AR/GL contra that follows a cancel (the LEDGER event). A
-              separate row from the CANCEL for the same reason payment-vouchers
-              keeps them apart: a cancel whose reversal FAILED must be
-              distinguishable from one whose reversal landed.
-     UPDATE — header edits, payments, and every other status transition.
-   No DELETE: this module never hard-deletes an invoice. */
-
-/* CREATE was added after the header/status/payment pass. Two things about it:
-
-   It is recorded LATE — after the line insert and its compensating delete. Both
-   create paths write the header first and delete it again if the lines fail, so
-   a CREATE row emitted at insert time would describe an invoice that never
-   existed and whose number was never used. recordSiCreate re-reads the persisted
-   row rather than echoing the request body, which makes that ordering
-   self-enforcing: a rolled-back header reads back as nothing and no row is
-   written at all.
-
-   It is recorded ONCE, before the branch that returns early for a DRAFT. The
-   revenue post and the customer-credit auto-apply that follow are best-effort
-   and never delete the header, so every remaining exit is a success — a second
-   call on the non-draft path would be a duplicate, not extra coverage. */
-
-/* The auditable header fields, camel (API) -> snake (column). Money is recorded
-   as the INTEGER SEN it is stored as, never a formatted amount. */
 const SI_AUDIT_FIELDS: Array<[string, string]> = [
   ['debtorCode', 'debtor_code'], ['debtorName', 'debtor_name'], ['agent', 'agent'],
   ['salesLocation', 'sales_location'], ['ref', 'ref'], ['poDocNo', 'po_doc_no'],
@@ -146,20 +81,9 @@ const SI_AUDIT_FIELDS: Array<[string, string]> = [
   ['emergencyContactRelationship', 'emergency_contact_relationship'],
 ];
 
-/* The BEFORE half of every from->to pair the header PATCH records, plus the
-   identity columns the audit row itself needs. */
 const SI_AUDIT_SELECT =
   `id, invoice_number, status, company_id, ${SI_AUDIT_FIELDS.map(([, snake]) => snake).join(', ')}`;
 
-/* The auditable LINE fields + the select that reads them back live in
-   lib/entity-audit-fields (imported above), not here: the camelCase half is what
-   AUDIT_FINANCE_FIELDS gates on, and a route file cannot be imported into a test
-   without dragging Hono and the auth middleware along. See that file's header. */
-
-/* The invoice's identity for an audit row written from a LINE handler, which has
-   the line in hand but not the parent. Best-effort by design: the writer is
-   fail-open, so an unresolved doc number costs the row its human key and nothing
-   else. */
 async function loadSiAuditMeta(
   sb: Variables['supabase'],
   siId: string,
@@ -174,13 +98,6 @@ async function loadSiAuditMeta(
   }
 }
 
-/* recordSiCreate, recomputeTotals, buildItemRow and migratedRefusalForDeliveries
-   live in lib/si-from-do.ts since docs/bugs/0830 — the from-DO conversion runs
-   with no request context from the delivery reconciler, and a lib may not
-   import a route. */
-
-/* Full SI header — lives with the list's filter (lib/si-list-read.ts), which
-   the list and its two exports share. */
 const HEADER = SI_HEADER_COLS;
 
 /* FINANCE-GATED header keys — cost / margin / per-category revenue+cost
@@ -194,8 +111,6 @@ const SI_FINANCE_KEYS = [
   'total_cost_sen', 'total_margin_sen', 'margin_pct_basis',
 ] as const;
 
-/* Strip the finance keys from every row in place unless the caller may see
-   finance. Applied to both the legacy and paginated list responses. */
 export function gateSiFinance(rows: unknown, showFinance: boolean): void {
   if (showFinance || !Array.isArray(rows)) return;
   for (const r of rows) {
@@ -230,31 +145,6 @@ const nextNum = async (sb: any, c: any): Promise<string> => nextSiNumber(sb, com
 
 
 
-/* FIX 3's shadow check now lives in unlinked-line-edit-guard (siShadowRefusal),
-   shared with the line PATCH that had no check at all. */
-
-/* ── Invoice price vs the AGREED ORDER price — WARN, never block ───────────
-   Nothing downstream of the SO compares the two. The happy path is already
-   anchored (a from-DO SI line copies its price from the DO line at /from-dos,
-   which copied it from the SO at delivery-orders-mfg.ts:2867), so this is
-   structurally silent there. It fires on the case that has nothing catching it
-   today: a clerk hand-editing a price on the create form for goods whose price
-   was agreed months ago upstream.
-
-   WARN, NEVER REJECT. The owner ruled (Commander 2026-05-29,
-   mfg-pricing-recompute.ts:337-344) that the selling price is operator-authored
-   and NOT computed — a hard block would overrule him on his own document. Note
-   what the anchor is: the SO's 0.5% honest-pricing gate compares a client price
-   against a COMPUTED price, and per that same ruling there IS no computed
-   selling figure to compare to here. So the anchor is the price the customer
-   already agreed to. Same 0.5% threshold as the SO gate, so the number means
-   one thing system-wide.
-
-   Only a DO-LINKED line has an anchor. A genuinely-new manual line is silently
-   fine — the owner's ruling is that an SI MAY carry direct/standalone lines, and
-   an unlinked line has no agreed price to drift from. Discount is deliberately
-   NOT compared: a goodwill discount granted at invoice time is legitimate and
-   would false-positive constantly. One query, and only when linked lines exist. */
 const SI_PRICE_DRIFT_THRESHOLD = 0.005;
 
 type SiPriceWarning = { itemCode: string; invoicedSen: number; orderedSen: number };
@@ -287,11 +177,6 @@ async function siPriceDriftWarnings(
   return out;
 }
 
-/* One plain sentence an operator can act on. Built server-side so EVERY caller
-   gets the warning in words — the un-repointed 2990 POS/admin app consumes these
-   same APIs and cannot be taught to compose this. fmtRM is the system-wide sole
-   money formatter (shared/format.ts); whole-ringgit is fine because anything
-   under the 0.5% gate is invisible at that precision anyway. */
 function siPriceWarningMessage(warnings: SiPriceWarning[]): string {
   const parts = warnings.map(
     (w) => `${w.itemCode} is invoiced at ${fmtSen(w.invoicedSen)} but the order price is ${fmtSen(w.orderedSen)}`,
@@ -299,17 +184,11 @@ function siPriceWarningMessage(warnings: SiPriceWarning[]): string {
   return `${parts.join('; ')}. Check the price before sending this invoice.`;
 }
 
-/* Attach the warning to a success response. Adds NOTHING when there is no drift,
-   so the response stays byte-identical on the happy path and no existing
-   consumer sees a new key it did not ask for. */
 function withPriceWarnings<T extends object>(res: T, warnings: SiPriceWarning[]) {
   return warnings.length === 0
     ? res
     : { ...res, priceWarnings: warnings, priceWarningMessage: siPriceWarningMessage(warnings) };
 }
-
-/* The tab buckets live in lib/si-status-buckets.ts (moved 2026-09-15 with the
-   list filter, for the exports). */
 
 /* ── Canonical SI status set + legal /status transitions (fix/si-cancel-revenue-qty) ──
    The PATCH /:id/status write path persists ONLY the canonical UPPER-CASE values
@@ -412,17 +291,6 @@ function siTransitionReject(prev: string, next: string): string {
   return `An invoice cannot move from ${prev} to ${next}.`;
 }
 
-// ── List ────────────────────────────────────────────────────────────────
-/* Source PO(s) for a page of Sales Invoices (owner 2026-07-31). An SI is born
-   FROM a Delivery Order, so the useful cross-doc anchor is which PO the shipped-
-   then-invoiced goods actually came from — the durable batch_no = source-PO hard
-   link on the SI's DO's OUT movements, NOT an Assigned SO. An SI with no
-   delivery_order_id (manual invoice) gets an empty list.
-   2026-08-02 (header ≡ ∪(lines), same defect class as 2990-DO-2607-017): the
-   cell is the union of the SI'S OWN LINES' traces (each line matched into its
-   DO's ledger buckets — the exact per-line rule the SI detail applies), never
-   the DO's raw byDo rollup, which surfaced orphan ledger buckets as phantom
-   chips and could also include DO lines this SI never invoiced. */
 export async function stampSourcePos(sb: any, rows: unknown): Promise<void> {
   if (!Array.isArray(rows) || rows.length === 0) return;
   const list = rows as Array<Record<string, unknown>>;
@@ -436,16 +304,10 @@ export async function stampSourcePos(sb: any, rows: unknown): Promise<void> {
   for (const r of list) {
     const trace = bySi.get((r.id as string | null) ?? '');
     r.source_pos = trace?.pos ?? [];
-    // Shipped (at least partly) from a PO-less stock ADJUSTMENT lot — the UI
-    // renders "STOCK ADJ" instead of a blank cell (owner: never a dash on
-    // delivered goods).
     r.source_adj = (trace?.adjQty ?? 0) > 0;
   }
 }
 
-/* The Customer Name funnel's choices on the SI list (audit 20 Nov 2026): the invoices' own distinct names, under the
-   list's company and sales scope, one column. It used to borrow the SO customer directory, which reads every SO with
-   its totals. Static path, so registered before /:id. */
 salesInvoices.get('/customer-names', async (c) => {
   const sb = c.get('supabase');
   const scopeIds = await resolveSalesScopeIds(sb, c.env, c.get('houzsUser')?.id, canViewAllSales(c));
@@ -465,20 +327,14 @@ salesInvoices.get('/', async (c) => {
   // Pass the REAL Houzs user id, NOT user.id (bridge-pinned staff uuid — was the non-admin 500).
   const scopeIds = await resolveSalesScopeIds(sb, c.env, c.get('houzsUser')?.id, canViewAllSales(c));
 
-  /* Opt-in server-side pagination + search + sort + status-counts (mirrors the
-     SO list in mfg-sales-orders.ts). The PRESENCE of `page` switches paging on;
-     when it is absent/empty the query below is BYTE-IDENTICAL to the historical
-     behavior (order invoice_date desc, limit 500, status param, scope + company,
-     `{ salesInvoices }` shape). */
   const pageRaw = c.req.query('page');
   const paginate = pageRaw !== undefined && pageRaw !== '';
 
   if (!paginate) {
-    /* --- LEGACY PATH (unchanged) --- */
     let q = sb.from('sales_invoices').select(HEADER).order('invoice_date', { ascending: false }).limit(500);
     if (scopeIds) q = q.in('salesperson_id', scopeIds);
     const status = c.req.query('status'); if (status) q = q.eq('status', status);
-    q = scopeToCompany(q, c); // multi-company: isolate to the active company
+    q = scopeToCompany(q, c);
     const { data, error } = await q;
     if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
     await stampSoDates(sb, data);
@@ -489,14 +345,10 @@ salesInvoices.get('/', async (c) => {
     return c.json({ salesInvoices: data ?? [] });
   }
 
-  /* --- PAGINATED PATH (opt-in via `page`) --- */
   const page = Math.max(0, Math.trunc(Number(pageRaw)) || 0);
   const psRaw = Number(c.req.query('pageSize'));
   const pageSize = Number.isFinite(psRaw) && psRaw > 0 ? Math.min(100, Math.max(1, Math.trunc(psRaw))) : 50;
 
-  /* Sales scope + tab + company + search + date range + sort: the SAME read the
-     two exports build (lib/si-list-read.ts), so an export can never match
-     different invoices than the tab it was pressed on. */
   const filters = await withSoRefDocNos(sb, c, readSiListFilters((k) => c.req.query(k)));
   let q = orderSiList(filterSiList(sb.from('sales_invoices').select(SI_LIST_SELECT, { count: 'exact' }), filters, c, scopeIds), filters.sort);
   q = q.range(page * pageSize, page * pageSize + pageSize - 1);
@@ -504,16 +356,12 @@ salesInvoices.get('/', async (c) => {
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   const total = count ?? (data?.length ?? 0);
 
-  /* Status counts mirror the FE filter-pill buckets (draft / sent / partial / paid /
-     cancelled) over the SAME scope + company filters but WITHOUT status /
-     search / pagination. */
   const countBase = () => {
     let cq = sb.from('sales_invoices').select('*', { count: 'exact', head: true });
     if (scopeIds) cq = cq.in('salesperson_id', scopeIds);
     cq = scopeToCompany(cq, c);
     return cq;
   };
-  /* Each tab's money over the same filters (TODO item 5). */
   const moneyProm = readStatusMoney((sel) => {
     let mq = sb.from('sales_invoices').select(sel);
     if (scopeIds) mq = mq.in('salesperson_id', scopeIds);
@@ -527,7 +375,6 @@ salesInvoices.get('/', async (c) => {
     countBase().in('status', SI_STATUS_BUCKETS.paid),
     countBase().in('status', SI_STATUS_BUCKETS.cancelled),
   ]);
-  // A count that could not be READ is reported, never served as 0; an empty bucket still answers 0 (lib/status-counts.ts).
   const counted = readStatusCounts({ all: allC, draft: draftC, sent: sentC, partial: partialC, paid: paidC, cancelled: cancelledC });
   if (!counted.ok) return c.json({ error: 'status_counts_failed', reason: counted.reason }, 500);
   const statusCounts = counted.counts;
@@ -539,21 +386,13 @@ salesInvoices.get('/', async (c) => {
   await stampOrderDeposit(sb, data, activeCompanyId(c) ?? null);
   await stampBillsFor(sb, data);
   gateSiFinance(data, canViewScmFinance(c));
-  /* The page's LINES, in AutoCount's spelling — the same attach the export
-     uses (lib/si-export-rows.ts), so a line column shows on screen exactly
-     what the file holds. The legacy unpaged path does not carry them: its
-     callers never render a line column. */
   const withLines = await attachSiLines(sb, c, (data ?? []) as Array<{ id: string } & Record<string, unknown>>);
   if (withLines.error !== null) return c.json({ error: 'lines_read_failed', reason: withLines.error }, 500);
   return c.json({ salesInvoices: withLines.rows, total, page, pageSize, statusCounts, statusMoneySen });
 });
 
-// ── Invoiceable DO lines (line-level partial-invoice picker) ──────────────
-/* STATIC path MUST be registered BEFORE the `/:id` param route below. */
 salesInvoices.get('/invoiceable-do-lines', async (c) => {
   const sb = c.get('supabase');
-  // Company scope (owner 2026-08-10 audit) — without it the no-doIds path
-  // enumerated every company's delivery orders into this picker.
   const candidates = await resolveCandidateDoIds(sb, c.req.query('doIds'), activeCompanyId(c), 'invoiceable');
   // NOT `{ lines: [] }` — an empty picker claims every delivered line is already
   // invoiced, and a failed read may not make that claim. Refuse to render.
@@ -562,20 +401,16 @@ salesInvoices.get('/invoiceable-do-lines', async (c) => {
   const remaining = await doLineRemaining(sb, candidates.doIds, 'invoiceable');
   if (!remaining.ok) return c.json({ error: 'load_failed', reason: remaining.reason }, 500);
   const lines = [...remaining.lines.values()].filter((l) => l.remaining > 0);
-  // The DO's order reference, for the picker's search (owner 2026-09-25).
   await stampDoLineSoRefs(sb, lines, (q) => scopeToCompany(q, c), 'invoiceable-do-lines');
   return c.json({ lines });
 });
 
-// ── Detail ──────────────────────────────────────────────────────────────
 salesInvoices.get('/:id', async (c) => {
   const sb = c.get('supabase');
   const resolved = await resolveDocId(SALES_INVOICE_DOC, c.req.param('id'), (q) => scopeToCompany(q, c), sb);
   if (!resolved.ok) return c.json(resolved.body, resolved.status);
   const id = resolved.id;
   const [h, i] = await Promise.all([
-    // Company-scoped (owner 2026-08-10 audit) — a bare uuid must not read
-    // another company's invoice.
     scopeToCompany(sb.from('sales_invoices').select(HEADER), c).eq('id', id).maybeSingle(),
     sb.from('sales_invoice_items').select(ITEM).eq('sales_invoice_id', id)
       .order('line_no', { ascending: true, nullsFirst: false })
@@ -607,10 +442,6 @@ salesInvoices.get('/:id', async (c) => {
       for (const k of SO_ITEM_FINANCE_KEYS) delete it[k];
     }
   }
-  /* Per-line Source PO (owner 2026-07-31): the SI's goods came FROM a Delivery
-     Order — show which PO they were procured on (batch_no = source PO), matched
-     by the SAME (item_code, variant_key) bucket the DO shipped them under.
-     Resolved from the SI's DO ledger; a manual SI with no DO gets a dash. */
   {
     const doId = (h.data as { delivery_order_id?: string | null }).delivery_order_id ?? null;
     const bySku = doId ? await resolveDoLineSources(sb, doId) : new Map<string, { pos: string[]; adjQty: number }>();
@@ -624,9 +455,7 @@ salesInvoices.get('/:id', async (c) => {
       it.source_adj = (trace?.adjQty ?? 0) > 0;
     }
   }
-  await stampDoNumber(sb, [h.data]);  // else the page prints a uuid — docs/bugs/0526
-  // Stamp each line's supplier fabric code so the on-screen line reads
-  // "BF-01 (PC151-01)" (owner 2026-07-24). ONE batched query; fail-soft.
+  await stampDoNumber(sb, [h.data]);
   await enrichLinesWithFabricSupplierCode(sb, c, items);
   /* The deposit taken on the ORDER this invoice came from (lib/si-order-deposit).
      Served BESIDE paid_sen, never folded into it: the two are different money
@@ -650,14 +479,8 @@ salesInvoices.get('/:id', async (c) => {
      deposit, which renders the LARGER outstanding. */
   (h.data as unknown as Record<string, unknown>).so_deposit_applied_sen =
     dep.ok ? (dep.deposit?.applied_sen ?? 0) : null;
-  /* The customers' credit notes knocked off it, the list rows' own key (si-credit-notes.ts); null = unread. */
   (h.data as unknown as Record<string, unknown>).credit_notes_sen =
     await siCreditNotesSen(sb, (h.data as { company_id?: number | null }).company_id ?? activeCompanyId(c) ?? null, id);
-  /* Every sum received towards this invoice — the order's rows and its own —
-     for the printed "Payments received" list (lib/si-receipts, ported from
-     Houzs: the print called all of it "Deposit"). Stamped on the header so
-     every print path that fetched this detail carries it. A read that fails
-     leaves it null and the print says one line per document. */
   {
     const { data: own, error: ownErr } = await scopeToCompany(
       sb.from('sales_invoice_payments').select('paid_at, method, amount_sen, created_at').eq('sales_invoice_id', id), c,
@@ -674,8 +497,6 @@ salesInvoices.get('/:id', async (c) => {
   });
 });
 
-// ── Create ──────────────────────────────────────────────────────────────
-// Exported for the tests: supabaseAuth cannot run in the vitest harness.
 export const createSalesInvoiceHandler = async (c: Context<{ Bindings: Env; Variables: Variables }>) => {
   let body: Record<string, unknown>;
   try { body = (await c.req.json()) as Record<string, unknown>; } catch { return c.json({ error: 'invalid_json' }, 400); }
@@ -709,9 +530,6 @@ export const createSalesInvoiceHandler = async (c: Context<{ Bindings: Env; Vari
     if (mig.refusal) return c.json(mig.refusal, 409);
   }
 
-  /* FIX 3 — this SI declares a source DO, so its DO-derived lines must stay
-     linked. Block any unlinked line that shadows a still-Pending DO line (dropping
-     the link would let the same delivered goods be invoiced twice). */
   {
     const fromDoId = (body.deliveryOrderId as string | undefined) ?? null;
     if (fromDoId) {
@@ -771,10 +589,6 @@ export const createSalesInvoiceHandler = async (c: Context<{ Bindings: Env; Vari
     }
   }
 
-  /* Price-vs-order drift — a WARNING carried back in the response, NEVER a
-     rejection (see siPriceDriftWarnings). Computed here so the operator hears
-     about a fat-fingered price on the same round-trip that creates the invoice,
-     while it is still a draft they can fix. */
   const priceWarnings = await siPriceDriftWarnings(sb, items);
 
   const phoneRaw = (body.phone as string | undefined) ?? null;
@@ -790,7 +604,7 @@ export const createSalesInvoiceHandler = async (c: Context<{ Bindings: Env; Vari
   const { data: header, error: hErr } = await insertWithDocNoRetry<{ id: string; invoice_number: string; debtor_code: string | null; debtor_name: string | null; total_sen: number | null; paid_sen: number | null }>(
     () => nextNum(sb, c),
     (invoiceNumber) => sb.from('sales_invoices').insert({
-    company_id: activeCompanyId(c), // multi-company: stamp the active company
+    company_id: activeCompanyId(c),
     invoice_number: invoiceNumber,
     so_doc_no: (body.soDocNo as string) ?? null,
     delivery_order_id: (body.deliveryOrderId as string) ?? null,
@@ -839,7 +653,6 @@ export const createSalesInvoiceHandler = async (c: Context<{ Bindings: Env; Vari
     const { error: iErr } = await sb.from('sales_invoice_items').insert(stampCompany(rows, c));
     if (iErr) {
       await sb.from('sales_invoices').delete().eq('id', h.id);
-      // HC-0004: the DB cap (migration 0273) refused a line past its DO line.
       if (isDoLineOverInvoiced(iErr)) return c.json({ error: 'race_conflict', message: 'Another operator just invoiced overlapping qty from this Delivery Order. Refresh and try again.', reason: iErr.message }, 409);
       return c.json({ error: 'items_insert_failed', reason: iErr.message }, 500);
     }
@@ -859,8 +672,6 @@ export const createSalesInvoiceHandler = async (c: Context<{ Bindings: Env; Vari
       .filter((x): x is string => !!x);
     if (pickedDoItemIds.length > 0) {
       const recheck = await doRemainingByItemId(sb, pickedDoItemIds, 'invoiceable');
-      /* Recheck unreadable -> roll back, and never under the race message.
-         lib/do-line-remaining.ts's header argues the trade-off in full. */
       if (!recheck.ok) {
         await sb.from('sales_invoice_items').delete().eq('sales_invoice_id', h.id);
         await sb.from('sales_invoices').delete().eq('id', h.id);
@@ -868,8 +679,6 @@ export const createSalesInvoiceHandler = async (c: Context<{ Bindings: Env; Vari
       }
       const over = findOverInvoicedDoItems(pickedDoItemIds, recheck.remaining);
       if (over.length > 0) {
-        // Undo: lines then header. Nothing else has happened yet — revenue is
-        // posted further down, so there is no ledger entry to reverse.
         await sb.from('sales_invoice_items').delete().eq('sales_invoice_id', h.id);
         await sb.from('sales_invoices').delete().eq('id', h.id);
         return c.json({
@@ -883,19 +692,8 @@ export const createSalesInvoiceHandler = async (c: Context<{ Bindings: Env; Vari
     await recomputeTotals(sb, h.id);
   }
 
-  /* The invoice has survived the only branch that could undo it. Everything
-     below (revenue post, credit auto-apply) is best-effort and never deletes the
-     header, so from here every exit is a success and this CREATE row is true.
-     Written before the DRAFT early-return so both statuses record exactly one. */
   await recordSiCreate(sb, c.get('houzsUser'), activeCompanyId(c), h.id, items.length);
 
-  /* ERP -> AutoCount DO->Invoice, or a written-down reason why not. This used
-     to be an unconditional recordParentlessCreate claiming "no source Delivery
-     Order" — a fact it never checked, while this very handler accepts
-     `deliveryOrderId` and a per-line `doItemId` and the desktop from-DO flow
-     sends both. lib/si-autocount-source decides it from what was WRITTEN.
-     Placed BEFORE the DRAFT early return so a draft and a posted invoice each
-     record exactly one row, in step with recordSiCreate directly above. */
   await recordSiAutoCountSource(sb, {
     companyId: activeCompanyId(c),
     invoiceId: h.id,
@@ -903,13 +701,10 @@ export const createSalesInvoiceHandler = async (c: Context<{ Bindings: Env; Vari
     createdBy: c.get('houzsUser')?.id ?? null,
   });
 
-  /* LEAK GUARD (DRAFT) — a DRAFT SI must NOT post AR/GL revenue nor auto-apply
-     customer credit. Both happen on confirm (PATCH /:id/status DRAFT→SENT). */
   if (isDraft) {
     return c.json(withPriceWarnings({ id: h.id, invoiceNumber: h.invoice_number, revenue: { posted: false, status: 'draft' }, creditApplied: 0 }, priceWarnings), 201);
   }
 
-  /* REVENUE — record it now. Idempotent + best-effort. */
   let revenue: { posted: boolean; jeNo?: string; status: string; reason?: string } = { posted: false, status: 'skipped' };
   const post = await postSiRevenue(sb, h.invoice_number);
   if (post.ok) {
@@ -926,7 +721,6 @@ export const createSalesInvoiceHandler = async (c: Context<{ Bindings: Env; Vari
     }
   }
 
-  /* Edge #11 — auto-apply existing customer credit balance toward this new SI. */
   let creditApplied = 0;
   if (h.debtor_code) {
     try {
@@ -954,16 +748,10 @@ export const createSalesInvoiceHandler = async (c: Context<{ Bindings: Env; Vari
 };
 salesInvoices.post('/', createSalesInvoiceHandler);
 
-/* ── Convert picked DO LINES (partial qty) → ONE Sales Invoice ───────────── */
-// Exported for the scope tests: supabaseAuth cannot run in the vitest harness.
 export const createSalesInvoiceFromDoLinesHandler = async (c: Context<{ Bindings: Env; Variables: Variables }>) => {
   const sb = c.get('supabase'); const user = c.get('user');
   let body: { picks?: Array<{ doItemId?: string; qty?: number }>; asDraft?: unknown };
   try { body = (await c.req.json()) as typeof body; } catch { return c.json({ error: 'invalid_json' }, 400); }
-  /* The conversion itself is lib/si-from-do (docs/bugs/0830): the same core
-     the delivery reconciler runs with no request to hand. This door only
-     resolves the caller — company, prefix, user, actor — and returns the
-     outcome the core shaped. DRAFT flow stays opt-in, identical to POST /. */
   const r = await createSalesInvoiceFromDoLines(sb, {
     companyId: activeCompanyId(c) ?? null,
     docPrefix: companyDocPrefix(c),
@@ -976,8 +764,6 @@ export const createSalesInvoiceFromDoLinesHandler = async (c: Context<{ Bindings
 };
 salesInvoices.post('/from-dos', createSalesInvoiceFromDoLinesHandler);
 
-/* ── Append a Delivery Order's lines into an EXISTING invoice ────────────── */
-// Exported for the scope tests: supabaseAuth cannot run in the vitest harness.
 export const appendDoLinesToSalesInvoiceHandler = async (c: any) => {
   const sb = c.get('supabase'); const id = c.req.param('id'); const doId = c.req.param('doId');
 
@@ -998,29 +784,17 @@ export const appendDoLinesToSalesInvoiceHandler = async (c: any) => {
     return c.json({ error: 'invoice_issued', message: SI_ISSUED_LINE_MESSAGE }, 409);
   }
 
-  /* SOURCE LOAD, SCOPED — the PARTIAL form of the same DO -> SI conversion as
-     POST /from-dos: a second delivery folded into an existing invoice. doId is a
-     URL param, so this read is where it enters; another company's DO resolves to
-     NO ROW and falls out at `delivery_order_not_found`. With the destination
-     invoice scoped above, both ends are closed by construction. THE COST is the
-     message, as on every other converted source load. */
   const { data: doHeader } = await scopeToCompany(sb.from('delivery_orders')
     .select('id, status, do_number, company_id').eq('id', doId), c).maybeSingle();
   if (!doHeader) return c.json({ error: 'delivery_order_not_found' }, 404);
   const bad = siTransferRefusal((doHeader as { status: string }).status); if (bad) return c.json(bad, 409);
 
-  /* Same refusal as /from-dos: a delivery carried over from AutoCount is
-     invoiced by the migrated-invoice converter, never appended by hand. This
-     endpoint serves API callers only (the UI button was retired), which is
-     exactly why the rule has to be spelled out here rather than assumed to be
-     unreachable. */
   {
     const mig = await migratedRefusalForDeliveries(sb, { doIds: [doId] });
     if (!mig.ok) return c.json({ error: 'load_failed', reason: mig.reason }, 500);
     if (mig.refusal) return c.json(mig.refusal, 409);
   }
 
-  // LINE-level half of the same source document, under the same predicate.
   const { data: doItems, error: doItemsErr } = await scopeToCompany(sb.from('delivery_order_items').select(
     'id, item_code, item_group, description, description2, uom, qty, ' +
     'unit_price_sen, discount_sen, unit_cost_sen, variants, notes, line_delivery_date, ' +
@@ -1048,7 +822,6 @@ export const appendDoLinesToSalesInvoiceHandler = async (c: any) => {
   const baseLineNo = typeof (maxNoRow as { line_no?: number | null } | null)?.line_no === 'number'
     ? (maxNoRow as { line_no: number }).line_no + 1
     : null;
-  // Conts C6: a copied line's code must still be in Products.
   const unknownCodes = await unknownProductCodeRefusal(sb, doLines.map((it) => ({ code: it.item_code })), activeCompanyId(c));
   if (unknownCodes) return c.json(unknownCodes, 409);
   const rows = doLines
@@ -1086,10 +859,6 @@ export const appendDoLinesToSalesInvoiceHandler = async (c: any) => {
   await recomputeTotals(sb, id);
   await recomputePaid(sb, id);
 
-  /* UPDATE on the INVOICE — this appends lines to a document that already
-     exists. One row for the batch, not one per line: the operator performed one
-     act. The per-line detail is the item codes in the note; a reader who needs
-     the amounts has the invoice's own lines. */
   {
     const meta = await loadSiAuditMeta(sb, id);
     await recordEntityAudit(sb, {
@@ -1106,27 +875,14 @@ export const appendDoLinesToSalesInvoiceHandler = async (c: any) => {
       ]),
     });
   }
-  /* LEAK GUARD (DRAFT) — appending DO lines to a DRAFT invoice must NOT post
-     AR/GL revenue. Posting happens once, on confirm. */
   if ((si as { status: string }).status !== 'DRAFT') {
     await postSiRevenue(sb, (si as { invoice_number: string }).invoice_number);
   }
-  /* ERP -> AutoCount edit. This is AutoCount's PARTIAL TRANSFER — a second (or
-     third) delivery order folded into an invoice that already exists — and it
-     was the one conversion path that queued nothing at all, not even a skipped
-     row, so the invoice in the account book kept the lines of only the first DO.
-
-     It is queued as an EDIT rather than a second convert on purpose: a convert
-     would make AcSyncService AddNew a whole new Invoice document, which is a
-     different document from the one the ERP just appended to. Where the added
-     lines have no DtlKey the edit is refused with a visible row — see the same
-     note on the PO's convert-from-so. */
   await queueAcSiEdit(c, id);
   return c.json({ ok: true, added: rows.length }, 201);
 };
 salesInvoices.post('/:id/items/from-do/:doId', appendDoLinesToSalesInvoiceHandler);
 
-// ── Header PATCH (editable SO/DO-style fields) ─────────────────────────────
 salesInvoices.patch('/:id', async (c) => {
   const sb = c.get('supabase'); const id = c.req.param('id');
   let body: Record<string, unknown>;
@@ -1138,9 +894,6 @@ salesInvoices.patch('/:id', async (c) => {
      invoice the caller cannot even see in their list can never be written by id.
      Out-of-scope / other-company / missing all answer 404, indistinguishable
      from one another (mirrors GET /:id + GET /:id/payments). */
-  /* SI_AUDIT_SELECT, not the three columns the guards need: this row is also the
-     BEFORE half of every from->to pair recorded at the end of the handler. An
-     audit entry that carries only the new value does not answer "what changed". */
   const { data: cur, error: curErr } = await scopeToCompany(
     sb.from('sales_invoices').select(SI_AUDIT_SELECT).eq('id', id), c,
   ).maybeSingle();
@@ -1148,9 +901,6 @@ salesInvoices.patch('/:id', async (c) => {
   if (!cur) return c.json({ error: 'not_found' }, 404);
   const before = cur as unknown as Record<string, unknown>;
   {
-    /* Read through `before`, not `cur`: a .select() built from a concatenated
-       string infers as GenericStringError on the SupabaseClient<any> the scm
-       client is, so the row shape only exists after the cast above. */
     const sp = before.salesperson_id as number | string | null | undefined;
     if (await salesDocOutOfScope(sb, c.env, c.get('houzsUser')?.id, canViewAllSales(c), sp)) {
       return c.json({ error: 'not_found' }, 404);
@@ -1206,14 +956,10 @@ salesInvoices.patch('/:id', async (c) => {
   }
   if (Object.keys(updates).length === 1) return c.json({ ok: true, changed: 0 });
 
-  /* "" -> NULL: an unfilled date input would otherwise fail this whole UPDATE. */
   const { data, error } = await sb.from('sales_invoices').update(coerceEmptyDates(updates)).eq('id', id).select('id').maybeSingle();
   if (error) return c.json({ error: 'update_failed', reason: error.message }, 500);
   if (!data) return c.json({ error: 'not_found' }, 404);
 
-  /* Diff the NORMALISED values actually written (`updates`), not the raw body —
-     phone numbers are rewritten by normalizePhone above, and a log of what the
-     client asked for rather than what was stored is a log of the wrong thing. */
   const auditPatch: Record<string, unknown> = {};
   for (const [camel, snake] of SI_AUDIT_FIELDS) {
     if (updates[snake] !== undefined) auditPatch[camel] = updates[snake];
@@ -1233,8 +979,6 @@ salesInvoices.patch('/:id', async (c) => {
   return c.json({ ok: true, id });
 });
 
-// ── Item CRUD ─────────────────────────────────────────────────────────────
-// STRICT like PATCH/DELETE here; named so a test can mount it. What a company STAMP hid: docs/modules/sales-invoice.md.
 export const appendSalesInvoiceItemHandler = async (c: any) => {
   const sb = c.get('supabase'); const id = c.req.param('id');
   const co = requireActiveCompanyId(c); if (!co.ok) return c.json(co.refusal, 409);
@@ -1249,9 +993,6 @@ export const appendSalesInvoiceItemHandler = async (c: any) => {
   if (((header as { status: string }).status ?? '').toUpperCase() === 'CANCELLED') {
     return c.json({ error: 'invoice_cancelled', message: 'This invoice is cancelled — reopen it before adding lines.' }, 409);
   }
-  /* ISSUED gate — adding a line to an issued invoice raises what the customer
-     owes and void+reposts its GL through the resync below, all without the
-     customer's copy of the PDF changing. */
   if (isIssuedSi((header as { status: string }).status)) {
     return c.json({ error: 'invoice_issued', message: SI_ISSUED_LINE_MESSAGE }, 409);
   }
@@ -1261,7 +1002,6 @@ export const appendSalesInvoiceItemHandler = async (c: any) => {
     if (over) return c.json(over.body, over.status);
   }
 
-  /* Same refusal as every other path that can attach a delivery line. */
   {
     const mig = await migratedRefusalForDeliveries(sb, { doItemIds: [it.doItemId as string | undefined] });
     if (!mig.ok) return c.json({ error: 'load_failed', reason: mig.reason }, 500);
@@ -1290,7 +1030,6 @@ export const appendSalesInvoiceItemHandler = async (c: any) => {
   const nextLineNo = typeof (maxNoRow as { line_no?: number | null } | null)?.line_no === 'number'
     ? (maxNoRow as { line_no: number }).line_no + 1
     : null;
-  /* Price-vs-order drift — warning only, same contract as POST /. */
   const priceWarnings = await siPriceDriftWarnings(sb, [it]);
 
   const row = buildItemRow(id, it, nextLineNo);
@@ -1300,8 +1039,6 @@ export const appendSalesInvoiceItemHandler = async (c: any) => {
   await recomputeTotals(sb, id);
   await recomputePaid(sb, id);
 
-  /* UPDATE, not CREATE: the entity is the INVOICE and it already existed. The
-     line's identity travels in the note and as the to-value of every pair. */
   {
     const added = (data ?? {}) as unknown as Record<string, unknown>;
     const meta = await loadSiAuditMeta(sb, id);
@@ -1332,26 +1069,16 @@ salesInvoices.patch('/:id/items/:itemId', async (c) => {
   let it: Record<string, unknown>;
   try { it = (await c.req.json()) as Record<string, unknown>; } catch { return c.json({ error: 'invalid_json' }, 400); }
 
-  /* Re-pricing an invoice line moves revenue and margin, so the company gate is
-     strict: refuse an unresolved company rather than fall through to "every
-     company", and pin the status gate, the line read and the UPDATE itself. The
-     `sales_invoice_id` predicate proves the line is on THIS invoice, not that
-     the invoice is in THIS company's books. */
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
 
-  // Source DO, read on the gate query below and used by the re-point guard.
   let siFromDoId: string | null = null;
   {
-    /* The gate for the whole handler: every line write below keys on
-       (itemId, sales_invoice_id), so proving the INVOICE is ours proves the
-       chain. Unscoped, the status gate below read the OTHER company's status. */
     const { data: hd } = await scopeToCompanyId(sb.from('sales_invoices').select('status, delivery_order_id').eq('id', id), co.companyId).maybeSingle();
     if (!hd) return c.json(NOT_THIS_COMPANY, 404);
     if (hd && ((hd as { status: string }).status ?? '').toUpperCase() === 'CANCELLED') {
       return c.json({ error: 'invoice_cancelled', message: 'This invoice is cancelled — reopen it before editing lines.' }, 409);
     }
-    /* ISSUED gate — this is the path that could re-price a PAID invoice. */
     if (hd && isIssuedSi((hd as { status: string }).status)) {
       return c.json({ error: 'invoice_issued', message: SI_ISSUED_LINE_MESSAGE }, 409);
     }
@@ -1363,19 +1090,10 @@ salesInvoices.patch('/:id/items/:itemId', async (c) => {
     if (!codeCheck.ok) return c.json(unknownItemCodeResponse(codeCheck.unknown), 409);
   }
 
-  /* The audited columns as well as the ones the money logic reads: this row is
-     also the BEFORE half of every from->to pair recorded after the update lands.
-     `variants` and `do_item_id` are business-logic only and deliberately not in
-     SI_LINE_AUDIT_FIELDS — variants render into description2, which is
-     server-owned and derived, not an operator edit. */
   const { data: prevRow } = await scopeToCompanyId(sb.from('sales_invoice_items')
     .select(SI_LINE_AUDIT_SELECT + ', variants, do_item_id')
     .eq('id', itemId).eq('sales_invoice_id', id), co.companyId).maybeSingle();
   if (!prevRow) return c.json(NOT_THIS_COMPANY, 404);
-  /* Cast through `unknown`: a .select() built from a concatenated string infers
-     as GenericStringError on the SupabaseClient<any> the scm client is, so the
-     row shape only exists after this. Project-wide pattern (see SI_AUDIT_SELECT
-     in the header PATCH, and ITEM everywhere else in this file). */
   const prev = prevRow as unknown as Record<string, unknown>;
 
   const qty = it.qty !== undefined ? Number(it.qty) : Number(prev.qty);
@@ -1423,13 +1141,10 @@ salesInvoices.patch('/:id/items/:itemId', async (c) => {
     updates['description2'] = buildVariantSummary(String(effGroup ?? ''), effVariants ?? null) || null;
   }
 
-  /* The EDIT half of FIX 3 — see unlinked-line-edit-guard for why (the cap above
-     is gated on prev.do_item_id, so a re-typed unlinked code double-bills). */
   {
     const storedLink = (prev as { do_item_id?: string | null }).do_item_id ?? null;
     const repoint = await unlinkedEditRefusal(sb, 'sales-invoice', { parentId: siFromDoId, storedLink, storedCode: (prev as { item_code?: string | null }).item_code ?? null, patchCode: it.itemCode });
     if (repoint) return c.json(repoint, 409);
-    /* THE EDIT DOOR ON A LIVE LINK — the guard above is scoped to a STORED link of null. See line-link-item-identity.ts, "THE EDIT DOOR". */
     const drift = await assertLinkedLineItemsMatch(sb, 'delivery_order_items', [{ linkId: storedLink, itemCode: updates['item_code'] !== undefined ? updates['item_code'] : prev.item_code }], { source: 'Delivery Order line' });
     if (!drift.ok) return c.json(drift.body, drift.status);
   }
@@ -1438,10 +1153,6 @@ salesInvoices.patch('/:id/items/:itemId', async (c) => {
   if (isDoLineOverInvoiced(error)) return c.json({ error: 'over_remaining', message: 'New qty exceeds what is left to invoice on the linked Delivery Order line.', reason: error?.message }, 409);
   if (error) return c.json({ error: 'update_failed', reason: error.message }, 500);
 
-  /* Diff `updates` — the EFFECTIVE values written — against the stored row. qty,
-     price, discount, tax and cost are each recomputed above from the body OR the
-     prior row (the cost deliberately ignores a non-finance caller's echo), so
-     the body alone would not say what was actually stored. */
   {
     const auditPatch: Record<string, unknown> = {};
     for (const [camel, snake] of SI_LINE_AUDIT_FIELDS) {
@@ -1476,40 +1187,28 @@ salesInvoices.patch('/:id/items/:itemId', async (c) => {
 
 salesInvoices.delete('/:id/items/:itemId', async (c) => {
   const sb = c.get('supabase'); const id = c.req.param('id'); const itemId = c.req.param('itemId');
-  // Same strict company gate as the line PATCH — see the note there.
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
   {
-    // Header read is the gate — same reasoning as the line PATCH above.
     const { data: hd } = await scopeToCompanyId(sb.from('sales_invoices').select('status').eq('id', id), co.companyId).maybeSingle();
     if (!hd) return c.json(NOT_THIS_COMPANY, 404);
     if (hd && ((hd as { status: string }).status ?? '').toUpperCase() === 'CANCELLED') {
       return c.json({ error: 'invoice_cancelled', message: 'This invoice is cancelled — reopen it before deleting lines.' }, 409);
     }
-    /* ISSUED gate — deleting a line lowers what the customer owes while their
-       copy of the invoice still shows it. */
     if (hd && isIssuedSi((hd as { status: string }).status)) {
       return c.json({ error: 'invoice_issued', message: SI_ISSUED_LINE_MESSAGE }, 409);
     }
   }
-  /* Read the line BEFORE destroying it — afterwards the audit row is the only
-     remaining evidence of what was invoiced, and there is nothing left to join
-     back to. */
   const { data: doomedRow } = await scopeToCompanyId(sb.from('sales_invoice_items')
     .select(SI_LINE_AUDIT_SELECT).eq('id', itemId).eq('sales_invoice_id', id), co.companyId).maybeSingle();
   if (!doomedRow) return c.json(NOT_THIS_COMPANY, 404);
   const doomed = doomedRow as unknown as Record<string, unknown>;
 
-  /* The AutoCount key of the line this save REMOVES. Read BEFORE the delete:
-     afterwards the row is gone and its DtlKey with it, and an edit that does not
-     NAME the removal leaves the line live and outstanding in the account book. */
   const retire = await retiredLineOf(sb, 'sales_invoice_items', itemId);
 
   const { error } = await scopeToCompanyId(sb.from('sales_invoice_items').delete().eq('id', itemId), co.companyId);
   if (error) return c.json({ error: 'delete_failed', reason: error.message }, 500);
 
-  /* UPDATE, not DELETE: the entity is the INVOICE and it still exists. DELETE on
-     this entity type would tell a reader the whole invoice was destroyed. */
   {
     const meta = await loadSiAuditMeta(sb, id);
     await recordEntityAudit(sb, {
@@ -1537,13 +1236,8 @@ salesInvoices.delete('/:id/items/:itemId', async (c) => {
   return c.json({ ok: true });
 });
 
-// ── Payments (mirror DO / SO payments ledger) ──────────────────────────────
 salesInvoices.get('/:id/payments', async (c) => {
   const sb = c.get('supabase'); const id = c.req.param('id');
-  /* Own/downline sales scope (lib/salesScope.ts) — resolve the invoice's
-     salesperson_id first so a scoped seller can't read another
-     salesperson's payment ledger by enumerating ids. Out-of-scope /
-     missing → 404. Directors/view-all bypass. */
   {
     /* company-scope: the salesperson dimension returns false for a view-all tier,
        so on its own it is not tenancy — a director in company A could read B's
@@ -1586,9 +1280,6 @@ const paymentCreateSchema = z.object({
   note:               z.string().optional().nullable(),
 });
 
-/* recomputePaid moved to lib/si-order-deposit.ts — the ORDER-side payment
-   writer has to run the same roll, and this file is over its size ceiling. */
-// Exported for the scope tests: supabaseAuth cannot run in the vitest harness.
 export const postSalesInvoicePaymentHandler = async (c: any) => {
   const sb = c.get('supabase'); const id = c.req.param('id'); const user = c.get('user');
 
@@ -1619,7 +1310,7 @@ export const postSalesInvoicePaymentHandler = async (c: any) => {
   });
   if (error) return c.json({ error: 'insert_failed', reason: error.message }, 500);
   await recomputePaid(sb, id);
-  await postUnpostedSiPayments(sb, id); // Accounting hook (需求书 6.3, owner approved 2026-08-16); best-effort
+  await postUnpostedSiPayments(sb, id);
   try { await reconcileSiOverpay(sb, id); }
   catch (e) { /* eslint-disable-next-line no-console */ console.error('[customer-credit] overpay reconcile failed (post):', e); }
 
@@ -1661,11 +1352,6 @@ salesInvoices.delete('/:id/payments/:paymentId', async (c) => {
   const { data: own, error: ownErr } = await scopeToCompany(sb.from('sales_invoices').select('id').eq('id', id), c).maybeSingle();
   if (ownErr) return c.json({ error: 'lookup_failed', reason: ownErr.message }, 500);
   if (!own) return c.json({ error: 'not_found' }, 404);
-  /* The payment's own columns are read BEFORE the delete — once the row is gone
-     the audit entry is the only remaining evidence of what was removed. */
-  /* Taking money back off an invoice is a books change, so the company gate is
-     strict — an unresolved company refuses rather than reaching every company's
-     receipts. */
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
   const { data: row } = await scopeToCompanyId(sb.from('sales_invoice_payments')
@@ -1703,9 +1389,6 @@ salesInvoices.delete('/:id/payments/:paymentId', async (c) => {
   try { await reconcileSiOverpay(sb, id); }
   catch (e) { /* eslint-disable-next-line no-console */ console.error('[customer-credit] overpay reconcile failed (delete):', e); }
 
-  /* Money taken back OFF the invoice. Recorded as UPDATE, not DELETE: the entity
-     is the INVOICE and it still exists — DELETE on this entity type means the
-     document itself was destroyed, and a reader must not be told that. */
   {
     const head = (inv ?? null) as { invoice_number?: string | null; company_id?: number | null; paid_sen?: number | null } | null;
     const { data: after } = await sb.from('sales_invoices').select('paid_sen, status').eq('id', id).maybeSingle();
@@ -1731,7 +1414,6 @@ salesInvoices.delete('/:id/payments/:paymentId', async (c) => {
   return c.json({ ok: true });
 });
 
-// ── Status transition (Cancel / Reopen) ────────────────────────────────────
 export const patchSalesInvoiceStatusHandler = async (c: any) => {
   const sb = c.get('supabase'); const id = c.req.param('id');
   let body: { status?: string }; try { body = (await c.req.json()) as typeof body; } catch { return c.json({ error: 'invalid_json' }, 400); }
@@ -1766,10 +1448,7 @@ export const patchSalesInvoiceStatusHandler = async (c: any) => {
   if (curErr) return c.json({ error: 'load_failed', reason: curErr.message }, 500);
   if (!curRow) return c.json(NOT_THIS_COMPANY, 404);
   const prevStatus = ((curRow as { status: string }).status ?? '').toUpperCase();
-  // As stored, for the compare-and-set on the status write below.
   const prevStoredStatus = (curRow as { status: string }).status;
-  /* Identity for the audit rows below, read here so every exit path has it
-     without a second round-trip. */
   const auditDocNo = (curRow as { invoice_number?: string | null }).invoice_number ?? null;
   const auditCompanyId = (curRow as { company_id?: number | null }).company_id ?? activeCompanyId(c);
 
@@ -1837,17 +1516,12 @@ export const patchSalesInvoiceStatusHandler = async (c: any) => {
     if (!confirmed) return c.json({ salesInvoice: { id, status: 'SENT' } });
     const d = confirmed as { id: string; status: string; invoice_number: string; debtor_code: string | null; debtor_name: string | null; total_sen: number | null; paid_sen: number | null };
 
-    /* POST revenue now (was skipped on draft create). Idempotent + best-effort. */
     const post = await postSiRevenue(sb, d.invoice_number);
     if (!post.ok && post.status !== 'zero_total' && post.status !== 'invoice_not_found') {
       // eslint-disable-next-line no-console
       console.error(`[si-revenue] confirm post failed for ${d.invoice_number}:`, post.status, (post as { reason?: string }).reason);
     }
 
-    /* The moment the invoice becomes real to the customer AND to the ledger. The
-       .eq('status','DRAFT') gate above means only the call that actually flipped
-       it reaches here, so exactly one POST row is written per confirm. totalSen
-       is the INTEGER SEN posted to AR. */
     await recordEntityAudit(sb, {
       entityType: 'SALES_INVOICE',
       entityId: id,
@@ -1865,7 +1539,6 @@ export const patchSalesInvoiceStatusHandler = async (c: any) => {
       ]),
     });
 
-    /* Auto-apply customer credit now (was skipped on draft create). */
     if (d.debtor_code) {
       try {
         const { data: latest } = await sb.from('sales_invoices').select('total_sen, paid_sen').eq('id', id).maybeSingle();
@@ -1897,12 +1570,7 @@ export const patchSalesInvoiceStatusHandler = async (c: any) => {
      been invoiced elsewhere while this invoice sat cancelled. */
   const isReopen = prevStatus === 'CANCELLED' && status !== 'CANCELLED';
   if (isReopen && status === 'SENT') {
-    /* The READ that builds the line list is part of this guard, so it lives with
-       it in the lib — swallowed here, it fed the ceiling an empty list and the
-       reopen sailed through at the full delivered quantity. */
     const over = await checkSiReopenOverRemaining(sb, id);
-    /* An unreadable ledger refuses the reopen with the 503, not this 409:
-       "invoiced elsewhere" when a read timed out sends him hunting a duplicate. */
     if (over?.status === 503) return c.json(over.body, 503);
     if (over) {
       return c.json({
@@ -1942,11 +1610,6 @@ export const patchSalesInvoiceStatusHandler = async (c: any) => {
     data = updated as typeof data;
   }
 
-  /* The DOCUMENT event, recorded for every transition that actually moved the
-     status. The cancel branch's .neq('status','CANCELLED') gate already returned
-     early when it changed nothing, so a losing concurrent cancel writes no row.
-     The reopen's revenue re-post is recorded separately below — same document-
-     event / ledger-event split the cancel path uses. */
   await recordEntityAudit(sb, {
     entityType: 'SALES_INVOICE',
     entityId: id,
@@ -1966,19 +1629,12 @@ export const patchSalesInvoiceStatusHandler = async (c: any) => {
       // eslint-disable-next-line no-console
       console.error(`[si-revenue] reversal failed for ${d.invoice_number}:`, rev.status, rev.reason);
     }
-    /* The notes that closed this invoice's deposit invoices go with it: the
-       deposits stand again until a new final invoice (docs/bugs/0831). */
     await releaseDepositInvoicesBestEffort(sb, {
       companyId: auditCompanyId ?? null, siId: id, siNumber: d.invoice_number,
       actor: String((c.get('houzsUser') as { name?: string } | undefined)?.name ?? '') || null,
     });
-    /* The credit notes knocked off it get their credit back: a cancelled invoice owes nothing. */
     await releaseSalesInvoiceKnockOffs(sb, { companyId: auditCompanyId ?? null, siId: id });
 
-    /* A SEPARATE row from the CANCEL above, not a duplicate of it: that was a
-       document-status event, this is the AR/GL contra, and a cancel whose
-       reversal failed must be distinguishable from one whose reversal landed.
-       paidSen is the INTEGER SEN that becomes a customer credit below. */
     await recordEntityAudit(sb, {
       entityType: 'SALES_INVOICE',
       entityId: id,
@@ -2040,9 +1696,6 @@ export const patchSalesInvoiceStatusHandler = async (c: any) => {
       console.error(`[si-revenue] re-post on reopen failed for ${d.invoice_number}:`, post.status, (post as { reason?: string }).reason);
     }
 
-    /* The LEDGER half of a reopen — the UPDATE row above recorded the status
-       move. Reopening re-posts revenue that the cancel contra'd, so whether that
-       re-post landed is its own fact. */
     await recordEntityAudit(sb, {
       entityType: 'SALES_INVOICE',
       entityId: id,
@@ -2079,8 +1732,6 @@ export const patchSalesInvoiceStatusHandler = async (c: any) => {
 };
 salesInvoices.patch('/:id/status', patchSalesInvoiceStatusHandler);
 
-// Legacy quick-payment endpoint (kept for the Outstanding page + any callers
-// that POST a single amount). Records into the payments ledger + rolls status.
 salesInvoices.patch('/:id/payment', async (c) => {
   const sb = c.get('supabase'); const id = c.req.param('id'); const user = c.get('user');
   let body: { amountSen?: number; notes?: string };
@@ -2097,11 +1748,9 @@ salesInvoices.patch('/:id/payment', async (c) => {
   ).maybeSingle();
   if (!cur) return c.json({ error: 'not_found' }, 404);
   if ((cur as { status: string }).status === 'CANCELLED') return c.json({ error: 'not_payable', message: 'SI is cancelled' }, 409);
-  /* LEAK GUARD (DRAFT) — same as POST /:id/payments: a draft can't be paid. */
   if ((cur as { status: string }).status === 'DRAFT') return c.json({ error: 'not_payable', message: 'SI is a draft — confirm it before recording payments' }, 409);
 
   const { error } = await sb.from('sales_invoice_payments').insert({
-    // The ACTIVE company, proven to be the invoice's by the scoped read above.
     company_id: activeCompanyId(c),
     sales_invoice_id: id,
     paid_at: todayMyt(),
@@ -2120,9 +1769,6 @@ salesInvoices.patch('/:id/payment', async (c) => {
   catch (e) { /* eslint-disable-next-line no-console */ console.error('[customer-credit] overpay reconcile failed (quick-pay):', e); }
   const { data } = await sb.from('sales_invoices').select('id, paid_sen, status').eq('id', id).maybeSingle();
 
-  /* Same money event as POST /:id/payments, reached through the legacy quick-pay
-     screen. It writes the same ledger, so it writes the same audit row — an
-     entry point the history cannot see is a gap in it. */
   {
     const head = cur as { invoice_number?: string | null; company_id?: number | null; paid_sen?: number | null };
     const post = (data ?? null) as { paid_sen?: number | null; status?: string | null } | null;

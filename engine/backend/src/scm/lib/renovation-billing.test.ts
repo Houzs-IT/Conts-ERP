@@ -1,6 +1,3 @@
-/* An earlier instalment billed again after its invoice was cancelled, with a later one still live, comes to what the screen
-   previews, and the schedule still adds up to the contract. A contract AutoCount had taken no income of is billed here from
-   its first instalment. */
 import { describe, expect, it } from 'vitest';
 import { assembleView, billedBeforeInstalment, type BillingInstalment } from './renovation-billing';
 import { instalmentPreview, nextInstalmentAmount } from '../shared/renovation-money';
@@ -27,7 +24,6 @@ describe('billedBeforeInstalment', () => {
 
 describe('a contract AutoCount booked before go-live and had taken no income of yet', () => {
   const insts = [3000, 3000, 3500, 500].map((pctBp, i) => ({ id: `i${i + 1}`, seq: i + 1, label: `Payment ${i + 1}`, pctBp, description: '', stageCode: null, trigger: 'manual' }));
-  /** RM 20,000, RM 4,000 paid here; `paidBefore` was paid in AutoCount. */
   const view = (billedBefore: number, paidBefore: number, bills: Parameters<typeof assembleView>[5] = []) =>
     assembleView('TC-SO-2608-900', 'RENO_CONFIRMED', null, 20_000_00, insts, bills, 0, [], billedBefore, 4_000_00, 0, paidBefore, 0, false, true);
 

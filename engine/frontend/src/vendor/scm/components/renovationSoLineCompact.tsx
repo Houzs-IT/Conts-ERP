@@ -1,7 +1,3 @@
-/* Renovation mode (Conts, owner 24 Oct 2026): the pieces of the compact Sales Order line
-   (SoLineCard with `compact`): the column header that sits once above a room's lines, and
-   the small photo button whose pop-over holds the line's usual photo strip and upload. */
-
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Image as ImageIcon, ImagePlus } from 'lucide-react';
@@ -10,8 +6,6 @@ import styles from './renovationSoLineCompact.module.css';
 
 export { styles as renovationLineStyles };
 
-/** The qty a typed line amount stands for. A sales order qty is a whole number (the server refuses
-    anything else), so it rounds to one; a quotation takes three decimals. */
 export function qtyForAmount(amountSen: number, unitPriceSen: number, discountSen: number, isDecimalQty: boolean): number {
   const exactQty = (amountSen + discountSen) / unitPriceSen;
   return isDecimalQty ? Math.max(0.001, Math.round(exactQty * 1000) / 1000) : Math.max(1, Math.round(exactQty));
@@ -42,7 +36,6 @@ export function RenovationPhotoButton({ count, disabled, title, children }: {
   count: number;
   disabled?: boolean;
   title?: string;
-  /** The line's photo strip; rendered only while the pop-over is open. */
   children: ReactNode;
 }) {
   const btn = useRef<HTMLButtonElement>(null);
@@ -60,7 +53,6 @@ export function RenovationPhotoButton({ count, disabled, title, children }: {
     };
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setAnchor(null); };
     document.addEventListener('mousedown', close);
-    /* The pop-over is placed once, at the click; a scroll of the page would leave it behind. */
     window.addEventListener('scroll', close, true);
     document.addEventListener('keydown', onKey);
     return () => {

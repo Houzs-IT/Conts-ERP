@@ -1,12 +1,3 @@
-// The General Ledger the AutoCount way (owner 2026-09-14; docs/bugs/0924).
-//
-// Pinned: the page reads its filters off the URL (the statements open it on
-// an account and a period); one block per account with the code over the
-// name, BALANCE B/F, the lines with a running balance, TOTAL, then the GRAND
-// TOTAL; the other side prints as an account (code over name) with "+N" when
-// more stand beside it; a reversed line is marked; the tick and an added
-// account are written back to the URL and asked of the server; each line's
-// Unit and Project after the description (chew, 4 Dec 2026).
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
@@ -89,7 +80,6 @@ describe('General Ledger — the page', () => {
     const block = document.querySelector('tbody[data-account="310-0010"]')!;
     expect(block).toBeTruthy();
     const rows = within(block as HTMLElement).getAllByRole('row');
-    /* Heading (code over name), BALANCE B/F, two lines, TOTAL. */
     expect(rows).toHaveLength(5);
     expect(rows[0]!.textContent).toContain('310-0010');
     expect(rows[0]!.textContent).toContain('CASH AT BANK - MAYBANK');
@@ -102,7 +92,6 @@ describe('General Ledger — the page', () => {
     expect(rows[2]!.textContent).toContain('2990-HPV-2608-017');
     expect(rows[2]!.textContent).toContain('300.00');
     expect(rows[2]!.textContent).toContain('700.00');
-    /* The invoice's other side: the debtor and one more. */
     expect(rows[3]!.textContent).toContain('300-0000');
     expect(rows[3]!.textContent).toContain('+1');
     expect(rows[3]!.textContent).toContain('2990-SO-2608-067');
@@ -122,7 +111,6 @@ describe('General Ledger — the page', () => {
     const cell = (row: HTMLElement, col: string) => row.querySelector(`td[data-col="${col}"]`)!.textContent;
     expect([cell(rows[2]!, 'unit'), cell(rows[2]!, 'project')]).toEqual(['M VERTICA D-18-03', 'B-22-03A renovation']);
     expect([cell(rows[3]!, 'unit'), cell(rows[3]!, 'project')]).toEqual(['—', '—']);
-    /* Every row spans the twelve columns: the heading, BALANCE B/F and TOTAL as well as the lines. */
     const width = (row: HTMLElement) => [...row.querySelectorAll('td')].reduce((s, td) => s + Number(td.getAttribute('colspan') ?? 1), 0);
     expect(rows.map(width)).toEqual([12, 12, 12, 12, 12]);
     expect(width(screen.getByText('GRAND TOTAL').closest('tr')!)).toBe(12);
@@ -150,7 +138,6 @@ describe('General Ledger — the page', () => {
   });
 });
 
-/* Filter by unit or project (finance, 16 Dec 2026: "add a filter for project / unit"). */
 describe('the ledger by unit or project', () => {
   it('reads both off the URL, asks the server for them, and shows the chosen unit', () => {
     const p = ledgerParamsFromSearch(new URLSearchParams('tab=gl&from=2026-11-01&to=2026-11-30&unit=u-d1803&project=7'));

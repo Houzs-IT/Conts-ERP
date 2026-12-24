@@ -2,8 +2,6 @@ import { describe, expect, it } from "vitest";
 import { WAITING_LIST_LIMIT, mailWaitingCaller, verifyMailWaitingAssertion, waitingThread, type MailWaitingDb } from "./mail-waiting-route";
 import { CONTS_AREAS } from "./access";
 
-// AI Connector round 4 (27 Nov 2026): the daily brief's Mail Center count is read-only. A person with no engine account
-// or no mailbox of their own is told "not opened yet"; nothing is created, and nothing is ever written.
 const SECRET = "x".repeat(40);
 const b64url = (b: ArrayBuffer | Uint8Array) => Buffer.from(b as Uint8Array).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 async function sign(payload: object, secret = SECRET) {
@@ -12,7 +10,6 @@ async function sign(payload: object, secret = SECRET) {
   return `${body}.${b64url(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(body)))}`;
 }
 
-/** A stand-in D1 that answers the two reads and records every statement, so a write would show. */
 function fakeDb(user: { id: number; status: string } | null, hasMailbox: boolean) {
   const seen: string[] = [];
   const db: MailWaitingDb = {
@@ -33,7 +30,6 @@ const MAIL = { scSales: "view" as const, mail: "view" as const };
 describe("verifyMailWaitingAssertion", () => {
   it("accepts only aud 'mail-waiting', signed with the secret, within a minute", async () => {
     const exp = Date.now() + 30_000;
-    // What Property OS sends: a level for every area (parseContsAccess refuses a partial chart).
     const sent = { ...Object.fromEntries(CONTS_AREAS.map((k) => [k, "view"])), mail: "view" };
     const ok = await verifyMailWaitingAssertion(SECRET, await sign({ aud: "mail-waiting", email: "A@x.com", exp, access: sent }));
     expect(ok?.email).toBe("a@x.com");

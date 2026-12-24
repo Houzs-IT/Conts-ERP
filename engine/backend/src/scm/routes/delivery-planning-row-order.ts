@@ -1,20 +1,3 @@
-// ----------------------------------------------------------------------------
-// /delivery-planning-row-order — the Delivery Planning board's manual drag order
-// (owner 2026-09-26: 拖动行手动排).
-//
-// ONE row (scope = 'board') holds the whole order as a jsonb array of board row
-// ids (`rowIdOf`). Shared across viewers and both companies; it only decides the
-// board's DEFAULT sort, so a column sort overrides it and clearing the sort
-// brings it back. A drag replaces the array; rows the array omits fall after the
-// listed ones in natural order, and a stale id the array still lists is skipped.
-//
-//   GET /   — { orderedKeys: string[] }
-//   PUT /   — { orderedKeys: string[] }  (replaces the order)
-//
-// Mounted at '/delivery-planning-row-order' in scm/index.ts under the same
-// transportation-area guard as the board (GET open-read, PUT needs edit).
-// ----------------------------------------------------------------------------
-
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { supabaseAuth } from '../middleware/auth';

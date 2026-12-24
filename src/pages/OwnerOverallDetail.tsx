@@ -11,20 +11,12 @@ import type { Stage } from '../lib/lockStages';
 import { listingsNote } from '../lib/listingFold';
 import { StayMoveDialog } from './StayMoveDialog';
 
-/** The overall owner report's unit drawer: L1 breakdown, L2 full detail. Every figure comes from
- *  ownerOverall.ts; this file only lays them out. */
-
 export type Level = 1 | 2;
 export interface ReportRow extends OverallFigures {
   unitId: string; ownerId?: string; code: string; building: string; ownerName: string; group: ReportGroup; contractCode: string | null;
   lateItems?: { label: string; amount: number }[];
-  /** What is in each amount (each stay, charge and owner adjustment), opened from its line; null on an older answer. */
   items?: ReportItems | null;
-  /** The categories that list the unit, who locked each and when, its Airbnb reservations still to confirm (Revenue
-   *  waits for them) and what is in each amount (Unit report locks). */
   steps?: Stage[]; locks?: Partial<Record<Stage, { by: string; at: string }>>; toConfirm?: number; hints?: Partial<Record<Stage, string>>;
-  /** One unit under two listings shown as one row (src/lib/listingFold.ts): every listing's unit and code, main first.
-   *  A lock on the row locks them all. Absent on a row of one listing. */
   unitIds?: string[]; listings?: string[];
 }
 
@@ -32,7 +24,6 @@ export const LEVELS: { key: `${Level}`; label: string }[] = [
   { key: '1', label: 'L1 Breakdown' }, { key: '2', label: 'L2 Full detail' },
 ];
 
-/** 1,234.56 with a real minus sign; `cents: false` gives 1,235. */
 export const money = (sen: number, cents = true) => (sen < 0 ? `−${amount(-sen, { cents })}` : amount(sen, { cents }));
 export const signed = (sen: number, cents = true) => (sen < 0 ? `−${amount(-sen, { cents })}` : `+${amount(sen, { cents })}`);
 
@@ -47,7 +38,6 @@ export function GainLoss({ sen, size = 'sm', cents = true }: { sen: number; size
 }
 
 export function unitStatus(r: OverallFigures): { label: string; tone: 'success' | 'critical' | 'neutral' } {
-  // A long-term let has no nights (days 0): it is let, not vacant.
   if (r.nights === 0 && r.days > 0) return { label: 'Vacant', tone: 'neutral' };
   return r.gainLoss < 0 ? { label: 'Losing', tone: 'critical' } : { label: 'Gaining', tone: 'success' };
 }
@@ -61,8 +51,6 @@ function Line({ label, value, note, tone }: { label: string; value: string; note
   );
 }
 
-/** The head of a line that opens to list what is in it (chew, 3 Dec 2026: open a line to see all its income or
- *  deductions): the label, how many there are and the amount. A line with nothing to list stays plain. */
 function OpenHead({ label, note, count, value, tone, open, onToggle }: {
   label: string; note?: string; count?: string; value: string; tone?: string; open: boolean; onToggle?: () => void;
 }) {
@@ -83,10 +71,6 @@ function OpenHead({ label, note, count, value, tone, open, onToggle }: {
     : <div className="flex items-baseline justify-between gap-3">{body}</div>;
 }
 
-/** What is in an amount, each with its day (a stay's check-in to check-out), as the row adds them up. A stay the month
- *  cuts says under it what its part is worked out from ("RM 414.57 × 1/3 nights"); a stay whose guest moved to another
- *  unit, where they moved and this unit's share ("Moved to C-20-08 on 10/11 · RM 1,943.04 × 4/12 nights = RM 647.68").
- *  `onOpen`: a stay opens on double-click (or Enter) to move its income to the unit its guest moved to (chew, 8 Dec 2026). */
 function ItemList({ items, signedAmounts, onOpen }: { items: ReportItem[]; signedAmounts?: boolean; onOpen?: (x: ReportItem) => void }) {
   return (
     <ul className="m-0 mt-1.5 flex list-none flex-col gap-1 py-0 pr-0 pl-3 text-meta [border-left:2px_solid_var(--color-line-soft)]">
@@ -109,7 +93,6 @@ function ItemList({ items, signedAmounts, onOpen }: { items: ReportItem[]; signe
   );
 }
 
-/** "5 stays", "1 clean": how many are in a line; nothing for a line that is one sum (misc). */
 const countOf = (items: ReportItem[], noun: string) => (noun && items.length ? plural(items.length, noun) : undefined);
 
 interface Deduction { key: string; label: string; value: number; items: ReportItem[]; noun: string }
@@ -139,20 +122,15 @@ const avg = (rows: ReportRow[], pick: (r: ReportRow) => number) => (rows.length 
 export function OwnerOverallDetail({ row, all, level, onLevel, onClose, onStep, position, total, mayMove, onChanged }: {
   row: ReportRow; all: ReportRow[]; level: Level; onLevel: (l: Level) => void; onClose: () => void;
   onStep: (by: -1 | 1) => void; position: number; total: number;
-  /** Whether this person may move a stay's income to another unit (who may lock Revenue), and what to do after. */
   mayMove?: boolean; onChanged?: () => void;
 }) {
   const r = row, lt = r.contract === 'LT', st = unitStatus(r), w = reportWords(r.group);
-  // The agent's part: a % of GP, or on a managed unit let by the month a % of the rent (out of our fee).
   const agentOf = lt ? 'their % of the rent' : `GP × ${r.agentPct ?? 0}%`;
-  // The lines opened to list what is in them; they stay open from unit to unit (Previous, Next).
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
   const toggle = (key: string) => () => setOpen(o => { const n = new Set(o); if (n.has(key)) n.delete(key); else n.add(key); return n; });
-  // The stay opened to move its income to another unit (Move to another unit).
   const [moving, setMoving] = useState<string | null>(null);
   const it = r.items;
   const bills = it ? [...it.electricity, ...it.water, ...it.internet, ...it.sewerage].sort((a, b) => (a.on ?? '').localeCompare(b.on ?? '')) : [];
-  // Full detail splits utilities into its bills.
   const utilityItems: Deduction[] = level === 2
     ? [{ key: 'electricity', label: 'Electricity', value: r.electricity, items: it?.electricity ?? [], noun: 'bill' },
       { key: 'water', label: 'Water', value: r.water, items: it?.water ?? [], noun: 'bill' },
@@ -164,7 +142,6 @@ export function OwnerOverallDetail({ row, all, level, onLevel, onClose, onStep, 
     { key: 'misc', label: 'Misc. charges', value: r.misc, items: it?.misc ?? [], noun: '' }];
   const biggest = Math.max(1, ...deductionItems.map(d => d.value));
   const income = it?.income ?? [];
-  // The split bar: what the deductions took, what the owner is owed, and what is left (nothing when losing).
   const scale = Math.max(r.revenue, r.deductions + r.ownerBase + r.topUp, 1);
   const width = (v: number) => `${(Math.max(v, 0) / scale) * 100}%`;
 
@@ -209,9 +186,7 @@ export function OwnerOverallDetail({ row, all, level, onLevel, onClose, onStep, 
           <div className="mt-3 flex h-2.5 w-full overflow-hidden rounded-full bg-muted" role="img"
             aria-label={`Revenue ${money(r.revenue)}: deductions ${money(r.deductions)}, owner base ${money(r.ownerBase)}${r.topUp ? `, top-up ${money(r.topUp)}` : ''}, kept ${money(Math.max(r.gainLoss - r.late, 0))}`}>
             <span className="h-full bg-warning-line" style={{ width: width(r.deductions) }} />
-            {/* A yearly-GRR top-up is the owner's too: drawn with the owner base, so the parts still make up the revenue. */}
             <span className="h-full bg-info-line" style={{ width: width(r.ownerBase + r.topUp) }} />
-            {/* The month's own split of its revenue: a late change from an earlier month is listed below, not drawn here. */}
             <span className="h-full bg-success-line" style={{ width: width(r.gainLoss - r.late) }} />
           </div>
           <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-meta text-muted-ink">
@@ -248,7 +223,6 @@ export function OwnerOverallDetail({ row, all, level, onLevel, onClose, onStep, 
             </div>
           )}
           <Line label={w.result} value={signed(r.gainLoss)} tone={r.gainLoss < 0 ? 'text-danger' : 'text-success'} />
-          {/* Gain / Loss split (part 3): the agent's part of the operator's share, and what the company keeps. */}
           {r.agent !== 0 && <Line label="Agent" value={money(r.agent)} note={agentOf} />}
           <Line label={w.company} value={signed(r.company)} tone={r.company < 0 ? 'text-danger' : 'text-success'} note={r.agent !== 0 ? `${w.result} less the agent` : undefined} />
         </Section>

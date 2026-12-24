@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { TAG, departmentOf, lineForOf, nextLine, switchLine } from "./voucherPurpose";
 
-// Each payment voucher line says what it is for (chew 2 Nov 2026; plan 2026-11-02-voucher-line-purpose Task 2): a unit
-// (Rental), a project (its department follows the project) or the company. There is no voucher-wide For any more.
 const L = (department: "" | "rental" | "supply" | "shared", unitId: string | null = null, projectId: number | null = null) => ({ department, unitId, projectId });
 const customer = { funding: "customer", internalDepartment: null };
 const ownRental = { funding: "internal", internalDepartment: "rental" };
@@ -25,7 +23,6 @@ describe("each line's For", () => {
     expect(lineForOf(L("shared"))).toBe("company");
     expect(lineForOf(L("rental"))).toBe("unit");
     expect(lineForOf(L("supply"))).toBe("project");
-    /* An older voucher stamped its one project on every line: the department saved wins, so nothing changes side. */
     expect(lineForOf(L("shared", null, 7))).toBe("company");
     expect(lineForOf(L("rental", "u1", 7))).toBe("unit");
   });

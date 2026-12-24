@@ -1,11 +1,3 @@
-/* What one Import SKUs row would do to the SKU it names: create it, change some
-   fields, or nothing at all. The preview and the real import both call this, so
-   the plan the operator confirms is the plan that is written (Hookka
-   d36177ca0 / 2b04557df: pick a file, see the plan, apply).
-
-   `row` is the write the import has already built: only filled cells are in it
-   (a blank cell is never a value), so a field missing from `row` is "keep". */
-
 export type SkuImportChange = { field: string; from: unknown; to: unknown };
 export type SkuImportStatus = 'new' | 'changed' | 'unchanged';
 export type SkuImportPlanRow = {
@@ -15,7 +7,6 @@ export type SkuImportPlanRow = {
   changes: SkuImportChange[];
 };
 
-/* The fields an import can write, in the order the preview lists them. */
 export const SKU_IMPORT_FIELDS = [
   'name', 'category', 'sub_category', 'uom', 'status', 'description', 'base_model',
   'size_label', 'branding', 'base_price_sen', 'price1_sen', 'unit_m3_milli', 'seat_height_prices',
@@ -23,7 +14,6 @@ export const SKU_IMPORT_FIELDS = [
 
 const blank = (v: unknown) => v == null || (typeof v === 'string' && v.trim() === '');
 
-/* Seat prices compare by content, not by the order the entries were stored in. */
 function seatKey(v: unknown): string {
   if (!Array.isArray(v)) return '[]';
   const norm = (v as Array<Record<string, unknown>>).map((e) => {

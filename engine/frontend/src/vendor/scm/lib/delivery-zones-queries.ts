@@ -1,14 +1,6 @@
-// Fleet A1 hooks — the postcode -> zone map admin, the auto-propose delivery-date
-// action, and reversible day locks (migration 0205 / route delivery-zones.ts).
-//
-// The API emits camelCase already (the route shapes rows out); everything goes
-// through authedFetch -> /api/scm/delivery-zones.
-
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { authedFetch } from './authed-fetch';
 import { writeFailed } from './mutation-error';
-
-// ── Zone map ─────────────────────────────────────────────────────────────────
 
 export type ZoneRuleRow = {
   id: string;
@@ -75,8 +67,6 @@ export function useDeleteZoneRule() {
   });
 }
 
-// ── Auto-propose ─────────────────────────────────────────────────────────────
-
 export type ProposeBody = {
   soDocNos: string[];
   depotWarehouseId?: string | null;
@@ -127,16 +117,12 @@ export type ProposeResponse = {
   unassigned: { ref: string; zone: string | null; reason: string }[];
 };
 
-/** Fire the auto-propose. Not a query — the dispatcher triggers it explicitly
- *  (it reads the fleet + zone map + SO lines), so it is a mutation. */
 export function useProposeDelivery() {
   return useMutation({
     mutationFn: (body: ProposeBody) =>
       authedFetch<ProposeResponse>('/delivery-zones/propose', { method: 'POST', body: JSON.stringify(body) }),
   });
 }
-
-// ── Sequence & assign (Fleet A2) ─────────────────────────────────────────────
 
 export type SequenceAssignBody = {
   soDocNos: string[];
@@ -145,7 +131,6 @@ export type SequenceAssignBody = {
   departTime?: string;
   defaultMaxSets?: number;
   defaultMaxRevenueSen?: number;
-  /** A3: own-fleet trips per lorry per day before the rest spill to 3PL overflow. */
   maxTripsPerLorryPerDay?: number;
 };
 
@@ -194,7 +179,6 @@ export type AssignedTrip = {
   overCeiling: boolean;
   departTime: string;
   stops: AssignedTripStop[];
-  /** The computed nearest-neighbour route + windows, or null when Google is off. */
   sequence: {
     departTime: string | null;
     sequence: AssignedSequenceStop[];
@@ -207,7 +191,6 @@ export type AssignedTrip = {
   ungeocoded: string[];
 };
 
-/** A3: a group the own fleet could not cover that day — a 3PL-assign candidate. */
 export type OverflowGroup = {
   key: string;
   date: string;
@@ -218,10 +201,8 @@ export type OverflowGroup = {
   reason: string;
 };
 
-/** A3: a 3PL carrier the dispatcher can assign overflow to (an OUTSOURCE lorry). */
 export type ThreePlCarrier = { id: string; plate: string; warehouseId: string | null };
 
-/** A3: a driver withheld from the auto-pick because they are on leave. */
 export type ExcludedDriver = { id: string; name: string | null; from: string; to: string; reason: string | null };
 
 export type SequenceAssignResponse = {
@@ -235,24 +216,18 @@ export type SequenceAssignResponse = {
   dispatchableCount: number;
   trips: AssignedTrip[];
   excludedLorries: { id: string; plate: string; status: string }[];
-  /** A3 fields. */
   excludedDrivers: ExcludedDriver[];
   overflow: OverflowGroup[];
   carriers: ThreePlCarrier[];
   unassigned: { key: string | null; date: string | null; group: string | null; orders: string[]; reason: string }[];
 };
 
-/** Fire A2 sequence + assign for the picked orders. A mutation (it reads the
- *  fleet + Module-B status + geocodes + one Distance Matrix call per trip), so
- *  the dispatcher triggers it explicitly per locked day. */
 export function useSequenceAssign() {
   return useMutation({
     mutationFn: (body: SequenceAssignBody) =>
       authedFetch<SequenceAssignResponse>('/delivery-zones/sequence-assign', { method: 'POST', body: JSON.stringify(body) }),
   });
 }
-
-// ── Day locks ────────────────────────────────────────────────────────────────
 
 export type DayLock = {
   id: string;
@@ -296,11 +271,6 @@ export function useUnlockDay() {
   });
 }
 
-// ── Driver leave (Fleet A3) ────────────────────────────────────────────────────
-// The date-ranged CREW absences the A2 auto-assigner reads to skip on-leave
-// drivers AND helpers. Backed by scm.driver_leave (mig 0206 + 0208) via
-// /api/scm/driver-leave. A row is EITHER a driver's or a helper's leave (XOR).
-
 export type DriverLeaveRow = {
   id: string;
   driverId: string | null;
@@ -321,7 +291,6 @@ export function useDriverLeave() {
   });
 }
 
-// Provide exactly one of driverId / helperId (XOR, enforced by the route).
 export function useCreateDriverLeave() {
   const qc = useQueryClient();
   return useMutation({

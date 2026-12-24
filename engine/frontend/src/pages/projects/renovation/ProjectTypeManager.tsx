@@ -1,7 +1,3 @@
-/* Project types (Full renovation, Airbnb package, Carpentry only...): which of
-   the 11 stages a project of that type runs. Design, handover and closed are
-   always on. Lives in Project Maintenance in renovation mode. */
-
 import { useState } from "react";
 import { Button } from "../../../components/Button";
 import { useQuery } from "../../../hooks/useQuery";

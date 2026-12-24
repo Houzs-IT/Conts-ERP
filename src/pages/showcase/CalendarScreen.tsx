@@ -13,7 +13,6 @@ export const monthDays = (m: string) => { const [y, mo] = m.split('-').map(Numbe
 const shiftMonth = (m: string, n: number) => { const [y, mo] = m.split('-').map(Number); const d = new Date(Date.UTC(y, mo - 1 + n, 1)); return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`; };
 export const monthRange = (today: string) => ({ min: shiftMonth(today.slice(0, 7), -1), max: shiftMonth(today.slice(0, 7), 2) });
 
-/** The stay bars of one property over one month, as the Calendar's Month view and the Occupancy page show them. */
 export function MonthGrid({ data, unitId, month, showPrice, onSelect, selected, compact }: {
   data: CalendarData | null; unitId: string; month: string; showPrice: boolean; onSelect?: (s: CalendarStay) => void; selected?: string | null; compact?: boolean;
 }) {
@@ -34,7 +33,6 @@ export function MonthGrid({ data, unitId, month, showPrice, onSelect, selected, 
     cells.push(
       <div key={d} onClick={stay && onSelect ? () => onSelect(stay) : undefined}
         style={{ minHeight: compact ? 104 : 116, borderRight: '1px solid var(--sc-subtle)', borderBottom: '1px solid var(--sc-subtle)', background: past ? 'var(--sc-page)' : 'var(--sc-surface)', padding: '10px 0', display: 'flex', flexDirection: 'column', gap: compact ? 6 : 8, cursor: stay && onSelect ? 'pointer' : 'default' }}>
-        {/* The checkout time sits beside the day number, so every stay bar of a week sits on one line. */}
         <div style={{ padding: '0 10px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
           <span className={`sc-mnum${d === today ? ' today' : past ? ' past' : ''}`}>{day}</span>
           {!compact && out && <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--sc-muted)', whiteSpace: 'nowrap', overflow: 'hidden' }}>Out 11:00</span>}
@@ -61,7 +59,6 @@ export function MonthGrid({ data, unitId, month, showPrice, onSelect, selected, 
   );
 }
 
-/** A month's figures for one property: occupancy, nights, reservations and booked revenue (night split). */
 export function monthStats(data: CalendarData | null, unitId: string, month: string) {
   const dim = monthDays(month), from = monthStart(month), end = addDays(from, dim);
   const stays = (data?.stays ?? []).filter(s => s.unitId === unitId && s.checkIn < end && s.checkOut > from);

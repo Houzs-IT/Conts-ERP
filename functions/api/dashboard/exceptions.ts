@@ -6,17 +6,14 @@ import { can } from '../../_lib/access';
 const KL_TODAY = `to_char(now() AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD')`;
 const hhmm = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kuala_Lumpur' });
 const day = (d: string) => numericDate(d.slice(0, 10));
-/** The Malaysian day (YYYY-MM-DD) of an ISO time: every alert carries the date it is about (live test, 14 Dec 2026). */
 const mytDay = (iso: string) => { const t = Date.parse(String(iso)); return Number.isFinite(t) ? new Date(t + 8 * 3600e3).toISOString().slice(0, 10) : null; };
 
-/** GET /api/dashboard/exceptions — what needs a person, highest risk first. One action per row. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
 
   const out: Record<string, unknown>[] = [];
 
-  // 1. Turnovers that will not be ready before the next guest.
   const risky = await all<any>(env, `
     SELECT t.id, t.state, t.assignee_id, t.next_guest_at, t.due_at, u.id AS unit_id, COALESCE(NULLIF(u.unit_code, ''), u.unit_number) AS unit_number, p.name AS property_name, u.readiness,
            EXTRACT(EPOCH FROM (t.next_guest_at::timestamptz - now())) / 60 AS minutes_left
@@ -36,12 +33,10 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       action: { label: 'Assign cleaner', taskId: r.id },
       unitId: r.unit_id, unitLabel: label, nextGuestAt: hhmm(r.next_guest_at), date: mytDay(r.next_guest_at),
       slaLabel: mins > 0 ? `Due in ${mins} min` : `Overdue ${-mins} min`,
-      // Structured for the AI Connector's urgent alerts (functions/_lib/mcpProactive.ts computeAlerts); the screen ignores them.
       minutesLeft: mins, readiness: r.readiness ?? null, assigned: !!r.assignee_id,
     });
   }
 
-  // 2. Units taken off sale for maintenance where the owner has not been told.
   const blocked = await all<any>(env, `
     SELECT m.id, m.title, m.blocked_from, m.blocked_to, u.id AS unit_id, COALESCE(NULLIF(u.unit_code, ''), u.unit_number) AS unit_number, u.base_rate, p.name AS property_name,
            o.id AS owner_id, o.display_name AS owner_name
@@ -66,9 +61,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     });
   }
 
-  // 3. Finalised statements waiting to go out: final and not sent, the same definition as the Statements page's "not
-  // sent" for one month (GET /api/statements summary.notSent), counted per month so the figure names its months (live
-  // test, 14 Dec 2026: "217 ready to send" was every month together and read as this month's).
   const byPeriod = (session.manage || can(session, 'finance', 'view'))
     ? await all<{ period: string; n: number }>(env, `SELECT substr(period_start, 1, 7) AS period, COUNT(*) AS n FROM owner_statements WHERE state = 'finalised' GROUP BY 1 ORDER BY 1 DESC`)
     : [];
@@ -84,7 +76,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     });
   }
 
-  // 4. Listed units with nothing booked over the next two weeks.
   const empty = await all<any>(env, `
     WITH d AS (SELECT ${KL_TODAY} AS today)
     SELECT u.id, COALESCE(NULLIF(u.unit_code, ''), u.unit_number) AS unit_number, p.name AS property_name

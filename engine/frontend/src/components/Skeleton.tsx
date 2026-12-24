@@ -8,7 +8,6 @@ export function Skeleton({ className }: Props) {
   return <div className={cn("skeleton rounded", className)} />;
 }
 
-/** Stacked placeholder bars for non-table lists (sidebar pickers, sub-panels). */
 export function ListSkeleton({
   rows = 3,
   className,

@@ -8,12 +8,6 @@ import { channexMappingFor, syncAvailabilityIfLinked } from './channexSync';
 import { bookingNotice } from './notices';
 import { countsAsIncome, incomeNotice, stayMonthsOf } from './lockGuards';
 
-/**
- * Booking status: which moves are allowed, who may make them, and what each one does.
- * The PATCH status endpoint and the cancel endpoint both go through applyMove, and the
- * drawer's status menu is built from movesFor, so the screen and the server never disagree.
- */
-
 export const STATES = ['inquiry', 'pending', 'confirmed', 'checked_in', 'checked_out', 'cancelled', 'no_show'] as const;
 export type State = typeof STATES[number];
 
@@ -23,36 +17,27 @@ const LABEL: Record<State, string> = {
 };
 const BLOCK_CHANNELS = ['maintenance_block', 'owner_stay'];
 
-/** 2026/12/30, for messages. */
 export const dayLabel = (iso: string) => {
   const [y, m, d] = iso.slice(0, 10).split('-').map(Number);
   return numericDate(`${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`);
 };
-/** The Kuala Lumpur calendar day of an instant (or of now). */
 export const mytDay = (iso?: string) => new Date((iso ? Date.parse(iso) : Date.now()) + 8 * 3600e3).toISOString().slice(0, 10);
 
 export interface MoveContext {
   channel: string; checkIn: string; checkOut: string; today: string;
-  /** Management-level user for this area (session.manage). */
   manage: boolean;
-  /** Kuala Lumpur day the booking entered its current state, from the audit trail; null if unknown. */
   enteredOn: string | null;
 }
 
 export interface Move {
   to: State;
-  /** What the menu says: "Check in", "Undo check-out", ... */
   label: string;
-  /** One line on what happens. */
   hint: string;
   allowed: boolean;
-  /** Why it cannot be done right now, when allowed is false. */
   reason?: string;
-  /** Cancelled and No show need a reason and a confirm step. */
   needsReason?: boolean;
 }
 
-/** Every move the drawer may show from this state, allowed or not (with the reason). */
 export function movesFor(from: State, c: MoveContext): Move[] {
   if (BLOCK_CHANNELS.includes(c.channel)) return [];
   const started = c.today >= c.checkIn;
@@ -102,7 +87,6 @@ export function movesFor(from: State, c: MoveContext): Move[] {
   }
 }
 
-/** The day the booking entered its current state, from its last status entry in the audit trail. */
 export async function enteredOn(env: Env, id: string, state: string): Promise<string | null> {
   const row = await one<{ occurred_at: string }>(env, `
     SELECT occurred_at FROM audit_log
@@ -114,7 +98,6 @@ export async function enteredOn(env: Env, id: string, state: string): Promise<st
 
 export type ChannelSync = 'queued' | 'not_linked' | 'failed';
 
-/** Opens or closes the stay's nights on the channels, if the unit is linked. Never throws. */
 async function channelAvailability(env: Env, unitId: string, from: string, to: string, available: boolean): Promise<ChannelSync> {
   try {
     if (!channexConfigured(env) || !(await channexMappingFor(env, unitId))) return 'not_linked';
@@ -127,23 +110,19 @@ async function channelAvailability(env: Env, unitId: string, from: string, to: s
 
 export interface MoveResult {
   id: string; state: State;
-  /** What actually happened, so the screen can say it and nothing more. */
   effects: {
     channel: ChannelSync | null;
     readiness: string | null;
     turnoverCreated: boolean;
     tasksRemoved: number;
-    /** Tasks left in place because someone already picked them up. */
     tasksKept: number;
   };
-  /** When the move takes the stay into or out of income in a month whose income is locked: where the difference goes. */
   notice: string | null;
 }
 
 type Refusal = { status: number; body: unknown };
 const refuse = (status: number, code: string, message: string): Refusal => ({ status, body: { error: { code, message } } });
 
-/** Moves one booking to `to`, enforcing the map above, and applies the side effects of that move. */
 export async function applyMove(env: Env, session: Session & { manage?: boolean }, id: string, to: string, reason: string | null): Promise<MoveResult | Refusal> {
   if (!(STATES as readonly string[]).includes(to)) return refuse(422, 'VALIDATION', 'Pick a valid status.');
   const cur = await one<{ id: string; unit_id: string; state: State; channel: string; check_in: string; check_out: string }>(env,
@@ -155,7 +134,6 @@ export async function applyMove(env: Env, session: Session & { manage?: boolean 
   if (cur.state === target) return { id, state: target, effects: noEffects, notice: null };
 
   const isBlock = BLOCK_CHANNELS.includes(cur.channel);
-  // A block or owner stay has no guest lifecycle: it is either held or removed.
   if (isBlock && !(cur.state === 'confirmed' && target === 'cancelled')) {
     return refuse(409, 'ILLEGAL_TRANSITION', 'A block has no status. Remove the block or change its dates instead.');
   }
@@ -173,9 +151,6 @@ export async function applyMove(env: Env, session: Session & { manage?: boolean 
     return refuse(422, 'VALIDATION', target === 'cancelled' ? 'Give a reason for the cancellation.' : 'Give a reason for the no-show.');
   }
   const now = nowIso();
-  // Written only if the booking is still in the state read above: two people (or a double click) moving the same booking
-  // at once used to both pass and both apply their side effects. A reinstated stay takes its nights back, so it is
-  // checked and written under the unit's lock (withUnitLock).
   const reinstate = target === 'confirmed' && (cur.state === 'cancelled' || cur.state === 'no_show');
   const write = async (tx: Env) => {
     if (reinstate) {
@@ -189,7 +164,6 @@ export async function applyMove(env: Env, session: Session & { manage?: boolean 
   if (refused) return refused;
   const effects: MoveResult['effects'] = { ...noEffects };
 
-  // Side effects. Each is wrapped: the status change is already saved and must not be reported as failed.
   try {
     if (target === 'checked_in' && cur.state === 'confirmed') {
       await run(env, 'UPDATE units SET readiness = ?, updated_at = ? WHERE id = ?', 'occupied', now, cur.unit_id);
@@ -202,7 +176,6 @@ export async function applyMove(env: Env, session: Session & { manage?: boolean 
     if (target === 'checked_out') {
       await run(env, 'UPDATE units SET readiness = ?, updated_at = ? WHERE id = ?', 'dirty', now, cur.unit_id);
       effects.readiness = 'dirty';
-      // Any open clean of the stay counts, also one switched to Deep clean (DC): never a second job.
       const open = await one(env, `SELECT 1 AS x FROM tasks WHERE reservation_id = ? AND kind IN ${CLEAN_KINDS_SQL} AND state != 'resolved'`, id);
       const isCleaningCancelled = !!(await one(env, `SELECT 1 AS x FROM audit_log WHERE entity_table = 'reservations' AND entity_id = ? AND action = ? LIMIT 1`, id, CLEANING_CANCELLED));
       if (!open && !isCleaningCancelled) {
@@ -226,7 +199,6 @@ export async function applyMove(env: Env, session: Session & { manage?: boolean 
       // vocab-ok: stored task title, matched by title in SQL
       const r = await removeUntouchedTasks(env, session, id, 'Prepare for arrival');
       effects.tasksRemoved = r.removed; effects.tasksKept = r.kept;
-      // The automatic turnover job (ensureTurnovers) goes too when nobody is on it yet.
       await replanTurnover(env, id, false);
     }
     if (target === 'confirmed' && (cur.state === 'cancelled' || cur.state === 'no_show')) await ensureTurnovers(env, { reservationIds: [id] });
@@ -234,8 +206,6 @@ export async function applyMove(env: Env, session: Session & { manage?: boolean 
     await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'reservation.side_effect_failed', entityTable: 'reservations', entityId: id, after: { to: target, error: e instanceof Error ? e.message : String(e) } }).catch(() => {});
   }
 
-  // The nights a cancelled or no-show stay held go back on sale; a reinstated one is held again.
-  // A no-show keeps the nights already past: only from today on can still be sold.
   if (target === 'cancelled' || target === 'no_show') {
     const from = target === 'no_show' ? (mytDay() > cur.check_in ? mytDay() : cur.check_in) : cur.check_in;
     effects.channel = from < cur.check_out ? await channelAvailability(env, cur.unit_id, from, cur.check_out, true) : null;
@@ -254,8 +224,6 @@ export async function applyMove(env: Env, session: Session & { manage?: boolean 
   return { id, state: target, effects, notice };
 }
 
-/** Removes this booking's open tasks of one title that nobody has picked up (no cleaner, not started, no photo).
- *  A task someone is already on is kept and counted, so the screen can say so. */
 async function removeUntouchedTasks(env: Env, session: Session, reservationId: string, title: string) {
   const tasks = await all<{ id: string; state: string; assignee_id: string | null; started_at: string | null }>(env,
     `SELECT id, state, assignee_id, started_at FROM tasks WHERE reservation_id = ? AND title = ? AND state != 'resolved'`, reservationId, title);

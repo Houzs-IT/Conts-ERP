@@ -1,11 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { parseBulkSupplierDateBody } from './mfg-purchase-orders';
 
-/* The batch endpoint writes a date onto every line of every PO it is handed, so
-   its input guard is the only thing between a fat-fingered payload and a lot of
-   rows. These pin the guard; the per-PO lock / company skipping lives in the
-   handler around it. */
-
 const ok = (body: Record<string, unknown>) => {
   const r = parseBulkSupplierDateBody(body);
   if (!r.ok) throw new Error(`expected ok, got ${r.payload.error}`);

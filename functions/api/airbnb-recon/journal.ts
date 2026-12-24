@@ -20,14 +20,12 @@ import { PAYOUT_COLS, hasAirbnbRecon, loadMonth, payoutBreakdowns, type PayoutRo
    stays for one that has to go at once. Only payouts from 1 November 2026: October's are in AutoCount's books.
    Each booking's line names its unit (unitSharesOf; airbnbJournal.ts). */
 
-/** The first day the books take Airbnb payouts from (finance, 21 Dec 2026): October's are in AutoCount's books. */
 export const FIRST_PAYOUT_DAY = '2026-11-01';
 
 export const hasPayoutJournals = (env: Env) => hasColumn(env, 'airbnb_payout_journals', 'payout_key');
 
 export interface PayoutJournalRow { payout_key: string; doc_no: string; je_no: string; total_sen: number; posted_at: string; posted_by: string | null }
 
-/** The books' document number for a payout: its date and a hash of its key (the same whenever its file is uploaded). */
 export async function journalDocNo(txnDate: string, dedupeKey: string): Promise<string> {
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(dedupeKey)));
   return `ABNB-${txnDate}-${[...hash.slice(0, 6)].map(b => b.toString(16).padStart(2, '0')).join('')}`;
@@ -40,10 +38,6 @@ export async function loadJournalAccounts(env: Env): Promise<Record<string, stri
 
 const nightsBetween = (from: string, to: string) => Math.max(0, Math.round((Date.parse(to.slice(0, 10)) - Date.parse(from.slice(0, 10))) / 864e5));
 
-/** Each booking's units and the nights spent in each, by confirmation code, for its lines: the unit its counted stays
- *  are on (or, for a booking with none counted, any of its stays), and for a guest who moved part-way (migration
- *  0450h; unitMoves.ts) the unit left and the unit moved to, each with its own nights. A code the system does not hold
- *  is left out: its line names no unit. */
 export async function unitSharesOf(env: Env, lines: readonly Line[], codes: readonly string[]): Promise<Record<string, UnitShare[]>> {
   const want = new Set(codes);
   const stays = lines.filter(l => want.has(l.code)).flatMap(l => {
@@ -76,7 +70,6 @@ export async function unitSharesOf(env: Env, lines: readonly Line[], codes: read
   return out;
 }
 
-/** What a month's payouts need for their entries, read once: the reconciliation, the breakdowns, the accounts. */
 async function monthOf(env: Env, month: string) {
   const { recon } = await loadMonth(env, month, mytToday());
   const [decisions, recorded, rows, accounts, types] = await Promise.all([
@@ -95,14 +88,12 @@ async function monthOf(env: Env, month: string) {
 
 const codesOf = (bs: readonly (PayoutBreakdown | undefined)[]) => [...new Set(bs.flatMap(b => b?.parts ?? []).map(x => x.code).filter((c): c is string => !!c))];
 
-/** A payout's entry as it would be posted, or why not yet. `units`: its bookings' units (unitSharesOf). */
 function entryOf(p: PayoutRow, b: PayoutBreakdown | undefined, m: Awaited<ReturnType<typeof monthOf>>, units: Record<string, UnitShare[]>): JournalResult {
   if (p.txn_date < FIRST_PAYOUT_DAY) return { ok: false, reason: 'Payouts before 1 November 2026 are in AutoCount’s books already.' };
   if (!b) return { ok: false, reason: 'This payout’s lines are not known yet: upload its Airbnb file again.' };
   return journalFor({ paidOut: Number(p.paid_out), txnDate: p.txn_date }, b, m.accounts, m.names, units);
 }
 
-/** The payout, its entry's lines as they would be posted (or why not yet), and the entry already made for it. */
 async function plan(env: Env, payoutId: string) {
   const p = await one<PayoutRow & { month: string }>(env, `SELECT ${PAYOUT_COLS}, month FROM airbnb_transactions WHERE id = ? AND type = 'Payout'`, payoutId);
   if (!p) return null;
@@ -113,7 +104,6 @@ async function plan(env: Env, payoutId: string) {
   return { p, done, entry, docNo: await journalDocNo(p.txn_date, p.dedupe_key) };
 }
 
-/** Posts the payout's entry in the books on the person's behalf and records it. A refusal is returned as it came. */
 async function postEntry(env: Env, session: Session, p: PayoutRow & { month: string }, docNo: string, lines: Extract<JournalResult, { ok: true }>['lines'], auto: boolean):
   Promise<{ ok: true; jeNo: string; totalSen: number; status: string } | { ok: false; res: Response }> {
   const res = await forwardClaims(env, session, 'POST', '/airbnb-journals', {
@@ -153,7 +143,6 @@ export async function postSettledPayouts(env: Env, session: Session, month: stri
     if (!entry.ok) continue;
     const out = await postEntry(env, session, { ...p, month }, await journalDocNo(p.txn_date, p.dedupe_key), entry.lines, true);
     if (!out.ok) {
-      // This entry's own refusal (400, 409): the next payouts still go. Anything else (no access, the books down): stop.
       console.error('Airbnb payout journal refused', p.id, out.res.status);
       if (out.res.status === 400 || out.res.status === 409) continue;
       break;
@@ -170,7 +159,6 @@ async function ready(env: Env): Promise<Response | null> {
   return null;
 }
 
-/** GET /api/airbnb-recon/journal?payoutId= — the entry as it would be posted, or why not yet, and the one made. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -188,7 +176,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   });
 };
 
-/** POST /api/airbnb-recon/journal { payoutId } — post the payout's entry in the books. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

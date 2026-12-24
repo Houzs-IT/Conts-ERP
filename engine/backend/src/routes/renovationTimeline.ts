@@ -1,10 +1,3 @@
-/* The Timeline of a renovation project (owner, 15 Oct 2026), mounted before /:id in routes/renovation.ts:
-     GET  /:id/timeline                      every entry, newest first (services/renovation/timeline.ts)
-     POST /:id/timeline/notes                add a note { type, note }
-     POST /timeline/notes/:noteId/archive    hide a note (kept in the table)
-   The System entries need nothing new; the hand-written notes need migration 0118, and until it is applied the
-   GET answers notesReady: false and adding a note is refused with 409 not_ready. Scoped to the active company. */
-
 import { Hono, type Context } from "hono";
 import type { Env } from "../types";
 import { requirePageAccess, requirePermission } from "../middleware/auth";

@@ -8,11 +8,10 @@ import {
   type FairStage,
 } from './fair-report';
 
-// A minimal AuthUser factory — the gate only reads position_name + permissions_set.
 function user(position: string | null, perms: string[] = []): AuthUser {
   return { position_name: position, permissions_set: new Set(perms) } as AuthUser;
 }
-const OWNER = user(null, ['*']);                 // Owner / IT Admin — `*`
+const OWNER = user(null, ['*']);
 const SUPER_ADMIN = user('Super Admin');
 const FINANCE = user('Finance Manager');
 const SALES_DIRECTOR = user('Sales Director');
@@ -127,8 +126,8 @@ describe('money helpers', () => {
   });
   test('belowDeposit — balance owing AND paid ≤ deposit', () => {
     expect(belowDeposit({ balanceSen: 5000, depositSen: 2000, paidSen: 2000 })).toBe(true);
-    expect(belowDeposit({ balanceSen: 5000, depositSen: 2000, paidSen: 2001 })).toBe(false); // paid beyond deposit
-    expect(belowDeposit({ balanceSen: 0, depositSen: 2000, paidSen: 2000 })).toBe(false);    // fully settled
+    expect(belowDeposit({ balanceSen: 5000, depositSen: 2000, paidSen: 2001 })).toBe(false);
+    expect(belowDeposit({ balanceSen: 0, depositSen: 2000, paidSen: 2000 })).toBe(false);
   });
 });
 
@@ -142,14 +141,12 @@ describe('fairSoMoney — product/service split + per-category cost + margin', (
       others_cost_sen: 3000, service_cost_sen: 15000,
       total_cost_sen: 50000, deposit_sen: 10000,
     });
-    expect(m.amount_sen).toBe(100000);       // product 70000 + service 30000
-    expect(m.selling_sen).toBe(70000);       // product only, excludes service
+    expect(m.amount_sen).toBe(100000);
+    expect(m.selling_sen).toBe(70000);
     expect(m.service_rev_sen).toBe(30000);
     expect(m.total_so_cost_sen).toBe(50000);
     expect(m.cost_by_category.service_cost_sen).toBe(15000);
-    expect(m.margin_pct).toBeCloseTo(50);      // (100000-50000)/100000
-    // Balance is no longer a header pass-through: it is amount minus what the
-    // LEDGER says was paid. Same 40000, now derived (see fairBalanceSen).
+    expect(m.margin_pct).toBeCloseTo(50);
     expect(fairBalanceSen(m.amount_sen, 60000)).toBe(40000);
   });
   test('amount falls back to reconstructed sum when local_total is 0', () => {
@@ -167,7 +164,7 @@ describe('fairSoMoney — product/service split + per-category cost + margin', (
 describe('doCostTotal — COALESCE(ship_cost, unit_cost) × qty, legacy flag', () => {
   test('uses frozen ship cost when present', () => {
     const r = doCostTotal([{ qty: 2, unit_cost_sen: 500, ship_cost_sen: 400, item_group: 'sofa' }]);
-    expect(r.total_do_cost_sen).toBe(800);   // 400 × 2
+    expect(r.total_do_cost_sen).toBe(800);
     expect(r.qty).toBe(2);
     expect(r.is_legacy).toBe(false);
   });
@@ -177,12 +174,6 @@ describe('doCostTotal — COALESCE(ship_cost, unit_cost) × qty, legacy flag', (
     expect(r.is_legacy).toBe(true);
   });
 
-  /* 2026-08-31 (owner's Sales Report review): the delivery-fee line NEVER has a
-     ship-time frozen cost — it is not stock — yet it flipped the whole DO to
-     LEGACY, so 11 of the 14 rows on screen wore the chip and the "pre-FIFO"
-     KPI counted service lines. And a stock line the floor shipped BEFORE any
-     lot existed freezes at ZERO (the 2990 ship-anyway fingerprint), which the
-     report rendered as a naked 100% margin (2990-DO-2607-021). */
   test('a SERVICE line with no ship cost does not make the DO legacy', () => {
     const r = doCostTotal([
       { qty: 1, unit_cost_sen: 98750, ship_cost_sen: 98750, item_group: 'sofa' },
@@ -196,8 +187,8 @@ describe('doCostTotal — COALESCE(ship_cost, unit_cost) × qty, legacy flag', (
       { qty: 1, unit_cost_sen: 99514, ship_cost_sen: 0, item_group: 'sofa' },
       { qty: 1, unit_cost_sen: 0, ship_cost_sen: null, item_group: 'service' },
     ]);
-    expect(r.total_do_cost_sen).toBe(0);     // the frozen truth stands — no invention
-    expect(r.has_zero_frozen).toBe(true);    // ...but the row says WHY it is zero
+    expect(r.total_do_cost_sen).toBe(0);
+    expect(r.has_zero_frozen).toBe(true);
     expect(r.is_legacy).toBe(false);
   });
   test('a genuinely free line frozen at zero (no estimate either) is NOT ship-anyway', () => {
@@ -211,7 +202,7 @@ describe('siCostTotal — landed cost from SI lines', () => {
     expect(siCostTotal([
       { qty: 2, unit_cost_sen: 500, line_cost_sen: 900 },
       { qty: 3, unit_cost_sen: 100, line_cost_sen: null },
-    ])).toBe(1200); // 900 + 300
+    ])).toBe(1200);
   });
 });
 
@@ -254,7 +245,7 @@ describe('summaries', () => {
       { total_so_cost_sen: 500, total_do_cost_sen: 500, do_cost_is_legacy: true },
     ]);
     expect(s.deliveries).toBe(2);
-    expect(s.cost_delta_sen).toBe(200); // 1700 - 1500
+    expect(s.cost_delta_sen).toBe(200);
     expect(s.legacy_count).toBe(1);
   });
   test('summarizeInvoice computes landed margin', () => {
@@ -263,6 +254,6 @@ describe('summaries', () => {
     ]);
     expect(s.total_invoiced_sen).toBe(10000);
     expect(s.total_si_cost_sen).toBe(4500);
-    expect(s.margin_pct).toBeCloseTo(55); // (10000-4500)/10000
+    expect(s.margin_pct).toBeCloseTo(55);
   });
 });

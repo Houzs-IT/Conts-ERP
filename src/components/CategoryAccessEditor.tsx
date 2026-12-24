@@ -10,15 +10,10 @@ import { api, errorMessage } from '../lib/api';
 export interface CategoryTreeSub { code: string; label: string }
 export interface CategoryTreeGroup { code: string; label: string; subs: CategoryTreeSub[] }
 
-/** What the server stores for one person or department. `subs` holds "GROUP/SUB" codes. */
 export interface CategoryChoice { groups: string[]; subs: string[]; other: boolean }
-/** A department's limit, as a person's answer carries it. */
 export interface DepartmentLimit extends CategoryChoice { id: string; name: string; restricted: boolean }
-/** GET and PUT /users/:id/category-access or /departments/:id/category-access. `restricted` false: no rows of their own,
- *  so a person follows their department (`department`) and a department limits nobody. */
 export interface CategoryAccessState extends CategoryChoice { restricted: boolean; department?: DepartmentLimit | null }
 
-/** "Works, Soft furnishing (2 of 6), Uncategorised": what a limit allows. */
 export function describeLimit(catalog: CategoryTreeGroup[], limit: CategoryChoice): string {
   const parts = catalog.flatMap(g => {
     if (limit.groups.includes(g.code)) return [g.label];
@@ -29,15 +24,12 @@ export function describeLimit(catalog: CategoryTreeGroup[], limit: CategoryChoic
   return parts.length > 0 ? parts.join(', ') : 'nothing';
 }
 
-/** Who the editor is for: a person, or a whole department. */
 export interface AccessSubject { kind: 'user' | 'department'; id: string; name: string; job: string }
 
 export const subKey = (group: string, sub: string): string => `${group}/${sub}`;
 
 type BoxState = 'on' | 'partial' | 'off';
 
-/** The same text for the same ticks, whatever order they were made in. With All categories on the ticks do not count
- *  (nothing is stored for them), so they never read as an unsaved change. */
 const draftKey = (all: boolean, groups: ReadonlySet<string>, subs: ReadonlySet<string>, other: boolean): string =>
   all ? 'all' : JSON.stringify([[...groups].sort(), [...subs].sort(), other]);
 
@@ -45,7 +37,6 @@ const keyOf = (a: CategoryAccessState): string => draftKey(!a.restricted, new Se
 
 function Tick({ state, label, onChange }: { state: BoxState; label: string; onChange: () => void }) {
   const box = useRef<HTMLInputElement>(null);
-  // The in-between look cannot be set from markup.
   useEffect(() => { if (box.current) box.current.indeterminate = state === 'partial'; }, [state]);
   return <input ref={box} type="checkbox" className="w-4 h-4 flex-none cursor-pointer accent-ink" checked={state === 'on'} aria-label={label} onChange={onChange} />;
 }
@@ -54,12 +45,6 @@ function Switch({ label, checked, onChange }: { label: string; checked: boolean;
   return <SharedSwitch checked={checked} label={label} onChange={onChange} />;
 }
 
-/**
- * One person's or one department's product categories, in a drawer: which categories and sub-categories they see on the
- * renovation beta project screens (the PO, Client PO and VO tabs). The default hides nothing; switched off, only the
- * ticked groups, sub-categories and Uncategorised lines are shown. A department's list is for everyone in it; a person's
- * own list replaces their department's. Reads on opening and saves on its own button (PUT .../category-access).
- */
 export default function CategoryAccessEditor({ subject, catalog, onClose, onSaved }: {
   subject: AccessSubject;
   catalog: CategoryTreeGroup[];
@@ -72,7 +57,6 @@ export default function CategoryAccessEditor({ subject, catalog, onClose, onSave
   const [loaded, setLoaded] = useState<CategoryAccessState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
-  // What is on screen, and what the server has (so Discard goes back to the last saved ticks, not the first ones).
   const [all, setAll] = useState(true);
   const [groups, setGroups] = useState<ReadonlySet<string>>(new Set());
   const [subs, setSubs] = useState<ReadonlySet<string>>(new Set());
@@ -99,8 +83,6 @@ export default function CategoryAccessEditor({ subject, catalog, onClose, onSave
     setOther(a.other);
   }
 
-  // Fill the form from the server once it answers. Not again when the page reloads its list after a save: that would
-  // put the ticks back to what they were before the save.
   useEffect(() => {
     if (!loaded) return;
     show(loaded);
@@ -110,7 +92,6 @@ export default function CategoryAccessEditor({ subject, catalog, onClose, onSave
     setOpen(new Set(catalog.filter(g => g.subs.some(s => ticked.has(subKey(g.code, s.code)))).map(g => g.code)));
   }, [loaded]); // eslint-disable-line react-hooks/exhaustive-deps -- `catalog` only picks which groups start open
 
-  // A person with no list of their own follows their department's, when that has one.
   const dept = isDepartment ? null : loaded?.department ?? null;
   const followed = dept?.restricted === true;
   const nothingTicked = !all && groups.size === 0 && subs.size === 0 && !other;
@@ -126,7 +107,6 @@ export default function CategoryAccessEditor({ subject, catalog, onClose, onSave
     const nextSubs = new Set(subs);
     if (nextGroups.has(g.code)) nextGroups.delete(g.code);
     else {
-      // Off or part ticked: tick the whole group, so its single sub-category ticks are no longer needed.
       nextGroups.add(g.code);
       for (const s of g.subs) nextSubs.delete(subKey(g.code, s.code));
     }
@@ -139,7 +119,6 @@ export default function CategoryAccessEditor({ subject, catalog, onClose, onSave
     const nextSubs = new Set(subs);
     const key = subKey(g.code, sub.code);
     if (nextGroups.has(g.code)) {
-      // The group was ticked whole: untick this one and keep the others one by one.
       nextGroups.delete(g.code);
       for (const s of g.subs) if (s.code !== sub.code) nextSubs.add(subKey(g.code, s.code));
     } else if (!nextSubs.delete(key)) nextSubs.add(key);

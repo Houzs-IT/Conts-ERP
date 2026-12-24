@@ -8,11 +8,6 @@ const KINDS = ['turnover', 'deep_clean', 'light_clean', 'inspection', 'maintenan
 const CLEANING = ['turnover', 'deep_clean', 'light_clean'];
 const isDate = (v: string | null): v is string => !!v && /^\d{4}-\d{2}-\d{2}$/.test(v);
 
-/** GET /api/tasks — the work list, one page at a time.
- *  ?state=active (default, everything not done) | all | <state>
- *  &kind=all | cleaning | <kind>  &building=<property id>  &assignee=none | u:<user> | c:<cleaner> | s:<sheet code>
- *  &from=&to= (task day, Malaysia)  &q= (unit, building or title)  &id=  &page=1  &pageSize=50 (or size=)
- *  &sort=day|unit|building|kind|cleaner|finished|state:asc|desc (left out: the order the state reads best in) */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -25,13 +20,11 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const from = sp.get('from'), to = sp.get('to');
   const q = (sp.get('q') ?? '').trim().slice(0, 80);
   const id = sp.get('id');
-  // export=1: the table's Export reads every matching task in pages of up to 1,000.
   const pageSize = Math.min(sp.get('export') === '1' ? 1000 : 100, Math.max(1, Number(sp.get('size') ?? sp.get('pageSize')) || 50));
   const page = Math.max(1, Math.floor(Number(sp.get('page')) || 1));
 
   const day = MYT_DATE('COALESCE(t.scheduled_for, t.due_at, t.created_at)');
   const ready = await taskCleanersReady(env);
-  // Every filter except state, so the state chips can show their counts under the rest.
   const where: string[] = [];
   const args: unknown[] = [];
   if (isFieldRole(session.role)) { where.push(mineSql(ready)); args.push(...mineArgs(ready, session.userId)); }
@@ -40,7 +33,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   else if (KINDS.includes(kind)) { where.push('t.kind = ?'); args.push(kind); }
   if (building) { where.push('u.property_id = ?'); args.push(building); }
   if (assignee === 'none') where.push(`t.assignee_id IS NULL AND t.cleaner_id IS NULL AND ${SHEET_CLEANER('t')} IS NULL`);
-  // A cleaner filter finds every job they are on, not only those where they are listed first.
   else if (assignee?.startsWith('u:')) { where.push(mineSql(ready)); args.push(...mineArgs(ready, assignee.slice(2))); }
   else if (assignee?.startsWith('c:')) {
     where.push(ready ? '(t.cleaner_id = ? OR EXISTS (SELECT 1 FROM task_cleaners tc WHERE tc.task_id = t.id AND tc.cleaner_id = ?))' : 't.cleaner_id = ?');
@@ -59,7 +51,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const stateWhere = state === 'active' ? `t.state != 'resolved'` : STATES.includes(state) ? 't.state = ?' : null;
   const stateArgs = STATES.includes(state) ? [state] : [];
   const full = [cond || 'WHERE TRUE', stateWhere].filter(Boolean).join(' AND ');
-  // Finished work reads newest first; open work reads in the order it falls due.
   const order = state === 'resolved' ? 'DESC' : 'ASC';
   const [sortKey, sortDir] = (sp.get('sort') ?? '').split(':');
   const SORTS: Record<string, string> = {

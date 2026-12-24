@@ -1,12 +1,3 @@
-// ----------------------------------------------------------------------------
-// ProductionLineImportModal — import an edited Production Order lines export back (owner 2026-09-15).
-//
-// Pick a file -> the server's preview (every change as document, line, field,
-// old, new; every refused row with its reason; counts) -> Confirm -> summary.
-// Nothing is written before Confirm. The logic is
-// vendor/scm/lib/production-line-import-queries.ts; this file only presents it.
-// ----------------------------------------------------------------------------
-
 import { useMemo, useRef, useState } from "react";
 import { FileUp } from "lucide-react";
 import { ModalOverlay } from "./DocumentRelationshipMapModal";
@@ -42,7 +33,6 @@ function Count({ label, value, tone }: { label: string; value: number; tone?: "c
   );
 }
 
-/** The preview body — exported so it renders and tests without the modal chrome. */
 export function PoLineImportPreviewView({
   preview,
   ignoredHeaders,
@@ -50,7 +40,6 @@ export function PoLineImportPreviewView({
 }: {
   preview: PoLineImportPreview;
   ignoredHeaders: string[];
-  /** Editable columns the file does not carry — nothing is changed in them. */
   missingHeaders: string[];
 }) {
   const [showUnchanged, setShowUnchanged] = useState(false);

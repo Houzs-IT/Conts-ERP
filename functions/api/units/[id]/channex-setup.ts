@@ -5,11 +5,6 @@ import { queueFullSync, flushChannexQueue } from '../../../_lib/channexQueue';
 import { ensureOtaRatePlans } from '../../../_lib/channexSync';
 import { purposeOf, NOT_ON_CHANNELS } from '../../../_lib/unitPurpose';
 
-/** POST /api/units/:id/channex-setup — sets the unit up in Channex as a room type (with its rate plan) inside its
- *  building's Channex property, creating that property with the building's first unit (migration 0128: Booking.com
- *  sells a building as one property whose room types are the units). Then runs a full sync (500 days of availability,
- *  prices and restrictions). If Channex refuses a step, what this request created is deleted again, so no half-built
- *  listing is left behind. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -24,7 +19,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   if (!u) return fail('NOT_FOUND', 'That unit does not exist.', 404);
   if (u.channex_property_id) return fail('CONFLICT', 'This unit is already set up in Channex.', 409);
   if ((await purposeOf(env, id)) !== 'rental') return fail('NOT_RENTAL', NOT_ON_CHANNELS, 409);
-  // Nights without their own price go to Channex at the base price, and Channex discards a zero price.
   if (!(Number(u.base_rate) > 0)) return fail('NO_BASE_PRICE', "Set this unit's nightly price first (Performance, then Pricing). Channex needs a price for every night.", 409);
 
   const title = u.listing_name?.trim() || `${u.property_name} ${u.unit_number}`;
@@ -35,8 +29,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
     return fail('CHANNEX_REFUSED', `Channex refused to create the ${step} (${status}). Nothing was set up.`, 502, { detail });
   };
 
-  // The building's property: made with its first unit. Two first units set up at the same moment would each make one;
-  // only the first to be recorded is kept and the other request moves its unit into it.
   let propertyId = u.building_channex_id, madeProperty = false;
   if (!propertyId) {
     const prop = await channexCreateProperty(env, { title: u.property_name, city: u.city, state: u.state, address: u.address_line || u.address || '' });
@@ -68,11 +60,9 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
     propertyId, roomTypeId, ratePlanId, nowIso(), id);
   await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'unit.channex_setup', entityTable: 'units', entityId: id, after: { propertyId, roomTypeId, ratePlanId, buildingListingCreated: madeProperty } });
 
-  // The first full sync goes through the outbox like every other update. It is not allowed to undo the
-  // link: if it cannot go now it stays queued and is retried.
   let ariOk = false;
   try {
-    await ensureOtaRatePlans(env, id);   // one rate plan per booking site, each at its own price
+    await ensureOtaRatePlans(env, id);
     await queueFullSync(env, [id]);
     const sent = await flushChannexQueue(env, { fullSync: true });
     ariOk = (sent.availability?.status ?? 0) < 300 && (sent.availability?.status ?? 0) >= 200 && (sent.restrictions?.status ?? 0) >= 200 && (sent.restrictions?.status ?? 0) < 300;

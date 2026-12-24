@@ -1,13 +1,3 @@
-/* Stock Take round 2 (owner 2026-10-06): upload the counted paper sheet, apply
-   the readings, save; a Rack column whose pick is saved with the counts.
-   Built on the round-1 page harness. Round 1, as the detail page shows it:
-   - RM gain / loss: a variance valued at the server's per-line cost estimate,
-     in the summary and per line;
-   - several assignees, named on the header and editable while OPEN;
-   - Post is not gated on being an assignee (assignee is a record);
-   - Add line for stock the sheet does not list;
-   - the counted box is a digits-only text box (no spinner / wheel nudges). */
-
 import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -26,8 +16,6 @@ const line = (over: Record<string, unknown>) => ({
   counted_by: null, counted_at: null, added_on_count: false, est_unit_cost_sen: 50_000, ...over,
 });
 
-/* ONE object for every render — a fresh one per call would re-fire the page's
-   [detail.data] effect forever. */
 const RACKS = { data: [{ id: 'r1', rack: 'Rack L5.1', zone: null }, { id: 'r2', rack: 'Rack R1.1', zone: null }] };
 const DETAIL = {
   isPending: false, error: null, refetch: () => Promise.resolve(),
@@ -118,7 +106,7 @@ describe('Stock Take detail — round 2', () => {
     const page = new File(['%PDF-1.4'], 'page1.pdf', { type: 'application/pdf' });
     fireEvent.change(screen.getByLabelText('Sheet pages'), { target: { files: [page] } });
     fireEvent.click(screen.getByRole('button', { name: /Read 1 page/ }));
-    await screen.findByText(/Apply 1 to the sheet/); // the unclear reading starts unticked
+    await screen.findByText(/Apply 1 to the sheet/);
     expect(readSheet).toHaveBeenCalledWith('st-1', expect.objectContaining({ mime: 'application/pdf' }));
     expect(screen.getByText(/GHOST/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /Apply 1 to the sheet/ }));

@@ -9,17 +9,6 @@ import { hasCleanPrices, priceBook, layoutKey } from '../../_lib/cleaningPrices'
 import { nextCheckIn } from '../../../src/lib/cleanOverdue';
 import { cleaningCheckoutSql } from '../../_lib/lateCheckout';
 
-/** GET /api/housekeeping/board?date=YYYY-MM-DD — the Cleaning screen for one day, one row per clean.
- *  Each row carries the guest leaving (check-out time, name, whether they have left) and the guest arriving
- *  (check-in time, name), from the bookings: a late check-out or early check-in on the booking replaces the
- *  default times. Today also shows cleans left over from earlier days. `departures` are guests leaving that
- *  day with no clean planned yet; `repairs` are repair windows on that day. Grouping by building is the
- *  screen's job: every row carries its building. A guest is out once staff tick it, the booking is Checked out, or the
- *  checkout time passes: the cron marks it then, by itself (lib/guestLeft autoGuestLeft, owner 2 Nov 2026); until that
- *  runs the row shows red past the checkout time. `guestLeftAuto` tells the automatic mark from a tap. The checkout time is
- *  the late checkout's once one is requested, paid or not (lib/lateCheckout cleaningCheckoutSql, 2 Nov 2026). With
- *  nobody arriving that day, `nextLater` is the unit's next arrival on a later day, which the screen's order needs
- *  (src/lib/cleanOrder.ts). Each clean carries its amount and cleaner pay; `external` lists cleans at outside addresses. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env, waitUntil }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -30,7 +19,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, waitUntil
   const asked = new URL(request.url).searchParams.get('date');
   const date = isDay(asked) ? asked : today;
   const when = MYT_DATE('COALESCE(t.scheduled_for, t.due_at, t.created_at)');
-  // Statements with no values go down the request's one connection back to back (db.ts), so these are asked together.
   const [defaults, ready, layoutSql, priced, mattressSql, prevOut, depOut, prices] = await Promise.all([
     all<{ key: string; value: string }>(env, `SELECT key, value FROM settings WHERE key IN ('operations.checkIn','operations.checkOut','ops.check_in','ops.check_out')`),
     taskCleanersReady(env), unitLayoutSql(env), hasCleanPrices(env), unitMattressesSql(env), cleaningCheckoutSql(env, 'prev'), cleaningCheckoutSql(env, 'r'),
@@ -42,11 +30,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, waitUntil
   const stdOut = pick('operations.checkOut', 'ops.check_out', '11:00');
 
   const money = priced ? 't.amount, t.cleaner_pay,' : 'NULL::int AS amount, NULL::int AS cleaner_pay,';
-  // The day's cleans, the external cleans and the guests leaving with no clean go to the database as ONE statement
-  // (performance, 12 Nov 2026): a statement that carries a value costs two waits on the request's connection and holds
-  // back the ones after it, and these three used to go one after another. Each list comes back as JSON text; every
-  // column in them is text, an integer or a boolean, so the parsed rows read exactly as the three statements' did.
-  // `ord` keeps each list's own order.
   const rowsSql = `
     SELECT ${money} t.id, t.kind, t.state, t.title, t.instructions, t.scheduled_for, t.due_at, t.started_at, t.completed_at, t.guest_left_at, t.next_guest_at,
            t.assignee_id, t.cleaner_id, t.unit_id, t.reservation_id, ${when} AS day,
@@ -97,8 +80,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, waitUntil
     WHERE t.unit_id IS NULL AND t.kind IN ${CLEAN_KINDS_SQL}
       AND (${when} = ? OR (? = ? AND ${when} < ? AND t.state != 'resolved'))`;
 
-  // Guests leaving that day with no clean on the unit: the gap the board must not hide. A checkout whose turnover job
-  // is not made yet shows here too (it is planned after the answer, below), since this list comes from the bookings.
   const departuresSql = `
     SELECT r.id, r.state, ${depOut.time} AS check_out_time, ${depOut.requested} AS late_requested, r.channel, u.id AS unit_id, COALESCE(NULLIF(u.unit_code, ''), u.unit_number) AS unit_number, u.bedrooms, u.bathrooms, ${layoutSql} AS layout_type, ${mattressSql} AS mattresses, p.id AS property_id, p.name AS property_name,
            COALESCE(NULLIF(g.full_name, ''), 'Guest') AS guest_name,
@@ -115,7 +96,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, waitUntil
       -- A cleaning job management cancelled (housekeeping/overdue.ts) is not a gap to plan again.
       AND NOT EXISTS (SELECT 1 FROM audit_log l WHERE l.entity_table = 'reservations' AND l.entity_id = r.id AND l.action = 'cleaning.cancel')`;
 
-  // The ? values go in the order the three lists appear (db.ts numbers them $1, $2, ... down the whole statement).
   const list = (sql: string) => `(SELECT COALESCE(json_agg(x ORDER BY x.ord), '[]'::json)::text FROM (${sql}) x)`;
   const [lists, repairs] = await Promise.all([
     one<{ rows: string | null; external: string | null; departures: string | null }>(env,
@@ -128,15 +108,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, waitUntil
   const departures = JSON.parse(lists?.departures ?? '[]') as any[];
   const price = await priceBook(env, rows.map(r => r.unit_id));
 
-  // Checkouts from any path (import, channel sync, older data) get their turnover job: the day being looked at, every
-  // time, idempotent, never for a past day, at most 50 jobs. It runs after the answer is ready, no longer before the
-  // reads (performance, 12 Nov 2026: with the Pass key sync inside it, it was several writes on every load, and nearly
-  // always made nothing, since every booking write plans its own job). A checkout it has not made a job for yet is on
-  // the board all the same, under `departures` above (the same bookings: live, not an owner stay, no clean on the unit
-  // that day), and shows as a job from the next refresh.
-  // The next 60 days too, so a backlog clears, at most every few minutes (performance, 12 Nov 2026: sweeping 60 days
-  // before every board read, the 30-second refresh included, was most of its 1.2 s). One after the other on one client,
-  // as before: two plans running at once could each make the same job.
   const sweep = sweepDue();
   if (date >= today || sweep) {
     afterResponse(waitUntil, async () => {
@@ -150,12 +121,9 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, waitUntil
     generatedAt: nowIso(), date, today, defaults: { checkIn: stdIn, checkOut: stdOut },
     defaultPrices: { standard: Number(prices?.std ?? 8000), deep: Number(prices?.deep ?? 13800) },
     rows: rows.map(r => {
-      // The guest is out when the booking is Checked out or someone pressed "Guest left" on the clean. When nobody recorded
-      // the moment (an import or a sync checked the booking out), there is no time to show: the checkout time is not one.
       const leftAt: string | null = r.guest_left_at ?? r.prev_out_at ?? null;
       const guestOut = !!r.guest_left_at || r.prev_state === 'checked_out';
       const p = price(r.unit_id, r.kind, layoutKey(r.layout_type, r.bedrooms), r.day);
-      // The next guest's real check-in (src/lib/cleanOverdue.ts): the card, time left, the order and overdue all read it.
       const cin = r.next_id ? nextCheckIn({ day: r.day, reservationTime: r.next_time ?? '', taskNextGuestAt: r.next_guest_at, standard: stdIn }) : null;
       const status = r.state === 'resolved' ? 'done'
         : r.state === 'in_progress' ? 'cleaning'
@@ -180,9 +148,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, waitUntil
           checkInTime: cin!, earlyCheckIn: cin! < stdIn, checkInAt: at(r.day, cin, stdIn),
         } : null,
         nextLater: !r.next_id && r.later_day ? { day: r.later_day, checkInTime: r.later_time || stdIn } : null,
-        guestOut, guestLeftAt: leftAt, // The automatic mark records the checkout time in +08:00 form (lib/guestLeft); a staff tap is always a UTC instant.
+        guestOut, guestLeftAt: leftAt,
         guestLeftAuto: !!r.guest_left_at && r.guest_left_at.endsWith('+08:00'),
-        // What the clean is charged (external) and what the cleaner is paid (internal): the job's own, else the price table.
         amount: r.amount ?? p.external, cleanerPay: canSeePay ? r.cleaner_pay ?? p.internal : null, priceSource: r.amount != null ? 'job' : p.source, external: null,
         startedAt: r.started_at ?? null, completedAt: r.completed_at ?? null,
         photoCount: Number(r.photos), videoCount: Number(r.videos),
@@ -214,14 +181,11 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, waitUntil
   });
 };
 
-/** The unit's next guest arriving after `day` (a stay still to come), soonest first: for the order of the day's jobs. */
 const LATER_ARRIVAL_SQL = (unit: string, day: string) => `SELECT r.check_in, r.check_in_time FROM reservations r
   WHERE r.unit_id = ${unit} AND r.check_in > ${day} AND ${LIVE_STAY_SQL('r')} AND r.state NOT IN ('checked_in','checked_out')
   ORDER BY r.check_in, r.check_in_time LIMIT 1`;
 
 let lastSweep = 0;
-/** Whether the 60-day turnover sweep the board used to run before every read is due: at most every 5 minutes per
- *  Worker instance, after the response, as closePastStaysSometimes does (lib/autoCheckout.ts). */
 function sweepDue(): boolean {
   const now = Date.now();
   if (now - lastSweep < 5 * 60_000) return false;

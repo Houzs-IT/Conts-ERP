@@ -1,8 +1,3 @@
-/* Payments per project from its live sales order (the renovation contract first, else the newest ordinary sales
-   order): the renovation contract's instalments, or four plain payments, with what AutoCount collected before go-live.
-   Shared by the Beta board and workspace (routes/renovationBeta.ts) and the project flow (stageLoad.ts), so the
-   Design progress card and the stages read the same money. */
-
 import { billingViews, type BillingView } from "../../scm/lib/renovation-billing";
 import { paymentsOf, type BetaPayments, type BetaReceipt } from "./beta";
 import { renoDbFromD1 } from "./dbBridge";
@@ -11,8 +6,6 @@ import type { Db } from "./load";
 export interface ProjectSoRow { project_id: number; doc_no: string; kind: string | null; total_sen: number | null }
 interface ReceiptRow { so_doc_no: string; paid_on: string; amount_sen: number; method: string | null; confirmed: boolean | null }
 
-/* The live sales order of each project: a renovation contract first, else the newest ordinary sales order linked to
-   the project (owner, 24 Oct 2026: "once I receive money, the project knows"). */
 export const PROJECT_SO_SQL = (where: string): string =>
   `SELECT DISTINCT ON (so.project_id) so.project_id::int AS project_id, so.doc_no, to_jsonb(so)->>'so_kind' AS kind, so.local_total_sen::bigint AS total_sen
      FROM scm.mfg_sales_orders so JOIN projects p ON p.id = so.project_id

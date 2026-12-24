@@ -1,6 +1,3 @@
-// SupplierLeadTimes — the owner's manual per-(supplier, category) lead time, on
-// the supplier page (owner 2026-09-11). A value here overrides the category
-// default for that supplier; blank uses the default; clearing removes it.
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
@@ -8,11 +5,9 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 const authedFetch = vi.fn();
 vi.mock('../../vendor/scm/lib/authed-fetch', () => ({ authedFetch: (...a: unknown[]) => authedFetch(...a) }));
 vi.mock('../../vendor/scm/lib/mutation-error', () => ({ writeFailed: () => {} }));
-// The MRP tabs follow the product catalog when the server sends one; these tests run the Houzs tabs (no catalog).
 vi.mock('../../vendor/scm/lib/renovation-catalog-queries', () => ({ useRenovationCatalog: () => ({ query: { data: undefined }, groups: [] }) }));
 vi.mock('../../vendor/scm/lib/mrp-queries', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../vendor/scm/lib/mrp-queries')>()),
-  // Base defaults so the rows can show "(default N)".
   useCategoryLeadTimes: () => ({
     data: { leadTimes: { null: { sofa: 7, bedframe: 7, mattress: 0, accessory: 0, service: 0 } } },
     isLoading: false,
@@ -41,12 +36,10 @@ describe('SupplierLeadTimes', () => {
     });
     renderPanel();
 
-    // sofa has an override -> "override set"; the input carries 20.
     expect(await screen.findByText('override set')).toBeTruthy();
     const sofaInput = screen.getByLabelText('sofa lead time override in days') as HTMLInputElement;
     expect(sofaInput.value).toBe('20');
 
-    // bedframe is not overridden -> uses the default (7).
     expect(screen.getByText('using default (7)')).toBeTruthy();
   });
 
@@ -57,8 +50,6 @@ describe('SupplierLeadTimes', () => {
     renderPanel();
     await screen.findByLabelText('sofa lead time override in days');
 
-    // Type 12 into sofa and Save -> PUT with leadDays 12. (The write is followed
-    // by a refetch, so find the call that carries a method, not the last call.)
     authedFetch.mockResolvedValue({ ok: true });
     fireEvent.change(screen.getByLabelText('sofa lead time override in days'), { target: { value: '12' } });
     const sofaRow = screen.getByLabelText('sofa lead time override in days').closest('label')!;

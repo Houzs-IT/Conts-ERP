@@ -1,26 +1,3 @@
-// ----------------------------------------------------------------------------
-// conts/booking-com-payouts — a Booking.com payout on the bank statement books itself.
-//
-// Conts only (not part of Houzs's code). Finance, 22 Dec 2026: Booking.com's money goes in as Airbnb's does — once it
-// is in the bank and its stay is reconciled the system makes the entry, Dr the bank, Cr 550-0020 BOOKING.COM, a line
-// per stay naming its unit, without waiting for Make final. Before 1 November 2026 the payouts are in AutoCount's
-// books (its receipts "BANK · BOOKING.COM", Cr 550-0020 with the unit), so the rule starts there.
-//
-// Booking.com pays each stay on its own, a few days after the guest leaves: the bank's words say "booking.com", and
-// the money is the stay's payout — what the site reported, else its price less the commission and any processing fee
-// (Property OS functions/_lib/bookingMoney.ts) — to the sen or a sen or two off (the site rounds each part on its own).
-// "100% matched", as a waiting receipt is (acc/bank-receipt-match): a line of money in whose words say Booking.com,
-// and exactly ONE stay fits it — not cancelled, left 1 to 30 days before the bank's day, not yet in the books. Then the
-// payout posts (source BKG, one entry per stay, dated the bank's day, for what the bank received) and the line is
-// matched to it (reason "booking.com"). A line two stays fit, or two lines that can only be the same stay, wait for a
-// person. A stay is in the books once a live 550-0020 credit names its unit for its money, from the day before it
-// came to 30 days after it left: this rule's own entry, or AutoCount's receipt for it.
-//
-// Runs on upload and on a statement's "Match the obvious ones now", after the entries already in the books have had
-// their turn (scm/routes/accounting-bank.ts); a closed month is the caller's to refuse. Reads fail closed. The stays
-// are Property OS's (public.conts_booking_com_stays, migration 0519): the books' one company.
-// ----------------------------------------------------------------------------
-
 /* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client, untyped as in the acc layer it sits beside */
 import { postJournal } from '../acc/engine';
 
@@ -32,11 +9,8 @@ const MIN_DAYS = 1;
 const MAX_DAYS = 30;
 const COUNTED = new Set(['confirmed', 'checked_in', 'checked_out']);
 
-/** A Booking.com stay as the rule needs it. `payoutSen`: what Booking.com pays for it. */
 export type BookingComStay = { id: string; unitId: string | null; code: string; checkIn: string; checkOut: string; state: string; payoutSen: number };
-/** An OPEN line of the statement. `text`: the bank's description and reference. */
 export type PayoutLine = { id: number; bookedOn: string; amountSen: number; text: string };
-/** A live 550-0020 credit already in the books. */
 export type BookedCredit = { unitId: string | null; creditSen: number; entryDate: string; docNo: string | null };
 
 const day = (s: unknown): string => String(s ?? '').slice(0, 10);
@@ -44,23 +18,19 @@ const daysFrom = (a: string, b: string): number =>
   Math.round((Date.parse(`${day(b)}T00:00:00Z`) - Date.parse(`${day(a)}T00:00:00Z`)) / 86_400_000);
 const addDays = (s: string, n: number): string => new Date(Date.parse(`${day(s)}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 
-/** The bank's words name Booking.com. */
 export const saysBookingCom = (text: string): boolean => /booking\s*\.?\s*com/i.test(text);
 
-/** What Booking.com pays for a stay: the payout it reported, else price − commission − processing (bookingMoney.ts). */
 export function stayPayoutSen(r: { payout_amount?: number | null; gross_booking_value?: number | null; channel_fee?: number | null; payment_processing_fee?: number | null }): number {
   if (r.payout_amount != null) return Number(r.payout_amount);
   return Number(r.gross_booking_value ?? 0) - Number(r.channel_fee ?? 0) - Number(r.payment_processing_fee ?? 0);
 }
 
-/** The bank line could be this stay's payout. */
 export function stayFits(line: PayoutLine, stay: BookingComStay): boolean {
   if (!COUNTED.has(stay.state) || stay.payoutSen <= 0) return false;
   const after = daysFrom(stay.checkOut, line.bookedOn);
   return Math.abs(line.amountSen - stay.payoutSen) <= TOLERANCE_SEN && after >= MIN_DAYS && after <= MAX_DAYS;
 }
 
-/** The stay is in the books already: this rule's entry for it, or a 550-0020 credit naming its unit for its money. */
 export function stayBooked(stay: BookingComStay, credits: readonly BookedCredit[]): boolean {
   const from = addDays(stay.checkIn, -1), to = addDays(stay.checkOut, MAX_DAYS);
   return credits.some((c) => c.docNo === `${BOOKING_COM_SOURCE}-${stay.code}` || (
@@ -105,7 +75,6 @@ export function planBookingComPayouts(lines: readonly PayoutLine[], stays: reado
   return out;
 }
 
-/** The entry for one stay's payout: Dr the bank, Cr 550-0020 naming the stay's unit, both for what the bank received. */
 export function payoutEntryLines(bankAccount: string, line: PayoutLine, stay: BookingComStay) {
   return [
     { accountCode: bankAccount, debitSen: line.amountSen, creditSen: 0, notes: `Booking.com payout ${day(line.bookedOn)}`, department: 'rental' as const },
@@ -116,10 +85,6 @@ export function payoutEntryLines(bankAccount: string, line: PayoutLine, stay: Bo
   ];
 }
 
-/**
- * Every OPEN Booking.com line of this statement whose stay is obvious: its payout posted and the line matched to it.
- * What the books refuse is left for a person, named in `left`.
- */
 export async function applyBookingComPayouts(
   sb: any, companyId: number, statement: { id: number; account_code: string },
 ): Promise<{ ok: true; posted: number; jeNos: string[]; left: string[] } | { ok: false; reason: string }> {

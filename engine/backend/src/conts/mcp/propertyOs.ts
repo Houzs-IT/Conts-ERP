@@ -21,7 +21,6 @@ export const RECHECK_AUDIENCE = "mcp-recheck";
 const b64url = (bytes: ArrayBuffer | Uint8Array) =>
   btoa(String.fromCharCode(...new Uint8Array(bytes as ArrayBuffer))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
-/** `base64url(JSON).base64url(HMAC-SHA256)`, the same shape as Property OS's statements. */
 export async function signStatement(secret: string, claims: Record<string, unknown>): Promise<string> {
   const enc = new TextEncoder();
   const body = b64url(enc.encode(JSON.stringify(claims)));
@@ -41,7 +40,6 @@ export type Recheck =
   | { ok: false; refused: true; reason: string }
   | { ok: false; refused: false; reason: string };
 
-/** Property OS's answer, checked: its signature, its purpose, that it is about this email, and what it allows. */
 export async function readRecheckAnswer(secret: string, email: string, answer: unknown): Promise<Recheck> {
   const token = answer && typeof answer === "object" ? (answer as { assertion?: unknown }).assertion : undefined;
   const a = typeof token === "string" ? await verifyAssertion(secret, token) : null;
@@ -56,8 +54,6 @@ export async function readRecheckAnswer(secret: string, email: string, answer: u
 
 type Fetcher = (input: string, init: RequestInit) => Promise<Response>;
 
-/** Asks Property OS, server to server, whether `email` may still use the connector and with which levels. An
- *  unreachable Property OS is `refused: false`: the caller keeps the connection as it is and the AI app retries. */
 export async function recheckWithPropertyOs(env: { CONTS_SSO_SECRET?: string; PUBLIC_APP_URL?: string }, email: string, fetcher: Fetcher = fetch): Promise<Recheck> {
   const secret = env.CONTS_SSO_SECRET;
   const site = (env.PUBLIC_APP_URL ?? "").replace(/\/+$/, "");

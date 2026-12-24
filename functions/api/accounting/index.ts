@@ -1,11 +1,6 @@
 import { type Env, all, json, nowIso, mytToday } from '../../_lib/db';
 import { requireSession } from '../../_lib/auth';
 
-/** GET /api/accounting — AP (what we owe suppliers, from purchase invoices) and AR (what
- *  customers owe us, from sales invoices), each summarised by party with outstanding + count.
- *  POSTED credit/debit notes adjust the party's balance (credit notes down, debit notes up) —
- *  Conts's stand-in for the journal Houzs posts. A party can go into credit (negative).
- *  Read-only; finance-gated. Ties the buy-side and sell-side ledgers together. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

@@ -1,7 +1,3 @@
-// Conts only (Dream Crafter AI Connector writes): the modules a write route belongs to. One module = one switch on
-// Settings > AI Connector (app_settings key mcp.write.<module>), grouped the way staff think of the work rather than
-// one per API prefix (the engine has over a hundred prefixes; nobody can review a hundred switches).
-
 export const WRITE_MODULES: Readonly<Record<string, string>> = {
   service_cases: "Service cases",
   renovation: "Renovation projects",
@@ -21,7 +17,6 @@ export const WRITE_MODULES: Readonly<Record<string, string>> = {
   system: "System and settings",
 };
 
-/** Longest prefix wins; a path no prefix covers fails the catalog generator (add it here). */
 const PREFIXES: ReadonlyArray<readonly [string, string]> = [
   ["/api/assr", "service_cases"],
   ["/api/assr-print", "service_cases"],
@@ -149,13 +144,11 @@ const PREFIXES: ReadonlyArray<readonly [string, string]> = [
 
 const SORTED = [...PREFIXES].sort((a, b) => b[0].length - a[0].length);
 
-/** The module of a route path (pattern or real path). */
 export function moduleOf(path: string): string {
   const hit = SORTED.find(([p]) => path === p || path.startsWith(p + "/"));
   return hit ? hit[1] : "system";
 }
 
-/** Whether a path is covered by a named prefix (not only the catch-all "/api" -> system). */
 export function moduleIsExplicit(path: string): boolean {
   const hit = SORTED.find(([p]) => path === p || path.startsWith(p + "/"));
   return !!hit && hit[0] !== "/api";

@@ -1,7 +1,3 @@
-/* What Beta shows while a screen loads: grey shapes where the cards will be, with a light that sweeps across them.
-   It carries its own style tag because the screens that wait have not drawn their stylesheet yet. With "reduce motion" on,
-   the shapes stay still. It says what is loading to a screen reader. */
-
 import type { CSSProperties, ReactElement } from "react";
 import { BETA, GLASS } from "./renovationBetaTheme";
 

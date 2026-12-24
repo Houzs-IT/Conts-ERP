@@ -1,25 +1,3 @@
-// ----------------------------------------------------------------------------
-// LorryRecord — one lorry's FULL record, on its own page.
-//
-// WHY IT EXISTS. Owner, 2026-08-02: "这个 Fleet Health 不可能只是在右边展示...
-// 它应该要支持展开... 要不然界面会显得非常乱. 例如 Compliance 这些资料，就不需要在
-// 刚点开的时候直接显示在右边. 包括我的 New Work Order 和 Import Work Shop Document
-// 都不需要在这边."
-//
-// The Fleet Health drawer had grown to carry everything a lorry has ever had —
-// breakdowns, work orders, tyres, plans, mileage history and a five-kind
-// compliance vault with per-document renewal history and file attachments — in
-// a side panel you scroll for a page and a half. The drawer's real question is
-// "can I use this lorry today"; everything else belongs here.
-//
-// THE SECTIONS ARE THE SAME COMPONENTS, IMPORTED, not re-implemented. They were
-// written and exercised in FleetHealth and moving them by hand is how one copy
-// quietly loses a fix. Only the drawer got smaller; nothing here is new code
-// pretending to be the old behaviour.
-//
-// Route /fleet-health/:lorryId, gated exactly as /fleet-health is (fleet.read).
-// ----------------------------------------------------------------------------
-
 import { useParams, useNavigate, Link } from "react-router-dom";
 import { ArrowLeft, Truck } from "lucide-react";
 import { PageHeader } from "../components/Layout";
@@ -35,8 +13,6 @@ import {
   type VehicleDetailPayload, type DocView,
 } from "./FleetHealth";
 
-/** A titled block with the accent rule, so the page reads as sections rather
- *  than one long scroll — the complaint that produced this page. */
 const Section = ({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) => (
   <section className="rounded-lg border border-border bg-surface">
     <header className="flex items-center gap-2 border-b border-border bg-surface-2/40 px-4 py-2.5">
@@ -108,13 +84,6 @@ export function LorryRecord() {
 
       <MissingComplianceNote vehicle={v} compliance={compliance} />
 
-      {/* The lorry's own lifecycle. Four dates that answer four different
-          questions and are routinely confused for each other — mig 0245. */}
-      {/* Four dates, four labels, nothing else. Owner, 2026-08-03: "字太多、提示词
-          也太多了，导致整个界面很乱" — this block used to carry a sentence of
-          explanation under every value plus a paragraph under the row. The
-          reasoning lives in mig 0245 and the module guide, which is where
-          reasoning belongs; the screen shows the dates. */}
       <Section title="Vehicle" hint="the dates a lorry's life is measured from">
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
           <DateFact label="Manufactured" value={v.manufactureDate ?? null} />

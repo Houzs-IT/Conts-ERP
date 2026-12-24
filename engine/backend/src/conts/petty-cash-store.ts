@@ -1,6 +1,3 @@
-// Conts only (not part of Houzs's code): reading petty cash for the finance and staff routes (design
-// docs/superpowers/specs/2026-10-28-payment-requests-petty-cash-design.md §4.5). Every balance is worked out by
-// petty-cash.ts from the float's events and receipts, so the screens and the top-up agree.
 import { floatBalance, lowBalance, type FloatEvent, type ReceiptStatus } from './petty-cash';
 import { paginateAll } from '../scm/lib/paginate-all';
 import { OFFICIAL_DOC_COLS, markedFormalInvoice, type OfficialDocRow } from './formal-invoice';
@@ -11,11 +8,8 @@ type Db = any;
 export interface FloatRow {
   id: string; company_id: number; department_id: string; keeper_user_id: string; float_sen: number; warn_pct: number;
   active: boolean; topup_requested_at: string | null;
-  /** The float's own cash-in-hand account in the chart (chew 29 Oct 2026); null books nothing. */
   account_code: string | null;
-  /** Cash the keeper held when the float started on the ERP (chew 29 Oct 2026), and the day it was counted. */
   opening_sen?: number | null; opening_on?: string | null;
-  /** Finance may issue a purchase order from this float's receipts (migration 0483; finance, 11 Dec 2026). */
   can_issue_po?: boolean | null;
 }
 export interface ReceiptRow extends OfficialDocRow {
@@ -23,16 +17,13 @@ export interface ReceiptRow extends OfficialDocRow {
   vendor_name: string | null; note: string | null; status: ReceiptStatus; reject_reason: string | null; checked_at: string | null;
   checked_by: string | null; topup_pv_id: string | null; payback_pv_id: string | null; replaces_id: string | null; source: string;
   created_at: string;
-  /** The bank given on a Direct Claim to Me (migration 0314); null on every other receipt. */
   payee_bank_name?: string | null; payee_account_no?: string | null; payee_account_name?: string | null;
   reno_reviewed_by?: string | null; reno_reviewed_at?: string | null;
-  /** The supplier and the PO a Claim to Me names, as a Direct pay request does (migration 0424; chew, 2 Dec 2026). */
   supplier_id?: string | null; purchase_order_id?: string | null;
 }
 export interface ReceiptLineRow {
   id: string; receipt_id: string; department: string; unit_id: string | null; maintenance_issue_id: string | null; sub_department_id?: string | null;
   project_id: number | null; account_code: string | null; amount_sen: number; description: string | null; sort: number;
-  /** The PO the line paid for, on a claim that pays several (migration 0491); else the claim names it. */
   purchase_order_id?: string | null;
 }
 
@@ -74,7 +65,6 @@ export async function linesOf(sb: Db, receiptIds: string[]): Promise<Map<string,
   return out;
 }
 
-/** A receipt's file; official_doc marks one sent later as the formal invoice (0499). */
 export type ReceiptFileRow = { id: string; file_name: string; mime: string; official_doc?: boolean | null };
 export async function filesOf(sb: Db, receiptIds: string[]): Promise<Map<string, ReceiptFileRow[]>> {
   const out = new Map<string, ReceiptFileRow[]>();
@@ -83,7 +73,6 @@ export async function filesOf(sb: Db, receiptIds: string[]): Promise<Map<string,
   return out;
 }
 
-/** Names of staff and departments (public views of Property OS). A failed read gives no names, never an error. */
 export async function staffNames(sb: Db): Promise<Map<string, string>> {
   const { data } = await sb.schema('public').from('conts_staff').select('id, full_name');
   return new Map(((data ?? []) as Array<{ id: string; full_name: string }>).map(s => [String(s.id), s.full_name]));
@@ -93,7 +82,6 @@ export async function departmentNames(sb: Db): Promise<Map<string, string>> {
   return new Map(((data ?? []) as Array<{ id: string; name: string }>).map(d => [String(d.id), d.name]));
 }
 
-/** A receipt as the screens show it. */
 export function receiptView(r: ReceiptRow, lines: ReceiptLineRow[], files: ReceiptFileRow[], names: Map<string, string>,
   poNumbers: Map<string, string> = new Map()) {
   const pos = [...new Set([r.purchase_order_id, ...lines.map(l => l.purchase_order_id)])].flatMap(id => (id ? poNumbers.get(id) ?? [] : [])).sort();
@@ -108,12 +96,10 @@ export function receiptView(r: ReceiptRow, lines: ReceiptLineRow[], files: Recei
     lines: lines.map(l => ({ id: l.id, department: l.department, unitId: l.unit_id, maintenanceIssueId: l.maintenance_issue_id,
       projectId: l.project_id, accountCode: l.account_code, amountSen: Number(l.amount_sen), description: l.description, subDepartmentId: l.sub_department_id ?? null })),
     files: files.map(f => ({ id: f.id, fileName: f.file_name, mime: f.mime, officialDoc: f.official_doc === true })),
-    /* A formal invoice finance marked as owed, the person sent, or finance accepted (chew, 18 Dec 2026; formal-invoice.ts). */
     formalInvoice: markedFormalInvoice(r),
   };
 }
 
-/** The month a receipt list is filtered to: YYYY-MM, or all when absent or malformed. */
 export function monthRange(month: string | undefined): { from: string; to: string } | null {
   if (!month || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return null;
   const [y, m] = month.split('-').map(Number);
@@ -121,20 +107,17 @@ export function monthRange(month: string | undefined): { from: string; to: strin
   return { from: `${month}-01`, to: `${next}-01` };
 }
 
-/** The number of each PO some claims or requests name, by its id: finance sees which PO each is for (chew, 2 Dec 2026). */
 export async function poNumbersOf(sb: Db, poIds: Array<string | null | undefined>): Promise<Map<string, string>> {
   const ids = [...new Set(poIds.filter((x): x is string => !!x))];
   const rows = await inChunks<{ id: string; po_number: string }>(ids, (part, f, t) => sb.from('purchase_orders').select('id, po_number').in('id', part).order('id').range(f, t));
   return new Map(rows.map(p => [String(p.id), String(p.po_number)]));
 }
 
-/** Claims' lines, and the numbers of the POs the claims name, themselves or on a line. */
 export async function linesAndPos(sb: Db, receipts: ReceiptRow[]): Promise<{ lines: Map<string, ReceiptLineRow[]>; pos: Map<string, string> }> {
   const lines = await linesOf(sb, receipts.map(r => r.id));
   return { lines, pos: await poNumbersOf(sb, [...receipts, ...[...lines.values()].flat()].map(x => x.purchase_order_id)) };
 }
 
-/** Every row for a long list of ids: the ids in chunks (a URL has a length limit), each chunk paged past 1,000 rows. */
 export async function inChunks<T>(ids: string[], query: (ids: string[], from: number, to: number) => PromiseLike<{ data: unknown; error: unknown }>): Promise<T[]> {
   const out: T[] = [];
   for (let i = 0; i < ids.length; i += 150) {
@@ -146,7 +129,6 @@ export async function inChunks<T>(ids: string[], query: (ids: string[], from: nu
   return out;
 }
 
-/** Every row a query returns, paged past PostgREST's 1,000-row cap. */
 export async function allRows<T>(query: (from: number, to: number) => PromiseLike<{ data: unknown; error: unknown }>): Promise<T[]> {
   const r = await paginateAll<T>((f, t) => query(f, t) as PromiseLike<{ data: T[] | null; error: any }>);
   if (r.error) throw new Error(String((r.error as { message?: string }).message ?? r.error));

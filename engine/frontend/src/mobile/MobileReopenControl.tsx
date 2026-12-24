@@ -1,8 +1,3 @@
-// 复开 (owner 2026-09-22) — the mobile twin of components/assr/ReopenCaseControl.
-// Shows a "Reopen" button only on a completed/voided case; a portal modal
-// captures the new complaint + the re-assessment stage, POSTs /reopen, reloads.
-// Self-contained (own api + notify) so MobileServiceCase.tsx, at its ceiling,
-// only mounts one line.
 import { useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../api/client";

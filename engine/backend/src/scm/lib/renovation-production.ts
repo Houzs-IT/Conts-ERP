@@ -1,7 +1,3 @@
-/* The rules of a production order that need no database (owner, 6 Nov 2026): schedule days, Day N of M, list buckets, how
-   much leaves stock and from where, what a material's status reads. The routes and stock writes sit in
-   routes/production-orders.ts and lib/renovation-production-stock.ts. */
-
 export type IsoDate = string;
 
 const toUtc = (iso: IsoDate): number => {
@@ -14,7 +10,6 @@ const DAY = 86_400_000;
 export const isScheduleDay = (iso: IsoDate, holidays: ReadonlySet<string>): boolean =>
   new Date(toUtc(iso)).getUTCDay() !== 0 && !holidays.has(iso.slice(0, 10));
 
-/** Every day between two dates, both included, that counts: Sundays and public holidays do not. */
 export function scheduleDays(start: IsoDate | null | undefined, finish: IsoDate | null | undefined, holidays: ReadonlySet<string>): IsoDate[] {
   if (!start || !finish) return [];
   const from = toUtc(start);
@@ -28,7 +23,6 @@ export function scheduleDays(start: IsoDate | null | undefined, finish: IsoDate 
   return out;
 }
 
-/** A holiday counts for an order when it is nationwide or in the state of the order's project. */
 export function holidaySet(rows: ReadonlyArray<{ holiday_date: string; state: string | null }>, state: string | null | undefined): Set<string> {
   const want = (state ?? '').trim().toLowerCase();
   return new Set(rows.filter((r) => !r.state || (want && r.state.trim().toLowerCase() === want)).map((r) => r.holiday_date));
@@ -48,7 +42,6 @@ export function bucketOf(o: OrderClock): ProductionBucket {
   return o.actual_start_at ? 'in_progress' : 'pending';
 }
 
-/** Past plan finish and not completed. A held or cancelled order is stopped, not late. */
 export const isOverdue = (o: OrderClock, today: IsoDate): boolean => {
   const b = bucketOf(o);
   return (b === 'pending' || b === 'in_progress') && Boolean(o.expected_at) && String(o.expected_at).slice(0, 10) < today;
@@ -63,7 +56,6 @@ const STATUS_WORD: Record<ProductionBucket, string> = {
   draft: 'Draft', pending: 'Pending', in_progress: 'In Progress', on_hold: 'On Hold', completed: 'Completed', cancelled: 'Cancelled',
 };
 
-/** Day N of M, read from the plan dates and never from a percentage anyone typed. */
 export function progressOf(o: OrderClock, today: IsoDate, holidays: ReadonlySet<string>): Progress {
   const bucket = bucketOf(o);
   const overdue = isOverdue(o, today);
@@ -78,13 +70,11 @@ export function progressOf(o: OrderClock, today: IsoDate, holidays: ReadonlySet<
   if (bucket === 'draft' || bucket === 'cancelled' || !o.actual_start_at) return { ...base, label: '', dayNo: null, daysLeft: null, pct: 0 };
   const m = planDays.length;
   const start = planDays[0] ?? o.actual_start_at.slice(0, 10);
-  /* Before the first plan day a started job still reads Day 1. Past the last it keeps counting, so a late job reads Day 11 of 7. */
   const dayNo = Math.max(1, scheduleDays(start, today, holidays).length);
   const daysLeft = m > 0 ? Math.max(0, m - dayNo) : null;
   return { ...base, label: m > 0 ? `Day ${dayNo} of ${m}` : `Day ${dayNo}`, dayNo, daysLeft, pct: m > 0 ? Math.min(100, Math.round((dayNo / m) * 100)) : 0 };
 }
 
-/** The list's filter contract. Each tab is a plain column filter, so it pages and counts on the server like every other. */
 export const PRODUCTION_TABS = ['pending', 'in_progress', 'overdue', 'completed'] as const;
 export type ProductionTab = (typeof PRODUCTION_TABS)[number];
 export const isProductionTab = (v: string | null | undefined): v is ProductionTab => (PRODUCTION_TABS as readonly string[]).includes(v ?? '');
@@ -100,13 +90,10 @@ export function filterProductionTab<Q>(q: Q, tab: ProductionTab, today: IsoDate)
   return running.lt('expected_at', today) as unknown as Q;
 }
 
-/** Stock counts whole units: a fractional need rounds up at Start, and a leftover comes back with Return stock. */
 export const wholeNeed = (qty: number | string): number => Math.ceil(Number(qty) - 1e-9);
 
 export type WarehouseStock = { warehouseId: string; qty: number };
 
-/* Stock is pooled, so an issue walks the warehouses holding the most. What the pool cannot cover still goes out (the job
-   does not wait), off the fallback warehouse, and is the shortfall MRP must buy. */
 export function allocateIssue(need: number, stock: WarehouseStock[], fallbackWarehouseId: string | null): { picks: WarehouseStock[]; short: number } {
   const picks: WarehouseStock[] = [];
   let left = need;
@@ -130,8 +117,6 @@ export function allocateIssue(need: number, stock: WarehouseStock[], fallbackWar
 export type MaterialIssue = { qty_issued: number; qty_returned: number };
 export const returnable = (m: MaterialIssue): number => Math.max(0, m.qty_issued - m.qty_returned);
 
-/** Where a raw material PO lands: the first wanted warehouse that counts stock, else the default one. Start and MRP ignore
-    On-site, so a material bought into it would never be seen. */
 export function materialPoWarehouse(
   wanted: ReadonlyArray<string | null | undefined>,
   warehouses: ReadonlyArray<{ id: string; code: string; is_default?: boolean | null }>,
@@ -143,7 +128,6 @@ export function materialPoWarehouse(
 
 export type ReturnLine = { materialId: string; qty: number; warehouseId: string };
 
-/** Refuses the whole return before anything moves: one bad line must not leave half of it done. */
 export function checkReturn(lines: ReadonlyArray<ReturnLine>, materials: ReadonlyMap<string, MaterialIssue & { item_code: string }>): string | null {
   const asked = new Map<string, number>();
   for (const l of lines) {
@@ -160,18 +144,12 @@ export function checkReturn(lines: ReadonlyArray<ReturnLine>, materials: Readonl
   return null;
 }
 
-/* MRP (audit item 2). Received units sit in stock, so they cover demand through the stock bucket: taking them off the
-   demand as well counted them twice. Before Start a material asks for all it needs; once issued it asks only for what has
-   not left stock yet, plus what went out past the pooled balance. */
 export type MaterialDemandInput = { qty_needed: number | string; qty_issued: number; qty_issued_short: number };
 export const openDemandOf = (m: MaterialDemandInput): { unissued: number; shortfall: number } => ({
   unissued: Math.max(0, wholeNeed(m.qty_needed) - m.qty_issued),
   shortfall: m.qty_issued > 0 ? m.qty_issued_short : 0,
 });
 
-/* An issue past the pool leaves the balance negative. MRP shows that as the material's own shortage rather than as extra
-   need on whichever line comes next, and a shortfall since covered (the balance is back above zero) asks for nothing.
-   Rows are taken in order, so the earliest date is served first. Returns the balance with the claimed part put back. */
 export function claimShortfall<R extends { qty: number }>(rows: R[], balance: number): { kept: R[]; balance: number } {
   let open = Math.max(0, -balance);
   const kept: R[] = [];
@@ -189,8 +167,6 @@ export type MaterialState = 'received' | 'stock' | 'po' | 'short';
 export type PoLink = { qty: number; received_qty: number | null; delivery_date: string | null; purchase_order_id: string; po: { po_number: string; expected_at: string | null } };
 export type PlanLine = { source: string; shortageQty: number; poNumber: string | null; poEta: string | null } | undefined;
 
-/* One verdict for a material (audit item 15): the PO number and the ETA come from the same PO, the material's own open line
-   first, and a material MRP no longer plans (a held, draft or finished order) reads from what it actually has. */
 export function materialVerdict(m: MaterialDemandInput & { id: string }, own: readonly PoLink[], line: PlanLine): {
   state: MaterialState; received: number; onOrder: number; shortQty: number | null; poNumber: string | null; poId: string | null; eta: string | null;
 } {

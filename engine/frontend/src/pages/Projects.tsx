@@ -135,7 +135,6 @@ import { CreateRenovationPanel } from "./projects/renovation/CreateRenovationPan
 import { RenovationListAside, RenovationProjectCard, RenovationStepTiles, renovationColumns, useRenovationBoard } from "./projects/renovation/renovationListParts";
 import { RenovationStepBoard } from "./projects/renovation/RenovationStepBoard";
 
-/** The board loads every filtered project in one page: the list endpoint's largest page. */
 const BOARD_MAX = 200;
 import { toggleStep } from "./projects/renovation/renovationListModel";
 export { buildCalendarWindow, buildProjectsCalendarModel } from "./projects/calendarModel";
@@ -176,7 +175,6 @@ interface ProjectDetail {
     pic_name: string | null;
     pic_email: string | null;
     pic_phone: string | null;
-    // Logistics schedule (Notion parity)
     setup_start_at: string | null;
     setup_end_at: string | null;
     dismantle_start_at: string | null;
@@ -189,7 +187,6 @@ interface ProjectDetail {
     dismantle_driver_name: string | null;
     dismantle_lorry_id: string | null;
     dismantle_lorry_plate: string | null;
-    // Phase helper crew (mig 083)
     setup_helper_1_id: number | null;
     setup_helper_1_name: string | null;
     setup_helper_2_id: number | null;
@@ -200,36 +197,22 @@ interface ProjectDetail {
     dismantle_helper_2_id: number | null;
     dismantle_helper_2_name: string | null;
     dismantle_helper_outsourced: number;
-    // Phase crew editor (mig 097) -- JSON: drivers/helpers (name+phone),
-    // lorries, outsourced (name/phone/plate). Read by the stage stepper
-    // (setup_crew) and written by the Setup & Dismantle crew editor.
     setup_crew: string | null;
     dismantle_crew: string | null;
-    // service_crew (owner 2026-07-22): mid-fair Service / Exchange trip — same
-    // JSON as setup/dismantle plus a `remark` ("what service/exchange").
-    // Optional so existing project mocks/fixtures without it still typecheck.
     service_crew?: string | null;
-    // Schedule Reference remark (owner 2026-07-23): free-text setup/dismantle
-    // times for solo events with no handbook screenshot (mig 0218).
     schedule_remark?: string | null;
     banner_message: string | null;
     banner_tone: "info" | "warning" | "error" | null;
-    // Payment workflow
     payment_status: PaymentStatus | null;
     payment_proof_r2_key: string | null;
     payment_proof_file_name: string | null;
     payment_notes: string | null;
     payment_updated_at: string | null;
   };
-  /** Per-project access tier computed server-side. "limited" = scoped
-   *  rep — finance / logistics / linked POs panels should be hidden. */
   _access?: {
     level: "full" | "limited";
     is_pic: boolean;
     scoped: boolean;
-    /** PMS role-based visibility (sales-department feature). When present it
-     *  refines what the viewer may see/edit; when absent (older cached
-     *  response) callers fall back to `level === "full"`. */
     pms?: {
       role:
         | "DIRECTOR"
@@ -246,8 +229,6 @@ interface ProjectDetail {
       canRental: boolean;
       canPayment: boolean;
       canSensitive: boolean;
-      /** Setup & Dismantle section (crew editor + documents). Owner
-       *  2026-07-15: hidden from non-director Sales, even the PIC. */
       canSetupDismantle: boolean;
       sections: string[];
     };
@@ -266,34 +247,26 @@ interface ProjectDetail {
   stock_transfers: StockTransfer[];
   checklist: ChecklistItem[];
   checklist_comments: ChecklistComment[];
-  /** Per-task attachments (mig 050). Replaces project-level Attachments. */
   checklist_attachments?: TaskAttachment[];
-  /** Tasklist sections (mig 050). Tasks group under these. */
   sections?: TasklistSection[];
-  /** Per-section progress for the stage chip row. */
   section_progress?: SectionProgress[];
   attachments: ProjectAttachment[];
   defects: ProjectDefect[];
   activity: ActivityRow[];
   team: any[];
   trips: ProjectTrip[];
-  /** Sales reps attending the project (mig 087). */
   sales_attendees?: SalesAttendee[];
 }
 
 interface ChecklistComment {
   id: number;
   item_id: number;
-  kind: "note" | "submit" | "reject" | "amend" | "approve" | "upload" | "remove"; // written as RAW SQL by routes/projects.ts:4235,:4318, bypassing the typed helper; widen with the mirror in backend/src/services/projects.ts
+  kind: "note" | "submit" | "reject" | "amend" | "approve" | "upload" | "remove";
   body: string | null;
   user_name: string | null;
   created_at: string;
 }
 
-// Same pattern as OrganizerPicker but for the booth setup/dismantle contractor.
-// Picks land in projects.contractor (free text) and get recorded in
-// project_contractors so the next project sees them. Also feeds the
-// per-contractor share links.
 function ContractorPicker({
   value,
   onChange,
@@ -349,7 +322,6 @@ function ContractorPicker({
       }
     >
       <option value="">— select contractor —</option>
-      {/* Surface legacy values that aren't in the lookup yet */}
       {value && !options.some((o) => o.name === value) && (
         <option value={value}>{value}</option>
       )}
@@ -363,12 +335,6 @@ function ContractorPicker({
   );
 }
 
-// Owner 2026-08-04: in the project EXPORT only (not the on-screen table), these
-// named event organisers — individual people, not companies — are anonymised to
-// "EO". Everything else (retailer organisers like Megahome/Bighome, MALL MGMT,
-// Solo) exports verbatim. Matched by LEADING name so the parenthetical team /
-// branch suffix doesn't matter: "KAI HAO (KL, CHEN)", "VINCENT (VTEAM EVENT)",
-// "MR OOI (TS MOON)", "SYELIN (EV PLAN MKTG)" all collapse to "EO".
 const EO_ANON_ORGANIZERS = ["kai hao", "vincent", "mr ooi", "syelin"];
 function exportOrganizer(organizer: string | null): string {
   const v = (organizer ?? "").trim();
@@ -376,14 +342,8 @@ function exportOrganizer(organizer: string | null): string {
   return EO_ANON_ORGANIZERS.some((n) => low.startsWith(n)) ? "EO" : v;
 }
 
-// ── Stage helpers ────────────────────────────────────────────
-
-// Stage label + variant now come from the SHARED vendor/scm/lib/pms-status so
-// desktop + mobile can't drift on the stage vocabulary.
 const STAGE_LABEL: Record<string, string> = PMS_STAGE_LABEL;
 const stageVariant = pmsStageVariant;
-
-// ── Main page ────────────────────────────────────────────────
 
 type ProjectsView = "hub" | "list" | "monitor" | "calendar" | "finances" | "maintenance";
 
@@ -396,9 +356,6 @@ const PROJECTS_VIEWS: ProjectsView[] = [
 ];
 
 export function Projects() {
-  // URL-driven (`?view=…`). The sidebar's Project Management group has
-  // one entry per view, so the page itself doesn't render a tab strip
-  // — view selection lives in the sidebar.
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const { user } = useAuth();
@@ -421,7 +378,6 @@ export function Projects() {
   // role-matrix trio.
   const access = {
     list: usePageAccess("projects.list"),
-    // The Project Monitor reads the same rows as the list, so it shares its access.
     monitor: usePageAccess("projects.list"),
     calendar: usePageAccess("projects.calendar"),
     finances: usePageAccess("projects.finances"),
@@ -446,11 +402,6 @@ export function Projects() {
   const firstAllowed: ProjectsView | null = allowed[0] ?? null;
 
   const urlView = params.get("view") as ProjectsView | null;
-  // Distinguish "explicitly requested" from "fell through to stored".
-  // When the URL explicitly names a view the user can't access, we
-  // show <Forbidden> so they see why — silent fallback to a different
-  // view looked like "no response from the web". When there's no
-  // explicit URL view, pick the first accessible one.
   const explicit: ProjectsView | null =
     urlView === "hub"
       ? "hub"
@@ -468,8 +419,6 @@ export function Projects() {
   const requestedDenied =
     explicit !== null && explicit !== "hub" && !allowed.includes(explicit);
 
-  // Persist whatever view was rendered so a bare `/projects` lands
-  // back where the user left off — but only if it was accessible.
   useEffect(() => {
     if (view && view !== "hub" && !requestedDenied && view !== storedView)
       setStoredView(view);
@@ -519,12 +468,7 @@ export function Projects() {
 
   return (
     <div>
-      {/* Renovation mode shows the original list and calendar again (owner, 14 Oct 2026); only the create form and the
-          project detail differ. RenovationBoard / RenovationCalendar are kept but no longer routed. */}
-      {/* One project list and one calendar (owner, 11 Nov 2026: "2套画面要统一"): in renovation mode the old addresses open
-          the project workspace's list and calendar, which every link and the menu already use. */}
       {view === "list" && <ByProjectsMode renovation={() => <Navigate to="/renovation/projects" replace />} exhibition={() => <ProjectsListView />} />}
-      {/* Project monitor was dropped from the menus (owner, 11 Oct 2026); an old monitor link opens the Schedule. */}
       {(view === "calendar" || view === "monitor") && <ByProjectsMode renovation={() => <Navigate to="/renovation/calendar" replace />} exhibition={() => <ProjectsCalendarView />} />}
       {view === "finances" &&
         (canProjectFinance ? (
@@ -543,43 +487,26 @@ export function Projects() {
 }
 
 const PROJECTS_LIST_FILTER_KEYS = [
-  // `stage` filter retired — the team now tracks progress via tasklist
-  // sections (Pre-event / Setup / Live / Teardown). The legacy stage
-  // enum stays in the DB and detail view for the next-stage button.
-  // Kept in the URL keys list so any old bookmark with ?stage=… still
-  // parses without throwing.
   "stage",
-  // `phase=setup|dismantle` — field/sales cohort's date-derived Setup/Dismantle
-  // filter (the `stage` enum is unmaintained). See ProjectsListView.
   "phase",
-  // `mine=all` — field/sales cohort's "My events" toggle OFF state (absent =
-  // ON, so the slim bar defaults to their own events). See ProjectsListView.
   "mine",
   "section",
-  // `task` — outstanding-task filter (owner 2026-08-05): show only events where
-  // this checklist task is still not complete. Sticky like the rest.
   "task",
   "search",
   "brand",
   "year",
   "month",
-  // `from` / `to` — the date-range filter that replaced the year+month
-  // dropdowns (owner 2026-08-14). They were missed off this list when it
-  // shipped, so the range was the ONE filter that did not survive opening a
-  // project and coming back: `pluck()` mirrors only the keys named here.
   "from",
   "to",
   "status",
-  // `step` — renovation mode's step tiles (owner 2026-10-15): comma list of flow step keys.
   "step",
   "page",
 ] as const;
 
 function ProjectsListView({ renovation = false }: { renovation?: boolean }) {
   const { can, user } = useAuth();
-  // Renovation mode creates through the renovation form, open to projects.write (as the renovation board was).
   const mayCreate = renovation ? can("projects.write") : canCreateEvent(user);
-  const seeOrg = canSeeSoloOrganizer(user); // solo roadshow organizer: BD / Owner / weisiang only (owner 2026-09-18)
+  const seeOrg = canSeeSoloOrganizer(user);
   const toast = useToast();
   const navigate = useNavigate();
   const { unreadByProject } = useNotifications();
@@ -593,30 +520,19 @@ function ProjectsListView({ renovation = false }: { renovation?: boolean }) {
   const month = params.get("month") || "";
   const section = params.get("section") || "";
   const taskPending = params.get("task") || "";
-  // Multi-select (owner 2026-08-07): EVERY filter param is a comma-joined list
-  // now. csvParam keeps the URL⇄checkbox mapping in one place; a single value
-  // still round-trips unchanged, so old bookmarks keep working.
   const csvParam = (v: string) => v.split(",").map((s) => s.trim()).filter(Boolean);
   const taskPendingList = useMemo(() => csvParam(taskPending), [taskPending]);
   const status = params.get("status") || "";
-  // Date-range filter (owner 2026-08-11) — replaces the year/month dropdowns.
-  // from/to are ISO YYYY-MM-DD; the list scopes to events overlapping the window.
   const from = params.get("from") || "";
   const to = params.get("to") || "";
-  // Ticked values per filter (owner 2026-08-07 multi-select). The raw comma
-  // strings above are what go on the wire; these arrays drive the checkboxes.
   const sectionList = useMemo(() => csvParam(section), [section]);
   const brandList = useMemo(() => csvParam(brand), [brand]);
   const yearList = useMemo(() => csvParam(year), [year]);
   const monthList = useMemo(() => csvParam(month), [month]);
   const statusList = useMemo(() => csvParam(status), [status]);
-  // Renovation mode only: the step tiles' filter (design, signed, ...).
   const step = renovation ? params.get("step") || "" : "";
   const stepList = useMemo(() => csvParam(step), [step]);
-  // Renovation mode only: projects over the SLA of their current step (owner, 16 Oct 2026).
   const overdue = renovation && params.get("overdue") === "1";
-  // Cohort "Setup"/"Dismantle" pick a date-derived event PHASE (not the stale
-  // `stage` enum) — see the field/sales slim bar below + backend f.phase.
   const phase = params.get("phase") || "";
   const page = Math.max(1, parseInt(params.get("page") || "1", 10) || 1);
   function patchParams(patch: Record<string, string>) {
@@ -640,19 +556,13 @@ function ProjectsListView({ renovation = false }: { renovation?: boolean }) {
   const setPage = (n: number) => patchParams({ page: String(n) });
 
   const [perPage, setPerPage] = useIdentityPreference("pp:projects", 50, pageSizePreference([10, 25, 50, 100, 200]));
-  // List render mode — cards (P2 design) vs the full data table. Default cards.
   const [listMode, setListMode] = useIdentityPreference("projects:listMode", "cards", enumPreference(["cards", "table"] as const));
-  // Renovation: a board by step (owner, 16 Oct 2026) or the table; remembered per person, board by default.
   const [renoMode, setRenoMode] = useIdentityPreference("projects:renoListMode", "board", enumPreference(["board", "table"] as const));
   const viewMode: "board" | "cards" | "table" = renovation ? renoMode : listMode;
   const boardMode = viewMode === "board";
   const [showCreate, setShowCreate] = useState(false);
-  // Deep-link: the global "+" quick-action FAB opens the New Project modal via
-  // /projects?new=1. Consume the flag once and strip it so refresh/back don't reopen.
   useEffect(() => {
     if (params.get("new") === "1") {
-      // Only BD / owner / weisiang may open the create modal (owner 2026-07-24);
-      // strip the flag either way so it doesn't linger on the URL.
       if (mayCreate) setShowCreate(true);
       const next = new URLSearchParams(params);
       next.delete("new");
@@ -661,21 +571,9 @@ function ProjectsListView({ renovation = false }: { renovation?: boolean }) {
   }, [params, setParams, mayCreate]);
   const [showImport, setShowImport] = useState(false);
   const [showArchived, setShowArchived] = useIdentityPreference("projects:showArchived", false, booleanPreference);
-  // Hide projects whose every tasklist section is complete — same
-  // predicate as the section=__done filter, just inverted. Disabled
-  // automatically when the user picks the Completed pill so the
-  // controls don't fight each other.
   const [hideCompleted, setHideCompleted] = useIdentityPreference("projects:hideCompleted", false, booleanPreference);
-  // "My pending tasks" -- when on, the list shows only projects that have
-  // a pending checklist item belonging to the caller's role (mapped to a
-  // chip label / document title server-side). Export is unaffected.
   const [myPending, setMyPending] = useIdentityPreference("projects:myPending", false, booleanPreference);
 
-  // Owner 2026-07-21: field/sales roles (Sales Exec/Mgr except Sales Director,
-  // plus Driver/Helper/Storekeeper) get the SAME slimmed filter bar as mobile —
-  // only "My events", "Setup", "Dismantle" (no section pills / brand-year-month
-  // -status dropdowns / My-pending / Hide-completed). Mirrors the cohort logic
-  // in MobilePMS ProjectListView so pc + phone stay in lockstep.
   const _pos = (user?.position_name ?? "").trim();
   const _dept = (user?.department_name ?? "").trim();
   const _isDirector =
@@ -688,30 +586,18 @@ function ProjectsListView({ renovation = false }: { renovation?: boolean }) {
   const _isSalesExec = (/sales/i.test(_dept) || /^sales/i.test(_pos)) && !_isDirector;
   const restrictedCohort = _isCrew || _isSalesExec;
   const cohortTickOnly = can("projects.checklist.tick") && !can("projects.write");
-  // "My events" is a REAL toggle only for drivers (server doesn't force their
-  // scope and their assigned_to_me arm actually filters). Helpers/storekeepers
-  // are force-scoped and sales are row-scoped server-side, so for them the
-  // button is cosmetic (always on) — sending assigned_to_me for a sales user
-  // would filter to crew arms and wrongly return zero rows. OFF state is
-  // encoded as ?mine=all (absent = default on).
   const canToggleMyEvents = _isDriver && cohortTickOnly;
   const crewSeeAll = params.get("mine") === "all";
   const myEventsActive = restrictedCohort && (canToggleMyEvents ? !crewSeeAll : true);
   const sendAssignedToMe = canToggleMyEvents && !crewSeeAll;
-  // Pill styling copied from <FilterPills/> so the cohort bar reads identically.
   const cohortPillCls = (active: boolean) =>
     "whitespace-nowrap rounded px-3.5 py-1.5 max-sm:min-h-11 text-[11px] font-semibold uppercase tracking-wider transition-all duration-150 " +
     (active ? "bg-primary text-white shadow-sm" : "text-ink-secondary hover:bg-primary-soft hover:text-primary");
 
-  // ?focus=ID — Overview inbox deep-links straight to the detail page.
   useFocusFromUrl((id) => navigate(`/projects/${id}`, { replace: true }));
 
   const { sort, sortParams, handleSortChange } = useServerSort(() => setPage(1));
 
-  // Skip exclude_done when the user explicitly picked the Completed
-  // section pill — otherwise the page would show zero rows.
-  // Renovation mode: Hide completed hides the Closed step instead (reno_hide_closed), so the checklist
-  // predicate is not sent.
   const excludeDoneParam =
     !renovation && hideCompleted && !sectionList.includes("__done") ? 1 : undefined;
   const renoParams = renovation
@@ -724,9 +610,6 @@ function ProjectsListView({ renovation = false }: { renovation?: boolean }) {
     (signal) =>
       api.get(
         `/api/projects${buildQuery({
-          // Cohort uses ONLY stage + assigned_to_me + search; the section /
-          // brand / year / month / status / my_pending filters are hidden from
-          // them, so force those undefined to keep their list unfiltered.
           brand: restrictedCohort ? undefined : brand || undefined,
           year: restrictedCohort ? undefined : year || undefined,
           month: restrictedCohort ? undefined : month || undefined,
@@ -739,11 +622,7 @@ function ProjectsListView({ renovation = false }: { renovation?: boolean }) {
           exclude_done: restrictedCohort ? undefined : excludeDoneParam,
           my_pending: restrictedCohort ? undefined : myPending ? 1 : undefined,
           search,
-          // Status is filtered SERVER-side (the list endpoint's `status`
-          // param), so the list stays paginated (per_page=perPage) even while
-          // a status pill is active — no more fetch-all page-1 workaround.
           status: restrictedCohort ? undefined : status || undefined,
-          // The board shows every filtered project at once (the list endpoint's most per page).
           page: boardMode ? 1 : page,
           per_page: boardMode ? BOARD_MAX : perPage,
           include_archived: showArchived ? 1 : undefined,
@@ -753,8 +632,6 @@ function ProjectsListView({ renovation = false }: { renovation?: boolean }) {
         { signal },
       ),
     [brand, year, month, from, to, section, taskPending, status, phase, restrictedCohort, sendAssignedToMe, excludeDoneParam, myPending, search, page, perPage, showArchived, sort?.key, sort?.dir, renovation, step, hideCompleted, overdue, boardMode],
-    // Paginated + filter-switched list: keep the current rows on screen while
-    // the next page/filter loads instead of flashing an empty table.
     { keepPreviousData: true }
   );
   const searchTransition = useSearchResultTransition({
@@ -766,19 +643,9 @@ function ProjectsListView({ renovation = false }: { renovation?: boolean }) {
     hasError: Boolean(list.error),
   });
 
-  // Status (Confirmed / Pending / Cancelled) is now filtered server-side via
-  // the list endpoint's `status` param, so the rows the endpoint returns are
-  // already the matching, paginated set — no client-side filtering needed.
   const rows = list.data?.data ?? null;
-  // Non-null view of rows for the card list + right rail (rows itself stays
-  // nullable for the DataTable's loading state).
   const cardRows = searchTransition.resultsAreStale ? [] : rows ?? [];
 
-  // Export = the FULL filtered project list (ALL pages), IGNORING the "My
-  // pending tasks" toggle — that's a screen-only view (owner 2026-07-20). Loops
-  // pages via `total` so neither pagination nor a server per_page cap truncates
-  // the file, and drops my_pending so a filtered export isn't limited to
-  // pending-task rows.
   const [exporting, setExporting] = useState(false);
   const exportProjects = async () => {
     setExporting(true);
@@ -788,8 +655,6 @@ function ProjectsListView({ renovation = false }: { renovation?: boolean }) {
       for (let pg = 1; pg <= 500; pg++) {
         const res = await api.get<Paginated<ProjectRow>>(
           `/api/projects${buildQuery({
-            // Mirror the on-screen filter set, incl. the cohort's slim bar
-            // (stage + assigned_to_me), so the export matches what they see.
             brand: restrictedCohort ? undefined : brand || undefined,
             year: restrictedCohort ? undefined : year || undefined,
             month: restrictedCohort ? undefined : month || undefined,
@@ -800,13 +665,6 @@ function ProjectsListView({ renovation = false }: { renovation?: boolean }) {
             phase: restrictedCohort && phase ? phase : undefined,
             assigned_to_me: sendAssignedToMe ? 1 : undefined,
             exclude_done: restrictedCohort ? undefined : excludeDoneParam,
-            // my_pending is sent, like every other chip. It used to be omitted
-            // "because export is the full filtered list", which made EXPORT
-            // disagree with the screen: owner 2026-09-02 filtered Setup &
-            // Dismantle + My pending tasks down to 10 rows, exported, and got
-            // every confirmed event instead. The rule is now simply: the export
-            // is what the toolbar says, and an unfiltered toolbar still exports
-            // everything.
             my_pending: restrictedCohort ? undefined : myPending ? 1 : undefined,
             search,
             status: restrictedCohort ? undefined : status || undefined,
@@ -821,11 +679,6 @@ function ProjectsListView({ renovation = false }: { renovation?: boolean }) {
         all.push(...batch);
         if (batch.length === 0 || all.length >= (res.total ?? all.length)) break;
       }
-      // Owner 2026-08-12: cluster same-event rows (same venue + start date)
-      // together so an event's different-brand projects sit side by side in the
-      // export instead of being scattered by the brand/date sort. Overall order
-      // is preserved — each event stays where its FIRST row appeared, and its
-      // other brands are pulled up next to it (stable within the event).
       {
         const eventKey = (r: ProjectRow) =>
           `${(r.venue ?? "").trim().toUpperCase()}||${r.start_date ?? ""}`;
@@ -846,17 +699,10 @@ function ProjectsListView({ renovation = false }: { renovation?: boolean }) {
       const csvCols = columns
         .filter((c) => typeof c.getValue === "function")
         .map((c) => ({ key: c.key, label: c.label || c.key, getValue: c.getValue! }));
-      // Owner 2026-07-23: add an Organizer column to the EXPORT only (not the
-      // on-screen table), placed right after Brand.
       const orgCol = { key: "organizer", label: "Organizer", getValue: (r: ProjectRow) => exportOrganizer(shownOrganizer(r, seeOrg)) };
       const brandIdx = csvCols.findIndex((c) => c.label === "Brand");
       if (brandIdx >= 0) csvCols.splice(brandIdx + 1, 0, orgCol);
       else csvCols.push(orgCol);
-      // Outstanding-task columns (owner 2026-08-05; multi 2026-08-07: "once
-      // export will export what already tick only"). ONE column per TICKED
-      // task — nothing else is added — so the sheet shows exactly the ticked
-      // tasks and Excel can be filtered per column. Values come from the
-      // row's task_pending_map ("title=status" pairs joined by "|").
       if (taskPendingList.length) {
         const statusOf = (r: ProjectRow, title: string): string => {
           const map = String((r as any).task_pending_map ?? "");
@@ -893,26 +739,19 @@ function ProjectsListView({ renovation = false }: { renovation?: boolean }) {
     live_count: number;
     overdue_tasks: number;
   }>("/api/projects/summary", () => api.get("/api/projects/summary"));
-  // A failed or not-yet-loaded summary read must NOT render "0" — a zero is a
-  // claim the data doesn't support. Mirror Overview: unknown read → an em dash.
   const summaryUnknown = !!summary.error || !summary.data;
 
   const brands = useQuery<{ data: string[] }>("/api/projects/brands", () => api.get("/api/projects/brands"));
   const eventTypes = useQuery<{ data: EventType[] }>("/api/projects/event-types", () =>
     api.get("/api/projects/event-types")
   );
-  // Distinct active section names — drives the Section filter dropdown.
-  // Empty until any project has tasklist sections defined.
   const sectionsList = useQuery<{ data: string[] }>("/api/projects/sections-distinct", () =>
     api.get("/api/projects/sections-distinct")
   );
-  // Canonical task titles (+ their section) for the outstanding-task filter.
   const taskTitles = useQuery<{ data: { title: string; section: string | null }[] }>(
     "/api/projects/task-titles-distinct",
     () => api.get("/api/projects/task-titles-distinct"),
   );
-  // Task COUNT per checklist section — shown beside each section in the Status
-  // filter (owner 2026-08-14: "section titles only with task counts").
   const sectionCounts = useMemo(() => {
     const c: Record<string, number> = {};
     for (const t of taskTitles.data?.data ?? []) {
@@ -925,9 +764,6 @@ function ProjectsListView({ renovation = false }: { renovation?: boolean }) {
   const openHref = (href: string) => navigate(href);
   const houzsColumns: Column<ProjectRow>[] = [
     {
-      // Hidden by default — the team identifies projects by name, not the
-      // long hyphenated code. Still in the column chooser for the rare
-      // admin who needs to grep, and still exported in CSV via getValue.
       key: "code",
       label: "Code",
       defaultHidden: true,
@@ -968,10 +804,6 @@ function ProjectsListView({ renovation = false }: { renovation?: boolean }) {
     {
       key: "stage",
       label: "Stage",
-      // Stage = the project's current template section (mig 050). The
-      // pill matches the visual language of the filter pill row above
-      // the table + StageProgressRow on the detail page. The legacy
-      // draft / setup / dismantle / completed enum is retired here.
       render: (r) => {
         const total = r.sections_total ?? 0;
         const active = r.active_section_name ?? null;
@@ -1102,12 +934,6 @@ function ProjectsListView({ renovation = false }: { renovation?: boolean }) {
       ),
       getValue: (r) => r.total_sales,
     },
-    // ── Ledger-derived finance columns (opt-in via the column chooser) ──
-    // Computed per project from project_finance_lines by the list endpoint
-    // (SUM(amount) per category, single grouped join — no N+1). Amounts are
-    // whole RM integers. GP / NP / percent are derived here from the raw
-    // sums so the list matches the Finance tab (/finance/by-project). All
-    // defaultHidden so the default view is unchanged; null = finance-hidden.
     {
       key: "revenue",
       label: "Revenue (RM)",
@@ -1199,7 +1025,6 @@ function ProjectsListView({ renovation = false }: { renovation?: boolean }) {
       align: "right",
       defaultHidden: true,
       render: (r) => {
-        // Guard divide-by-zero: no revenue means GP% is undefined, not 0.
         if (r.fin_revenue == null || r.fin_cogs == null || r.fin_revenue <= 0) {
           return <span className="font-mono text-[11px]">—</span>;
         }
@@ -1234,7 +1059,6 @@ function ProjectsListView({ renovation = false }: { renovation?: boolean }) {
       align: "right",
       defaultHidden: true,
       render: (r) => {
-        // NP / Revenue. Same divide-by-zero guard as GP%.
         if (r.fin_revenue == null || r.fin_total_cost == null || r.fin_revenue <= 0) {
           return <span className="font-mono text-[11px]">—</span>;
         }
@@ -1251,8 +1075,6 @@ function ProjectsListView({ renovation = false }: { renovation?: boolean }) {
       label: "Venue size",
       align: "right",
       defaultHidden: true,
-      // Depends on feat/pms-venue-size-field exposing `size` on the venue /
-      // project payload. Renders "—" until that lands.
       render: (r) => (
         <span className="text-[11px]">
           {r.venue_size != null ? `${r.venue_size} sqm` : "—"}
@@ -1261,7 +1083,6 @@ function ProjectsListView({ renovation = false }: { renovation?: boolean }) {
       getValue: (r) => r.venue_size ?? null,
     },
   ];
-  // Renovation mode (owner 2026-10-15): the table carries the same facts as the renovation cards.
   const columns = renovation ? renovationColumns({ byId: reno.byId, steps: reno.steps, today, onOpen: openHref }) : houzsColumns;
 
   return (
@@ -1322,8 +1143,6 @@ function ProjectsListView({ renovation = false }: { renovation?: boolean }) {
 
       <div className="mb-4 flex flex-wrap items-center gap-3">
         {restrictedCohort ? (
-          /* Owner 2026-07-21: field/sales cohort gets the mobile-style slim bar
-             — only My events / Setup / Dismantle. Styled to match FilterPills. */
           <div className="inline-block max-w-full overflow-hidden rounded-md border border-border bg-surface shadow-stone align-middle">
             <div className="no-scrollbar flex items-center gap-0.5 overflow-x-auto p-1 [&>*]:shrink-0">
               <button
@@ -1355,11 +1174,6 @@ function ProjectsListView({ renovation = false }: { renovation?: boolean }) {
           </div>
         ) : (
         <>
-        {/* Task filter — the tasklist-section dropdown; each option carries how
-            many tasks that section holds. Labelled "Status" on 2026-08-14, then
-            "Task" on 2026-08-19 (owner: "the left one change word status to
-            task") because the real project-status chip sits two along and two
-            chips reading "status" was the confusion this rename removes. */}
         {!renovation && (
         <MultiSelectFilter
           placeholder="Task"
@@ -1382,13 +1196,6 @@ function ProjectsListView({ renovation = false }: { renovation?: boolean }) {
           ]}
         />
         )}
-        {/* Outstanding-TASK filter — hidden 2026-07-20 (owner: "REMOVE DROPDOWN
-            STATUS BUTTON"). The label 'Status' was misleading — the dropdown
-            actually filtered by tasks-not-yet-completed, so the owner saw two
-            'status' controls on the toolbar (this + the real "All statuses"
-            one right below) and asked to drop this. Kept the setTaskPending
-            state wiring untouched so a link with ?task_pending=... still works
-            and a future re-introduction under a clearer label is one line away. */}
         <MultiSelectFilter
           placeholder="All brands"
           summary={(n) => `${n} brands`}
@@ -1410,11 +1217,6 @@ function ProjectsListView({ renovation = false }: { renovation?: boolean }) {
             { name: null, options: STATUS_OPTIONS.map((o) => ({ value: o.value, label: o.label })) },
           ]}
         />
-        {/* Clear-all (owner 2026-08-10): one click unticks EVERY filter dropdown
-            — section, status/tasks, brand, year, month, project status. Each
-            dropdown keeps its own in-panel "Clear (n)"; this resets them all
-            together so the owner doesn't have to open each one. Shown only when
-            at least one dropdown is active. Search + My-pending are left alone. */}
         {(section || taskPending || brand || from || to || status || step) && (
           <button
             type="button"
@@ -1495,10 +1297,7 @@ function ProjectsListView({ renovation = false }: { renovation?: boolean }) {
         )}
       </div>
 
-      {/* View toggle — cards (P2 design) vs the full data table. */}
       <div className="mb-3 flex items-center justify-end gap-2">
-        {/* Export is part of the Table toolbar; add it here so Cards view can
-            export too (same filtered rows + columns as the table). */}
         {viewMode !== "table" && (
           <button
             onClick={() => void exportProjects()}
@@ -1605,11 +1404,6 @@ function ProjectsListView({ renovation = false }: { renovation?: boolean }) {
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-mono text-[11px] font-bold text-accent">{r.code}</span>
-                      {/* My Pending mode tags the card with the CALLER's own
-                          pending work (owner 2026-07-22, Syu report) — the
-                          project's section chip reads as someone else's stage
-                          (e.g. CONTRACT for a logistic caller) so it yields
-                          when the row carries my_pending_titles. */}
                       {myPending && (r as any).my_pending_titles ? (
                         String((r as any).my_pending_titles).split("|").map((t: string) => (
                           <span
@@ -1638,10 +1432,6 @@ function ProjectsListView({ renovation = false }: { renovation?: boolean }) {
                       <SoloSafeName p={r} />
                     </div>
                     {meta && <div className="mt-0.5 truncate text-[11.5px] text-ink-muted">{meta}</div>}
-                    {/* Crew cards outside My Pending mode: the caller's own due
-                        pending tasks below the meta line (my_pending_titles is
-                        attached server-side; promoted to the tag row above when
-                        the My Pending filter is on). */}
                     {!myPending && !!(r as any).my_pending_titles && (
                       <div className="mt-1.5 flex flex-wrap gap-1.5">
                         {String((r as any).my_pending_titles).split("|").map((t: string) => (
@@ -1827,9 +1617,6 @@ function ProjectsFinancesView() {
 
   return (
     <div>
-      {/* TabStrip above PageHeader — matches Orders / PurchaseOrders /
-          Settings (the tabbed-module convention: tab bar is the top
-          chrome, per-tab title sits beneath the active tab). */}
       <TabStrip<FinanceTab>
         value={tab}
         onChange={setTab}
@@ -1857,8 +1644,6 @@ function ProjectsFinancesView() {
     </div>
   );
 }
-
-// ── Finance List view (per-project aggregate) ────────────────
 
 const FINANCE_LIST_FILTER_KEYS = [
   "date_from",
@@ -1946,8 +1731,6 @@ function FinanceListView() {
         { signal },
       ),
     [dateFrom, dateTo, brand, stage, search, includeArchived, page, perPage, sort?.key, sort?.dir],
-    // Paginated + filter-switched list: keep the current rows on screen while
-    // the next page/filter loads instead of flashing an empty table.
     { keepPreviousData: true, enabled: canProjectFinance }
   );
   const searchTransition = useSearchResultTransition({
@@ -2289,7 +2072,6 @@ function FinanceListView() {
         </div>
       )}
 
-      {/* Filters */}
       <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-6">
         <FilterField label="From">
           <DateField
@@ -2440,7 +2222,6 @@ function FilterField({
 }
 
 function ProjectsAnalyticsView() {
-  // Date range default: current year. User can clear or change.
   const thisYear = new Date().getFullYear();
   const navigate = useNavigate();
   const { user } = useAuth();
@@ -2449,26 +2230,14 @@ function ProjectsAnalyticsView() {
   const canProjectFinance = !!user?.project_finance_viewer;
   const toast = useToast();
 
-  // URL is state (repo rule): the analytics filters AND the open drill path
-  // both live in the query string, so a drilled view is shareable and the
-  // browser Back button unwinds the drill one level at a time. A filter
-  // defaults to the current year when its param is ABSENT; an explicit empty
-  // param (e.g. ?af_from=) means the user cleared that bound.
   const [params, setParams] = useSearchParams();
   const dateFrom = params.get("af_from") ?? `${thisYear}-01-01`;
   const dateTo = params.get("af_to") ?? `${thisYear}-12-31`;
   const brand = params.get("af_brand") ?? "";
   const organizer = params.get("af_org") ?? "";
   const eventTypeId = params.get("af_type") ?? "";
-  // Owner decision 2026-08-11: default to the full picture. "completed" was
-  // the original default (an unstarted event carries only booked rental, which
-  // reads as a loss that has not happened), but half the year's sales sat on
-  // events staff never marked completed, so the completed-only view kept
-  // understating revenue by ~50% and reading as "the numbers are wrong".
   const scope = params.get("af_scope") ?? "all";
 
-  // Writing a filter clears the open drill: its value may not exist under the
-  // new scope, so an orphaned drill path would just render "no data".
   const setFilterParam = (key: string, val: string) => {
     setParams((prev) => {
       const next = new URLSearchParams(prev);
@@ -2488,7 +2257,6 @@ function ProjectsAnalyticsView() {
   const clearFilters = () => {
     setParams((prev) => {
       const next = new URLSearchParams(prev);
-      // Explicit empty bounds = "all time"; the rest default to "" when absent.
       next.set("af_from", "");
       next.set("af_to", "");
       for (const k of ["af_brand", "af_org", "af_type", "af_scope", "dim", "dv", "dm"]) next.delete(k);
@@ -2496,9 +2264,6 @@ function ProjectsAnalyticsView() {
     });
   };
 
-  // The open drill path — only one at a time keeps the URL a single shareable
-  // path. Clicking a value in another card replaces the path; changing the
-  // month within a card just swaps `dm`.
   const drillDim = (params.get("dim") as ProfitabilityGroupBy | null) ?? null;
   const drillState: ProfitabilityDrillState = {
     dim: drillDim,
@@ -2552,16 +2317,12 @@ function ProjectsAnalyticsView() {
   );
 
   const d = q.data;
-  // Owner P&L model shares: COGS runs ~48-50% of revenue for this business,
-  // gross margin = GP / Revenue, net margin = NP / Revenue (from the server).
   const totals = d?.totals;
   const cogsPctOfRevenue =
     totals && totals.income > 0 ? (totals.cogs / totals.income) * 100 : null;
   const grossMarginPct =
     totals && totals.income > 0 ? (totals.gp / totals.income) * 100 : null;
 
-  // Active filters forwarded to every drill-down query, so a group's project
-  // list stays inside the same scope the group table was computed under.
   const drillFilters: ProfitabilityFilters = {
     date_from: dateFrom || undefined,
     date_to: dateTo || undefined,
@@ -2671,8 +2432,6 @@ function ProjectsAnalyticsView() {
 
       {d && (
         <>
-          {/* Headline — the owner's P&L waterfall:
-              Revenue − COGS = GP;  GP − Cost = NP. */}
           <DashboardGrid cols={5}>
             <StatCard
               label="Revenue"
@@ -2717,9 +2476,6 @@ function ProjectsAnalyticsView() {
             />
           </DashboardGrid>
 
-          {/* Breakdowns — two columns. Each row expands in place (Layer 2) to
-              the projects behind it, and each project navigates to its page
-              (Layer 3). */}
           <div className="mb-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
             <BreakdownCard
               title="By brand"
@@ -2764,7 +2520,6 @@ function ProjectsAnalyticsView() {
             />
           </div>
 
-          {/* Ranked events */}
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <RankedCard
               title="Top 5 by profit"
@@ -2802,22 +2557,13 @@ function BreakdownCard({
   onOpenProject: (id: number) => void;
   monthMode?: boolean;
 }) {
-  // Defensive: a stale API response (or a cache miss against an older
-  // worker version) can leave a breakdown field undefined. Don't crash.
   const safeRows = rows ?? [];
   const maxAbsProfit = Math.max(1, ...safeRows.map((r) => Math.abs(r.profit)));
 
-  // This card owns the drill only while the URL's `dim` points at it; the open
-  // value / month come straight from the URL so the drill is shareable and the
-  // Back button unwinds it. One value (and, for a dimension card, one month)
-  // is open at a time.
   const isCardActive = drill.dim === groupBy;
   const expandedValue = isCardActive ? drill.value : null;
   const expandedMonth = isCardActive ? drill.month : null;
 
-  // Layer 2 — the value's performance BY MONTH. Only the four real dimensions
-  // have a month level; the By-Month card drills straight to projects. Keyed by
-  // the value AND the active filters so it re-fetches when either changes.
   const monthsQuery = useQuery<ProfitabilityMonthsResponse>(
     [
       "profitability-drill-months",
@@ -2855,9 +2601,6 @@ function BreakdownCard({
     { enabled: !monthMode && isCardActive && expandedValue != null }
   );
 
-  // Layer 3 — the projects inside the open month (dimension cards) or inside
-  // the open month value itself (By-Month card). One projects query per card;
-  // the open-at-a-time rule means only the current month renders it.
   const projectsQuery = useQuery<ProfitabilityProjectsResponse>(
     [
       "profitability-drill-projects",
@@ -2899,7 +2642,6 @@ function BreakdownCard({
     { enabled: isCardActive && expandedValue != null && (monthMode ? true : expandedMonth != null) }
   );
 
-  // 8 columns: Name/Month, #, Revenue, COGS, GP, Rental, NP, Margin.
   const COLSPAN = 8;
 
   return (
@@ -2915,12 +2657,6 @@ function BreakdownCard({
         <div className="px-4 py-6 text-center text-[11px] text-ink-muted">No data.</div>
       ) : (
         <div className="max-h-[320px] overflow-auto">
-          {/* Full P&L model per group: Revenue − COGS = GP; GP − Cost = NP,
-              with Rental (a slice of Cost) pulled out as its own column. Click
-              a row to drill: a dimension value opens its months (Layer 2), a
-              month opens its projects (Layer 3), a project opens its page
-              (Layer 4). min-width keeps the eight columns legible; the wrapper
-              scrolls horizontally on a narrow (mobile / half-width) card. */}
           <table className="w-full min-w-[600px] text-[11px]">
             <thead className="bg-bg/40 text-[9px] font-semibold uppercase tracking-wider text-ink-muted">
               <tr>
@@ -3030,8 +2766,6 @@ function BreakdownCard({
   );
 }
 
-// A single full-width message row (loading / error / empty) spanning the drill
-// table, so nested states never break the column grid.
 function DrillMessageRow({
   colSpan,
   tone,
@@ -3056,9 +2790,6 @@ function DrillMessageRow({
   );
 }
 
-// Layer-2 body: the months behind one expanded dimension value, rendered as
-// sibling <tr>s so their P&L columns line up under the group's. Each month
-// expands in turn to its projects (Layer 3).
 function BreakdownMonthRows({
   monthsQuery,
   projectsQuery,
@@ -3086,8 +2817,6 @@ function BreakdownMonthRows({
       </DrillMessageRow>
     );
   }
-  // Guard on value match so a resolving query never flashes another value's
-  // months under this one.
   const months =
     monthsQuery.data && monthsQuery.data.value === parentValue
       ? monthsQuery.data.months
@@ -3165,10 +2894,6 @@ function BreakdownMonthRows({
   );
 }
 
-// Layer-3 body: the projects behind one expanded month (or, for the By-Month
-// card, one expanded month value). Each project row navigates to its detail
-// page (Layer 4). Guarded on value+month so a resolving query never flashes
-// the wrong slice under this row.
 function BreakdownProjectRows({
   projectsQuery,
   expectValue,
@@ -3302,7 +3027,6 @@ function RankedCard({
                     {r.venue || "—"}
                     {r.start_date && ` · ${formatDate(r.start_date)}`}
                   </div>
-                  {/* Model context: Revenue and GP (COGS = Revenue − GP). */}
                   <div className="mt-0.5 font-mono text-[10px] text-ink-muted">
                     Rev {formatCurrency(r.income)}
                     {" · "}
@@ -3334,11 +3058,8 @@ function RankedCard({
 function formatMonth(yyyy_mm: string): string {
   const [y, m] = yyyy_mm.split("-");
   if (!y || !m) return yyyy_mm;
-  // Numeric MM/YYYY month-group label (no "Jun"/"Jul" month names).
   return `${m}/${y}`;
 }
-
-// ── Progress bar ─────────────────────────────────────────────
 
 function ProgressBar({ pct }: { pct: number }) {
   const clamped = Math.max(0, Math.min(100, pct));
@@ -3358,8 +3079,6 @@ function ProgressBar({ pct }: { pct: number }) {
   );
 }
 
-// ── Detail Panel ─────────────────────────────────────────────
-
 function ProjectDetailContent({
   id,
   onUpdated,
@@ -3375,8 +3094,6 @@ function ProjectDetailContent({
 }) {
   const { can, user } = useAuth();
   const dialog = useDialog();
-  /* Declared above the loading / error early returns so the hook count is
-     stable; the Print preview it drives renders down in the header row. */
   const projectPrint = usePrintPreview(async () => {
     try {
       await api.openHtml(`/api/projects-print/${id}`);
@@ -3385,15 +3102,11 @@ function ProjectDetailContent({
     }
   });
   const detail = useQuery<ProjectDetail>("/api/projects/:", () => api.get(`/api/projects/${id}`), [id]);
-  // Users list — fetched once per open panel, reused for owner pickers
-  // in the logistics section, checklist add form, and reassign dropdowns.
   const usersQ = useQuery<{ id: number; name: string }[]>("/api/users#unwrapped",
     () => api.get<any>("/api/users").then((r: any) => r.users ?? r.data ?? r ?? []),
     []
   );
   const users = usersQ.data ?? [];
-  // Defect action timeline (owner 2026-07-29) — who may stamp Ongoing/Done on
-  // defect uploads: the purchaser (Sim), BD, and wildcard/manage admins.
   const defectActionsValue = useMemo(
     () => ({
       actions: (((detail.data as any)?.checklist_attachment_actions ?? []) as AttachmentAction[]),
@@ -3425,18 +3138,11 @@ function ProjectDetailContent({
   );
   const [transitioning, setTransitioning] = useState(false);
   const [addItemOpen, setAddItemOpen] = useState(false);
-  // Archive / Restore split-dropdown (owner 2026-07-29): one control that
-  // exposes BOTH actions, so Restore (unarchive) is discoverable even from a
-  // project that isn't archived — no more "the Restore button isn't there".
   const [archiveMenuOpen, setArchiveMenuOpen] = useState(false);
 
   const p = detail.data?.project;
-  const detailName = p ? shownProjectName({ ...p, event_type_slug: eventTypes.find((t) => t.id === p.event_type_id)?.slug ?? null }, canSeeSoloOrganizer(user)) : null; // solo organizer masked outside BD/Owner/weisiang (owner 2026-09-18)
+  const detailName = p ? shownProjectName({ ...p, event_type_slug: eventTypes.find((t) => t.id === p.event_type_id)?.slug ?? null }, canSeeSoloOrganizer(user)) : null;
 
-  // PIC picker source — ALL Sales-department members, regardless of
-  // brand (owner: Option A). The backend ?department= filter matches the
-  // dept name case-insensitively/by-substring (prod = "Sales Department"),
-  // and the PIC-save brand gate is brand-relaxed for Sales-dept members.
   const picUsersQ = useQuery<{ users: Array<{ id: number; name: string | null; email: string; phone?: string | null }> }>("/api/users?department=:",
     () => api.get(`/api/users?department=${encodeURIComponent("Sales")}`),
     []
@@ -3459,9 +3165,6 @@ function ProjectDetailContent({
   const access = readProjectAccess(detail.data);
   const accessUnresolved = projectAccessUnresolved(detail.data);
   const fullAccess = access.full;
-  // Both terms kept (it was `fullAccess && pms.canEdit`) so this stays exactly
-  // as narrow as before for a RESOLVED payload; only the unresolved case moves,
-  // and it moves from "true" to "false".
   const canEditDetail = fullAccess && access.canEdit;
   // Owner 2026-07-18: PIC assignment AND Sales-Attending assignment are open to
   // EVERYONE holding projects.write EXCEPT the Sales Director. This SUPERSEDES
@@ -3546,8 +3249,6 @@ function ProjectDetailContent({
       eyebrow="Project"
       title={detailName || "Loading…"}
       description={p ? `${STAGE_LABEL[p.stage]}${p.brand ? ` · ${p.brand}` : ""}${p.venue ? ` · ${p.venue}` : ""}${p.duration_days ? ` · ${p.duration_days} day${p.duration_days === 1 ? "" : "s"}` : ""}` : undefined}
-      // Owner 2026-07-29: keep the event title (+ actions) pinned while
-      // scrolling the project detail — same sticky chrome ASSR detail uses.
       stickyTitle
       backTo="/projects"
       loading={detail.loading && !p}
@@ -3564,7 +3265,6 @@ function ProjectDetailContent({
               </HeaderButton>
               {archiveMenuOpen && (
                 <>
-                  {/* click-outside backdrop */}
                   <div className="fixed inset-0 z-30" onClick={() => setArchiveMenuOpen(false)} />
                   <div className="absolute right-0 z-40 mt-1 min-w-[150px] rounded-md border border-border bg-surface py-1 text-[12px] shadow-lg">
                     <button
@@ -3612,9 +3312,6 @@ function ProjectDetailContent({
             <HeaderButton variant="ghost" onClick={projectPrint.openPreview}>
               <Printer size={12} /> Print
             </HeaderButton>
-            {/* Same Print preview the rest of the app opens. A project prints
-                from a SERVER-rendered HTML view, so there is no PDF file to
-                download here — Print hands over to that view. */}
             <PrintPreviewModal
               open={projectPrint.open}
               onClose={projectPrint.close}
@@ -3627,8 +3324,6 @@ function ProjectDetailContent({
               ]}
               onPrint={projectPrint.handlers.onPrint}
             />
-            {/* PATCH /:id = projects.write; canEditDetail is the PMS-EDIT term
-                mobile also carries (owner 2026-07-20) and was never applied here. */}
             {can("projects.write") && canEditDetail && !p.archived_at && (
               <ProjectStatusSelect
                 value={p.status}
@@ -3678,12 +3373,8 @@ function ProjectDetailContent({
             />
           )}
 
-          {/* Banner — optional per-project warning */}
           {p.banner_message && <ProjectBanner message={p.banner_message} tone={p.banner_tone} />}
 
-          {/* ── Stage progress (directly under page title) ──────────
-             Per-section pills with completion tick + lead time chip.
-             Print button lives in the title actions now. */}
           <div className="mb-4 border-b border-border-subtle pb-3">
             <StatusDot variant={stageVariant(p.stage)} label={STAGE_LABEL[p.stage]} />
             <div className="mt-3">
@@ -3695,11 +3386,6 @@ function ProjectDetailContent({
             </div>
           </div>
 
-          {/* ── Project spec strip ──────────────────────────────────
-             Editorial titleblock-style metadata grid. Sits under the
-             stage row. Each cell hosts an InlineEdit or read-only
-             field — no PanelSection chrome (the team called the old
-             card grid "weird / too heavy"). */}
           <ProjectSpecStrip
             project={p}
             brands={brands}
@@ -3710,13 +3396,7 @@ function ProjectDetailContent({
             onFinanceChange={() => detail.reload()}
             toast={toast}
           />
-          {/* Payment status now lives in the checklist as the "Rental
-              Payment" pill row (PAYMENT section) — see mig 090. The old
-              standalone Payment panel was removed at the boss's request. */}
 
-          {/* Operational area — Chat on the side; Sales / Tasklist /
-              Logistics / Finance Ledger stacked in Main (Finance at the
-              bottom; Logistics directly above it per the team's request). */}
           <DefectActionsCtx.Provider value={defectActionsValue}>
           <DetailGrid>
             <DetailMain>
@@ -3818,14 +3498,6 @@ function ProjectDetailContent({
   );
 }
 
-// ── ProjectTeamSection ────────────────────────────────────────────
-// Lives in the right sidebar above Chat. Carries the project's PIC
-// (one User, the project owner) plus the list of sales reps who'll
-// physically attend the event (project_sales_attendees, mig 087).
-// Both pickers list ALL Sales-department members regardless of brand
-// (owner: Option A): PIC = Sales-dept users (GET /api/users?department=Sales),
-// attendees = active sales_person reps (GET /api/projects/sales-rep-options).
-
 interface SalesRepBrief {
   id: number;
   code: string;
@@ -3852,26 +3524,17 @@ function ProjectTeamSection({
   attendees: SalesAttendee[];
   picUsers: Array<{ id: number; name: string | null; email: string }>;
   picUsersLoading: boolean;
-  /** Owner 2026-07-18: may this user (re)assign the PIC — open to every
-   *  projects.write holder EXCEPT the Sales Director. */
   canEditPic: boolean;
-  /** Owner 2026-07-18: may this user change Sales Attending — same
-   *  everyone-except-Sales-Director rule as canEditPic. */
   canEditAttending: boolean;
   patch: (body: Record<string, any>) => Promise<void>;
   onChanged: () => void;
   toast: ReturnType<typeof useToast>;
 }) {
   const dialog = useDialog();
-  // Sales-attending picker — gated on projects.write, role-filtered to
-  // sales_person. Brand-relaxed (owner: Option A): lists ALL active
-  // Sales Persons regardless of brand. See GET /api/projects/sales-rep-options.
   const repsQ = useQuery<{ data: SalesRepBrief[] }>("/api/projects/sales-rep-options",
     () => api.get(`/api/projects/sales-rep-options`),
     []
   );
-  // Alphabetical by NAME (owner 2026-07-28) — was code order (SR-004, SR-005…);
-  // the SR-xxx code is just a stable id and does NOT need to be renumbered.
   const reps = [...(repsQ.data?.data ?? [])].sort((a, b) =>
     (a.name ?? "").localeCompare(b.name ?? ""),
   );
@@ -3898,8 +3561,6 @@ function ProjectTeamSection({
     });
   }
 
-  // Owner 2026-06-25: multi-select — tick several reps + add them in one go
-  // (was one-at-a-time). POSTs each selected id sequentially, then reloads once.
   async function addSelected() {
     const ids = [...selected].filter((id) => availableReps.some((r) => r.id === id));
     if (ids.length === 0) return;
@@ -3941,7 +3602,6 @@ function ProjectTeamSection({
 
   return (
     <PanelSection title="Project team">
-      {/* PIC row */}
       <div>
         <div className="mb-1 flex items-center gap-1.5 text-[9.5px] font-semibold uppercase tracking-brand text-ink-muted">
           <UserCircle2 size={11} /> PIC
@@ -3994,7 +3654,6 @@ function ProjectTeamSection({
         )}
       </div>
 
-      {/* Sales attending */}
       <div className="border-t border-border pt-2">
         <div className="mb-1.5 flex items-center gap-1.5 text-[9.5px] font-semibold uppercase tracking-brand text-ink-muted">
           <Users size={11} /> Sales Attending
@@ -4038,8 +3697,6 @@ function ProjectTeamSection({
         )}
         {canEditAttending && (
           <div className="mt-2">
-            {/* Multi-select (owner 2026-06-25: "直接可以 multiselect 多选,不用
-                一个一个按") — filter + tick several + "Add N" in one go. */}
             {reps.length === 0 ? (
               !repsQ.loading && (
                 <div className="text-[9.5px] leading-snug text-warning-text">
@@ -4107,17 +3764,6 @@ function ProjectTeamSection({
   );
 }
 
-// ── ProjectSpecStrip ──────────────────────────────────────────────
-// Editorial titleblock-style metadata grid. Read-only by default;
-// click "Edit" in the header to reveal inputs/selects. The same
-// editor classes are used across InlineSpecText / Date / Select /
-// VenuePicker / OrganizerPicker so dropdowns look consistent.
-
-/** Read the total m² off the project's uploaded Display Floor Plan (owner
- *  2026-08-04). The server does the reading; this is the manual trigger +
- *  result feedback. `overwrite=1` because pressing the button IS the operator
- *  asking to replace whatever is in the box. Shared with the automatic run
- *  that fires after a floorplan upload (see detectFloorplanSize). */
 function DetectSizeButton({
   projectId,
   onDetected,
@@ -4160,8 +3806,6 @@ function DetectSizeButton({
   );
 }
 
-/** POST the detect-size call. Shared by the manual button and the automatic
- *  post-upload run so both behave identically. */
 async function detectFloorplanSize(projectId: number, overwrite = false) {
   return api.post<{
     detected_sqm: number | null;
@@ -4189,16 +3833,13 @@ function ProjectSpecStrip({
   eventTypes: EventType[];
   fullAccess: boolean;
   patch: (body: Record<string, any>) => Promise<void>;
-  /** Finance ledger lines — the quick Rental box reads/writes the
-   *  `rental` cost line here so it stays in sync with the Financial
-   *  Snapshot, Total Cost, Net Profit, and the Rental KPI/column. */
   financeLines: FinanceLine[];
   onFinanceChange: () => void;
   toast: ReturnType<typeof useToast>;
 }) {
   const [editing, setEditing] = useState(false);
   const slug = eventTypes.find((t) => t.id === p.event_type_id)?.slug ?? null;
-  const soloMasked = isSoloMasked({ ...p, event_type_slug: slug }, useCanSeeSoloOrganizer()); // Name + Organizer read-only and masked
+  const soloMasked = isSoloMasked({ ...p, event_type_slug: slug }, useCanSeeSoloOrganizer());
   const suggested = composeDefaultProjectName({
     state: p.state,
     brand: p.brand,
@@ -4208,8 +3849,6 @@ function ProjectSpecStrip({
   });
   const hasAutoSuggestion = suggested && suggested !== p.name;
 
-  // Helper for resolving a foreign-key label so read mode shows the
-  // human-readable name instead of an opaque id.
   const eventTypeLabel = p.event_type_id
     ? (eventTypes.find((t) => t.id === p.event_type_id)?.name ?? "—")
     : "—";
@@ -4249,16 +3888,9 @@ function ProjectSpecStrip({
       <div
         className={cn(
           "grid grid-cols-1 divide-x divide-y divide-border-subtle border-y border-border-subtle md:grid-cols-2",
-          // View mode = the 5 fields the owner reads at a glance, one row.
-          // Edit mode = a 4-col grid for every field.
           editing ? "lg:grid-cols-4" : "lg:grid-cols-5",
         )}
       >
-        {/* Owner 2026-09-03: the resting strip shows START, END, SIZE, BOOTH and
-            RENTAL and nothing else — "other details keep hidden behind edit".
-            Venue, State, Organizer and Contractor were on it too, which pushed
-            the numbers the owner actually checks off the row entirely.
-            Booth came back 2026-09-09. Edit still reveals every field. */}
         {editing && (<>
         <SpecCell label="Brand">
           {editing ? (
@@ -4267,7 +3899,6 @@ function ProjectSpecStrip({
               onChange={(e) => {
                 const newBrand = e.target.value || null;
                 const updates: Record<string, any> = { brand: newBrand };
-                // Keep the project title's [brand] tag in sync with the Brand.
                 if (p.name && /\[[^\]]*\]/.test(p.name)) {
                   updates.name = newBrand
                     ? p.name.replace(/\[[^\]]*\]/, `[${newBrand}]`)
@@ -4339,8 +3970,6 @@ function ProjectSpecStrip({
               onChange={async (iso) => {
                 const v = iso || null;
                 if (v && p.end_date && p.end_date < v) {
-                  // New start is past the current end — don't block; shift the
-                  // whole event forward, keeping its length (owner reschedule).
                   const base = p.start_date ?? p.end_date;
                   const len = Math.max(0, Math.round((Date.parse(p.end_date + "T00:00:00Z") - Date.parse(base + "T00:00:00Z")) / 86400000));
                   const ne = new Date(v + "T00:00:00Z");
@@ -4363,8 +3992,6 @@ function ProjectSpecStrip({
               onChange={async (iso) => {
                 const v = iso || null;
                 if (v && p.start_date && v < p.start_date) {
-                  // New end is before the current start — don't block; shift the
-                  // whole event earlier, keeping its length (owner reschedule).
                   const base = p.end_date ?? p.start_date;
                   const len = Math.max(0, Math.round((Date.parse(base + "T00:00:00Z") - Date.parse(p.start_date + "T00:00:00Z")) / 86400000));
                   const ns = new Date(v + "T00:00:00Z");
@@ -4407,8 +4034,6 @@ function ProjectSpecStrip({
           />
         </SpecCell>
         </>)}
-        {/* Size, Booth and Rental stay on the resting strip — what the owner
-            checks without opening anything (owner 2026-09-03/09-09). */}
         <SpecCell label="Size · sqm">
           <div className="flex items-center gap-1.5">
             <SpecTextField
@@ -4418,10 +4043,6 @@ function ProjectSpecStrip({
               placeholder="—"
               onChange={(v) => patch({ size_sqm: v ? parseFloat(v) : null })}
             />
-            {/* Read the m² off the uploaded Display Floor Plan (owner
-                2026-08-04). Runs automatically right after a floorplan upload;
-                this button re-runs it on demand (and overwrites, since the
-                operator asked for it explicitly). */}
             <DetectSizeButton
               projectId={p.id}
               onDetected={onFinanceChange}
@@ -4485,11 +4106,6 @@ function ProjectSpecStrip({
   );
 }
 
-/**
- * Page wrapper — mounted at /projects/:id. Reads the URL, fetches the
- * brand + event-type lookup lists once, hands the inner content the
- * project id and a no-op `onUpdated` (the page owns its own queries).
- */
 export function ProjectDetail() {
   const { id: idStr } = useParams<{ id: string }>();
   const id = idStr ? parseInt(idStr, 10) : NaN;
@@ -4518,17 +4134,6 @@ export function ProjectDetail() {
   );
 }
 
-// ── Task attachment row ──────────────────────────────────────
-// Renders one attachment as a table row: Name (with thumbnail or
-// file-type icon, clickable to download) | Uploaded by | Date |
-// Delete. Auth-protected R2 fetch goes through api.fetchBlobUrl so
-// the browser's <img> tag can render the bytes (it can't carry the
-// Bearer header on its own).
-// ── Defect-file ACTION TIMELINE (owner 2026-07-29) ──────────────
-// Append-only Ongoing / Done log the purchaser (Sim) + BD stamp on each
-// defect-list upload — every click ADDS an entry (status · name · time +
-// optional remark); history is never overwritten. Provided by the project
-// detail view; consumed inside TaskAttachmentRow so no prop-drilling.
 interface AttachmentAction {
   id: number;
   attachment_id: number;
@@ -4556,8 +4161,6 @@ function TaskAttachmentRow({
   attachment: TaskAttachment;
   canManage?: boolean;
   showRemark?: boolean;
-  /** Title of the checklist item this file belongs to — gates the defect
-   *  action timeline to Defect List rows. */
   itemTitle?: string;
   /** Role badge of the checklist item — a tick-only role may remove files from
    *  a task badged for ITS OWN function (owner 2026-09-02). */
@@ -4581,9 +4184,6 @@ function TaskAttachmentRow({
   const fileActions = isDefectFile && defectCtx
     ? defectCtx.actions.filter((x) => x.attachment_id === attachment.id)
     : [];
-  // Latest timeline entry drives the two-stage state machine: no action (or a
-  // legacy 'ongoing') = fresh, awaiting the Storekeeper Supervisor's triage;
-  // 'replace' = escalated to the purchaser; 'done' = resolved (no buttons).
   const latestAction = fileActions.length
     ? fileActions.reduce((m, a) => (a.id > m.id ? a : m))
     : null;
@@ -4611,15 +4211,11 @@ function TaskAttachmentRow({
     }
   }
   const isImage = (attachment.content_type ?? "").startsWith("image/");
-  // Owner 2026-07-20: PDFs get an inline first-page preview too, using the
-  // browser's built-in PDF viewer via <embed>. No pdfjs dep needed and no
-  // bundle weight; every modern browser + iOS/Android WebView renders it.
   const isPdf =
     (attachment.content_type ?? "").includes("pdf") ||
     attachment.file_name.toLowerCase().endsWith(".pdf");
   const [thumbUrl, setThumbUrl] = useState<string | null>(null);
   const [previewing, setPreviewing] = useState(false);
-  // Per-photo remark (owner 2026-07-16): each attachment carries its own caption.
   const [caption, setCaption] = useState(attachment.caption ?? "");
   const [lastSavedCaption, setLastSavedCaption] = useState(attachment.caption ?? "");
   const [savingCaption, setSavingCaption] = useState(false);
@@ -4638,8 +4234,6 @@ function TaskAttachmentRow({
     }
   }
 
-  // Fetch a blob URL for anything we can preview inline (images AND PDFs) so
-  // the same effect handles cleanup + revocation on unmount for both.
   const wantsInlinePreview = isImage || isPdf;
   useEffect(() => {
     if (!wantsInlinePreview) return;
@@ -4690,10 +4284,6 @@ function TaskAttachmentRow({
     }
   }
 
-  // Every attachment: medium preview + download. Images open a lightbox on
-  // click (medium inline preview so the content is visible without leaving
-  // the page); other files (PDF/xlsx/docx) open inline in a new tab via the
-  // "View" button. A Download button is always available alongside.
   return (
     <>
       <div className="border-t border-border-subtle px-2 py-1.5 text-[10.5px]">
@@ -4712,9 +4302,6 @@ function TaskAttachmentRow({
             />
           </button>
         ) : isPdf && thumbUrl ? (
-          // Native browser PDF viewer — shows page 1 inline. Wrapped in a
-          // click-through overlay so the PDF's own scrollbars don't swallow
-          // the click; the label + click always opens the full doc in a tab.
           <div
             className="relative block max-w-full overflow-hidden rounded border border-border bg-surface"
             title="Click to open the full document"
@@ -4766,10 +4353,6 @@ function TaskAttachmentRow({
             </button>
           )}
         </div>
-        {/* A saved per-photo remark is ALWAYS visible read-only (owner
-            2026-07-27: Defect List remarks were hidden until the row's Remark
-            toggle was opened, so uploaded captions looked missing). Editing
-            still lives behind the Remark toggle for managers. */}
         {canManage && showRemark ? (
           <textarea
             value={caption}
@@ -4788,10 +4371,6 @@ function TaskAttachmentRow({
             </div>
           )
         )}
-        {/* Defect action timeline (two-stage, owner 2026-08-07): a FRESH defect
-            shows Done + Replace to the Storekeeper Supervisor (Shukor); once he
-            escalates with Replace it shows Done to the purchaser (Sim / Farra).
-            A resolved (Done) file shows only the stacked history, for everyone. */}
         {isDefectFile && defectCtx && (
           <div className="mt-1.5" onClick={(e) => e.stopPropagation()}>
             {isFreshDefect && defectCtx.canReview && (
@@ -4928,22 +4507,11 @@ function TaskAttachmentRow({
   );
 }
 
-// ── Project Stage stepper ─────────────────────────────────────
-// Auto-detected 9-step timeline (Floorplan → Done) with T-offset
-// deadlines from the project's start date. A step is "done" when its
-// mapped checklist item(s) are done; steps whose items don't exist
-// (e.g. removed from the template) are treated as pass-through so they
-// never block. The current step is the first not-done one — shown red
-// when today is past its deadline.
 const PROJECT_STAGES: { label: string; offset: number; titles: string[]; kind?: "crew" }[] = [
   { label: "Floorplan", offset: -21, titles: ["Blank Floorplan"] },
   { label: "3D", offset: -14, titles: ["3D Design"] },
-  // "Stocks Request" retired — the "Stocks Request Listing" item was
-  // removed, so the step is dropped from the tracker.
   { label: "Stocks Transfer", offset: -7, titles: ["Stock Out Transfer Record"] },
   { label: "Driver Info", offset: -3, titles: ["Stock In Transfer Record"] },
-  // Setup/Dismantle crew arrangement — not a checklist item; goes green
-  // when the Setup & Dismantle section is filled (kind: "crew").
   { label: "Setup/Dismantle", offset: -2, titles: [], kind: "crew" },
   { label: "Setup Image", offset: 0, titles: ["Setup Image"] },
   { label: "Filled Floorplan", offset: 3, titles: ["Filled Floorplan"] },
@@ -4959,24 +4527,19 @@ function ProjectStageStepper({
 }: {
   checklist?: ChecklistItem[];
   startDate?: string | null;
-  /** Setup & Dismantle crew JSON — drives the "Setup/Dismantle" step. */
   setupCrew?: string | null;
   setupStartAt?: string | null;
 }) {
   const items = checklist ?? [];
-  // Setup is considered "arranged" when a setup time is set OR the setup
-  // crew JSON holds anything (dismantle may be left empty = same as setup).
   const setupArranged =
     !!setupStartAt ||
     (!!setupCrew && !["", "{}"].includes(setupCrew.trim()));
   const stepDone = (idx: number): boolean => {
     const st = PROJECT_STAGES[idx];
     if (st.kind === "crew") return setupArranged;
-    if (st.titles.length === 0) return false; // final "Done" handled below
+    if (st.titles.length === 0) return false;
     const present = items.filter((i) => st.titles.includes(i.title));
-    if (present.length === 0) return true; // no signal → pass-through
-    // Every mapped item done / N/A / approved (see itemComplete): status alone
-    // kept an approved 3D bullet red for months (owner 2026-09-23, KL ZANOTTI REX).
+    if (present.length === 0) return true;
     return present.every(itemComplete);
   };
   const lastIdx = PROJECT_STAGES.length - 1;
@@ -5041,11 +4604,6 @@ function ProjectStageStepper({
   );
 }
 
-// ── Tasklist (grouped by section) ─────────────────────────────
-// Mig 050: replaces the flat checklist with section headers + grouped
-// rows. Each section is collapsible; admins can add/rename/delete
-// sections inline. Tasks without a section land in an "Uncategorised"
-// bucket pinned at the bottom.
 function TasklistSections({
   projectId,
   projectStartDate,
@@ -5089,7 +4647,6 @@ function TasklistSections({
   const [newSectionName, setNewSectionName] = useState("");
   const [editingSectionId, setEditingSectionId] = useState<number | null>(null);
   const [editingSectionName, setEditingSectionName] = useState("");
-  // List vs Gantt view toggle, URL-backed so a Gantt link is shareable.
   const [viewParams, setViewParams] = useSearchParams();
   const view = viewParams.get("tasklist_view") === "gantt" ? "gantt" : "list";
   function setView(next: "list" | "gantt") {
@@ -5098,9 +4655,6 @@ function TasklistSections({
     else p.set("tasklist_view", next);
     setViewParams(p, { replace: true });
   }
-  // Sort mode for the list view. "section" keeps the section grouping
-  // (default); "due" flattens to a single list ordered by due_date so
-  // the user can scan what's coming up next across sections.
   const sort = viewParams.get("tasklist_sort") === "due" ? "due" : "section";
   function setSort(next: "section" | "due") {
     const p = new URLSearchParams(viewParams);
@@ -5108,9 +4662,6 @@ function TasklistSections({
     else p.set("tasklist_sort", next);
     setViewParams(p, { replace: true });
   }
-  // Click → list scroll target. The list-view rows carry data-task-id;
-  // the handler sets the focus id, which a useEffect below scrolls into
-  // view + briefly highlights via a CSS animation.
   const [focusTaskId, setFocusTaskId] = useState<number | null>(null);
   useEffect(() => {
     if (focusTaskId == null || view !== "list") return;
@@ -5126,8 +4677,6 @@ function TasklistSections({
       return () => clearTimeout(t);
     }
   }, [focusTaskId, view]);
-  // Which section the "Add item" form is targeting. Null = no section
-  // (Uncategorised). Keyed off button click below.
   const [addInSectionId, setAddInSectionId] = useState<number | null>(null);
 
   const groups = useMemo(() => {
@@ -5136,8 +4685,6 @@ function TasklistSections({
       items: ChecklistItem[];
     }> = [];
     if (sort === "due") {
-      // Flat list, ascending by due_date with nulls (no due) at the end.
-      // Same comparator the calendar uses for task ordering.
       const sorted = [...checklist].sort((a, b) => {
         const ad = a.due_date ?? "";
         const bd = b.due_date ?? "";
@@ -5162,13 +4709,6 @@ function TasklistSections({
     return buckets;
   }, [sections, checklist, sort]);
 
-  // Crew setup/dismantle photos (owner 2026-07-31). Driver/helper uploads land
-  // in project_phase_photos — the Driver App and the mobile Setup & dismantle
-  // card both write there — NOT in the task's own attachments. So the
-  // "Setup Image" / "Dismantle Image" rows read EMPTY on this page while the
-  // photo sat in the Phase Photos block below (e.g. project 371: 4 setup
-  // photos, 0 task files). Merge the phase photos into those two rows so one
-  // file set shows in both places, whichever door the crew uploaded through.
   const phasePhotosQ = useQuery<{ photos: PhasePhoto[] }>(
     "/api/projects/:/phase-photos",
     () => api.get(`/api/projects/${projectId}/phase-photos`),
@@ -5182,13 +4722,8 @@ function TasklistSections({
       arr.push(a);
       m.set(a.item_id, arr);
     }
-    // Merged-in phase photos carry a NEGATIVE id: they live in a different
-    // table, so delete / defect-action calls (which take an attachment id)
-    // must not fire on them — the render sites gate on `id > 0`.
     const photos = phasePhotosQ.data?.photos ?? [];
     if (photos.length > 0) {
-      // "Setup Image" exists twice (DRIVER + SALES PIC badges); crew photos
-      // belong to the DRIVER one. Dismantle Image is DRIVER-only.
       const pickRow = (re: RegExp) => {
         const rows = checklist.filter((it) => re.test((it.title || "").trim()));
         return rows.find((it) => (it.role_label ?? "").toUpperCase().includes("DRIVER")) ?? rows[0];
@@ -5269,9 +4804,6 @@ function TasklistSections({
     }
   }
 
-  // Reorder a section by one slot. The order drives the stage-chip
-  // progress bar at the top of the page, so admins reach for this
-  // when they want stages displayed in lifecycle order.
   async function moveSection(sectionId: number, delta: -1 | 1) {
     const idx = sections.findIndex((s) => s.id === sectionId);
     if (idx < 0) return;
@@ -5294,9 +4826,6 @@ function TasklistSections({
       title={`Tasklist (${checklist.length})`}
       action={
         <div className="flex items-center gap-1.5">
-          {/* List / Gantt toggle. URL-backed (?tasklist_view=) so a
-              Sales Director can deep-link to a single project's
-              Gantt without further navigation. */}
           <div className="inline-flex overflow-hidden rounded-md border border-border bg-bg/40 font-mono text-[9.5px] font-semibold uppercase tracking-wider">
             <button
               type="button"
@@ -5325,9 +4854,6 @@ function TasklistSections({
               Gantt
             </button>
           </div>
-          {/* Sort: section (default grouping) vs due (flat, by due_date).
-              Only meaningful in list view. URL-backed so a "what's
-              next?" view is bookmarkable. */}
           {view === "list" && (
           <div className="inline-flex overflow-hidden rounded-md border border-border bg-bg/40 font-mono text-[9.5px] font-semibold uppercase tracking-wider">
             <button
@@ -5437,11 +4963,6 @@ function TasklistSections({
             section?.name ?? (sort === "due" ? "By due date" : "Uncategorised");
           const denom = items.length - items.filter((i) => i.status === "na").length;
           const done = items.filter((i) => i.status === "done").length;
-          // Section lead time — latest due_date among unfinished items in
-          // the section. Tells the team "this section needs to be wrapped
-          // up by X". Skips done/na rows so a finished item doesn't peg
-          // the deadline in the past. Returns null when there are no
-          // dated open items.
           const sectionLeadTime: { days: number; targetIso: string } | null = (() => {
             const dates = items
               .filter((i) => i.status !== "done" && i.status !== "na" && !!i.due_date)
@@ -5509,9 +5030,6 @@ function TasklistSections({
                     </span>
                     {section && canManage && (
                       <>
-                        {/* Up / down arrows reorder the section. The
-                            order here drives the stage-chip progress
-                            bar at the top of the page. */}
                         <button
                           onClick={() => moveSection(section.id, -1)}
                           disabled={
@@ -5592,8 +5110,6 @@ function TasklistSections({
                     canApprove={!item.required_perm || holdsChecklistApproval(user?.permissions, item.required_perm)}
                     canManage={canManage}
                     attachments={
-                      // 3D shared upload: the Peter approval row mirrors the
-                      // file uploaded on the "3D Checked by MGT" row.
                       item.title === "3D Approved by Peter"
                         ? attachmentsByItem.get(
                             items.find((i) => i.title === "3D Checked by MGT")?.id ?? -1
@@ -5655,8 +5171,6 @@ function TasklistSections({
   );
 }
 
-// ── Checklist row ────────────────────────────────────────────
-
 const REVIEW_BADGES: Record<string, { label: string; cls: string }> = {
   pending_review: { label: "In Review", cls: "bg-amber-100 text-amber-800" },
   rejected: { label: "Rejected", cls: "bg-err/10 text-err" },
@@ -5664,20 +5178,6 @@ const REVIEW_BADGES: Record<string, { label: string; cls: string }> = {
   approved: { label: "Approved", cls: "bg-synced/15 text-synced" },
 };
 
-// Which rows carry the submit/approve/reject workflow is decided by
-// isReviewableTitle (pms-reviewable-titles.ts), shared with mobile. It is a
-// PREFIX rule: this Set of seven EXACT titles used to withhold the workflow
-// from "3D Design (Revision 2)" on desktop while mobile granted it.
-
-// Documents that are view-only: a medium preview opens (image → lightbox,
-// other files → inline new tab) and there's no download button.
-// ── Document table (section display_mode = 'documents') ───────
-// Renders a section's items as a 6-column document table
-// (DOCUMENT / REMARKS / FILES / UPLOADED BY / APPROVAL / ACTIONS).
-// Approve/Reject reuses the review pipeline and shows only on
-// reviewable items (e.g. Stock Out Transfer Record).
-// NOTE: roleChipClass is NOT defined here — it lives in the crew-editor
-// block (single authoritative definition shared by both features).
 function DocumentTable({
   items,
   comments,
@@ -5704,10 +5204,6 @@ function DocumentTable({
   toast?: ReturnType<typeof useToast>;
 }) {
   const { can, user } = useAuth();
-  // Owner 2026-08-10: "kris can upload fill in floorplan". A view-only Sales
-  // Director has no projects.write, so canManage is false and the Attach button
-  // was hidden — for this ONE document they get it. Backend enforces the same
-  // narrow rule (salesDirectorMayAttach), this is just the affordance.
   const isSalesDirectorPos =
     (user?.position_name ?? "").trim().toLowerCase() === "sales director";
   // Owner 2026-08-24: a tick-only role (no projects.write — the Purchaser after
@@ -5795,20 +5291,10 @@ function DocRow({
   const [remarkOpen, setRemarkOpen] = useState(false);
   const [remark, setRemark] = useState("");
   const [postingRemark, setPostingRemark] = useState(false);
-  // Free-text remark notes on this document (excludes the review decision trail).
   const remarkNotes = comments.filter((c) => c.kind !== "submit" && c.kind !== "reject" && c.kind !== "approve" && c.kind !== "amend" && c.body);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const reviewable = isReviewableTitle(item.title);
   const latest = attachments[0];
-  // Per-file decision status (owner 2026-08-10, Part 2): tie each uploaded
-  // VERSION to the approve/reject decision made while it was the newest file, so
-  // the FILES list shows "Approved/Rejected · who · when" per version and greys a
-  // rejected one — instead of only the item-level trail. No schema change:
-  // uploaded_at and comment.created_at are both ISO-Z, so a plain lexical compare
-  // is correct. A decision in [thisUpload, nextUpload) belongs to this version;
-  // the current newest file with no later decision stays unlabelled (still
-  // pending). Batch uploads take the last decision inside their window. Merged
-  // crew photos (id < 0) are excluded — they're not review versions.
   const versionStatus = useMemo(() => {
     const decisions = comments
       .filter((c) => c.kind === "approve" || c.kind === "reject")
@@ -5914,15 +5400,7 @@ function DocRow({
         </td>
         <td className="px-3 py-2 text-ink-secondary">
           {(() => {
-            // Remarks = the document's own notes PLUS any reason text
-            // entered during review (e.g. a rejection reason). The
-            // approve/reject *decision trail* stays in the Approval
-            // column; the remark text itself belongs here.
             const remarkComments = comments
-              // Remarks column shows human-typed notes only. Excludes:
-              // - 'submit' (empty ping, always body=null anyway)
-              // - 'upload' / 'remove' (system audit lines, filename is the body
-              //   but belongs in the History column, not Remarks — owner 2026-07-20).
               .filter((c) => c.kind !== "submit" && c.kind !== "upload" && c.kind !== "remove" && c.body)
               .slice()
               .sort((a, b) => (a.created_at < b.created_at ? -1 : 1));
@@ -5970,9 +5448,6 @@ function DocRow({
             <span className="text-ink-muted">—</span>
           ) : (
             <div className="space-y-1">
-              {/* Chronological history (oldest → newest): uploads, removes,
-                  approves, rejects. 'submit' pings hidden as noise — the
-                  upload comment beside them carries the filename instead. */}
               {comments.filter((c) => c.kind !== "submit").length > 0 && (
                 <div className="space-y-0.5">
                   {comments
@@ -5980,9 +5455,6 @@ function DocRow({
                     .slice()
                     .sort((a, b) => (a.created_at < b.created_at ? -1 : 1))
                     .map((c) => {
-                      // Upload/remove comments carry the filename in `body`;
-                      // approve/reject leave body null (the decision itself is
-                      // the whole story).
                       const showFile = (c.kind === "upload" || c.kind === "remove") && c.body;
                       return (
                         <div key={c.id} className="text-[9px] leading-snug text-ink-muted">
@@ -5992,11 +5464,6 @@ function DocRow({
                           {showFile && (
                             <>
                               {" "}
-                              {/* inline-block, not inline: truncate is dead on
-                                  inline elements, which is how full 100-char
-                                  filenames wrapped the whole cell (owner
-                                  2026-08-17: "make it short and fit in box
-                                  only"). Full name stays on hover. */}
                               <span
                                 title={c.body ?? undefined}
                                 className="inline-block max-w-[150px] truncate align-bottom text-ink"
@@ -6022,15 +5489,6 @@ function DocRow({
                   below (owner 2026-08-10). */}
               {attachments.length > 0 && canApprove && (item.required_perm || awaiting) ? (
                 <div className="flex flex-wrap items-center gap-1">
-                  {/* Toggle (owner 2026-08-10): show only the button that
-                      REVERSES the current decision. On upload (no decision) both
-                      show; once Approved the Approve button is HIDDEN and Reject
-                      stays (so an issue found later can still reject it); once
-                      Rejected the Reject button is HIDDEN and Approve stays (so
-                      it can be approved once fixed). Hiding Approve after an
-                      approval also closes the old double-approve bug (owner
-                      2026-08-08) for free. The decision itself stays visible as
-                      the "Approved/Rejected · name · date" trail in this column. */}
                   {rs !== "approved" && (
                     <button
                       onClick={() => onReview(item, "approve", {})}
@@ -6070,7 +5528,6 @@ function DocRow({
                 if (files.length && reviewable) await onReview(item, "submit", {});
               }}
             />
-            {/* View button removed (owner 2026-07-16): the FILES paperclip already opens the gallery. */}
             {canManage && (
               <button
                 onClick={() => fileRef.current?.click()}
@@ -6199,15 +5656,11 @@ function DocRow({
           <td colSpan={6} className="px-3 pb-2">
             <div className="overflow-hidden rounded-md border border-border-subtle">
               {attachments.map((a) => {
-                // Part 2 (owner 2026-08-10): a rejected version stays in the list,
-                // greyed, tagged with who rejected it and when; an approved one is
-                // tagged in green. Undecided current file: no tag.
                 const vs = versionStatus.get(a.id);
                 return (
                   <div key={a.id} className={vs?.kind === "reject" ? "opacity-60" : undefined}>
                     <TaskAttachmentRow
                       attachment={a}
-                      /* id < 0 = merged crew phase photo — view/download only. */
                       canManage={canManage && a.id > 0}
                       showRemark={remarkOpen}
                       itemTitle={item.title}
@@ -6237,10 +5690,6 @@ function DocRow({
   );
 }
 
-// ── 3D Approval block ─────────────────────────────────────────
-// Renders the 3D APPROVAL section as simple status rows
-// (PENDING / DONE / N/A) with ONE shared "Upload 3D" panel between
-// the MGT and Peter steps (the file is shared between both).
 function ThreeDApprovalBlock({
   items,
   attachmentsByItem,
@@ -6431,8 +5880,6 @@ function ChecklistRow({
   toast,
 }: {
   item: ChecklistItem;
-  /** Owning project — needed by the floorplan size auto-detect that runs
-   *  after a Display Floor Plan upload (ChecklistItem carries no project_id). */
   projectId: number;
   comments: ChecklistComment[];
   canTick: boolean;
@@ -6447,8 +5894,6 @@ function ChecklistRow({
   ) => void | Promise<void>;
   onCrewVisible?: (visible: boolean) => void | Promise<void>;
   onAttachmentsChanged?: () => void;
-  /** mig: 3D shared-file — when set, the row shows another item's
-   *  attachments read-only (no upload button) plus a caption. */
   readOnlyAttach?: boolean;
   attachCaption?: string;
   toast?: ReturnType<typeof useToast>;
@@ -6469,9 +5914,6 @@ function ChecklistRow({
   const [note, setNote] = useState("");
   const [uploading, setUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  // Defect List (owner 2026-07-16): a remark is COMPULSORY before each photo —
-  // Attach opens a required-remark prompt first, then the file picker, and the
-  // photo uploads carrying that remark.
   const isDefectList = /^defect (list|item)/i.test((item.title || "").trim());
   const pendingCaptionRef = useRef<string | undefined>(undefined);
   async function startAttach() {
@@ -6490,10 +5932,6 @@ function ChecklistRow({
     fileInputRef.current?.click();
   }
 
-  // Remove a file from a card-section task (owner 2026-08-11: "add remove button
-  // for whoever can edit"). Gated in the UI on the SAME attach capability
-  // (canManage) as the Attach button, so anyone who can add a file can remove it;
-  // the backend DELETE already allows projects.write / tick-for-own-role.
   async function removeAttachment(att: TaskAttachment) {
     if (
       !(await dialog.confirm({
@@ -6511,10 +5949,6 @@ function ChecklistRow({
     }
   }
 
-  /** Open one attachment in a new tab (auth-protected R2 goes through
-   *  api.fetchBlobUrl, same as the stock-transfer + TaskAttachmentRow viewers).
-   *  Used by the per-file chips on pill rows (Rental Payment / Security
-   *  Deposit), where every file must be individually clickable. */
   async function openAttachment(a: TaskAttachment) {
     try {
       const url = await api.fetchBlobUrl(
@@ -6544,15 +5978,9 @@ function ChecklistRow({
       )}&name=${encodeURIComponent(file.name)}${capParam}`;
       await api.putBinary(url, buf, file.type || "application/octet-stream");
       toast?.success("Uploaded");
-      // Reviewable items auto-submit on upload so the approver's
-      // Approve/Reject reappear (and a prior decision is superseded).
       if (isReviewableTitle(item.title)) {
         await onReview("submit", {});
       }
-      // Floorplan → read the m² automatically (owner 2026-08-04: "once display
-      // floorplan uploaded, auto read the measurement and fill in in size
-      // box"). Best-effort and non-overwriting: a hand-typed size stands, and
-      // any failure here must never make a successful upload look failed.
       if (/^(display floor\s*plan|blank floorplan)/i.test((item.title || "").trim())) {
         try {
           const r = await detectFloorplanSize(projectId);
@@ -6602,14 +6030,9 @@ function ChecklistRow({
   const awaitingReview = item.review_status === "pending_review" || item.review_status === "amended";
   const reviewable = isReviewableTitle(item.title);
 
-  // mig 090 — payment / deposit rows render as multi-state pills instead
-  // of the done/pending circle. pill_value is stored via the standard
-  // checklist PATCH; the row's status stays 'na' (off the progress bar).
   if (item.pill_kind) {
     const opts = paymentPillOptions(item.pill_kind);
     const cur = item.pill_value || "unpaid";
-    // Terminal pill values (N/A, FULLY PAID, REFUNDED) = treat the row as done:
-    // green check + greyed title. Only PENDING ("unpaid") stays "not done".
     const pillDone = cur !== "unpaid";
     const selTone = (v: string) =>
       v === "unpaid"
@@ -6673,7 +6096,6 @@ function ChecklistRow({
             </button>
           ))}
         </div>
-        {/* Attach below the row — allow multiple (e.g. deposit + balance slips). */}
         <input
           ref={fileInputRef}
           type="file"
@@ -6685,10 +6107,6 @@ function ChecklistRow({
             if (fileInputRef.current) fileInputRef.current.value = "";
           }}
         />
-        {/* Every attachment gets its OWN clickable chip (owner 2026-08-01:
-            "got 2 file but list only appear one … so i can click in"). The old
-            single line printed "<first> + N more", which hid the other files
-            and opened nothing. */}
         {attachments && attachments.length > 0 && (
           <div className="mt-1.5 flex flex-col gap-0.5">
             {attachments.map((a) => (
@@ -6826,9 +6244,6 @@ function ChecklistRow({
                 Rejected: {item.rejection_reason}
               </span>
             )}
-            {/* Per-task attachments (mig 050). Table layout: clicking
-                the name downloads; delete button on the right when the
-                user can manage. */}
             {((attachments && attachments.length > 0) || canManage) && (
               <div className="mt-1 basis-full">
                 {attachments && attachments.length > 0 && (
@@ -6843,9 +6258,6 @@ function ChecklistRow({
                       <TaskAttachmentRow
                         key={a.id}
                         attachment={a}
-                        /* id < 0 = a crew phase photo merged in from the
-                           phase-photos table — view/download only; deleting it
-                           needs the Phase Photos block, not this row. */
                         canManage={canManage && a.id > 0}
                         showRemark={expanded}
                         itemTitle={item.title}
@@ -6877,14 +6289,6 @@ function ChecklistRow({
               if (f) uploadAttachment(f, cap);
             }}
           />
-          {/* Attach / Remark / N/A — BOXED style (owner 2026-08-11):
-              "one consistent button style for this action group across the
-              entire desktop PMS". These were an icon-stack (icon over label, no
-              border) while the table sections (Contract, Booth Layout & Setup)
-              used a bordered box, so the same three actions looked like two
-              different controls depending on the section. Now every section
-              uses the DocRow treatment: icon + label inside one bordered pill,
-              accent-filled when active. */}
           {mayAttachRow && !readOnlyAttach && (
             <button
               onClick={() => void startAttach()}
@@ -6934,13 +6338,6 @@ function ChecklistRow({
           keeps Approve/Reject once a file exists — approved ones included — so
           a decision can be reviewed or reversed. Mirrors the mobile
           checklistReviewVisible gate; the decision stays on the review badge. */}
-      {/* Owner 2026-08-10 toggle, applied here 2026-08-17 ("i cant click
-          approve"): show only the button that REVERSES the current decision.
-          The table rows (DocRow) got this on 08-10 but this card block kept
-          showing an enabled Approve on an already-approved item — the backend
-          approve is idempotent (08-08), so the click was a silent no-op that
-          read as a dead button. Approved → Reject only; rejected → Approve
-          only; undecided → both. */}
       {!!attachments && attachments.length > 0 && (item.required_perm
         ? canApprove
         : reviewable && awaitingReview && canApprove) && (
@@ -6981,11 +6378,6 @@ function ChecklistRow({
           </div>
         )}
 
-      {/* Owner 2026-07-22: the item-level "Note" thread duplicated the per-file
-          remark under each attachment, so it's hidden for tasks that carry
-          files (use the per-file remark there). A file-LESS task — e.g. Weekend
-          Activity, "remark only, no file needed" — has no per-file remark, so it
-          keeps this simple remark box. Falls away the moment a file is added. */}
       {expanded && (!attachments || attachments.length === 0) && (
         <div className="mt-2 border-t border-border pt-2">
           {comments.filter((c) => c.kind !== "submit" && c.kind !== "upload" && c.kind !== "remove" && c.body).length > 0 && (
@@ -7066,9 +6458,6 @@ function commentKindColor(k: string): string {
   }
 }
 
-// ── Project banner ───────────────────────────────────────────
-// Optional warning/info strip shown above every section.
-
 function ProjectBanner({
   message,
   tone,
@@ -7097,37 +6486,17 @@ function ProjectBanner({
   );
 }
 
-// ── Logistics schedule + crew ────────────────────────────────
-// Separate from the customer-facing event date range. This is when
-// the booth is actually being built / torn down, who's driving, and
-// which lorry is moving stock.
-
-// ── PIC role chip colour by role ──────────────────────────────
-// Shared helper used by the crew section's "LOGISTIC" badge. (The
-// branch also uses this on checklist rows; that doc-mode work is out
-// of scope for this port, so the helper is introduced here standalone.)
-// Owner 2026-07-29: a combined role_label ("SALES PIC & DRIVER") renders as
-// SEPARATE tags — one chip per role, each in its own colour — never one
-// merged "Sales PIC & Driver" pill.
 function roleLabelParts(label: string): string[] {
   return label.split("&").map((s) => s.trim()).filter(Boolean);
 }
 
 
-/** THE Attach / Remark / N/A button shape for the whole desktop PMS (owner
- *  2026-08-11: "one consistent button style for this action group across the
- *  entire desktop PMS"). Boxed = icon + label inside a bordered pill, the style
- *  the Contract / Booth Layout tables already used; the checklist-card sections
- *  (Operation, Setup & Dismantle Documents, Expo Map) were an unbordered
- *  icon-stack. Callers append only the colour/state classes, so the geometry can
- *  never drift between sections again. */
 const ACTION_BTN_BASE =
   "inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-md border px-2 py-1 text-[9px] font-semibold leading-none min-w-[46px]";
 
 function roleChipClass(role: string | null | undefined): string {
   switch ((role || "").toUpperCase()) {
     case "SALES PIC":
-    // Shared sales+driver deliverables (the Defect List pair, owner 2026-07-29).
     case "SALES PIC & DRIVER":
       return "border-pink-300 bg-pink-100 text-pink-700";
     case "DRIVER":
@@ -7144,9 +6513,6 @@ function roleChipClass(role: string | null | undefined): string {
   }
 }
 
-// Owner 2026-07-15: role badges read sentence-case ("Purchaser", "Driver",
-// "Sales PIC") instead of shouting all-caps — genuine acronyms (BD, PIC) stay
-// uppercase, matching how the app writes them elsewhere.
 const ROLE_ACRONYMS = new Set(["BD", "PIC", "PO", "DO", "PPE", "3D", "2D"]);
 function formatRoleLabel(label: string): string {
   return label
@@ -7156,15 +6522,8 @@ function formatRoleLabel(label: string): string {
     .join(" ");
 }
 
-// ── Setup & Dismantle crew editor (JSON: setup_crew / dismantle_crew) ──
 type CrewSlot = { name: string; phone: string };
-// Per-lorry crew (owner 2026-07-13): each lorry carries its OWN drivers + helpers.
-// provider (owner 2026-07-23): a trip that is NOT an internal lorry is done by
-// Grab or Lalamove — chosen per lorry card. "" = internal lorry (use plate).
 type LorryCrew = { plate: string; provider?: string; drivers: CrewSlot[]; helpers: CrewSlot[] };
-// Outsourced trip (owner 2026-07-23): Setup & Dismantle offer three providers.
-// Outsource / Lalamove carry a manual name·phone·plate; Grab carries two staff
-// helpers (helper1/helper2) instead. `provider` absent = legacy Outsource entry.
 type OutsourcedProvider = "outsource" | "lalamove" | "grab";
 type OutsourcedEntry = {
   provider?: OutsourcedProvider;
@@ -7175,21 +6534,12 @@ type OutsourcedEntry = {
   helper2?: string;
 };
 interface PhaseCrew {
-  /** The editable per-lorry structure. */
   lorryCrew: LorryCrew[];
-  /** Flat mirrors DERIVED from lorryCrew on save — kept so the mobile view,
-   *  the stage stepper, and any other legacy reader of {drivers,helpers,lorries}
-   *  keep working unchanged. Never edited directly. */
   drivers: CrewSlot[];
   helpers: CrewSlot[];
   lorries: string[];
   outsourced: { enabled: boolean; entries: OutsourcedEntry[] };
-  /** Free-text note — used by the Service / Exchange phase ("what service /
-   *  exchange"). This one is the INTERNAL-LORRY remark. Empty for
-   *  setup/dismantle. Persisted inside the same JSON. */
   remark: string;
-  /** Second Service / Exchange note — for the OUTSOURCED (Grab/Lalamove) side,
-   *  kept separate from the lorry remark (owner 2026-07-23). */
   outsourcedRemark: string;
 }
 function deriveFlatCrew(lorryCrew: LorryCrew[]): { drivers: CrewSlot[]; helpers: CrewSlot[]; lorries: string[] } {
@@ -7222,7 +6572,6 @@ function parsePhaseCrew(s: string | null | undefined): PhaseCrew {
         helpers: Array.isArray(l?.helpers) ? l.helpers : [],
       }));
     } else {
-      // Legacy flat crew → fold into one lorry per plate, crew on the first.
       const oldDrivers: CrewSlot[] = Array.isArray(p.drivers) ? p.drivers : [];
       const oldHelpers: CrewSlot[] = Array.isArray(p.helpers) ? p.helpers : [];
       const oldPlates: string[] = Array.isArray(p.lorries) ? p.lorries.filter((x: any) => typeof x === "string" && x.trim()) : [];
@@ -7268,7 +6617,6 @@ function CrewSlotRow({
   options: CrewMember[];
   slot: CrewSlot | undefined;
   onChange: (s: CrewSlot) => void;
-  /** View-only for Sales (owner 2026-07): disable both controls. */
   readOnly?: boolean;
 }) {
   const cur = slot ?? { name: "", phone: "" };
@@ -7341,9 +6689,6 @@ const OUTSOURCED_PROVIDER_LABEL: Record<OutsourcedProvider, string> = {
   grab: "Grab",
 };
 
-// One chip per outsourced trip — Grab shows its two helpers, the others show
-// the manual name / phone / plate. Falls back to name/phone/plate for any
-// legacy Grab row that predates the helper picker. Shared by every phase.
 function OutsourcedEntryChips({
   entries,
   readOnly,
@@ -7402,13 +6747,9 @@ function PhaseCrewEditor({
   lorryOptions: string[];
   patch: (body: Record<string, any>) => Promise<void>;
   emptyHint?: string;
-  /** Rendered above the "{title} Drivers" heading (e.g. the Dismantle Time field). */
   headerExtra?: React.ReactNode;
-  /** Show a free-text remark box under the crew (Service / Exchange phase). */
   showRemark?: boolean;
   remarkLabel?: string;
-  /** View-only for Sales (owner 2026-07): render current crew/plates but
-   *  disable every control and suppress the add/remove/save actions. */
   readOnly?: boolean;
 }) {
   const [pc, setPc] = useState<PhaseCrew>(() => parsePhaseCrew(value));
@@ -7419,10 +6760,8 @@ function PhaseCrewEditor({
     setPc(next);
     patch({ [field]: serializePhaseCrew(next) });
   }
-  // Remarks save on blur (not per keystroke) so a long note isn't a PATCH storm.
   const [remarkDraft, setRemarkDraft] = useState(pc.remark);
   useEffect(() => setRemarkDraft(pc.remark), [pc.remark]);
-  // Which provider's add-box is open in the Setup/Dismantle outsourced row.
   const [openProvider, setOpenProvider] = useState<OutsourcedProvider | null>(null);
   const addOutsourced = (entry: OutsourcedEntry) =>
     save({ ...pc, outsourced: { enabled: true, entries: [...pc.outsourced.entries, entry] } });
@@ -7430,8 +6769,6 @@ function PhaseCrewEditor({
     const entries = pc.outsourced.entries.filter((_, j) => j !== i);
     save({ ...pc, outsourced: { enabled: entries.length > 0, entries } });
   };
-  // Always show at least one lorry card so an empty project isn't blank —
-  // the card is only persisted once the user actually fills something in.
   const lorries = pc.lorryCrew.length ? pc.lorryCrew : [{ plate: "", drivers: [], helpers: [] }];
   const setLorrySlot = (li: number, kind: "drivers" | "helpers", si: number, s: CrewSlot) => {
     const arr = lorries.map((l, i) => {
@@ -7447,11 +6784,6 @@ function PhaseCrewEditor({
     save({ ...pc, lorryCrew: lorries.map((l, i) => (i === li ? { ...l, ...p } : l)) });
   const addLorry = () => save({ ...pc, lorryCrew: [...lorries, { plate: "", drivers: [], helpers: [] }] });
   const removeLorry = (li: number) => save({ ...pc, lorryCrew: lorries.filter((_, i) => i !== li) });
-  // Owner 2026-07-22: the Driver 2 / Helper 2 rows stay HIDDEN until needed —
-  // most lorries run one driver + one helper, so the empty second slots were
-  // noise. A filled slot always shows; an empty one shows only after its
-  // "+ Add …" button (styled like "+ Add lorry") is clicked. UI-only state:
-  // collapsing back happens by clearing the name (row hides on next open).
   const [openSlot2, setOpenSlot2] = useState<Set<string>>(new Set());
   const showSlot2 = (li: number, kind: "d" | "h") => setOpenSlot2((s) => new Set(s).add(`${li}${kind}`));
   return (
@@ -7462,8 +6794,6 @@ function PhaseCrewEditor({
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
         {lorries.map((lorry, li) => (
           <div key={li} className="space-y-1 rounded-lg border border-border bg-bg/30 p-2.5">
-            {/* Same icon size / gap / fixed label width as CrewSlotRow so the
-                LORRY label and its select column-align with the crew rows. */}
             <div className="flex items-center gap-1">
               <Truck size={12} className="shrink-0 text-ink-secondary" />
               <span className="w-11 shrink-0 text-[9px] font-bold uppercase tracking-wider text-ink-secondary">Lorry {li + 1}</span>
@@ -7525,9 +6855,6 @@ function PhaseCrewEditor({
         </button>
       )}
       <div className="mt-1 space-y-1.5">
-        {/* Outsourced trips (owner 2026-07-27): the same three-provider row on
-            Service / Exchange as Setup & Dismantle. Outsource / Lalamove open a
-            name/phone/plate box; Grab opens a Helper 1 / Helper 2 picker. */}
         <div className="text-[10px] font-semibold uppercase tracking-wider text-ink-secondary">Outsourced trips</div>
         <OutsourcedEntryChips entries={pc.outsourced.entries} readOnly={readOnly} onRemove={removeOutsourced} />
         {!readOnly && (
@@ -7571,8 +6898,6 @@ function PhaseCrewEditor({
       </div>
       {showRemark && (
         <label className="mt-1 block">
-          {/* Single service/exchange remark (owner 2026-07-27): the earlier
-              split lorry/outsource remarks collapsed back to one box. */}
           <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-ink-secondary">
             {remarkLabel}
           </span>
@@ -7593,13 +6918,6 @@ function PhaseCrewEditor({
   );
 }
 
-// Service / Exchange as an OPTIONAL, collapsed block (owner 2026-08-10). The
-// crew-per-lorry fields used to sit permanently below Dismantle, which read to
-// Logistic staff as a compulsory third trip. Now it lives in its own divided
-// section: just a "+ Service / Exchange" button until opened, then a bordered
-// card (crew grid + outsourced + "what" remark + read-only service photos) with
-// a close X. It auto-opens only when it ALREADY holds data, so nothing keyed
-// earlier is hidden; closing never deletes — real data resurfaces on reload.
 function ServiceExchangeBlock({
   serviceCrew,
   projectId,
@@ -7626,14 +6944,10 @@ function ServiceExchangeBlock({
     );
   }, [serviceCrew]);
   const [open, setOpen] = useState(hasData);
-  // If data arrives while the card is closed (e.g. saved on another device),
-  // reveal it — a filled Service / Exchange must never stay hidden.
   useEffect(() => {
     if (hasData) setOpen(true);
   }, [hasData]);
 
-  // Sales / view-only: show the block only when it actually has content — never
-  // an empty optional section or an add button.
   if (readOnly && !hasData) return null;
 
   return (
@@ -7694,8 +7008,6 @@ function LogisticsCrewSection({
   // stricter still — see canViewSchedule below.)
   const _pos = (user?.position_name ?? "").toLowerCase();
   const _role = (user?.role_name ?? "").toLowerCase();
-  // Logistic = position "Logistic Admin" OR role "Logistic" — Syu / Syasya /
-  // Logistic Admin all carry both, so any of them matches (owner 2026-07-23).
   const canEditLogistics =
     isDirectorUser(user) ||
     !!user?.permissions?.includes("*") ||
@@ -7703,22 +7015,11 @@ function LogisticsCrewSection({
     /logistic/.test(_role) ||
     /\bbd\b/.test(_role);
   const readOnly = !canEditLogistics;
-  // Schedule reference is tighter than the rest of the section: editing it
-  // needs projects.manage (or the "*" wildcard), granted per role in Roles.
   const canEditSchedule = can("projects.manage");
-  // …and HIDDEN from everyone else (owner 2026-07-29): logistic may view /
-  // download, the edit tier above may edit; nobody else sees the block at all.
   const canViewSchedule =
     canEditSchedule || /logistic/.test(_pos) || /logistic/.test(_role);
   const [crew, setCrew] = useState<CrewMember[]>([]);
   const [lorryOptions, setLorryOptions] = useState<string[]>([]);
-  // A failed reference read must not render as an empty list. `.catch(() => {})`
-  // here meant a 403 (or a cold-pool 503, or a network drop) left `crew` and
-  // `lorryOptions` at [], and the crew/lorry pickers then said "no drivers" —
-  // the same defect that made a 403 look like an empty dropdown, and the same
-  // one that printed an SO PDF claiming the full amount owed. The message is
-  // already plain language: api.client throws HttpError whose `.message` is
-  // humanHttpMessage(status, body).
   const [refError, setRefError] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
@@ -7770,10 +7071,6 @@ function LogisticsCrewSection({
           save until they load.
         </div>
       )}
-      {/* Schedule reference (owner 2026-07-23): the mall handbook's official
-          event schedule screenshot, so logistics can read off setup/dismantle
-          dates + times. Owner 2026-07-29: hidden from everyone except
-          logistic (view/download) and the BD/owner edit tier. */}
       {canViewSchedule && (
         <ScheduleRef
           projectId={project.id}
@@ -7787,7 +7084,6 @@ function LogisticsCrewSection({
       </div>
       <PhaseCrewEditor title="Setup" field="setup_crew" value={project.setup_crew} drivers={drivers} helpers={helpers} lorryOptions={lorryOptions} patch={patch} readOnly={readOnly} />
       <div className="my-3 border-t border-dashed border-border" />
-      {/* Dismantle Time sits above Dismantle Drivers, mirroring Setup. */}
       <PhaseCrewEditor
         title="Dismantle"
         field="dismantle_crew"
@@ -7802,12 +7098,6 @@ function LogisticsCrewSection({
           <LogisticsDateTimeField label="Dismantle Time" value={project.dismantle_start_at} onSave={(v) => patch({ dismantle_start_at: v })} readOnly={readOnly} />
         }
       />
-      {/* Service / Exchange (owner 2026-07-22; collapsible 2026-08-10): an
-          OPTIONAL mid-fair service visit or part exchange. Hidden behind its own
-          "+ Service / Exchange" button under a solid divider — no longer welded
-          below Dismantle's outsourced trips, where the always-on fields read as
-          a compulsory third trip to Logistic. The read-only desktop service
-          gallery moved inside the card (mobile still captures the photos). */}
       <ServiceExchangeBlock
         serviceCrew={project.service_crew}
         projectId={project.id}
@@ -7821,11 +7111,6 @@ function LogisticsCrewSection({
   );
 }
 
-// Schedule reference (owner 2026-07-23) — the mall handbook's official event
-// schedule screenshot, so logistics can read setup/dismantle dates + times off
-// it. Also on mobile since 2026-07-23 (MobilePMS SetupDismantle, same
-// phase="schedule" rows), so the "desktop only" badge is retired.
-// Reuses the phase-photos machinery with phase="schedule".
 function ScheduleRef({
   projectId,
   readOnly = false,
@@ -7834,23 +7119,14 @@ function ScheduleRef({
 }: {
   projectId: number;
   readOnly?: boolean;
-  /** Project-level schedule remark (owner 2026-07-23): solo events have no
-   *  handbook to screenshot, so logistics types the setup/dismantle times as
-   *  free text INSTEAD of uploading — no file required. Saves on blur. */
   remark?: string | null;
   onSaveRemark?: (v: string) => void;
 }) {
   const toast = useToast();
   const [remarkDraft, setRemarkDraft] = useState(remark ?? "");
-  // Owner 2026-08-10: the remark editor is hidden until the Remark button is
-  // pressed (an always-open empty box was just noise on the panel).
   const [remarkOpen, setRemarkOpen] = useState(false);
   useEffect(() => setRemarkDraft(remark ?? ""), [remark]);
   const fileRef = useRef<HTMLInputElement>(null);
-  // Owner 2026-08-03: NO remark step before upload. Clicking Upload opens the
-  // file picker straight away — the earlier prompt (even made optional) was an
-  // unwanted extra click. Setup/dismantle times go in the standalone Remark box
-  // below (onSaveRemark), not a per-screenshot caption.
   const [busy, setBusy] = useState(false);
   const photos = useQuery<{ photos: PhasePhoto[] }>(
     "/api/projects/:/phase-photos",
@@ -7893,22 +7169,16 @@ function ScheduleRef({
   };
   return (
     <div
-      // PASTE-TO-UPLOAD (owner 2026-08-11): a schedule screenshot is normally
-      // on the clipboard (Snipping Tool / PrtSc), not saved as a file, so
-      // click-to-browse alone forced a pointless save-then-pick detour. Click
-      // the box (tabIndex makes it focusable) then Ctrl+V / Cmd+V and the
-      // clipboard image uploads straight away. Both routes stay available.
       tabIndex={readOnly ? -1 : 0}
       onPaste={(e) => {
         if (readOnly || busy) return;
         const items = Array.from(e.clipboardData?.items ?? []);
         const img = items.find((i) => i.kind === "file" && i.type.startsWith("image/"));
-        if (!img) return; // let a normal text paste through untouched
+        if (!img) return;
         const blob = img.getAsFile();
         if (!blob) return;
         e.preventDefault();
         const ext = (blob.type.split("/")[1] || "png").replace("jpeg", "jpg");
-        // Clipboard blobs are nameless — stamp one so the row reads sensibly.
         void upload(new File([blob], `schedule-${Date.now()}.${ext}`, { type: blob.type }));
       }}
       className="mb-3 rounded-lg border border-dashed border-border bg-bg/30 p-3 outline-none focus:border-accent/50 focus:ring-1 focus:ring-accent/20"
@@ -7959,12 +7229,6 @@ function ScheduleRef({
           </button>
         </>
       )}
-      {/* Standalone remark (owner 2026-07-23): solo events have no handbook —
-          logistics types the setup/dismantle times here instead.
-          Owner 2026-08-10: the empty box no longer sits open taking space —
-          it hides behind a Remark button and appears only when clicked. A
-          SAVED remark still shows as text (hiding it would hide real data),
-          and the button then reads "Edit remark". */}
       {onSaveRemark && (
         <div className="mt-2">
           {(remark ?? "").trim() !== "" && !remarkOpen && (
@@ -8007,10 +7271,6 @@ function ScheduleRef({
   );
 }
 
-// Service / Exchange photos (owner 2026-07-22) — office/logistics UPLOAD +
-// display, unlike the read-only Setup/Dismantle PhasePhotosSection (those come
-// from the Driver App). Uploads via the same phase-photos endpoints with
-// phase="service"; reuses PhotoGroup for the gallery + lightbox + delete.
 function ServicePhotos({ projectId, readOnly = false }: { projectId: number; readOnly?: boolean }) {
   const toast = useToast();
   const fileRef = useRef<HTMLInputElement>(null);
@@ -8080,13 +7340,6 @@ function ServicePhotos({ projectId, readOnly = false }: { projectId: number; rea
   );
 }
 
-// ── Project Sales Entries (rep-facing log, scoped to one project) ──
-// The standalone /sales page used to host this. We moved it inside the
-// project page because the workflow is per-exhibition: a rep opens the
-// project they're working, drafts the sales they collected, then submits.
-// The entry's project_id is hard-locked here so a rep can't accidentally
-// re-target a draft to a different exhibition.
-
 function ProjectSalesEntriesSection({
   projectId,
   project,
@@ -8096,7 +7349,6 @@ function ProjectSalesEntriesSection({
   toast,
 }: {
   projectId: number;
-  /** code + name + what soloOrganizerMask needs to label the Sales Order panel. */
   project: SoloMaskProject;
   canManage: boolean;
   currentTotalSales: number | null;
@@ -8121,17 +7373,11 @@ function ProjectSalesEntriesSection({
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<SalesEntry | null>(null);
   const [statusFilter, setStatusFilter] = useState<string>("");
-  // Quick-log inline form state. The full EntryPanel is too heavy
-  // for the floor; reps just need amount + ref_no + date.
   const [quickLogOpen, setQuickLogOpen] = useState(false);
   const [qlAmount, setQlAmount] = useState("");
   const [qlRefNo, setQlRefNo] = useState("");
   const [qlDate, setQlDate] = useState(() => todayInAppTz());
   const [qlSaving, setQlSaving] = useState(false);
-  // Quick Total Sales — set the project's lump-sum total sales directly
-  // (project_finance.total_sales) without logging individual entries. Used
-  // for exhibitions where only the final total is known. Shows on the
-  // Project List "Sales" column + Overview P&L.
   const [quickTotalOpen, setQuickTotalOpen] = useState(false);
   const [qtValue, setQtValue] = useState("");
   const [qtSaving, setQtSaving] = useState(false);
@@ -8234,24 +7480,17 @@ function ProjectSalesEntriesSection({
 
   const rows = list.data?.data ?? [];
   const totals = list.data?.totals;
-  const projectLabel = salesOrderProjectLabel(project, canSeeSoloOrganizer(auth.user)); // solo: organizer masked outside BD/Owner/weisiang (owner 2026-09-18)
+  const projectLabel = salesOrderProjectLabel(project, canSeeSoloOrganizer(auth.user));
 
-  // When an event has no individual sales entries, fall back to the project's
-  // lump-sum total (project_finance.total_sales) so this box matches the
-  // Project List + dashboard instead of showing RM 0.00. Individual sales
-  // (any status) take over the moment they exist.
   const salesEntryCount = totals
     ? totals.by_status.draft + totals.by_status.submitted + totals.by_status.pushed
     : 0;
   const showLumpTotal = salesEntryCount === 0 && currentTotalSales != null;
 
-  // Off, not hide: a user who can't access sales neither renders this section
-  // nor fires the (now enabled-gated) request. All hooks above run first.
   if (!canViewSales) return null;
 
   return (
     <PanelSection title={`Sales (${rows.length})`}>
-      {/* Toolbar: totals · status filter · new-sale */}
       <div className="mb-2 flex flex-col gap-3 rounded-md border border-border-subtle bg-bg/30 px-3 py-2 text-[10.5px] sm:flex-row sm:flex-wrap sm:items-center">
         {totals && (
           <div className="flex flex-wrap items-center gap-3">
@@ -8349,8 +7588,6 @@ function ProjectSalesEntriesSection({
           )}
         </div>
       </div>
-      {/* Quick Total Sales inline form — sets project_finance.total_sales
-          directly (lump sum), no individual entries. */}
       {quickTotalOpen && (
         <div className="mb-2 rounded-md border border-emerald-600/40 bg-emerald-50/60 p-2.5">
           <div className="mb-1.5 flex items-center justify-between">
@@ -8394,9 +7631,6 @@ function ProjectSalesEntriesSection({
           </p>
         </div>
       )}
-      {/* Quick-log inline form — three required fields, no full
-          customer / deposit panel. Reps complete the rest later via
-          the Sales page (the row gets a yellow "Quick log" pill). */}
       {quickLogOpen && (
         <div className="mb-2 rounded-md border border-amber-500/40 bg-amber-50/60 p-2.5">
           <div className="mb-1.5 flex items-center justify-between">
@@ -8534,16 +7768,6 @@ function Stat({
   );
 }
 
-// ── Finance ledger ───────────────────────────────────────────
-// Line-item finance. Each entry is an income or cost line tagged with
-// a category. Live totals + margin + per-sqm / per-day views are
-// computed client-side so edits feel instant; the backend keeps
-// project_finance in sync for list-view rollups.
-
-// The picker lists and their labels live in pms-ledger-categories.ts, shared
-// with mobile — which used to humanize() the slugs, so one P&L row read
-// "COGS — Matt/Sofa" on the PC and "Cogs Matt Sofa" on the phone.
-
 function FinanceLedgerSection({
   projectId,
   sizeSqm,
@@ -8557,23 +7781,11 @@ function FinanceLedgerSection({
   sizeSqm: number | null;
   durationDays: number | null;
   lines: FinanceLine[];
-  /** project_finance.total_sales — the quick lump-sum "Total Sales" box.
-   *  Used as the snapshot's sales figure when no individual sales-entry
-   *  lines exist, so the green box and the snapshot agree. */
   lumpSales: number | null;
   onChange: () => void;
   toast: ReturnType<typeof useToast>;
 }) {
-  // Snapshot is the editor (2026-05-08). Each editable cost row's
-  // value cell is click-to-edit; saving consolidates that
-  // category's existing non-auto lines into one line at the typed
-  // amount. Empty/0 archives them all.
   const [savingCat, setSavingCat] = useState<string | null>(null);
-  // 2026-05-08 (revised) — boss said no per-row expand; attachments
-  // live in a single dedicated section at the bottom of the card.
-  // Click-to-edit on each cost row still consolidates that category
-  // into one tally line. Receipts are managed via the Attachments
-  // section below.
   const [addingReceipt, setAddingReceipt] = useState(false);
   const dialog = useDialog();
   async function replaceCategoryAmount(category: string, nextAmount: number) {
@@ -8581,12 +7793,9 @@ function FinanceLedgerSection({
       (l) =>
         l.kind === "cost" &&
         (l.category ?? "").trim() === category &&
-        // Auto rows are managed by the rate engine — never touched here.
         !l.auto_source &&
-        // Sales-entry-sourced income lines never live in cost; defensive.
         !l.source,
     );
-    // If the typed amount equals the current single-line amount, nothing to do.
     if (existing.length === 1 && Math.abs((existing[0].amount || 0) - nextAmount) < 0.005) {
       return;
     }
@@ -8599,7 +7808,6 @@ function FinanceLedgerSection({
     setSavingCat(category);
     try {
       if (nextAmount <= 0) {
-        // Zeroing the row — archive every line in the category.
         for (const line of existing) {
           await api.del(`/api/projects/finance/lines/${line.id}`);
         }
@@ -8610,8 +7818,6 @@ function FinanceLedgerSection({
           amount: nextAmount,
         });
       } else {
-        // Consolidating many into one. Carry the first attached receipt
-        // forward so collapsing the rows never silently loses a file.
         const withReceipt = existing.find((l) => l.r2_key);
         for (const line of existing) {
           await api.del(`/api/projects/finance/lines/${line.id}`);
@@ -8663,13 +7869,8 @@ function FinanceLedgerSection({
   const totalCost = cost.reduce((s, l) => s + (l.amount || 0), 0);
   const profit = totalIncome - totalCost;
   const margin = totalIncome > 0 ? (profit / totalIncome) * 100 : null;
-  // Prefer individual sales-entry lines; if none exist, fall back to the
-  // quick lump-sum Total Sales box (project_finance.total_sales) so the
-  // snapshot matches the green Total Sales figure the user keyed in.
   const salesLinesSum = sumBy("income", "sales");
   const sales = salesLinesSum > 0 ? salesLinesSum : (lumpSales ?? 0);
-  // COGS family — break out + total. Legacy `cogs` slug folds into
-  // the total alongside the three product sub-cats.
   const cogsLegacy = sumBy("cost", "cogs");
   const cogsMattSofa = sumBy("cost", "cogs_matt_sofa");
   const cogsBedframe = sumBy("cost", "cogs_bedframe");
@@ -8677,8 +7878,6 @@ function FinanceLedgerSection({
   const cogs = cogsLegacy + cogsMattSofa + cogsBedframe + cogsAccessories;
   const rentalTotal = sumBy("cost", "rental");
   const setupTotal = sumBy("cost", "setup");
-  // Transport split — fee = rate-driven, setup_dismantle = manual.
-  // Legacy `transport` rows fold into the fee bucket.
   const transportFee = sumBy("cost", "transport") + sumBy("cost", "transport_fee");
   const transportSetupDismantle = sumBy("cost", "transport_setup_dismantle");
   const transportTotal = transportFee + transportSetupDismantle;
@@ -8704,13 +7903,6 @@ function FinanceLedgerSection({
 
   return (
     <PanelSection title={`Finance Ledger (${lines.length})`} muted>
-      {/* ── Financial Snapshot — single source of truth ─
-          The previous design showed three different views of the
-          same data (3-up totals, 12-cell breakdown grid, line
-          lists). Boss flagged the repetition; this snapshot
-          replaces the first two with one canonical card matching
-          the Exhibition Report cost model. Line lists below stay
-          for adding / editing the underlying data. */}
       <div className="rounded-md border border-border bg-surface">
         <div className="border-b border-border px-4 py-3">
           <h3 className="text-[11px] font-bold uppercase tracking-brand text-ink">
@@ -8721,7 +7913,6 @@ function FinanceLedgerSection({
           </p>
         </div>
 
-        {/* 4 KPI tiles */}
         <div className="grid grid-cols-2 divide-x divide-y divide-border-subtle border-b border-border sm:grid-cols-4 sm:divide-y-0">
           <SnapshotKpi
             label="Total Sales"
@@ -8753,11 +7944,6 @@ function FinanceLedgerSection({
           />
         </div>
 
-        {/* Itemized cost table — single editor surface (2026-05-08).
-            Click any non-auto row to inline-edit the amount; saving
-            consolidates that category's lines into one. Per-row
-            expanders are gone (boss feedback) — receipts live in the
-            single Attachments section below. */}
         <div className="text-[12px]">
           <SnapshotRow
             label="COGS — Matt/Sofa"
@@ -8833,11 +8019,6 @@ function FinanceLedgerSection({
           />
         </div>
 
-        {/* Cost lines — single section at the bottom of the snapshot
-            card. Lists every non-auto cost line (with or without a
-            receipt) so each can be edited in place and have a file
-            attached. "+ Add cost line" opens AddFinanceLineForm, whose
-            dropdown hides already-used categories to prevent duplicates. */}
         <FinanceAttachmentsSection
           projectId={projectId}
           lines={lines}
@@ -8855,14 +8036,3 @@ function FinanceLedgerSection({
   );
 }
 
-// ── Chat panel ───────────────────────────────────────────────
-// Free-text messages interleaved with the project's system activity
-// (stage transitions, finance edits, checklist changes…). Mirrors the
-// ASSR notes pattern — same backend table (project_activity), one
-// composer that POSTs to /api/projects/:id/notes with action="note".
-
-// ── Collapsible "Project Details" wrapper ───────────────────
-// The aside used to dump every basics/dates/venue/booth panel up-front
-// which pushed the useful content (chat, checklist actions on the
-// main column) far down the page. Collapsed by default; one click to
-// expand when the operator actually needs to edit metadata.

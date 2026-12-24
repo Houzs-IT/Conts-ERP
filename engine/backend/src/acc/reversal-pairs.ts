@@ -23,9 +23,7 @@
 
 export type PairFlags = { reversed?: boolean | null; reversed_by_je?: string | null };
 
-/** Either side of a reversal pair — the original, or the contra that undid it. */
 export const isReversalPair = (r: PairFlags): boolean => r.reversed === true || r.reversed_by_je != null;
 
-/** A line the books count: posted, and on neither side of a reversal. */
 export const countsInTheBooks = (r: PairFlags & { posted?: boolean | null }): boolean =>
   r.posted === true && !isReversalPair(r);

@@ -1,15 +1,3 @@
-// Airbnb reconciliation, step 2 (chew, 11 Nov 2026; docs/superpowers/plans/2026-11-10-airbnb-reconciliation.md).
-// Confirming a reservation's line writes what the confirm window listed, together or not at all, and undo puts it
-// back while the statements it touched are open:
-//   - an extension paid in parts sets the guest total so the net is Airbnb's (the fee stays); with October's owner
-//     statement final, the owner's share goes on November's as an open owner adjustment (source airbnb_recon);
-//   - company income takes the type chosen, else the one the rules propose; Additional charge needs its sub-type;
-//   - lines that only record company income are confirmed together, anything else one by one;
-//   - a stay still to come is never cancelled from here; Keep as it is writes the decision only;
-//   - undo is refused once a final statement carries the owner's share;
-//   - finance keeps the income types: added, given words, made inactive (the rules then leave the type to choose).
-// Needs a fresh local database (see harness.mjs) and DB_URL pointing at it, e.g.
-//   DB_URL=postgres://pos_app:local@127.0.0.1:55441/postgres API_BASE=http://localhost:8788 node scripts/api-checks/airbnb-recon.mjs
 import postgres from 'postgres';
 import { call, check, done } from './harness.mjs';
 
@@ -23,8 +11,6 @@ const MONTH = '2026-10';
 
 let r = await call('GET', `/api/airbnb-recon?month=${MONTH}`);
 check('the month reads, with confirming set up (migration 0259)', r.status === 200 && r.json?.ready === true && r.json?.confirmReady === true, r.text.slice(0, 300));
-// The page's Revenue lock bar reads the month's locks from the lock summary (Unit report locks, 13 Nov 2026), so the
-// reconciliation no longer works the month out a second time for its own count.
 check('the reconciliation leaves the lock count to the lock summary', r.json?.incomeLocks === undefined, JSON.stringify(r.json?.incomeLocks));
 {
   const s = await call('GET', `/api/owner-close/summary?month=${MONTH}`);
@@ -33,10 +19,6 @@ check('the reconciliation leaves the lock count to the lock summary', r.json?.in
 }
 if (!r.json?.confirmReady) done();
 
-// Two profit-share units of different owners whose October and November 2026 statements are not final yet (a draft is
-// fine: generating rebuilds it; the checks before this one in CI leave drafts for those months, unit-costs.mjs):
-// a management contract with no minimum, or no contract and no split of its own (the default operator share), as the
-// statements read them (termsFor). Owners with no statement in those months first.
 const units = await db(`SELECT u.id, u.owner_id, c.management_fee_pct AS fee FROM units u LEFT JOIN owner_contracts c ON c.id = u.contract_id
   WHERE u.parent_unit_id IS NULL AND coalesce(c.model, 'management') = 'management' AND coalesce(c.minimum_guarantee, 0) = 0
     AND (c.id IS NOT NULL OR coalesce(u.split_kind, '') !~* 'grr|guaranteed rent|profit share')
@@ -53,25 +35,20 @@ const now = new Date().toISOString();
 const stay = (id, unitId, code, checkIn, checkOut, gross, fee, state = 'checked_out') => db(`
   INSERT INTO reservations (id, unit_id, channel, external_ref, state, check_in, check_out, guests_count, gross_booking_value, channel_fee, collected_revenue, created_at, updated_at)
   VALUES ($1, $2, 'airbnb', $3, $4, $5, $6, 2, $7, $8, 0, $9, $9)`, id, unitId, code, state, checkIn, checkOut, gross, fee, now);
-// HMQFZYBTXQ's figures (chew's spec): RM 281.96 guest total, RM 44.25 fee; Airbnb paid 237.71 then 59.95.
 await stay('rc-set', u1.id, 'HMCHECK0SET', '2026-10-26', '2026-10-30', 28_196, 4_425);
 await stay('rc-air', u2.id, 'HMCHECK0AIR', '2026-10-02', '2026-10-05', 50_000, 0);
 await stay('rc-ar2', u2.id, 'HMCHECK0AR2', '2026-10-06', '2026-10-07', 20_000, 0);
 await stay('rc-add', u2.id, 'HMCHECK0ADD', '2026-10-08', '2026-10-10', 30_000, 0);
 await stay('rc-kep', u2.id, 'HMCHECK0KEP', '2026-10-12', '2026-10-14', 20_000, 3_000);
 await stay('rc-pik', u2.id, 'HMCHECK0PIK', '2026-10-19', '2026-10-21', 30_000, 0);
-// The stay to come is always 30 to 33 days ahead (Malaysia time): a fixed date stopped being "to come" on 23 Nov 2026.
 const ahead = (n) => new Date(Date.now() + 8 * 3600e3 + n * 864e5).toISOString().slice(0, 10);
 const usDay = (iso) => `${iso.slice(5, 7)}/${iso.slice(8, 10)}/${iso.slice(0, 4)}`;
 const FUT_IN = ahead(30), FUT_OUT = ahead(33);
 await stay('rc-fut', u2.id, 'HMCHECK0FUT', FUT_IN, FUT_OUT, 30_000, 0, 'confirmed');
 
-// October's statement for u1's owner is final before the files come.
 const statementOf = async (ownerId, month) => (await db(`SELECT id, state FROM owner_statements WHERE owner_id = $1 AND period_start LIKE $2`, ownerId, `${month}%`))[0];
 r = await call('POST', '/api/statements/generate', { period: MONTH, ownerIds: [u1.owner_id] });
 check('October statement generated', r.status < 300, r.text);
-// Made final in the database: from October 2026 Make final needs every step locked (owner statement close part 3), and
-// this check is about a final month, not about the locks.
 await db(`UPDATE owner_statements SET state = 'finalised', finalised_at = $2 WHERE id = $1`, (await statementOf(u1.owner_id, MONTH))?.id, now);
 check('October statement final', (await statementOf(u1.owner_id, MONTH))?.state === 'finalised');
 
@@ -113,7 +90,6 @@ check('a resolution payout is an Additional charge whose sub-type finance choose
 const fut = lineOf(m, 'HMCHECK0FUT');
 check('a fully refunded stay still to come is not cancelled from here', fut?.rule === 'R3' && fut?.preview?.ok === false && /still to come/.test(fut.preview.message ?? ''), JSON.stringify(fut?.preview));
 
-// Confirming together: only lines that just record company income.
 r = await call('POST', '/api/airbnb-recon/decisions', { month: MONTH, items: [{ code: 'HMCHECK0AIR', decision: 'confirm' }, { code: 'HMCHECK0SET', decision: 'confirm' }] });
 check('confirming together refuses a line that changes a reservation, and writes none', r.status === 422 && /on its own/.test(r.text), r.text);
 check('… none was written', !(await db(`SELECT 1 FROM airbnb_recon_decisions WHERE code = 'HMCHECK0AIR'`)).length);
@@ -122,7 +98,6 @@ check('an AirCover line confirms', r.status === 200 && r.json?.confirmed === 1 &
 let inc = await db(`SELECT i.type_id, i.sub_type_id, i.amount, i.unit_id, d.action FROM airbnb_company_income i JOIN airbnb_recon_decisions d ON d.id = i.decision_id WHERE i.code = 'HMCHECK0AIR'`);
 check('… as AirCover company income, tied to its decision', inc.length === 1 && inc[0].type_id === 'ait-aircover' && Number(inc[0].amount) === 9_999 && inc[0].unit_id === u2.id, JSON.stringify(inc));
 
-// Additional charge needs its sub-type.
 r = await call('POST', '/api/airbnb-recon/decisions', { month: MONTH, items: [{ code: 'HMCHECK0ADD', decision: 'confirm' }] });
 check('an Additional charge without its sub-type is refused', r.status === 422 && /kind of Additional charge/.test(r.text), r.text);
 r = await call('POST', '/api/airbnb-recon/decisions', { month: MONTH, items: [{ code: 'HMCHECK0ADD', decision: 'confirm', income: [{ key: add.income[0].key, typeId: 'ait-additional', subTypeId: 'ait-pickup' }] }] });
@@ -130,12 +105,10 @@ check('with Pickup it confirms', r.status === 200, r.text);
 inc = await db(`SELECT type_id, sub_type_id FROM airbnb_company_income WHERE code = 'HMCHECK0ADD'`);
 check('… recorded as Additional charge · Pickup', inc[0]?.type_id === 'ait-additional' && inc[0]?.sub_type_id === 'ait-pickup', JSON.stringify(inc));
 
-// A stay to come is cancelled on the reservation, never here.
 r = await call('POST', '/api/airbnb-recon/decisions', { month: MONTH, items: [{ code: 'HMCHECK0FUT', decision: 'confirm' }] });
 check('cancelling a stay to come is refused', r.status === 422 && /still to come/.test(r.text), r.text);
 check('… and it stays confirmed', (await db(`SELECT state FROM reservations WHERE id = 'rc-fut'`))[0]?.state === 'confirmed');
 
-// The extension: the reservation, the owner's share on November, the decision; then undo, and again.
 const resv = async id => (await db(`SELECT gross_booking_value AS gross, channel_fee AS fee, state FROM reservations WHERE id = $1`, id))[0];
 const shares = () => db(`SELECT id, kind, amount, occurred_on, reference, state, source, statement_id FROM owner_adjustments WHERE source = 'airbnb_recon' AND reference = 'HMCHECK0SET'`);
 r = await call('POST', '/api/airbnb-recon/decisions', { month: MONTH, items: [{ code: 'HMCHECK0SET', decision: 'confirm', note: 'Extended a day' }] });
@@ -172,7 +145,6 @@ r = await call('POST', '/api/airbnb-recon/undo', { month: MONTH, code: 'HMCHECK0
 check('then undo is refused', r.status === 409 && /final statement/.test(r.text), r.text);
 check('… and nothing moved', Number((await resv('rc-set')).gross) === 34_191 && (await shares()).length === 1);
 
-// Keep as it is: the decision only.
 r = await call('POST', '/api/airbnb-recon/decisions', { month: MONTH, items: [{ code: 'HMCHECK0KEP', decision: 'keep', note: 'Guest paid the difference in cash' }] });
 check('keep as it is', r.status === 200 && r.json?.kept === 1 && r.json?.reservations === 0, r.text);
 check('… the reservation is unchanged', Number((await resv('rc-kep')).gross) === 20_000);
@@ -180,7 +152,6 @@ check('… the month shows it kept', lineOf(await month(), 'HMCHECK0KEP')?.decis
 r = await call('POST', '/api/airbnb-recon/undo', { month: MONTH, code: 'HMCHECK0KEP' });
 check('… and undoes', r.status === 200 && !(await db(`SELECT 1 FROM airbnb_recon_decisions WHERE code = 'HMCHECK0KEP'`)).length, r.text);
 
-// Income types, kept by finance.
 r = await call('POST', '/api/airbnb-recon/income-types', { parentId: 'ait-additional', name: 'Laundry', matchWords: 'laundry' });
 check('a sub-type is added', r.status === 200 && /^ait-/.test(r.json?.id ?? ''), r.text);
 r = await call('POST', '/api/airbnb-recon/income-types', { parentId: 'ait-additional', name: 'laundry' });
@@ -203,8 +174,6 @@ check('… and an inactive type cannot be chosen', r.status === 422 && /inactive
 r = await call('POST', '/api/airbnb-recon/income-types', { id: 'ait-aircover', name: 'AirCover', matchWords: 'AirCover', active: true });
 check('AirCover active again', r.status === 200 && lineOf(await month(), 'HMCHECK0AR2')?.income?.[0]?.proposed?.typeId === 'ait-aircover', r.text);
 
-// What each payout is made of (finance, 15 Dec 2026; migration 0502): the lines under a Payout in the file are its
-// lines, sorted for the books, and a line in another currency is what the payout leaves after its ringgit lines.
 {
   const PAY = '2026-12';
   await stay('rc-pay', u2.id, 'HMCHECK0PAY', '2026-12-02', '2026-12-04', 120_000, 0);
@@ -216,7 +185,6 @@ check('AirCover active again', r.status === 200 && lineOf(await month(), 'HMCHEC
   ];
   r = await call('POST', '/api/airbnb-recon/upload', { month: PAY, files: [{ name: 'airbnb-payout-check.csv', rows: payFile }] });
   check('a file with a payout uploads', r.status < 300 && r.json?.added === payFile.length, r.text);
-  // As a file uploaded before migration 0502 left them: no line names its payout.
   await db(`UPDATE airbnb_transactions SET payout_key = NULL WHERE month = $1`, PAY);
   const payoutOf = async () => (await call('GET', `/api/airbnb-recon?month=${PAY}`)).json?.payouts?.find(p => p.referenceCode === 'PCHECK1');
   let p = await payoutOf();
@@ -232,7 +200,6 @@ check('AirCover active again', r.status === 200 && lineOf(await month(), 'HMCHEC
     JSON.stringify(b?.converted));
   // Only a payout whose every line finance has settled may go to a journal entry (finance, 15 Dec 2026).
   check('… not settled while its AirCover waits to be confirmed', b?.settled === false && b.unsettled?.join() === 'HMCHECK0PAY', JSON.stringify(b?.unsettled));
-  // Its journal entry waits for that too (finance, 18 Dec 2026).
   const entry = async () => (await call('GET', `/api/airbnb-recon/journal?payoutId=${p.id}`)).json;
   let je = await entry();
   check('… no journal entry yet: it says which reservation to settle', je?.ready === false && /HMCHECK0PAY/.test(je.reason ?? '') && je.journal === null, JSON.stringify(je));
@@ -247,7 +214,6 @@ check('AirCover active again', r.status === 200 && lineOf(await month(), 'HMCHEC
   const jl = (je?.lines ?? []).map(l => [l.accountCode, l.debitSen, l.creditSen]);
   check('… its journal entry: Dr bank the transfer, Cr the booking, AirCover, the rebate', je?.ready === true && /^ABNB-2026-12-05-[0-9a-f]{12}$/.test(je.docNo ?? '')
     && JSON.stringify(jl) === JSON.stringify([['310-0010', 152_500, 0], ['550-0010', 0, 120_000], ['800-0020', 0, 10_000], ['810-0030', 0, 22_500]]), JSON.stringify(je));
-  // Every booking's line names its unit (finance, 21 Dec 2026: the entry is made "with units"); the bank and the rebate none.
   check('… the booking’s lines name its unit, the bank and the rebate none', JSON.stringify((je?.lines ?? []).map(l => l.unitId))
     === JSON.stringify([null, u2.id, u2.id, null]), JSON.stringify(je?.lines?.map(l => [l.accountCode, l.unitId])));
   const accounts = (await call('GET', '/api/airbnb-recon/journal-accounts')).json;

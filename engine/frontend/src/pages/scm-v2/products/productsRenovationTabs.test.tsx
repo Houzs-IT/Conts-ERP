@@ -1,6 +1,3 @@
-/* The Products page with the Conts renovation switch on: only SKU Master,
-   Maintenance, Combo Pricing and Variants; a hidden ?tab lands on the
-   renovation SKU Master; the Fabrics maintenance list is gone. */
 import { render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';

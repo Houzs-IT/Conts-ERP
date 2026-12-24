@@ -1,22 +1,8 @@
-/* The Chart maintenance page (owner 2026-09-02: 类似recon setup 我tick 后选择
-   这个公司要不要用). What is pinned:
-     · parseChartXlsx reads the AutoCount report shape — digit AND letter
-       codes, 4-space indent → parent, section → type, SBK/SCH → money,
-       banks/related-party/directors/HP pre-classified HOUZS-only;
-     · the tree renders parents bold with children indented, one tick column
-       per company;
-     · ticking calls the tick mutation with the right company+code; unticking
-       a header warns about its children first;
-     · the upload preview counts shared vs HOUZS-only and imports on confirm.
-   The server half is backend/tests/accountingChart.test.ts. */
-
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, test, vi } from 'vitest';
 import * as XLSX from 'xlsx';
 
-/* The server's section vocabulary (one home: backend lib/account-sections.ts),
-   as the union hands it down — the page never carries a copy. */
 const SECTIONS = [
   { section: 'CAPITAL', type: 'EQUITY' },
   { section: 'CURRENT ASSETS', type: 'ASSET' },
@@ -82,15 +68,11 @@ describe('parseChartXlsx — the AutoCount report shape', () => {
 
     expect(p.rows).toHaveLength(5);
     const mbb = p.rows.find((r) => r.code === '310-0010')!;
-    /* The heading travels with the row now — the server stores it. */
     expect(mbb).toMatchObject({ parentCode: '310-0000', accMoney: true, accountType: 'ASSET', section: 'CURRENT ASSETS', shared: false, specialType: 'SBK' });
     const parent = p.rows.find((r) => r.code === '310-0000')!;
     expect(parent).toMatchObject({ parentCode: null, accMoney: false, shared: true });
     expect(p.rows.find((r) => r.code === '900-A002')).toMatchObject({ accountType: 'EXPENSE', shared: true });
-    /* 460 = borrowings: named counterparties of ONE company. */
     expect(p.rows.find((r) => r.code === '460-0001')).toMatchObject({ accountType: 'LIABILITY', shared: false });
-    /* An unknown section falls back to EXPENSE, carries NO section (the server
-       shelves it by type) and is NAMED for the operator. */
     expect(p.rows.find((r) => r.code === '999-0001')).toMatchObject({ accountType: 'EXPENSE', section: null });
     expect(p.unknownSections).toEqual(['MYSTERY SECTION']);
   });
@@ -114,9 +96,6 @@ describe('parseChartXlsx — the AutoCount report shape', () => {
       '640-0000': '630-0000', '640-0010': '640-0000', '900-B001': null });
   });
 
-  /* The Conts export (finance, 22 Oct 2026): the name sits in column 3, the currency in 9, the special type in 16 under
-     a "Special Acc Type" label one row above the header. Every customer (SDR) and supplier (SCR) is a sub-account of
-     its control in AutoCount; here they are parties, not accounts — a control with sub-accounts could not be posted. */
   const at = (cells: Record<number, string>): (string | null)[] => {
     const row: (string | null)[] = Array.from({ length: 17 }, () => null);
     for (const [i, v] of Object.entries(cells)) row[Number(i)] = v;
@@ -125,7 +104,7 @@ describe('parseChartXlsx — the AutoCount report shape', () => {
   const contsBook = () => {
     const aoa = [
       ['THE CONTS SDN BHD (1521322-V)'],
-      at({ 15: 'Special Acc Type' }), // a merged cell in the real export: the label one column left of its values
+      at({ 15: 'Special Acc Type' }),
       at({ 0: 'Acc. No.', 3: 'Description', 9: 'Currency' }),
       ['CURRENT ASSETS'],
       at({ 0: '301-0000', 3: 'RENOVATION CUSTOMER', 9: 'MYR', 16: 'SDC' }),
@@ -178,7 +157,6 @@ describe('parseChartXlsx — the AutoCount report shape', () => {
     expect(parseChartXlsx(wb, SECTIONS).parties.map((p) => p.code)).toEqual(['301-M1000']);
   });
 
-  /* Read the old way, a Conts file would lose every name and turn its customers into sub-accounts of their controls. */
   test('a file laid out like the Conts export but without its header is refused', () => {
     const aoa = [
       ['CURRENT ASSETS'],
@@ -224,7 +202,6 @@ describe('the tick grid', () => {
     tickAsync.mockClear();
     draw();
     expect(screen.getAllByText('header').length).toBeGreaterThan(0);
-    /* Tick 310-0010 ON for 2990 — the empty cell of the second company. */
     fireEvent.click(screen.getByLabelText('310-0010 for 2990'));
     await waitFor(() => expect(tickAsync).toHaveBeenCalledWith({ companyId: 2, code: '310-0010', active: true }));
   });
@@ -256,17 +233,12 @@ describe('fold / edit / delete — the owner points 1, 2 and 4', () => {
 
   test('the tree reads as a tree (owner 2026-09-04: 父子account 不清楚) — the NAME column steps with the level and children wear └', () => {
     draw();
-    /* The child's name cell is indented one step past its header's — the
-       old layout indented only the code column, so every name sat flush
-       and the hierarchy vanished exactly where the eye scans. */
-    /* getAllByText: the parent-codes <datalist> repeats every name as an
-       <option>; the TABLE cell is the one inside a <td>. */
     const inTd = (name: string) =>
       screen.getAllByText(name).map((e) => e.closest('td')).find((td) => td != null) as HTMLElement;
     const headerName = inTd('CASH AT BANK');
     const childName = inTd('CASH AT BANK - MAYBANK');
     expect(headerName.style.paddingLeft).toBe('8px');
-    expect(childName.style.paddingLeft).toBe('30px'); // 8 + depth 1 × 22
+    expect(childName.style.paddingLeft).toBe('30px');
     expect(childName.textContent).toContain('└');
     expect(headerName.textContent).not.toContain('└');
   });
@@ -289,7 +261,6 @@ describe('fold / edit / delete — the owner points 1, 2 and 4', () => {
     const headers = [...container.querySelectorAll('tbody td[data-section]')]
       .map((td) => td.getAttribute('data-section'));
     expect(headers).toEqual(['CURRENT ASSETS', 'CURRENT LIABILITIES', 'SALES', 'OTHER INCOMES', 'EXPENSES']);
-    /* Fold a section: its rows vanish, the header stays. */
     fireEvent.click(screen.getByLabelText('Collapse section CURRENT ASSETS'));
     expect(screen.queryByText('310-0010')).toBeNull();
     expect(screen.getByText('CURRENT ASSETS')).toBeTruthy();
@@ -303,12 +274,10 @@ describe('fold / edit / delete — the owner points 1, 2 and 4', () => {
     const rowOf = (code: string) => [...container.querySelectorAll('tbody tr')]
       .find((tr) => String(tr.children[0].textContent).replace('└', '').trim() === code) as HTMLElement;
     const sectionRow = (section: string) => screen.getByLabelText(`Collapse section ${section}`).closest('tr') as HTMLElement;
-    /* 500-0000 SALES → OTHER INCOMES: confirm, then the update names the section. */
     fireEvent.dragStart(rowOf('500-0000'));
     fireEvent.drop(sectionRow('OTHER INCOMES'));
     await waitFor(() => expect(updateAsync).toHaveBeenCalledWith({ code: '500-0000', section: 'OTHER INCOMES' }));
     expect(JSON.stringify(confirmFn.mock.calls[0]![0])).toMatch(/OTHER INCOMES/);
-    /* A child (310-0010 under 310-0000) does not move on its own. */
     updateAsync.mockClear();
     fireEvent.dragStart(rowOf('310-0010'));
     fireEvent.drop(sectionRow('CURRENT LIABILITIES'));
@@ -318,9 +287,6 @@ describe('fold / edit / delete — the owner points 1, 2 and 4', () => {
 
   test('the LIST scrolls inside its card and the header row sticks (owner 2026-09-04: 往下滑时看不到 header / 按 edit 时要跑回上去)', () => {
     const { container } = draw();
-    /* The table's scroll container is the card body, not the page — that is
-       what keeps the Edit/Add panels above it always in sight, and what
-       gives sticky a scroll context .card{overflow:hidden} can't swallow. */
     const scroller = container.querySelector('table')!.parentElement as HTMLElement;
     expect(scroller.style.overflowY).toBe('auto');
     expect(scroller.style.maxHeight).not.toBe('');
@@ -330,8 +296,6 @@ describe('fold / edit / delete — the owner points 1, 2 and 4', () => {
        mis-offsets sticky th cells under collapsed borders. */
     expect(scroller.style.padding).toBe('0px');
     expect((container.querySelector('table') as HTMLElement).style.borderCollapse).toBe('separate');
-    /* Every header cell sticks with a solid background — a transparent
-       sticky th lets rows show through it. */
     const ths = [...container.querySelectorAll('thead th')] as HTMLElement[];
     expect(ths.length).toBeGreaterThan(0);
     for (const th of ths) {
@@ -345,20 +309,17 @@ describe('fold / edit / delete — the owner points 1, 2 and 4', () => {
     tickAsync.mockClear(); deleteAsync.mockClear(); confirmFn.mockClear();
     draw();
     const quick = screen.getByLabelText('Quick mode — untick and delete without confirms') as HTMLInputElement;
-    expect(quick.checked).toBe(false); // 默认都是要弹的 (owner 2026-09-04)
+    expect(quick.checked).toBe(false);
     fireEvent.click(quick);
 
-    /* Leaf untick — straight through, no dialog. */
     fireEvent.click(screen.getByLabelText('310-0010 for HOUZS'));
     await waitFor(() => expect(tickAsync).toHaveBeenCalledWith({ companyId: 1, code: '310-0010', active: false }));
     expect(confirmFn).not.toHaveBeenCalled();
 
-    /* Delete — straight through too; the server's guard is the net. */
     fireEvent.click(screen.getByLabelText('Delete 310-0010'));
     await waitFor(() => expect(deleteAsync).toHaveBeenCalledWith('310-0010'));
     expect(confirmFn).not.toHaveBeenCalled();
 
-    /* A HEADER untick sweeps children — it asks even in quick mode. */
     fireEvent.click(screen.getByLabelText('310-0000 for HOUZS'));
     await waitFor(() => expect(confirmFn).toHaveBeenCalled());
     expect(JSON.stringify(confirmFn.mock.calls[0]![0])).toMatch(/sub-account/);
@@ -370,7 +331,6 @@ describe('fold / edit / delete — the owner points 1, 2 and 4', () => {
     fireEvent.click(screen.getByLabelText('Edit 310-0010'));
     const dialog = screen.getByRole('dialog');
     expect(dialog.getAttribute('aria-label')).toBe('Edit 310-0010');
-    /* A stray click outside must not discard a half-typed rename. */
     fireEvent.click(dialog.parentElement as HTMLElement);
     expect(screen.getByRole('dialog')).toBeTruthy();
     fireEvent.click(screen.getByText('Cancel'));
@@ -406,7 +366,6 @@ describe('fold / edit / delete — the owner points 1, 2 and 4', () => {
     fireEvent.change(screen.getByPlaceholderText('305-0010'), { target: { value: '201-3000' } });
     const name = screen.getAllByDisplayValue('').find((el) => String(el.closest('label')?.textContent).includes('Name'))!;
     fireEvent.change(name, { target: { value: 'F&F (HOSTEL)' } });
-    /* The SECTION is the type now — Create stays disabled until one is picked. */
     fireEvent.change(screen.getByLabelText('New account section'), { target: { value: 'CURRENT ASSETS' } });
     fireEvent.change(screen.getByLabelText('Special type'), { target: { value: 'SFA' } });
     expect(screen.getByLabelText('Depreciation code')).toHaveProperty('value', '201-3005');
@@ -436,9 +395,8 @@ describe('fold / edit / delete — the owner points 1, 2 and 4', () => {
     fireEvent.change(name, { target: { value: 'AHMAD BIN ALI' } });
     fireEvent.change(screen.getByLabelText('New account section'), { target: { value: 'CURRENT ASSETS' } });
     fireEvent.change(screen.getByPlaceholderText('305-0000'), { target: { value: '305-0000' } });
-    fireEvent.click(screen.getByLabelText('new account for 2990')); // untick 2990 → HOUZS only
+    fireEvent.click(screen.getByLabelText('new account for 2990'));
     fireEvent.click(screen.getByText('Create'));
-    /* The payload names the SECTION; the server derives the type from it. */
     await waitFor(() => expect(createAsync).toHaveBeenCalledWith({
       code: '305-0010', name: 'AHMAD BIN ALI', section: 'CURRENT ASSETS',
       parentCode: '305-0000', accMoney: false, companyIds: [1],
@@ -506,7 +464,6 @@ describe('the upload preview', () => {
     ]);
   });
 
-  /* Conts: customers and suppliers come in as parties; the ERP's own suppliers are paired to AutoCount's by name. */
   test('no preview when the suppliers could not be paired, so nothing imports unpaired', async () => {
     importAsync.mockClear();
     matchAsync.mockRejectedValueOnce(new Error('offline'));

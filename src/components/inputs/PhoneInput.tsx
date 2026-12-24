@@ -19,14 +19,11 @@ export interface PhoneInputProps {
   required?: boolean;
   className?: string;
   style?: CSSProperties;
-  /** The country picked when the field starts empty. Malaysia unless said otherwise. */
   defaultCountry?: CountryCode;
 }
 
-/** Spaces, dashes and brackets are kept as typed; anything else (letters, stray symbols) is dropped. */
 export const cleanPhone = (raw: string) => raw.replace(/[^\d+\-() ]/g, '').replace(/(?!^)\+/g, '');
 
-/** A plain-English note when a phone (as stored, any country) cannot be dialled; undefined when it is fine or empty. */
 export function phoneProblem(value: string): string | undefined {
   if (!value.trim()) return undefined;
   const digits = value.replace(/\D/g, '').length;
@@ -38,12 +35,9 @@ export function phoneProblem(value: string): string | undefined {
 }
 
 const COUNTRIES = phoneCountries();
-// Rows read "Malaysia  +60", sorted by name; the button shows only +60. Found by name, by +60 or 60, or by the
-// letter code (MY), which is never shown.
 const OPTIONS = COUNTRIES.map(c => ({ value: c.code, label: c.name, hint: `+${c.callingCode}`, keywords: c.code }));
 
 const digitsOf = (s: string) => s.replace(/\D/g, '');
-/** The caret position just after the n-th digit of `text` (0 = start). */
 function caretAfterDigits(text: string, n: number) {
   if (n <= 0) return 0;
   let seen = 0;
@@ -51,7 +45,6 @@ function caretAfterDigits(text: string, n: number) {
   return text.length;
 }
 
-/** Country and local part for a stored or incoming value: 60189800069 -> MY, "18-980 0069". */
 function split(value: string, fallback: CountryCode): { country: CountryCode; draft: string } {
   const p = parsePhone(value, fallback);
   const country = p ? countryOf(p) : undefined;
@@ -59,7 +52,6 @@ function split(value: string, fallback: CountryCode): { country: CountryCode; dr
   return { country: fallback, draft: value };
 }
 
-/** What the field hands back: "+60 18-980 0069" once complete, "+60 18980" while still being typed, '' when empty. */
 function joined(draft: string, country: CountryCode) {
   if (draft.trim().startsWith('+')) return draft.trim();
   const d = digitsOf(draft);
@@ -69,7 +61,6 @@ function joined(draft: string, country: CountryCode) {
   return `+${callingCodeOf(country)} ${p ? p.digits.slice(p.callingCode.length) : d}`;
 }
 
-/** A bare number that is clearly another country's, written with its code and no + (6596532231): that country. */
 function bareInternational(d: string, country: CountryCode) {
   if (!d || d.startsWith('0')) return null;
   const asIntl = parsePhone(`+${d}`);
@@ -78,9 +69,6 @@ function bareInternational(d: string, country: CountryCode) {
   return c ? { country: c, draft: asIntl.national } : null;
 }
 
-/** Country picker (searchable, shows "+60") beside the number, formatted as it is typed in that country's grouping without
- *  moving the caret. Typing or pasting "+code ..." picks the country; so does a pasted number that is clearly another
- *  country's. The value handed back is the international form, +60 18-980 0069, which every screen reads. */
 export function PhoneInput({ value, onChange, label, help, error, placeholder, className, style, defaultCountry = HOME_COUNTRY, ...rest }: PhoneInputProps) {
   const id = useId();
   const ref = useRef<HTMLInputElement>(null);
@@ -90,11 +78,8 @@ export function PhoneInput({ value, onChange, label, help, error, placeholder, c
   const [touched, setTouched] = useState(false);
   const emitted = useRef<string | null>(null);
   const pendingCaret = useRef<number | null>(null);
-  // A keystroke the formatter undoes (a typed dash) leaves the draft unchanged, so React would skip the render and the
-  // caret fix would wait for the next key. Bumping this forces that render, as NumericInput does.
   const [, rerender] = useState(0);
 
-  // Follow a value from outside (a reset, a loaded record), never our own emission coming back.
   useEffect(() => {
     if (emitted.current !== null && value === emitted.current) return;
     emitted.current = null;
@@ -128,7 +113,6 @@ export function PhoneInput({ value, onChange, label, help, error, placeholder, c
   function onInput(raw: string, caret: number, inputType: string) {
     let text = cleanPhone(raw);
     let digitsBefore = digitsOf(text.slice(0, caret)).length;
-    // Deleting a dash or space the formatter put there would come straight back: delete the digit beside it instead.
     if (digitsOf(text) === digitsOf(draft) && text.length < draft.length) {
       if (inputType === 'deleteContentBackward' && digitsBefore > 0) {
         const at = caretAfterDigits(text, digitsBefore);
@@ -181,8 +165,6 @@ export function PhoneInput({ value, onChange, label, help, error, placeholder, c
   const example = useMemo(() => placeholder ?? (country === 'MY' ? '12-345 6789' : ''), [placeholder, country]);
   return (
     <InputShell id={id} label={label} help={help} error={shown}>
-      {/* One joined box: the code's right edge meets the number's left edge, both the number's height. The focused
-          half sits on top so its focus border is never hidden under its neighbour's. */}
       <div style={{ display: 'flex', minWidth: 0 }}>
         <SearchSelect
           label={`Country code${label ? ` for ${label.toLowerCase()}` : ''}`}

@@ -11,7 +11,6 @@ import { MCP_TOKEN_PREFIX } from "./store";
 
 const FRONT_DOOR = (p: string): boolean => p === "/api/mcp" || p.startsWith("/api/mcp/") || p.startsWith("/.well-known/");
 
-/** Why a request on `pathname` must be refused, or null. `bearer` is the Authorization header's token. */
 export function fenceRefusal(pathname: string, bearer: string, innerHeader: string | undefined): string | null {
   if (!bearer.startsWith(MCP_TOKEN_PREFIX)) return null;
   if (innerHeader === undefined) return FRONT_DOOR(pathname) ? null : "AI Connector tokens only work through the connector.";

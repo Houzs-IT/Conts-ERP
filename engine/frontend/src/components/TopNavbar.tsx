@@ -28,31 +28,13 @@ import {
 } from "../lib/activeCompany";
 import { clearAllScmHandoffs } from "../lib/scmHandoffStorage";
 
-/**
- * Desktop-only sticky top chrome — ONE 52px bar (top-chrome redesign 2b,
- * owner handoff 2026-07-23). Left: the WorkspaceTabs strip inline. Right:
- * search (Ctrl+K) · company switcher icon · who's-online (green count badge,
- * popover with deep links — 2026-07-26) · notification bell (red dot) ·
- * divider · avatar + name/role with the online state as a green corner dot.
- *
- * The breadcrumb row is GONE — the page name lives once, in the PageHeader
- * title right under this bar (no dead band). DetailLayout still publishes
- * crumbs to BreadcrumbContext; nothing renders them here today.
- * Hidden below lg; the mobile chrome is untouched.
- *
- * Every lg sticky below parks at top-[52px]: Layout PageHeader, DetailLayout,
- * the two SCM V2 doc bars — change this bar's height, change them all.
- */
 export function TopNavbar() {
   const { user } = useAuth();
 
   return (
     <header className="sticky top-0 z-30 hidden h-[52px] items-center border-b border-border bg-surface pl-3.5 pr-2 lg:flex">
-      {/* Workspace tabs (left; scrolls in place on overflow). */}
       <WorkspaceTabs />
 
-      {/* Utility cluster (right): company / search / bell / profile — the
-          company pill leads, as it always has (owner screenshot 2026-07-23). */}
       <div className="ml-auto flex shrink-0 items-center gap-1.5 pl-4">
         <CompanySwitcher />
         <div className="w-[220px]">
@@ -60,16 +42,8 @@ export function TopNavbar() {
         </div>
         {user && (
           <>
-            {/* Refresh leads the icon tiles (owner 2026-09-02, "button refresh
-                apply for all pages"). One control in the shared chrome reaches
-                every page — see RefreshButton for why it drops two caches. */}
             <RefreshButton />
-            {/* Conts: inside Property OS, who is online and the profile menu belong to Property OS. */}
             {!CONTS_EMBEDDED && <PresenceButton />}
-            {/* Count, not the 2b dot (owner 2026-09-02, "需要有红色号码
-                notice"): a dot says something happened, a number says how
-                much is waiting — which is the whole point of routing
-                amendment approvals here. */}
             <NotificationBell collapsed direction="down" align="end" tone="navbar" />
             {!CONTS_EMBEDDED && (
               <>
@@ -84,15 +58,6 @@ export function TopNavbar() {
   );
 }
 
-// ── Company switcher ───────────────────────────────────────
-// Multi-company (Phase 0c). Fetches GET /api/companies and renders a compact
-// dropdown of the active company's name. NO-OP by design: renders NOTHING until
-// the companies master exists and returns MORE THAN ONE company — so today
-// (single-company Houzs) it is invisible and no X-Company-Id header is sent.
-// Selecting a company writes the active-company store (persisted to
-// localStorage) and invalidates every query so the whole app refetches scoped
-// to the new company. Styling reuses the navbar's Ink & Petrol tokens.
-
 interface CompaniesResponse {
   companies: Array<{ id: number; code: string; name: string }>;
   activeCompanyId: number | null;
@@ -104,7 +69,6 @@ function CompanySwitcher() {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const dialog = useDialog();
 
-  // Persisted switcher pick (null = follow the backend hostname default).
   const stored = useSyncExternalStore(
     subscribeActiveCompany,
     getActiveCompanySnapshot,
@@ -134,7 +98,6 @@ function CompanySwitcher() {
     };
   }, [open]);
 
-  // No-op: hidden entirely until there is a real choice to make.
   if (companies.length <= 1) return null;
 
   // Active = the stored pick when it's still a valid company, else the company
@@ -157,12 +120,6 @@ function CompanySwitcher() {
   async function pick(id: number) {
     setOpen(false);
     if (id === activeId) return;
-    // The switch below hard-reloads the whole app (see the block comment) to
-    // guarantee zero cross-company staleness — but a reload silently discards
-    // any unsaved edits: the app registers no beforeunload guard, so nothing
-    // else warns the user. Confirm first so a mid-edit switch can't lose work.
-    // Only reached when the target company actually differs (same-company
-    // re-selects already returned above), so we never nag on a no-op pick.
     const ok = await dialog.confirm({
       title: "Switch company?",
       message:
@@ -196,10 +153,6 @@ function CompanySwitcher() {
 
   return (
     <div ref={wrapRef} className="relative">
-      {/* Owner 2026-07-23 (on the 2b handoff): KEEP the labelled pill, not the
-          icon-only compression the mock drew — with one window per company,
-          the visible company NAME in the bar is load-bearing context. Height
-          tuned to the 34px cluster; everything else is the pre-2b trigger. */}
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
@@ -248,12 +201,6 @@ function CompanySwitcher() {
                     {co.code}
                   </span>
                 </button>
-                {/* Side-by-side windows (owner ask 2026-07-23): boot a fresh
-                    window straight into this company via the ?company= seed
-                    (see lib/activeCompany.ts). Each window keeps its own
-                    company for its whole lifetime, so this one is untouched —
-                    which is also why this button never needs pick()'s
-                    unsaved-changes confirm. */}
                 <button
                   type="button"
                   onClick={() => {
@@ -275,12 +222,6 @@ function CompanySwitcher() {
   );
 }
 
-// ── Profile menu ───────────────────────────────────────────
-// Nico 2026-07-14 — clicking the avatar in the top rail now opens a small
-// dropdown with Profile + Log out, instead of jumping straight to /profile
-// (which was a surprise for anyone reaching for a sign-out control). Follows
-// the CompanySwitcher popover pattern in this file: click-outside + Esc close.
-
 function ProfileMenu() {
   const { user, logout, can } = useAuth();
   const location = useLocation();
@@ -288,9 +229,6 @@ function ProfileMenu() {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const activeRoute = location.pathname === "/profile";
-  // 2b: the separate "N online" presence cluster is gone — the online state
-  // rides on the avatar as a green corner dot, and the live count surfaces
-  // through the trigger's title/aria-label.
   const { members } = usePresence();
   const onlineCount = members.length;
 
@@ -322,8 +260,6 @@ function ProfileMenu() {
     try {
       await logout();
     } finally {
-      // logout() clears the SPA session; route back to /login so the user
-      // lands somewhere sensible even when a stray page was open.
       navigate("/login", { replace: true });
     }
   }
@@ -354,8 +290,6 @@ function ProfileMenu() {
             email={user.email}
             size={30}
           />
-          {/* Online state as an avatar badge (2b) — you are online whenever
-              this chrome is rendered; the ring keeps it legible over photos. */}
           <span
             aria-hidden
             className="absolute -bottom-px -right-px h-[9px] w-[9px] rounded-full bg-synced ring-[1.5px] ring-surface"
@@ -382,9 +316,6 @@ function ProfileMenu() {
           aria-label="Account menu"
           className="absolute right-0 top-[calc(100%+6px)] z-40 w-[220px] overflow-hidden rounded-lg border border-border bg-surface shadow-slab animate-toast-in"
         >
-          {/* Identity strip — echoes who the menu belongs to; the chip alone
-              is easy to misread once the menu is open and the trigger's
-              hover state has dropped. */}
           <div className="flex items-center gap-2.5 border-b border-border-subtle px-3 py-2.5">
             <Avatar
               userId={user.id}

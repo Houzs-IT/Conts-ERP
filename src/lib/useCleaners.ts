@@ -9,14 +9,11 @@ export interface Cleaner {
   vendorName: string | null;
   phone: string | null;
   userId: string | null;
-  /** The employee ID the linked login signs in with (with a PIN), when it has one. */
   employeeId?: string | null;
   isActive: boolean;
   busy: number;
 }
 
-/** Dev sample roster so the assign picker and roster page render before the API is
- *  live. Two internal staff, one outsourced crew — the two employment dimensions. */
 export const CLEANER_FALLBACK: { data: Cleaner[] } = {
   data: [
     { id: 'cl-u5', name: 'Nurul Huda', employmentType: 'internal', vendorName: null, phone: '+60 12-345 6705', userId: 'u5', isActive: true, busy: 2 },
@@ -26,8 +23,6 @@ export const CLEANER_FALLBACK: { data: Cleaner[] } = {
   ],
 };
 
-/** The cleaner roster. `activeOnly` (default) is what the assign pickers use; `date` counts each cleaner's open jobs
- *  on that day instead of today. */
 export function useCleaners(activeOnly = true, date?: string): { cleaners: Cleaner[]; ready: boolean; loading: boolean; error: string | null; reload: () => void } {
   const q = new URLSearchParams({ ...(activeOnly && { active: '1' }), ...(date && { date }) }).toString();
   const { data, loading, error, reload } = useApi<{ data: Cleaner[] }>(

@@ -1,12 +1,3 @@
-/* docs/bugs/0893 (the fabric-search entry) — every on-offer rule runs BEFORE
-   the typeahead cap.
-
-   The cap used to live in the query (`.limit(50)`) and the retired-series,
-   retired-code and (client-side) Model-pool rules ran on what it let through.
-   A search whose first 50 matches were retired or outside the Model's pool came
-   back short or empty, while matching colours further down were never read: the
-   "I cannot find the fabric" shape of 0814, 0816 and 0818, which the owner
-   reported more than once. These cases pin the order: rules first, cap last. */
 import { describe, expect, it } from 'vitest';
 
 import { OFFER_SCAN_ROWS, coloursOnOffer } from './fabric-colours';

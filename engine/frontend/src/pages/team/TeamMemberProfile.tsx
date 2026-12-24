@@ -20,11 +20,6 @@ import type { TeamMember, Department, Position, Role } from "../../types";
 import { empCode, statusBadgeProps, divisionOf, roleOptions, Eyebrow, SegmentedTabs, FIELD_SELECT_CLS } from "./teamShared";
 import { isExternalPosition, EXTERNAL_POSITION_MESSAGE } from "../../lib/externalPosition";
 
-/* Member Profile — design handoff screen 02. Right-side drawer opened from a
- * Directory row: identity card fixed left, editable Assignment + read-only
- * Permissions + Activity Log right. Assignment edits are inline (selects),
- * saved in one PATCH. */
-
 type ProfileTab = "details" | "permissions" | "activity";
 
 type CompanyOpt = { id: number; code: string; name: string };
@@ -76,7 +71,6 @@ export function TeamMemberProfile({
   const [tab, setTab] = useState<ProfileTab>("details");
   const [saving, setSaving] = useState(false);
 
-  // Assignment draft — starts from the live row, saved as one PATCH diff.
   const [draft, setDraft] = useState(() => ({
     department_id: member.department_id,
     division: divisionOf(member) ?? "",
@@ -99,10 +93,6 @@ export function TeamMemberProfile({
   const role = roles.find((r) => r.id === member.role_id) ?? null;
   const status = statusBadgeProps(member.status);
 
-  /* POS Access. The 2990 tablet needs a 6-digit PIN, and the combination that
-     calls for one — 2990's Home + a Sales title — is decided by the two fields
-     directly above this card, so the DRAFT drives whether it shows and the
-     SAVED row drives whether the PIN endpoints will accept a write. */
   const draftPositionSlug =
     positions.find((p) => p.id === draft.position_id)?.slug ?? null;
   const savedPositionSlug =
@@ -117,9 +107,6 @@ export function TeamMemberProfile({
     companies,
     positionSlug: savedPositionSlug,
   });
-  /* Set by a save that turned POS eligibility ON — the card then opens its own
-     entry box, which is what makes the PIN impossible to miss the first time a
-     salesperson is given 2990 access. */
   const [pinPrompt, setPinPrompt] = useState(false);
 
   const deptPositions = useMemo(
@@ -168,8 +155,6 @@ export function TeamMemberProfile({
         patch.company_ids = draft.company_ids;
       await api.patch(`/api/users/${member.id}`, patch);
       toast.success("Assignment saved");
-      // Eligibility that was NOT there before this save is the moment an admin
-      // needs the PIN box — anything else would leave it to them to remember.
       if (showPosPin && !posPinSaved) setPinPrompt(true);
       onChanged();
     } catch (e) {
@@ -253,7 +238,6 @@ export function TeamMemberProfile({
       }
     >
       <div className="grid gap-5 p-5" style={{ gridTemplateColumns: "272px 1fr" }}>
-        {/* ── Identity card ── */}
         <div className="flex flex-col gap-4">
           <div className="rounded-lg border border-border bg-surface p-5 shadow-stone">
             <div className="flex items-center gap-3">
@@ -323,7 +307,6 @@ export function TeamMemberProfile({
           )}
         </div>
 
-        {/* ── Right column: sub-tabs + panels ── */}
         <div className="flex min-w-0 flex-col gap-4">
           <SegmentedTabs<ProfileTab>
             value={tab}
@@ -417,9 +400,6 @@ export function TeamMemberProfile({
                     </div>
                   )}
                 </Field>
-                {/* Beside Title because the two are separate lists: a role made in
-                    Roles & Permissions is never a Title (owner 2026-09-15 chose this
-                    over merging them). No "none" option: every member holds a role. */}
                 <Field label="Role">
                   <SearchableSelect
                     className={FIELD_SELECT_CLS}

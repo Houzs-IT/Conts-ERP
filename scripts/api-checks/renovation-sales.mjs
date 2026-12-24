@@ -1,10 +1,3 @@
-// Renovation sales documents (phase 2) end to end, on an in-memory Postgres (PGlite) built from migrations-pg.
-// Runs the engine's own renovation libraries (engine/backend/src/scm/lib/renovation-*.ts) over postgres.js, the
-// production driver, with the production options: quotation -> R2 -> accept -> convert -> PO split -> bill ->
-// VO -> bill -> negative VO -> credit note, plus PO payment schedule, templates and every refusal on the way.
-// No staging, no production, no secrets: the database lives and dies in this process.
-//
-// Run: node scripts/api-checks/renovation-sales.mjs
 import { readFileSync, readdirSync, writeFileSync, mkdtempSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -39,7 +32,6 @@ const refusal = async (name, code, fn) => {
 };
 const RM = (n) => Math.round(n * 100);
 
-/* ---------- database ---------- */
 const { PGlite } = await import('@electric-sql/pglite');
 const { pg_trgm } = await import('@electric-sql/pglite/contrib/pg_trgm');
 const pg = new PGlite({ extensions: { pg_trgm } });
@@ -54,14 +46,12 @@ for (const f of migrations) {
   catch (e) { await pg.exec('rollback;').catch(() => {}); failed.push(`${f}: ${String(e.message).slice(0, 120)}`); }
 }
 check(`all ${migrations.length} migrations apply on PGlite`, failed.length === 0, failed.join(' | '));
-// Phase 1 adds the WORKS category; stand in for it so the supply-by-owner labour rule can be exercised.
 await pg.exec(`alter type scm.mfg_product_category add value if not exists 'WORKS'`);
 
 const { PGLiteSocketServer } = await import('@electric-sql/pglite-socket');
 const { default: postgres } = await import('postgres');
 const server = new PGLiteSocketServer({ db: pg, port: PORT });
 await server.start();
-// engine/backend/src/db/pg.ts options: no prepared statements, no type fetch, bigint as number.
 const sql = postgres(`postgres://postgres@127.0.0.1:${PORT}/postgres`, {
   max: 1, prepare: false, fetch_types: false,
   types: { bigint: { to: 20, from: [20], parse: (x) => Number(x), serialize: (x) => String(x) } },
@@ -69,7 +59,6 @@ const sql = postgres(`postgres://postgres@127.0.0.1:${PORT}/postgres`, {
 const db = M.renoDbOf(sql);
 const tx = (fn) => M.inRenoTx(sql, (d) => fn(d));
 
-/* ---------- seed ---------- */
 const STAFF = '00000000-0000-4000-8000-000000000001';
 const actor = { name: 'Check Runner', staffId: STAFF, companyId: 1, docPrefix: 'HC-' };
 const [proj] = await db.q(`insert into public.projects (name, stage) values ('TEST AVA B31-09', 'design') returning id`);
@@ -81,7 +70,6 @@ for (const [code, name, cat] of [
   ['RN-WARDROBE', 'Wardrobe (generic)', 'ACCESSORY'], ['RN-ADDON', 'Carpentry add-on', 'ACCESSORY'], ['RN-ELECTRICAL', 'Electrical works', 'WORKS'],
   ['RN-LIGHT', 'Light fitting', 'ACCESSORY'], ['RN-CURTAIN', 'Curtain', 'CARPET'], ['RN-SERVICE', 'Service', 'SERVICE'], ['RN-BIG', 'Lump contract line', 'SERVICE'],
 ]) {
-  // phase 1 (0061): a WORKS product must name its trade; 0064 already seeds RN-ELECTRICAL
   await db.q(`insert into scm.mfg_products (id, code, name, category, sub_category, company_id) values ($1, $2, $3, $4::scm.mfg_product_category, $5, 1) on conflict (id) do nothing`,
     [`mfg-${code.toLowerCase()}`, code, name, cat, cat === 'WORKS' ? 'ELECTRICAL' : null]);
 }
@@ -101,7 +89,6 @@ const def = terms.find((t) => t.kind === 'CUSTOMER' && t.isDefault);
 check('default customer terms are 30/30/35/5 with stage + trigger', def && def.lines.map((l) => l.pctBp).join('/') === '3000/3000/3500/500'
   && def.lines[0].trigger === 'so_confirmed' && def.lines[3].stageCode === 'handover');
 
-/* ---------- quotation ---------- */
 const N = (x) => { const r = M.normaliseSections(x); if (!r.ok) throw new Error(r.problems.join('; ')); return r.value; };
 const sectionsA = () => N([
   { heading: 'CARPENTRY WORK', bandColor: '#4a90d9', lines: [
@@ -124,7 +111,6 @@ const sectionsA = () => N([
     { kind: 'ITEM', itemCode: 'RN-ADDON', description: 'NO SUPPLIER YET', qty: 1, unitPriceSen: RM(100), unitCostSen: RM(50) },
   ] },
 ]);
-// Expected: 5323 + 360 + 540 + 300 + 1065 + 3231 - 550 + 0 + 100 = 10369, document discount 69 -> 10300.
 const qa = await tx((d) => M.createQuotation(d, actor, {
   projectId: proj.id, brandId: brand.id, sections: sectionsA(),
   header: { customerName: 'MR FOO', customerPhone: '+60123456789', attention: 'MR FOO', building: 'AVA', unitNo: 'B31-09', preparedBy: 'MK', docDiscountSen: RM(69), docDiscountLabel: 'SHOWROOM DISCOUNT' },
@@ -153,14 +139,12 @@ st = await tx((d) => M.setQuotationStatus(d, actor, qa.id, 'ACCEPTED', st.versio
 const list = await M.listQuotations(db, 1, { projectId: proj.id });
 check('list shows the quotation with its total', list.length === 1 && list[0].totalSen === RM(10300) && list[0].docNo === r2.docNo);
 
-/* ---------- template ---------- */
 const tpl = await tx((d) => M.createTemplate(d, actor, { name: 'TEST Skyline Type A', fromRevisionId: q.revision.id }));
 const tq = await tx((d) => M.createQuotation(d, actor, { projectId: proj2.id, templateId: tpl.id, header: { customerName: 'TEMPLATE CHECK' } }));
 const tqv = await M.getQuotation(db, tq.id, 1);
 check('quotation from package template carries its lines and discount', tqv.revision.totals.finalSen === RM(10300), `${tqv.revision.totals.finalSen}`);
 await refusal('template names are unique', 'name_taken', () => tx((d) => M.createTemplate(d, actor, { name: 'test skyline type a' })));
 
-/* ---------- convert ---------- */
 await refusal('draft quotation cannot convert', 'not_accepted', () => tx((d) => M.convertQuotationToSo(d, actor, tq.id, { version: tqv.quotation.version })));
 const conv = await tx((d) => M.convertQuotationToSo(d, actor, qa.id, { version: st.version }));
 check('SO numbered with the company prefix', /^HC-SO-\d{4}-\d{3}$/.test(conv.docNo), conv.docNo);
@@ -192,7 +176,6 @@ await refusal('lines without a product block convert', 'lines_without_sku', asyn
   await tx((d) => M.convertQuotationToSo(d, actor, x.id, { version: xs.version }));
 });
 
-/* ---------- SO -> PO ---------- */
 let pv = await M.previewPoSplit(db, conv.docNo, 1);
 check('PO split groups by supplier (2 suppliers)', pv.groups.length === 2, pv.groups.map((g) => `${g.supplierName}:${g.lines.length}`).join(', '));
 check('supply-by-owner goods skipped, labour kept', pv.skipped.some((l) => l.description === 'RECESSED MAGNETIC TRACK') && pv.groups.some((g) => g.lines.some((l) => l.description === 'CEILING LIGHT INSTALL')));
@@ -216,7 +199,6 @@ await refusal('supplier cannot change once on a PO', 'line_on_po', async () => {
   await tx((d) => M.patchContract(d, actor, conv.docNo, { version: contract.header.version, lines: [{ id: blockedLine.id, supplierId: supB.id }] }));
 });
 
-/* ---------- PO payment schedule ---------- */
 const poA = raised.created.find((p) => p.supplierId === supA.id);
 let sch = await M.readPoSchedule(db, poA.id, 1);
 check('default PO schedule 30/65/5 adds to the PO total', sch.instalments.map((i) => i.pctBp).join('/') === '3000/6500/500' && sch.totals.scheduledSen === poA.totalSen);
@@ -236,7 +218,6 @@ await tx((d) => M.releasePoInstalment(d, actor, sch.instalments[2].id, 'Handover
 sch = await M.readPoSchedule(db, poA.id, 1);
 check('retention payable after manual release', sch.instalments[2].payable);
 
-/* ---------- billing on the AVA contract ---------- */
 let bv = await M.billingView(db, conv.docNo, 1);
 check('billing view: 4 instalments, next is 1', bv.instalments.length === 4 && bv.nextSeq === 1);
 check('instalment 1 = 30% of 10,300 = 3,090', bv.instalments[0].amountSen === RM(3090));
@@ -251,7 +232,6 @@ await db.q(`update scm.sales_invoices set paid_sen = $2 where invoice_number = $
 bv = await M.billingView(db, conv.docNo, 1);
 check('billing view shows billed and received', bv.billedSen === RM(3090) && bv.receivedSen === RM(1000) && bv.nextSeq === 2);
 
-/* ---------- VO on the AVA contract: add + full omit + partial omit, PO flags ---------- */
 contract = await M.readContract(db, conv.docNo, 1);
 const wardrobe = contract.sections[0].lines[0];
 const drawer = contract.sections[0].lines[2];
@@ -290,7 +270,6 @@ await refusal('approved VO cannot be edited', 'not_editable', () => tx((d) => M.
 bv = await M.billingView(db, conv.docNo, 1);
 check('next instalment catches up: 60% x 5,187 - 3,090 = 22.20', bv.instalments[1].amountSen === Math.round(RM(5187) * 0.6) - RM(3090), `${bv.instalments[1].amountSen}`);
 
-/* ---------- the spec's vector: 100k on 15/50/30/5, VO +10k after #2 ---------- */
 const plan = [{ seq: 1, label: '1ST', pctBp: 1500 }, { seq: 2, label: '2ND', pctBp: 5000 }, { seq: 3, label: '3RD', pctBp: 3000 }, { seq: 4, label: '4TH', pctBp: 500 }];
 const inst = (rows) => { const r = M.normaliseInstalments(rows); if (!r.ok) throw new Error(r.problems.join('; ')); return r.value; };
 async function contractOf(projectId, lines) {
@@ -323,7 +302,6 @@ check('vector: #4 = 5,500', v4.amountSen === RM(5500), `${v4.amountSen}`);
 const vbv = await M.billingView(db, vec, 1);
 check('vector: billed = revised contract 110,000', vbv.billedSen === RM(110000) && vbv.revisedContractSen === RM(110000) && vbv.nextSeq === null);
 
-/* ---------- negative instalment -> credit note ---------- */
 const neg = await contractOf(proj3.id, [
   { kind: 'ITEM', itemCode: 'RN-BIG', qty: 1, unitPriceSen: RM(80000) },
   { kind: 'ITEM', itemCode: 'RN-SERVICE', description: 'OPTIONAL WORKS', qty: 1, unitPriceSen: RM(20000) },
@@ -340,7 +318,6 @@ check('credit note raised for 15,000', cn.kind === 'CREDIT_NOTE' && cn.amountSen
 const [cnl] = await db.q(`select n.total_sen, n.status, n.so_doc_no, l.account_code from scm.acc_credit_notes n join scm.acc_credit_note_lines l on l.note_id = n.id where n.id = $1`, [cn.creditNoteId]);
 check('credit note to the RENOVATION sales-return account', cnl.account_code === '510-0000' && Number(cnl.total_sen) === RM(15000) && cnl.so_doc_no === neg);
 
-/* ---------- contract status ---------- */
 await tx((d) => M.setContractStatus(d, actor, vec, 'RENO_IN_PROGRESS'));
 await refusal('an in-progress contract cannot be cancelled', 'bad_transition', () => tx((d) => M.setContractStatus(d, actor, vec, 'CANCELLED')));
 await tx((d) => M.setContractStatus(d, actor, vec, 'RENO_COMPLETED'));
@@ -350,7 +327,6 @@ check('contract walks Confirmed -> In progress -> Completed -> Closed', vecSo.st
 await refusal('closed contract takes no VO', 'contract_not_live', () => tx((d) => M.createVo(d, actor, vec, {})));
 await refusal('cancel refused once billed (from confirmed)', 'has_bills', () => tx((d) => M.setContractStatus(d, actor, neg, 'CANCELLED')));
 
-/* ---------- audit trail ---------- */
 const [aud] = await db.q(`select count(*)::int as n from scm.mfg_so_audit_log where so_doc_no = $1`, [conv.docNo]);
 check('SO audit log written', Number(aud.n) >= 5, `${aud.n}`);
 

@@ -1,8 +1,3 @@
-// PurchaseReturnDetailV2 — Theme C redesign of the Purchase Return detail
-// page. Procurement-side mirror of DR (Delivery Return): the biz sends goods
-// BACK to the supplier and expects a credit (money-in framing). Aside hero =
-// Credit expected (synced/green because it's money coming back).
-
 import { takeBack } from '../../lib/backTrail';
 import { PHONE_MORE_BUTTON, phoneMoreHeaderClass } from "../../components/scm-v2/phoneMoreActions";
 import { lazy, useState, useMemo, type ReactNode } from "react";
@@ -112,15 +107,6 @@ const effectiveOf = (h: PrHeader): Effective => {
   return "draft";
 };
 
-/* The LABEL is NOT declared here. Every `Effective` key above is the stored
-   status lowercased, so the word comes from `vendor/scm/lib/status-pill.ts`,
-   the one canonical map — docs/modules/document-status-vocabulary.md §1. What
-   stays is what is genuinely this page's own: the tone palette (four names, not
-   status-pill's six) and the BLURB.
-
-   `draft` is a real purchase-return status the canonical `pr` map does not
-   carry, so it resolves through statusLabel's documented humanise fallback —
-   which answers "Draft", the identical word this map used to hand-write. */
 const EFFECTIVE_TONE: Record<Effective, { tone: "success" | "warning" | "error" | "neutral"; blurb: string }> = {
   draft:     { tone: "warning", blurb: "Draft · not yet posted" },
   posted:    { tone: "warning", blurb: "Confirmed · awaiting credit note" },
@@ -129,12 +115,6 @@ const EFFECTIVE_TONE: Record<Effective, { tone: "success" | "warning" | "error" 
 };
 
 const effectiveLabel = (eff: Effective): string => statusLabel("pr", eff.toUpperCase());
-
-/* The header BADGE reads its word from vendor/scm/lib/status-pill.ts. It used to
-   read a hand-written STAGE_LABEL here, which said "Posted" for POSTED - contradicting the
-   owner's ruling that this rung reads one word on every surface, and invisible to
-   localStatusMapsAgree because a flat map is not the { label } shape it parsed.
-   docs/bugs/0868. The guard now scans that shape too. */
 
 const initialsOf = (name: string | null | undefined): string => {
   if (!name) return "—";
@@ -240,29 +220,14 @@ function HeroLine({ k, v, strong }: { k: string; v: string; strong?: boolean }) 
   );
 }
 
-// ─── Legacy inline editor (lazy) ───────────────────────────────────────────
-// V2 is READ-ONLY by design. The draft editor (editable supplier / return date /
-// reason / credit-note ref / notes + inline Qty / Unit price per line, and the
-// T12 variant editor on non-GRN lines) lives in the legacy ./PurchaseReturnDetail
-// page — we forward to it whenever ?edit=1 lands on this route so the Edit
-// button actually opens editable fields. Mirrors how PurchaseInvoiceDetailV2 /
-// GoodsReceivedDetailV2 / PurchaseOrderDetailV2 forward ?edit=1 to their legacy
-// editor. Lazy-loaded so the editor bundle only ships when someone clicks Edit.
 const PurchaseReturnDetailInlineEditor = lazy(() =>
   import("./PurchaseReturnDetail").then((m) => ({ default: m.PurchaseReturnDetail })),
 );
 
-/* Thin router — the only hooks it calls are useSearchParams and useLocation
-   (both unconditional, at the top), so Rules of Hooks are respected when the
-   ?edit=1 flip swaps between the read-only body and the lazy inline editor
-   (the two children have different hook counts). */
 export function PurchaseReturnDetailV2() {
   const [params] = useSearchParams();
   const location = useLocation();
   if (params.get("edit") === "1") {
-    /* Scoped, not bare: a boundary keyed on the document this slot is editing,
-       so a failed editor chunk shows the panel in place of the editor and
-       clears when the operator moves to another document (lazySlotAudit). */
     return (
       <LazySlot
         resetKey={`pr-editor:${location.pathname}`}
@@ -307,19 +272,10 @@ function PurchaseReturnDetailV2ReadOnly() {
   const badgeTone = eff ? EFFECTIVE_TONE[eff].tone : "neutral";
   const refund = purchaseReturn ? refundOf(purchaseReturn) : 0;
 
-  // Back always returns to the Purchase Returns list (owner 2026-07-24: every
-  // details page's back button goes to its relevant list, not wherever
-  // browser history happens to point). The list restores its own sticky
-  // filters, so the prior filtered view comes back — no context lost.
   const goBack = () => navigate(takeBack(`${window.location.pathname}${window.location.search}`) ?? scmListReturnTo("/scm/purchase-returns"));
-  // Only a POSTED ("Confirmed") return is editable — the legacy editor locks
-  // COMPLETED / CANCELLED, so don't offer a button that opens a locked page.
   const canEdit = eff === "posted";
   const goEdit = () => docRef && navigate(`${PURCHASE_RETURN_REF.pagePath(docRef)}?edit=1`);
   const goHistory = () => docRef && navigate(`${PURCHASE_RETURN_REF.pagePath(docRef)}?tab=history`);
-  // Render + download the PR PDF via the shared jspdf generator (client-side),
-  // mirroring the V1 PurchaseReturnDetail handler. The old `?print=1`
-  // navigation was dead — nothing consumed that param — so the button did nothing.
   const deliverPrintPdf = (action: PdfAction) => {
     if (!purchaseReturn) return;
     return import("../../vendor/scm/lib/purchase-return-pdf")
@@ -348,8 +304,6 @@ function PurchaseReturnDetailV2ReadOnly() {
   };
   const doComplete = async () => {
     if (!purchaseReturn) return;
-    /* The reference is OPTIONAL — an empty confirm still completes, so only a
-       Cancel (null) aborts. This mirrors the old window.prompt contract. */
     const ref = await askPrompt({
       title: "Complete return",
       body: "Enter the supplier's credit note reference (optional):",
@@ -376,11 +330,6 @@ function PurchaseReturnDetailV2ReadOnly() {
       label: "Item",
       alwaysVisible: true,
       getValue: (l) => l.item_code || l.item_code || "",
-      /* Item CODE first, then the variant subtitle; description dropped (owner 2026-07-24) — the shared order-line rule
-         (vendor/shared/line-identity.ts). Swept on SHAPE, not vocabulary. The
-         WAREHOUSE pill is not a duplicate and stays — its row is kept when only
-         the pill is present (the #647 DR precedent). The code still BINDS via
-         getValue above. */
       render: (l) => {
         const { primary, secondary } = orderLineIdentity({
           code: l.item_code || l.item_code,
@@ -535,10 +484,6 @@ function PurchaseReturnDetailV2ReadOnly() {
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {/* R8 — wire the Purchase Return into the /document-flow graph so its
-                convert-from chain (GRN -> PO -> SO) is visible, matching the other
-                purchase-side details (PO / GRN / PI). Reads the real backend graph
-                (type 'pr'), not a hand-built chain. */}
             <RelationshipMapButton type="pr" id={purchaseReturn.id} style={{ height: 34 }} />
             <Button variant="ghost" icon={<History size={14} />} onClick={goHistory}>History</Button>
             <Button variant="secondary" icon={<Printer size={14} />} onClick={print.openPreview}>Print PDF</Button>

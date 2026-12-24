@@ -17,26 +17,20 @@ import { rmText } from './format';
  *  too (owner statements read collected_revenue), so adding both would count it twice. */
 
 export const OTA_CHANNELS = ['airbnb', 'booking_com', 'agoda'];
-const TOLERANCE = 2; // sen: the exports round each part on its own
+const TOLERANCE = 2;
 
-/** Whether migration 0052's payout columns and 0091's booking_payments exist. Checked so the list keeps working
- *  on a database that has not had them applied yet. */
 let moneySchemaSeen: { payoutCols: boolean; payments: boolean } | null = null;
 export async function moneySchema(env: Env): Promise<{ payoutCols: boolean; payments: boolean }> {
-  // Once both are there they stay there: remembered for the life of the worker, so the booking list and every
-  // booking stop paying a catalogue query (and a connection) on each request. A missing one is asked again.
   if (moneySchemaSeen) return moneySchemaSeen;
   const r = await one<{ cols: number; payments: number }>(env, `
     SELECT (SELECT COUNT(*) FROM information_schema.columns WHERE table_name = 'reservations' AND table_schema = ANY(current_schemas(false))
               AND column_name IN ('payout_date', 'payout_amount', 'payment_processing_fee')) AS cols,
            (SELECT COUNT(*) FROM information_schema.tables WHERE table_name = 'booking_payments' AND table_schema = ANY(current_schemas(false))) AS payments`);
-  // At least: in Demo mode current_schemas() holds the overlay and pos, so each one counts twice.
   const found = { payoutCols: Number(r?.cols ?? 0) >= 3, payments: Number(r?.payments ?? 0) >= 1 };
   if (found.payoutCols && found.payments) moneySchemaSeen = found;
   return found;
 }
 
-/** The join and the three expressions the list filters and sums on. `bp` is one row per booking. */
 export function moneySql(s: { payoutCols: boolean; payments: boolean }) {
   const join = s.payments ? `LEFT JOIN (
       SELECT reservation_id,
@@ -53,10 +47,6 @@ export function moneySql(s: { payoutCols: boolean; payments: boolean }) {
   return { join, received, expected, outstanding: `GREATEST(${expected} - ${received}, 0)` };
 }
 
-/* ------------------------------------------------------------------ */
-/* The drawer's ledger                                                 */
-/* ------------------------------------------------------------------ */
-
 export interface PaymentRow {
   id: string; amount: number; receivedOn: string | null; status: 'received' | 'expected'; method: string | null;
   reference: string | null; kind: 'guest_payment' | 'ota_payout' | 'refund'; note: string | null; source: 'manual' | 'owner_workbook';
@@ -72,24 +62,18 @@ export interface MoneyIn {
 export interface LedgerLine { key: string; label: string; sub?: string; amount: number }
 export interface SourceFigure { label: string; amount: number | null; from: string }
 export interface Ledger {
-  /** (1) Lines that add up to guestTotal. Empty when only the total is known or the parts cannot be reconciled. */
   guestLines: LedgerLine[]; guestTotal: number;
   /** Paid by the guest to the site and kept by it: shown greyed, never part of our money. */
   otaTax: number | null;
-  /** (2) */
   platformLines: LedgerLine[]; platformTotal: number;
-  /** (3) */
   expected: number; received: number; outstanding: number;
-  /** What the booking carried before booking_payments (HostPlatform's "Payment Received", Channex), when counted. */
   receivedBefore: number;
   payments: PaymentRow[];
   paymentMethod: string | null;
-  /** Set when the sources do not agree: the sentence to show, and every figure involved. */
   disagree: string | null;
   sources: SourceFigure[];
 }
 
-/** Values a source writes when it has nothing to say. 'others' is HostPlatform's default for every Airbnb booking. */
 const MEANINGLESS_METHOD = /^(others?|other|n\/?a|none|-|unknown)$/i;
 
 const ringgit = (sen: number) => rmText(sen);
@@ -102,8 +86,6 @@ export function ledger(m: MoneyIn, payments: PaymentRow[], site: string): Ledger
   const notes: string[] = [];
   const sources: SourceFigure[] = [];
 
-  // (1) The guest total is the booking's own total. The room line is what is left of it after the fees and taxes
-  // listed, so the section always adds up; where the recorded room charge differs from that, the sources disagree.
   const others: LedgerLine[] = [];
   if (v(m.guestCleaningFee)) others.push({ key: 'cleaning', label: 'Cleaning fee', amount: v(m.guestCleaningFee) });
   if (v(m.extraFees)) others.push({ key: 'extras', label: 'Other fees', sub: 'Extra guest, early or late, add-ons', amount: v(m.extraFees) });
@@ -132,7 +114,6 @@ export function ledger(m: MoneyIn, payments: PaymentRow[], site: string): Ledger
   if (m.roomRevenue != null) sources.push({ label: m.channel === 'airbnb' ? 'Host payout' : m.channel === 'booking_com' ? 'Accommodation less the service fee' : 'Accommodation charges', amount: m.roomRevenue, from: 'Imported reservation file' });
   for (const l of others) sources.push({ label: l.label, amount: l.amount, from: l.key === 'cleaning' && m.fromWorkbook ? 'Owner workbook' : 'Imported reservation file' });
 
-  // (2)
   const platformLines: LedgerLine[] = [];
   const base = guestTotal - v(m.sstAmount) - v(m.tourismTax);
   // vocab-ok: ota is a code flag, the text says channel and service fee
@@ -140,7 +121,6 @@ export function ledger(m: MoneyIn, payments: PaymentRow[], site: string): Ledger
   if (v(m.paymentProcessingFee)) platformLines.push({ key: 'processing', label: 'Payment processing', amount: v(m.paymentProcessingFee) });
   const platformTotal = platformLines.reduce((n, l) => n + l.amount, 0);
 
-  // (3)
   const imported = payments.filter(p => p.source === 'owner_workbook');
   const reported = imported.filter(p => p.kind === 'ota_payout').reduce((n, p) => n + p.amount, 0);
   const computed = guestTotal - platformTotal;
@@ -172,7 +152,6 @@ export function ledger(m: MoneyIn, payments: PaymentRow[], site: string): Ledger
 export const PAYMENT_KINDS = ['guest_payment', 'ota_payout', 'refund'] as const;
 // vocab-ok: stored payment method values, validated and kept on old rows
 export const PAYMENT_METHODS = ['Bank transfer', 'Cash', 'Card', 'DuitNow / QR', 'Booking site payout', 'Other'] as const;
-/** Who may record or remove money received: management, finance and operations managers. */
 
 export function toPayment(p: any): PaymentRow {
   return {

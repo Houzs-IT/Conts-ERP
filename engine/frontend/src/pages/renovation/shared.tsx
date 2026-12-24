@@ -1,5 +1,3 @@
-/* Small building blocks shared by the renovation pages. */
-
 import { fmtDate as sharedFmtDate } from '../../vendor/shared/format';
 import { useState, type ReactNode } from 'react';
 import { formatRm } from '../../vendor/shared/renovation-money';
@@ -70,16 +68,13 @@ export const inputCls = 'h-9 min-w-0 rounded-md border border-border bg-surface 
 export const cellBaseCls = 'h-8 min-w-0 rounded border border-transparent bg-transparent px-1.5 text-[12.5px] text-ink outline-none hover:border-border focus:border-primary focus:bg-surface disabled:hover:border-transparent';
 export const cellInputCls = `${cellBaseCls} w-full`;
 
-/** A click lands the caret anywhere in the old number: typing 5000 beside a 0 saved 50000. Typing replaces it. */
 export function selectAllOnFocus(e: { currentTarget: HTMLInputElement }) {
   const el = e.currentTarget;
   window.setTimeout(() => el.select(), 0);
 }
 
-/** Money typed in ringgit, held in sen. Blank -> null when `nullable`. */
 export function MoneyInput({ value, onChange, disabled, nullable, className, placeholder, ariaLabel, blankZero }: {
   value: number | null; onChange: (sen: number | null) => void; disabled?: boolean; nullable?: boolean; className?: string; placeholder?: string; ariaLabel?: string;
-  /** RM 0 shows as a grey "0.00" placeholder, so typing a price does not start with deleting a 0. */
   blankZero?: boolean;
 }) {
   const shown = value === null || (blankZero && value === 0) ? '' : (value / 100).toFixed(2).replace(/\.00$/, '');
@@ -107,7 +102,6 @@ export function MoneyInput({ value, onChange, disabled, nullable, className, pla
   );
 }
 
-/** Percent typed as 40 or 12.5, held in basis points. */
 export function PercentInput({ value, onChange, disabled, className, ariaLabel }: { value: number; onChange: (bp: number) => void; disabled?: boolean; className?: string; ariaLabel?: string }) {
   const [draft, setDraft] = useState<string | null>(null);
   const shown = value ? String(value / 100) : '';
@@ -140,7 +134,6 @@ export function Stat({ label, value, tone }: { label: string; value: ReactNode; 
   );
 }
 
-/** The app's one date rule (dd/mm/yyyy); '—' when there is no date. */
 export function fmtDate(iso: string | null | undefined): string {
   return /^\d{4}-\d{2}-\d{2}/.test(iso ?? '') ? sharedFmtDate(iso!.slice(0, 10)) : '—';
 }

@@ -1,38 +1,27 @@
-// ----------------------------------------------------------------------------
-// propose-schedule-queries.ts — the frontend side of the Phase 3 "Propose times
-// + route" smart scheduler. One mutation hits POST /trips/propose-schedule
-// (which geocodes cache-first + makes ONE Distance Matrix call), and a PURE
-// forward-pass recomputes the per-stop times when the dispatcher drags the
-// sequence into a new order — WITHOUT another Google call. The travel matrix the
-// backend returns is reused for every reorder, so a drag costs nothing.
-// ----------------------------------------------------------------------------
-
 import { useMutation } from "@tanstack/react-query";
 import { authedFetch } from "./authed-fetch";
 
-/** One stop as the backend geocoded it (input order = matrix index i+1). */
 export type ProposeStop = {
-  ref: string;                 // SO doc_no
+  ref: string;
   debtorName: string | null;
   address: string;
   buildingType: string | null;
   lat: number;
   lng: number;
   serviceMinutes: number;
-  earliestTime: string | null; // HH:MM
-  latestTime: string | null;   // HH:MM
+  earliestTime: string | null;
+  latestTime: string | null;
 };
 
-/** One stop in the proposed (or recomputed) sequence, with clock times. */
 export type ProposedStop = {
   ref: string;
   order: number;
   travelMinutes: number;
   distanceMetres: number;
-  arrivalTime: string | null;      // HH:MM
+  arrivalTime: string | null;
   waitMinutes: number;
-  startServiceTime: string | null; // HH:MM
-  finishTime: string | null;       // HH:MM
+  startServiceTime: string | null;
+  finishTime: string | null;
   serviceMinutes: number;
   earliestTime: string | null;
   latestTime: string | null;
@@ -51,11 +40,11 @@ export type ProposeScheduleResponse = {
   configured: boolean;
   ok: boolean;
   reason?: string;
-  departTime: string;              // HH:MM
+  departTime: string;
   depot: { warehouseId: string | null; address: string; lat: number; lng: number } | null;
-  stops: ProposeStop[];            // geocoded, input order
+  stops: ProposeStop[];
   ungeocoded: Array<{ ref: string; debtorName: string | null; address: string; reason: string }>;
-  travelSeconds: number[][];       // (K+1)x(K+1), index 0 = depot
+  travelSeconds: number[][];
   distanceMetres: number[][];
   proposed: ProposedRoute | null;
 };
@@ -63,7 +52,7 @@ export type ProposeScheduleResponse = {
 export type ProposeScheduleVars = {
   soDocNos: string[];
   depotWarehouseId?: string | null;
-  departTime?: string;             // HH:MM
+  departTime?: string;
 };
 
 export function useProposeSchedule() {
@@ -76,9 +65,6 @@ export function useProposeSchedule() {
   });
 }
 
-// ── Pure clock helpers (mirror backend propose-route.ts) ────────────────────
-
-/** "HH:MM" -> minutes from midnight, or null. PURE. */
 export function timeToMinutes(hhmm: string | null | undefined): number | null {
   if (hhmm == null || hhmm === "") return null;
   const m = /^(\d{1,2}):(\d{2})/.exec(String(hhmm));
@@ -89,7 +75,6 @@ export function timeToMinutes(hhmm: string | null | undefined): number | null {
   return h * 60 + min;
 }
 
-/** minutes from midnight -> "HH:MM", clamped to one day. PURE. */
 export function minutesToTime(min: number | null | undefined): string | null {
   if (min == null || !Number.isFinite(min)) return null;
   const clamped = Math.max(0, Math.min(24 * 60 - 1, Math.round(min)));
@@ -98,16 +83,6 @@ export function minutesToTime(min: number | null | undefined): string | null {
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
 }
 
-/**
- * Recompute per-stop times for a GIVEN order (after a drag). PURE — no Google
- * call: it reuses the backend's returned travel matrix. The ORDER is fixed by
- * the caller (the drag result); this only re-runs the forward clock pass
- * (arrival / wait / start / finish), the EARLIEST-is-hard wait, and the totals
- * incl. the return leg — the same maths the backend proposer uses.
- *
- * matrixIndexOf maps a stop ref to its column in travelSeconds (input order i ->
- * i+1; depot is 0).
- */
 export function recomputeSequenceTimes(
   orderedRefs: string[],
   stopByRef: Map<string, ProposeStop>,
@@ -118,7 +93,7 @@ export function recomputeSequenceTimes(
 ): ProposedRoute {
   const secToMin = (s: number) => Math.round((Number(s) || 0) / 60);
   let clock = departMin;
-  let currentIdx = 0; // depot
+  let currentIdx = 0;
   let totalTravel = 0;
   let totalDistance = 0;
   let windowViolations = 0;

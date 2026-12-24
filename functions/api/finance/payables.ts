@@ -2,17 +2,9 @@ import { type Env, all, one, run, json, fail, audit, nowIso } from '../../_lib/d
 import { requireSession } from '../../_lib/auth';
 import { hasBilling, jobPlaceJoin, BUILDING_JOB_LABEL, DAY } from '../../_lib/maintenance';
 
-/** Accounts payable (owner, 11 Oct 2026: "expenses I treat as AP, done by finance"): what the company owes outside
- *  people and whether it has been paid. Today that is the technician or contractor on a maintenance job
- *  (maintenance_issues.contractor_amount and contractor_paid_at, migration 0108); bills entered as expenses carry
- *  no paid date yet. Finance has no access to the Operations area, so the paid date is recorded here, not through
- *  /api/maintenance. Nothing here touches the expense rows that unit costs and owner statements read. */
-
 const fromJobs = (placeJoin: string): string => `FROM maintenance_issues m ${placeJoin}
   WHERE m.contractor_amount IS NOT NULL AND m.contractor_amount > 0`;
 
-/** GET /api/finance/payables?paid=no|yes|all&q= — contractor claims, the unpaid ones first (oldest billing date
- *  first), with counts and the amount still owed across every claim. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -64,8 +56,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   });
 };
 
-/** POST /api/finance/payables { maintenanceId, paidOn: 'YYYY-MM-DD' | null } — record the day accounts paid the
- *  technician or contractor for a job, or clear it. The same column the Maintenance screen's money section writes. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

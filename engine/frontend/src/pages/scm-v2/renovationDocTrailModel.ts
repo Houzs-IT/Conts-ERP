@@ -11,13 +11,11 @@ export const TRAIL_KINDS: readonly TrailKind[] = ["so", "po", "production", "gr"
 const dayOf = (date: string | null): string | null => (date && /^\d{4}-\d{2}-\d{2}/.test(date) ? date.slice(0, 10) : null);
 const isOpen = (s: TrailStep): boolean => s.tone === "active" || s.tone === "wait";
 
-/** A PO's arrival, a production order's or DO's due date: the dates that can run late. */
 export function isOverdue(s: TrailStep, today: string = todayKl()): boolean {
   const day = dayOf(s.date);
   return day !== null && isOpen(s) && (s.kind === "po" || s.kind === "production" || s.kind === "do") && day < today;
 }
 
-/** One step in words. A missing date drops its connector ("Arrives", ", due") instead of leaving it hanging. */
 export function stepCaption(s: TrailStep, fmt: (day: string) => string = fmtDate): string {
   const day = dayOf(s.date);
   const d = day ? fmt(day) : null;
@@ -47,7 +45,6 @@ function groupSummary(kind: TrailKind, steps: readonly TrailStep[], today: strin
   return { summary: parts.filter(Boolean).join(" · "), overdue: next ? isOverdue(next, today) : false };
 }
 
-/** The five stages in order, each holding its documents; a stage with several gets one summary line. */
 export function stagesOf(steps: readonly TrailStep[], today: string = todayKl()): TrailStage[] {
   return TRAIL_KINDS.map((kind) => {
     const mine = steps.filter((s) => s.kind === kind);

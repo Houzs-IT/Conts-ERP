@@ -5,7 +5,6 @@ const row = (o: Partial<PlateRow> & { id: string; plate: string }): PlateRow => 
 
 describe('normalizePlate', () => {
   it('collapses the real production case', () => {
-    // Owner, 2026-08-01: AKF 8100 and AKF8100 were two rows for one lorry.
     expect(normalizePlate('AKF 8100')).toBe('AKF8100');
     expect(normalizePlate('AKF8100')).toBe('AKF8100');
   });
@@ -90,7 +89,6 @@ describe('findRenames — a rename is NOT a merge', () => {
   });
 
   it('excludes rows that are part of a duplicate group', () => {
-    // Renaming 'AKF 8100' to 'AKF8100' here would violate the UNIQUE index.
     expect(findRenames([
       row({ id: 'a', plate: 'AKF 8100' }),
       row({ id: 'b', plate: 'AKF8100' }),

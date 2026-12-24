@@ -6,13 +6,9 @@ import { Button } from './Button';
 import { cx } from '../lib/design-tokens';
 import { dayLabel, mytDay } from './ops/OpsUi';
 
-/** Hint shown beside a cleaner in a picker: the outsourced company, or the load on `day` (the roster must be
- *  fetched for that same day: useCleaners' `date`). An internal cleaner with no login is flagged: the job reaches no phone. */
 export const cleanerHint = (c: Cleaner, day?: string) => (c.employmentType === 'outsourced' ? (c.vendorName ?? 'Outsourced')
   : `${c.userId ? '' : 'No app access · '}${c.busy} open ${!day || day === mytDay(0) ? 'today' : `on ${dayLabel(day)}`}`);
 
-/** Tick one or more cleaners (owner, 11 Oct 2026: a big unit can take two or three people). The order they are
- *  ticked in is kept: the first one is the job's main cleaner. */
 export function CleanerChecklist({ cleaners, value, onChange, label = 'Cleaners', error, day }: {
   cleaners: Cleaner[]; value: string[]; onChange: (ids: string[]) => void; label?: string; error?: string | null; day?: string;
 }) {
@@ -40,11 +36,8 @@ export function CleanerChecklist({ cleaners, value, onChange, label = 'Cleaners'
   );
 }
 
-/** The cleaners on one job as removable chips, plus a picker to add another. Every change is saved at once by the
- *  caller (onChange gets the whole new list). */
 export function CleanerChips({ cleaners, value, names, onChange, disabled, required }: {
   cleaners: Cleaner[]; value: string[]; names: Record<string, string>; onChange: (ids: string[]) => void; disabled?: boolean;
-  /** An empty list shows as needing attention (a job on the board), not as optional (a new job). */
   required?: boolean;
 }) {
   const others = cleaners.filter(c => !value.includes(c.id));
@@ -68,8 +61,6 @@ export function CleanerChips({ cleaners, value, names, onChange, disabled, requi
   );
 }
 
-/** Ticks several cleaners and adds them in one save, so a team of three is one change, not three. The panel is
- *  portalled to the body: the job drawer's slide-in transform would otherwise move a fixed panel and its scroll box clip it. Outside click or Escape drops the ticks. */
 function AddCleaners({ others, disabled, label, tone, onAdd }: {
   others: Cleaner[]; disabled?: boolean; label: string; tone: 'add' | 'missing' | 'empty'; onAdd: (ids: string[]) => void;
 }) {
@@ -97,7 +88,6 @@ function AddCleaners({ others, disabled, label, tone, onAdd }: {
     const r = trigger.current.getBoundingClientRect();
     const width = Math.min(280, window.innerWidth - 32);
     const below = window.innerHeight - r.bottom - 16;
-    // Opens upward only when the space below would squeeze the list to less than about four rows.
     const up = below < 260 && r.top > below;
     const maxHeight = Math.min(380, up ? r.top - 16 : below);
     setAt({ top: up ? r.top - 6 - maxHeight : r.bottom + 6, left: Math.max(16, Math.min(r.left, window.innerWidth - width - 16)), maxHeight });

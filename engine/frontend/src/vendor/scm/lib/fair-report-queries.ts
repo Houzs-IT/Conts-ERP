@@ -1,43 +1,22 @@
-// ----------------------------------------------------------------------------
-// fair-report-queries.ts — typed read hooks for the Fair Report endpoint
-// (GET /scm/reports/fair-report + /scm/reports/fair-report/:docNo).
-//
-// The exhibition-performance report with THREE document-stage views selected by
-// `stage` (so | do | invoice). Every field mirrors the server output shape 1:1
-// (backend/src/scm/lib/fair-report.ts + routes/reports.ts) so the two cannot
-// drift. Read-only, thin: the server does all the fair-anchoring, the money
-// splits and the per-stage KPI summaries; these hooks only fetch + type.
-//
-// Same pattern as reports-queries.ts (useQuery + the vendored authedFetch, which
-// prepends /api/scm). The 7 shared filters + the stage all ride the query
-// string; the page keeps them in the URL (useSearchParams) so a report view is
-// shareable.
-// ----------------------------------------------------------------------------
-
 import { useQuery } from '@tanstack/react-query';
 import { authedFetch } from './authed-fetch';
 
 export type FairStage = 'so' | 'do' | 'invoice' | 'pnl';
 
-/** The four Fair Report tender labels (mfg_sales_order_payments.method mapped:
- *  cash→Cash, merchant→Merchant, installment→Installment, transfer→Online). */
 export type FairTenderLabel = 'Cash' | 'Merchant' | 'Installment' | 'Online';
 export type FairTenderSplit = { Cash: number; Merchant: number; Installment: number; Online: number };
 
-/** The 7 shared filters (all live on the SO header server-side). Empty / unset
- *  fields are omitted from the query string. */
 export type FairFilters = {
-  venue?: string;        // venue TEXT (venue_id is a dead scm.venues FK; filter on the name)
-  state?: string;        // customer_state
-  project?: number;      // project_id (int)
+  venue?: string;
+  state?: string;
+  project?: number;
   branding?: string;
-  salesperson?: string;  // salesperson_id (uuid)
-  month?: string;        // YYYY-MM
-  dateFrom?: string;     // YYYY-MM-DD (inclusive)
-  dateTo?: string;       // YYYY-MM-DD (inclusive)
+  salesperson?: string;
+  month?: string;
+  dateFrom?: string;
+  dateTo?: string;
 };
 
-/** Fair-identity columns emitted on every stage row (fairDims). */
 export type FairDims = {
   venue: string | null;
   venue_id: string | null;
@@ -59,13 +38,12 @@ export type FairCostByCategory = {
   service_cost_sen: number;
 };
 
-// ── stage=so ─────────────────────────────────────────────────────────────────
 export type FairSoRow = FairDims & {
   so_date: string | null;
   so_no: string;
-  order_form: string | null;      // ref (handwritten HC number)
-  amount_sen: number;           // product + service
-  selling_sen: number;          // product only
+  order_form: string | null;
+  amount_sen: number;
+  selling_sen: number;
   service_rev_sen: number;
   cost_by_category: FairCostByCategory;
   total_so_cost_sen: number;
@@ -91,18 +69,17 @@ export type FairSoSummary = {
   tender_totals: FairTenderSplit;
 };
 
-// ── stage=do ─────────────────────────────────────────────────────────────────
 export type FairDoRow = FairDims & {
   delivery_date: string | null;
   do_no: string;
   so_no: string | null;
   status: string | null;
   qty: number;
-  so_amount_sen: number | null;   // linked SO's amount (matches the SO tab)
+  so_amount_sen: number | null;
   total_so_cost_sen: number;
   total_do_cost_sen: number;
   do_cost_is_legacy: boolean;
-  cost_delta_sen: number;       // do − so (positive = cost grew at delivery)
+  cost_delta_sen: number;
   so_margin_pct: number | null;
   do_margin_pct: number | null;
 };
@@ -115,7 +92,6 @@ export type FairDoSummary = {
   legacy_count: number;
 };
 
-// ── stage=invoice ────────────────────────────────────────────────────────────
 export type FairInvoiceRow = FairDims & {
   invoice_date: string | null;
   inv_no: string;
@@ -125,8 +101,8 @@ export type FairInvoiceRow = FairDims & {
   invoiced_sen: number;
   so_cost_sen: number;
   do_cost_sen: number;
-  si_cost_sen: number;          // landed
-  margin_pct: number | null;      // invoiced vs landed
+  si_cost_sen: number;
+  margin_pct: number | null;
 };
 
 export type FairInvoiceSummary = {
@@ -138,22 +114,21 @@ export type FairInvoiceSummary = {
   margin_pct: number | null;
 };
 
-// ── stage=pnl (exhibition P&L) ───────────────────────────────────────────────
 export type FairPnlCostStage = 'so' | 'do' | 'invoice';
 
 export type FairPnlRow = FairDims & {
   so_date: string | null;
   so_no: string;
   order_form: string | null;
-  revenue_sen: number;             // product + service
+  revenue_sen: number;
   product_rev_sen: number;
   service_rev_sen: number;
-  so_cost_sen: number;             // SO category cost
-  do_cost_sen: number | null;      // null when no DO exists yet
-  si_cost_sen: number | null;      // null when no SI exists yet
-  effective_cost_sen: number;      // most-progressed booked cost (COGS)
+  so_cost_sen: number;
+  do_cost_sen: number | null;
+  si_cost_sen: number | null;
+  effective_cost_sen: number;
   effective_cost_stage: FairPnlCostStage;
-  gross_profit_sen: number;        // revenue − effective cost
+  gross_profit_sen: number;
   margin_pct: number | null;
 };
 
@@ -224,9 +199,9 @@ export type FairPnlResponse = {
   filters: FairFiltersEcho;
   meta: {
     access_tier: 'management' | 'sales_director' | 'none';
-    needs_project: boolean;   // true when no fair (project) is selected yet
-    brand: string | null;     // the fair's brand (drives the rate card)
-    rate_present: boolean;    // false when the brand has no project_cost_rates card
+    needs_project: boolean;
+    brand: string | null;
+    rate_present: boolean;
   };
 };
 export type FairReportResponse = FairSoResponse | FairDoResponse | FairInvoiceResponse | FairPnlResponse;
@@ -256,22 +231,11 @@ export const useFairReport = (stage: FairStage, filters: FairFilters, enabled = 
     queryKey: ['reports', 'fair-report', qs],
     queryFn: () => authedFetch<FairReportResponse>(`/reports/fair-report?${qs}`),
     enabled,
-    placeholderData: (prev) => prev,  // TanStack v5 equivalent of keepPreviousData
+    placeholderData: (prev) => prev,
     staleTime: 30_000,
   });
 };
 
-/**
- * Interpret a useFairReport / useFairReportDetail failure for display. A 403 is a
- * PERMISSION denial — the caller is not in the report's cohort (management + Sales
- * Director), so retrying can never succeed and the operator must be told they lack
- * access, NOT that a transient load failed. Every other failure (5xx, network,
- * timeout) IS retryable and keeps the "please retry" wording + a Retry control.
- *
- * The HTTP status rides the thrown error as `.status` (authed-fetch stamps it on
- * every non-OK response). ONE source for both the desktop (FairReport.tsx) and the
- * mobile (MobileFairReport.tsx) banners so their copy cannot drift.
- */
 export function fairReportErrorInfo(error: unknown): { denied: boolean; message: string } {
   const status = (error as { status?: number } | null | undefined)?.status;
   if (status === 403) {
@@ -283,15 +247,10 @@ export function fairReportErrorInfo(error: unknown): { denied: boolean; message:
   return { denied: false, message: 'Could not load the Sales Report. Please retry.' };
 }
 
-// ── per-order detail (quick-view drawer) ─────────────────────────────────────
 export type FairDetailLine = {
   item_group: string | null;
   item_code: string | null;
   description: string | null;
-  /* description2 + variants carry the variant summary so this line shows the
-     same "code / SEAT / LEG / fabric" subtitle as every other order-line surface
-     (owner 2026-07-24). variants also carries the READ-stamped fabricSupplierCode
-     → the fabric renders "BF-01 (PC151-01)". */
   description2: string | null;
   variants: Record<string, unknown> | null;
   qty: number | null;
@@ -334,8 +293,6 @@ export type FairDetailResponse = FairDims & {
   meta: { access_tier: 'management' | 'sales_director' | 'none' };
 };
 
-/** Per-order detail for the quick-view drawer, keyed by SO doc_no. `docNo` null
- *  (drawer closed) keeps the query idle. */
 export const useFairReportDetail = (docNo: string | null) => {
   return useQuery({
     queryKey: ['reports', 'fair-report-detail', docNo],

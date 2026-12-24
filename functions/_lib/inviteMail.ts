@@ -16,8 +16,6 @@ const BUTTON_LABEL: Record<InviteAudience, string> = { staff: 'Sign in to Conts 
 const FIRST_SIGN_IN_NOTE = 'You will be asked to choose a new password when you first sign in.';
 const FOOTER = 'You got this because someone at The Conts gave you an account. If you were not expecting it, ignore this email.';
 
-// The address the inviter used, so staging invites open staging. The staff door refuses owners (door.ts), so an
-// owner's link moves from erp./ops. to owner.
 export function signInUrlFor(request: Request, audience: InviteAudience): string {
   const origin = new URL(request.url).origin;
   return `${audience === 'owner' ? origin.replace(STAFF_DOOR_ORIGIN, '$1owner.') : origin}/`;

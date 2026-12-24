@@ -4,7 +4,6 @@ import { isCategory, invalidModel, toModelPayload, strOrNull, flag, type ModelRo
 
 const COLS = 'id, model_code, name, category, branding, description, photo_url, allowed_options, active';
 
-/** GET /api/product-models?category=&search=&active= — model master, ordered by category, code. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -28,7 +27,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   return json({ generatedAt: nowIso(), data: rows.map(toModelPayload) });
 };
 
-/** POST /api/product-models — create a model. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

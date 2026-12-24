@@ -1,10 +1,6 @@
 import Icon from './Icon';
 import { cx } from '../lib/design-tokens';
 
-/**
- * The X at the top right of every drawer and panel. One size everywhere (36px, a comfortable thumb target on a
- * phone); `onDark` is for a header drawn on black, such as the reservation drawer's.
- */
 export function CloseButton({ onClick, onDark = false, disabled = false, className }: {
   onClick: () => void;
   onDark?: boolean;

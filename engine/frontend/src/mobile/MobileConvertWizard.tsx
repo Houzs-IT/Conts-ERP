@@ -14,74 +14,12 @@ import { outstandingEmptyReason, type OutstandingScope } from "../lib/outstandin
 import "./mobile.css";
 import { SI_TRANSFERABLE_DO_STATES } from '../vendor/shared/do-shipped-states';
 import { soCanRaiseDo } from '../vendor/shared/so-deliverable-states';
-/* The word, from the desktop picker's own component, so the phone and the desk
-   cannot drift into two names for one field. Mobile spells its field labels
-   "Label: value" (see "Supplier SKU:" below), not uppercase — the WORD is
-   shared, the presentation stays per surface. */
 import { DESCRIPTION_2_LABEL } from '../vendor/scm/components/VariantDescription';
-
-/* ---------------------------------------------------------------------------
- * MobileConvertWizard — mobile CREATE-by-CONVERT flow for the four downstream
- * documents that the desktop only ever creates by converting a source doc:
- *
- *   target "do"  → New Delivery Order  from a Sales Order   (line + qty picker)
- *   target "si"  → New Sales Invoice   from a Delivery Order (line + qty picker)
- *   target "grn" → New Goods Receipt   from PO(s)            (line + qty picker, DRAFT)
- *   target "po"  → New Purchase Order  from a Sales Order    (line + qty picker)
- *
- * A full-height, .hz-m-scoped flow with three steps:
- *   1. pick a SOURCE document (or, for GRN, one-or-more POs of ONE supplier)
- *   2. pick the convertible LINES + qty (GRN: received qty per line)
- *   3. create — POST the confirmed convert endpoint, then onCreated(newDocNo)
- *
- * Presentation ports the owner's mobile design classes VERBATIM (mobile.css):
- * the header is .hdr + .ey eyebrow; the source picker rows reuse the SO-list
- * idiom (.so-row / .so-row-head / .so-row-name / .so-grid / .so-k / .so-v /
- * .spill); the GRN supplier filters are .chip; the line/qty step uses .card
- * rows with the − qty + stepper; the GRN Delivery-Note/Notes use the .so-card /
- * .so-bd / .fld form idiom; and the create action is a sticky .actbar / .btn.
- *
- * Convertible lines come from the SAME per-line "remaining" GETs the desktop
- * pickers use (verified against backend/src/scm/routes):
- *   SO→DO  : GET /delivery-orders-mfg/deliverable-so-lines?docNos=<docNo>  (qty − delivered)
- *   SO→PO  : GET /mfg-purchase-orders/outstanding-so-items                 (qty − po_qty_picked
- *            + sofa MRP rollup — the OUTSTANDING axis; returns all, scoped by soDocNo)
- *   DO→SI  : GET /sales-invoices/invoiceable-do-lines?doIds=<id>           (remaining pool)
- *   GRN    : GET /grns/outstanding-po-items                                (qty − received_qty;
- *            returns all outstanding PO lines, scoped to the selected poIds)
- *
- * Create responses (the new doc number we hand to onCreated):
- *   DO  POST /delivery-orders-mfg/from-sos  { asDraft:true, picks } → { id, doNumber }
- *                    (DRAFT — NOT auto-shipped; operator confirms the DO and
- *                    that transition writes stock. No movementErrors on a draft:
- *                    the OUT has not run yet.)
- *   SI  POST /sales-invoices/from-dos        → { id, invoiceNumber, ... }
- *   GRN POST /grns  { asDraft:true, items }  → { id, grnNumber } (DRAFT — NOT auto-posted;
- *                    operator posts it from the receipt, PATCH /:id/post writes stock)
- *   PO  POST /mfg-purchase-orders/from-sos   → { created:[{ poNumber, ... }], total }
- *
- * Short-stock handling (DO): authedFetch already intercepts the 409 short_stock
- * body, shows the in-app "Ship anyway?" confirm (serviceConfirm), and replays
- * with confirmShortStock:true — so we simply call it and let that run.
- * ------------------------------------------------------------------------- */
 
 export type ConvertTarget = "do" | "si" | "grn" | "po";
 
 type SourceKind = "so" | "do" | "po";
 
-/* Per-target wiring: which source list to pick from, the eyebrow/title copy,
-   and whether the flow has a line-level qty picker.
-   • hasLinePicker  — SO→DO/PO, DO→SI pick lines + qty.
-   • no line picker — GRN receives every PO line (whole-PO convert).
-
-   The screen title is the owner-approved "Transfer to <destination>", and both
-   it and the sub-line come from `transferToLabel` / `transferFromLabel` in
-   `lib/convertScope` rather than from literals here — desktop and mobile
-   wording each other is exactly what the shared generator exists to stop
-   (mobile used the full document name while desktop used the abbreviation, for
-   the same operation). `docTitle` is the plain document name reused by the create button +
-   error notify, and stays as-is: "Create Goods Receipt" is the English, while
-   the TRANSFER label is "Goods Received" per the approved table. */
 const META: Record<
   ConvertTarget,
   {
@@ -95,12 +33,7 @@ const META: Record<
   po: { transferTitle: transferToLabel("po"), fromTitle: transferFromLabel("so"), docTitle: "Purchase Order", eyebrow: "Procurement", source: "so", sourceNoun: "Sales Order", hasLinePicker: true },
 };
 
-// ── Money / helpers ────────────────────────────────────────────────────────
-// Money is integer *_sen → shared fmtSen() (includes the "RM " symbol).
-// Dates via the shared TZ-aware numeric DD/MM/YYYY helper.
 const dm = (d: string | null | undefined) => formatDate(d);
-/** First defined-and-non-empty of the candidates (pg driver camelCases result
- *  columns; snake_case is the raw shape — always dual-read). */
 const pick = (row: any, ...keys: string[]) => {
   for (const k of keys) {
     const v = row?.[k];
@@ -109,17 +42,11 @@ const pick = (row: any, ...keys: string[]) => {
   return undefined;
 };
 const str = (v: unknown): string => (v == null ? "" : String(v));
-/** The line's live variant summary — the SAME shared buildVariantSummary the
- *  desktop pickers render through VariantDescription, so a sofa module reads
- *  identically on the phone and on the desk ("BF-01 / SEAT 24 / LEG 6\"").
- *  Dual-reads itemGroup/item_group and variants/… through `pick` like every
- *  other field here. Returns '' when the line carries no variants. */
 const variantLineOf = (row: unknown): string =>
   buildVariantSummary(
     str(pick(row, "itemGroup", "item_group")) || null,
     (pick(row, "variants") as Record<string, unknown> | undefined) ?? null,
   );
-/** Clamp a typed qty to 1..max integer (guards NaN / out-of-range). */
 const clampQty = (raw: string, max: number): number => {
   const n = Math.floor(Number(String(raw).replace(/[^\d.]/g, "")));
   if (!Number.isFinite(n) || n < 1) return 1;
@@ -127,7 +54,6 @@ const clampQty = (raw: string, max: number): number => {
   return n;
 };
 
-// ── Source-list row shapes (only the fields we read) ─────────────────────────
 type SoListRow = {
   doc_no: string; debtor_name: string | null; status: string | null; on_hold?: boolean | null;
   so_date: string | null; local_total_sen: number | null; total_revenue_sen: number | null;
@@ -136,7 +62,6 @@ type SoListRow = {
 type DoListRow = {
   id: string; do_number: string; debtor_name: string | null; status: string | null;
   do_date: string | null; local_total_sen: number | null;
-  /** The DO's copy of its order's reference, as the DO list shows it. */
   ref?: string | null; customer_so_no?: string | null;
 };
 type PoListRow = {
@@ -144,21 +69,17 @@ type PoListRow = {
   total_sen: number | null; supplier?: { id?: string; code?: string; name?: string } | null;
 };
 
-/** One page of a source list, as the list's own paged read answers it. */
 type ConvertSourcePage = {
   salesOrders?: SoListRow[]; deliveryOrders?: DoListRow[]; purchaseOrders?: PoListRow[];
   total?: number | null; page?: number; pageSize?: number;
 };
 
 export const CONVERT_SOURCE_PAGE_SIZE = 50;
-/* The statuses each source may convert from, asked of the server so a page holds only those. SO: every status but
-   the four soCanRaiseDo refuses (DRAFT, CANCELLED, ON_HOLD, CLOSED); the hold marker is still checked per row. */
 const SO_CONVERTIBLE_STATUSES = [
   "CONFIRMED", "RENO_CONFIRMED", "RENO_IN_PROGRESS", "RENO_COMPLETED",
   "IN_PRODUCTION", "READY_TO_SHIP", "SHIPPED", "DELIVERED", "INVOICED",
 ];
 
-/** The list read for one page of convertible sources: the list's paged mode, the status filter and the search. */
 export function convertSourcePageUrl(source: SourceKind, page: number, q: string, supplierId: string | null): string {
   const p = new URLSearchParams({ page: String(page), pageSize: String(CONVERT_SOURCE_PAGE_SIZE) });
   if (source === "so") p.set("status", SO_CONVERTIBLE_STATUSES.join(","));
@@ -170,14 +91,6 @@ export function convertSourcePageUrl(source: SourceKind, page: number, q: string
   return `${path}?${p.toString()}`;
 }
 
-// ── Convertible-line shapes (from the remaining GETs) ────────────────────────
-/* itemGroup + variants ride on ALL FOUR of these reads already — they are not a
-   new request. Verified against the handlers, not against a payload type:
-     · deliverable-so-lines  → soDeliverableRemaining, routes/delivery-orders-mfg.ts:2258 (itemGroup) / :2266 (variants)
-     · invoiceable-do-lines  → doLineRemaining,        lib/do-line-remaining.ts:292 (itemGroup) / :303 (variants)
-     · outstanding-so-items  → routes/mfg-purchase-orders.ts:694 (itemGroup) / :699 (variants)
-     · outstanding-po-items  → lib/outstanding-po-lines.ts:418 (variants)
-   The mobile wizard simply threw them away at the map. */
 type SoDeliverableLine = {
   soItemId: string; docNo: string; itemCode: string; description: string | null;
   itemGroup: string | null; variants: unknown;
@@ -189,63 +102,39 @@ type DoInvoiceableLine = {
   itemGroup: string | null; variants: unknown;
   remaining: number; unitPriceSen: number; debtorName: string | null;
 };
-// SO→PO — the OUTSTANDING axis (qty − po_qty_picked + sofa MRP rollup), from
-// /mfg-purchase-orders/outstanding-so-items (the SAME stock-aware shortage view
-// the desktop PurchaseOrderFromSo picker uses). `remainingQty` is the pooled
-// shortage; the request asks the server for the picked SO's doc_no only.
 type OutstandingSoLine = {
   soItemId: string; soDocNo: string; itemCode: string; description: string | null;
   itemGroup: string | null; variants: unknown;
   qty: number; poQtyPicked: number; remainingQty: number; unitPriceSen: number;
 };
-// GRN — outstanding PO lines (qty − received_qty > 0) from
-// /grns/outstanding-po-items (the SAME source as the desktop GrnFromPo picker).
-// Carries the per-line fields the New-GRN create needs to build a DRAFT receipt.
 type OutstandingPoLine = {
   poItemId: string; poId: string; supplierId: string; itemCode: string;
-  // Owner 2026-07-27 — the supplier's own code (the PO line's snapshot); the
-  // /grns/outstanding-po-items endpoint returns it (#1347). Surfaced so the
-  // mobile receiver sees the code the delivery note uses, like the desktop.
   supplierSku: string | null;
   description: string | null; itemGroup: string | null; variants: unknown;
   deliveryDate: string | null; warehouseLocationId: string | null;
   qty: number; receivedQty: number; remainingQty: number; unitPriceSen: number;
 };
 
-// A GRN pick line in the local UI — the outstanding PO line + a per-line
-// received qty (mirrors the desktop GrnFromPo Pick Qty). The whole-PO
-// /grns/from-pos endpoint auto-POSTs (writes stock at once) with no per-line
-// qty; this drives a per-line DRAFT create instead.
 type GrnPickLine = {
   poItemId: string; poId: string; supplierId: string;
   itemCode: string; supplierSku: string | null; description: string | null; itemGroup: string | null;
   variants: unknown; unitPriceSen: number;
-  origQty: number;       // ordered qty
-  remaining: number;     // outstanding (qty − received_qty)
+  origQty: number;
+  remaining: number;
   checked: boolean;
-  qty: string;           // received qty to book this pass (as typed)
+  qty: string;
 };
 
-// A picker line in the local UI (unified across the two GET shapes).
 type PickLine = {
-  lineId: string;        // soItemId | doItemId
-  label: string;         // item code / description
-  /* Owner rule 2026-08-19 — "只要有 variants 的，你就应该要显示 variants".
-     A sofa model decomposes into modules that share a name, so `label` alone
-     renders three identical-looking rows and the operator cannot tell which one
-     he is converting. This is the SAME live buildVariantSummary string the
-     desktop pickers render through VariantDescription — computed at map time so
-     the row render stays pure. Empty ('') on a line with no variants, and the
-     row then omits the line entirely (mobile convention, see
-     MobileModuleDetail.tsx:491 — no "Standard" filler on a phone). */
+  lineId: string;
+  label: string;
   variantLine: string;
-  /** SO→DO only: why this line's stock is not READY; it starts unticked (BUG-59). */
   notReadyReason: string | null;
-  origQty: number;       // the source line's ordered qty (0 when the GET omits it)
-  remaining: number;     // outstanding qty still convertible
+  origQty: number;
+  remaining: number;
   unitPriceSen: number;
   checked: boolean;
-  qty: string;           // as typed (the qty to convert this pass)
+  qty: string;
 };
 
 export function MobileConvertWizard({
@@ -257,10 +146,6 @@ export function MobileConvertWizard({
   target: ConvertTarget;
   onBack: () => void;
   onCreated: (docNo: string) => void;
-  /* Pre-seed the source document (single-source targets only: SO→DO / SO→PO /
-     DO→SI). When set, the wizard opens straight on the line/qty step for that
-     document — mirrors the desktop's per-row "Issue Delivery Order" action,
-     which lands on the prefilled convert screen for that specific SO. */
   initialSourceId?: string | null;
 }) {
   const meta = META[target];
@@ -295,30 +180,21 @@ export function MobileConvertWizard({
      grnNumber, so a replay returns that same grnNumber verbatim. */
   const idemKey = useIdempotencyKey();
 
-  // step 1 → source picked ; step 2 → lines/qty (or GRN supplier confirm) ; step 3 handled by submit.
-  // A single-source target (SO→DO/PO, DO→SI) seeds selectedSourceId from
-  // initialSourceId; only the multi-PO GRN flow (source "po") starts empty and
-  // builds selectedPoIds.
   const [selectedSourceId, setSelectedSourceId] = useState<string | null>(
     meta.source !== "po" ? (initialSourceId ?? null) : null,
-  ); // doc_no (SO) or id (DO / GRN)
-  // GRN-from-POs: multi-PO of one supplier.
+  );
   const [selectedPoIds, setSelectedPoIds] = useState<string[]>([]);
-  const [supplierFilter, setSupplierFilter] = useState<string | null>(null); // supplier id, GRN-from-POs only
+  const [supplierFilter, setSupplierFilter] = useState<string | null>(null);
   const [lines, setLines] = useState<PickLine[]>([]);
   const [q, setQ] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [deliveryNoteRef, setDeliveryNoteRef] = useState(""); // GRN optional
-  const [notes, setNotes] = useState(""); // GRN optional
+  const [deliveryNoteRef, setDeliveryNoteRef] = useState("");
+  const [notes, setNotes] = useState("");
 
   const step: 1 | 2 = meta.source === "po"
     ? (selectedPoIds.length > 0 ? 2 : 1)
     : (selectedSourceId ? 2 : 1);
 
-  // ── Source list query ──────────────────────────────────────────────────────
-  /* One page at a time of the list's own paged read, asked for the convertible statuses only and searched on the
-     server (audit 20 Nov 2026). It used to ask for a 200 limit, which the lists ignore: they answered their newest 500
-     documents of any status, so an older open order could not be converted on the phone at all. */
   const [debouncedQ, setDebouncedQ] = useState("");
   useEffect(() => {
     const t = setTimeout(() => setDebouncedQ(q.trim()), 300);
@@ -335,7 +211,6 @@ export function MobileConvertWizard({
     placeholderData: (prev) => prev,
     staleTime: 30_000,
   });
-  /* Every loaded page as one list response, so the filters below read it as before. */
   const sourceData = useMemo(() => {
     const pages = sourceQuery.data?.pages ?? [];
     return {
@@ -346,31 +221,14 @@ export function MobileConvertWizard({
     };
   }, [sourceQuery.data]);
 
-  // Only offer processible sources (not DRAFT / CANCELLED). GRN drops fully
-  // received / cancelled POs (only open / partially_received can be received).
   const sources = useMemo(() => {
     const data = sourceData;
-    /* ONE DECLARATION, NOT A THIRD OPINION. This was a hand-typed
-       `!== DRAFT && !== CANCELLED` — a fourth spelling of the same rule, kept in
-       step with the other three only by whoever remembered. The desktop, the
-       server gate (siTransferRefusal) and the server's own DO picker all read
-       SI_TRANSFERABLE_DO_STATES; this now does too, so the phone offers exactly
-       what the create path accepts. The set includes LOADED (owner 2026-08-19,
-       #2485) and excludes INVOICED, which nothing ever writes. */
     const isTransferableDo = (status: string | null) =>
       (SI_TRANSFERABLE_DO_STATES as readonly string[]).includes(str(status).toUpperCase());
     const isReceivablePo = (status: string | null) => {
       const s = str(status).toUpperCase();
       return s !== "DRAFT" && s !== "CANCELLED" && s !== "RECEIVED" && s !== "CLOSED";
     };
-    /* The search runs on the server (debouncedQ above), over more fields than the row shows, so it is not repeated
-       here: a second, narrower filter would hide rows the server matched by phone number or reference. */
-    /* A SALES ORDER source asks the Sales Order's own question. The DO set above
-       was applied here too, and a Sales Order is never LOADED or DISPATCHED, so
-       the phone offered only DELIVERED orders — a confirmed order waiting for its
-       delivery never appeared (docs/bugs/0888). soCanRaiseDo is the rule the DO
-       create gate enforces (firstUndeliverableSo), and the PO create gate's set
-       is pinned equal to it. */
     if (meta.source === "so") {
       return ((data?.salesOrders ?? []) as SoListRow[])
         .filter((r) => soCanRaiseDo(r.status, r.on_hold ?? null));
@@ -379,15 +237,11 @@ export function MobileConvertWizard({
       return ((data?.deliveryOrders ?? []) as DoListRow[])
         .filter((r) => isTransferableDo(r.status));
     }
-    // PO (GRN): filter to one supplier at a time so /grns/from-pos never 400s
-    // on mixed_suppliers. Once a supplier is chosen, show only that supplier.
     return ((data?.purchaseOrders ?? []) as PoListRow[])
       .filter((r) => isReceivablePo(r.status))
       .filter((r) => !supplierFilter || str(r.supplier?.id) === supplierFilter);
   }, [sourceData, meta.source, supplierFilter]);
 
-  // Distinct suppliers for the GRN supplier chips (from receivable POs). Kept across reads: picking a chip asks the
-  // server for that supplier only, and the other chips must stay to switch back.
   const seenSuppliers = useRef(new Map<string, string>());
   const suppliers = useMemo(() => {
     if (meta.source !== "po") return [];
@@ -402,20 +256,11 @@ export function MobileConvertWizard({
     return [...seen.entries()].map(([id, name]) => ({ id, name }));
   }, [sourceData, meta.source]);
 
-  // ── Convertible-lines query (SO→DO/PO, DO→SI). GRN-from-POs has no line
-  //    picker. ──────────────────────────────────────────────────────────────
   const linesQuery = useQuery({
     enabled: meta.hasLinePicker && !!selectedSourceId,
     queryKey: ["convert-lines", target, selectedSourceId],
     queryFn: async () => {
       if (target === "po") {
-        // SO→PO reads the OUTSTANDING axis (qty − po_qty_picked + sofa MRP
-        // rollup), NOT the deliverable axis (qty − delivered). The deliverable
-        // axis is wrong for a PO: a fully-PO'd-but-undelivered line would 409
-        // dead on submit, a delivered-but-unpurchased restock PO could never be
-        // raised, and sofa qty (MRP-pooled) would be off. Mirrors the desktop
-        // PurchaseOrderFromSo picker. The server keeps only the picked SO's
-        // lines (docNo); every page is read so none of that SO's lines is lost.
         const soLines: OutstandingSoLine[] = [];
         let cursor: string | null = null;
         for (let n = 0; n < 50; n++) {
@@ -456,9 +301,6 @@ export function MobileConvertWizard({
           qty: String(Number(l.remaining) || 0),
         }));
       }
-      // DO source (id): SI invoices the remaining pool. The invoiceable-do-lines
-      // GET returns only `remaining` (no original qty), so origQty falls back to
-      // remaining — the "of {qty}" hint then simply shows the outstanding pool.
       const res = await authedFetch<{ lines?: DoInvoiceableLine[] }>(
         `/sales-invoices/invoiceable-do-lines?doIds=${encodeURIComponent(selectedSourceId!)}`,
       );
@@ -477,7 +319,6 @@ export function MobileConvertWizard({
     staleTime: 15_000,
   });
 
-  // Seed local editable lines when the query resolves (default qty = remaining).
   useEffect(() => {
     if (linesQuery.data) setLines(linesQuery.data);
   }, [linesQuery.data]);
@@ -494,32 +335,16 @@ export function MobileConvertWizard({
     [picks],
   );
 
-  // ── GRN line picker (the from-POs flow) ─────────────────────────────────────
-  // The whole-PO /grns/from-pos endpoint AUTO-POSTs (writes stock at once) with
-  // no per-line qty and no pre-post review. Instead we fetch the outstanding PO
-  // lines (same source as the desktop GrnFromPo picker), let the operator set a
-  // per-line received qty, and create a DRAFT via POST /grns (no auto-post) so
-  // it can be reviewed + posted from the receipt — and partially received.
   const [grnLines, setGrnLines] = useState<GrnPickLine[]>([]);
   const grnLinesQuery = useQuery({
     enabled: target === "grn" && selectedPoIds.length > 0,
     queryKey: ["convert-grn-lines", [...selectedPoIds].sort().join(",")],
     queryFn: async () => {
-      /* Scope the READ, not the result. This used to fetch the unscoped list and
-         filter by `selectedPoIds` here — and that list was capped at 500 raw PO
-         lines server-side, so a selected PO outside the window silently produced
-         zero lines (the owner's 2026-08-17 desktop screen, same endpoint, same
-         mechanism). The server now applies `?poId=` in SQL. The JS filter below
-         is kept as a belt-and-braces narrowing, not as the scope. */
       const scoped = [...selectedPoIds].map((x) => str(x)).sort().join(',');
       const res = await authedFetch<{ items?: OutstandingPoLine[]; scope?: OutstandingScope }>(
         `/grns/outstanding-po-items?poId=${encodeURIComponent(scoped)}`,
       );
       const set = new Set(selectedPoIds.map((x) => str(x)));
-      /* `scope` is carried, not discarded. It is the WHY behind an empty list, and
-         mobile had the SAME defect the desktop screen was fixed for: it answered
-         "Nothing left to receive on the selected order(s)" — a claim about the
-         orders — from an absence of rows. One shared module now words both. */
       const serverRows = res.items ?? [];
       const lines = serverRows
         .filter((r) => set.has(str(r.poId)))
@@ -546,11 +371,6 @@ export function MobileConvertWizard({
   useEffect(() => {
     if (grnLinesQuery.data) setGrnLines(grnLinesQuery.data.lines);
   }, [grnLinesQuery.data]);
-  /* The sentence for an empty list, from the same module the desktop picker uses.
-     There is no toolbar and no unsaved draft on this screen, and the JS narrowing
-     below is the same `?poId=` set the server already applied — so `scopedRowCount`
-     is the server count and `filtersActive` is false. Saying that here, rather
-     than passing a convenient boolean, is what keeps the two surfaces honest. */
   const grnEmptyReason = outstandingEmptyReason({
     isError: !!grnLinesQuery.error,
     isLoading: grnLinesQuery.isLoading,
@@ -572,7 +392,6 @@ export function MobileConvertWizard({
     [grnPicks],
   );
 
-  // ── Submit (step 3) ─────────────────────────────────────────────────────────
   async function submit() {
     if (submitting) return;
     setSubmitting(true);
@@ -595,11 +414,6 @@ export function MobileConvertWizard({
            that confirm is the Confirm transition (PATCH /:id/status), which is
            the single stock-writing chokepoint. */
         const body = { asDraft: true, picks: picks.map((l) => ({ soItemId: l.lineId, qty: clampQty(l.qty, l.remaining) })) };
-        /* The short-stock pre-flight runs REGARDLESS of asDraft (it also
-           resolves the incoming-PO commitments), so the "Ship anyway?" confirm
-           below still fires on a draft — it is the binding decision, taken once,
-           at the moment the operator picked the lines. */
-        // authedFetch handles the short_stock 409 in-app (Ship anyway? → replay).
         /* The short_stock 409 replay authedFetch runs internally re-sends this
            SAME key with confirmShortStock:true — correct and load-bearing. The
            route explicitly marks this pre-write guard as Idempotency-Outcome:
@@ -637,7 +451,6 @@ export function MobileConvertWizard({
         await qc.invalidateQueries({ queryKey: ["mobile-module"] });
       } else if (target === "po") {
         const body = { picks: picks.map((l) => ({ soItemId: l.lineId, qty: clampQty(l.qty, l.remaining) })) };
-        /* N POs from ONE request — safe under one key; see the mint above. */
         const res = await authedFetch<{ created?: Array<{ poNumber?: string }> }>("/mfg-purchase-orders/from-sos",
           idempotentInit(idemKey, {
             method: "POST",
@@ -692,13 +505,9 @@ export function MobileConvertWizard({
         await qc.invalidateQueries({ queryKey: ["mobile-module"] });
       }
 
-      // Also refresh the shared/desktop doc lists (source + target) so a desktop
-      // tab doesn't read a stale picker/list after a mobile convert.
       invalidateConvertShared(qc);
       onCreated(newDocNo);
     } catch (e) {
-      // A declined short-stock / drop-ship confirm surfaces as a thrown marker;
-      // treat any non-success as a plain in-app error (never a naked alert).
       const msg = e instanceof Error ? e.message : "Couldn't create the document.";
       if (!/^declined_/.test(msg)) {
         await notify({ title: `Couldn't create ${meta.docTitle}`, body: humanize(msg), tone: "error" });
@@ -708,11 +517,8 @@ export function MobileConvertWizard({
     }
   }
 
-  // Can we submit? DO/SI/PO need >=1 line pick; GRN needs >=1 line with qty >=1.
   const canCreate = meta.hasLinePicker ? picks.length > 0 : grnPicks.length > 0;
 
-  // Spec #convert sub-line: "From {{source_doc_no}}" once a source is chosen.
-  // Single-source → the picked SO doc_no / DO number; GRN → "N Purchase Orders".
   const sourceLabel = useMemo(() => {
     if (meta.source === "po") {
       return selectedPoIds.length
@@ -720,23 +526,19 @@ export function MobileConvertWizard({
         : "";
     }
     if (!selectedSourceId) return "";
-    if (meta.source === "so") return selectedSourceId; // doc_no is the id
+    if (meta.source === "so") return selectedSourceId;
     const row = sourceData.deliveryOrders.find(
       (r: DoListRow) => str(r.id) === selectedSourceId,
     ) as DoListRow | undefined;
     return row ? str(row.do_number) : "";
   }, [meta.source, selectedPoIds, selectedSourceId, sourceData]);
 
-  // Spec step labels: 1 = pick source, 2 = pick lines (GRN sets received qty).
   const stepLabel = step === 1
     ? "Select source"
     : meta.hasLinePicker ? "Select lines to convert" : "Set received quantities";
 
-  // ── Render ──────────────────────────────────────────────────────────────────
   return (
     <div className="hz-m" style={{ display: "flex", flexDirection: "column", height: "100%", background: "var(--app-bg)" }}>
-      {/* Spec #convert: back "Cancel" chevron, eyebrow, screen-title, source-doc
-          sub-line, then the 2-segment step-progress bar + "Step N of 2" label. */}
       <header className="hdr">
         <div className="hdr-row">
           <button onClick={onBack} className="back" aria-label="Cancel">
@@ -747,19 +549,13 @@ export function MobileConvertWizard({
         <div className="ey" style={{ color: "#a16a2e", marginTop: 6 }}>{meta.eyebrow}</div>
         <div className="scr-title" style={{ marginTop: 2 }}>{meta.transferTitle}</div>
         <div className="tnum" style={{ fontSize: 11.5, color: "#767b6e", marginTop: 3 }}>
-          {/* Spec sub-line: "From {{source_doc_no}}" once a source is chosen;
-              before that, the invitation to pick one. The invitation is SINGULAR
-              even where the picker takes several sources — it names the source
-              document TYPE, not the count (owner rule, 2026-08-17). */}
           {sourceLabel ? `From ${sourceLabel}` : meta.fromTitle}
         </div>
-        {/* Step-progress bar (spec markup): filled brand segments up to the current step. */}
         <div style={{ display: "flex", gap: 5, marginTop: 11 }}>
           {[1, 2].map((s) => (
             <div key={s} style={{ flex: 1, height: 4, borderRadius: 2, background: s <= step ? "var(--brand)" : "var(--line-card)" }} />
           ))}
         </div>
-        {/* Search (source step only) */}
         {step === 1 && (
           <div style={{ marginTop: 10 }}>
             <div className="searchbar">
@@ -776,7 +572,6 @@ export function MobileConvertWizard({
             />
           </div>
         )}
-        {/* GRN supplier chips (source step only) */}
         {step === 1 && meta.source === "po" && suppliers.length > 0 && (
           <div className="chips" style={{ marginTop: 10, paddingBottom: 2 }}>
             <button onClick={() => setSupplierFilter(null)} className={!supplierFilter ? "chip on" : "chip"}>All suppliers</button>
@@ -802,7 +597,6 @@ export function MobileConvertWizard({
             onLoadMore={() => { void sourceQuery.fetchNextPage(); }}
             onPickSingle={(id) => setSelectedSourceId(id)}
             onTogglePo={(row) => {
-              // First PO pins the supplier filter (enforces one-supplier GRN).
               const sid = str(row.supplier?.id);
               setSelectedPoIds((prev) => {
                 if (prev.includes(row.id)) {
@@ -840,7 +634,6 @@ export function MobileConvertWizard({
         )}
       </div>
 
-      {/* Sticky footer — only shown on step 2 (the create action). */}
       {step === 2 && (
         <footer className="actbar">
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 9 }}>
@@ -862,10 +655,6 @@ export function MobileConvertWizard({
             onClick={submit}
             style={{ opacity: !canCreate || submitting ? 0.55 : 1 }}
           >
-            {/* The two targets that land a DRAFT say so on the button. A CTA
-                reading "Create Delivery Order" over a parked document misstates
-                it just as badly as the old body did: the operator needs to know
-                a confirm step is still owed before the goods are counted out. */}
             {submitting ? "Creating…" : (target === "grn" || target === "do")
               ? `Create draft ${meta.docTitle}`
               : `Create ${meta.docTitle}`}
@@ -876,7 +665,6 @@ export function MobileConvertWizard({
   );
 }
 
-// ── Step 1: source picker ────────────────────────────────────────────────────
 function SourceStep({
   kind, loading, error, rows, selectedPoIds, supplierFilter, hasMore, loadingMore, moreFailed, onLoadMore, onPickSingle, onTogglePo,
 }: {
@@ -895,7 +683,6 @@ function SourceStep({
 }) {
   if (loading) return <Muted>Loading…</Muted>;
   if (error) return <Muted danger>Couldn't load the source documents. Please try again.</Muted>;
-  /* Older documents are a tap away: the list reads one page at a time. */
   const more = hasMore || moreFailed ? (
     <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 6, padding: "6px 0" }}>
       {moreFailed && <Muted danger>The next documents could not be loaded.</Muted>}
@@ -947,7 +734,6 @@ function SourceStep({
     );
   }
 
-  // SO / DO — single-source tap.
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 9 }}>
       {rows.map((r: any) => {
@@ -983,7 +769,6 @@ function SourceStep({
   );
 }
 
-// ── Step 2 (line picker): SO→DO/PO, DO→SI ────────────────────────────────────
 function LinesStep({
   loading, error, lines, target, onSetLine, onChangeSource,
 }: {
@@ -999,14 +784,6 @@ function LinesStep({
 
   const noun = target === "si" ? "invoice" : target === "po" ? "purchase" : "deliver";
   if (!lines.length) {
-    /* The GRN arm below was given a counted, per-document reason (#2372). THIS
-       arm — SI, PO and DO — was left saying "Nothing left to {noun} on this
-       document", which is the same claim from the same absence: the read is
-       company-scoped and scopeToCompany fails closed, so [] arrives with
-       error: null whether the work is done or the company could not be
-       resolved. Until this arm carries a line count of its own it has no
-       standing for a verdict, so it reports the read and points at the
-       document's own balance. */
     return (
       <>
         <ChangeSource onClick={onChangeSource} />
@@ -1039,17 +816,12 @@ function LinesStep({
                 />
                 <span style={{ minWidth: 0, flex: 1 }}>
                   <span style={{ display: "block", fontSize: 13, fontWeight: 700, color: "#11140f", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{l.label}</span>
-                  {/* Owner rule 2026-08-19 — the variant summary, so three sofa
-                      modules under one model name are three DIFFERENT rows on
-                      the phone too. Wraps (no ellipsis): a truncated
-                      "BF-01 / SEAT 24 / LEG …" is the same ambiguity again. */}
                   {l.variantLine && (
                     <span style={{ display: "block", marginTop: 2, fontSize: 11, color: "#767b6e" }}><span>{DESCRIPTION_2_LABEL}: </span><span>{l.variantLine}</span></span>
                   )}
                   {l.notReadyReason && (
                     <span style={{ display: "block", marginTop: 3, fontSize: 11, fontWeight: 600, color: "#a16a2e" }}>Not ready: {l.notReadyReason}</span>
                   )}
-                  {/* Spec #convert meta: "Outstanding ×{outstanding} of {qty}". */}
                   <span className="tnum" style={{ display: "block", marginTop: 3, fontSize: 11, color: "#767b6e" }}>
                     Outstanding ×{l.remaining} of {ofQty} · {fmtSen(l.unitPriceSen)} each
                   </span>
@@ -1057,7 +829,6 @@ function LinesStep({
               </label>
               {l.checked && (
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginTop: 9, paddingTop: 9, borderTop: "1px solid #eceee9" }}>
-                  {/* Spec stepper: − {convert_qty} + , clamped 1..remaining. */}
                   <div style={{ display: "inline-flex", alignItems: "center", border: "1px solid #d6d9d2", borderRadius: 8 }}>
                     <button
                       type="button"
@@ -1098,20 +869,12 @@ function LinesStep({
   );
 }
 
-// ── Step 2 (GRN): per-line received-qty picker + a reviewable DRAFT ──────────
-// The old flow had NO line picker and posted the whole PO to /grns/from-pos,
-// which auto-POSTs (writes stock at once) and receives every line in full. This
-// lets the operator set a received qty per line (default = outstanding) and
-// creates a DRAFT — nothing moves stock until they post the receipt. Mirrors the
-// desktop GrnFromPo Pick-Qty picker (GrnFromPo.tsx:376-398) + the New-GRN form.
 function GrnLinesStep({
   loading, error, lines, emptyReason, deliveryNoteRef, notes, onSetLine, onRef, onNotes, onChangeSource,
 }: {
   loading: boolean;
   error: boolean;
   lines: GrnPickLine[];
-  /** Why the list is empty, from `lib/outstandingEmptyReason` — the same module
-   *  the desktop picker uses. Null only when there is nothing to explain. */
   emptyReason: string | null;
   deliveryNoteRef: string;
   notes: string;
@@ -1123,11 +886,6 @@ function GrnLinesStep({
   if (loading) return <><ChangeSource onClick={onChangeSource} label="Change selection" /><Muted>Loading lines…</Muted></>;
   if (error) return <><ChangeSource onClick={onChangeSource} label="Change selection" /><Muted danger>Couldn't load the receivable lines. Please try again.</Muted></>;
   if (!lines.length) {
-    /* "Nothing left to receive on the selected order(s)" used to be hard-coded
-       here — a completion claim made from an absence of rows, on a read that is
-       company-scoped and FAILS CLOSED. The shared module only says the work is
-       finished when the server counted the order's lines and found none
-       outstanding; every other absence gets its own true sentence. */
     return (
       <>
         <ChangeSource onClick={onChangeSource} label="Change selection" />
@@ -1160,11 +918,6 @@ function GrnLinesStep({
                 />
                 <span style={{ minWidth: 0, flex: 1 }}>
                   <span style={{ display: "block", fontSize: 13, fontWeight: 700, color: "#11140f", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{l.description || l.itemCode}</span>
-                  {/* Owner rule 2026-08-19 — RECEIVING is where getting the
-                      module wrong costs the most: the stock lands under a code
-                      whose variants nobody checked. GrnPickLine already carried
-                      itemGroup + variants (they are needed to CREATE the GRN
-                      line); only the render was missing them. */}
                   {variantLine && (
                     <span style={{ display: "block", marginTop: 2, fontSize: 11, color: "#767b6e" }}><span>{DESCRIPTION_2_LABEL}: </span><span>{variantLine}</span></span>
                   )}
@@ -1232,7 +985,6 @@ function GrnLinesStep({
   );
 }
 
-// ── Small shared UI ──────────────────────────────────────────────────────────
 function Muted({ children, danger }: { children: React.ReactNode; danger?: boolean }) {
   return <div style={{ textAlign: "center", color: danger ? "#b23a3a" : "#9aa093", fontSize: 12, padding: "26px 0" }}>{children}</div>;
 }
@@ -1254,7 +1006,6 @@ function Check() {
   );
 }
 
-/** Turn a raw error code / server reason into plain English for the notify. */
 function humanize(msg: string): string {
   const map: Record<string, string> = {
     picks_required: "Select at least one line to convert.",
@@ -1264,18 +1015,8 @@ function humanize(msg: string): string {
     qty_exceeds_remaining: "One of the quantities is more than what's left to convert. Refresh and try again.",
     over_remaining: "One of the quantities is more than what's left to convert. Refresh and try again.",
     race_conflict: "Another operator just converted overlapping quantity. Refresh and try again.",
-    /* These three mirror the server's refusal messages, and they carried the
-       same claim it did: a 400 raised because a READ came back empty is not
-       evidence that the document is finished. Kept in step with grns.ts /
-       purchase-invoices.ts / purchase-returns.ts — if they drift, the same
-       document says two different things on two screens. */
     nothing_to_invoice: "No billable lines came back for this Goods Receipt. Open it and check its invoiced balance before treating it as billed in full.",
     nothing_to_return: "No returnable lines came back for this Goods Receipt. Open it and check its returned balance before treating it as returned in full.",
-    /* migration 0280 — the zero-cost receipt gate. The per-line "Received free"
-       tick lives on the RECEIPT screen, which since fix/mobile-rep-blockers
-       exists on the phone too (MobileGrnZeroCost) — this used to end "open the
-       receipt on desktop", which was the only instruction that was true while
-       the phone had no remedy at all. */
     zero_cost_receipt: "Some lines would be received at zero cost, but those items have been bought at a real price before. Enter the unit price from the supplier's goods-received document, or open the Goods Receipt and tick \"Received free\" on the line.",
     grn_not_posted: "Only a posted Goods Receipt can be converted. Post it first.",
     grn_not_found: "That Goods Receipt no longer exists. Refresh and try again.",

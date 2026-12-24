@@ -8,7 +8,6 @@ export type LineOrder = { order_id: string; po_number: string; status: string; s
 export type Share = { order_id: string; material_code: string; qty: number | string };
 export type MaterialDelta = { orderId: string; code: string; delta: number };
 
-/** What each order gains or loses per material, nothing where it did not change. */
 export function materialDeltas(before: readonly Share[], after: readonly Share[]): MaterialDelta[] {
   const sum = new Map<string, MaterialDelta>();
   const add = (s: Share, sign: 1 | -1): void => {
@@ -37,7 +36,6 @@ const shares = (tx: RenoDb, soItemId: string, companyId: number): Promise<Share[
      CROSS JOIN LATERAL scm.production_line_shares(i.company_id, i.item_code, i.so_item_id, i.qty) s
     WHERE i.so_item_id = $1::uuid AND i.company_id = $2`, [soItemId, companyId]);
 
-/** Saves the list and moves the open orders. Returns the started orders whose extra must now leave stock. */
 export async function saveMaterialsAndFollow(
   tx: RenoDb,
   x: { soItemId: string; companyId: number; userId: number; materials: ReadonlyArray<{ code: string; qty: number }> },

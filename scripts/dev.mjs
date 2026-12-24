@@ -12,13 +12,11 @@ import { createServer, connect } from 'node:net';
 const PROJECTS = { production: 'cweomoenhsjvsxfsmiiw', staging: 'ecgyrmblqfxvbfjlqkdq' };
 const target = process.argv[2];
 if (!PROJECTS[target]) { console.error('usage: node scripts/dev.mjs production|staging'); process.exit(2); }
-// A database left in the shell would override the one chosen here and quietly land on the wrong database.
 if (process.env.WRANGLER_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE || process.env.CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE) {
   console.error('A database is already set in *_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE. Unset it; the database comes from .dev.vars.');
   process.exit(2);
 }
 
-// One file for everything; the settings that differ per database carry a _STAGING / _PRODUCTION suffix.
 const file = '.dev.vars';
 const suffix = target.toUpperCase();
 let text = '';
@@ -29,23 +27,16 @@ const serviceKey = read(`SUPABASE_SERVICE_ROLE_KEY_${suffix}`);
 if (!db) { console.error(`${file} needs a DATABASE_URL_${suffix} line (see .dev.vars.example).`); process.exit(2); }
 if (!db.includes(PROJECTS[target])) { console.error(`DATABASE_URL_${suffix} in ${file} does not point at the ${target} database (${PROJECTS[target]}).`); process.exit(2); }
 
-// Each run makes its own sign-on secret: only these two local servers need to agree on it.
 const sso = randomBytes(32).toString('hex');
 
 const bin = (dir, pkg, path) => resolve(dir, 'node_modules', pkg, path);
-// wrangler's own program, not its bin launcher: the launcher can exit first on Ctrl+C and leave this running
-// out of reach of the tree kill below.
 const wrangler = dir => ['--no-warnings', bin(dir, 'wrangler', 'wrangler-dist/cli.js')];
 const hyperdrive = { ...process.env, CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: db };
 
-// Fresh debugger ports each run: Windows lets a second workerd bind 9229 while another dev server holds it,
-// and wrangler then talks to the wrong one and never answers a request.
 const freePort = () => new Promise(ok => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => ok(String(port))); }); });
 const [osInspector, engineInspector] = [await freePort(), await freePort()];
-// The same Windows quirk lets a second server start on a taken port without any error, and then nothing loads.
 const isListening = (port, host) => new Promise(ok => { const c = connect(port, host, () => { c.destroy(); ok(true); }).on('error', () => ok(false)); });
 const taken = async port => (await Promise.all(['127.0.0.1', '::1'].map(host => isListening(port, host)))).some(Boolean);
-// Another session's dev run may hold the usual ports: take the next free one instead of stopping it.
 const firstFree = async (port, skip = []) => { while (skip.includes(port) || await taken(port)) port++; return port; };
 const engineApiPort = await firstFree(8787);
 const osPort = await firstFree(8788, [engineApiPort]);
@@ -71,7 +62,6 @@ const apps = [
 
 console.log(`\n${target} database (${PROJECTS[target]}). Open http://localhost:${osPort}\n`);
 const children = apps.map(([name, cwd, args, env]) => {
-  // No keyboard for the children, so their shortcut keys do not fight over one terminal. Ctrl+C still reaches them.
   const child = spawn(process.execPath, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
   for (const s of [child.stdout, child.stderr]) {
     s.on('data', d => process.stdout.write(d.toString().replace(/^(?=.)/gm, `[${name}] `)));
@@ -86,7 +76,6 @@ function stopAll(code) {
   stopping = true;
   for (const c of children) {
     if (c.exitCode !== null) continue;
-    // wrangler starts workerd as its own child; only a tree kill frees the port on Windows.
     if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(c.pid), '/T', '/F'], { stdio: 'ignore' });
     else c.kill('SIGINT');
   }

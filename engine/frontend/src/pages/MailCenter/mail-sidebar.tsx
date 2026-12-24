@@ -1,5 +1,3 @@
-// Mail Center left-rail pieces kept out of Inbox.tsx (at its size ceiling):
-// the folder row, "My mailbox" (DEV-03 R3) and "What may I see" (R12).
 import { useState } from "react";
 import { ChevronDown, ChevronRight, Eye, FileText, Inbox as InboxIcon, Send, User as UserIcon } from "lucide-react";
 import { api } from "../../api/client";
@@ -16,7 +14,6 @@ export function useMailVisibility(): MailVisibility | null {
 
 const WAITING_KEY = "/api/mail-center/waiting-count";
 
-/** Open threads waiting for the caller's reply (routes/mail-reply-guard.ts). 0 while loading or on failure. */
 function useMailWaitingCount(): number {
   const n = Number(useQuery<{ count: number }>(WAITING_KEY, () => api.get(WAITING_KEY), [], { staleTime: 60_000 }).data?.count);
   return Number.isFinite(n) && n > 0 ? n : 0;
@@ -24,7 +21,6 @@ function useMailWaitingCount(): number {
 
 export type MyMailboxPick = "inbox" | "sentbyme" | "drafts";
 
-/** The person's own address first: its inbox, what they sent, their drafts. */
 export function MyMailboxNav({
   folder,
   mailbox,
@@ -39,7 +35,6 @@ export function MyMailboxNav({
   onPick: (pick: MyMailboxPick, address: string) => void;
 }) {
   const vis = useMailVisibility();
-  // Conts: Property OS shows its own menu, not the engine sidebar that carries this badge in Houzs, so it is shown here.
   const waiting = useMailWaitingCount();
   const mine = vis?.myAddress;
   if (!vis) return null;
@@ -64,7 +59,6 @@ export function MyMailboxNav({
   );
 }
 
-/** HC-0157 A: someone with no company address claims one here. */
 function ClaimMyAddress() {
   const claim = useMailClaim();
   const offer = claim.offer;
@@ -137,7 +131,6 @@ function ClaimMyAddress() {
   );
 }
 
-/** Which mailboxes the person can read, how they reach each, and what they may send from. */
 export function VisibilityPanel() {
   const vis = useMailVisibility();
   const [open, setOpen] = useState(false);
@@ -178,7 +171,6 @@ export function VisibilityPanel() {
   );
 }
 
-// ── Folder row ──────────────────────────────────────────────────────────────
 export function FolderItem({
   icon: Icon,
   label,
@@ -226,9 +218,6 @@ export function FolderItem({
   );
 }
 
-/* Owner 2026-11-21: the rail says why a mailbox is there when it is not your own
-   or your department's: shared with you by an admin, or a colleague's mailbox
-   your Whole department level opens. */
 export function reachTagOf(vis: MailVisibility | null, address: string, personal: boolean): "Shared" | "Team" | null {
   const list = vis && Array.isArray(vis.mailboxes) ? vis.mailboxes : [];
   const reach = list.find((m) => m.address === address.toLowerCase())?.reach ?? null;

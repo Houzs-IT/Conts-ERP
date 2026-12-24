@@ -70,9 +70,7 @@ export type MoneyPayment = {
   /** Reached this ledger (an active SOPAY / SOCONV journal) — only these count. */
   booked: boolean;
   collectedBy: string | null;
-  /** A converted row: the cancelled order it moved money from. */
   convertedFrom: string | null;
-  /** The proof the money arrived with (an R2 key), if one was attached. */
   slipKey: string | null;
 };
 export type MoneyRefund = { id: string; pvNumber: string; status: string; voucherDate: string; totalSen: number };
@@ -90,26 +88,19 @@ export type OrderMoney = {
   conversions: MoneyConversion[];
   convertedSen: number;
   remainingSen: number;
-  /** The order's total (local currency, every line — transport included). */
   totalSen: number;
-  /** The deposit fraction a LIVE order keeps (Houzs 0.3 / 2990 0.5); 0 once cancelled. */
   keepFraction: number;
-  /** What must stay on a live order: ceil(keepFraction × total). 0 once cancelled. */
   keepSen: number;
   /** What may move to another order: remaining − keepSen, never below 0. A refund has no floor. */
   movableSen: number;
-  /** The money may still be refunded or moved: something is left. */
   open: boolean;
   reason: string | null;
 };
 
 const dayOf = (v: unknown): string => String(v ?? '').slice(0, 10);
 
-/** The status a refusal answers with — the literal union the typed Hono context takes. */
 export type Refusal = 400 | 404 | 409 | 500;
 
-/** Which payment ids carry an ACTIVE journal — the payment's own (SOPAY) or
-    the transfer a converted row booked (SOCONV). */
 async function bookedIds(sb: Db, companyId: number, ids: string[]): Promise<{ ok: true; ids: Set<string> } | { ok: false; reason: string }> {
   const out = new Set<string>();
   if (ids.length === 0) return { ok: true, ids: out };
@@ -121,7 +112,6 @@ async function bookedIds(sb: Db, companyId: number, ids: string[]): Promise<{ ok
   return { ok: true, ids: out };
 }
 
-/** Every non-cancelled refund voucher on the order, draft or posted. */
 async function refundsOn(sb: Db, companyId: number, docNo: string): Promise<{ ok: true; rows: MoneyRefund[] } | { ok: false; reason: string }> {
   const { data, error } = await sb.from('payment_vouchers')
     .select('id, pv_number, status, voucher_date, total_sen')
@@ -133,7 +123,6 @@ async function refundsOn(sb: Db, companyId: number, docNo: string): Promise<{ ok
   };
 }
 
-/** Every converted row on another order that names this one as its source. */
 export async function conversionsFrom(sb: Db, companyId: number, docNo: string): Promise<{ ok: true; rows: MoneyConversion[] } | { ok: false; reason: string }> {
   const { data, error } = await sb.from('mfg_sales_order_payments')
     .select('id, so_doc_no, amount_sen, paid_at, created_at')
@@ -163,8 +152,6 @@ export async function orderMoney(sb: Db, companyId: number, docNoRaw: unknown): 
   const { data: pays, error: pErr } = await sb.from('mfg_sales_order_payments')
     .select('id, paid_at, method, merchant_provider, amount_sen, collected_by, converted_from_so_doc_no, slip_key').eq('so_doc_no', docNo).order('paid_at');
   if (pErr) return { ok: false, status: 500, error: 'load_failed', message: pErr.message };
-  /* A mirror row (the money that left, negative) is not money in: the pool
-     reads what left off the vouchers and the converted rows themselves. */
   const rows = ((pays ?? []) as Row[]).filter((r) => Number(r.amount_sen ?? 0) >= 0);
   const booked = await bookedIds(sb, companyId, rows.map((r) => String(r.id)));
   if (!booked.ok) return { ok: false, status: 500, error: 'load_failed', message: booked.reason };
@@ -184,8 +171,6 @@ export async function orderMoney(sb: Db, companyId: number, docNoRaw: unknown): 
   const remainingSen = Math.max(0, bookedSen - refundedSen - convertedSen);
   const status = row.status ?? null;
   const cancelled = String(status ?? '').toUpperCase() === 'CANCELLED';
-  /* The floor a live order keeps: the Processing-Date gate's own fraction of
-     the same total (shared/order-rules.ts) — one rule, one number per company. */
   let keepFraction = 0;
   if (!cancelled) {
     try { keepFraction = processingDateThresholdFor(await companyCodeById(sb, companyId)); }
@@ -212,14 +197,9 @@ export async function orderMoney(sb: Db, companyId: number, docNoRaw: unknown): 
 export type ConvertPlan = {
   fromDocNo: string;
   amountSen: number;
-  /** The cancelled order's first booked payment: its day and collector ride on the converted row. */
   paidAt: string;
   collectedBy: string | null;
-  /** The cancelled order's customer, for the screen. */
   fromCustomer: string | null;
-  /** The proof the money arrived with (owner 2026-09-16: attachment 可以带过来):
-      the first booked payment's slip, else the first slip any payment on the
-      source carries — the same R2 object, referenced from both orders. */
   slipKey: string | null;
 };
 
@@ -269,20 +249,12 @@ export async function convertGuard(
 
 export type ConvertSource = {
   docNo: string; customer: string | null; status: string | null;
-  /** The day it was cancelled; null while it stands. */
   cancelledOn: string | null;
   remainingSen: number; bookedSen: number;
-  /** What may move to another order — the remaining, less the floor a live order keeps. */
   movableSen: number;
   keepSen: number;
 };
 
-/**
- * The orders a new order may draw on: this customer's, with money left —
- * matched by customer id, else debtor code, else phone — plus any order named
- * outright (`also`), whoever's it is. A live order is listed for what it may
- * give above its floor.
- */
 export async function convertSources(
   sb: Db, companyId: number, p: { customerId?: string | null; debtorCode?: string | null; phone?: string | null; also?: string[]; exclude?: string | null },
 ): Promise<{ ok: true; sources: ConvertSource[] } | { ok: false; reason: string }> {
@@ -316,13 +288,6 @@ const sourceOf = (m: OrderMoney, row: Row | null): ConvertSource => ({
   remainingSen: m.remainingSen, bookedSen: m.bookedSen, movableSen: m.movableSen, keepSen: m.keepSen,
 });
 
-/**
- * Every order of the company still holding money it may refund or move —
- * Finance's list when `cancelledOnly` (cancelled orders whose money has to
- * go somewhere), any status for the Sales Orders list's bar and the New SO
- * page; narrowed to one customer's by phone for a page that has no order yet
- * (the New SO page picking "Convert from another SO"; docs/bugs/0931).
- */
 export async function ordersWithMoney(sb: Db, companyId: number, p: { phone?: string | null; cancelledOnly: boolean }): Promise<{ ok: true; rows: ConvertSource[] } | { ok: false; reason: string }> {
   let q = sb.from('mfg_sales_orders').select('doc_no, debtor_name, updated_at, status').eq('company_id', companyId);
   if (p.cancelledOnly) q = q.eq('status', 'CANCELLED');
@@ -340,13 +305,6 @@ export async function ordersWithMoney(sb: Db, companyId: number, p: { phone?: st
   return { ok: true, rows: rows.filter((x) => x.remainingSen > 0) };
 }
 
-/**
- * After a converted row is booked: the paper. The moved amount comes off the
- * cancelled order's deposit invoices by credit note (oldest first, keyed on
- * this row — a retry finds its notes), and the new order gets its own
- * deposit invoice dated the day of the move. Each half decides for itself
- * whether the company's switch is on; neither blocks the row.
- */
 export async function afterConvertedRowBooked(sb: Db, row: Row, where: string): Promise<void> {
   const id = String(row.id ?? '');
   const toDocNo = String(row.so_doc_no ?? '');
@@ -374,8 +332,6 @@ export async function afterConvertedRowBooked(sb: Db, row: Row, where: string): 
   }
 }
 
-/** After a converted row is deleted: the notes its move raised are cancelled
-    by contra (the invoice on the new order is cancelled by the payment hook). */
 export async function afterConvertedRowRemoved(sb: Db, p: { paymentId: string; companyId: number | null; actor: string | null }): Promise<void> {
   if (p.companyId == null) return;
   try {
@@ -386,9 +342,6 @@ export async function afterConvertedRowRemoved(sb: Db, p: { paymentId: string; c
   }
 }
 
-/** The body the voucher core takes for a refund raised from the order's
-    money panel: the customer as payee, the company's default bank as Paid
-    From (Finance changes it in Draft), the amount, the request's note. */
 export async function refundDraftBody(sb: Db, companyId: number, money: OrderMoney, amountSen: number, note: string | null, requestedBy: string | null): Promise<Record<string, unknown>> {
   const roles = await resolveRoles(sb, companyId);
   return {

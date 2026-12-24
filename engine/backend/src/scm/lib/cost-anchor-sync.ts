@@ -29,39 +29,28 @@
 //          the authoritative product cost.
 // ─────────────────────────────────────────────────────────────────────────
 
-/** Category as stored on mfg_products (uppercased before calling). */
 export type AnchorCategory = 'MATTRESS' | 'ACCESSORY' | 'SERVICE' | 'BEDFRAME' | 'SOFA' | string;
 
-/** Minimal binding cost shape this helper reads/writes. */
 export type BindingCost = {
   category: AnchorCategory | null;
   unit_price_sen: number | null;
-  price_matrix: unknown; // JSONB — { P1,P2 } (bedframe) | { h:{P1,P2,P3} } (sofa) | null
+  price_matrix: unknown;
 };
 
-/** One row of the product's SOFA cost grid (mfg_products.seat_height_prices,
- *  JSONB). `priceSen` is the COST side (the selling side, sellingPriceSen, is
- *  deliberately NOT read here — cost sync only). A row with no `priceSen`
- *  (selling-only) carries no cost and is skipped, never mirrored as a 0. */
 export type ProductSeatCost = {
   height: string;
   tier?: 'PRICE_1' | 'PRICE_2' | 'PRICE_3' | null;
   priceSen?: number | null;
 };
 
-/** Minimal product cost shape this helper reads/writes (sen). */
 export type ProductCost = {
   base_price_sen: number | null;
   price1_sen: number | null;
-  /** SOFA per-(height,tier) COST grid — the authoritative source for the sofa
-   *  binding's price_matrix. Absent/empty for non-sofa categories. */
   seat_height_prices?: ProductSeatCost[] | null;
 };
 
-/** Patch to apply to the mfg_products row (only the keys that changed). */
 export type ProductPatch = Partial<Pick<ProductCost, 'base_price_sen' | 'price1_sen'>>;
 
-/** Patch to apply to the binding row (only the keys that changed). */
 export type BindingPatch = {
   unit_price_sen?: number;
   price_matrix?: Record<string, unknown>;
@@ -71,10 +60,6 @@ export type SyncResult<P> =
   | { skipped: true; reason: string; patch?: undefined }
   | { skipped: false; patch: P };
 
-/** Which cost "lane" a binding uses, derived from its category. SOFA is its
- *  own lane purely so it can be skipped; everything that isn't BEDFRAME/SOFA
- *  falls back to the FLAT unit_price lane (matches validatePriceMatrix, where
- *  only BEDFRAME + SOFA carry a matrix and the rest use unit_price_sen). */
 function laneFor(category: AnchorCategory | null): 'FLAT' | 'BEDFRAME' | 'SOFA' {
   const cat = (category ?? '').toUpperCase();
   if (cat === 'SOFA') return 'SOFA';
@@ -82,23 +67,18 @@ function laneFor(category: AnchorCategory | null): 'FLAT' | 'BEDFRAME' | 'SOFA' 
   return 'FLAT';
 }
 
-/** Coerce a JSONB cell to a finite non-negative integer, or null. */
 function asCent(v: unknown): number | null {
   if (v === null || v === undefined || v === '') return null;
   const n = typeof v === 'number' ? v : Number(v);
   return Number.isFinite(n) && n >= 0 ? Math.round(n) : null;
 }
 
-/** Coerce a sen value (from a product row / patch) to int, or null. */
 function asSen(v: number | null | undefined): number | null {
   if (v === null || v === undefined) return null;
   const n = Number(v);
   return Number.isFinite(n) ? Math.round(n) : null;
 }
 
-/* ── binding cost → product cost ──────────────────────────────────────────
-   Called after a binding's cost is written (suppliers.ts PATCH). Returns the
-   mfg_products patch to mirror, or { skipped } for SOFA / no-op. */
 export function bindingToProductPatch(binding: BindingCost): SyncResult<ProductPatch> {
   const lane = laneFor(binding.category);
 
@@ -130,16 +110,9 @@ export function bindingToProductPatch(binding: BindingCost): SyncResult<ProductP
     return { skipped: false, patch };
   }
 
-  // FLAT — 1:1 unit_price_sen → base_price_sen. price1 untouched (flat
-  // categories have no PRICE_1 lane on the binding side).
   return { skipped: false, patch: { base_price_sen: asCent(binding.unit_price_sen) } };
 }
 
-/* ── product cost → binding cost ──────────────────────────────────────────
-   Called after a product's cost is written (mfg-products.ts PATCH). Needs the
-   binding's CURRENT price_matrix so the bedframe path can merge P1/P2 onto the
-   existing object (preserving any unrelated keys). Returns the binding patch
-   to mirror, or { skipped } for SOFA / no-op. */
 export function productToBindingPatch(
   product: ProductCost,
   binding: Pick<BindingCost, 'category' | 'price_matrix'>,
@@ -147,11 +120,6 @@ export function productToBindingPatch(
   const lane = laneFor(binding.category);
 
   if (lane === 'SOFA') {
-    // ONE-WAY product→binding (owner 2026-07-20: the product record is the boss
-    // for sofa cost). The product's seat_height_prices is a per-(height,tier)
-    // COST grid — the SAME information the binding stores as price_matrix
-    // { "<height>": {P1,P2,P3} } — so mirror it across as a shape transform.
-    // Only the COST side (priceSen) is read; sellingPriceSen is never touched.
     const rows = Array.isArray(product.seat_height_prices) ? product.seat_height_prices : [];
     const matrix: Record<string, { P1?: number; P2?: number; P3?: number }> = {};
     for (const r of rows) {
@@ -187,14 +155,10 @@ export function productToBindingPatch(
     const next: Record<string, unknown> = { ...prev };
     const p2 = asSen(product.base_price_sen);
     const p1 = asSen(product.price1_sen);
-    // Write set cells; strip a cell whose product side is null so the matrix
-    // doesn't accumulate nulls (matches the UI's sparse-matrix convention).
     if (p2 === null) delete next.P2; else next.P2 = p2;
     if (p1 === null) delete next.P1; else next.P1 = p1;
     return { skipped: false, patch: { price_matrix: next } };
   }
 
-  // FLAT — 1:1 base_price_sen → unit_price_sen. unit_price_sen is NOT NULL
-  // (default 0) on the binding, so a null product cost maps to 0.
   return { skipped: false, patch: { unit_price_sen: asSen(product.base_price_sen) ?? 0 } };
 }

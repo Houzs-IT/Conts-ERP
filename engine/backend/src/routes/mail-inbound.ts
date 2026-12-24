@@ -18,8 +18,6 @@ import { checkRateLimit, clientIp } from "../middleware/rateLimit";
 
 const app = new Hono<{ Bindings: Env }>();
 
-// The inbound worker (like Houzs mail-sync) caps attachments at 15 MB a message; base64 adds a third, plus the
-// bodies. Anything larger did not come from it.
 export const MAX_INBOUND_BYTES = 25 * 1024 * 1024;
 
 // Length-independent constant-time string compare. Returns false fast on a
@@ -34,7 +32,6 @@ function timingSafeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
-// POST /api/mail-center/inbound — ingest one inbound email.
 app.post("/", async (c) => {
   const secret = c.env.MAIL_INBOUND_SECRET ?? "";
   // Gate: refuse until a real secret is configured. >= 16 chars so a short or

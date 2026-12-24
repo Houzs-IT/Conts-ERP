@@ -1,20 +1,3 @@
-/* The plan-tile remove control — the phone half of the owner's 2026-08-24
- * complaint ("display floorplan i cant remove existing file using mobile").
- *
- * Three properties this pins, each of which the tile would look correct
- * without:
- *
- *   1. The x actually calls DELETE on the checklist-attachment endpoint the
- *      tasklist chip and the stock-transfer row already use, and reloads. A
- *      chip that renders and deletes nothing is indistinguishable from a
- *      working one until someone reopens the event.
- *   2. The click does NOT bubble. The whole tile is a role="button" that opens
- *      the lightbox, so a chip without stopPropagation removes the file AND
- *      opens the viewer — or, if the confirm is declined, only opens the viewer
- *      while the user believes they cancelled a delete.
- *   3. A refusal REACHES the operator. CLAUDE.md: "a failure that reaches
- *      nobody is worse than a crash".
- */
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -40,8 +23,6 @@ beforeEach(() => {
   tileTap.mockReset();
 });
 
-/** The chips as they are actually mounted: inside the tile that opens the
- *  lightbox on tap. */
 function mount(confirm?: (o: { title: string }) => Promise<boolean>) {
   return render(
     <div role="button" tabIndex={0} onClick={tileTap}>
@@ -98,7 +79,6 @@ describe("PlanFileChips", () => {
     await waitFor(() => expect(notify).toHaveBeenCalled());
     expect(notify.mock.calls[0][0]).toMatchObject({ title: "Remove failed", tone: "error" });
     expect(reload).not.toHaveBeenCalled();
-    // Busy must be released, or the whole card stays disabled after one failure.
     expect(setBusy).toHaveBeenLastCalledWith(false);
   });
 });

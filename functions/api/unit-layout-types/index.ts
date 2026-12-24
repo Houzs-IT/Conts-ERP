@@ -3,8 +3,6 @@ import { requireSession } from '../../_lib/auth';
 import { maySee } from '../../_lib/access';
 import { layoutTypes, layoutTypesReady, layoutKeyOf } from '../../_lib/layoutTypes';
 
-/** GET /api/unit-layout-types — the unit Type list, hidden types too (staff sheet UNIT, 26 Oct 2026). `ready` is false
- *  before migration 0161: the fixed list is returned and it cannot be changed. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -12,7 +10,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   return json({ ready: await layoutTypesReady(env), mayEdit: !!session.manage, data: await layoutTypes(env) });
 };
 
-/** POST /api/unit-layout-types { label } — a new Type, listed before Other. It gets its own row in the cleaning price grid. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

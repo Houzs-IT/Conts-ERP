@@ -1,9 +1,3 @@
-/* SLA per project step (owner, 16 Oct 2026; engine services/renovation/stepSla.ts, migration 0121).
-   - StepSlaLine: under the step bar, the current step's days in step against the days allowed, red "Overdue by N
-     days" when over, and "edit" for this project's own days.
-   - StepSlaDialog: this project's days per step; blank = no SLA, "use default" goes back to Project Maintenance's.
-   - SlaDefaultsManager: Project Maintenance, the default days per step (blank = no SLA). */
-
 import { useState } from "react";
 import { Timer } from "lucide-react";
 import { Button } from "../../../components/Button";
@@ -13,11 +7,9 @@ import { simpleApi, type FlowStepKey, type FlowStepRow, type StepSlaView } from 
 import { errorText, shortDate } from "./renovationModel";
 import { Dialog } from "./renovationUi";
 
-/* inputClass is full width (and cn does not merge classes), so the days box has its own. */
 const dayInput = "w-24 shrink-0 rounded-md border border-border bg-surface px-3 py-2 text-sm";
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
-/** "12 days in Design · SLA 14 days", "Overdue by 5 days", or nothing to say. Pure, for the line and its test. */
 export function slaText(sla: Pick<StepSlaView, "daysIn" | "days" | "overdueBy">, stepLabel: string): { main: string; overdue: string | null } {
   const inStep = sla.daysIn != null ? `${plural(sla.daysIn, "day")} in ${stepLabel}` : `In ${stepLabel}`;
   const allowed = sla.days != null ? `SLA ${plural(sla.days, "day")}` : "No SLA";
@@ -96,7 +88,6 @@ function StepSlaDialog({ projectId, sla, onClose, onSaved }: { projectId: number
   );
 }
 
-/** Project Maintenance: the default days per step. Saved per row; every change is audited on the server. */
 export function SlaDefaultsManager() {
   const q = useQuery(["renovation", "flow-steps"], () => simpleApi.flowSteps());
   const [error, setError] = useState<string | null>(null);

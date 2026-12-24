@@ -1,12 +1,8 @@
 import { useState } from 'react';
 import { cx } from '../../lib/design-tokens';
 
-/** Charts for the unit P&L report (plan docs/superpowers/plans/2026-10-28-unit-pnl.md): plain SVG, colours from the
- *  theme's CSS variables so both themes work. Values in sen. */
-
 export interface TrendPoint { key: string; label: string; a: number; b: number }
 
-/** Two bars per month (layer one and layer two) around a zero line; losses drop below it in the danger colour. */
 export function TwoLayerTrend({ points, aLabel, bLabel, format, height = 220 }: {
   points: TrendPoint[]; aLabel: string; bLabel: string; format: (sen: number) => string; height?: number;
 }) {
@@ -60,11 +56,9 @@ export function TwoLayerTrend({ points, aLabel, bLabel, format, height = 220 }: 
 
 export interface ShareSeries { key: string; label: string; color: string }
 
-/** Each month's costs as stacked shares of the guest total (percent), one colour per cost line. */
 export function CostShare({ months, series, share }: {
   months: { key: string; label: string }[]; series: ShareSeries[]; share: (month: string, series: string) => number | null;
 }) {
-  // A negative share (service fees below zero) is not drawn and does not count towards the bar.
   const totals = months.map(m => series.reduce((n, s) => n + Math.max(0, share(m.key, s.key) ?? 0), 0));
   const top = Math.max(10, Math.ceil(Math.max(0, ...totals) / 10) * 10);
   return (

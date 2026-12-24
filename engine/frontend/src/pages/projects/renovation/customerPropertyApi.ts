@@ -1,7 +1,3 @@
-/* Calls for the customer + property block (migration 0112).
-   SO side: /api/scm/renovation-so-info (engine/backend/src/scm/routes/renovation-so-info.ts),
-   read with Sales Orders access. Project side: /api/renovation (routes/renovationProperty.ts). */
-
 import { useQuery } from "@tanstack/react-query";
 import { authedFetch } from "../../../vendor/scm/lib/authed-fetch";
 import { api } from "../../../api/client";
@@ -11,8 +7,6 @@ const SO = "/renovation-so-info";
 
 export interface SoInfoLists extends PropertyLists { renovationMode: boolean }
 
-/** The SO form's switch: renovation mode with migration 0112 applied gives the
-    renovation form; anything else (or a failed read) keeps Houzs's form. */
 export function useSoInfoLists() {
   return useQuery({
     queryKey: ["reno", "so-info", "lists"],
@@ -22,7 +16,6 @@ export function useSoInfoLists() {
   });
 }
 
-/** An SO's rooms (list + each line's room) for the read-only page and the print; off when `enabled` is false. */
 export function useSoRooms(docNo: string | null | undefined, enabled: boolean) {
   return useQuery({
     queryKey: ["reno", "so-info", "so", docNo ?? ""],
@@ -35,7 +28,6 @@ export function useSoRooms(docNo: string | null | undefined, enabled: boolean) {
 export const soInfoApi = {
   projects: (q: string) => authedFetch<{ data: ProjectShared[] }>(`${SO}/projects?q=${encodeURIComponent(q)}`),
   project: (id: number) => authedFetch<{ project: ProjectShared }>(`${SO}/projects/${id}`),
-  /** An existing SO's order information (the form's value) and its project. */
   so: (docNo: string) => authedFetch<{ soKind?: string | null; brand?: { id: number | null; name: string | null }; info: CustomerPropertyValue; project: ProjectShared | null; roomSections: string[]; itemRooms: Record<string, string> }>(`${SO}/so/${encodeURIComponent(docNo)}`),
   saveBrand: (docNo: string, brandId: number) =>
     authedFetch<{ ok: true; brandId: number; name: string }>(`${SO}/${encodeURIComponent(docNo)}/brand`, { method: "PUT", body: JSON.stringify({ brandId }) }),
@@ -57,7 +49,6 @@ export const projectInfoApi = {
     api.patch<{ ok: true }>(`/api/renovation/layouts/${id}`, b),
 };
 
-/** The server's sentence for a refused save: its problems list, else its message. */
 export function soInfoErrorText(e: unknown): string {
   const err = e as { message?: string; body?: string } | null;
   try {

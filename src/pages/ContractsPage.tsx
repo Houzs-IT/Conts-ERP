@@ -41,12 +41,11 @@ interface Contract {
   unitCount?: number;
   model: FeeModel;
   managementFeePct: number;
-  grrAmount: number; // integer sen, per month
+  grrAmount: number;
   startsOn: string;
   renewsOn: string | null;
   endsOn?: string | null;
   offerLetter: string | null;
-  /** The staff's short code (PS, PS GRR, ...) and the units this record is in force on (0125). */
   contractCode?: ContractCode; units?: { id: string; label: string; purpose?: UnitPurpose }[]; termsLabel?: string;
 }
 interface Payload { data: Contract[]; generatedAt: string }
@@ -61,13 +60,10 @@ const FALLBACK: Payload = {
   ],
 };
 
-/** A contract within this many days of its end date is flagged for a renewal conversation (staff, 17 Oct 2026: 90). */
 const ENDING_WINDOW_DAYS = 90;
-/** The stored-status key for each contract state (lib/status.ts, entity contract). */
 const STATE_KEY: Record<ContractState, string> = { Active: 'active', 'Ending soon': 'ending_soon', Ended: 'ended' };
 
 const DAY = 86_400_000;
-/** The date the agreement stops: its end date, else its renewal date. */
 const expiryOf = (c: Contract) => c.endsOn ?? c.renewsOn ?? null;
 const daysUntil = (iso: string | null): number | null => {
   if (!iso) return null;
@@ -83,7 +79,6 @@ const stateOf = (c: Contract): ContractState => {
 };
 const feeLabel = (c: Contract) => c.termsLabel ?? (
   c.model === 'grr' ? `GRR ${rm(c.grrAmount)}/mo` : `${c.managementFeePct}% operator share`);
-/** The purpose of the units the contract is in force on: one word when they agree, "Mixed" when not, null when none. */
 const purposeOf = (c: Contract): UnitPurpose | 'mixed' | null => {
   const set = new Set((c.units ?? []).map(u => u.purpose ?? 'rental'));
   return set.size === 0 ? null : set.size > 1 ? 'mixed' : [...set][0];
@@ -115,7 +110,6 @@ export default function ContractsPage() {
   const canEditUnits = mayEditUnits(user);
   const [savingPurpose, setSavingPurpose] = useState<string | null>(null);
 
-  /** Sets the purpose of every unit the contract is in force on. A unit on the channels is refused by the server. */
   async function setPurpose(c: Contract, purpose: UnitPurpose): Promise<void> {
     const todo = (c.units ?? []).filter(u => (u.purpose ?? 'rental') !== purpose);
     if (!todo.length) return;
@@ -157,7 +151,6 @@ export default function ContractsPage() {
       if (model && (r.contractCode ?? (r.model === 'grr' ? 'GRR' : 'PS')) !== model) return false;
       return !q || r.ownerName.toLowerCase().includes(q) || r.unitsLabel.toLowerCase().includes(q);
     });
-    // Until someone sorts by a column: the next to end first, open-ended after, the ones already ended last (latest first).
     const rank = (r: Contract) => {
       const d = daysUntil(expiryOf(r));
       return d === null ? [1, 0] : d < 0 ? [2, -d] : [0, d];
@@ -209,10 +202,8 @@ export default function ContractsPage() {
     );
   };
 
-  // A tap or Enter on a control inside a row must not also open the owner (the row's own click).
   const keepInRow = { onClick: (e: { stopPropagation: () => void }) => e.stopPropagation(), onKeyDown: (e: { stopPropagation: () => void }) => e.stopPropagation() };
   const openTerms = (r: Contract) => setModal((r.units?.length ?? 0) > 0 ? { mode: 'terms', contract: r } : { mode: 'edit', id: r.id });
-  /** The purpose dropdown (plain text for those who cannot edit units); `md` on phone cards for a full-size tap target. */
   const purposeControl = (r: Contract, size: 'sm' | 'md' = 'sm') => {
     const p = purposeOf(r);
     if (!p) return <span className="text-copy text-muted-ink">—</span>;
@@ -251,7 +242,6 @@ export default function ContractsPage() {
     { key: 'started', label: 'Started', type: 'date', value: r => r.startsOn, width: 110 },
     { key: 'ends', label: 'Ends', type: 'date', value: r => expiryOf(r), width: 140, title: 'The end date, or the renewal date when no end date is recorded.',
       render: r => <EndsCell r={r} /> },
-    // What the contract's units are for (staff, 4 Nov 2026: changed here, next to the package, not on the unit).
     { key: 'purpose', label: 'Purpose', value: r => purposeLabel(r), width: 140, title: 'Rental units are sold on the channels; showroom and warehouse units never are.',
       filter: { kind: 'select', options: [...PURPOSES.map(p => ({ value: p.label, label: p.label })), { value: 'Mixed', label: 'Mixed' }] },
       render: r => purposeControl(r) },
@@ -269,8 +259,6 @@ export default function ContractsPage() {
           </button>
         )}
         <button
-          // A contract in force on units opens the unit's own contract editor (package, terms, dates); the older form is
-          // left for records not on any unit.
           onClick={e => { e.stopPropagation(); openTerms(r); }}
           aria-label={`Edit contract for ${personName(r.ownerName)}`}
           className="grid place-items-center w-9 h-9 rounded-control bg-card border border-solid border-line cursor-pointer text-muted-ink"
@@ -290,7 +278,6 @@ export default function ContractsPage() {
         primary={<Button size="sm" variant="primary" icon={<Icon name="Plus" size="sm" />} onClick={() => setModal({ mode: 'add' })}>Add contract</Button>}
       />
 
-      {/* Contract states as four tiles: each is the count and the filter. "Ending soon" carries the next names. */}
       <StatRow cols={4}>
         {([
           { key: 'all', label: 'All contracts', hint: 'Management agreements', tone: undefined },
@@ -345,7 +332,6 @@ export default function ContractsPage() {
                 <span className="text-meta font-medium inline-flex items-center gap-1.5"><CodeBadge code={r.contractCode} types={types} size="sm" />{feeLabel(r)}</span>
                 <EndsCell r={r} />
               </span>
-              {/* Phones have no Purpose column or pencil: the same two actions, on the card. */}
               {purposeOf(r) && (
                 <span className="flex items-center gap-2 w-full pt-2">
                   <span className="flex-1 min-w-0">{purposeControl(r, 'md')}</span>
@@ -368,14 +354,12 @@ export default function ContractsPage() {
   );
 }
 
-/* ---------- form modal ---------- */
 function Modal({ title, sub, onClose, onSubmit, submitLabel, canSubmit, children }: {
   title: string; sub?: string; onClose: () => void; onSubmit: () => void; submitLabel: string; canSubmit: boolean; children: ReactNode;
 }) {
   return <FormModal title={title} sub={sub} onClose={onClose} onSubmit={onSubmit} submitLabel={submitLabel} canSubmit={canSubmit}>{children}</FormModal>;
 }
 
-/** Placeholder upload — records the chosen filename locally; the real upload lands with the backend. */
 function OfferLetterField({ value, onChange }: { value: string | null; onChange: (name: string | null) => void }) {
   return (
     <div className="flex flex-col gap-[7px]">
@@ -448,8 +432,6 @@ function ContractModal({ existing, onClose, onSubmit }: { existing?: Contract; o
   );
 }
 
-/** The unit's Contract tab in a side drawer, so the package and terms are changed from the Contracts list. A contract
- *  in force on several units is changed one unit at a time, as on the unit (the server gives that unit its own copy). */
 function ContractDrawer({ contract, canEdit, onClose, onSaved }: { contract: Contract; canEdit: boolean; onClose: () => void; onSaved: () => void }) {
   const units = contract.units ?? [];
   const [unitId, setUnitId] = useState(units[0]?.id ?? '');
@@ -474,7 +456,6 @@ function ContractDrawer({ contract, canEdit, onClose, onSaved }: { contract: Con
   );
 }
 
-/** Extend from the Contracts list: the unit is picked first when the contract (or the page) covers several. */
 function ExtendFromList({ contract, rows, onClose, onSaved }: { contract: Contract | null; rows: Contract[]; onClose: () => void; onSaved: () => void }) {
   const types = useContractTypes();
   const choices = (contract ? [contract] : rows).flatMap(c => (c.units ?? []).map(u => ({ unit: u, c })));

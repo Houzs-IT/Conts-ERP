@@ -1,14 +1,3 @@
-/* Amendment queues open with what still needs an action on top (staff request,
-   2026-09-14): Requested, then Approved, then Rejected, newest first inside
-   each. Before this the SO and PO queues opened in fetch order (newest first,
-   so a week-old Requested row sat under a page of Approved ones) and clicking
-   Status sorted the bucket NAMES A-Z, which put Approved above Requested.
-
-   One order, owned by status-pill.ts beside the buckets it ranks, read by the
-   desktop grids (as DataGrid's defaultSort + the Status column's sortFn) and
-   by the two phone queues. Each surface is rendered here, not just the helper,
-   because the bug was a surface that never asked for an order at all. */
-
 import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, test, vi } from 'vitest';
@@ -20,9 +9,6 @@ const row = (id: string, status: string, createdAt: string): Row => ({
   requested_by: null, created_at: createdAt, updated_at: null, lane: 'LINES',
 });
 
-/* Fetch order = newest first, exactly what both list endpoints return. The
-   granular SO statuses are in here on purpose: SUPPLIER_PENDING is a Requested
-   row, SENT and SO_APPROVED are Approved rows. */
 const SO_ROWS: Row[] = [
   row('a', 'SENT', '2026-09-10T08:00:00Z'),
   row('b', 'REJECTED', '2026-09-09T08:00:00Z'),
@@ -41,10 +27,6 @@ vi.mock('../../vendor/scm/lib/so-amendment-queries', () => ({
 vi.mock('../../vendor/scm/lib/po-amendment-queries', () => ({
   usePoAmendments: () => ({ data: { amendments: poRows }, isLoading: false, error: null }),
 }));
-/* The queue also lists CANCELLATION requests since owner 2026-09-24. This file
-   is about the amendment rows, so the cancellation half is stubbed empty — and
-   its hooks are stubbed rather than provided, because they want a QueryClient,
-   an AuthProvider and a ConfirmProvider this render deliberately does without. */
 vi.mock('../../vendor/scm/lib/document-cancel-queries', async (orig) => ({
   ...(await orig<typeof import('../../vendor/scm/lib/document-cancel-queries')>()),
   useCancelRequests: () => ({ data: { requests: [] }, isLoading: false, error: null }),
@@ -106,15 +88,12 @@ describe('desktop SO amendment queue', () => {
     expect(ids.map(bucketOf)).toEqual([0, 0, 1, 1, 2, 2]);
   });
 
-  /* The owner's screen on 2026-09-14: the Status header read "↓", a sort clicked
-     on an earlier visit and remembered by the browser, so Requested sat at the
-     BOTTOM of "All" even though the queue's own order puts it on top. */
   test('a Status sort left from an earlier visit does not decide the order the next time it opens', () => {
     const bucketOf = (id: string) => ({ a: 1, b: 2, c: 1, d: 0, e: 0, f: 2 } as Record<string, number>)[id];
     const first = render(<MemoryRouter><Amendments /></MemoryRouter>);
     const status = screen.getByRole('columnheader', { name: /^Status/ });
-    fireEvent.click(status); // ascending
-    fireEvent.click(status); // descending: Requested at the bottom for THIS visit
+    fireEvent.click(status);
+    fireEvent.click(status);
     expect(gridIds(first.container, 'SO').map(bucketOf)).toEqual([2, 2, 1, 1, 0, 0]);
     first.unmount();
     const { container } = render(<MemoryRouter><Amendments /></MemoryRouter>);
@@ -145,8 +124,8 @@ describe('desktop PO amendment queue', () => {
     ];
     const first = render(<MemoryRouter><PoAmendments /></MemoryRouter>);
     const created = screen.getByRole('columnheader', { name: /^Created/ });
-    fireEvent.click(created); // oldest first
-    fireEvent.click(created); // newest first: the Rejected row leads this visit
+    fireEvent.click(created);
+    fireEvent.click(created);
     expect(gridIds(first.container, 'PO')[0]).toBe('r');
     first.unmount();
     const { container } = render(<MemoryRouter><PoAmendments /></MemoryRouter>);

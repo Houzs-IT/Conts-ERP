@@ -1,14 +1,8 @@
-/** Mirrors tokens.css. Every value here has a --color-* / --text-* twin.
- *  Components read from this object; nothing hard-codes a brand hex. */
-
 export const color = {
   goldTint: 'var(--color-gold-tint, #F9F6EF)', goldSoft: 'var(--color-gold-soft, #F3ECDF)', gold200: '#EADCBD', gold300: '#DDC597',
   gold: '#C8A46A', goldInk: 'var(--color-gold-ink, #87612A)',
-  /** Conts DS v2: the black slab is a touch green. */
   black: '#141413', charcoal: '#262624', basalt700: '#1E1E1C',
-  /** Conts grey: the one primary action per page. Follows the theme. */
   primary: 'var(--color-primary, #3D3B37)', primaryHover: 'var(--color-primary-hover, #2B2A27)', primarySoft: 'var(--color-primary-soft, #E8E4DA)', onPrimary: 'var(--color-on-primary, #FFFFFF)',
-  /** A strong fill and its text: black with white in light mode, lifted to warm charcoal in dark (theme-dark.css), where plain black vanishes on the cards. */
   fillStrong: 'var(--color-fill-strong, #151515)', onFillStrong: 'var(--color-on-fill-strong, #FFFFFF)', fillRing: 'var(--color-fill-ring, transparent)',
   dim: '#8F8A82', onDark: '#D9D4CB',
   page: 'var(--color-page, #F1EEE6)', card: 'var(--color-card, #FFFFFF)', muted: 'var(--color-muted, #F8F6F1)', sunken: 'var(--color-sunken, #E9E4D9)',
@@ -16,8 +10,6 @@ export const color = {
   ink: 'var(--color-ink, #141412)', inkSecondary: 'var(--color-ink-2, #3D3B37)', textMuted: 'var(--color-muted-ink, #5E5A52)', faint: 'var(--color-faint, #6A665E)',
 } as const;
 
-/** bg / fg / line. fg is AA on bg; line is for dots, borders, fills.
- *  The brand guide's base hexes fail AA as badge text — they live on `line`. */
 export const tone = {
   success:  { bg: '#E3F1E8', fg: '#276B46', line: '#2F7D52' },
   warning:  { bg: '#F6EBD5', fg: '#8A5A12', line: '#C98A1E' },
@@ -26,8 +18,6 @@ export const tone = {
   neutral:  { bg: '#F4F6F3', fg: '#5C6155', line: '#C2C6BD' },
 } as const;
 
-/** label, fill, borderStyle, tint, ink, glyph, markInk.
- *  markInk is per channel: white on gold is 2.34:1 and on coral 3.05:1 — both fail. */
 export const channel = {
   airbnb:            { label: 'Airbnb',      fill: '#FF5A5F', border: 'solid',  tint: '#FFF0F0', ink: '#B3383C', glyph: 'A',  markInk: '#151515' },
   booking_com:       { label: 'Booking.com', fill: '#003B95', border: 'solid',  tint: '#EAF0FA', ink: '#003B95', glyph: 'B',  markInk: '#FFFFFF' },
@@ -42,9 +32,6 @@ export const font = {
   mono: '"IBM Plex Mono", ui-monospace, monospace',
 } as const;
 
-/** No authored size below 11px. */
-/** The six-step UI scale (caption 11, meta 12, copy 13, heading 15, title 19, headline 26), the same values as
- *  the text-caption ... text-headline utilities in src/styles/tokens.css. The older names map onto it. */
 export const text = {
   caption: 11, meta: 12, copy: 13, heading: 15, title: 19, headline: 26,
   display: 40, pageTitle: 26, section: 19, cardTitle: 15,
@@ -52,11 +39,9 @@ export const text = {
 } as const;
 
 export const space = { 1: 4, 2: 8, 3: 12, 4: 16, 5: 20, 6: 24, 8: 32, 10: 40, 12: 48 } as const;
-/** Conts DS v2: 10px controls, 14px cards, 16px dialogs. */
 export const radius = { xs: 4, sm: 6, control: 10, card: 14, dialog: 16, pill: 999 } as const;
 
 export const shadow = {
-  // Conts DS v2: the stone shadow under white cards on the darker canvas. Read from the tokens, so dark mode has its own.
   card: 'var(--shadow-card)',
   raised: 'var(--shadow-raised)',
   dropdown: 'var(--shadow-dropdown)',
@@ -74,11 +59,8 @@ export const shell = {
   navItem: 34, navItemL3: 30,
 } as const;
 
-/** The faint 44px grid and the soft wash the designs lay over the colour glows (the engine's Beta pages draw the same). */
 const dcGrid = 'linear-gradient(rgba(47,107,255,.07) 1px,transparent 1px) 0 0/44px 44px,linear-gradient(90deg,rgba(47,107,255,.07) 1px,transparent 1px) 0 0/44px 44px';
 
-/** Dream Crafter's glass sidebar, from the Project Workspace designs: v10 "Vision" (light) and v13 "Night Glass" (dark).
- *  Only the Dream Crafter side of the sidebar uses these (Sidebar.tsx, PLAN-dc-sidebar.md). */
 export const dcGlass = {
   light: {
     backdrop: 'linear-gradient(118deg,rgba(255,255,255,0) 58%,rgba(255,248,226,.85) 66%,rgba(255,255,255,0) 76%),'
@@ -87,7 +69,6 @@ export const dcGlass = {
       + 'radial-gradient(46% 46% at 40% 100%,#CBD3FA 0%,rgba(236,227,207,0) 72%),'
       + 'linear-gradient(160deg,#E6ECEA 0%,#ECEEF3 50%,#DDE2EC 100%)',
     ink: '#111216', text: '#4A4A4A', muted: '#5A5A5A', faint: '#5A5A5A', surface: '#FFFFFF', accent: '#3D5AFE',
-    /** The page the Beta screens sit on: grid, wash, then the backdrop. */
     get page() { return `${dcGrid},linear-gradient(180deg,rgba(250,251,253,.30),rgba(236,239,245,.38)),${this.backdrop}`; },
   },
   dark: {
@@ -100,6 +81,5 @@ export const dcGlass = {
   },
 } as const;
 
-/** lucide-react, the dependency already in houzs-erp and hookka-erp. */
 export const iconSize = { sm: 16, nav: 17, base: 20, lg: 24 } as const;
 export const iconStroke = 1.75;

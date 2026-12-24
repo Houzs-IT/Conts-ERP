@@ -1,7 +1,3 @@
-/* The renovation project Timeline (owner, 15 Oct 2026): wire types, the note types and the filter chips.
-   Shapes mirror engine/backend/src/services/renovation/timeline.ts. The look follows the service case
-   timeline (pages/ServiceCases.tsx). */
-
 import { api } from "../../../api/client";
 
 export type TimelineNoteType = "customer" | "design" | "supplier" | "site" | "sales";
@@ -28,7 +24,6 @@ export interface TimelineDoc {
 
 export interface TimelineView { projectId: number; notesReady: boolean; entries: TimelineEntry[] }
 
-/** The labels shown on chips and in the note type picker; rename here. */
 export const CATEGORY_LABEL: Readonly<Record<TimelineCategory, string>> = {
   system: "System",
   customer: "Customer",
@@ -42,11 +37,9 @@ export const CATEGORY_LABEL: Readonly<Record<TimelineCategory, string>> = {
 
 export const NOTE_TYPES: readonly TimelineNoteType[] = ["customer", "design", "supplier", "site", "sales"];
 export const FILTERS: readonly TimelineFilter[] = ["all", "system", ...NOTE_TYPES];
-/** Beta files production and deliveries under their own chips; only its Timeline reads those entries. */
 export const BETA_FILTERS: readonly TimelineFilter[] = ["all", "system", "customer", "design", "supplier", "production", "delivery", "site", "sales"];
 export const NOTE_MAX = 2000;
 
-/** Chip and ring colours per category, matching the service case timeline where the category exists there. */
 export const CHIP_CLASS: Readonly<Record<TimelineCategory, string>> = {
   system: "border border-border-subtle bg-bg text-ink-muted",
   customer: "bg-amber-100 text-amber-800",

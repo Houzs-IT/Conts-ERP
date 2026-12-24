@@ -18,15 +18,6 @@ import { displayName, holdName, phaseOf } from './ReservationBar';
 import type { CalendarBlock as Block, CalendarUnit as Unit } from './types';
 import { go } from '../../lib/go';
 
-/**
- * Phone calendar (owner, Oct 2026 — design "Redesign Mobile", Calendar screen).
- * Step 1: pick a unit from a searchable list. Step 2: that unit's month, Airbnb-style: a 7-day grid, each booking a
- * coloured bar from mid check-in day to mid check-out day, the nightly price on free nights, and the month's
- * occupancy, revenue, ADR and nights booked in a bar at the bottom.
- * Same API as the desktop board (GET /reservations/calendar), the same booking drawer, block wizard and night picker.
- * State lives in the address: ?unit=<id>&month=YYYY-MM (&b=<building> for the list).
- */
-
 interface Payload {
   from: string; to: string; units: Unit[]; blocks: Block[];
   baseRate: Record<string, number>; weekendRate?: Record<string, number | null>; rates?: Record<string, number>;
@@ -41,7 +32,6 @@ const addDays = (iso: string, n: number) => isoOf(parse(iso) + n * DAY);
 const nightsBetween = (a: string, b: string) => Math.round((parse(b) - parse(a)) / DAY);
 const isHold = (b: Block) => b.channel === 'maintenance_block' || b.channel === 'owner_stay';
 const counts = (b: Block) => b.state !== 'inquiry' && b.state !== 'cancelled' && b.state !== 'no_show';
-/** Monday-first weeks, as Malaysian calendars print them. */
 const WEEKDAYS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 
 function monthBounds(ym: string) {
@@ -56,7 +46,6 @@ const shiftMonth = (ym: string, n: number) => {
   return d.toISOString().slice(0, 7);
 };
 
-/** Nights of a stay inside [first, next) and its value pro-rated to them. */
 function inMonth(b: Block, first: string, next: string) {
   const a = b.checkIn > first ? b.checkIn : first;
   const z = b.checkOut < next ? b.checkOut : next;
@@ -72,7 +61,6 @@ function monthStats(unitId: string, blocks: Block[], first: string, next: string
     const r = inMonth(b, first, next);
     if (isHold(b)) held += r.nights; else { booked += r.nights; revenue += r.value; }
   }
-  // Occupancy = occupied available nights / available nights. Holds come out of the available nights.
   const available = Math.max(0, nights - held);
   return { booked, held, available, revenue, occupancy: available ? booked / available : 0, adr: booked ? Math.round(revenue / booked) : 0 };
 }
@@ -106,8 +94,6 @@ export default function UnitMonthCalendar() {
     error={error} reload={reload} onBack={() => set({ unit: null })} onMonth={n => set({ month: shiftMonth(ym, n) })}
     onToday={() => set({ month: null })} />;
 }
-
-/* ---------------------------------------------------------------- step 1: units */
 
 function UnitPicker({ units, blocks, loading, error, reload, ym, first, next, nights, today, building, onBuilding, onMonth, onPick }: {
   units: Unit[]; blocks: Block[]; loading: boolean; error: string | null; reload: () => void;
@@ -179,8 +165,6 @@ function UnitPicker({ units, blocks, loading, error, reload, ym, first, next, ni
   );
 }
 
-/* ---------------------------------------------------------------- step 2: one unit, one month */
-
 function MonthView({ unit, data, ym, first, next, nights, today, error, reload, onBack, onMonth, onToday }: {
   unit: Unit; data: Payload; ym: string; first: string; next: string; nights: number; today: string;
   error: string | null; reload: () => void; onBack: () => void; onMonth: (n: number) => void; onToday: () => void;
@@ -207,7 +191,6 @@ function MonthView({ unit, data, ym, first, next, nights, today, error, reload, 
   };
   const holderOn = (iso: string) => blocks.find(b => counts(b) && b.checkIn <= iso && b.checkOut > iso) ?? null;
 
-  // Weeks, Monday first, padded with the neighbouring months' days.
   const lead = (new Date(parse(first)).getUTCDay() + 6) % 7;
   const gridStart = addDays(first, -lead);
   const weeks = Math.ceil((lead + nights) / 7);
@@ -253,7 +236,6 @@ function MonthView({ unit, data, ym, first, next, nights, today, error, reload, 
         {Array.from({ length: weeks }, (_, w) => {
           const wk = days.slice(w * 7, w * 7 + 7);
           const wStart = wk[0], wNext = addDays(wStart, 7);
-          // Bars run from the middle of check-in day to the middle of check-out day, clipped to this week.
           const bars = blocks.filter(b => b.checkIn < wNext && b.checkOut > wStart).map(b => {
             const s = b.checkIn < wStart ? 0 : nightsBetween(wStart, b.checkIn) + 0.5;
             const e = b.checkOut > addDays(wStart, 6) ? 7 : nightsBetween(wStart, b.checkOut) + 0.5;
@@ -281,7 +263,6 @@ function MonthView({ unit, data, ym, first, next, nights, today, error, reload, 
                 const hold = isHold(b), phase = phaseOf(b, today), dim = phase === 'past' || phase === 'inquiry';
                 const left = (s / 7) * 100, width = ((e - s) / 7) * 100;
                 const r = (on: boolean) => (on ? '0' : '5px');
-                // The same soft-tint bar as the board (Conts DS v2): channel colour at --stay-tint with a 3px edge.
                 const tint = `color-mix(in srgb, ${ch.color} var(--stay-tint, 14%), var(--color-card))`;
                 return (
                   <button key={b.id} type="button" onClick={() => setOpenBlock(b)}
@@ -317,7 +298,6 @@ function MonthView({ unit, data, ym, first, next, nights, today, error, reload, 
         <span>Tap two free nights to book, block or price them.</span>
       </div>
 
-      {/* The month at a glance, fixed above the tab bar. */}
       <div className="fixed left-0 right-0 z-30 bottom-[calc(92px+env(safe-area-inset-bottom))] mx-3 rounded-card bg-card border border-solid border-line shadow-[var(--shadow-raised)] px-4 py-2.5 grid grid-cols-4 gap-2">
         <Stat label="Occupancy" value={`${Math.round(stats.occupancy * 100)}%`} gold={stats.occupancy >= 0.9} />
         <Stat label="Earnings" value={rm(stats.revenue)} />

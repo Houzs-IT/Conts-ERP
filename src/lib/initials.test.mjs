@@ -1,4 +1,3 @@
-// node --test src/lib/initials.test.mjs. Avatar letters (src/lib/format.ts initials).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';

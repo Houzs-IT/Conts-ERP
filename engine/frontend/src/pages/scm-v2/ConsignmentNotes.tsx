@@ -1,16 +1,3 @@
-// Consignment Notes list — DataGrid clone of the Delivery Orders list
-// (MfgDeliveryOrdersList.tsx), which is itself an SO-clone. Same chrome:
-// 4 KPI tiles, shared ColumnFilterBar (quick search + add-a-column filters),
-// status chips, ~visible/hidden column set, right-click context menu,
-// click-to-expand line drill-down, and double-click-to-open. Wired to the
-// consignment-note list hook + the parallel /consignment-notes API.
-//
-// The DO-specific "From Sales Order" toolbar button and the SI / DR convert
-// menu entries are intentionally DROPPED — a consignment note is free-entry.
-//
-// UNIQUE localStorage keys ('pr-g.cn-list.layout.v1' /
-// 'pr-g.cn-list.filters.v1') — never reuse the DO/SO/DR keys.
-
 import { useEffect, useMemo, useState } from 'react';
 import { canViewScmCosting } from "../../auth/salesAccess";
 import type { JSX } from 'react';
@@ -39,7 +26,6 @@ import { PageHeader } from '../../components/Layout';
 import { StatCard } from '../../components/StatCard';
 import { FilterPills } from '../../components/FilterPills';
 
-/* ── Row shape (CN header — mirrors the DO header) ─────────────────────── */
 type CnRow = {
   id: string;
   do_number: string;
@@ -109,7 +95,6 @@ const StatusPill = ({ status }: { status: string }) => (
 
 const deriveBranding = (r: CnRow): string => r.branding ?? '';
 
-/* ── Drilldown — per-line breakdown for one CN, mirrors ExpandedDoLines ─── */
 type CnItem = {
   id: string;
   item_code: string | null;
@@ -320,12 +305,8 @@ export const ConsignmentNotes = () => {
   const [pageSize, setPageSize] = useLocalStorage<number>('scm:perpage:consignment-notes', 50);
   const [page, setPage] = useState(0);
   const [search, setSearch] = useState('');
-  // Debounce the search box so each keystroke doesn't fire a server round-trip.
   const { requestTerm: debouncedSearch } = useDebouncedSearchTerm(search);
 
-  /* Server-side pagination + search (mirrors Suppliers.tsx). Status chip +
-     free-text search drive the SERVER query; reset to page 0 whenever either
-     changes so we never strand the operator on an out-of-range page. */
   useEffect(() => { setPage(0); }, [statusChip, debouncedSearch]);
 
   const { data, isLoading, isFetching, isPlaceholderData, error } = useConsignmentNotesPaged({
@@ -344,10 +325,6 @@ export const ConsignmentNotes = () => {
   });
   const listLoading = isLoading || searchTransition.isSearching;
 
-  /* Server page rows + grand total. Status + search are resolved server-side;
-     the DataGrid's own per-column funnel filters + grouping now operate on the
-     LOADED PAGE only (documented reduction). The KPI tiles below stay FULL-SET
-     via `aggregates`, so page-scoped funnels never distort the headline money. */
   const rows = useMemo<CnRow[]>(() => (data?.deliveryOrders ?? []) as CnRow[], [data]);
   const total = data?.total ?? 0;
 
@@ -357,11 +334,7 @@ export const ConsignmentNotes = () => {
     setSearchParams(next, { replace: true });
   };
 
-  // Row-click multi-select (mirrors the DO / GRN lists) — ticks the row; the
-  // ▸ chevron still drills down via its own stopPropagation handler.
   const [sel, setSel] = useState<Set<string>>(new Set());
-  /* Clear the selection whenever the visible row set shifts (page / status /
-     search) — a lingering selection would act on rows no longer on screen. */
   useEffect(() => { setSel(new Set()); }, [page, statusChip, debouncedSearch]);
 
   /* KPI tiles — FULL-SET via the server `aggregates` (summed over the same
@@ -407,8 +380,6 @@ export const ConsignmentNotes = () => {
       { onError: (e) => notify({ title: 'Failed', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' }) });
   };
 
-  /* KPI tiles are the shared <StatCard/> now (owner 2026-07-26). */
-
   return (
     <div className="space-y-4">
       <PageHeader
@@ -452,13 +423,7 @@ export const ConsignmentNotes = () => {
         )}
       </div>
 
-      {/* Status chips + page-level search. Both drive the SERVER query (the
-          DataGrid's own search is hidden via `hideSearch` so it can't silently
-          filter just the loaded page). SO composition (owner 2026-07-25):
-          chips on their own row, the search on the NEXT row at the LEFT -
-          not squeezed to the right of the chips. */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'flex-start' }}>
-        {/* The SO strip's own FilterPills slab (owner 2026-07-26). */}
         <FilterPills
           options={STATUS_CHIPS.map((s) => ({ value: s as string, label: s === 'all' ? 'All' : STATUS_LABEL[s] ?? s }))}
           value={statusChip}
@@ -546,7 +511,6 @@ export const ConsignmentNotes = () => {
   );
 };
 
-/* ── Columns — mirrors the DO list set, adapted to CN fields. ───────────── */
 const buildColumns = (staffById: Map<string, string>, canFinance: boolean): GridColumn<CnRow>[] => [
   {
     key: 'do_number', label: 'Note No.', width: 150, sortable: true,
@@ -623,7 +587,6 @@ const buildColumns = (staffById: Map<string, string>, canFinance: boolean): Grid
       <span style={{ fontWeight: 700, color: 'var(--c-ink)', fontVariantNumeric: 'tabular-nums' }}>{fmtSen(r.local_total_sen)}</span>
     ),
     searchValue: (r) => fmtSen(r.local_total_sen),
-    /* Export the NUMBER in ringgit so Excel can SUM the column. */
     exportValue: (r) => (r.local_total_sen ?? 0) / 100,
     exportFormat: 'money',
     sortFn: (a, b) => a.local_total_sen - b.local_total_sen,
@@ -646,7 +609,6 @@ const buildColumns = (staffById: Map<string, string>, canFinance: boolean): Grid
     groupValue: (r) => r.status,
     sortFn: (a, b) => (a.status ?? '').localeCompare(b.status ?? ''),
   },
-  /* ── Default-hidden long-tail ── */
   {
     key: 'debtor_code', label: 'Customer Code', width: 120, sortable: true, defaultHidden: true,
     accessor: (r) => r.debtor_code ?? '',
@@ -703,10 +665,6 @@ const buildColumns = (staffById: Map<string, string>, canFinance: boolean): Grid
     accessor: (r) => r.note ?? '',
     searchValue: (r) => r.note ?? '',
   },
-  /* FINANCE columns — DECLARED ONLY for a finance-viewer so the column chooser
-     never lists an always-empty finance column for a non-finance user; the
-     backend also omits these keys from the payload (canViewScmFinance). Same
-     rule + shape as the SO list (#574 / #589). */
   ...(canFinance
     ? ([
         {

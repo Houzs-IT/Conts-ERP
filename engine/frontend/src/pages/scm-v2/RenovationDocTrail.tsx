@@ -1,7 +1,3 @@
-/* One order's chain at a glance (owner, 7 Nov 2026): every document of a renovation order shows where the goods are, from
-   the sales order through PO, production and GR to the DO, with the arrival or finish date. Nothing shows on a Houzs order.
-   27 Nov 2026: one column per stage; several POs or production orders fold into a count and open as a list. */
-
 import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactElement } from "react";
 import { Link } from "react-router-dom";

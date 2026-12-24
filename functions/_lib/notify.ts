@@ -3,42 +3,24 @@ import { peopleWithAccess, type Level } from './access';
 import { hasColumn } from './auth';
 import { hasRealEmail } from './fieldPin';
 
-/**
- * Every outbound message goes through here. Templates and their triggers are in
- * notifications.md — this file owns delivery, idempotency and quiet hours.
- *
- * Two provider bindings are expected in wrangler.toml as secrets:
- *   MAIL_API_KEY      (transactional email)
- *   WHATSAPP_TOKEN    (WhatsApp Business)
- * Without them the send is recorded as queued and returns without throwing, so a
- * missing integration never takes down the action that triggered it.
- */
-
 export type Channel = 'email' | 'whatsapp' | 'push' | 'in_app';
 
 export interface Send {
   template: string;
   recipient: string;
   channel: Channel;
-  /** Rendered subject and body. Copy lives in copy.md, not here. */
   subject?: string;
   body: string;
-  /** Optional HTML part for an email (AI Connector morning brief / alerts). Sent with the plain-text body when the send
-   *  happens now; it is not stored, so a retry by the scheduled job sends the plain text only. */
   html?: string;
   entityTable?: string;
   entityId?: string;
-  /** Overrides quiet hours. Check-in risk and payout failure only. */
   urgent?: boolean;
-  /** Set when every call is a new message (a staff reply): the default key below would treat a second reply to the
-   *  same guest within the hour as a retry of the first, skip it and report the first one's result. */
   idempotencyKey?: string;
 }
 
 const QUIET_FROM = 22;
 const QUIET_TO = 8;
 
-/** 22:00–08:00 MYT. Non-urgent guest and owner messages queue until 08:00. */
 function inQuietHours(now = new Date()) {
   const myt = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Kuala_Lumpur' }));
   const h = myt.getHours();
@@ -52,7 +34,6 @@ function nextSendTime(now = new Date()) {
   return myt.toISOString();
 }
 
-/** {template, entity, hour} — a retry of the same event never double-sends. */
 async function key(s: Send) {
   const raw = s.idempotencyKey ?? `${s.template}|${s.entityId ?? s.recipient}|${new Date().toISOString().slice(0, 13)}`;
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw));
@@ -60,7 +41,6 @@ async function key(s: Send) {
 }
 
 export async function notify(env: Env, s: Send): Promise<{ state: 'sent' | 'queued' | 'failed'; reason?: string; id?: string }> {
-  // A phone sign-in account's placeholder address (migration 0143) can never receive mail.
   if (s.channel === 'email' && !hasRealEmail(s.recipient)) return { state: 'failed', reason: 'This account has no email address.' };
   const idem = await key(s);
 
@@ -70,7 +50,6 @@ export async function notify(env: Env, s: Send): Promise<{ state: 'sent' | 'queu
 
   const id = crypto.randomUUID();
   const queued = !s.urgent && inQuietHours();
-  // Sent now: the row is claimed as it is written, so the scheduled job does not send it a second time meanwhile.
   const lease = !queued && await hasSendLease(env);
 
   await run(env, `
@@ -78,13 +57,9 @@ export async function notify(env: Env, s: Send): Promise<{ state: 'sent' | 'queu
     VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?${lease ? ', ?' : ''})`,
     id, s.template, s.recipient, s.channel, s.entityTable ?? null, s.entityId ?? null, idem, nowIso(), s.subject ?? null, s.body, ...(lease ? [sendLeaseUntil()] : []));
 
-  // Demo mode records the message (in the demo store) and never sends it: nothing leaves for a guest or owner.
   if (inDemo() && s.channel !== 'in_app' && s.channel !== 'push') return { state: 'queued', reason: 'Demo: not sent', id };
 
   if (queued) {
-    // The scheduled Worker (worker/scheduled.ts) actually sends these at 08:00 using the
-    // subject/body just stored above — it must call deliver() below, not just flip the state,
-    // or the message is silently never delivered.
     return { state: 'queued', reason: `Quiet hours. Sending at ${nextSendTime().slice(11, 16)} MYT.`, id };
   }
 
@@ -95,33 +70,23 @@ export async function notify(env: Env, s: Send): Promise<{ state: 'sent' | 'queu
     return { state: 'sent', id };
   } catch (e) {
     const reason = e instanceof Error ? e.message : 'Unknown delivery error';
-    // A failed send is a visible state on the related record, never a silent drop.
     await run(env, `UPDATE notification_log SET state = 'failed', error = ?${lease ? ', sending_until = NULL' : ''} WHERE id = ?`, reason, id);
-    // The scheduled job retries it (worker/scheduled.ts); separate so a database without migration 0095 still records the failure.
     await run(env, 'UPDATE notification_log SET attempts = 1, next_attempt_at = ? WHERE id = ?', retryAt(1), id).catch(() => {});
     return { state: 'failed', reason, id };
   }
 }
 
-/** How long a run holds a message it is sending (migration 0103, notification_log.sending_until). Longer than any
- *  provider call, shorter than the 15-minute job, so a run that died mid-send is picked up by the next one. */
 export const SEND_LEASE_MS = 10 * 60_000;
 export const sendLeaseUntil = (now = Date.now()) => new Date(now + SEND_LEASE_MS).toISOString();
-/** Whether this database has the claim column; without it everything behaves as before migration 0103. */
 export const hasSendLease = (env: Env) => hasColumn(env, 'notification_log', 'sending_until').catch(() => false);
 
-/** Retries wait 5 min, 20 min, 80 min, ... and stop after MAX_SEND_ATTEMPTS. */
 export const MAX_SEND_ATTEMPTS = 5;
 export function retryAt(attempts: number, now = Date.now()) {
   return new Date(now + 5 * 60_000 * 4 ** Math.max(0, attempts - 1)).toISOString();
 }
 
-/** The actual provider call, shared by an immediate send above and the quiet-hours drainer
- *  (worker/scheduled.ts) resending a queued row later — the drainer must never just flip a
- *  row's state to 'sent' without going through this, or the message never really goes out. */
 export async function deliver(env: Env, s: Send): Promise<string> {
   if (s.channel === 'in_app' || s.channel === 'push') {
-    // In-app lands in notification_log itself; the client polls /api/notifications.
     return 'internal';
   }
 
@@ -144,7 +109,6 @@ export async function deliver(env: Env, s: Send): Promise<string> {
     return j.id;
   }
 
-  // WhatsApp Business Cloud API
   const token = (env as any).WHATSAPP_TOKEN;
   const phoneId = (env as any).WHATSAPP_PHONE_ID;
   if (!token || !phoneId) throw new Error('WhatsApp is not configured.');
@@ -163,15 +127,6 @@ export async function deliver(env: Env, s: Send): Promise<string> {
   return j.messages?.[0]?.id ?? 'unknown';
 }
 
-/* ------------------------------------------------------------------ *
- * In-app notices to staff (pos.user_notifications, migration 0095).
- * notifyUsers is the one entry point every handler and the scheduled job use; its
- * signature is relied on by other modules (approvals), so keep it stable.
- * ------------------------------------------------------------------ */
-
-/** Named groups a handler can address instead of listing roles. A group is whoever the access rules give that level in
- *  that area (their department, position or own rules), so a person added to Finance starts getting the finance
- *  notices without anything here changing. `staff` leaves management out unless the group says so. */
 const GROUPS: Record<string, { area: string; min: Level; staff: boolean; management: boolean }> = {
   ops: { area: 'operations', min: 'edit', staff: true, management: false },
   ops_managers: { area: 'operations', min: 'full', staff: true, management: false },
@@ -186,23 +141,17 @@ async function groupMembers(env: Env, group: string): Promise<string[] | null> {
   return people.filter(p => (p.kind === 'management' ? g.management : g.staff)).map(p => p.id);
 }
 
-/** A role name, a group name from ROLE_GROUPS, a list of user ids, or both kinds at once. */
 export type NotifyTarget = string | string[] | { roles?: string[]; userIds?: (string | null | undefined)[] };
 
 export interface UserNotice {
-  /** What happened, dotted: booking.created, cleaning.assigned, maintenance.done ... */
   kind: string;
   title: string;
   body?: string | null;
-  /** In-app path the notice opens, e.g. /reservations/bookings?open=<id>. */
   link?: string | null;
   entityTable?: string;
   entityId?: string;
-  /** The same key never notifies one person twice (a retried request, the sweep running again). */
   dedupeKey?: string;
-  /** Leave this person out, normally whoever did the thing. */
   except?: string | null;
-  /** Also send an email copy, only where mail is configured. */
   email?: boolean;
 }
 
@@ -218,15 +167,10 @@ async function resolveTarget(env: Env, target: NotifyTarget): Promise<{ roles: s
   return { roles, userIds };
 }
 
-/**
- * Writes one in-app notice for every active person the target names. Never throws and never fails the action
- * that called it: a failure is recorded in audit_log and the caller carries on. Returns how many were written.
- */
 export async function notifyUsers(env: Env, target: NotifyTarget, n: UserNotice): Promise<{ created: number }> {
   try {
     const { roles, userIds } = await resolveTarget(env, target);
     if (!roles.length && !userIds.length) return { created: 0 };
-    // Lists go as JSON text: the driver runs with fetch_types off, so it cannot send arrays.
     const people = await all<{ id: string; email: string | null }>(env, `
       SELECT id, email FROM users
       WHERE is_active = 1
@@ -264,13 +208,11 @@ export async function notifyUsers(env: Env, target: NotifyTarget, n: UserNotice)
   }
 }
 
-/** The people a clean is for: the assigned user, the user behind the assigned cleaner on the roster, and every other cleaner listed on it. */
 export async function taskPeople(env: Env, taskId: string): Promise<string[]> {
   try {
     const r = await all<{ id: string | null }>(env, `
       SELECT t.assignee_id AS id FROM tasks t WHERE t.id = ? AND t.assignee_id IS NOT NULL
       UNION SELECT c.user_id FROM tasks t JOIN cleaners c ON c.id = t.cleaner_id WHERE t.id = ? AND c.user_id IS NOT NULL`, taskId, taskId);
-    // Every cleaner on the job (migration 0122), when that table exists.
     if (await hasColumn(env, 'task_cleaners', 'task_id').catch(() => false)) {
       r.push(...await all<{ id: string | null }>(env, 'SELECT user_id AS id FROM task_cleaners WHERE task_id = ? AND user_id IS NOT NULL', taskId));
     }
@@ -278,7 +220,6 @@ export async function taskPeople(env: Env, taskId: string): Promise<string[]> {
   } catch { return []; }
 }
 
-/** A repair job names its technician by name; the active technician or housekeeper account with that name, if any. */
 export async function technicianFor(env: Env, name: string | null | undefined): Promise<string[]> {
   if (!name?.trim()) return [];
   try {

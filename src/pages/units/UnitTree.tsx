@@ -21,23 +21,16 @@ interface Props {
   onEditBuilding: (b: Building) => void;
   onAddUnit: (buildingId: string) => void;
   onAddSubUnit: (buildingId: string, parent: Unit) => void;
-  /** Fill the height of its pane (the Units screen's sticky left column) and scroll inside it. */
   fill?: boolean;
 }
 
-/** The unit at the top of the tree, what the Units screen opens when the address names none (lib/unitOrder.ts, which the
- *  server shares so it can send that unit's record along with the first visit: functions/api/units/detail.ts). */
 export { firstUnitId };
 
-/** State, then building, then unit, then sub-unit. Buildings start folded, except the one holding the open
- *  unit, so 20-odd buildings read as a short list. A search (kept in the address as ?q=) opens every
- *  building with a hit and keeps a building whose name matches, or the units in it that do. */
 export default function UnitTree({ buildings, units, selectedId, readiness, canEdit, onSelect, onEditBuilding, onAddUnit, onAddSubUnit, fill }: Props) {
   const types = useContractTypes();
   const [params, setParams] = useSearchParams();
   const q = params.get('q') ?? '';
   const setQ = (v: string) => setParams(p => { const n = new URLSearchParams(p); if (v) n.set('q', v); else n.delete('q'); return n; }, { replace: true });
-  // Only what the user toggled by hand; everything else follows the default (open if it holds the open unit).
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
   const needle = q.trim().toLowerCase();
   const listRef = useRef<HTMLDivElement>(null);
@@ -80,7 +73,6 @@ export default function UnitTree({ buildings, units, selectedId, readiness, canE
   const anyOpen = !needle && buildings.some(isOpen);
   const setAll = (open: boolean) => setToggled(Object.fromEntries(buildings.map(b => [b.id, open])));
 
-  // Bring the open unit into view once, when the tree first has it (a link can open a unit far down the list).
   const scrolledFor = useRef('');
   useEffect(() => {
     if (!selectedId || scrolledFor.current === selectedId || !listRef.current) return;
@@ -97,7 +89,6 @@ export default function UnitTree({ buildings, units, selectedId, readiness, canE
   };
 
   return (
-    // clip, not hidden: a hidden card is a scroll box of its own, so the building headers could not stick to the page on a phone.
     <Card style={fill ? { height: '100%', display: 'flex', flexDirection: 'column', minHeight: 0 } : { overflow: 'clip' }}>
       <div className="py-[10px] px-3 [border-bottom:1px_solid_var(--color-line)] flex flex-col gap-2 flex-none">
         <div className="relative flex items-center">

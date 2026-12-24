@@ -61,18 +61,14 @@ const FREE: Record<Free, { label: string; tone: AnyTone }> = {
 };
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 const units = (n: number) => count(n, 'unit');
-// back=today puts a "Back to Today" link on Reservations, which has no other way back but the browser's.
 const reservationLink = (id: string) => `/reservations/bookings?open=${encodeURIComponent(id)}&back=today`;
 
-/** Today: the same day the Cleaning board shows, from the front desk's side. Who arrives and leaves (each opens its
- *  reservation), the maintenance to watch, and which units have nobody staying that night. */
 export default function OperationsTodayPage() {
   const navigate = useNavigate();
   const toast = useToast();
   const [pick, setPick] = useState<'today' | 'tomorrow'>('today');
   const date = pick === 'today' ? mytDay(0) : mytDay(1);
   const { data, loading, error, reload: reloadData } = useApi<Day>(`/operations/day?date=${date}`);
-  // The side menu's counts (open jobs, today's work) follow what was just done here.
   const reload = () => { reloadData(); void refreshNavCounts(); };
   const [busy, setBusy] = useState<string | null>(null);
   const [editTime, setEditTime] = useState<{ id: string; which: 'in' | 'out'; label: string; value: string } | null>(null);
@@ -86,7 +82,6 @@ export default function OperationsTodayPage() {
     } catch (e) { toast({ tone: 'critical', title: 'Not saved.', body: errorMessage(e, 'Try again.') }); }
     finally { setBusy(null); }
   }
-  // The booking's own Check in move (the drawer's status menu): the unit is marked occupied and the time is kept.
   async function guestArrived(a: Arrival) {
     setBusy(a.reservationId);
     try {
@@ -127,7 +122,6 @@ export default function OperationsTodayPage() {
           hint={data ? `${readyFree} ready` : undefined} />
       </StatRow>
 
-      {/* Checkouts beside Check-ins from 1180px (prototype rops-tgrid2), Maintenance and the free units full width below. */}
       <div className="grid grid-cols-1 min-[1180px]:grid-cols-2 gap-4 items-start">
         <Panel title="Checkouts" count={data?.departures.length} loading={loading && !data} empty="Nobody checks out on this day.">
           {data?.departures.map(d => {
@@ -197,7 +191,6 @@ function Panel({ title, count, loading, empty, right, children }: { title: strin
 
 const ROW = 'px-4 sm:px-5 py-3 [border-top:1px_solid_var(--color-line-soft)] first:border-t-0';
 
-/** One check-in or checkout. The left part opens the reservation; the actions sit beside it, under it on a phone. */
 function StayLine({ id, channel, time, done, unit, guest, sub, subTone, actions }: {
   id: string; channel: string; time: string; done?: string; unit: string; guest: string; sub?: string; subTone?: 'critical' | 'warning'; actions: ReactNode;
 }) {
@@ -211,7 +204,6 @@ function StayLine({ id, channel, time, done, unit, guest, sub, subTone, actions 
         </span>
         {CHANNELS.includes(channel) && <ChannelMark ch={channel as BookingChannel} size={20} />}
         <span className="flex-1 min-w-0">
-          {/* The unit wraps rather than cuts: on a phone the cut-off part is the unit number. */}
           <b className="block [overflow-wrap:anywhere]">{unit}</b>
           <span className="block text-muted-ink [overflow-wrap:anywhere]">{guest}</span>
           {sub && <span className={cx('block text-meta', subTone === 'critical' ? 'text-danger' : 'text-warning')}>{sub}</span>}
@@ -234,7 +226,6 @@ function TimeButton({ label, onClick }: { label: string; onClick: () => void }) 
   return <Button size="sm" variant="tertiary" icon={<Icon name="Clock" size="sm" />} aria-label={label} title={label} onClick={onClick}>Time</Button>;
 }
 
-/** The booking's expected check-in or checkout time, through the same endpoint as the booking drawer's times dialog. */
 function TimeDialog({ edit, onClose, onSaved }: { edit: { id: string; which: 'in' | 'out'; label: string; value: string }; onClose: () => void; onSaved: () => void }) {
   const toast = useToast();
   const [value, setValue] = useState(edit.value);
@@ -260,7 +251,6 @@ function TimeDialog({ edit, onClose, onSaved }: { edit: { id: string; which: 'in
   );
 }
 
-/** One maintenance job: when and why it is on today's list, how far it has got, who has it. Opens the job. */
 function JobLine({ m }: { m: Job }) {
   const p = PROGRESS[m.progress] ?? { label: m.progress, tone: 'neutral' as AnyTone };
   const when = m.visit ? `${hm(m.visit.startsAt)}–${hm(m.visit.endsAt)}` : 'No visit booked';
@@ -283,7 +273,6 @@ function JobLine({ m }: { m: Job }) {
   );
 }
 
-/** Units with nobody staying that night, by building, with whether each can take a guest. */
 function FreeUnits({ units, loading, night }: { units: FreeUnit[] | undefined; loading: boolean; night: string }) {
   const [show, setShow] = useState<'all' | Free>('all');
   const n = (s: Free) => units?.filter(u => u.status === s || (s === 'needs_cleaning' && u.status === 'cleaning')).length ?? 0;
@@ -296,7 +285,6 @@ function FreeUnits({ units, loading, night }: { units: FreeUnit[] | undefined; l
   return (
     <Panel title={`Available units ${night}`} count={units?.length} loading={loading} empty={`Every unit has a guest ${night}.`}>
       <div className="px-4 sm:px-5 pt-3">
-        {/* Wraps instead of scrolling sideways, so no choice is hidden off the edge of a phone. */}
         <div role="tablist" aria-label="Show" className="flex flex-wrap gap-2">
           {([['all', 'All', units?.length], ['ready', 'Ready', n('ready')], ['needs_cleaning', 'Needs cleaning', n('needs_cleaning')], ['blocked', 'Blocked for repair', n('blocked')]] as const).map(([v, label, k]) => (
             <button key={v} type="button" role="tab" aria-selected={show === v} onClick={() => setShow(v)}

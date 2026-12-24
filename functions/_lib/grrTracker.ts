@@ -25,8 +25,6 @@ const roundSen = (x: number) => Math.sign(x) * Math.round(Number(Math.abs(x).toF
 
 export interface ContractYear { from: string; to: string; fromMonth: string; toMonth: string }
 
-/** The contract year a month's statement belongs to: the one running on the month's first day, or, for the contract's
- *  first month, the first year. Null before the contract starts or after it ends. */
 export function contractYearOf(month: string, startsOn: string | null, endsOn: string | null): ContractYear | null {
   if (!startsOn) return null;
   const start = startsOn.slice(0, 10), end = endsOn ? endsOn.slice(0, 10) : null;
@@ -34,9 +32,6 @@ export function contractYearOf(month: string, startsOn: string | null, endsOn: s
   if (last < start || (end && first > end)) return null;
   let k = 0;
   while (addYears(start, k + 1) <= first) k++;
-  // A later year that starts mid-month starts on the next month's first day: the anniversary month belongs to the year
-  // it ends (June 2027 counts to 20 Jun in 21 Jun 2026 - 20 Jun 2027), and 21-30 Jun are not counted again in the next
-  // year, which runs from 1 Jul 2027 to the contract's end date (finance, 9 Dec 2026).
   let from = addYears(start, k);
   if (k > 0 && from.slice(8, 10) !== '01') from = `${addMonth(from.slice(0, 7), 1)}-01`;
   let to = dayBefore(addYears(start, k + 1));
@@ -44,8 +39,6 @@ export function contractYearOf(month: string, startsOn: string | null, endsOn: s
   return { from, to, fromMonth: from.slice(0, 7), toMonth: to.slice(0, 7) };
 }
 
-/** The guarantee earned from the contract year's first day to the last day of `month` (sen): a twelfth of the year's
- *  guarantee for each month, a part month by its days (10 of 30 days of RM 3,100.00 is RM 1,033.33). */
 export function grrEarned(month: string, year: ContractYear, annual: number): number {
   const monthly = annual / 12;
   let total = 0;
@@ -56,8 +49,6 @@ export function grrEarned(month: string, year: ContractYear, annual: number): nu
   return roundSen(total);
 }
 
-/** One month as the tracker reads it. `share`: the owner's share of the month before O2 (Monthly Rental). `received`:
- *  for a month already paid outside this engine (the owner workbook), what the owner was paid before O2. */
 export interface GrrMonth { month: string; share: number; received?: number | null }
 export interface GrrRow { month: string; monthlyRental: number | null; grrMonthly: number; lastTotal: number | null; beforeGrr: number | null; owner: number | null; subsidy: number | null }
 
@@ -80,14 +71,10 @@ export function grrRows(year: ContractYear, annual: number, months: GrrMonth[]):
   return rows;
 }
 
-/** A paid month with no breakdown (the workbook kept only the payout): its share is what was paid when that put the
- *  owner above the guarantee earned (no top-up was needed); otherwise the share worked out from the bookings. */
 export function shareOfPaid(received: number, lastTotal: number, grrMonthly: number, computedShare: number): number {
   return lastTotal + received > grrMonthly ? received : Math.min(computedShare, received);
 }
 
-/** What page 1 prints for the month: the guarantee earned so far, what the owner has received in the year including
- *  this month's share, and the top-up due. */
 export function grrSummary(rows: GrrRow[], month: string) {
   const r = rows.find(x => x.month === month);
   if (!r || r.beforeGrr == null) return null;

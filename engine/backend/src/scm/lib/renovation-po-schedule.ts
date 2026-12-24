@@ -47,7 +47,6 @@ async function poHead(db: RenoDb, poId: string, companyId: number, forUpdate = f
   };
 }
 
-/** What the PO buys for each project; a PO with no lines yet is for the project on it. */
 async function projectsOfPo(db: RenoDb, poId: string): Promise<ProjectShare[]> {
   return sharesOfLines(await db.q<{ project_id: number | null; line_total_sen: number | null }>(
     `select case when v.po_item_id is null then po.project_id else v.project_id end as project_id, v.line_total_sen
@@ -57,7 +56,6 @@ async function projectsOfPo(db: RenoDb, poId: string): Promise<ProjectShare[]> {
   ));
 }
 
-/** One project still going on keeps the whole PO's last payment back. */
 async function handoverOfPo(db: RenoDb, poId: string): Promise<HandoverState> {
   const states = new Set<HandoverState>();
   for (const { projectId } of await projectsOfPo(db, poId)) if (projectId != null) states.add(await projectHandoverState(db, projectId));
@@ -89,7 +87,6 @@ export async function readPoSchedule(db: RenoDb, poId: string, companyId: number
       where i.purchase_order_id = $1 and ${PAYMENT_STANDS} order by p.paid_on, p.created_at`,
     [poId],
   );
-  /* The PO's total moves with an amendment, so what is due is worked out from it now, not from the raise. */
   const due = poInstalmentAmounts(rows.map((r) => Number(r.pct_bp)), po.totalSen);
   const instalments = rows.map((r, i) => {
     const payable = isPayable(r.payable_on, { poStatus: po.status, fullyReceived: po.fullyReceived, handover, releasedAt: r.released_at });
@@ -136,7 +133,6 @@ export async function savePoSchedule(
   await auditEntity(db, { companyId: actor.companyId, entityType: 'purchase_order', entityId: poId, docNo: po.poNumber, action: 'PAYMENT_SCHEDULE', actorName: actor.name, changes: rows });
 }
 
-/** Create the default schedule on a PO that has none (a PO raised outside the renovation split). */
 export async function applyDefaultPoSchedule(db: RenoDb, actor: RenoActor, poId: string): Promise<void> {
   const [has] = await db.q<{ n: number }>(`select count(*)::int as n from scm.reno_po_instalments where purchase_order_id = $1`, [poId]);
   if (Number(has.n) > 0) throw refuse(409, 'schedule_exists', 'This purchase order already has a payment schedule.');
@@ -206,7 +202,6 @@ export async function recordPoPayment(
     [actor.companyId, instalmentId, body.paymentVoucherId ?? null, body.amountSen, body.paidOn || todayKl(), body.note ?? '', actor.name],
   );
   await auditEntity(db, { companyId: actor.companyId, entityType: 'purchase_order', entityId: inst.purchase_order_id, docNo: view.po.poNumber, action: 'INSTALMENT_PAYMENT', actorName: actor.name, note: `${inst.label}: ${fmtSen(body.amountSen)}` });
-  /* No voucher named: Pay makes its own behind the press (renovation-po-voucher.ts). */
   const [sup] = body.paymentVoucherId ? [] : await db.q<{ id: string; name: string; code: string | null; control_account: string | null }>(
     `select s.id::text as id, s.name, s.code, s.control_account from scm.purchase_orders po join scm.suppliers s on s.id = po.supplier_id where po.id = $1`,
     [inst.purchase_order_id],

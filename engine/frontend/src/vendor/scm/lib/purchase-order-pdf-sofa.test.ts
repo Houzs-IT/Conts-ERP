@@ -1,21 +1,7 @@
-// Regression guard for the PO PDF's sofa-layout schematic (owner 2026-06-23;
-// dropped by #1212 owner 2026-07-24; REINSTATED per owner 2026-07-27 — the
-// supplier PO must carry the source SO's sofa layout diagram). Renders a real
-// PDF through the real generator with a geometry-less backend sofa (the SO-New
-// shape: module-suffix SKUs, no x/y) and asserts the section actually drew —
-// jsPDF streams are uncompressed, so the section title is greppable in the
-// bytes. If someone removes the section again, this fails loudly instead of
-// the diagram silently vanishing from supplier POs.
-//
-// Set SOFA_PDF_OUT=<path> to also write the rendered PDF for eyeballing.
-
 import { describe, expect, it } from 'vitest';
 import { writeFileSync } from 'node:fs';
 import { purchaseOrderPdfBase64 } from './purchase-order-pdf';
 
-/* One cast for every test's line array, instead of one per call site: the
-   generator takes the rich PoItem[]; these fixtures carry only the fields each
-   case exercises. Kept to a single `as never` so the eslint ratchet stays low. */
 const asItems = (rows: unknown[]) => rows as never;
 
 const header = {
@@ -38,9 +24,6 @@ const header = {
   },
 } as never;
 
-/* Two per-module lines of one build, SO-New style: the module rides in the SKU
-   suffix ("XAMMAR-2A(LHF)"), item_group 'sofa', NO stored x/y geometry — the
-   reconstruction path (buildDefaultSofaCells) must draw the default layout. */
 const sofaLine = (moduleId: string) => ({
   item_code: `XAMMAR-${moduleId}`,
   material_name: `SOFA XAMMAR ${moduleId}`,
@@ -62,29 +45,16 @@ describe('purchase-order-pdf sofa layout (reinstated 2026-07-27)', () => {
     );
     const pdf = Buffer.from(b64, 'base64');
     const raw = pdf.toString('latin1');
-    // Section title + the TV marker label are literal text ops in the stream.
     expect(raw).toContain('Sofa layout');
-    /* Reworded 2026-08-28 — the heading used to end "(orientation / LHF·RHF)",
-       which was a note to ourselves in a document a supplier reads. What is
-       pinned is the two facts the picture depends on, not the wording around
-       them. */
     expect(raw).toContain('viewed from above');
     expect(raw).toContain('front faces the TV');
     expect(raw).not.toContain('LHF·RHF');
-    // Caption carries the module list + source SO no. jsPDF escapes parens in
-    // text ops ("2A(LHF)" → "2A\(LHF\)"), and the caption wraps to the diagram
-    // width, so assert the atomic tokens rather than the joined line.
     expect(raw).toContain('2A\\(LHF\\)');
     expect(raw).toContain('L\\(RHF\\)');
     expect(raw).toContain('2990-SO-2607-016');
     if (process.env.SOFA_PDF_OUT) writeFileSync(process.env.SOFA_PDF_OUT, pdf);
   });
 
-  /* A geometry-bearing (POS-configured) sofa whose stored variants.summary has
-     gone STALE — the config once read "L(LHF) + 2A(RHF)" but the build's lines
-     are now L(LHF) + 1NA + 1A(P)(RHF). The caption must come from the actual
-     drawn module codes, not the stale summary, or the supplier reads a piece
-     that is not on the order. (PO 2990-PO-2609-030, owner 2026-09-18.) */
   it('captions a geometry sofa from its module codes, not a stale summary', async () => {
     const staleSummary = 'L(LHF) + 2A(RHF) · 24" · EZ/Colour KIV';
     const geoLine = (moduleId: string, x: number, cellIndex: number) => ({
@@ -105,7 +75,6 @@ describe('purchase-order-pdf sofa layout (reinstated 2026-07-27)', () => {
     );
     const raw = Buffer.from(b64, 'base64').toString('latin1');
     expect(raw).toContain('Sofa layout');
-    // The real modules appear in the caption; the stale "2A(RHF)" must not.
     expect(raw).toContain('1NA');
     expect(raw).toContain('1A\\(P\\)\\(RHF\\)');
     expect(raw).not.toContain('2A\\(RHF\\)');

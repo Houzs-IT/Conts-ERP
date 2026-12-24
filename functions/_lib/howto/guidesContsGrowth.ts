@@ -1,16 +1,6 @@
-/**
- * howto/guidesContsGrowth.ts: process help for pricing, guest reviews, Mail Center and staff claims. Written from:
- *   src/pages/PricingPage.tsx + src/pages/pricing/{UnitPrices,BatchEdit,types}.tsx (Unit prices, channel price rules)
- *   src/pages/ReviewsPage.tsx + src/pages/reviews/GuestReviews.tsx (Review guests on Airbnb)
- *   engine/frontend/src/pages/MailCenter/{Inbox,Thread,Compose}.tsx (Mail Center, an engine screen inside the ERP)
- *   src/pages/MyClaimsPage.tsx (My claims: Hand in)
- * and the handlers (functions/api/rates, reviews/guest-reviews/*, claims proxy to the engine). Mail Center and My
- * claims are the same screens for The Conts and Dream Crafter, so those two guides carry both companies.
- */
 import type { HowToGuide } from './types';
 
 export const GUIDES: HowToGuide[] = [
-  // ───────────────────────────────────────────────────────────────────────────
   {
     id: 'set-nightly-prices',
     title: "Set a unit's nightly, weekend and holiday prices",
@@ -20,7 +10,6 @@ export const GUIDES: HowToGuide[] = [
     purpose: 'Set what a unit sells for per night on the direct site and on each channel; the channels are updated by themselves.',
     prerequisites: ['The unit is a rental unit (showrooms and warehouses are not priced).', 'You have Full access on Pricing.'],
     who: 'Pricing manager.',
-    // functions/api/rates/index.ts:31 — session.manage on Pricing (Full); :37 rental units only
     permission: ['PUT /api/rates', 'area:pricing:full'],
     page: '/performance/pricing',
     sidebar: 'GROWTH > Pricing',
@@ -29,11 +18,8 @@ export const GUIDES: HowToGuide[] = [
       {
         do: 'In the "Prices per channel" table click the Direct price to change it and type the new amount.',
         fields: [
-          // functions/api/rates/index.ts:43 — nightly above RM 0.00
           { label: 'Nightly price', required: true, value: 'Sun to Thu nights, above RM 0.00.', example: "'280.00'" },
-          // functions/api/rates/index.ts:54 — weekend above 0 or empty (then the nightly price)
           { label: 'Weekend price', required: false, value: 'Fri and Sat nights, above RM 0.00, or empty to use the nightly price.', example: "'340.00'" },
-          // functions/api/rates/index.ts:69
           { label: 'Holiday price', required: false, value: 'Public holidays, above RM 0.00, or empty to use the weekend or nightly price.', example: "'420.00'" },
         ],
         then: 'The price saves when you leave the box; the channels follow by their rule.',
@@ -54,7 +40,6 @@ export const GUIDES: HowToGuide[] = [
     contact: 'Pricing manager / management.',
   },
 
-  // ───────────────────────────────────────────────────────────────────────────
   {
     id: 'review-guest-airbnb',
     title: 'Review a guest on Airbnb after checkout',
@@ -63,11 +48,9 @@ export const GUIDES: HowToGuide[] = [
     companies: ['conts'],
     purpose: "Write (or approve) The Conts' review of an Airbnb guest within Airbnb's review window, or hold a bad guest's review.",
     prerequisites: [
-      // functions/api/reviews/guest-reviews/index.ts:52,55 — Airbnb only; window must be open
       'An Airbnb reservation whose review window is still open (only Airbnb lets hosts review guests).',
     ],
     who: 'Operations and management.',
-    // functions/api/reviews/guest-reviews/index.ts:46 — operations and management
     permission: ['POST /api/reviews/guest-reviews'],
     page: '/performance/reviews',
     sidebar: 'GROWTH > Reviews',
@@ -94,7 +77,6 @@ export const GUIDES: HowToGuide[] = [
     contact: 'Operations manager.',
   },
 
-  // ───────────────────────────────────────────────────────────────────────────
   {
     id: 'reply-mail-center',
     title: 'Reply to or send an email from Mail Center',
@@ -104,7 +86,6 @@ export const GUIDES: HowToGuide[] = [
     purpose: "Answer emails in the company's shared mailboxes and send new ones, so every reply is kept with the conversation.",
     prerequisites: ['Mail Center access (Users and roles > Permissions, Mail).', 'A mailbox you may read and send from (set per mailbox under Mailboxes).'],
     who: 'Anyone given Mail Center access.',
-    // engine/backend/src/conts/access.ts:132 — Mail at view gives mail_center.read; what each person reads and sends is set per mailbox
     permission: ['area:mail:view'],
     page: '/mail',
     sidebar: 'MAIL > Mail center',
@@ -124,7 +105,6 @@ export const GUIDES: HowToGuide[] = [
     contact: 'Your supervisor, or IT Support for mailbox access.',
   },
 
-  // ───────────────────────────────────────────────────────────────────────────
   {
     id: 'hand-in-claim',
     title: 'Hand in a receipt to claim money back, or ask finance to pay a supplier',
@@ -134,7 +114,6 @@ export const GUIDES: HowToGuide[] = [
     purpose: 'Get money back for something you paid for the company (a claim), or ask finance to pay a supplier directly (request payment).',
     prerequisites: ['The receipt, invoice or quotation (photos or a PDF).'],
     who: 'Every staff member.',
-    // functions/api/claims/[[path]].ts proxies to the engine as the signed-in person (claimsAssertion); no permission area
     permission: ['POST /api/claims/receipts'],
     page: '/my-claims',
     sidebar: 'HOME > My claims',

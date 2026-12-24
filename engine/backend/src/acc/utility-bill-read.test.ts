@@ -1,5 +1,3 @@
-/* Reading one utility bill page (plan docs/superpowers/plans/2026-11-02-utility-bill-scan.md Task 1). Pinned: money in
-   sen from what is printed, masks kept, nothing invented (an unreadable amount is null, never 0), Sonnet 5.5 only. */
 import { describe, expect, test } from 'vitest';
 import { UTILITY_READ_MODEL, UTILITY_READ_SCHEMA, coerceUtilityRead, readFailed, readUtilityPage } from './utility-bill-read';
 
@@ -20,10 +18,6 @@ describe('coerceUtilityRead', () => {
   });
 });
 
-/* chew 3 Nov 2026, after the September TNB run: a bill goes to the month its period ENDS (06/08-05/09 is September),
-   and what is recorded is Caj Semasa (this period's charges), never Jumlah Perlu Dibayar or Baki Terdahulu. */
-/* chew 16 Nov 2026: what is paid is the current charges with their rounding (TNB Caj Semasa 314.24 + Pelarasan
-   Penggenapan 0.01 = 314.25; Unifi 94.34 + 0.01 = 94.35), and a bill's later pages are known by "Page 1 of 5". */
 describe('the rounding and the pages of a bill', () => {
   test('the rounding is added to the current charges; a misread one (more than a few sen) is left out', () => {
     expect(coerceUtilityRead({ currentCharges: '314.24', rounding: '0.01', amountDue: '314.25' })).toMatchObject({ currentChargesSen: 31425, roundingSen: 1, amountDueSen: 31425 });
@@ -66,7 +60,6 @@ describe('the month and the amount finance records', () => {
   });
 });
 
-/* 24 of the 104 September pages came back with zero-width spaces inside the account number, which breaks matching. */
 describe('invisible characters', () => {
   test('are taken out of every text field', () => {
     const r = coerceUtilityRead({ accountNoVisible: '21040241\u200b60XX', invoiceNo: '0009467266\u200b80', provider: '\ufeffTNB' });
@@ -74,8 +67,6 @@ describe('invisible characters', () => {
   });
 });
 
-/* The API refused the first schema on the live run (3 Nov 2026): "Schemas contains too many parameters with union
-   types (17 parameters with type arrays or anyOf)". Every field is a plain type; "" means not printed. */
 describe('the schema', () => {
   test('no field is a union type', () => {
     const props = UTILITY_READ_SCHEMA.properties as Record<string, { type?: unknown; anyOf?: unknown }>;

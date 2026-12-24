@@ -80,7 +80,6 @@ export function ContsCommission() {
   const viewer = data?.viewer;
   const plain = viewer != null && !viewer.isAdmin && viewer.editableSchemeIds.length === 0;
   const tab: Tab = tabPicked ?? (viewer?.canPay ? "settle" : "overview");
-  /* Biggest claim first, so the people waiting on money are at the top; the viewer leads when they have any. */
   const personList = useMemo(() => {
     const list = [...people].sort((a, b) => b.claimableSen - a.claimableSen || a.staffName.localeCompare(b.staffName));
     const mine = list.findIndex((x) => x.staffId === viewer?.staffId);
@@ -161,12 +160,10 @@ function Mini({ label, value }: { label: string; value: string }) {
   );
 }
 
-/* ── One order: months, stages, the split per person, and paying it ──────── */
 function OrderDialog({ row, payouts, canPay, onClose }: { row: CommissionRow; payouts: CommissionPayout[]; canPay: boolean; onClose: () => void }) {
   const [paying, setPaying] = useState<CommissionShare | null>(null);
   const voidPayout = useVoidPayout();
   const [takingBack, setTakingBack] = useState<string | null>(null);
-  /* A salesperson is sent only their own side (the backend blanks the other); show only the columns that came. */
   const showSales = row.portions.some((p) => p.salespersonName !== "" || p.salesSen !== 0);
   const showManager = row.portions.some((p) => p.managerName != null || p.managerSen !== 0);
   const [note, setNote] = useState<string | null>(null);
@@ -272,7 +269,6 @@ function OrderDialog({ row, payouts, canPay, onClose }: { row: CommissionRow; pa
                 <div key={p.id} style={{ display: "flex", gap: 12, alignItems: "center", padding: "8px 12px", borderTop: i ? "1px solid var(--line)" : undefined, textDecoration: p.voidedAt ? "line-through" : undefined, color: p.voidedAt ? MUTED : undefined }}>
                   <span style={{ width: 96, color: MUTED }}>{p.paidOn}</span><span style={{ flex: 1 }}>{p.staffName}{p.note ? ` · ${p.note}` : ""}</span>
                   <span style={{ ...num, fontWeight: 600 }}>RM {rm(p.amountSen)}</span>
-                  {/* Asked here, not in a pop-up: a pop-up opens behind this dialog. */}
                   {!p.voidedAt && canPay && takingBack !== p.id && <Button variant="ghost" onClick={() => { setNote(null); setTakingBack(p.id); }}>Take back</Button>}
                   {!p.voidedAt && canPay && takingBack === p.id && (
                     <span style={{ display: "inline-flex", gap: 6, alignItems: "center", textDecoration: "none" }}>
@@ -301,7 +297,6 @@ function PayDialog({ soDocNo, share, onClose }: { soDocNo: string; share: Commis
   const [text, setText] = useState("");
   const [note, setNote] = useState<string | null>(null);
   const save = useRecordPayout();
-  /* More than can be claimed: asked by a second press, not a pop-up (a pop-up opens behind this dialog). */
   const [overOk, setOverOk] = useState<number | null>(null);
   const submit = async () => {
     setNote(null);
@@ -335,8 +330,6 @@ function PayDialog({ soDocNo, share, onClose }: { soDocNo: string; share: Commis
   );
 }
 
-/* ── Monthly sales: every SO and VO in the month, the tier it reached, the rate each line paid ── */
-/* ── Monthly settlement: tick the claims being paid, mark them paid in one go ── */
 type SettleSortKey = "person" | "role" | "order" | "date" | "project" | "released" | "total" | "paid" | "claim";
 const SETTLE_SORT: Record<SettleSortKey, (c: Claim) => string | number> = {
   person: (c) => c.share.staffName, role: (c) => ROLE[c.share.role], order: (c) => c.row.soDocNo, date: (c) => c.row.soDate ?? "",
@@ -470,7 +463,6 @@ function Settle({ claims, onOpen }: { claims: Claim[]; onOpen: (soDocNo: string)
   );
 }
 
-/* ── Payouts ────────────────────────────────────────────────────────────── */
 const PAYOUT_COLUMNS: Column<CommissionPayout>[] = [
   { key: "date", label: "Paid on", render: (r) => r.paidOn, getValue: (r) => r.paidOn },
   { key: "person", label: "Person", render: (r) => <span style={{ fontWeight: 600 }}>{r.staffName}</span>, getValue: (r) => r.staffName },
@@ -485,7 +477,6 @@ type PayoutPerson = { id: string; name: string; paid: CommissionPayout[]; own: C
 const paidSum = (payouts: CommissionPayout[]): number => payouts.reduce((t, p) => t + p.amountSen, 0);
 const claimSum = (orders: Claim[]): number => orders.reduce((t, c) => t + c.share.claimableSen, 0);
 const plainButton: React.CSSProperties = { border: 0, background: "none", padding: 0, cursor: "pointer", font: "inherit" };
-// Pinned layers stack under the page header in this order; each one's top is the sum of the heights above it.
 const PEOPLE_HEAD_HEIGHT_PX = 40;
 const PERSON_ROW_HEIGHT_PX = 60;
 const PAYOUT_PILLS_HEIGHT_PX = 56;
@@ -500,7 +491,6 @@ const panelHead: React.CSSProperties = { ...th, padding: "var(--space-2, 8px) va
 const claimGroupCell: React.CSSProperties = { position: "sticky", top: CLAIM_GROUP_TOP, zIndex: 2, background: "var(--bg-subtle, var(--surface-2))" };
 const panelCell: React.CSSProperties = { padding: "0 var(--space-3, 12px)", verticalAlign: "middle" };
 const panelMoney: React.CSSProperties = { ...panelCell, ...num, textAlign: "right", whiteSpace: "nowrap" };
-// DateField is ~30px by default and Button is h-9, so the date box and the buttons share one explicit height.
 const PAY_BAR_CONTROL_HEIGHT = "h-9 max-sm:h-11";
 const tickArea: React.CSSProperties ={ display: "flex", alignItems: "center", justifyContent: "center", minWidth: 44, minHeight: 44, cursor: "pointer" };
 
@@ -650,9 +640,6 @@ function PersonPayoutPanel({ person, monthName, picked, onPick, paidOn, onPaidOn
   );
 }
 
-/* Payouts: the month's panel HR pays from (owner, 26 Nov 2026). Per person: what was paid that month, and what can be
-   claimed now split into the person's own orders and the team orders they earn on as manager. HR ticks and records the
-   payment here; it then shows under the month it was paid in. */
 function Payouts({ data, claims, onOpen }: { data: CommissionData; claims: Claim[]; onOpen: (soDocNo: string) => void }) {
   const thisMonth = today().slice(0, 7);
   const live = data.payouts.filter((p) => !p.voidedAt);
@@ -718,10 +705,8 @@ function Payouts({ data, claims, onOpen }: { data: CommissionData; claims: Claim
       {note && <div role="alert" style={{ color: BAD }}>{note}</div>}
       {done && <div role="status" style={{ color: GOOD }}>{done}</div>}
 
-      {/* No sideways scroll box on phones: it would trap the sticky pay bar inside the card instead of the screen. */}
       <div className="rounded-xl border border-border bg-surface shadow-stone sm:max-md:overflow-x-auto">
         <table className="max-sm:table-fixed sm:min-w-[720px]" style={{ width: "100%", borderCollapse: "collapse" }}>
-          {/* On a phone the 3 middle cells are display:none, so each row fills only columns 1-2; columns 3-5 exist just for the 5-wide panel row and must take no width. */}
           <colgroup><col /><col className="max-sm:w-36" /><col className="max-sm:w-0" /><col className="max-sm:w-0" /><col className="max-sm:w-0" /></colgroup>
           <thead><tr style={{ color: MUTED }}>
             <th className="bg-surface" style={{ ...peopleHead, textAlign: "left", paddingLeft: 14 }}>Person</th>
@@ -774,7 +759,6 @@ function Payouts({ data, claims, onOpen }: { data: CommissionData; claims: Claim
   );
 }
 
-/* ── Settings: one scheme per brand ─────────────────────────────────────── */
 const DEFAULT_TIERS = [
   { fromSen: 6_000_000, bp: 50 }, { fromSen: 10_000_000, bp: 100 }, { fromSen: 15_000_000, bp: 150 },
   { fromSen: 20_000_000, bp: 200 }, { fromSen: 25_000_000, bp: 250 }, { fromSen: 30_000_000, bp: 300 },
@@ -908,8 +892,6 @@ function SchemeCard({ scheme, initial, data, onDone, readOnly }: { scheme: Commi
   );
 }
 
-/* ── One person by month: sales, the rate reached, commission, claimed this month, can claim now ── */
-/* ── Overview: people on the left; the picked person's months and orders on the right (Everyone = every order) ── */
 type OrderSortKey = "order" | "date" | "project" | "role" | "released" | "total" | "earned" | "paid" | "claim";
 type MyOrder = { row: CommissionRow; share: CommissionShare };
 const ORDER_SORT: Record<OrderSortKey, (x: MyOrder) => string | number> = {
@@ -1001,7 +983,6 @@ function PersonPane({ data, person, onOpen }: { data: CommissionData; person: Pe
   const [month, setMonth] = useState<string | null>(null);
   const m: PersonMonth | null = month ? months.find((x) => x.month === month) ?? { month, salesSen: 0, salesBp: null, commissionSen: 0, lines: [] } : null;
   const claimedIn = (mo: string) => myPayouts.filter((p) => p.paidOn.startsWith(mo)).reduce((t, p) => t + p.amountSen, 0);
-  /* A manager earns on the team's orders too; their sales are shown apart from the person's own. */
   const teamIn = (x: PersonMonth | undefined | null) => (x ? x.lines.filter((l) => l.role === "manager").reduce((t, l) => t + l.portion.sen, 0) : 0);
   const asText = (l: PersonMonth["lines"][number]) => (l.role === "manager" ? `Manager · ${l.portion.salespersonName || l.row.salespersonName || "team"}` : "Own sale");
   const [query, setQuery] = useState("");
@@ -1136,7 +1117,6 @@ function PersonPane({ data, person, onOpen }: { data: CommissionData; person: Pe
   );
 }
 
-/** How one person's commission on an order adds up, part by part, and which parts the money claimed so far paid. */
 function ClaimBreakdown({ row, share }: { row: CommissionRow; share: CommissionShare }) {
   const parts = claimParts(row, share.staffId, share.paidSen);
   return (

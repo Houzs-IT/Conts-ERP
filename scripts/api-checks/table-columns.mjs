@@ -1,9 +1,3 @@
-// Each person's column order and visibility for a list, kept with their account (chew, 13 Nov 2026: "这个header 可以拖动
-// 自己排吗？根据user"): dragging a header, or the Columns menu, saves it, and the list opens that way on any computer.
-// Kept in table_layouts as one working row per person and table (functions/api/table-layouts/columns.ts), never listed
-// among the saved views; a view cannot take its reserved name.
-// Needs a local database (see harness.mjs) and DB_URL pointing at it, e.g.
-//   DB_URL=postgres://pos_app:local@127.0.0.1:55442/postgres API_BASE=http://localhost:8788 node scripts/api-checks/table-columns.mjs
 import postgres from 'postgres';
 import { call, callAsUser, check, done } from './harness.mjs';
 
@@ -14,7 +8,6 @@ const db = async (text, ...values) => {
   try { return await c.unsafe(text, values); } finally { await c.end({ timeout: 5 }); }
 };
 const TABLE = 'check.table-columns';
-// A second desk person of the check's own (the demo data's other desk logins differ between CI and a local copy).
 const OTHER = { userId: 'chk-columns-2', email: 'columns2.check@local.test', role: 'management', fullName: 'Check Columns Two' };
 const clean = async () => {
   await db(`DELETE FROM table_layouts WHERE table_key = $1`, TABLE);
@@ -31,7 +24,6 @@ check('a person saves their column order for a list, and is told when it was kep
 const at = r.json?.at;
 r = await call('GET', `/api/table-layouts?table=${TABLE}`);
 check('… and the list reads it back with their views', r.status === 200 && JSON.stringify(r.json?.columns) === JSON.stringify(order), r.text);
-// The list takes the account's order only when it is newer than the browser's own (src/lib/columnOrder.ts).
 check('… with the time it was kept', r.status === 200 && typeof at === 'string' && r.json?.columnsAt === at, `${r.json?.columnsAt} vs ${at}`);
 check('… and it is not one of their saved views', r.status === 200 && Array.isArray(r.json?.mine) && r.json.mine.length === 0, JSON.stringify(r.json?.mine));
 

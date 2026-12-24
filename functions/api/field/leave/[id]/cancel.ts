@@ -3,8 +3,6 @@ import { requireSession } from '../../../../_lib/auth';
 import { employeeForUser } from '../../../../_lib/hr';
 import { hasLeaves, NOT_MIGRATED, leaveById } from '../../../../_lib/leave';
 
-/** POST /api/field/leave/:id/cancel — take back one of your own requests the office has not decided yet. An approved
- *  one is the office's to change. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

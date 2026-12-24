@@ -1,7 +1,3 @@
-/* Projects on the phone in renovation mode: the board as cards (step + hold
-   flag, SO, contract / received, arrivals, key holder), a project's detail (the
-   same responsive screen as desktop), and the site receipt. In exhibition mode the original MobilePMS opens instead. */
-
 import { useState, type ReactNode } from "react";
 import { ArrowLeft, PackageCheck, Plus } from "lucide-react";
 import { useQuery } from "../hooks/useQuery";
@@ -38,7 +34,6 @@ function MobileRenovationProjects({ onBack, initialProjectId, initialView }: { o
   const [receiving, setReceiving] = useState(false);
   const [flash, setFlash] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
-  // Project monitor was dropped (owner, 11 Oct 2026): the phone opens the list; the monitor code stays for now.
   const [view] = useState<"list" | "monitor">("list");
   const board = useQuery(["renovation", "board-rows"], () => simpleApi.boardRows());
   const rows = board.data?.data ?? [];
@@ -76,7 +71,6 @@ function MobileRenovationProjects({ onBack, initialProjectId, initialView }: { o
 
   return (
     <div className="min-h-screen bg-surface-dim">
-      {/* The same New project form as the desktop list (QA sweep, 15 Oct 2026, finding 16). */}
       <TopBar
         title="Projects"
         onBack={onBack}

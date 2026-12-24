@@ -1,6 +1,3 @@
-/* Beta workspace header, as the mockup's project page opens: the name in capitals, the code line, the team chips
-   with WhatsApp and Assign, and the stage stepper. */
-
 import { useState, type ReactElement, type ReactNode } from "react";
 import type { StageLayer } from "./betaStageLayers";
 import { Link } from "react-router-dom";
@@ -16,20 +13,16 @@ import { BETA, GLASS } from "./renovationBetaTheme";
 
 interface HeaderProps {
   d: ProjectDetailV2;
-  /** The project as Home and Calendar see it: the people on the chips come from here. */
   p: DesignProject;
-  /** Every person of the company (board), for each chip's position and department. */
   people?: readonly BoardPerson[];
   canWrite: boolean;
   today: string;
   openDialog: (dialog: BetaDialog) => void;
-  /** Shown at the header's right: Delete project, for those who manage projects. */
   actions?: ReactNode;
 }
 
 const DAY_MS = 86_400_000;
 
-/** "(25 days left)" in green, "(2 days late)" in red; null once the unit is handed over or when there is no planned date. */
 function leftText(planned: string | null, today: string): { text: string; late: boolean } | null {
   if (!planned) return null;
   const n = Math.round((Date.parse(`${planned.slice(0, 10)}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / DAY_MS);
@@ -40,14 +33,12 @@ function leftText(planned: string | null, today: string): { text: string; late: 
 
 interface Chip { key: AssignRole; role: string; who: PersonRef[]; lead?: boolean }
 
-/** First name plus "+N others": "Jia Xin", "Jia Xin +1 other", "Jia Xin +4 others". */
 export function peopleLine(who: readonly PersonRef[]): string {
   if (who.length === 0) return "Not set";
   const rest = who.length - 1;
   return rest === 0 ? who[0].name : `${who[0].name} +${rest} other${rest === 1 ? "" : "s"}`;
 }
 
-/** Up to three overlapping avatars, then "+N". */
 function AvatarStack({ who, ring }: { who: readonly PersonRef[]; ring: string }): ReactElement {
   const shown = who.slice(0, 3);
   const more = who.length - shown.length;
@@ -67,7 +58,6 @@ function AvatarStack({ who, ring }: { who: readonly PersonRef[]; ring: string })
   );
 }
 
-/** The chips' least height: the design's pill, and a full touch target. */
 const CARD_H = 44;
 
 export function BetaWsHeader({ d, p: board, people = [], canWrite, today, openDialog, actions }: HeaderProps): ReactElement {
@@ -75,7 +65,6 @@ export function BetaWsHeader({ d, p: board, people = [], canWrite, today, openDi
   const peopleQ = usePeople();
   const handoverOn = p.handed_over_at ?? p.planned_handover_date;
   const left = p.handed_over_at ? null : leftText(p.planned_handover_date, today);
-  // 3D and 2D fall back to the design lead, as the mockup's o3 and o2 do.
   const designer = board.lead?.name ?? null;
   const chips: Chip[] = [
     { key: "lead", role: "Design lead", who: board.lead ? [board.lead] : [], lead: true },
@@ -86,7 +75,6 @@ export function BetaWsHeader({ d, p: board, people = [], canWrite, today, openDi
   const byId = new Map(people.map((x) => [x.id, x] as const));
   const infoOf = (id: number): string => personInfo(byId.get(id));
   const phone = (peopleQ.data?.data ?? []).find((x) => x.id === board.lead?.id)?.phone ?? null;
-  // Project names usually already end with the customer ("... MR WAYNE"); add it only when missing.
   const customer = p.customer_name?.trim() ?? "";
   const withCustomer = customer && !p.name.toUpperCase().includes(customer.toUpperCase());
   const title = (withCustomer ? `${p.name} · ${customer}` : p.name).toUpperCase();
@@ -94,8 +82,6 @@ export function BetaWsHeader({ d, p: board, people = [], canWrite, today, openDi
 
   return (
     <section style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "flex-start", gap: 16 }}>
-      {/* A grid: the team chips sit under the title on a wide screen, and take the full width under it on a phone
-          (.ws-head in BetaWsUi.tsx), where the column beside the back button was too narrow for them. */}
       <div className="ws-head" style={{ display: "grid", gridTemplateColumns: "44px minmax(0, 1fr)", columnGap: 12, alignItems: "start", minWidth: 0, flex: "1 1 320px" }}>
         <Link to="/renovation/projects" aria-label="Back to the project list" style={{ ...btnStyle("outline", "lg"), width: 44, padding: 0 }}>
           <ArrowLeft size={18} aria-hidden="true" />
@@ -109,11 +95,9 @@ export function BetaWsHeader({ d, p: board, people = [], canWrite, today, openDi
         </div>
         <div role="group" aria-label="Project team" className="chips" style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, marginTop: 12 }}>
           {chips.map((c) => {
-            // The lead's tint is see-through, so it sits on a solid surface: the page's colour wash must not show through.
             const bg = c.lead ? `linear-gradient(${BETA.pick}, ${BETA.pick}), ${BETA.surface}` : BETA.surface;
             const one = c.who.length === 1 ? infoOf(c.who[0].id) : "";
             const extra = one || (c.who.length > 1 ? c.who.map((x) => x.name).join(", ") : "");
-            // The chip fits its text, as the design's pills do; the third line shows only when it has something to say.
             const body = (
               <>
                 <AvatarStack who={c.who} ring={BETA.surface} />
@@ -159,9 +143,6 @@ export function BetaWsHeader({ d, p: board, people = [], canWrite, today, openDi
   );
 }
 
-/* ---------- The stepper ---------- */
-
-/** On a narrow screen the stepper scrolls sideways; start it at the current step rather than at Sales order. */
 function scrollIntoRow(el: HTMLLIElement | null): void {
   const box = el?.parentElement?.parentElement;
   if (!el || !box || box.scrollWidth <= box.clientWidth) return;
@@ -169,14 +150,10 @@ function scrollIntoRow(el: HTMLLIElement | null): void {
   box.scrollLeft = Math.max(0, at - (box.clientWidth - el.offsetWidth) / 2);
 }
 
-/* The stepper's dots, as the designs draw them. The blue of a finished step and the red glow of the current one read the same on
-   both skins; only the track and the steps still to come change with the skin (BETA.stepTrack, stepNext). */
 const DOT_DONE = "radial-gradient(circle at 30% 25%,#FFFFFF 0%,#C9D6FF 30%,#8BA8FF 62%,#3F6FF0 100%)";
 const DOT_NOW = "radial-gradient(circle at 32% 26%,#FFD0DA 0%,#F7889E 55%,#EE5C78 100%)";
 const LINE_DONE = "linear-gradient(90deg,#6E9BFF,#C9A6F2,#F6A9C4)";
 
-/** Press a stage to see its own steps underneath (owner, 19 Nov 2026): Design and Renovation have a second layer, the
-    other stages one line saying when they complete. It opens on the current stage. */
 export type PickableVariantLine = VariantPending & { id: string; docNo: string };
 
 export interface StepSkip { stepKeys: ReadonlySet<string>; onSkip: (stepKey: string) => void }
@@ -187,11 +164,9 @@ export function BetaWsStepper({ items, hold, layers, onPickVariant, skip }: {
   const [picked, setPicked] = useState<string | null>(null);
   const openKey = picked ?? items.find((s) => s.state === "current")?.key ?? items[0]?.key ?? null;
   const layer = openKey && layers ? layers[openKey] : undefined;
-  // On a phone (.step-cap) the dots fit the width and only the current step is written out under them.
   const capAt = Math.max(items.findIndex((s) => s.state === "current"), items.map((s) => s.state).lastIndexOf("done"), 0);
   const cap = items[capAt];
   return (
-    // .no-bar: a tablet still scrolls sideways, without the grey bar and arrows inside the card.
     <div className="no-bar" style={{ ...GLASS, overflowX: "auto", overflowY: "hidden", borderRadius: 26, padding: "20px 8px 16px" }}>
       <ol aria-label="Project stages" className="steps" style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", minWidth: 560 }}>
         {items.map((s, i) => {
@@ -239,8 +214,6 @@ export function BetaWsStepper({ items, hold, layers, onPickVariant, skip }: {
     </div>
   );
 }
-
-/* ---------- The second layer ---------- */
 
 const SUB_TRACK = "linear-gradient(90deg,#6E9BFF,#C9A6F2,#F6A9C4)";
 
@@ -318,16 +291,10 @@ function SecondLayer({ label, layer, onPickVariant, skip }: { label: string; lay
   );
 }
 
-/* ---------- The project list's stage filter (owner, 19 Nov 2026) ---------- */
-
-/** count null: how many projects are on it is not known (still loading, or the read failed), so it cannot be picked. */
 export interface FilterStep { key: string; label: string; count: number | null }
 
 const countText = (n: number): string => `${n} ${n === 1 ? "project" : "projects"}`;
 
-/** The project page's stage row as a filter: nothing lit until a stage is pressed; the pressed stage lights and the list
-    shows the projects on it; pressing it again shows every project. A stage with steps (Design) opens its second layer,
-    whose steps filter the same way. */
 const ENTRANCE_EASE = [0.22, 1, 0.36, 1] as const;
 const STAGE_DOT_OFF_SCALE = 0.82;
 const STAGE_DOT_SPRING: Transition = { type: "spring", stiffness: 520, damping: 36 };

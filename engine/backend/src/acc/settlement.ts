@@ -55,19 +55,12 @@ export type AcquirerRow = {
   fee_method: string | null;
   date_tolerance_days: number;
   column_map: Record<string, string> | null;
-  /** Row label on which the statement states what it is actually paying. */
   total_net_label?: string | null;
-  /** For a statement whose fee is stated once, in its own summary table. */
   summary_totals?: { rowLabel: string; fee?: string; net?: string } | null;
   is_active: boolean;
-  /** The OTHER names the sales team keys this merchant as on a payment —
-      Setup's "Also keyed on Sales Orders as" (owner 2026-10-21: Pinelabs =
-      AEON, Public = PBB). Absent before migration 20261021T1400. */
   so_names?: string[] | null;
 };
 
-/** One acquirer as this company uses it: global config joined to the company's
-    own accounts (the scm.acc_acquirers view built by migration 0332). */
 export async function loadAcquirer(
   sb: any,
   companyId: number,
@@ -128,30 +121,6 @@ const dedupeById = (rows: Array<Record<string, any>>): Array<Record<string, any>
 const shiftDays = (date: string, days: number): string =>
   new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 
-/**
- * Whether a recorded payment may belong to THIS acquirer's statement.
- *
- * Three kinds of yes:
- *   • a card payment (merchant / installment) TAGGED with this acquirer;
- *   • a card payment tagged with NOTHING — the salesperson skipped the field;
- *   • an `imported` payment with no tag. Migration-era rows all look like this:
- *     AutoCount recorded the sale, but the PAYOUT lands in this system's bank,
- *     so the statement must still be able to find them (the owner's first real
- *     uploads, 2026-09: four MBB lines all UNMATCHED while their sales sat in
- *     mfg_sales_order_payments with method 'imported' and provider NULL).
- *
- * A payment tagged with a DIFFERENT acquirer is never a candidate — that is
- * somebody else's stream — and cash/transfer never settle through one. An
- * untagged candidate is a QUESTION, not an answer: the matcher only ever
- * auto-takes on a unique reference, everything else waits for a human, and
- * confirming stamps the tag on (see confirmSettlementRow).
- *
- * "This acquirer" is any of its NAMES (acc/merchant-names): the till keys
- * AEON's swipes as Pinelabs and Public Bank's as Public, and those are the
- * same merchant, not somebody else's stream (owner 2026-10-21: 48 of 77 AEON
- * lines and 74 of 110 PBB lines carried their sale's own approval code and
- * amount and still read "2 possible / you choose").
- */
 export function couldBeAcquirers(method: string, provider: string | null | undefined, acquirerNames: string | readonly string[]): boolean {
   const p = provider == null ? '' : String(provider).trim();
   const names = typeof acquirerNames === 'string' ? [acquirerNames] : acquirerNames;
@@ -215,15 +184,6 @@ export async function bankHeldPayments(
 const PAYMENT_COLUMNS_SO = 'id, so_doc_no, paid_at, amount_sen, approval_code, method, merchant_provider, collected_by, created_by, account_sheet';
 const PAYMENT_COLUMNS_SI = 'id, sales_invoice_id, paid_at, amount_sen, approval_code, method, merchant_provider, collected_by, created_by, account_sheet';
 
-/**
- * Every card payment this company recorded that could belong to this acquirer
- * in the window — from BOTH sales panels, because the money is one stream even
- * though the ERP records it in two places.
- *
- * The window is widened by the acquirer's own tolerance on each side: a
- * statement line dated the 3rd can legitimately be a swipe from the 1st.
- * Which payments qualify is couldBeAcquirers' one job, above.
- */
 export async function loadPaymentCandidates(
   sb: any,
   companyId: number,
@@ -248,10 +208,6 @@ export async function loadPaymentCandidates(
    * distance.
    */
   refs: readonly string[] = [],
-  /** `online`: the company's ONLINE payments (method `transfer`) instead of its
-      card money — the pool a DuitNow QR line is matched against (owner
-      2026-11-09: QR 是 direct 去 bank 的，不算卡机的). A QR line has no
-      reference, so none is read by one. */
   opts: { online?: boolean } = {},
 ): Promise<{ ok: true; payments: PaymentCandidate[] } | { ok: false; reason: string }> {
   const lo = shiftDays(from, -Math.max(0, acquirer.date_tolerance_days));
@@ -260,9 +216,6 @@ export async function loadPaymentCandidates(
   const belongs = (r: Record<string, any>): boolean => (opts.online
     ? String(r.method) === 'transfer'
     : couldBeAcquirers(String(r.method), r.merchant_provider as string | null, names));
-  /* Deduplicated and blank-free: a statement of 300 lines shares a handful of
-     references, and an empty one would ask the database for every payment that
-     has no approval code at all. */
   const wanted = opts.online ? [] : [...new Set(refs.map((r) => String(r ?? '').trim()).filter(Boolean))];
 
   /* The window is read WHOLE and filtered here, not by `.eq('merchant_provider',
@@ -274,7 +227,6 @@ export async function loadPaymentCandidates(
      three months, so a single read stopped in late September and every October
      card payment was simply absent (owner 2026-10-21: 为什么看没有10月的
      payment). Every read below pages (paginateAll) or chunks (chunkIn). */
-  /* Run together; each failure is still reported, in the order it always was. */
   const [soAll, soByRef, siAll, siByRef, previous] = await Promise.all([
     paginateAll<Record<string, any>>((f, t) => sb
       .from('mfg_sales_order_payments').select(PAYMENT_COLUMNS_SO)
@@ -296,7 +248,7 @@ export async function loadPaymentCandidates(
       .from('sales_invoice_payments').select(PAYMENT_COLUMNS_SI)
       .eq('company_id', companyId).in('approval_code', batch)
       .order('id').range(f, t)),
-    loadPreviousKeys(sb, companyId), // a payment the owner marked a previous record is nobody's candidate
+    loadPreviousKeys(sb, companyId),
   ]);
   if (!previous.ok) return previous;
   if (soAll.error) return { ok: false, reason: `SO payments: ${soAll.error.message}` };
@@ -317,11 +269,6 @@ export async function loadPaymentCandidates(
     siRaw = siRaw.filter((r) => !held.keys.has(`SIPAY:${String(r.id)}`));
   }
 
-  /* WHOSE sale it was. The operator is reconciling money against documents,
-     and a document number alone does not tell him which customer he is looking
-     at (owner, 2026-08-18: 我希望他是显示 transaction detail 和 sales order
-     detail, 而不是 document 罢了). Two reads for the whole window, not one per
-     line, and a name that cannot be resolved stays null rather than guessed. */
   const soDocs = [...new Set(soRaw.map((r) => String(r.so_doc_no ?? '')).filter(Boolean))];
   const siIds = [...new Set(siRaw.map((r) => String(r.sales_invoice_id ?? '')).filter(Boolean))];
   const customerOf = new Map<string, string>();
@@ -330,24 +277,15 @@ export async function loadPaymentCandidates(
      new order or refunded, and only then is it anybody's candidate again. The
      status rides on the same read as the customer's name. */
   const cancelledDocs = new Set<string>();
-  /* WHO SOLD IT (the redesign's Sales column; owner 2026-09-10: 我想要看到
-     salesman 的名字): the order's salesperson, off the same read as the
-     customer, then the staff table once. A name that cannot be read is blank,
-     never somebody else's. */
   const staffOfDoc = new Map<string, string>();
   const staffName = new Map<string, string>();
-  /* The invoices' names are read while the orders' are. */
   const siRead = siIds.length === 0 ? null : chunkIn<{ id: string; invoice_number: string | null; debtor_name: string | null }>(siIds, (batch, f, t) => sb
     .from('sales_invoices').select('id, invoice_number, debtor_name')
     .eq('company_id', companyId).in('id', batch).order('id').range(f, t));
   if (soDocs.length > 0) {
-    /* Chunked: a busy window names hundreds of orders, and one IN list of them
-       outgrows the request line before it outgrows the row cap. */
     const { data, error } = await chunkIn<{ doc_no: string; debtor_name: string | null; status?: string | null; salesperson_id?: string | null }>(soDocs, (batch, f, t) => sb
-      .from('mfg_sales_orders').select('doc_no, debtor_name, status, salesperson_id') // debtor_name — docs/bugs/0655
+      .from('mfg_sales_orders').select('doc_no, debtor_name, status, salesperson_id')
       .eq('company_id', companyId).in('doc_no', batch).order('doc_no').range(f, t));
-    /* Failed is not "nameless": a blank customer column across the whole
-       screen reads as data, so the read fails like its siblings above. */
     if (error) return { ok: false, reason: `SO customers: ${error.message}` };
     for (const r of data) {
       if (r.debtor_name) customerOf.set(`SO:${r.doc_no}`, r.debtor_name);
@@ -371,8 +309,6 @@ export async function loadPaymentCandidates(
     }
   }
 
-  /* An empty tag reaches the screen as NULL either way — the marker the
-     operator sees ("未标 merchant") keys off it. */
   const tagOf = (r: Record<string, any>): string | null => {
     const p = r.merchant_provider == null ? '' : String(r.merchant_provider).trim();
     return p === '' ? null : p;
@@ -398,8 +334,6 @@ export async function loadPaymentCandidates(
     payments.push({
       source: 'SIPAY',
       id: String(r.id),
-      /* The invoice NUMBER when it can be resolved — the id is a uuid, and a
-         uuid on screen is not a document reference to anybody. */
       docNo: customerOf.get(`SI#:${String(r.sales_invoice_id ?? '')}`) ?? String(r.sales_invoice_id ?? ''),
       paidOn: isoDay(r.paid_at),
       amountSen: Number(r.amount_sen ?? 0),
@@ -459,44 +393,23 @@ export async function clearOrphanBatch(
 /** `${source}:${id}` for every payment a settlement line already claimed. The
     read FAILS CLOSED: if it cannot answer, matching must not proceed, because
     an empty answer here would offer already-cleared money as a candidate. */
-/* ── "Find the sale" — the payment the window could not offer ─────────────
-   Owner 2026-09-10, on a GHL line the screen called "no sale in the ERP":
-   我要怎样选对应的 SO? The sale WAS in the ERP — the same amount, keyed twelve
-   days after the swipe with no bank on it — and the matcher never loaded it
-   because the acquirer's window is three days. The window is the right
-   instrument for "what could plausibly be this"; it is the wrong one for "the
-   person knows which sale this is". So a line can be searched against the
-   company's card payments whatever their date, with the system's own
-   "possible" ones (the exact gross) ranked first — and nothing withheld
-   (owner: 你可以注明 possible，但不能不让我选其他的). Three things are never
-   offered: cash and transfer (not on any merchant report), another company's
-   money, and a payment another line has already claimed. */
 
 export type FoundPayment = PaymentCandidate & {
   method: string;
-  /** The exact gross of the line — the system's own guess, ranked first. */
   possible: boolean;
 };
 
-/* What a merchant report can be explained by: card, instalment, and the
-   migration-era rows AutoCount carried with no method of their own. */
 const CARD_METHODS = new Set(['merchant', 'installment', 'imported']);
 
-/* A DuitNow QR line (owner 2026-11-09: 这个hlbb merchant 的0000PP 是qr direct
-   去bank 的，不算卡机的) is explained by Online money only — the sale the till
-   keyed as a transfer, booked straight to the bank. */
 export const QR_CHANNEL = 'QR';
 const ONLINE_METHODS = new Set(['transfer']);
 
-/** Money typed as money ("2865", "2,865.00", "RM 2865") → sen; null when the
-    text is not a number. */
 const senOfText = (q: string): number | null => {
   const t = q.replace(/^rm\s*/i, '').replace(/[,\s]/g, '');
   if (!/^\d+(\.\d{1,2})?$/.test(t)) return null;
   return Math.round(Number(t) * 100);
 };
 
-/* The shape both payment tables answer the search with. */
 type CardPaymentRow = {
   id: string; so_doc_no?: string | null; sales_invoice_id?: string | null; paid_at: string | null;
   amount_sen: number | null; approval_code: string | null; method: string | null; merchant_provider: string | null;
@@ -515,17 +428,12 @@ export async function findPaymentsForRow(
   if (rowErr) return { ok: false, status: 'load_failed', reason: rowErr.message };
   if (!rowRaw) return { ok: false, status: 'not_found', reason: `settlement line ${rowId} not found` };
   const grossSen = Number((rowRaw as { gross_sen: number }).gross_sen);
-  /* A QR line's sale is Online money, a card line's is card money — each is
-     searched in its own kind and never the other (owner 2026-11-09). */
   const methods = (rowRaw as { channel?: string | null }).channel === QR_CHANNEL ? [...ONLINE_METHODS] : [...CARD_METHODS];
 
   const [settled, previous] = await Promise.all([loadSettledKeys(sb, companyId), loadPreviousKeys(sb, companyId)]);
   if (!settled.ok) return { ok: false, status: 'load_failed', reason: settled.reason };
   if (!previous.ok) return { ok: false, status: 'load_failed', reason: previous.reason };
 
-  /* EVERY payment of the kind, paged: `.limit(3000)` asked for more than
-     PostgREST's 1000-row ceiling, which answers with the newest 1000 and no
-     error — so an older sale could not be found by any search. */
   const soRes = await paginateAll<CardPaymentRow>((f, t) => sb
     .from('mfg_sales_order_payments').select(PAYMENT_COLUMNS_SO)
     .eq('company_id', companyId).in('method', methods)
@@ -538,7 +446,6 @@ export async function findPaymentsForRow(
   if (siRes.error) return { ok: false, status: 'load_failed', reason: `SI payments: ${siRes.error.message}` };
   let soRows = (soRes.data ?? []).filter((r) => !settled.keys.has(`SOPAY:${String(r.id)}`)).filter(notPrevious(previous.keys, 'SOPAY'));
   let siRows = (siRes.data ?? []).filter((r) => !settled.keys.has(`SIPAY:${String(r.id)}`)).filter(notPrevious(previous.keys, 'SIPAY'));
-  /* A QR line: an Online payment already matched on the bank statement is not offered (owner 2026-11-09: 已经match 的就不应该出现). */
   if ((rowRaw as { channel?: string | null }).channel === QR_CHANNEL) {
     const held = await bankHeldPayments(sb, companyId, [
       ...soRows.map((r) => ({ source: 'SOPAY', id: String(r.id) })),
@@ -549,17 +456,11 @@ export async function findPaymentsForRow(
     siRows = siRows.filter((r) => !held.keys.has(`SIPAY:${String(r.id)}`));
   }
 
-  /* The customer, off the document — read in chunks, because the name is one
-     of the things a person searches by. A read that fails is a refusal. */
   const nameOf = new Map<string, string>();
   const invoiceNoOf = new Map<string, string>();
-  /* The order's customer reference, which a person may search by too (owner
-     2026-09-25) — an invoice's through its so_doc_no. */
   const orderOfSi = new Map<string, string>();
   const refsOf = new Map<string, string[]>();
   const siIds = [...new Set(siRows.map((r) => String(r.sales_invoice_id ?? '')).filter(Boolean))];
-  /* chunkIn sizes each IN list by its bytes (200 uuids is ~7.8 KB of URL) and
-     pages each chunk. */
   const siDocs = await chunkIn<{ id: string; invoice_number: string | null; debtor_name: string | null; so_doc_no: string | null }>(siIds, (batch, f, t) => sb
     .from('sales_invoices').select('id, invoice_number, debtor_name, so_doc_no')
     .eq('company_id', companyId).in('id', batch).order('id').range(f, t));
@@ -581,7 +482,6 @@ export async function findPaymentsForRow(
       refsOf.set(r.doc_no, [r.ref, r.customer_so_no].filter((v): v is string => typeof v === 'string' && v !== ''));
       if (!soPayDocs.has(r.doc_no)) continue;
       if (r.debtor_name) nameOf.set(`SO:${r.doc_no}`, r.debtor_name);
-      /* A cancelled order's money is not offered here either (docs/bugs/0837). */
       if (String(r.status ?? '').toUpperCase() === 'CANCELLED') cancelledDocs.add(String(r.doc_no));
     }
   }
@@ -611,9 +511,6 @@ export async function findPaymentsForRow(
     })),
   ];
 
-  /* The search: a document number, the order's reference, a customer's name, an
-     approval code, or an amount — whichever the person has in front of them.
-     Empty lists everything. */
   const needle = q.trim().toLowerCase();
   const sen = senOfText(q.trim());
   const hit = needle === ''
@@ -629,15 +526,6 @@ export async function findPaymentsForRow(
   return { ok: true, payments: hit.slice(0, limit) };
 }
 
-/* ── A transaction already on another report (docs/bugs/0823) ─────────────────
-   Maybank prints an Amex card sold on an EzyPay instalment on BOTH the EP41
-   and the T41AX report of the day — one swipe, two files, the bank pays once.
-   The upload's hash gate knows the same FILE; this knows the same LINE:
-   trading day, reference and gross to the sen, for an acquirer whose
-   references are unique (GHL's are not, and two sales of one amount on one
-   day are two sales). A line already on file is left out of the new batch —
-   its share of the fee with it, and the stated net reduced by its net so the
-   adjustment is unchanged — and named, with the report it is on. */
 export type AlreadyOnReport = {
   lineNo: number; txnDate: string; ref: string; grossSen: number;
   batchId: number; fileName: string | null; lineNoThere: number;
@@ -722,10 +610,6 @@ export async function loadSettledKeys(
   return { ok: true, keys };
 }
 
-/** loadSettledKeys asked only about the payments a caller holds. Its readers
-    (matchStatement, recordedNotArrived) only ask about payments in their own
-    list, so other payments' claims never change a result — and reading them
-    paged the whole link table on every open. Per source, for the unique index. */
 export async function loadSettledKeysFor(
   sb: any,
   companyId: number,
@@ -751,13 +635,6 @@ export async function loadSettledKeysFor(
   return { ok: true, keys };
 }
 
-/**
- * Book the charge a STATEMENT makes that none of its transactions explain.
- *
- * Idempotent through the gate (source SETTLEADJ, keyed on the batch), so
- * confirming a batch repeatedly books it once. A zero adjustment books nothing
- * — the ordinary case, since most acquirers pay exactly what their lines say.
- */
 export async function postStatementCharge(
   sb: any,
   companyId: number,
@@ -810,7 +687,6 @@ export async function postStatementCharge(
 export type ConfirmInput = {
   companyId: number;
   rowId: number;
-  /** The payments this settlement line covers. One line may cover several. */
   payments: Array<{ source: 'SOPAY' | 'SIPAY'; id: string; docNo: string | null; amountSen: number }>;
   matchReason: 'ref' | 'amount+date' | 'manual';
   userName: string | null;
@@ -819,8 +695,6 @@ export type ConfirmInput = {
 export type ConfirmResult =
   | {
     ok: true; status: 'confirmed' | 'already_confirmed'; jeNo?: string;
-    /** The entry that moved money keyed in without a bank onto this merchant's
-        own clearing account, and how much (做 2) — absent when nothing moved. */
     moveJeNo?: string; movedSen?: number;
   }
   | { ok: false; status: string; reason: string };
@@ -872,9 +746,6 @@ async function moveUntaggedBooking(
     .filter((e) => e.reversed !== true && chosen.some((p) => p.id === e.source_doc_no && p.source === e.source_type));
   if (live.length === 0) return nothing;
 
-  /* Every clearing account money could have been keyed onto: the generic one
-     and each acquirer's own. A debit on any of them but the merchant's own is
-     money to move. */
   const { data: acqRaw, error: acqErr } = await sb
     .from('acc_acquirers')
     .select('transit_account_code')
@@ -916,10 +787,8 @@ async function moveUntaggedBooking(
 type ChosenPayment = { source: 'SOPAY' | 'SIPAY'; id: string; docNo: string | null; amountSen: number; method: string; provider: string | null; sheet: string | null };
 type SettlementAcquirer = Extract<Awaited<ReturnType<typeof loadAcquirer>>, { ok: true }>['acquirer'];
 
-/** The payments a person picked, read back from the books (see the comment inside). */
 async function readChosenPayments(
   sb: any, companyId: number, asked: ConfirmInput['payments'],
-  /** 'online' for a QR line: only Online money explains it. */
   kind: 'card' | 'online' = 'card',
 ): Promise<{ ok: true; chosen: ChosenPayment[] } | { ok: false; status: string; reason: string }> {
   /* READ THE CHOSEN PAYMENTS BACK. The amount the screen sent is what the
@@ -960,7 +829,6 @@ async function readChosenPayments(
   return { ok: true, chosen };
 }
 
-/** The merchant's name on each picked payment (see the comment inside). */
 async function stampMerchantTags(
   sb: any, companyId: number, acquirer: SettlementAcquirer, acquirerCode: string, chosen: ChosenPayment[], userName: string | null,
 ): Promise<{ ok: true } | { ok: false; status: string; reason: string }> {
@@ -975,10 +843,6 @@ async function stampMerchantTags(
      account. Done BEFORE anything posts, so a failure here stops a clean
      confirm instead of unwinding one; done twice it writes nothing. */
   const tag = acquirer.display_name;
-  /* Keyed under one of this merchant's OWN names — its display name, or a name
-     the sales team uses for it (Pinelabs is AEON's terminal, Public is PBB) —
-     is not the wrong bank: the payment keeps what the till typed, and its
-     order's history gets no "corrected" line for a correction nobody needed. */
   const ownNames = merchantNamesOf(acquirer);
   for (const p of chosen) {
     if (keyedAs(p.provider, ownNames)) continue;
@@ -1009,7 +873,6 @@ async function stampMerchantTags(
   return { ok: true };
 }
 
-/** One line's fee entry (see the comment inside). Keyed SETTLE-<row id>, so a second press books once. */
 async function postRowFee(
   sb: any, companyId: number, acquirer: SettlementAcquirer,
   row: { id: number; acquirer_code: string; txn_date: string; ref: string | null; fee_sen: number }, chosen: ChosenPayment[],
@@ -1045,11 +908,9 @@ async function postRowFee(
   return posted;
 }
 
-/* What confirming a QR line books and moves: nothing (see confirmSettlementRow). */
 const BOOKS_NOTHING = { ok: true as const, status: 'nothing_to_post' as const, jeNo: null as string | null, jeId: null as string | null };
 const MOVES_NOTHING = { ok: true as const, movedSen: 0, jeNo: null as string | null };
 
-/** The card payments' Official Receipts turn formal (see the comment inside). Never fails the confirm. */
 async function formaliseQuietly(sb: any, companyId: number, acquirer: SettlementAcquirer, chosen: ChosenPayment[], userName: string | null): Promise<void> {
   /* 对账确认 = 钱确定到手:the card payments' Official Receipts turn FORMAL
      on the acquirer's payout bank (GL redesign item 9 — 卡款 merchant recon
@@ -1059,7 +920,6 @@ async function formaliseQuietly(sb: any, companyId: number, acquirer: Settlement
   try {
     const code = await companyCodeById(sb, companyId);
     if (code) {
-      /* The Conts: confirmed money posts its payment too (SOP 4.2), as on the single confirm below. */
       await confirmReceiptsForSettlement(
         sb, companyId, code,
         chosen.map((p) => ({ source: p.source, id: p.id })),
@@ -1124,8 +984,6 @@ export async function confirmSettlementGroup(sb: any, input: ConfirmGroupInput):
   if (new Set(rows.map((r) => r.batch_id)).size > 1) {
     return { ok: false, status: 'different_reports', reason: 'Only lines on the same merchant report can be matched together.' };
   }
-  /* QR money and card money are different money (owner 2026-11-09): QR lines
-     link Online sales and book nothing, card lines book their fees. */
   const qrCount = rows.filter((r) => r.channel === QR_CHANNEL).length;
   if (qrCount > 0 && qrCount < rows.length) {
     return { ok: false, status: 'mixed_qr_and_card', reason: 'A DuitNow QR line and a card line are different money — match them separately.' };
@@ -1172,10 +1030,6 @@ export async function confirmSettlementGroup(sb: any, input: ConfirmGroupInput):
     if (!stamped.ok) return stamped;
   }
 
-  /* The links, once, on the lead. A line already holding a payment was matched
-     on its own (by its reference, at upload) and is not this group's to take;
-     the lead holding exactly this selection is an earlier press of this group,
-     resumed — its own links are not somebody else's settlement. */
   const { data: existingLinks, error: exErr } = await sb.from('acc_settlement_matches')
     .select('settlement_row_id, payment_source, payment_id, doc_no').eq('company_id', companyId).in('settlement_row_id', ids);
   if (exErr) return { ok: false, status: 'link_read_failed', reason: exErr.message };
@@ -1208,9 +1062,6 @@ export async function confirmSettlementGroup(sb: any, input: ConfirmGroupInput):
     }
   }
 
-  /* Each line's own fee, dated by its own transaction. A refusal before any
-     fee posted lets the links go, as the one-line confirm does; after one has
-     posted, the links stay and a second press finishes (each fee books once). */
   const fees = new Map<number, { jeNo: string | null; jeId: string | null }>();
   for (const r of rows) {
     const posted = qr ? BOOKS_NOTHING : await postRowFee(sb, companyId, acq.acquirer, r, chosen);
@@ -1227,7 +1078,6 @@ export async function confirmSettlementGroup(sb: any, input: ConfirmGroupInput):
   const moved = qr ? MOVES_NOTHING : await moveUntaggedBooking(sb, companyId, acq.acquirer, lead, chosen);
   if (!moved.ok) return { ok: false, status: moved.status, reason: `${moved.reason} (the fees DID post — press confirm again to finish)` };
 
-  /* Members first, the lead last: the lead's stamp is what says the group is done. */
   const now = new Date().toISOString();
   for (const r of [...members.filter((m) => !m.confirmed_at), lead]) {
     const fee = fees.get(r.id)!;
@@ -1357,15 +1207,6 @@ export async function confirmSettlementRow(sb: any, input: ConfirmInput): Promis
     return { ok: false, status: posted.status, reason: posted.reason ?? 'the entry was refused by the posting gate' };
   }
 
-  /* 对账确认 = 钱确定到手:the card payments' Official Receipts turn FORMAL
-     on the acquirer's payout bank (GL redesign item 9 — 卡款 merchant recon
-     确认那笔时自动转正). BEST-EFFORT: the confirm's truth is the fee entry
-     above; a receipt hiccup (or an unconfigured bank letter) leaves the OR
-     in draft for the manual confirm button, never unwinds the settlement.
-     A receipt formalised here is the payment confirmed (SOP 4.2), so its
-     payment posts now — BEFORE the move below, so money keyed in without a
-     bank, posted at this confirmation onto the generic clearing account, is
-     moved to the merchant's own like money posted before it. */
   try {
     const code = await companyCodeById(sb, companyId);
     if (code) {
@@ -1381,10 +1222,6 @@ export async function confirmSettlementRow(sb: any, input: ConfirmInput): Promis
     console.error('[receipts] settlement formalise skipped:', e);
   }
 
-  /* 做 2: the money this statement has just named leaves the generic clearing
-     account for the merchant's own. After the fee, which is the confirm's
-     truth; a move that fails leaves the fee standing and asks for a second
-     press, which resumes through the gate's idempotency like the stamp below. */
   const moved = qr ? MOVES_NOTHING : await moveUntaggedBooking(sb, companyId, acq.acquirer, row, chosen);
   if (!moved.ok) {
     return { ok: false, status: moved.status, reason: `${moved.reason} (the fee entry ${posted.jeNo ?? '(none — no fee to book)'} DID post — press confirm again to finish)` };
@@ -1403,8 +1240,6 @@ export async function confirmSettlementRow(sb: any, input: ConfirmInput): Promis
     })
     .eq('id', row.id);
   if (upErr) {
-    /* The ledger is right and the links are right; only the row's stamp failed.
-       Say so loudly — a retry is a no-op through the gate's idempotency. */
     return { ok: false, status: 'stamp_failed', reason: `${upErr.message} (the entry ${posted.jeNo ?? '(none — no fee to book)'} DID post — press confirm again to finish stamping the line)` };
   }
 
@@ -1441,7 +1276,6 @@ export async function confirmSettlementRow(sb: any, input: ConfirmInput): Promis
  */
 export type ReceiptInput = {
   receivedOn: string;
-  /** This credit. Omitted = whatever the statement still has outstanding. */
   amountSen?: number | null;
   bankRef?: string | null;
   note?: string | null;
@@ -1456,9 +1290,6 @@ export type ReceiptInput = {
       Left unset by the type-it-in-by-hand path, which has no statement to
       read and must fall back to the configuration. */
   bankAccountCode?: string | null;
-  /** What the acquirer KEPT off this credit, when it sends no advice to book
-      it on (owner 2026-09-30, GHL's RM 54): booked with the credit, to the
-      account Finance picks, and counted toward what the statement is paid. */
   charge?: ReceiptChargeInput | null;
 };
 
@@ -1497,7 +1328,6 @@ export async function unconfirmSettlementRow(
   if (!row.confirmed_at) {
     return { ok: false, status: 'not_confirmed', reason: 'This line is not in the ledger — there is nothing to take back.' };
   }
-  /* A line matched TOGETHER with others (option B) is taken back with them. */
   const leadId = row.matched_with_row_id != null ? Number(row.matched_with_row_id) : Number(row.id);
   const { data: memberRaw, error: memberErr } = await sb.from('acc_settlement_rows')
     .select('id').eq('company_id', companyId).eq('matched_with_row_id', leadId);
@@ -1529,8 +1359,6 @@ export async function unconfirmSettlementRow(
     if (!reversed.ok) return { ok: false, status: reversed.status, reason: reversed.reason ?? 'the reversal was refused' };
   }
 
-  /* The move that put untagged money onto this merchant's own clearing account
-     (做 2) goes back the same way; a line that moved nothing reverses nothing. */
   const movedBack = await reverseJournal(sb, {
     sourceType: 'SETTLEMOVE',
     sourceDocNo: `SETTLEMOVE-${row.id}`,
@@ -1581,9 +1409,6 @@ async function unconfirmSettlementGroup(
       reason: 'Money is already recorded received against one of these statements. Undo those credits on the bank side first, then take these lines back.',
     };
   }
-  /* Every line's fee, stamped or not: a press that stopped before the lead's
-     stamp left the lead's fee posted with nothing on the row to say so. A line
-     that booked no fee reverses nothing. */
   for (const r of rows) {
     const reversed = await reverseJournal(sb, {
       sourceType: 'SETTLE', sourceDocNo: `SETTLE-${r.id}`, companyId, entryDate: isoDay(r.txn_date),
@@ -1605,17 +1430,13 @@ async function unconfirmSettlementGroup(
   return { ok: true, status: 'unconfirmed' };
 }
 
-/** The payments a person said a line is NOT ("SOPAY:<id>" keys), from its not_this column. */
 export function notThisOf(v: unknown): string[] {
   return Array.isArray(v) ? v.map(String) : [];
 }
 
 const PAYMENT_KEY = /^(SOPAY|SIPAY):[A-Za-z0-9_-]{1,64}$/;
-/** The most payments one press may name — a guess is one payment or one small set. */
 export const MAX_TURNED_DOWN = 50;
 
-/** The payments a "Not this" press names, from its request body: a list of
-    "SOPAY:<id>" / "SIPAY:<id>" keys, or nothing. Null = not that shape. */
 export function turnedDownKeysOf(v: unknown): string[] | null {
   if (v === undefined || v === null) return [];
   if (!Array.isArray(v) || v.length > MAX_TURNED_DOWN) return null;
@@ -1664,9 +1485,6 @@ export async function releaseSettlementRow(
   if (released.length === 0) {
     return { ok: false, status: 'nothing_matched', reason: 'This line holds no payment — there is nothing to release.' };
   }
-  /* A released link sends the line back to be chosen. A turned-down guess only
-     adds to the memory: the line's own pile (to choose, no sale) stays its own —
-     unless it was filed as MATCHED, which no line without its link is. */
   const backToChoose = links.length > 0 || row.bucket === 'MATCHED';
   const { error: upErr } = await sb.from('acc_settlement_rows').update({
     ...(backToChoose ? { bucket: 'NEEDS_CONFIRM', match_reason: null } : {}),
@@ -1674,7 +1492,6 @@ export async function releaseSettlementRow(
     updated_at: new Date().toISOString(),
   }).eq('id', row.id).eq('company_id', companyId);
   if (upErr) return { ok: false, status: 'update_failed', reason: upErr.message };
-  /* A guess held no link: the memory is the whole of it. */
   if (links.length === 0) return { ok: true, released };
   const { error: delErr } = await sb.from('acc_settlement_matches').delete()
     .eq('company_id', companyId).eq('settlement_row_id', row.id);
@@ -1684,7 +1501,6 @@ export async function releaseSettlementRow(
   return { ok: true, released };
 }
 
-/** Every credit recorded against a batch, oldest first, with what is left. */
 export async function loadBatchReceipts(
   sb: any,
   companyId: number,
@@ -1708,8 +1524,6 @@ export async function loadBatchReceipts(
     .eq('company_id', companyId)
     .eq('batch_id', batchId);
   if (dErr) return { ok: false, reason: dErr.message };
-  /* …and what an acquirer kept off a CREDIT when it sends no advice (owner
-     2026-09-30, GHL) — the same settling, carried on the receipt itself. */
   const chargedSen = ((dayRaw ?? []) as Array<Record<string, any>>).reduce((s, r) => s + Number(r.charge_sen ?? 0), 0)
     + receipts.reduce((s, r) => s + Number(r.charge_sen ?? 0), 0);
   return { ok: true, receipts, receivedSen: receipts.reduce((s, r) => s + Number(r.amount_sen ?? 0), 0), chargedSen };
@@ -1769,9 +1583,6 @@ export async function postBatchReceipt(
     };
   }
 
-  /* Told nothing, take the rest: the ordinary case is one credit for the whole
-     payout, and the operator should not have to retype a number the statement
-     already knows. */
   const amountSen = input.amountSen == null ? outstanding : Math.round(Number(input.amountSen));
   if (!Number.isFinite(amountSen) || amountSen === 0) {
     return { ok: false, status: 'bad_amount', reason: 'Give the amount of this credit, as it reads on the bank statement.' };
@@ -1809,16 +1620,6 @@ export async function postBatchReceipt(
   const acq = await loadAcquirer(sb, companyId, batch.acquirer_code);
   if (!acq.ok) return { ok: false, status: 'acquirer_unavailable', reason: acq.reason };
 
-  /* WHICH BANK. Three sources, in order of how much they know:
-       1. the STATEMENT this credit is being booked from — an observed fact,
-          and it beats any configuration. An acquirer set up to pay into Hong
-          Leong whose credit appears on the Maybank statement really is money
-          in Maybank, and booking it to Hong Leong leaves Maybank's
-          reconciliation permanently short by that amount;
-       2. the acquirer's configured receiving bank, for the manual path where
-          nobody is holding a statement;
-       3. the company default, which says so loudly rather than choosing in
-          silence. */
   const roles = await resolveRoles(sb, companyId);
   let bankAccount = input.bankAccountCode || acq.acquirer.bank_account_code;
   if (!bankAccount) {
@@ -1899,18 +1700,11 @@ export async function postBatchReceipt(
   return {
     ok: true,
     status: 'posted',
-    /* The row this wrote. Layer 4 books a credit off the BANK statement and
-       has to be able to point its own line at the receipt that resulted —
-       without it, undoing from the bank screen would have to find the receipt
-       again by date and amount, which is exactly the guess this module exists
-       to avoid. */
     receiptId,
     jeNo: posted.jeNo,
     amountSen,
     receivedSen,
     payableSen,
-    /* Charges the bank deducted count as settled (docs/bugs/0787): the credit
-       that arrives after a RM 324 fee is the whole of what was still owed. */
     outstandingSen: payableSen - receivedSen - already.chargedSen - (charge?.amountSen ?? 0),
     chargeSen: charge?.amountSen ?? 0,
   };
@@ -1946,8 +1740,6 @@ export async function undoBatchReceipt(
     narration: (orig) => `Reversal of ${orig.je_no} — that credit was not this statement's`,
   });
   if (!reversed.ok) return { ok: false, status: reversed.status, reason: reversed.reason ?? 'the reversal was refused' };
-  /* The charge kept off it goes back with it (owner 2026-09-30). The row stays
-     until both are reversed, so a second press finishes what the first began. */
   if (Number(row.charge_sen ?? 0) > 0) {
     const unkept = await undoReceiptCharge(sb, companyId, receiptId);
     if (!unkept.ok) {
@@ -1962,24 +1754,9 @@ export async function undoBatchReceipt(
   return { ok: true, status: 'undone', ...(reversed.status === 'reversed' ? { jeNo: reversed.jeNo } : {}) };
 }
 
-/* ── An unconfirmed link follows its payment (docs/bugs/0833) ─────────────── */
-
 export type LinkRow = { settlement_row_id: number; payment_source: string; payment_id: string; doc_no: string | null; amount_sen: number };
 export type RefreshedLink = { settlementRowId: number; paymentSource: string; paymentId: string; docNo: string | null; fromSen: number; toSen: number };
 
-/**
- * The upload wrote each link down with the payment's amount AS OF THEN. A
- * payment Finance corrected afterwards (3,053 → 3,052, docs/bugs/0821) left
- * the link — and the Merchant Recon screen — reading the old figure until
- * confirm re-read it and refused. Owner (2026-09-12): 我希望是我打开自动刷新 —
- * so the batch detail re-reads every UNCONFIRMED link's payment when the
- * report is opened and writes the current amount back, naming what moved.
- * Confirmed links are the ledger's and are never touched here.
- *
- * `known` is what the caller already loaded (the window's candidates); a
- * link whose payment is outside the window is read by id. A payment that is
- * GONE is left as it was — confirm will refuse it and say so.
- */
 export async function refreshUnconfirmedLinks(
   sb: any,
   p: { companyId: number; links: LinkRow[]; known: Map<string, { amountSen: number; docNo: string | null }> },

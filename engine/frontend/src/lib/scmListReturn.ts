@@ -23,9 +23,6 @@
 
 export const SCM_LIST_RETURN_KEY = "houzs.scmListReturn.v1";
 
-/** The sidebar-level section a /scm path belongs to: /scm/<section>[/...] →
- *  "/scm/<section>". Query + trailing id segments are ignored, so a list URL
- *  and its document details map to the same key. */
 function sectionOf(pathname: string): string {
   const bare = (pathname || "").split("?")[0].split("#")[0];
   const segs = bare.split("/").filter(Boolean);
@@ -33,9 +30,6 @@ function sectionOf(pathname: string): string {
   return bare;
 }
 
-/** Is this a LIST url (a section root, /scm/<section>) rather than a detail
- *  (/scm/<section>/<id>) or an action child (/new, /maintenance, …)? Only list
- *  URLs are worth remembering as a return target. */
 function isListPath(pathname: string): boolean {
   const bare = (pathname || "").split("?")[0].split("#")[0];
   const segs = bare.split("/").filter(Boolean);
@@ -50,8 +44,6 @@ function readMap(): Record<string, string> {
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
     const out: Record<string, string> = {};
     for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-      // Same-origin path only — a stored value is fed to navigate(); reject
-      // "//host" (protocol-relative) and anything not rooted at "/".
       if (typeof v === "string" && /^\/(?!\/)/.test(v)) out[k] = v;
     }
     return out;
@@ -60,9 +52,6 @@ function readMap(): Record<string, string> {
   }
 }
 
-/** Record the current list URL (path + query) for its section. No-op unless
- *  `pathname` is a list path, so details/action pages never overwrite the
- *  target their own Back needs. */
 export function rememberScmListReturn(pathname: string, search: string): void {
   if (!isListPath(pathname)) return;
   try {
@@ -74,15 +63,11 @@ export function rememberScmListReturn(pathname: string, search: string): void {
   }
 }
 
-/** Where a detail's Back should go: the remembered filtered list URL for this
- *  section, or `listPath` (the bare list) when nothing is remembered. */
 export function scmListReturnTo(listPath: string): string {
   const stored = readMap()[sectionOf(listPath)];
   return stored && sectionOf(stored) === sectionOf(listPath) ? stored : listPath;
 }
 
-/** Conts (2026-10-26): the row last opened from a list, so coming back scrolls to it ("当我打开 creditor 去改
- *  code 后，他就会跳回最开始的地方"). Per tab and per list, read once. */
 export const SCM_LIST_FOCUS_KEY = "conts.scmListFocus.v1";
 
 export function rememberScmListFocus(listPath: string, rowKey: string): void {

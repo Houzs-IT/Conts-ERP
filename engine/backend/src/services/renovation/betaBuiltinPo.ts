@@ -1,7 +1,3 @@
-/* Built-in POs and the project's 2D drawings (owner, 5 Nov 2026). A live PO that buys a Built-in SKU prints the approved
-   2D set behind it, once per PO. A newer approved set therefore changes what the carpenter holds, so it is recorded on
-   each such PO as an approved amendment and a new revision, with the old PO kept in po_revisions as any other revision. */
-
 import type { Db } from "./load";
 
 export interface BuiltinPo { id: string; poNumber: string; revision: number; supplierName: string | null }
@@ -20,7 +16,6 @@ export async function builtinPosOf(db: Db, projectId: number, companyId: number)
   return (results ?? []).map((r) => ({ id: r.id, poNumber: r.po_number, revision: Number(r.revision), supplierName: r.supplier_name }));
 }
 
-/** Records a newly approved 2D set on every Built-in PO of the project. Answers the amendment numbers. */
 export async function recordDrawingAmendments(db: Db, projectId: number, companyId: number, label: string, approvedOn: string): Promise<string[]> {
   const out: string[] = [];
   for (const po of await builtinPosOf(db, projectId, companyId)) {
@@ -54,7 +49,6 @@ export interface PoDrawings {
   approved?: { fileId: number; version: number; approvedOn: string } | null;
 }
 
-/** The project and the approved 2D set behind a Built-in PO; projectId is null for any other PO. */
 export async function poDrawings(db: Db, poId: string, companyId: number): Promise<PoDrawings> {
   const p = await db.prepare(
     `SELECT pr.id::int AS id, pr.name, pr.building, pr.unit_no
@@ -69,7 +63,6 @@ export async function poDrawings(db: Db, poId: string, companyId: number): Promi
   return { ...(await projectDrawings(db, p.id)), projectName: p.name, unit: [p.building, p.unit_no].filter(Boolean).join(" ") || null };
 }
 
-/** The project's 2D files and its approved set, for a Built-in line that may have no PO yet. */
 export async function projectDrawings(db: Db, projectId: number): Promise<PoDrawings> {
   const p = { id: projectId };
   const { results } = await db.prepare(

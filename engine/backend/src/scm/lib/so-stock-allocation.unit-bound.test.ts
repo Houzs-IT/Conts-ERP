@@ -1,6 +1,3 @@
-/* WORKS AND BUILT-IN SERVE ONE UNIT (owner, 4 Nov 2026): the PO opened from an SO is for that unit, as a sofa's is; other
-   goods pool like a mattress. The category decides, as the group differs by path. A renovation contract never reaches this
-   allocator (RENO_* are terminal here): its pill comes from MRP, routes/mrp.ts boundLine. */
 import { describe, expect, test } from 'vitest';
 import { recomputeSoStockAllocation } from './so-stock-allocation';
 

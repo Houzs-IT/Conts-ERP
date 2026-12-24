@@ -1,6 +1,3 @@
-// Finance's list of cancelled orders still holding money (docs/bugs/0931):
-// the count and the total when there are some, "none" when there are none,
-// and a read that failed says so instead of reading as none.
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 

@@ -1,5 +1,3 @@
-// The Purchase Order hooks of suppliers-queries.ts, cloned for /production-orders (owner, 4 Nov 2026). Own query keys,
-// so nothing here refreshes or reads a real PO's cache.
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { authedFetch } from './authed-fetch';
 import { poListParams, type PoListFilterParams } from './po-list-export';
@@ -28,19 +26,6 @@ export function useProductionOrders(opts?: { status?: PoStatus; supplierId?: str
   });
 }
 
-// Opt-in server-side pagination + search + sort + status-counts (mirrors
-// useMfgSalesOrdersPaged). Sending `page` switches /production-orders into
-// its paginated contract ({ purchaseOrders, total, page, pageSize,
-// statusCounts }); the legacy useProductionOrders above (no page) still returns
-// the historical unpaginated array. `status` is the filter-pill BUCKET NAME
-// (draft/outstanding/open/partial/received/cancelled) — the backend resolves it
-// to the raw purchase_orders.status values it covers, so `outstanding` spans
-// SUBMITTED + PARTIALLY_RECEIVED. A raw DB status still works. Unlike the legacy hook this
-// returns the FULL object so the page can read .purchaseOrders + .statusCounts.
-//
-// `outstanding` is OPTIONAL on the wire: a worker deployed before the roll-up
-// bucket landed omits it, and Pages/Worker deploy independently. Callers derive
-// open + partial when it's absent (exact, not a guess) — see ProductionOrdersListV2.
 export type PoStatusCounts = {
   all: number;
   draft: number;
@@ -49,8 +34,6 @@ export type PoStatusCounts = {
   partial: number;
   received: number;
   cancelled: number;
-  /* ON_HOLD (mig 0318, owner 2026-08-21). Optional for the same reason
-     `outstanding` is: an older deployment answers without it. */
   on_hold?: number;
   pending?: number;
   in_progress?: number;
@@ -59,8 +42,6 @@ export type PoStatusCounts = {
 };
 export function useProductionOrdersPaged(params: { page: number; pageSize: number; status?: string; supplierId?: string; q?: string; sort?: string; creditorNames?: string[]; creditorCodes?: string[]; currencies?: string[]; docDates?: string[] }) {
   const { page, pageSize, status, supplierId, q, sort, creditorNames, creditorCodes, currencies, docDates } = params;
-  // The filter half is shared with the two exports (po-list-export.ts), so an
-  // export can never be sent a different filter than the list it was pressed on.
   const usp = poListParams({ status, supplierId, q, sort, creditorNames, creditorCodes, currencies, docDates });
   usp.set('page', String(page));
   usp.set('pageSize', String(pageSize));
@@ -74,8 +55,6 @@ export function useProductionOrdersPaged(params: { page: number; pageSize: numbe
   });
 }
 
-/* The Production Order list's funnel option counts over EVERY matching order, not just the
-   loaded page (GET /production-orders/facets). Same filter params as the list. */
 export type PoListFacets = Record<'supplier' | 'creditor_code' | 'currency' | 'po_date', Array<[string, number]>>;
 export function usePoListFacets(f: PoListFilterParams) {
   const usp = poListParams({ ...f, sort: undefined });
@@ -88,19 +67,9 @@ export function usePoListFacets(f: PoListFilterParams) {
   });
 }
 
-/* Deferred Production Order-list enrichment — the MRP-derived columns (Assigned SO /
-   Delivered) the list no longer computes on its critical path (see
-   listMrpEnrichment.ts). Fired AFTER the list renders, for the Production Orders it just
-   showed, merged in by applyListMrpEnrichment. The ids are chunked at 100 so the
-   request stays bounded; each chunk is cached independently. The backend runs
-   ONE company-wide computeMrp per request regardless of chunk size. */
 const PO_ENRICH_CHUNK = 100;
 
 
-/* The overlay the Production Order list applies: take the rows the list endpoint returned
-   (without the MRP-derived columns), fetch the deferred enrichment for their
-   ids, and return the healed rows. */
-/* A production order has no MRP-derived columns to fill in. */
 export function useEnrichedPoListRows<T>(rows: T[], _enabled: boolean): T[] {
   return rows;
 }
@@ -116,8 +85,6 @@ export const PRODUCTION_ORDER_REF: DocRefSpec<ProductionOrderDetail> = {
 };
 export const useProductionOrderDetail = (ref: string | null) => useDocByRef(PRODUCTION_ORDER_REF, ref);
 
-/* Plain (non-hook) fetch of a Production Order's full detail, for loops like batch print —
-   same shape + cache key as useProductionOrderDetail. */
 export const fetchProductionOrderDetail = (id: string) =>
   authedFetch<{ purchaseOrder: PoHeaderRow; items: PoItemRow[] }>(`/production-orders/${id}`);
 
@@ -130,7 +97,6 @@ export type NewPoItem = {
   unitPriceSen: number;
   bindingId?: string;
   notes?: string;
-  /* PR #41 — variant fields */
   itemGroup?: string;
   description?: string;
   description2?: string;
@@ -146,21 +112,14 @@ export type NewPoItem = {
   lineSuffix?: string;
   specialOrderPriceSen?: number;
   variants?: Record<string, unknown>;
-  /* PR #77 — per-line ship-to overrides; both null = inherit from Production Order header */
   deliveryDate?: string | null;
   warehouseId?: string | null;
-  /* Mig 0026 — supplier-revised per-line delivery dates (optional). */
   supplierDeliveryDate2?: string | null;
   supplierDeliveryDate3?: string | null;
   supplierDeliveryDate4?: string | null;
-  /* Commander 2026-05-29 (BUG 1) — source SO line id for lines added via the
-     "From SO" picker. The generic create handler increments this SO line's
-     po_qty_picked so it drops from the picker. NULL for manual Production Order lines. */
   soItemId?: string | null;
 };
 
-/** PR — Phase 1: outstanding SO items for the "From SO" picker.
-    Returns SO lines where qty - po_qty_picked > 0 (i.e. still convertible). */
 export type OutstandingSoItem = {
   soItemId:       string;
   soDocNo:        string;
@@ -178,21 +137,14 @@ export type OutstandingSoItem = {
   unitPriceSen: number;
   variants:       unknown;
   lineSuffix:     string | null;
-  /* Commander 2026-05-28 — Production Order-from-SO redesign extras. processingDate +
-     salesLocation come off the SO header; lineDeliveryDate is the SO LINE's
-     own delivery date (used to derive the Production Order line's warehouse + date). */
   processingDate:   string | null;
   salesLocation:    string | null;
   lineDeliveryDate: string | null;
   remark?:          string | null;
-  /* Commander 2026-05-28 — the SKU's MAIN supplier (null when unbound, i.e.
-     the line can't be converted to a Production Order until it's assigned a supplier). */
   mainSupplierCode: string | null;
   mainSupplierName: string | null;
-  /** The order's raw reference pair (resolve with soRefOfCamelStamp). */
   soRef?: string | null;
   soCustomerSoNo?: string | null;
-  /** The order's project (scm.mfg_sales_orders.project_id -> public.projects), as the PO picker reads it. */
   projectCode?: string | null;
   projectName?: string | null;
 };
@@ -204,23 +156,15 @@ export function useOutstandingSoItems() {
       `/mfg-purchase-orders/outstanding-so-items`,
     ).then((r) => r.items),
     staleTime: 30_000,
-    /* Each try re-runs the whole MRP plan on the server; a failed one is shown, not silently re-sent (same as the PO
-       hook in suppliers-queries.ts). */
     retry: false,
   });
 }
 
-/** PR — Multi-select GRN-from-Production Order picker (task #52, Commander 2026-05-27).
-    Lists Production Order LINES with remaining qty (qty - received_qty > 0) on outstanding
-    Production Orders (SUBMITTED ∪ PARTIALLY_RECEIVED). Used by /grns/from-po. */
 export type OutstandingPoItem = {
   poItemId:       string;
   poId:           string;
   poDocNo:        string;
   itemCode:       string;
-  /* Owner 2026-07-27 — the Production Order line's supplier-SKU snapshot (#1189), carried so
-     the New-GRN line shows (and saves) the code the supplier's delivery note
-     uses. Null on lines raised before the snapshot column existed. */
   supplierSku:    string | null;
   description:    string | null;
   itemGroup:      string;
@@ -230,15 +174,12 @@ export type OutstandingPoItem = {
   unitPriceSen: number;
   warehouseId:    string | null;
   variants:       unknown;
-  /* Delivery-carry — the Production Order line's delivery date, carried into the GRN line. */
   deliveryDate:   string | null;
   supplierId:     string;
   supplierCode:   string;
   supplierName:   string;
   poDate:         string;
   expectedAt:     string | null;
-  /* The Production Order's purchase_location (header warehouse) — the GRN's receive-into
-     warehouse. One warehouse per GRN: the from-Production Order picker locks to it. */
   warehouseLocationId:   string | null;
   warehouseLocationCode: string | null;
   warehouseLocationName: string | null;
@@ -258,14 +199,6 @@ export type OutstandingPoItem = {
  * has been received" — see `lib/outstandingEmptyReason.ts`.
  */
 
-/** PR — Multi-select GRN-from-Production Order creator (task #52). One GRN per Production Order
-    (grns.purchase_order_id is a single FK), auto-posted (writes inventory
-    IN + rolls received_qty onto Production Order items + flips Production Order status). */
-
-/** PR — Multi-select PI-from-GRN picker (task #52). Lists the GRN LINES still to
-    bill (accepted - invoiced - returned > 0) on POSTED, not-held notes. The
-    server reads the notes that still have something to bill, not a window of
-    the newest posted notes (backend/src/scm/lib/outstanding-grn-lines.ts). */
 export type OutstandingGrnItem = {
   grnItemId:       string;
   grnId:           string;
@@ -283,16 +216,10 @@ export type OutstandingGrnItem = {
   remaining:       number;
   unitPriceSen:  number;
   variants:        unknown;
-  /* Source note's currency + FX rate (owner 2026-08-06) — one invoice may bill
-     several of a supplier's notes, but a PI header carries ONE currency + rate,
-     so the picker locks the selection on these as well as the supplier. */
   currency?:       string | null;
   exchangeRate?:   number | null;
 };
 
-/** `truncated` is the server saying its note read stopped at its ceiling, so
-    `items` is NOT every line still to bill and the screen must say so. A
-    response without the field (a Worker older than the field) reads as false. */
 export type OutstandingGrnItems = { items: OutstandingGrnItem[]; truncated: boolean };
 
 
@@ -342,26 +269,11 @@ export function useCreatePosFromSoItems() {
   return useMutation({
     mutationFn: ({ idempotencyKey, ...body }: {
       idempotencyKey?: string;
-      /* Commander 2026-05-31 — each pick now carries its own chosen supplier
-         (MRP picks supplier per shortage SO line). NULL = let the server fall
-         back to the SKU's main supplier. The backend groups by
-         (warehouse, supplier). */
       picks: Array<{ soItemId: string; qty: number; supplierId?: string | null }>;
-      /* Commander 2026-05-28 — Expected Delivery + Purchase Location are no
-         longer asked: the server derives them per-line from the source SO.
-         Kept optional for any legacy caller that still wants to force them. */
       expectedAt?: string;
       purchaseLocationId?: string;
-      /* Commander 2026-05-28 — Production Order generation mode:
-         'combined' = one Production Order per supplier (mattresses: many SOs → 1 Production Order);
-         'per-so'   = one Production Order per (supplier × SO) (sofa/bedframe: 1 SO → 1 Production Order). */
       mode?: 'combined' | 'per-so';
-      /* Commander 2026-05-29 — per-SKU supplier override picked in the MRP
-         ({ itemCode: supplierId }); wins over the main-supplier binding. */
       supplierByCode?: Record<string, string>;
-      /* Commander 2026-05-29 — when set, APPEND the picked lines to this existing
-         Production Order (the "Transfer from Sales Order" / "Add Line Item" picker scoped to a Production Order)
-         instead of creating new Production Orders. */
       targetPoId?: string;
       /* Commander 2026-05-31 — converts raised from the MRP page are
          reference-only: bypass the qty_exceeds_remaining cap + tag Production Order lines
@@ -369,10 +281,8 @@ export function useCreatePosFromSoItems() {
       fromMrp?: boolean;
     }) =>
       authedFetch<{
-        // Create-new-Production Orders shape:
         created?: Array<{ id: string; poNumber: string; supplierId: string; lineCount: number }>;
         total?: number;
-        // Append-to-existing-Production Order shape (targetPoId):
         targetPoId?: string;
         poNumber?: string;
         added?: number;
@@ -382,16 +292,12 @@ export function useCreatePosFromSoItems() {
       ),
     onSuccess: (_, vars) => {
       qc.invalidateQueries({ queryKey: ['production-orders'] });
-      /* Force picker refetch — refetchType:'all' kicks the query even when
-         not currently mounted, so the next view sees only outstanding lines. */
       qc.invalidateQueries({ queryKey: ['production-orders', 'outstanding-so-items'], refetchType: 'all' });
       if (vars.targetPoId) qc.invalidateQueries({ queryKey: ['production-order-detail', vars.targetPoId] });
     },
   });
 }
 
-/** PR #78 — Convert a Sales Order's items into the current Production Order. Returns the
-    server's { copied, skipped } counts so the UI can toast. */
 export function useConvertPoFromSo() {
   const qc = useQueryClient();
   return useMutation({
@@ -426,26 +332,16 @@ export function useCreateProductionOrder() {
       currency?: Currency;
       poDate?: string;
       expectedAt?: string;
-      /** Mig 0026 — supplier-revised header delivery dates; fan down to lines
-          that don't carry their own revised date. */
       supplierDeliveryDate2?: string;
       supplierDeliveryDate3?: string;
       supplierDeliveryDate4?: string;
       notes?: string;
-      items?: NewPoItem[];                     // PR #41 — optional, allow blank-draft
-      /** PR #97 — AutoCount Purchase Location at create time. NULL → can be
-          set on the detail page after creation. */
+      items?: NewPoItem[];
       purchaseLocationId?: string | null;
-      /** Draft/Confirmed — opt-in DRAFT save (status DRAFT, no SO-quota advance,
-          invisible to MRP supply). Omitted/false → SUBMITTED, as before. */
       asDraft?: boolean;
       productionTimeDays?: string;
       productionTimeHours?: string;
       planStart?: string;
-      /** Over-convert override (owner 2026-07-24). SO-sourced lines are capped at
-          the source SO line's remaining qty (409 qty_exceeds_remaining); set this
-          after the operator confirms to raise a Production Order beyond what the SO still needs.
-          Mirrors confirmShortStock. Only the New-Production Order-from-SO flow sends it. */
       confirmOverConvert?: boolean;
     }) =>
       authedFetch<{ id: string; poNumber: string }>(`/production-orders`,
@@ -457,18 +353,15 @@ export function useCreateProductionOrder() {
   });
 }
 
-/* PR #41 — header PATCH + item CRUD endpoints for the new Production Order detail page */
 export function useUpdateProductionOrderHeader() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ id, ...body }: {
       id: string; poDate?: string; expectedAt?: string;
       currency?: Currency; notes?: string; supplierId?: string;
-      /** Mig 0026 — supplier-revised header delivery dates. */
       supplierDeliveryDate2?: string | null;
       supplierDeliveryDate3?: string | null;
       supplierDeliveryDate4?: string | null;
-      /** PR #77 — default ship-to warehouse for every line on this Production Order. */
       purchaseLocationId?: string | null;
       productionTimeDays?: string | number | null;
       productionTimeHours?: string | number | null;
@@ -492,7 +385,6 @@ export function useAddProductionOrderItem() {
       }),
     onSuccess: (_, vars) => {
       qc.invalidateQueries({ queryKey: ['production-order-detail', vars.poId] });
-      /* #2/#3 — adding a line can change the header expected_at; refresh list. */
       qc.invalidateQueries({ queryKey: ['production-orders'] });
     },
   });
@@ -507,8 +399,6 @@ export function useUpdateProductionOrderItem() {
       }),
     onSuccess: (_, vars) => {
       qc.invalidateQueries({ queryKey: ['production-order-detail', vars.poId] });
-      /* #2/#3 — a per-line delivery-date edit now recomputes the header
-         expected_at server-side, so refresh the list (it reads expected_at). */
       qc.invalidateQueries({ queryKey: ['production-orders'] });
     },
   });
@@ -521,27 +411,12 @@ export function useDeleteProductionOrderItem() {
       authedFetch<void>(`/production-orders/${poId}/items/${itemId}`, { method: 'DELETE' }),
     onSuccess: (_, vars) => {
       qc.invalidateQueries({ queryKey: ['production-order-detail', vars.poId] });
-      /* Commander 2026-05-29 (BUG 1) — deleting a Production Order line releases the source
-         SO line's po_qty_picked back. Refresh the Production Order list (new total) AND the
-         From-SO picker (the released line should reappear). The prefix key
-         ['production-orders'] also matches ['production-orders',
-         'outstanding-so-items']. */
       qc.invalidateQueries({ queryKey: ['production-orders'] });
     },
     onError: writeFailed,
   });
 }
 
-/* ── Per-line SO allocations (mig 0235) — the consolidated-Production Order split ─────────
-   One Production Order line serving several customers plus stock, as sub-numbered slices.
-   All three writes invalidate the detail (chips), the coverage read (the
-   Assigned SO cell now lists each allocated SO) and the Production Order list (its collapsed
-   Assigned SO column reads the same coverage rollup). Deliberately NOT
-   invalidating the From-SO picker: allocations never move po_qty_picked. */
-
-/** SO-line candidates for the allocation editor: every company SO line carrying
-    this item code — including picked/delivered ones (historical consolidated
-    Production Orders are the point). Excludes cancelled lines + cancelled/draft SOs. */
 export type SoLineCandidate = {
   soItemId: string;
   soDocNo: string;
@@ -550,9 +425,6 @@ export type SoLineCandidate = {
   qty: number;
   deliveryDate: string | null;
 };
-// poId+itemId narrow the candidates to the Production Order line's SPEC (fabric + SEAT/LEG/
-// SPECIAL), not just its item code (owner 2026-08-08). Omitting them falls back
-// to code-only. Keyed on all three so switching lines refetches.
 export function useSoLineCandidates(
   code: string | null,
   poId?: string | null,
@@ -583,18 +455,6 @@ const invalidateAllocationReads = (qc: ReturnType<typeof useQueryClient>, poId: 
 
 
 
-/* useSubmitProductionOrder (PATCH /production-orders/:id/submit) was REMOVED
-   2026-08-18. Its endpoint had no write path — it read the row, echoed an
-   already-SUBMITTED Production Order and then returned 409 cannot_submit unconditionally — so
-   the only caller left, the read-only Production Order detail page, failed on every DRAFT it
-   was offered on. /confirm is the one verb that commits a draft; see
-   vendor/scm/lib/po-next-step.ts for the full account. */
-
-/** Confirm a DRAFT Production Order → SUBMITTED (Draft/Confirmed two-state). This is where a
-    draft commits: it stamps submitted_at server-side and advances the source
-    SO lines' po_qty_picked (they leave the From-SO picker) + the Production Order becomes
-    live MRP supply / GRN-receivable. Invalidates the Production Order list (incl. the
-    outstanding-so-items picker via the shared prefix) + this Production Order's detail. */
 export function useConfirmProductionOrder() {
   const qc = useQueryClient();
   return useMutation({
@@ -607,21 +467,10 @@ export function useConfirmProductionOrder() {
       qc.invalidateQueries({ queryKey: ['production-orders'] });
       qc.invalidateQueries({ queryKey: ['production-order-detail', id] });
     },
-    /* Added 2026-08-18 with the retirement of useSubmitProductionOrder. This is
-       now the ONLY way to commit a draft Production Order, and /confirm has a refusal an
-       operator can act on: PO_WAREHOUSE_REQUIRED 409s a Production Order with no ship-to
-       warehouse and names the offending lines. Without an onError that refusal
-       reached nobody — the button would simply appear to do nothing, which is
-       the failure mode the retired endpoint already had. */
     onError: writeFailed,
   });
 }
 
-/** Cancel a Production Order. The REASON is mandatory (owner 2026-09-09: 「Production Order cancelled 不需要
- *  审批，只需要 remark 原因取消」) — the server's cancel guard refuses a body
- *  without one (400 reason_required) and records it in the cancellation ledger,
- *  so every surface has to ask for it. Use usePoCancelAction (pages/scm-v2/
- *  use-po-cancel-action.ts) rather than calling this with words of your own. */
 export function useCancelProductionOrder() {
   const qc = useQueryClient();
   return useMutation({
@@ -631,15 +480,12 @@ export function useCancelProductionOrder() {
         { method: 'PATCH', body: JSON.stringify({ reason }) },
       ),
     onSuccess: (_, { id }) => {
-      // Prefix key also matches ['production-orders','outstanding-so-items'],
-      // so the released SO lines reappear in the From-SO picker.
       qc.invalidateQueries({ queryKey: ['production-orders'] });
       qc.invalidateQueries({ queryKey: ['production-order-detail', id] });
     },
   });
 }
 
-/** Reopen a cancelled Production Order → SUBMITTED (inverse of cancel; re-claims SO quota). */
 export function useReopenProductionOrder() {
   const qc = useQueryClient();
   return useMutation({
@@ -649,20 +495,12 @@ export function useReopenProductionOrder() {
         { method: 'PATCH' },
       ),
     onSuccess: (_, id) => {
-      // Re-claims SO quota, so the From-SO picker (prefix
-      // ['production-orders','outstanding-so-items']) must refetch — those
-      // lines leave the picker again — plus this Production Order's detail.
       qc.invalidateQueries({ queryKey: ['production-orders'] });
       qc.invalidateQueries({ queryKey: ['production-order-detail', id] });
     },
   });
 }
 
-/* useDeleteProductionOrder was REMOVED with its endpoint (owner rule 2026-08-11:
-   不可以删只可以 cancel). A Production Order is cancelled, never purged — see the note where
-   DELETE /:id used to live in backend/src/scm/routes/production-orders.ts. */
-
-/* A production order has no amendment workflow, so its Revisions tab reads an empty list. */
 export function useProductionRevisions(id: string) {
   return useQuery({
     queryKey: ['production-order-revisions', id],
@@ -670,7 +508,6 @@ export function useProductionRevisions(id: string) {
   });
 }
 
-/** Every production order the list's filters match, each with its lines: the list's export. */
 export async function fetchProductionExportRows<T extends { id: string }>(
   f: PoListFilterParams,
   _need: { exportKeys: string[]; filterKeys: string[] },
@@ -680,7 +517,6 @@ export async function fetchProductionExportRows<T extends { id: string }>(
   return body.purchaseOrders ?? [];
 }
 
-/* Raw materials (owner, 4 Nov 2026). */
 export type MaterialRow = {
   id: string; item_code: string; description: string | null; uom: string | null; qty_needed: number | string;
   processing_date: string | null; delivery_date: string | null; notes: string | null;
@@ -708,11 +544,8 @@ const refreshOrder = (qc: ReturnType<typeof useQueryClient>, id: string) => {
   void qc.invalidateQueries({ queryKey: ['production-order-detail', id] });
   void qc.invalidateQueries({ queryKey: ['production-orders'] });
   void qc.invalidateQueries({ queryKey: ['production-orders-paged'] });
-  // Start and Return stock move stock and the order's SO lines; on-hand screens read ['inventory'].
   void qc.invalidateQueries({ queryKey: ['inventory'] });
 };
-/* Complete raises a GRN and a DO and delivers it through plain requests, outside react-query, so nothing refreshed
-   those documents, stock or the sales order until a reload. Call after Complete, whether it finished or stopped. */
 export function refreshAfterComplete(qc: ReturnType<typeof useQueryClient>, id: string): void {
   refreshOrder(qc, id);
   for (const k of ['grns', 'grn-detail', 'mfg-delivery-orders', 'mfg-delivery-order-detail', 'mfg-sales-orders',
@@ -768,7 +601,6 @@ export function useSetProductionTime(id: string) {
     onSuccess: () => refreshOrder(qc, id),
   });
 }
-/** Complete is three requests, each small enough for the free Workers plan and each safe to repeat. */
 export async function completeProductionOrder(id: string, onStep?: (label: string) => void): Promise<void> {
   for (const [step, label] of [['grn', 'Receiving…'], ['do', 'Raising delivery…'], ['deliver', 'Delivering…']] as const) {
     onStep?.(label);
@@ -837,7 +669,6 @@ export function useDeleteProductionMaterial(id: string) {
     onSuccess: () => { for (const k of materialKeys(id)) void qc.invalidateQueries({ queryKey: k }); },
   });
 }
-/** What raw materials one unit of a SKU uses (Production > SKU Composition). */
 export type CompositionRow = { id: string; sku_code: string; sku_name: string | null; material_code: string; material_name: string | null; uom: string | null; qty: number; notes: string | null };
 const COMPOSITION_KEY = ['sku-composition'];
 export function useSkuCompositions() {
@@ -878,7 +709,6 @@ export function useDeleteComposition() {
     onSuccess: () => { void qc.invalidateQueries({ queryKey: COMPOSITION_KEY }); },
   });
 }
-/* ── Worker actual hours (TODO item 16; backend routes/production-hours.ts) ── */
 export type ProductionTimeEntry = {
   id: string; person_key: string; name: string; started_at: string; stopped_at: string | null; notes: string | null;
   how: 'TIMER' | 'MANUAL'; minutes: number; created_by_name: string | null; updated_by_name: string | null;
@@ -891,10 +721,8 @@ export type ProductionHours = {
   me: string;
   canTime: boolean;
   canEnter: boolean;
-  /** Full access to Production Orders: may time anyone and add, correct or remove entries. */
   canSupervise: boolean;
 };
-/** Minutes as hours with one decimal, the way the budget is typed (7.5). */
 export const hoursOf = (minutes: number): number => Math.round(minutes / 6) / 10;
 
 export function useProductionHours(id: string, enabled = true) {
@@ -902,7 +730,6 @@ export function useProductionHours(id: string, enabled = true) {
     queryKey: ['production-order-hours', id],
     enabled: enabled && !!id,
     queryFn: () => authedFetch<ProductionHours>(`/production-orders/${id}/hours`),
-    /* A running timer counts up: read again each minute while the page is open. */
     refetchInterval: 60_000,
     retry: retryUnlessClientError,
   });
@@ -931,13 +758,11 @@ export function useProductionHoursAction(id: string) {
   });
 }
 
-/** MRP's Proceed PO for raw materials. A repeat press finds nothing left to order and answers total 0. */
 export const createMaterialPos = ({ idempotencyKey, ...body }: {
   idempotencyKey?: string; picks: Array<{ materialId: string; qty: number; supplierId: string | null }>; mode: 'combined' | 'per-so'; expectedAt?: string; asDraft?: boolean;
 }) => authedFetch<{ total: number; created: Array<{ id: string; poNumber: string }>; alreadyOrdered?: boolean }>(
   `/production-orders/material-pos`, idempotentInit(idempotencyKey, { method: 'POST', body: JSON.stringify(body) }));
 
-/** Purchase Orders > Transfer from Production Order: raw materials of open orders still to be bought. */
 export type MaterialToOrder = {
   materialId: string; productionOrderId: string; productionOrderNo: string;
   projectId: number | null; projectCode: string | null; projectName: string | null; soDocNos: string[];

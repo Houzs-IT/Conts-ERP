@@ -67,8 +67,6 @@ function unknownEvent(c: Ctx) {
   return c.json({ error: "unknown_event", message: "This event is not on your schedule." }, 404);
 }
 
-/** Token shape gate, then the limiter, then the token row. Every route here
- *  starts the same way; a Response means "stop and return this". */
 async function gate(c: Ctx): Promise<{ token: string; scope: ShareScope } | Response> {
   const token = (c.req.param("token") ?? "").trim();
   // Shape gate first — before the limiter and any query.
@@ -90,9 +88,6 @@ async function gateEvent(c: Ctx): Promise<{ scope: ShareScope; projectId: number
   return { scope: g.scope, projectId };
 }
 
-// `exportScope` tells the page what one press of Export covers for THIS
-// contractor — the month on screen, or the whole year (a Project Maintenance
-// setting; owner 2026-09-09).
 publicContractorCalendar.get("/:token", async (c) => {
   const g = await gate(c);
   if (g instanceof Response) return g;
@@ -100,8 +95,6 @@ publicContractorCalendar.get("/:token", async (c) => {
   return c.json({ contractor: g.scope.value, exportScope, events });
 });
 
-// The event's SIZE, and nothing else — no money, ever, on this route (owner
-// 2026-09-09: "size not in here. please add also").
 publicContractorCalendar.get("/:token/events/:eventId", async (c) => {
   const g = await gateEvent(c);
   if (g instanceof Response) return g;
@@ -110,9 +103,6 @@ publicContractorCalendar.get("/:token/events/:eventId", async (c) => {
   return c.json(size);
 });
 
-// The UNFILLED floorplan files for one event on this contractor's schedule —
-// the "Blank Floorplan" task's, with the legacy project-level fallback. The
-// Display Floor Plan and the Filled Floorplan are deliberately NOT here.
 publicContractorCalendar.get("/:token/events/:eventId/floorplan", async (c) => {
   const g = await gateEvent(c);
   if (g instanceof Response) return g;
@@ -120,8 +110,6 @@ publicContractorCalendar.get("/:token/events/:eventId/floorplan", async (c) => {
   return c.json({ files });
 });
 
-// Stream one of those files. `?download=1` answers as an attachment so the
-// browser saves it; otherwise inline so an image or PDF opens in the tab.
 publicContractorCalendar.get("/:token/events/:eventId/floorplan/:fileId", async (c) => {
   const g = await gateEvent(c);
   if (g instanceof Response) return g;
@@ -137,9 +125,6 @@ publicContractorCalendar.get("/:token/events/:eventId/floorplan/:fileId", async 
 publicContractorCalendar.get("/:token/export", async (c) => {
   const g = await gate(c);
   if (g instanceof Response) return g;
-  // ?month= (the month on screen) or ?year= (the whole year, for the contractors
-  // whose master row says so); neither = the whole schedule, what a page loaded
-  // before the month rule shipped still sends until it reloads.
   const w = exportWindowFromQuery(c.req.query("month"), c.req.query("year"));
   if ("error" in w) return c.json({ error: "bad_window", message: w.error }, 400);
   const rows = await listShareExportRows(c.env, g.scope, false, w.window);

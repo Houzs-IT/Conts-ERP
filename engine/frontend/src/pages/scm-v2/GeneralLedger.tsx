@@ -1,20 +1,3 @@
-// ----------------------------------------------------------------------------
-// GeneralLedger — the General Ledger the AutoCount way (owner 2026-09-14, from
-// his AutoCount screenshot: 点开看明细其实就是看 general ledger … gl 显示的资料也要
-// 优化; docs/bugs/0924). One block per account: its code over its name, a
-// BALANCE B/F row, every line of the period with a running balance, the
-// block's totals; the grand totals at the foot. The columns are his: Date ·
-// Entry · Journal · Other side · Ref. 1 · Ref. 2 · Description · Debit ·
-// Credit · Balance, with the line's Unit and Project after the description
-// (chew, 4 Dec 2026: "我要显示每笔还的钱的 unit 和 project").
-//
-// The filters live in the URL (/scm/accounting?tab=gl&accounts=…&from=…&to=…)
-// so a figure on the P&L or the balance sheet opens this page on its account
-// and period, and a ledger can be handed on as a link. A reversed entry and
-// its contra are left out until "Show reversed entries" is ticked, and then
-// they are listed and marked but move nothing (docs/bugs/0923).
-// ----------------------------------------------------------------------------
-
 import { useMemo, useState } from 'react';
 import { DEPARTMENT_OPTIONS, DepartmentSelect } from '../../conts/department';
 import { ProjectPicker, UnitPicker } from '../../conts/Pickers';
@@ -48,7 +31,6 @@ const myt = (): string => new Date(Date.now() + 8 * 3600_000).toISOString().slic
 const monthStart = (): string => `${myt().slice(0, 7)}-01`;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
-/** The ledger's filters as the URL carries them — one reader for the page and for a test. */
 export const ledgerParamsFromSearch = (params: URLSearchParams): LedgerParams => {
   const from = params.get('from') ?? '';
   const to = params.get('to') ?? '';
@@ -66,7 +48,6 @@ export const ledgerParamsFromSearch = (params: URLSearchParams): LedgerParams =>
 };
 
 const REVERSAL_WORD = { reversed: 'reversed', contra: 'contra', '': '' } as const;
-/** The cells before Debit, Credit and Balance, which a BALANCE B/F or TOTAL row spans with its label. */
 const LABEL_SPAN = LEDGER_COLUMNS.length - 3;
 
 const LineRow = ({ l }: { l: LedgerLine }) => (
@@ -119,7 +100,6 @@ export const GeneralLedger = () => {
   const accounts = useAccounts();
   const [adding, setAdding] = useState('');
 
-  /* Every filter change is written to the URL — the page has no state of its own. */
   const update = (patch: Partial<LedgerParams>) => {
     const next = { ...p, ...patch };
     const q = new URLSearchParams(params);

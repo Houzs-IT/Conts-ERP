@@ -1,27 +1,3 @@
-// ---------------------------------------------------------------------------
-// Mail Center — in-ERP shared inbox for the company's email.
-//
-// Ported from Hookka (src/api/routes/mail-center.ts). Adaptations for Houzs:
-//   • SINGLE-TENANT — every org_id / getOrgId / DEFAULT_ORG_ID is DROPPED.
-//   • Houzs is snake_case (postgres.js, NO camelCase transform), so the row
-//     mappers read PLAIN snake_case columns — the Hookka `r.camelCase ??
-//     r.snake_case` dual-reads are removed.
-//   • Query API: c.env.DB.prepare().bind().first()/.all()/.run() (d1-compat shim).
-//   • Outbound send uses Houzs sendEmail (Resend) — NOT Hookka sendMail/Brevo.
-//   • Attachments live in R2 (POD_BUCKET) and stream through an authed route
-//     (GET /attachments/:id) — no Supabase Storage, no signed URLs.
-//   • Auth: c.get("user") = AuthUser{ id:number, permissions[], ... }; super-admin
-//     = permissions.includes("*") || mail_center.manage. Admin endpoints
-//     (addresses / access / scope-level) are gated by requirePermission, mounted
-//     in index.ts; reads/reply/compose/star/label/trash gate on mailbox SCOPE
-//     ownership (a non-owner gets 404), NOT a permission key.
-//   • From-default + the inbound mailbox domain read getBranding(env), never a
-//     literal.
-//   • Schema is a real migration (0039) applied before deploy — there is NO
-//     runtime self-apply.
-//
-// Timestamp columns are TEXT, written via new Date().toISOString() (per mig 0008).
-// ---------------------------------------------------------------------------
 import { afterReplySent, replyConflict, replyingOn } from "../lib/mail-reply-guard";
 import { afterGrantChange, departmentIdsOf, extraScopeDepartments, departmentMailboxes, isInManagement, LEVEL_NAME, recordAccessChange } from "../lib/mail-access";
 import { Hono } from "hono";
@@ -65,29 +41,17 @@ const NO_STAFF_TO_ACK = "None of the To / Cc recipients is a staff member, so no
 // companyCodeForRecipient / resolveInboundCompanyId below.
 // ---------------------------------------------------------------------------
 
-// Recipient-address -> company CODE mapping for inbound tagging.
-// Conts: ONE company. Its internal code stays "HOUZS" (migrations-pg/0046: the
-// engine branches on that code; every name people see comes from Branding), so
-// every recipient resolves to it. theconts.com is listed so the rule says what
-// it routes; any other recipient (an extra brand domain routed to the inbound
-// worker) falls to the same company. No other company's domain belongs here.
-// Literals are correct HERE (pre-auth path, no request context to resolve a
-// company from); everywhere else the domain comes from Branding.
 const HOME_COMPANY_CODE = "HOUZS";
 const RECIPIENT_COMPANY_RULES: Array<{
   match: (addr: string) => boolean;
   code: string;
 }> = [
-  // theconts.com: every Mail Center address (Cloudflare Email Routing -> conts-mail-inbound).
   {
     match: (a) => a.endsWith("@theconts.com"),
     code: HOME_COMPANY_CODE,
   },
 ];
 
-// Resolve the owning company CODE for one inbound email from its recipients
-// (Delivered-To, then To, then Cc). First matching rule wins; unmatched => the
-// single company.
 export function companyCodeForRecipient(recipients: string[]): string {
   for (const r of recipients) {
     const a = (r ?? "").trim().toLowerCase();
@@ -99,13 +63,8 @@ export function companyCodeForRecipient(recipients: string[]): string {
   return HOME_COMPANY_CODE;
 }
 
-/** The mailbox domain when Branding has no email (services/branding.ts defaults to help@theconts.com too). */
 export const MAILBOX_DOMAIN_FALLBACK = "theconts.com";
 
-// Map a company CODE to its numeric id from the companies master. Returns null
-// when the master is absent (pre-migration / cold-start) or the code is unknown,
-// so the caller degrades to leaving company_id unstamped — the column DEFAULTs
-// to HOUZS (migration 0107), never a NOT NULL violation.
 async function companyIdForCode(
   db: D1Database,
   code: string,
@@ -121,14 +80,6 @@ async function companyIdForCode(
   }
 }
 
-// ---------------------------------------------------------------------------
-// Inbound ingestion — called by the pre-auth /inbound route (routes/mail-inbound.ts)
-// and by the admin test-inject endpoint below.
-// ---------------------------------------------------------------------------
-// One inbound attachment as it arrives on the /inbound payload. The sync layer
-// base64-encodes the raw bytes so the JSON POST stays credential-free; the ERP
-// owns storage (uploads to R2 here). Oversized files are dropped at the sync
-// layer, so contentBase64 is always sane to decode in the Worker.
 export interface InboundAttachmentPayload {
   filename?: string;
   contentType?: string;
@@ -141,13 +92,6 @@ export interface InboundEmailPayload {
   fromName?: string;
   to?: string[] | string;
   cc?: string[] | string;
-  // The envelope recipient as seen by the receiving server (the Delivered-To /
-  // Received-for header). With the FREE-ALIAS model every dept alias
-  // (operation@/sales@/marketing@/finance@/hr@) is an alias of the single hello@
-  // mailbox, so ALL mail is pulled from ONE IMAP account and `to` may not name
-  // the alias that was actually hit (list mail, BCC, forwards). Delivered-To is
-  // the authoritative routing key; we prefer it over `to`/`cc` when matching one
-  // of our email_addresses. May be a single address or a list.
   deliveredTo?: string[] | string;
   subject?: string;
   text?: string;
@@ -163,17 +107,6 @@ export type IngestResult =
   | { ok: true; threadId: string; messageId: string; deduped?: boolean }
   | { ok: false; error: string };
 
-/* toArray / stripHtml / safeIso / base64ToBytes / safeFilename moved VERBATIM to
-   services/mail-parse.ts (imported above). They are pure — no env, no database,
-   no R2 — so lifting them changes nothing here, and this file is over its
-   file-size ceiling: the only way to clear that is to take something out.
-   They now have tests, which they did not have inline. */
-
-// Persist the attachments for one freshly-stored (or backfilled) message: upload
-// each file's bytes to R2 (POD_BUCKET) and INSERT an email_attachments row.
-// Best-effort per attachment — a single failed upload/insert is logged and
-// skipped so the rest of the email is unaffected. No-op when there is no bucket
-// or no attachments. R2 key scheme: mail/{messageId}/{n}-{safeFilename}.
 async function storeAttachments(
   db: D1Database,
   env: Env | undefined,
@@ -200,8 +133,6 @@ async function storeAttachments(
     }
     const fname = safeFilename(att.filename);
     const contentType = (att.contentType || "application/octet-stream").slice(0, 200);
-    // Prefix each file with its index so two same-named files on one email don't
-    // collide on the same R2 key.
     const storagePath = `mail/${msgRowId}/${idx}-${fname}`;
     try {
       await env.POD_BUCKET.put(storagePath, bytes, {
@@ -234,9 +165,6 @@ async function storeAttachments(
   }
 }
 
-// The company's general address (Branding email, help@theconts.com) and its
-// domain. Falls back to help@ on theconts.com if Branding is unreadable
-// (getBranding never throws).
 async function brandingInbox(env: Env | undefined): Promise<{ domain: string; general: string }> {
   const fallback = { domain: MAILBOX_DOMAIN_FALLBACK, general: `help@${MAILBOX_DOMAIN_FALLBACK}` };
   if (!env) return fallback;
@@ -252,8 +180,6 @@ async function brandingInbox(env: Env | undefined): Promise<{ domain: string; ge
 export async function ingestInboundEmail(
   db: D1Database,
   payload: InboundEmailPayload,
-  // Env carries the R2 binding for attachment storage + Branding for the inbound
-  // domain. Absent => attachments are skipped, the message itself still stores.
   env?: Env,
 ): Promise<IngestResult> {
   const from = (payload.from || "").trim();
@@ -263,13 +189,6 @@ export async function ingestInboundEmail(
   const cc = toArray(payload.cc);
   const deliveredTo = toArray(payload.deliveredTo);
 
-  // Which of OUR addresses did this hit? With the free-alias model the dept
-  // alias is in Delivered-To (the envelope recipient), NOT necessarily in To/Cc.
-  // Resolve against email_addresses in priority order:
-  //   1. Delivered-To  (authoritative envelope recipient — the alias hit)
-  //   2. To, then Cc   (header recipients — covers direct sends + back-compat)
-  // The FIRST registered address that matches wins, so mail to sales@ lands on
-  // the Sales mailbox even though it was pulled from the shared hello@ account.
   let mailbox = "";
   const matchOrder = [...deliveredTo, ...to, ...cc];
   for (const r of matchOrder) {
@@ -286,8 +205,6 @@ export async function ingestInboundEmail(
     }
   }
   if (!mailbox) {
-    // No registered alias matched. Fall back to the first recipient on our
-    // branding domain, then any first recipient, then the general (Branding) inbox.
     const { domain, general } = await brandingInbox(env);
     const recipients = [...deliveredTo, ...to, ...cc];
     mailbox =
@@ -296,10 +213,6 @@ export async function ingestInboundEmail(
       general;
   }
 
-  // Which company owns this inbound mail? Resolved from the recipient address
-  // (see companyCodeForRecipient). Unresolved => null, and the INSERTs below omit
-  // company_id so it falls to the column DEFAULT (HOUZS) — never a NOT NULL
-  // violation, so inbound never breaks.
   const companyId = await companyIdForCode(
     db,
     companyCodeForRecipient([...deliveredTo, ...to, ...cc]),
@@ -313,10 +226,6 @@ export async function ingestInboundEmail(
     .trim()
     .slice(0, 240);
 
-  // Idempotency — the inbound worker may retry. Skip if we already stored this
-  // Message-ID in THIS company (one mail copied to both companies is stored in
-  // each). BUT: if the existing message has NO attachments yet and this
-  // (re)delivery carries some, backfill them onto the already-ingested message.
   if (payload.messageId) {
     const dup = await db
       .prepare(
@@ -387,7 +296,6 @@ export async function ingestInboundEmail(
       .bind(sentAt, snippet, now, threadId)
       .run();
   }
-  // DEV-03 R2: mail reaching a personal address proves it is routed at the mail host (Conts: Cloudflare Email Routing).
   await db.prepare(`UPDATE email_addresses SET mail_host_status = 'live', mail_host_confirmed_at = ? WHERE lower(address) = ? AND mail_host_status = 'pending'`).bind(now, mailbox.toLowerCase()).run();
 
   const msgId = crypto.randomUUID();
@@ -419,16 +327,11 @@ export async function ingestInboundEmail(
     )
     .run();
 
-  // Upload + index any attachments for this newly-stored message. Best-effort.
   await storeAttachments(db, env, msgId, payload.attachments);
 
   return { ok: true, threadId, messageId: msgId };
 }
 
-// ---------------------------------------------------------------------------
-// Row -> API shape mappers. Houzs is snake_case (no camelCase transform), so
-// these read plain snake columns. The API shape stays camelCase for the FE.
-// ---------------------------------------------------------------------------
 type ThreadRow = {
   id: string;
   mailbox_address: string | null;
@@ -447,8 +350,6 @@ type ThreadRow = {
   labels: string | null;
   trashed_at: string | null;
   created_at: string | null;
-  // Computed (not a column): EXISTS roll-up of any outbound message, so the
-  // frontend's Sent folder is accurate instead of relying on last_direction.
   has_outbound?: number | boolean | null;
   my_unread?: number | string | null;
   last_inbound_at?: string | null;
@@ -468,7 +369,6 @@ function rowToThread(r: ThreadRow) {
     lastDirection: r.last_direction ?? "inbound",
     lastSnippet: r.last_snippet ?? "",
     messageCount: Number(r.message_count ?? 0),
-    // The caller's own read state (lib/mail-reads.ts) when the query joined it.
     unread: Number(r.my_unread ?? r.unread ?? 0) === 1,
     starred: Number(r.starred ?? 0) === 1,
     labels: parseJsonArray(r.labels),
@@ -552,8 +452,6 @@ function attachmentToApi(r: AttachmentRow) {
     contentType: r.content_type ?? "application/octet-stream",
     sizeBytes: Number(r.size_bytes ?? 0),
     contentId: r.content_id ?? undefined,
-    // Authed stream route — the FE swaps this for a blob URL via the client's
-    // authed fetch helper. No signed URL.
     url: `/api/mail-center/attachments/${r.id}`,
   };
 }
@@ -567,7 +465,7 @@ type AddressRow = {
   assigned_dept: string | null;
   assigned_position: string | null;
   department_id: number | null;
-  owner_department_id?: number | null; owner_department_name?: string | null; // the owner's Org Chart department
+  owner_department_id?: number | null; owner_department_name?: string | null;
   active: number | boolean | null;
   created_at: string | null;
 };
@@ -624,8 +522,6 @@ const MAIL_SCOPE_LEVELS = ["personal", "department", "department_all", "company"
 type MailScopeLevel = (typeof MAIL_SCOPE_LEVELS)[number];
 export const DEFAULT_MAIL_SCOPE_LEVEL: MailScopeLevel = "department";
 
-// A user is a Mail Center admin (sees all) if they hold the "*" wildcard or the
-// mail_center.manage permission.
 export function isMailAdmin(user: AuthUser | undefined): boolean {
   if (!user) return false;
   const granted = user.permissions_set ?? user.permissions;
@@ -641,9 +537,6 @@ export async function getMailScope(c: Context<{ Bindings: Env }>): Promise<{
   level: string;
 }> {
   const userId = c.get("userId") ?? null;
-  // Company scope (merge): limit every mailbox lookup to the ACTIVE company so a
-  // user only ever resolves addresses — and therefore threads — from the company
-  // they're currently in. NO-OP (empty string) when the company is unresolved.
   const coSql = activeCompanySql(c);
   // Visibility follows mail_user_scope.level for EVERYONE, admins included — a
   // mail admin keeps MANAGEMENT rights (isMailAdmin: create/assign mailboxes,
@@ -664,13 +557,10 @@ export async function getMailScope(c: Context<{ Bindings: Env }>): Promise<{
     ? (levelRow!.level as MailScopeLevel)
     : DEFAULT_MAIL_SCOPE_LEVEL;
 
-  // Sales Director (owner 2026-07, rule 5) always gets their own department's
-  // mailboxes at L1 (below); never downgrades 'company'.
   const user = c.get("user");
   const departmentIds = await departmentIdsOf(c.env.DB, userId, user?.department_id ?? null);
   if (await isInManagement(c.env.DB, departmentIds)) level = "company";
 
-  // 'company' — every active mailbox.
   if (level === "company") {
     const all = await c.env.DB.prepare(
       `SELECT address FROM email_addresses WHERE active = 1${coSql}`,
@@ -683,7 +573,6 @@ export async function getMailScope(c: Context<{ Bindings: Env }>): Promise<{
     };
   }
 
-  // 'personal' base set: own assigned alias(es) + granted shared mailboxes.
   const own = await c.env.DB.prepare(
     `SELECT address FROM email_addresses
        WHERE active = 1${coSql} AND (
@@ -708,17 +597,12 @@ export async function getMailScope(c: Context<{ Bindings: Env }>): Promise<{
   return { isAdmin: false, userId, addresses: dedupeLower(addresses), level };
 }
 
-// The caller's OWN outward alias (users.email_alias), lowercased — their personal
-// sending identity under the free-alias model. A member may send FROM this even
-// when it isn't a shared/dept mailbox in their getMailScope set. "" when none.
 export async function ownAliasFor(
   c: Context<{ Bindings: Env }>,
 ): Promise<string> {
   const user = c.get("user");
   const alias = (user?.email_alias ?? "").trim().toLowerCase();
   if (alias) return alias;
-  // Fallback for callers whose cached AuthUser predates the email_alias field:
-  // read it straight from users by id.
   const userId = c.get("userId") ?? null;
   if (userId == null) return "";
   try {
@@ -748,7 +632,6 @@ async function canSendFrom(
   return !!alias && alias === lc;
 }
 
-// Lowercase + de-duplicate an address list (order-preserving).
 function dedupeLower(addrs: string[]): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
@@ -761,21 +644,6 @@ function dedupeLower(addrs: string[]): string[] {
   return out;
 }
 
-// ---------------------------------------------------------------------------
-// Authenticated read endpoints (mounted at /api/mail-center, AFTER auth).
-// Per-user scoped via getMailScope — every logged-in user reads THEIR OWN
-// mailbox; admins read all.
-// ---------------------------------------------------------------------------
-
-// GET /api/mail-center/threads?mailbox=&status=&q=&starred=&sent=&label=&mailboxes=
-// Opt-in pagination: pass page (1-based) + pageSize to get
-//   { threads, total, hasMore, page, pageSize }
-// instead of the bare array. With NO page/pageSize the response is UNCHANGED
-// (bare array, newest 300) so existing callers (the Trash badge fetch, the
-// mobile client) are unaffected. Every narrowing the desktop list used to do
-// client-side over that truncated 300 — starred / sent / label / q, plus a
-// department's mailbox set — is now applied here in SQL, so pagination reaches
-// the whole mailbox and a match on thread #900 is no longer invisible.
 app.get("/threads", async (c) => {
   const scope = await getMailScope(c);
   const pageParam = c.req.query("page");
@@ -817,10 +685,6 @@ app.get("/threads", async (c) => {
     where.push("mailbox_address = ?");
     binds.push(mailbox);
   }
-  // Department filter: restrict to an explicit set of mailbox addresses (the
-  // dept's mailboxes, sent as a comma list). An empty set — the client sends a
-  // "__none__"-style sentinel for a dept with no mailboxes — matches nothing,
-  // never everything.
   if (mailboxesCsv != null) {
     const list = mailboxesCsv
       .split(",")
@@ -834,8 +698,6 @@ app.get("/threads", async (c) => {
       where.push("1 = 0");
     }
   }
-  // Trash is its own folder: status=trashed returns ONLY soft-deleted rows;
-  // every other view EXCLUDES them.
   if (status === "trashed") {
     where.push("trashed_at IS NOT NULL");
   } else {
@@ -848,8 +710,6 @@ app.get("/threads", async (c) => {
   if (starredOnly) {
     where.push("starred = 1");
   }
-  // Sent folder: the thread has at least one outbound message (mirrors the
-  // has_outbound flag below, but as a WHERE filter).
   if (sentByMe) {
     where.push("EXISTS (SELECT 1 FROM email_messages m WHERE m.thread_id = t.id AND m.direction = 'outbound' AND m.sent_by_user_id = ?)");
     binds.push(scope.userId ?? 0);
@@ -923,7 +783,6 @@ app.get("/threads", async (c) => {
   return c.json(await withThreadAttachments(c.env.DB, (res.results ?? []).map(rowToThread), activeCompanySql(c, "m.company_id")));
 });
 
-// GET /api/mail-center/threads/:id — thread + its messages (marks read).
 app.get("/threads/:id", async (c) => {
   const id = c.req.param("id");
   const scope = await getMailScope(c);
@@ -950,8 +809,6 @@ app.get("/threads/:id", async (c) => {
     .all<MessageRow>();
   const mappedMsgs = (msgs.results ?? []).map(rowToMessage);
 
-  // Attachments — load every attachment for THIS thread's messages and group
-  // them under their message. Each carries an authed stream URL (no signed URL).
   const attByMsg = new Map<string, ReturnType<typeof attachmentToApi>[]>();
   try {
     const msgIds = mappedMsgs.map((m) => m.id);
@@ -977,7 +834,6 @@ app.get("/threads/:id", async (c) => {
     console.error("[mail-center] loading attachments failed:", e);
   }
 
-  // Read for the opener only; colleagues keep their own state (A4).
   const me = scope.userId;
   if (me != null) await setThreadRead(c.env.DB, id, me, true).catch((e) => console.error("[mail-center] mark read:", e));
   const acks = await acksForMessages(c.env.DB, mappedMsgs.map((m) => m.id));
@@ -1003,8 +859,6 @@ app.get("/attachments/:id", async (c) => {
   const id = c.req.param("id");
   const scope = await getMailScope(c);
 
-  // Join the attachment -> its message -> its thread so we can scope on the
-  // thread's mailbox (the same gate as reading the thread).
   const row = await c.env.DB.prepare(
     `SELECT a.filename, a.content_type, a.storage_path, t.mailbox_address
        FROM email_attachments a
@@ -1054,14 +908,11 @@ app.get("/attachments/:id", async (c) => {
   });
 });
 
-// GET /api/mail-center/addresses — our addresses / aliases, scoped to match the
-// thread scope at every visibility level.
 async function allowedMailboxDomains(c: Context<{ Bindings: Env }>): Promise<string[]> {
   const branding = await getBrandingForCompany(c.env, activeCompanyId(c));
   return mailboxDomains(branding.email, c.env.MAIL_EXTRA_DOMAINS);
 }
 
-// The domains a new mailbox may use, for the Mailboxes form (same list the POST below checks).
 app.get("/domains", async (c) => c.json({ domains: await allowedMailboxDomains(c) }));
 
 app.get("/addresses", async (c) => {
@@ -1119,8 +970,6 @@ function outboxSnippet(text: string | null, html: string | null): string {
 const OUTBOX_COLS = "id, to_address, subject, status, attempts, last_error, sent_at, created_at, body_text, body_html";
 const OUTBOX_STATUSES = ["pending", "sent", "failed"];
 
-// GET /api/mail-center/outbox?status=&q=&limit=&offset= — the auto-sent log
-// (newest first) + a status roll-up for the panel header.
 app.get("/outbox", async (c) => {
   const scope = await getMailScope(c);
   const empty = { rows: [], counts: { sent: 0, failed: 0, pending: 0 }, hasMore: false };
@@ -1171,7 +1020,6 @@ app.get("/outbox", async (c) => {
       attachmentNames: [] as string[],
     }));
 
-    // Roll-up FOR THIS COMPANY: unscoped it shows the other tenant's failures.
     const counts = { sent: 0, failed: 0, pending: 0 };
     const countRes = await c.env.DB.prepare(
       `SELECT status, COUNT(*) AS n FROM email_outbox WHERE 1=1${outboxCo.sql} GROUP BY status`,
@@ -1186,13 +1034,11 @@ app.get("/outbox", async (c) => {
 
     return c.json({ rows, counts, hasMore: rows.length === limit });
   } catch (e) {
-    // email_outbox may be absent on a very old deploy — degrade to empty.
     console.error("[mail-center] outbox read failed:", e);
     return c.json(empty);
   }
 });
 
-// GET /api/mail-center/outbox/:id — one auto-sent email incl. the full body.
 app.get("/outbox/:id", async (c) => {
   const scope = await getMailScope(c);
   if (!isMailAdmin(c.get("user")) && scope.addresses.length === 0) {
@@ -1200,7 +1046,7 @@ app.get("/outbox/:id", async (c) => {
   }
   const id = c.req.param("id");
   try {
-    const outboxCo = activeCompanyCodePred(c); // scopes the body_html read
+    const outboxCo = activeCompanyCodePred(c);
     const r = await c.env.DB.prepare(
       `SELECT ${OUTBOX_COLS} FROM email_outbox WHERE id = ?${outboxCo.sql} LIMIT 1`,
     )
@@ -1254,24 +1100,19 @@ function normalizeColor(input: string | undefined | null): string {
   return hit ?? DEFAULT_LABEL_COLOR;
 }
 
-// Whether the caller may manage the label catalogue: admin, or any user with at
-// least one mailbox in scope (same bar as labelling a thread).
 async function canManageLabels(c: Context<{ Bindings: Env }>): Promise<boolean> {
   const scope = await getMailScope(c);
   return scope.isAdmin || scope.addresses.length > 0;
 }
 
-// GET /api/mail-center/labels — the catalogue (name + colour).
 app.get("/labels", async (c) => {
   c.header("Cache-Control", "no-store");
-  // Scope the catalogue to the active company. Guarded — no-op when unresolved.
   const res = await c.env.DB.prepare(
     `SELECT * FROM email_labels WHERE 1=1${activeCompanySql(c)} ORDER BY name ASC`,
   ).all<LabelRow>();
   return c.json((res.results ?? []).map(rowToLabel));
 });
 
-// POST /api/mail-center/labels {name,color} — create a catalogue label.
 app.post("/labels", async (c) => {
   if (!(await canManageLabels(c))) {
     return c.json({ error: "no mailbox in scope" }, 403);
@@ -1292,8 +1133,6 @@ app.post("/labels", async (c) => {
 
   const id = crypto.randomUUID();
   const userId = c.get("userId") ?? null;
-  // Stamp the active company on the new label. Guarded — omitted when unresolved,
-  // so the column DEFAULT (HOUZS) applies.
   const companyId = activeCompanyId(c);
   const stampCo = companyId != null;
   try {
@@ -1326,8 +1165,6 @@ app.post("/labels", async (c) => {
   return c.json(row ? rowToLabel(row) : { id, name, color }, 201);
 });
 
-// PATCH /api/mail-center/labels/:id {name?,color?} — rename / recolour. A rename
-// cascades to every thread carrying the OLD name.
 app.patch("/labels/:id", async (c) => {
   if (!(await canManageLabels(c))) {
     return c.json({ error: "no mailbox in scope" }, 403);
@@ -1388,8 +1225,6 @@ app.patch("/labels/:id", async (c) => {
   return c.json(row ? rowToLabel(row) : { id });
 });
 
-// DELETE /api/mail-center/labels/:id — remove a catalogue label and strip it
-// from every thread that carried it.
 app.delete("/labels/:id", async (c) => {
   if (!(await canManageLabels(c))) {
     return c.json({ error: "no mailbox in scope" }, 403);
@@ -1409,8 +1244,6 @@ app.delete("/labels/:id", async (c) => {
   return c.json({ ok: true });
 });
 
-// Rewrite one label name across every thread's JSON label array. renameTo=""
-// REMOVES the label; otherwise rename in place, de-duped case-insensitively.
 async function renameThreadLabel(
   c: Context<{ Bindings: Env }>,
   from: string,
@@ -1452,7 +1285,6 @@ app.post("/test-inject", async (c) => {
   if (!isMailAdmin(c.get("user"))) {
     return c.json({ error: "You do not have permission to manage the Mail Center." }, 403);
   }
-  // Land it on a real configured address if one exists, else <branding domain>.
   const addr = await c.env.DB.prepare(
     `SELECT address FROM email_addresses WHERE active = 1${activeCompanySql(c)} ORDER BY created_at ASC LIMIT 1`,
   ).first<{ address: string }>();
@@ -1484,10 +1316,6 @@ app.post("/test-inject", async (c) => {
 // ---------------------------------------------------------------------------
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-// HC-0157: a department mailbox links to its Org Chart department by id; the
-// name stays in assigned_dept for the Inbox's department grouping. A caller
-// that sends only a name ("Sales") is linked to the one department whose name
-// contains it, or to none when that is ambiguous.
 async function resolveMailboxDepartment(
   db: D1Database,
   departmentId: number | null | undefined,
@@ -1513,7 +1341,6 @@ async function resolveMailboxDepartment(
   return { departmentId: rows.length === 1 ? Number(rows[0].id) : null, assignedDept: name };
 }
 
-// POST /api/mail-center/addresses — create an alias for a user.
 app.post("/addresses", async (c) => {
   if (!isMailAdmin(c.get("user"))) {
     return c.json({ error: "You do not have permission to manage the Mail Center." }, 403);
@@ -1559,8 +1386,6 @@ app.post("/addresses", async (c) => {
   const userId = c.get("userId") ?? null;
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
-  // Stamp the active company on the new mailbox. Guarded — omitted when
-  // unresolved, so the column DEFAULT (HOUZS) applies.
   const companyId = activeCompanyId(c);
   const stampCo = companyId != null;
   try {
@@ -1606,7 +1431,6 @@ app.post("/addresses", async (c) => {
   return c.json(row ? rowToAddress(row) : { id, address }, 201);
 });
 
-// PATCH /api/mail-center/addresses/:id — toggle active / relabel / reassign.
 app.patch("/addresses/:id", async (c) => {
   if (!isMailAdmin(c.get("user"))) {
     return c.json({ error: "You do not have permission to manage the Mail Center." }, 403);
@@ -1683,17 +1507,10 @@ app.patch("/addresses/:id", async (c) => {
   return c.json(row ? rowToAddress(row) : { id });
 });
 
-// ---------------------------------------------------------------------------
-// Mailbox access matrix. A user always has their own assigned alias; these
-// grants ADDITIONALLY let them open a SHARED mailbox. Admin-only.
-// ---------------------------------------------------------------------------
-
-// GET /api/mail-center/access — every (addressId,userId) grant.
 app.get("/access", async (c) => {
   if (!isMailAdmin(c.get("user"))) {
     return c.json({ error: "You do not have permission to manage the Mail Center." }, 403);
   }
-  // Scope grants to the active company. Guarded — no-op when unresolved.
   const res = await c.env.DB.prepare(
     `SELECT address_id, user_id FROM email_address_access WHERE 1=1${activeCompanySql(c)}`,
   ).all<{ address_id: string; user_id: number }>();
@@ -1706,7 +1523,6 @@ app.get("/access", async (c) => {
   );
 });
 
-// POST /api/mail-center/access {addressId,userId} — grant access. Idempotent.
 app.post("/access", async (c) => {
   if (!isMailAdmin(c.get("user"))) {
     return c.json({ error: "You do not have permission to manage the Mail Center." }, 403);
@@ -1720,8 +1536,6 @@ app.post("/access", async (c) => {
     return c.json({ error: "addressId and userId are required" }, 400);
   }
   const grantedBy = c.get("userId") ?? null;
-  // Stamp the active company on the grant. Guarded — omitted when unresolved,
-  // so the column DEFAULT (HOUZS) applies.
   const companyId = activeCompanyId(c);
   const stampCo = companyId != null;
   try {
@@ -1740,14 +1554,12 @@ app.post("/access", async (c) => {
       )
       .run();
   } catch {
-    // Unique (address_id,user_id) collision → the grant already exists.
     return c.json({ ok: true, addressId, userId }, 201);
   }
   await afterGrantChange(c, addressId, userId, "shared");
   return c.json({ ok: true, addressId, userId }, 201);
 });
 
-// DELETE /api/mail-center/access {addressId,userId} — revoke a grant.
 app.delete("/access", async (c) => {
   if (!isMailAdmin(c.get("user"))) {
     return c.json({ error: "You do not have permission to manage the Mail Center." }, 403);
@@ -1772,13 +1584,6 @@ app.delete("/access", async (c) => {
   return c.json({ ok: true });
 });
 
-// ---------------------------------------------------------------------------
-// Hierarchical mail-visibility levels. Admin sets a per-user level in
-// mail_user_scope: 'personal' | 'department' | 'company'. Absent row =
-// DEFAULT_MAIL_SCOPE_LEVEL.
-// ---------------------------------------------------------------------------
-
-// GET /api/mail-center/scope-levels — every per-user level row.
 app.get("/scope-levels", async (c) => {
   if (!isMailAdmin(c.get("user"))) {
     return c.json({ error: "You do not have permission to manage the Mail Center." }, 403);
@@ -1795,7 +1600,6 @@ app.get("/scope-levels", async (c) => {
   );
 });
 
-// PUT /api/mail-center/scope-level {userId,level} — upsert a user's level.
 app.put("/scope-level", async (c) => {
   if (!isMailAdmin(c.get("user"))) {
     return c.json({ error: "You do not have permission to manage the Mail Center." }, 403);
@@ -1830,13 +1634,6 @@ app.put("/scope-level", async (c) => {
   return c.json({ ok: true });
 });
 
-// ---------------------------------------------------------------------------
-// Reply + compose (mounted at /api/mail-center, AFTER auth). Outbound send uses
-// Houzs sendEmail (Resend); from-default + company come from Branding.
-// ---------------------------------------------------------------------------
-
-// Resolve a sender display name for the outbound message row. Houzs users.name
-// (not Hookka displayName); fall back to email, else the numeric id as a string.
 async function senderName(db: D1Database, userId: number | null): Promise<string> {
   if (userId == null) return "";
   try {
@@ -1850,7 +1647,6 @@ async function senderName(db: D1Database, userId: number | null): Promise<string
   }
 }
 
-// Minimal HTML escape for wrapping a plain-text reply into an HTML body.
 function escapeHtml(s: string): string {
   return String(s)
     .replace(/&/g, "&amp;")
@@ -1860,11 +1656,6 @@ function escapeHtml(s: string): string {
     .replace(/'/g, "&#39;");
 }
 
-// POST /api/mail-center/threads/:id/reply — send an outbound reply via Houzs
-// sendEmail (Resend), then record it. The From identity (domain/company) tracks
-// Branding inside deliverViaResend; the operator's chosen mailbox is honoured
-// only when it's in their scope. The reply carries In-Reply-To / References
-// built from the thread's Message-IDs, so the customer's client threads it.
 app.post("/threads/:id/reply", async (c) => {
   const id = c.req.param("id");
   const scope = await getMailScope(c);
@@ -1873,15 +1664,13 @@ app.post("/threads/:id/reply", async (c) => {
     text?: string;
     html?: string;
     fromAddress?: string;
-    /* Reply-all and manual recipients. Both optional: omit them and this route
-       behaves exactly as it did — a plain reply to the thread's counterparty. */
     replyAll?: boolean;
     to?: string | string[];
     cc?: string | string[];
     bcc?: string | string[];
     attachments?: Array<{ filename: string; contentBase64: string }>;
     needsAck?: boolean;
-    afterMessageId?: string | null; // newest message seen; `force` sends past a newer colleague reply
+    afterMessageId?: string | null;
     force?: boolean;
     /* Conts (AI connector, 14 Dec 2026): true = refuse (409) if ANY message on the thread is newer than
        afterMessageId, or afterMessageId is missing / not on this thread. `force` does not override it. Default false:
@@ -1922,20 +1711,6 @@ app.post("/threads/:id/reply", async (c) => {
   if (clash) return c.json({ code: clash.code ?? "already_replied", by: clash.by, at: clash.at, error: clash.error ?? `${clash.by} already replied.` }, 409);
   const mailbox = (thread.mailbox_address ?? "").trim();
 
-  /* WHO THE REPLY GOES TO.
-  
-     Until now this was one address — thread.counterparty_email — and there was
-     no way to add anyone. An email that CC'd three people was answered to
-     exactly one of them, silently: the other three never saw the answer and
-     nothing on screen said so. Owner, 2026-08-03: "然后那些人回复我的话，我要怎么
-     回复他? 怎么在上面回复他们?"
-  
-     The addresses were never missing. email_messages has stored to_addresses and
-     cc_addresses since mig 0039 — inbound Cc has been captured all along and
-     simply never read back.
-  
-     Precedence: an explicit `to` from the caller wins; else reply-all builds the
-     list from the newest INBOUND message; else the counterparty, as before. */
   const explicitTo = recipientList(body.to);
   let toList = explicitTo;
   let ccList = recipientList(body.cc);
@@ -1994,13 +1769,6 @@ app.post("/threads/:id/reply", async (c) => {
   const htmlBody = html || `<p>${escapeHtml(text).replace(/\n/g, "<br/>")}</p>`;
   const headers = threadingHeaders(await threadMessageIds(c.env.DB, id));
 
-  // Send via Houzs sendEmail. purpose:"generic" (caller opted in). The From is
-  // the operator's chosen mailbox (owner ask: replies come FROM the mailbox, not
-  // no-reply@) — sendEmail wraps it with the Branding company display name.
-  // replyTo is the same mailbox so the customer's reply lands back on it.
-  // companyCode follows the SENDING mailbox's domain (not the session's active
-  // company) so a hello@2990shome.com reply reads "2990's Home", and a
-  // cron-drained retry renders the same identity.
   const result = await sendEmail(c.env, {
     to,
     cc: ccList.join(", ") || null,
@@ -2018,8 +1786,6 @@ app.post("/threads/:id/reply", async (c) => {
       content: a.contentBase64.replace(/^data:[^;]+;base64,/, ""),
     })),
   });
-  // A failed send the outbox will retry is recorded as queued: answering 502
-  // would make the operator send it again on top of the retry.
   if (result.status !== "sent" && !result.retrying) {
     return c.json(
       { error: result.reason || "failed to send reply" },
@@ -2032,8 +1798,6 @@ app.post("/threads/:id/reply", async (c) => {
 
   const now = new Date().toISOString();
   const snippet = (text || stripHtml(htmlBody)).slice(0, 240);
-  // The active company (the thread was verified in it above); unresolved =
-  // the column DEFAULT (HOUZS).
   const messageId = await recordOutboundMessage(c.env.DB, {
     threadId: id,
     fromAddress,
@@ -2077,8 +1841,6 @@ app.post("/compose", async (c) => {
 
   type ComposeBody = {
     fromAddress?: string;
-    /* string | string[] — the single string every caller sent before this still
-       works, and a comma/semicolon list is what a human pastes. */
     to?: string | string[];
     cc?: string | string[];
     bcc?: string | string[];
@@ -2103,9 +1865,6 @@ app.post("/compose", async (c) => {
   if (!fromAddress) {
     return c.json({ error: "fromAddress is required" }, 400);
   }
-  /* Validate EVERY address, and name the bad one. The old check ran the
-     single-address regex over the whole field, so a list failed with "a valid
-     recipient is required" and no clue which entry was wrong. */
   if (toList.length === 0) {
     return c.json({ error: "a valid recipient (to) is required" }, 400);
   }
@@ -2136,15 +1895,8 @@ app.post("/compose", async (c) => {
 
   const htmlBody = `<p>${escapeHtml(text).replace(/\n/g, "<br/>")}</p>`;
 
-  // From = the operator's chosen mailbox (owner ask), not no-reply@. replyTo is
-  // the same so the recipient's reply lands back on it. companyCode follows the
-  // mailbox's domain so the display name matches the sending company.
   const result = await sendEmail(c.env, {
     to,
-    /* Compose validated and STORED cc/bcc but never passed them to the
-       provider, so copied recipients silently never received the mail while
-       the thread rendered them (found 2026-08-12, code-read sweep). Same
-       shape as the reply path above. */
     cc: ccList.join(", ") || null,
     bcc: bccList.join(", ") || null,
     subject,
@@ -2159,7 +1911,6 @@ app.post("/compose", async (c) => {
       content: a.contentBase64.replace(/^data:[^;]+;base64,/, ""),
     })),
   });
-  // Queued for the outbox retry = recorded, not an error (see the reply route).
   if (result.status !== "sent" && !result.retrying) {
     return c.json(
       { error: result.reason || "send failed" },
@@ -2173,8 +1924,6 @@ app.post("/compose", async (c) => {
   const now = new Date().toISOString();
   const snippet = text.slice(0, 200);
   const threadId = crypto.randomUUID();
-  // Stamp the active company on the new thread + message. Guarded — omitted when
-  // unresolved, so the column DEFAULT (HOUZS) applies.
   const companyId = activeCompanyId(c);
   const stampCo = companyId != null;
 
@@ -2219,10 +1968,6 @@ app.post("/compose", async (c) => {
   return c.json({ ok: true, threadId, messageId, queued: result.status !== "sent" }, 201);
 });
 
-// PATCH /api/mail-center/threads/:id — mutate a thread: assign / resolve /
-// reopen, plus star / labels / mark-unread / trash. Gate matches the READS
-// (getMailScope ownership): a mailbox OWNER may mutate THEIR OWN threads;
-// admin keeps all. The UPDATE is built dynamically from the body fields.
 app.patch("/threads/:id", async (c) => {
   const id = c.req.param("id");
   const scope = await getMailScope(c);
@@ -2281,7 +2026,6 @@ app.patch("/threads/:id", async (c) => {
     sets.push("labels = ?");
     binds.push(JSON.stringify(clean));
   }
-  // Per person (A4): only the caller's own read row changes.
   if (body.unread !== undefined && scope.userId != null) await setThreadRead(c.env.DB, id, scope.userId, !body.unread);
   if (body.trashed !== undefined) {
     sets.push("trashed_at = ?");

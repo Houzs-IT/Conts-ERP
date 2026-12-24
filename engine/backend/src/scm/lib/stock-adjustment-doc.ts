@@ -1,13 +1,3 @@
-// ----------------------------------------------------------------------------
-// Stock Adjustment document — the pure part (no I/O), shared by POST and PATCH
-// in routes/inventory-adjustments.ts.
-//
-// A BUCKET is what the FIFO trigger moves stock in: (item_code, variant_key,
-// batch_no) inside the document's one warehouse. Availability is checked per
-// bucket and an edit writes one signed ADJUSTMENT per bucket whose net changed,
-// so a bucket the edit did not touch never gets a movement.
-// ----------------------------------------------------------------------------
-
 import {
   isAdjustmentReasonCode,
   computeVariantKey,
@@ -26,13 +16,9 @@ export type AdjustmentLine = {
   variant_key: string;
   batch_no: string | null;
   qty: number;
-  /** What the operator typed, if anything — the route resolves the real cost. */
   unit_cost_sen: number | null;
   reason_code: string;
   notes: string | null;
-  /** Non-empty when an INCREASE is missing the variant / batch it needs. The
-      caller decides whether it blocks: always on create, only for a changed
-      bucket on edit (an untouched legacy line must not block a notes fix). */
   increase_errors: string[];
 };
 
@@ -40,9 +26,6 @@ export type LinesParse =
   | { ok: true; lines: AdjustmentLine[] }
   | { ok: false; error: string; message: string };
 
-/** The line list a request carries. The pre-BUG-66 single-row body
-    ({ itemCode, qtyDelta, ... }) is still accepted as a one-line document so a
-    browser holding the old bundle keeps working across the deploy. */
 export function linesFromBody(body: Record<string, unknown>): unknown[] | null {
   if (Array.isArray(body.lines)) return body.lines;
   if (body.itemCode != null) return [{ ...body, qty: body.qtyDelta }];
@@ -70,11 +53,6 @@ export function parseAdjustmentLines(raw: unknown[]): LinesParse {
     const itemGroup = str(it.itemGroup) || null;
     const variants = (it.variants as Record<string, unknown> | null | undefined) ?? null;
     const batchNo = str(it.batchNo) || null;
-    /* An explicit variantKey wins on BOTH signs: a decrease names the bucket it
-       picked, and an edited line that kept its variants sends the key it was
-       stored under, so a legacy row whose key no longer recomputes the same way
-       does not read as a bucket change. Without one, an increase derives it from
-       its attributes exactly like a GRN. */
     const variantKey = it.variantKey != null
       ? String(it.variantKey)
       : qty > 0 ? computeVariantKey(itemGroup, (variants as VariantAttrs | null) ?? null) : '';
@@ -101,17 +79,11 @@ export function parseAdjustmentLines(raw: unknown[]): LinesParse {
 export type BucketRow = { item_code: string; variant_key: string | null; batch_no: string | null; qty: number };
 export type Bucket = { item_code: string; variant_key: string; batch_no: string | null };
 
-/* A blank batch is no batch: rows backfilled from old movements can carry ''
-   where the form sends nothing (null), and keying them apart made an untouched
-   line read as "reverse the '' bucket, post the null one". */
 export const bucketKeyOf = (r: { item_code: string; variant_key: string | null; batch_no: string | null }): string =>
   JSON.stringify([r.item_code, r.variant_key ?? '', r.batch_no || null]);
 
 export type BucketDelta = { bucket: Bucket; oldNet: number; newNet: number; delta: number };
 
-/** Per bucket: the net the document has ALREADY moved (signed sum of its
-    movements) against the net its new line list asks for. Only buckets whose
-    net changes are returned, in first-seen order (new lines first). */
 export function bucketDeltas(moved: readonly BucketRow[], wanted: readonly BucketRow[]): BucketDelta[] {
   const acc = new Map<string, BucketDelta>();
   const touch = (r: BucketRow) => {
@@ -133,9 +105,6 @@ export function bucketDeltas(moved: readonly BucketRow[], wanted: readonly Bucke
   return out;
 }
 
-/** The unit cost a negative movement was written off at, averaged over the
-    bucket by quantity — what putting that stock BACK should cost, rather than
-    whatever the bucket's lots happen to average today. 0 = none known. */
 export function writtenOffUnitCostSen(moved: ReadonlyArray<BucketRow & { unit_cost_sen: number | null }>, key: string): number {
   let qty = 0;
   let sen = 0;
@@ -148,7 +117,6 @@ export function writtenOffUnitCostSen(moved: ReadonlyArray<BucketRow & { unit_co
   return qty > 0 ? Math.round(sen / qty) : 0;
 }
 
-/** "CH-1 (variant) batch B1" — how a bucket is named in an error sentence. */
 export function bucketLabel(b: Bucket): string {
   return `${b.item_code}${b.variant_key ? ` (${b.variant_key})` : ''}${b.batch_no ? ` batch ${b.batch_no}` : ''}`;
 }

@@ -1,5 +1,3 @@
-/* Opening balances (Conts, finance phase 1, spec 3.8): the one OPENING journal from AutoCount's trial balance, the
-   invoices and bills still open on the day before the books start, and the check that the two agree. */
 import { describe, expect, test } from 'vitest';
 import { fakeSb, type Row } from '../scm/lib/fake-postgrest';
 import {
@@ -182,7 +180,6 @@ describe('the opening check', () => {
   test('the check matches the AR control to the opening documents', async () => {
     const sb = world();
     await importOpeningJournal(sb, CO, BALANCED, ACTOR);
-    // The journal's lines reach the check through v_gl_entries, the view every balance reads.
     const je = sb.tables.journal_entries[0];
     sb.tables.v_gl_entries = sb.tables.journal_entry_lines.map((l) => ({
       ...l, company_id: CO, entry_date: je.entry_date, posted: true, reversed: false, reversed_by_je: null,
@@ -210,7 +207,6 @@ describe('the opening check', () => {
     const je = sb.tables.journal_entries[0];
     const gl = (l: Row, type = 'OPENING', doc: string | null = null) => ({ ...l, company_id: CO, entry_date: je.entry_date, posted: true, reversed: false, reversed_by_je: null, source_type: type, source_doc_no: doc });
     sb.tables.v_gl_entries = sb.tables.journal_entry_lines.map((l) => gl(l));
-    // A contract signed for 80,000 on 300-0000, its deposit invoice of 10,000 settled from the deposit (10,000 received).
     sb.tables.v_gl_entries.push(gl({ account_code: '300-0000', debit_sen: 80_000, credit_sen: 0 }, 'RCON', 'SO-1'));
     sb.tables.v_gl_entries.push(gl({ account_code: '300-0000', debit_sen: 0, credit_sen: 10_000 }, 'SOPAY', 'SO-1'));
     sb.tables.sales_invoices.push({ id: 'si-1', company_id: CO, invoice_number: 'SI-1', debtor_code: '300-A001', so_doc_no: 'SO-1', invoice_date: '2026-11-20',
@@ -236,9 +232,7 @@ describe('money the ERP took on orders before the cut-over (chew, 23 Nov 2026)',
     const je = sb.tables.journal_entries[0];
     const gl = (l: Row, type = 'OPENING', doc: string | null = null) => ({ ...l, company_id: CO, entry_date: je.entry_date, posted: true, reversed: false, reversed_by_je: null, source_type: type, source_doc_no: doc });
     sb.tables.v_gl_entries = sb.tables.journal_entry_lines.map((l) => gl(l));
-    /* AutoCount's open invoice of 50,000, and 15,000 the ERP took on order SO-2 with no invoice yet. */
     sb.tables.v_gl_entries.push(gl({ account_code: '300-0000', debit_sen: 0, credit_sen: 15_000 }, 'SOPAY', 'pay-2'));
-    /* Its money side, on a bank: no control, so no line of its own. */
     sb.tables.v_gl_entries.push(gl({ account_code: '310-0010', debit_sen: 15_000, credit_sen: 0 }, 'SOPAY', 'pay-2'));
     await importOpeningReceivables(sb, CO, [{ docNo: 'IV-1', debtorName: 'A', debtorCode: '300-A001', invoiceDate: '2026-10-05', dueDate: '2026-11-04', outstandingSen: 50_000 }], ACTOR);
     const r = await openingCheck(sb, CO);
@@ -253,8 +247,6 @@ describe('a bill paid after the cut-over (chew, 23 Nov 2026)', () => {
     await importOpeningJournal(sb, CO, BALANCED, ACTOR);
     const je = sb.tables.journal_entries[0];
     sb.tables.v_gl_entries = sb.tables.journal_entry_lines.map((l) => ({ ...l, company_id: CO, entry_date: je.entry_date, posted: true, reversed: false, reversed_by_je: null, source_type: 'OPENING', source_doc_no: null }));
-    /* A bill of 30,000 raised before the day, now paid in full: 10,000 before the day, 15,000 after, 5,000 from an
-       advance applied after; and a cancelled voucher's allocation that settled nothing that counts. */
     sb.tables.ap_invoices.push({ id: 'ap-1', company_id: CO, supplier_id: 'sup-1', invoice_date: '2026-11-20', total_sen: 30_000, paid_sen: 30_000, status: 'PAID' });
     sb.tables.payment_vouchers.push(
       { id: 'pv-1', company_id: CO, voucher_date: '2026-11-25', status: 'POSTED' },
@@ -269,8 +261,6 @@ describe('a bill paid after the cut-over (chew, 23 Nov 2026)', () => {
       { id: 'a4', company_id: CO, pv_id: 'pv-4', ap_invoice_id: 'ap-1', pi_id: null, applied_sen: 7_000, from_advance: false, created_at: '2026-12-06T02:00:00Z' },
     );
     const r = await openingCheck(sb, CO);
-    /* The day is the eve of the ledger start (30 Nov, no cut-over): 15,000 paid on 5 Dec and 5,000 applied on 2 Dec in Kuala
-       Lumpur (17:00 UTC on 1 Dec) are added back; the 25 Nov voucher is not. */
     expect(r.ok && r.controls.find((c) => c.accountCode === '400-0000')).toMatchObject({ documentsSen: 20_000, erpDocuments: 1 });
   });
 });
@@ -289,7 +279,6 @@ describe('the opening routes', () => {
       c.set('houzsUser', { name: 'Finance', permissions_set: perms });
       await next();
     });
-    // The handlers are typed for the engine's full context; this app carries the four values they read.
     app.post('/opening/journal', (c) => routes.openingJournalHandler(c as unknown as Ctx));
     app.post('/opening/receivables', (c) => routes.openingReceivablesHandler(c as unknown as Ctx));
     app.get('/opening/check', (c) => routes.openingCheckHandler(c as unknown as Ctx));
@@ -378,7 +367,6 @@ describe('the opening check, other cases', () => {
   });
 });
 
-/* Conts (finance phase 1.5): customers and suppliers on their own controls are checked control by control. */
 describe('the opening check, control by control', () => {
   test('an opening invoice of a 301 customer is checked against 301-0000', async () => {
     const sb = world({
@@ -413,7 +401,6 @@ describe('the documents cut-over (chew, 17 Nov 2026)', () => {
       { docNo: 'PI-1', supplierCode: '400-T001', invoiceDate: '2026-08-01', dueDate: '2026-08-31', outstandingSen: 20_000 },
       { docNo: 'PV-9', supplierCode: '400-T001', invoiceDate: '2026-08-02', dueDate: '2026-08-02', outstandingSen: -5_000 },
     ], ACTOR);
-    /* IV-2 was paid in the ERP: it stays. */
     const iv2 = sb.tables.sales_invoices.find((x) => x.invoice_number === 'IV-2')!;
     sb.tables.sales_invoice_payments.push({ id: 'p1', sales_invoice_id: iv2.id });
     const ar = [{ docNo: 'IV-30', debtorName: 'A', debtorCode: '300-A001', invoiceDate: '2026-10-20', dueDate: '2026-10-20', outstandingSen: 7_000 }];

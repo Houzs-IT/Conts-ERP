@@ -1,7 +1,3 @@
-/* Beta Overview > Unit key, as the mockup draws it: who holds the key now and for how many days, "+ Key passed",
-   and the history. Same calls as the project page's key card (key log, add, edit, delete), so a key pass recorded here
-   shows there too. A message shows inside the card: the page notice can be out of sight when this card is in view. */
-
 import { useState, type ReactElement } from "react";
 import { useDialog } from "../../hooks/useDialog";
 import { useQuery } from "../../hooks/useQuery";
@@ -31,7 +27,6 @@ export function BetaWsKeyCard({ d, canWrite, today, onDone }: Props): ReactEleme
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
   const rows = keyLogRows(q.data?.data ?? [], today);
-  // The form opens from "+ Key passed", as the design has it; open by itself it filled the card on every new project.
   const formOpen = canWrite && adding;
   const shown = showAll ? rows : rows.slice(0, 3);
 
@@ -83,7 +78,6 @@ export function BetaWsKeyCard({ d, canWrite, today, onDone }: Props): ReactEleme
         </button>
       ) : undefined}
     >
-      {/* The holder block sits indented as the design draws it; the empty line lines up with the title instead. */}
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, padding: holder ? "12px 14px" : 0, borderRadius: 14, background: "transparent" }}>
         {holder ? (
           <>
@@ -155,11 +149,9 @@ export function BetaWsKeyCard({ d, canWrite, today, onDone }: Props): ReactEleme
   );
 }
 
-/** From, To, Date: the mockup's key pass form. */
 function KeyFields({ draft, onChange, today, prefix }: { draft: KeyDraft; onChange: (d: KeyDraft) => void; today: string; prefix: string }): ReactElement {
   return (
     <>
-      {/* Side by side when the card is wide enough, stacked in the narrow right column, so names are not cut off. */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 8 }}>
         <WsField label="From"><PersonSelect label={`${prefix} from`} placeholder="Optional" value={draft.from} onChange={(v) => onChange({ ...draft, from: v })} className="ws-input-sm" /></WsField>
         <WsField label="To"><PersonSelect label={`${prefix} to`} placeholder="Choose person" value={draft.to} onChange={(v) => onChange({ ...draft, to: v })} className="ws-input-sm" /></WsField>

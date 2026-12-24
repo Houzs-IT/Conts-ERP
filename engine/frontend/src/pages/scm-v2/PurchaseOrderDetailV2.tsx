@@ -1,14 +1,3 @@
-// PurchaseOrderDetailV2 — Theme C redesign of the Purchase Order detail
-// page. Twin of the sales-side detail V2 template, pivoted for procurement:
-// money moves OUT to a supplier, receipt progresses through DRAFT → SUBMITTED
-// → PARTIALLY_RECEIVED → RECEIVED. No customer, no delivery address; the
-// relationship IS with the supplier.
-//
-// Route: /scm/purchase-orders/:id (App.tsx flips ScmPurchaseOrderDetailV2 here).
-// Data: usePurchaseOrderDetail / useCancelPurchaseOrder /
-//       useConfirmPurchaseOrder / useReopenPurchaseOrder
-//       (vendored suppliers-queries slice).
-
 import { takeBack } from '../../lib/backTrail';
 import { PHONE_MORE_BUTTON, phoneMoreHeaderClass } from "../../components/scm-v2/phoneMoreActions";
 import { lazy, useMemo, useState, type ReactNode } from "react";
@@ -84,21 +73,12 @@ import { useNotify } from "../../vendor/scm/components/NotifyDialog";
 import { useConfirm } from "../../vendor/scm/components/ConfirmDialog";
 import { authedFetch } from "../../vendor/scm/lib/authed-fetch";
 import { useAuth as useHouzsAuth } from "../../auth/AuthContext";
-// PO amendment create flow (feat/amendment-ui). Localized entry point — the
-// "Raise amendment" button + its modal. NOTE: this file is also edited by the
-// concurrent relmap-clickable-amendment work; this addition is confined to the
-// import + one button + modal state to keep the merge trivial.
 import { PoAmendmentCreateModal } from "../../components/scm-v2/PoAmendmentCreateModal";
-// Relationship map (owner 2026-07-27) — the purchase-side twin of the SO/DO/
-// SI/DR maps: same shared 5-node canvas, chain + clicks from the PO hook.
 import { DocumentRelationshipMapModal, DocumentChoiceDialog } from "../../components/scm-v2/DocumentRelationshipMapModal";
 import { usePoRelationshipMap } from "./po-relationship-map";
 import { usePoCancelAction } from "./use-po-cancel-action";
-// Per-line SO allocations (mig 0235) — split a consolidated line across the
-// customers (and stock) it serves; sub-numbered PO-xxxx-yy-01, -02, ...
 import { PoLineAllocationsModal } from "../../components/scm-v2/PoLineAllocationsModal";
 import { PrintPreviewModal, useOpenPrintPreviewFromUrl, usePrintPreview } from "../../components/scm-v2/PrintPreviewModal";
-// Carried line photos (mig 0274) — the shared read-only strip, PO-sourced.
 import { SoLinePhotoStrip } from "../../components/scm-v2/SoLinePhotoStrip";
 import type { PdfAction } from "../../vendor/scm/lib/pdf-common";
 import { cn } from "../../lib/utils";
@@ -112,7 +92,6 @@ import { ADD_LINE_LABEL, addLineHref } from "../../vendor/scm/lib/add-line-hando
 import { renoLineColumns, useRenoDocInfo } from "./RenovationDocInfo";
 import { PoProjectSection } from "../../conts/PoProjectSection";
 import { DocAttachments, LineFilesButton } from "../../components/doc-attachments/DocAttachments";
-// ─── Helpers ────────────────────────────────────────────────────────────────
 
 const fmtMoney = (centi: number, currency = "MYR"): string => fmtMoneySen(centi, currency);
 
@@ -123,7 +102,6 @@ const supplierCodeOf = (h: PoHeaderRow): string => h.supplier?.code || "—";
 const totalOf = (h: PoHeaderRow): number =>
   h.total_sen ?? h.subtotal_sen ?? 0;
 
-// PO effective lifecycle for hero + tone.
 type Effective =
   | "on_hold"
   | "draft"
@@ -131,15 +109,6 @@ type Effective =
   | "partial"
   | "received"
   | "cancelled";
-/* THE LAST LINE USED TO BE `return "cancelled"`, and that is why ON_HOLD had to
-   be added here and not only to the label maps: a status this chain does not
-   name reads as CANCELLED, so a HELD purchase order would have told the buyer
-   his order was cancelled. A hold is the opposite of a cancel — it is the
-   reversible one — so the wrong word here is not a cosmetic slip.
-
-   The fall-through is now CANCELLED only for CANCELLED. Anything genuinely
-   unrecognised falls to "on_hold"'s neighbour rather than to a terminal claim:
-   an unknown status is not evidence that an order is dead. */
 const effectiveOf = (h: PoHeaderRow): Effective => {
   const s = (h.status || "").toUpperCase();
   if (s === "DRAFT") return "draft";
@@ -159,9 +128,6 @@ const EFFECTIVE_TONE: Record<
   partial: { tone: "warning", label: "Partially received", blurb: "Partially received · balance still due" },
   received: { tone: "success", label: "Received", blurb: "Received · loop closed" },
   cancelled: { tone: "error", label: "Cancelled", blurb: "Cancelled · no further action" },
-  /* ON_HOLD (mig 0318). A held PO is not receivable — grns.ts filters
-     receivable POs through an allow-list — and it is REVERSIBLE, which is
-     the whole reason it exists beside CANCELLED. */
   on_hold: { tone: "warning", label: "On Hold", blurb: "On hold · receiving paused, reversible" },
 };
 
@@ -171,9 +137,6 @@ const STAGE_LABEL: Record<string, string> = {
   PARTIALLY_RECEIVED: "Partially received",
   RECEIVED: "Received",
   CANCELLED: "Cancelled",
-  /* A status with no label here renders as nothing, or as its raw slug. ASSR
-     paid for that when `voided` reached the customer portal as the word
-     "voided", so every value the column can hold gets a word. */
   ON_HOLD: "On Hold",
 };
 
@@ -189,7 +152,6 @@ const initialsOf = (name: string | null | undefined): string => {
   );
 };
 
-// Received-vs-ordered breakdown from live line items.
 const receivedOf = (items: PoItemRow[]): { orderedQty: number; receivedQty: number; pct: number } => {
   let orderedQty = 0;
   let receivedQty = 0;
@@ -200,8 +162,6 @@ const receivedOf = (items: PoItemRow[]): { orderedQty: number; receivedQty: numb
   const pct = orderedQty > 0 ? Math.round((receivedQty / orderedQty) * 100) : 0;
   return { orderedQty, receivedQty, pct };
 };
-
-// ─── Field cell ────────────────────────────────────────────────────────────
 
 function Field({
   label,
@@ -228,8 +188,6 @@ function Field({
     </div>
   );
 }
-
-// ─── Aside primitives ───────────────────────────────────────────────────────
 
 function AsideCard({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -313,13 +271,6 @@ function ActivityRow({
   );
 }
 
-// ─── PO total hero — money-out slab ────────────────────────────────────────
-//
-// PO is a money-out doc. The hero shows the committed total; while pending
-// it renders in accent-bright (warning), once fully received it flips to
-// success (green). Ordered + received qty ride as sub-lines so ops can see
-// how far the PO is through its receipt lifecycle without opening any line.
-
 function PoTotalHeroCard({
   header,
   items,
@@ -358,7 +309,6 @@ function PoTotalHeroCard({
         <HeroLine k="Total" v={fmtMoney(total, header.currency)} strong />
       </div>
 
-      {/* Receipt progress — the PO's most operational signal. */}
       <div className="mt-4 border-t border-white/10 pt-4">
         <div className="flex items-center justify-between text-[12px] text-sidebar-ink-muted">
           <span>Receipt progress</span>
@@ -401,31 +351,14 @@ function HeroLine({
   );
 }
 
-// ─── Legacy inline editor (lazy) ───────────────────────────────────────────
-// V2 is READ-ONLY by design. The full inline editor — which also hosts the
-// SO-amendment "Revision ready" banner (Approve PO + Send) + Revisions tab —
-// lives in ./PurchaseOrderDetail. We forward to it whenever ?edit=1 lands on
-// this route so the Edit button (and the Amendments queue's PO rows) actually
-// open editable fields + the amendment banner. Mirrors SalesOrderDetailV2's
-// forward. Lazy-loaded so the editor bundle only ships when someone edits.
 const PurchaseOrderDetailInlineEditor = lazy(() =>
   import("./PurchaseOrderDetail").then((m) => ({ default: m.PurchaseOrderDetail })),
 );
 
-// ─── Main page ─────────────────────────────────────────────────────────────
-
-/* Thin router — only calls useSearchParams and useLocation (both unconditional,
-   at the top) so Rules of Hooks are respected when
-   the ?edit=1 flip swaps between the read-only body and the lazy inline editor
-   (the two children have different hook counts). */
 export function PurchaseOrderDetailV2() {
   const [params] = useSearchParams();
   const location = useLocation();
   if (params.get("edit") === "1") {
-    /* Scoped, not bare: a boundary keyed on the document this slot is editing,
-       so a failed editor chunk shows the panel in place of the editor and
-       clears when the operator moves to another document, instead of leaning
-       on a boundary in a file this one cannot see. */
     return (
       <LazySlot
         resetKey={`po-editor:${location.pathname}`}
@@ -448,7 +381,6 @@ function PurchaseOrderDetailV2ReadOnly() {
   const id = detail.data?.purchaseOrder.id;
   const poAmendmentsQ = usePoAmendmentsForOrder(id);
   useDocNumberInAddress(PURCHASE_ORDER_REF, docRef, detail.data);
-  /* Renovation mode (mig 0116): the project and each line's room / category copied from the SO. */
   const [projectSaves, setProjectSaves] = useState(0);
   const reno = useRenoDocInfo("po", id, projectSaves);
   const confirmPo = useConfirmPurchaseOrder();
@@ -488,32 +420,13 @@ function PurchaseOrderDetailV2ReadOnly() {
       void notify({ title: "Photo not deleted", body: e instanceof Error ? e.message : "Delete failed.", tone: "error" });
     }
   };
-  // In-flight guard for the supplier send — see doSendToSupplier.
   const [sendingToSupplier, setSendingToSupplier] = useState(false);
-  // PO amendment create modal (feat/amendment-ui) — localized state.
   const [showAmendModal, setShowAmendModal] = useState(false);
-  // Relationship map modal — open state only; the chain itself comes from
-  // usePoRelationshipMap below (after the header row resolves).
   const [relMapOpen, setRelMapOpen] = useState(false);
-  /* History drawer. The button used to navigate to `?tab=history`, a param
-     nothing in this file reads, so it changed the URL and nothing else — while
-     the backend had been recording this PO's every change all along. */
   const [historyOpen, setHistoryOpen] = useState(false);
-  // Allocation editor (mig 0235) — which line's split is open. Deliberately
-  // available at every status except CANCELLED (backend rule): the historical
-  // consolidated lines the owner wants to attribute live on RECEIVED POs.
   const [allocLineId, setAllocLineId] = useState<string | null>(null);
 
-  /* Nick 2026-07-09 — Ship-to warehouse cell was rendering the raw
-     `purchase_location_id` UUID because the field only carries the id;
-     the backend join for the name/code hasn't been surfaced on this
-     header shape. Look it up client-side via the same useWarehouses
-     hook every other PO screen uses. includeInactive so a warehouse
-     that was toggled off after the PO was raised still resolves. */
   const warehousesQ = useWarehouses({ includeInactive: true });
-  // Sofa-compartment hero photos for the PO's sofa-layout schematic (drawn from
-  // real photos when uploaded, else the drawn fallback). Same master-scope config
-  // POS Custom Builder reads.
   const maintenanceQ = useMaintenanceConfig();
   const warehouseNameById = useMemo(() => {
     const m = new Map<string, string>();
@@ -532,8 +445,6 @@ function PurchaseOrderDetailV2ReadOnly() {
     [detail.data]
   );
 
-  // The 5-node purchase chain + what each node does when clicked (shared hook,
-  // one logic layer — mirrors how the SO detail pages consume their map).
   const {
     nodes: chainNodes,
     onNodeClick: onChainNodeClick,
@@ -550,15 +461,6 @@ function PurchaseOrderDetailV2ReadOnly() {
     { label: purchaseOrder?.po_number ?? id ?? "Purchase Order" },
   ]);
 
-  /* Supplier SKU — the code the SUPPLIER acts on, and the one the purchaser
-     quotes on the phone. Lines SNAPSHOT it at PO creation (`supplier_sku`);
-     lines raised before that column existed didn't, so fall back to the live
-     supplier↔material binding — the same two-step the PRINTED PO already runs
-     (supplierCodeFor). The screen must not say "—" where the PDF prints a code.
-
-     The binding fetch is skipped entirely when every line carries a snapshot,
-     which is the normal case; `useSupplierDetail(null)` is disabled, so this
-     costs nothing on a modern PO. */
   const needsSkuLookup = useMemo(
     () => items.some((l) => !(l.supplier_sku ?? "").trim()),
     [items]
@@ -578,30 +480,16 @@ function PurchaseOrderDetailV2ReadOnly() {
     : "";
   const badgeTone = eff ? EFFECTIVE_TONE[eff].tone : "neutral";
 
-  // Back always returns to the Purchase Orders list (owner 2026-07-24: every
-  // details page's back button goes to its relevant list, not wherever
-  // browser history happens to point). The list restores its own sticky
-  // filters, so the prior filtered view comes back — no context lost.
   const goBack = () => navigate(takeBack(`${window.location.pathname}${window.location.search}`) ?? scmListReturnTo("/scm/purchase-orders"));
   const goEdit = () => docRef && navigate(`${PURCHASE_ORDER_REF.pagePath(docRef)}?edit=1`);
-  /* "Add line" from the page you START on — the affordance lived only
-     inside the editor, under a different name per document, so it read as
-     missing (docs/bugs/0853). */
   const goAddLine = () => docRef && navigate(addLineHref(PURCHASE_ORDER_REF.pagePath(docRef)));
-  // Render + download the PO PDF via the shared jspdf generator (client-side),
-  // mirroring the V1 PurchaseOrderDetail handler. The old `?print=1` navigation
-  // was dead — nothing consumed that param — so the button did nothing.
   const deliverPrintPdf = (action: PdfAction) => {
     if (!purchaseOrder) return;
-    // PR #102 — pre-resolve purchase_location name + deliver-to address (the
-    // PDF can't hit the API), same as the V1 detail page.
     const wh = (warehousesQ.data ?? []).find(
       (w) => w.id === purchaseOrder.purchase_location_id
     );
     const headerForPdf = {
       ...purchaseOrder,
-      // Owner 2026-07-24: DELIVER TO shows the warehouse CODE only (was the
-      // dual "code · name", which read as a duplicated warehouse name).
       purchase_location_name: wh ? wh.code : null,
       delivery_address: wh?.location ?? null,
       your_ref_no:
@@ -631,11 +519,6 @@ function PurchaseOrderDetailV2ReadOnly() {
   const goGrnFromPo = () =>
     id && navigate(convertToLink('poToGrn', id));
 
-  /* Raise Return — the PO-sourced purchase return. The button existed only on
-     the legacy detail page, which no route renders any more, so a received PO
-     had NO way into a return at all (owner 2026-09-28, HC-PO-010114). The link
-     goes through convertToLink so the scope params stay the ones
-     lib/convertScope owns. */
   const goReturnFromPo = () =>
     id && navigate(convertToLink('poToPr', id));
 
@@ -666,17 +549,11 @@ function PurchaseOrderDetailV2ReadOnly() {
       confirmLabel: "Send to supplier",
     });
     if (!ok) return;
-    /* Guard the double-click at the source as well as at the backend claim. The
-       backend refusal is the one that is authoritative (a second tab, a retried
-       request); this only spares the operator a confusing error for the common
-       case of clicking twice on a slow send. */
     setSendingToSupplier(true);
     try {
       const wh = (warehousesQ.data ?? []).find((w) => w.id === purchaseOrder.purchase_location_id);
       const headerForPdf = {
         ...purchaseOrder,
-        // Owner 2026-07-24: DELIVER TO shows the warehouse CODE only (was the
-      // dual "code · name", which read as a duplicated warehouse name).
       purchase_location_name: wh ? wh.code : null,
         delivery_address: wh?.location ?? null,
         your_ref_no: (purchaseOrder as unknown as { your_ref_no?: string | null }).your_ref_no ?? null,
@@ -694,21 +571,12 @@ function PurchaseOrderDetailV2ReadOnly() {
         notify({ title: "Not sent", body: res.result?.reason ?? "The email channel may be off — check email settings.", tone: "error" });
       }
     } catch (e) {
-      /* The backend's refusals (cancelled PO, bad address, oversize PDF, a send
-         moments ago) reach here already in plain language: authedFetch runs the
-         response through humanApiError and throws an Error carrying that
-         sentence, so e.message is the operator-facing text. */
       notify({ title: "Send failed", body: e instanceof Error ? e.message : "Something went wrong.", tone: "error" });
     } finally {
       setSendingToSupplier(false);
     }
   };
 
-  /* ONE control commits a draft PO, and it calls the endpoint that writes.
-     `doSubmit` (PATCH /submit) is gone — see po-next-step.ts for the handler
-     that never had an update in it. The confirm dialog is kept because
-     confirming is what makes the PO live supply and drops its SO lines out of
-     the From-SO picker; the wording now matches what the button does. */
   const doConfirm = async () => {
     if (!id) return;
     if (await confirm({
@@ -736,13 +604,6 @@ function PurchaseOrderDetailV2ReadOnly() {
     }
   };
 
-  /* SO→PO drift + pending amendment (owner 2026-07-27, "为什么没有 SO Request
-     的相关信息?"). The View surface showed neither the pending SO revision nor
-     what it now requests — both only lived in the ?edit=1 editor. so_drift is
-     per-line (set by the detail endpoint when a line's source SO changed after
-     this PO was raised); open_amendment is the best-effort pending-amendment
-     stamp. Drift is only actionable pre-receipt (a received/cancelled PO can't
-     be re-sent), mirroring the editor's gate. */
   const showDrift =
     purchaseOrder?.status === "SUBMITTED" || purchaseOrder?.status === "PARTIALLY_RECEIVED";
   const driftCount = showDrift ? items.filter((l) => l.so_drift).length : 0;
@@ -751,9 +612,6 @@ function PurchaseOrderDetailV2ReadOnly() {
       open_amendment?: { id: string; status: string; amendment_no: string } | null;
     })?.open_amendment ?? null;
 
-  // Line item columns — carries a Received and a Balance column so ops can see
-  // per-line where the PO stands vs the supplier's shipments. Any of these can
-  // be hidden from the Columns drawer; only Item is alwaysVisible.
   const lineColumns: Column<PoItemRow>[] = [
     {
       key: "item",
@@ -828,11 +686,6 @@ function PurchaseOrderDetailV2ReadOnly() {
         );
       },
     },
-    /* Remark as its OWN column — hidden by default because the text already
-       renders under the item above, where it is read. This column exists so the
-       remark is SEARCHABLE, filterable and lands in the CSV export: a `render`
-       has no getValue, so without it the text is invisible to every one of
-       those. Exact twin of SalesOrderDetailV2's Remark column. */
     {
       key: "remark",
       label: "Remark",
@@ -849,16 +702,11 @@ function PurchaseOrderDetailV2ReadOnly() {
       },
     },
     {
-      /* Sits next to Item deliberately: the two codes for the same thing —
-         ours on the left, theirs on the right — read as a pair, which is how
-         the purchaser uses them when chasing a line with the supplier. */
       key: "supplierSku",
       label: "Supplier SKU",
       width: "132px",
       getValue: (l) => {
         const code = supplierCodeFor(l, skuByMaterialCode);
-        // getValue feeds sort / search / export — an em dash is a RENDER
-        // fallback, not a value, so unknown sorts and exports as empty.
         return code === "—" ? "" : code;
       },
       render: (l) => {
@@ -869,14 +717,6 @@ function PurchaseOrderDetailV2ReadOnly() {
         );
       },
     },
-    /* Photos — the reference shots the SO line brought along (mig 0274 carry,
-       plus the AutoCount importer's keys), through the SAME strip + state
-       machine the SO detail renders (components/scm-v2/SoLinePhotoStrip with
-       source="po"). Since owner 2026-08-28 the PO also AUTHORS its own
-       add-ons (`po-items/...` keys): operate-cohort users get an add tile and
-       a delete control on PO-owned keys only — carried SO keys stay read-only
-       here and are managed on the Sales Order.
-       getValue is the COUNT so the column sorts/filters/exports as a number. */
     {
       key: "photos",
       label: "Photos",
@@ -966,15 +806,6 @@ function PurchaseOrderDetailV2ReadOnly() {
       ),
     },
     {
-      /* Labelled "Transfer to" until 2026-08-17, which was the one place the
-         document-lineage words named a WAREHOUSE. Once every conversion button
-         says "Transfer to <Document>", that label meant two different things on
-         one screen — and `?edit=1` on this same route heads a table "Transfer To
-         (GRN)" meaning the downstream document. Now matches what
-         StockTransferNew/Detail already call it: "To Warehouse".
-         The `key` stays `transferTo`: it is persisted in the operator's saved
-         column layout, so renaming it would silently reset their columns. It is
-         listed for the identifier stage in docs/modules/document-conversion.md §9. */
       key: "transferTo",
       label: "To Warehouse",
       width: "132px",
@@ -990,13 +821,6 @@ function PurchaseOrderDetailV2ReadOnly() {
       },
     },
     {
-      /* mig 0235 — the consolidated-PO split: which customer (or STOCK) each
-         slice of this line was BOUGHT for, as sub-numbered chips. The Split
-         button opens the editor; it stays available on RECEIVED POs on purpose
-         (the backend refuses only CANCELLED) — attributing historical
-         consolidated buys by hand is what the editor exists for. Slices are
-         procurement provenance (Decision, purchase-order.md 2026-08-06: soft
-         until DO) — muted tone, "bought for" wording, never "assigned". */
       key: "allocations",
       label: "Allocations",
       width: "230px",
@@ -1031,15 +855,6 @@ function PurchaseOrderDetailV2ReadOnly() {
                 <span className="text-ink-muted">{` (qty ${a.qty})`}</span>
               </span>
             ))}
-            {/* No explicit slices -> show the EFFECTIVE assignment instead of a
-                dash. The coarse Source-SO link (or STOCK) is what actually
-                governs this line, and rendering "—" while the list shows an
-                Assigned SO read as a contradiction. Owner, 2026-08-06: "明明显示
-                有 SO,可是 allocation 却显示没有". A stored Source-SO link wears the
-                MUTED PROVENANCE dress even when implicit — under the three-identity
-                language a dash means FLOATING, and this is a stored fact (owner,
-                2026-08-07: the list and the editor read as two different answers).
-                Only the no-link STOCK case stays dashed. */}
             {allocs.length === 0 && (
               <span
                 title={
@@ -1097,7 +912,6 @@ function PurchaseOrderDetailV2ReadOnly() {
     },
   ];
 
-  // ── Loading / error states ───────────────────────────────────────────
   if (!docRef) {
     return <div className="p-8 text-center text-ink-muted">No purchase order specified.</div>;
   }
@@ -1132,16 +946,8 @@ function PurchaseOrderDetailV2ReadOnly() {
   };
 
   const rawStatus = (purchaseOrder.status || "").toUpperCase();
-  /* Both status questions now come from vendor/scm/lib/po-next-step.ts, which
-     also records why the old pair was wrong: `canSubmit` gated a DRAFT onto
-     PATCH /submit, a handler with no write path that 409s every draft, while
-     `canConfirm` gated /confirm — the endpoint that actually performs the
-     DRAFT → SUBMITTED write — onto SUBMITTED, where it is an explicit no-op.
-     The predicates were inverted relative to their endpoints. */
   const confirmReason = poConfirmBlockReason(purchaseOrder.status);
   const canConfirm = confirmReason === null;
-  /* The in-house team has no delivery to receive: its PO closes when its production order is completed (owner, 6 Nov 2026).
-     A Built-in PO has no production order and is received like any other. */
   const grnReason = purchaseOrder.supplier?.code === "INHOUSE" && (productionLinks.data?.length ?? 1) > 0
     ? "An in-house PO is received by completing its production order."
     : grnTransferBlockReason(purchaseOrder.status);
@@ -1152,7 +958,6 @@ function PurchaseOrderDetailV2ReadOnly() {
 
   return (
     <div className="pb-56 md:pb-0">
-      {/* Mobile-only dark sticky header */}
       <div className="sticky top-0 z-20 -mx-4 -mt-4 bg-sidebar text-sidebar-ink shadow-slab md:hidden">
         <div className="flex items-center justify-between gap-3 px-4 pt-3">
           <button
@@ -1179,7 +984,6 @@ function PurchaseOrderDetailV2ReadOnly() {
               <Badge tone={badgeTone} variant="solid" size="xs">
                 {stageLabel}
               </Badge>
-              {/* mig 0324 — BESIDE the status, never instead of it. */}
               <HoldChip onHold={purchaseOrder.on_hold} reason={purchaseOrder.hold_reason} />
                   <ProductionOrderChips poId={purchaseOrder.id} />
             </span>
@@ -1187,7 +991,6 @@ function PurchaseOrderDetailV2ReadOnly() {
         </div>
       </div>
 
-      {/* Desktop sticky header */}
       <div className={phoneMoreHeaderClass(moreOpen)}>
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex items-start gap-3 min-w-0">
@@ -1208,14 +1011,11 @@ function PurchaseOrderDetailV2ReadOnly() {
                   <Badge tone={badgeTone} size="sm">
                     {stageLabel}
                   </Badge>
-                  {/* mig 0324 — BESIDE the status, never instead of it. */}
                   <HoldChip onHold={purchaseOrder.on_hold} reason={purchaseOrder.hold_reason} />
                   <ProductionOrderChips poId={purchaseOrder.id} />
                 </span>
               </div>
               <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-ink-secondary">
-                {/* _R suffix (owner 2026-07-27): a revised PO's number shows its
-                    revision marker everywhere it is read or printed. */}
                 <span className="font-mono font-semibold text-primary-ink">
                   {poDisplayNumber(purchaseOrder.po_number, (purchaseOrder as unknown as { revision?: number | null }).revision)}
                 </span>
@@ -1271,10 +1071,6 @@ function PurchaseOrderDetailV2ReadOnly() {
                 Reopen
               </Button>
             )}
-            {/* ── ALWAYS RENDERED, disabled with the reason. Two fixed slots:
-                "commit this document" and "produce the next document", each
-                keeping one meaning at every status, so the operator never has to
-                read the status badge to learn what a button will do. ── */}
             <Button
               variant="secondary"
               icon={<CheckCircle2 size={14} />}
@@ -1295,17 +1091,11 @@ function PurchaseOrderDetailV2ReadOnly() {
             >
               {transferToLabel('grn')}
             </Button>
-            {/* Raise amendment — a live (confirmed, non-cancelled) PO can be
-                revised through the single-approver amendment flow. The backend
-                one-open guard 409s a second request; the modal surfaces that. */}
             {purchaseOrder.status !== "DRAFT" && purchaseOrder.status !== "CANCELLED" && can("scm.po_amendment.create") && (
               <Button variant="secondary" icon={<FilePenLine size={14} />} onClick={() => setShowAmendModal(true)}>
                 Raise amendment
               </Button>
             )}
-            {/* Raise Return — once anything has been received against this PO.
-                Offered only to someone who can open the Purchase Returns area:
-                a button that lands on Forbidden is worse than no button. */}
             {(purchaseOrder.status === 'PARTIALLY_RECEIVED' || purchaseOrder.status === 'RECEIVED')
               && pageAccess('scm.procurement.pr') !== 'none' && (
               <Button variant="secondary" icon={<Undo2 size={14} />} onClick={goReturnFromPo}>
@@ -1317,8 +1107,6 @@ function PurchaseOrderDetailV2ReadOnly() {
               Edit
             </Button>
           </div>
-          {/* The reasons as TEXT, not only as a `title` — a tooltip needs a
-              hover and says nothing on a touch screen. */}
           <div className="flex max-w-[440px] flex-col items-end gap-0.5 text-right">
             <NextStepNote id="po-confirm-reason" reason={confirmReason} />
             <NextStepNote id="po-grn-reason" reason={grnReason} />
@@ -1336,9 +1124,6 @@ function PurchaseOrderDetailV2ReadOnly() {
         />
       )}
 
-      {/* Allocation editor (mig 0235) — split ONE line across its customers +
-          stock. Lives on the read-only V2 page (not the ?edit=1 editor) because
-          it must stay reachable on RECEIVED POs, where the editor is locked. */}
       {allocLineId && (
         <PoLineAllocationsModal
           poId={purchaseOrder.id}
@@ -1348,9 +1133,7 @@ function PurchaseOrderDetailV2ReadOnly() {
         />
       )}
 
-      {/* Detail body */}
       <div className="py-5">
-        {/* Mobile-only PO total hero */}
         <div className="mb-3 rounded-lg border border-border bg-surface p-4 shadow-stone md:hidden">
           <div className="font-mono text-[9.5px] font-semibold uppercase tracking-brand text-ink-muted">
             PO total
@@ -1366,7 +1149,6 @@ function PurchaseOrderDetailV2ReadOnly() {
         <DetailGrid>
           <DetailMain>
             <RenovationDocTrail kind="po" id={id} />
-            {/* Supplier */}
             <Section title="Supplier">
               <div className="grid grid-cols-1 gap-x-5 gap-y-4 sm:grid-cols-3">
                 <Field label="Supplier" value={supplierNameOf(purchaseOrder)} />
@@ -1408,7 +1190,6 @@ function PurchaseOrderDetailV2ReadOnly() {
               onSaved={() => setProjectSaves((n) => n + 1)}
             />
 
-            {/* PO info */}
             <Section title="PO info">
               <div className="grid grid-cols-1 gap-x-5 gap-y-4 sm:grid-cols-4">
                 <Field label="PO date" value={fmtDate(purchaseOrder.po_date)} />
@@ -1434,10 +1215,6 @@ function PurchaseOrderDetailV2ReadOnly() {
                   }
                   muted={!purchaseOrder.purchase_location_id}
                 />
-                {/* Owner 2026-08-06 — supplier-revised delivery dates (mig 0180
-                    lineage). Only render the slots the supplier actually pushed
-                    ("如果有更新 supplier delivery date 2"); the raw dates show so
-                    the desk sees each revision, not just the latest. */}
                 {purchaseOrder.supplier_delivery_date_2 && (
                   <Field label="Supplier date 2" value={fmtDate(purchaseOrder.supplier_delivery_date_2)} />
                 )}
@@ -1461,13 +1238,7 @@ function PurchaseOrderDetailV2ReadOnly() {
               )}
             </Section>
 
-            {/* Line items */}
             <Section title={`Line items · ${items.length}`}>
-              {/* Revision-pending / SO-drift banner (owner 2026-07-27). A pending
-                  SO amendment means this PO must be re-approved before the
-                  supplier builds the new spec; surface it here (the editor
-                  already did) with a jump to the amendment. Shows when the PO
-                  carries a pending amendment OR any line has drifted from its SO. */}
               {(openAmendment || driftCount > 0) && (
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-accent-bright/40 bg-accent-bright/10 px-3.5 py-2.5 text-[12.5px] text-ink">
                   <span className="min-w-0">
@@ -1513,7 +1284,6 @@ function PurchaseOrderDetailV2ReadOnly() {
             />
             <PoApprovedDrawings poId={purchaseOrder.id} />
             <DocAttachments docType="purchase_order" docId={purchaseOrder.id} canEdit={!isCancelled} />
-            {/* Renovation PO payment schedule (Conts, 2026-10-09): Mobilise / Completion / Retention. */}
             <PoPaymentScheduleCard poId={purchaseOrder.id} offerDefault={Boolean(reno) || items.some((l) => l.item_group === "RENOVATION")} />
           </DetailMain>
 
@@ -1528,8 +1298,6 @@ function PurchaseOrderDetailV2ReadOnly() {
                   v={purchaseOrder.expected_asap ? "ASAP" : purchaseOrder.expected_at ? fmtDate(purchaseOrder.expected_at) : "Not set"}
                   muted={!purchaseOrder.expected_asap && !purchaseOrder.expected_at}
                 />
-                {/* Owner 2026-08-06 — supplier-revised dates, mirrored from the
-                    PO info card so the aside tells the same story. */}
                 {purchaseOrder.supplier_delivery_date_2 && (
                   <KeyDateRow k="Supplier date 2" v={fmtDate(purchaseOrder.supplier_delivery_date_2)} />
                 )}
@@ -1601,18 +1369,6 @@ function PurchaseOrderDetailV2ReadOnly() {
         </DetailGrid>
       </div>
 
-      {/* Fixed bottom action bar (phone).
-
-          ONE SLOT USED TO HOLD THREE DIFFERENT ACTIONS — Submit, then Transfer
-          to GRN, then Edit — chosen by status, in the same green full-width
-          button, same pixels. Whichever one a purchaser pressed yesterday, the
-          same tap does something else today, and nothing on the bar says which.
-          That is the owner's complaint in its phone-shaped form.
-
-          Now: the commit slot and the transfer slot each keep one meaning and
-          are disabled with their reason when the state forbids them, and Edit
-          stops impersonating them. The reasons render as TEXT because a `title`
-          tooltip cannot be summoned on a touch screen. */}
       <div className="fixed inset-x-0 bottom-0 z-20 border-t border-border bg-surface/95 px-3 pb-6 pt-2.5 shadow-slab backdrop-blur-sm md:hidden">
         <div className="mb-1.5 flex flex-col gap-0.5">
           <NextStepNote id="po-confirm-reason-phone" reason={confirmReason} />
@@ -1670,15 +1426,11 @@ function PurchaseOrderDetailV2ReadOnly() {
         </div>
       </div>
 
-      {/* Relationship map modal — the purchase-side twin of the SO map (same
-          shared 5-node canvas, read as the purchase chain). */}
       <DocumentRelationshipMapModal
         open={relMapOpen}
         onClose={() => setRelMapOpen(false)}
         nodes={chainNodes}
         onNodeClick={(n) => {
-          // Close only when the click actually navigated away; an in-app
-          // notice (multi-doc lists / access gates) renders OVER the map.
           if (onChainNodeClick(n)) setRelMapOpen(false);
         }}
         amendments={chainAmendments}
@@ -1690,9 +1442,6 @@ function PurchaseOrderDetailV2ReadOnly() {
         pairing={chainPairing}
         extra={<ProductionOrderChips poId={purchaseOrder.id} label="Production order" />}
       />
-      {/* A chain slot standing for several documents opens this chooser instead
-          of a notice that only named them. The picked one opens in its own tab of the
-          in-app strip. */}
       <DocumentChoiceDialog
         prompt={chainChoice}
         onClose={closeChainChoice}

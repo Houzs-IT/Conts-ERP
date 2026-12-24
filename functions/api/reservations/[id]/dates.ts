@@ -12,7 +12,6 @@ import { countsAsIncome, incomeNotice, stayMonthsOf } from '../../../_lib/lockGu
 import { liveInvoiceOf, reissueInvoiceAfterChange } from '../../../_lib/guestDocuments';
 
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
-/** States whose dates can still move. A finished, cancelled or no-show stay is history. */
 const MOVABLE = ['inquiry', 'pending', 'confirmed', 'checked_in'];
 
 /** PATCH /api/reservations/:id/dates { checkIn, checkOut, confirm, grossBookingValue? } — without confirm: 428 with the
@@ -38,8 +37,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
     FROM reservations r LEFT JOIN guests g ON g.id = r.guest_id WHERE r.id = ?`, id);
   if (!cur) return fail('NOT_FOUND', 'That reservation does not exist.', 404);
   if (!MOVABLE.includes(cur.state)) return fail('CONFLICT', 'The dates of a past, cancelled or no-show reservation cannot change.', 409);
-  // A booking site owns its bookings' dates (drag on the calendar included): changed here, the site would still
-  // hold the old nights and sell the new ones to someone else.
   if (['airbnb', 'booking_com', 'agoda'].includes(cur.channel)) {
     const site = cur.channel === 'airbnb' ? 'Airbnb' : cur.channel === 'booking_com' ? 'Booking.com' : 'Agoda';
     return fail('OTA_LOCKED', `This reservation came from ${site}: its dates are set on ${site}. Change them there; the change comes back here by itself.`, 409);
@@ -56,7 +53,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   const clash = await findClash(env, cur.unit_id, b.checkIn, b.checkOut, id);
   if (clash) return json(clashResponseBody(clash), 409);
 
-  /* An issued invoice is for the stay as it was (owner, 24 Nov 2026): the ask says so, and the save replaces it. */
   const invoice = await liveInvoiceOf(env, id);
   if (!b.confirm) {
     const inv = invoice ? ` Invoice ${invoice.doc_no} was issued for the old stay: it will be voided and a new invoice issued.` : '';
@@ -64,7 +60,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   }
 
   const now = nowIso();
-  // Checked again under the unit's lock, and written only if the booking is still as it was read above.
   const saved = await withUnitLock(env, cur.unit_id, async tx => {
     const again = await findClash(tx, cur.unit_id, b.checkIn, b.checkOut, id);
     if (again) return { clash: again, moved: false };
@@ -83,7 +78,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   if (b.checkOut !== cur.check_out) await replanTurnover(env, id, true);
   else if (b.checkIn !== cur.check_in) await syncPassKeyJobs(env, { reservationIds: [id] });
 
-  // A live stay holds its nights on the channels; an inquiry does not hold dates, so there is nothing to move.
   let channel: 'queued' | 'not_linked' | 'failed' | null = null;
   if (cur.state !== 'inquiry') {
     try {
@@ -95,8 +89,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
       }
     } catch { channel = 'failed'; }
   }
-  // A stay that counts in income, moved into, out of or within a month whose income is locked: that month keeps its
-  // locked figures and the difference goes on (owner statement close part 2b).
   const notice = countsAsIncome(cur.state, cur.channel)
     ? await incomeNotice(env, cur.unit_id, [...stayMonthsOf(cur.check_in, cur.check_out), ...stayMonthsOf(b.checkIn, b.checkOut)]) : null;
   const reissued = invoice && cur.state !== 'inquiry' ? await reissueInvoiceAfterChange(env, session, id, gross != null && gross !== Number(cur.gross_booking_value) ? 'dates and total' : 'dates') : null;

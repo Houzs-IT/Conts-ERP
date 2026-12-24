@@ -1,6 +1,3 @@
-/* Which closing stock a warehouse's goods belong to (owner 2026-09-21).
-   Pinned: the type's default, the row's override first, an unknown row as
-   customer. */
 import { describe, expect, it } from 'vitest';
 import { STOCK_BUCKETS, emptyBuckets, isStockBucket, stockBucketOf } from './stock-bucket';
 
@@ -14,7 +11,7 @@ describe('stockBucketOf', () => {
   });
 
   it('the override wins over the type; a blank or unknown override falls back; no row at all is customer', () => {
-    expect(stockBucketOf({ type: 'display', stock_bucket: 'customer' })).toBe('customer'); // the Cash & Carry segment
+    expect(stockBucketOf({ type: 'display', stock_bucket: 'customer' })).toBe('customer');
     expect(stockBucketOf({ type: 'warehouse', stock_bucket: 'display' })).toBe('display');
     expect(stockBucketOf({ type: 'showroom', stock_bucket: '' })).toBe('display');
     expect(stockBucketOf({ type: 'showroom', stock_bucket: 'nonsense' })).toBe('display');

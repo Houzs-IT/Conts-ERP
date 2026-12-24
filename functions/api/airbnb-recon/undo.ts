@@ -18,7 +18,6 @@ import { refusedText, monthLabel as stageMonthLabel } from '../../_lib/stageLock
 class Refused extends Error { constructor(readonly status: number, readonly code: string, message: string) { super(message); } }
 const FINAL = ['finalised', 'sent', 'paid'];
 
-/** POST /api/airbnb-recon/undo { month, code } — edit access, as confirming. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -33,8 +32,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const d = await one<{ id: string; rule: string; action: string; applied: string | null }>(env,
     `SELECT id, rule, action, applied FROM airbnb_recon_decisions WHERE month = ? AND code = ?`, month, code);
   if (!d) return fail('NOT_FOUND', `Nothing was confirmed for ${code} in ${monthName(month)}.`, 404);
-  // A payout with this reservation's lines already has its journal entry (journal.ts): the entry follows what was
-  // decided, so the decision stays.
   if (await hasPayoutJournals(env)) {
     const posted = await one<{ je_no: string }>(env, `
       SELECT j.je_no FROM airbnb_transactions t JOIN airbnb_payout_journals j ON j.payout_key = t.payout_key
@@ -100,9 +97,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     if (e instanceof Refused) return fail(e.code, e.message, e.status);
     throw e;
   }
-  // Statements generated meanwhile still show the confirmed figures until generated again.
   const regenerate = new Set<string>([...changes.flatMap(c => c.openMonths), ...adjustments.filter(a => a.period_start).map(a => String(a.period_start).slice(0, 7))]);
-  // A locked month of these units: its late difference follows the restored figures (owner report close).
   if (changes.length) (await syncLate(env, { unitIds: [...new Set(changes.map(c => c.unitId))] })).months.forEach(m => regenerate.add(m));
   return json({ ok: true, regenerate: [...regenerate].sort() });
 };

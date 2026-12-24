@@ -1,18 +1,5 @@
-/** Airbnb reconciliation, step 2: what confirming a reservation writes, worked out without the database (tested in
- *  src/lib/airbnbConfirm.test.mjs). chew's points, 11 Nov 2026:
- *    1. a new amount sets the reservation's guest total so its net (guest total − Airbnb's fee, as the owner statement
- *       reads it from Oct 2026) is Airbnb's; the fee stays;
- *    2. a month whose owner statement is already final gets the owner's share of the change on the next open month's
- *       statement, by the owner's contract: a share contract its percentage, fixed rent / master lease / long-term let
- *       nothing (their income does not follow the stay);
- *    3. undone while the statements it touched are still open;
- *    4. confirming needs edit access to Airbnb reconciliation;
- *    5. lines that only record company income can be confirmed together;
- *    6. company income is the company's: no owner share, no setting.
- *  Amounts in sen. A value import would stop node --test reading this file, so its few date helpers are its own. */
 import type { Line } from './airbnbRecon';
 
-/** Statements read a stay's net from this month on; earlier months read collected revenue, so a change gives nothing. */
 export const NET_FROM_MONTH = '2026-10';
 export const COUNTED = ['confirmed', 'checked_in', 'checked_out'];
 
@@ -24,16 +11,13 @@ const t = (iso: string) => Date.parse(`${iso}T00:00:00Z`);
 const nightsBetween = (a: string, b: string) => Math.max(0, Math.round((t(b) - t(a)) / DAY));
 const monthEndEx = (month: string) => new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 1)).toISOString().slice(0, 10);
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-/** "Oct 2026". */
 export const monthName = (month: string) => `${MON[Number(month.slice(5, 7)) - 1]} ${month.slice(0, 4)}`;
-/** The first month from `month` on whose owner statement is not final (as src/lib/deductMonth.ts firstOpenMonth). */
 export function openMonthFrom(month: string, finals: ReadonlySet<string>): string {
   let m = month;
   while (finals.has(m)) m = monthEndEx(m).slice(0, 7);
   return m;
 }
 
-/** The months a stay has nights in. */
 export function stayMonths(checkIn: string, checkOut: string): string[] {
   const out: string[] = [];
   if (checkOut <= checkIn) return out;
@@ -43,8 +27,6 @@ export function stayMonths(checkIn: string, checkOut: string): string[] {
   return out;
 }
 
-/** A code's new net over its counted stays, in proportion to their nets now (largest remainder, to the sen); stays
- *  with no net yet share it equally. */
 export function splitNet(newNet: number, stays: ReadonlyArray<{ id: string; net: number }>): Map<string, number> {
   const out = new Map<string, number>();
   if (!stays.length) return out;
@@ -60,9 +42,6 @@ export function splitNet(newNet: number, stays: ReadonlyArray<{ id: string; net:
   return out;
 }
 
-/** The owner's share of a change of `deltaNet` to one stay, for its months whose statement is final (each month's part
- *  by its nights). `ownerPctOf` gives the owner's percentage that month, or null when the owner's income does not follow
- *  the stay. Rounded once; the months it came from. */
 export function ownerShareOfChange(
   deltaNet: number, stay: { checkIn: string; checkOut: string }, finalMonths: ReadonlySet<string>, ownerPctOf: (month: string) => number | null,
 ): { sen: number; months: string[] } {
@@ -82,14 +61,9 @@ export function ownerShareOfChange(
   return { sen: Math.round(share), months };
 }
 
-/** One reservation changed. `openMonths`: its months the change reaches (from Oct 2026) whose statement was still open
- *  when confirmed, leaving out a month whose income is locked (its statement keeps the locked income; the lock posts
- *  the owner's difference on the next open month); one of them final by the time of an undo means that statement
- *  already has the new amount. */
 export interface StayChange {
   id: string; unitId: string; before: { gross: number | null; state: string }; after: { gross: number | null; state: string }; openMonths: string[];
 }
-/** The owner's share of a change for final months, and the open month's statement it goes on. */
 export interface OwnerShare { unitId: string; reservationId: string; sen: number; months: string[]; onMonth: string }
 export type Plan = { ok: true; changes: StayChange[]; shares: OwnerShare[] } | { ok: false; message: string };
 
@@ -144,11 +118,9 @@ export function planLine(
  *  together (chew's point 5). R10, cancelled but paid, is confirmed one by one (her spec: "confirm each"). */
 export const bulkEligible = (l: Pick<Line, 'needsConfirm' | 'action' | 'rule'>) => l.needsConfirm && l.action === 'none' && l.rule !== 'R10';
 
-/** A company income line's key in a confirmation: its Airbnb lines. */
 export const incomeKey = (i: { txnIds: readonly string[] }) => i.txnIds.join(',');
 
 export interface TypeRow { id: string; parentId: string | null; name: string; active: boolean }
-/** A type for one company income line: an active type, and one of its active sub-types when it has any. */
 export function checkIncomeType(types: readonly TypeRow[], typeId: string | null | undefined, subTypeId: string | null | undefined):
   { ok: true; typeId: string; subTypeId: string | null } | { ok: false; message: string } {
   const type = types.find(x => x.id === typeId && !x.parentId);
@@ -160,13 +132,11 @@ export function checkIncomeType(types: readonly TypeRow[], typeId: string | null
   return sub ? { ok: true, typeId: type.id, subTypeId: sub.id } : { ok: false, message: `choose the kind of ${type.name}.` };
 }
 
-/** How the owner's statement names the credit or charge: the reservation, and the statement that was already final. */
 export function adjustmentText(code: string, action: string, months: readonly string[]): string {
   const after = `after the ${months.map(monthName).join(' and ')} statement`;
   return action === 'cancel' ? `Airbnb reservation ${code}: refunded to the guest ${after}` : `Airbnb reservation ${code}: amount corrected ${after}`;
 }
 
-/** What a confirmation wrote, kept on the decision so it can be undone. */
 export interface Applied { changes: StayChange[]; shares: (OwnerShare & { adjustmentId: string })[]; incomeIds: string[] }
 
 /** Why a confirmation can no longer be undone (chew's point 3), or null. `stays`: the reservations now; `adjustments`:
@@ -174,7 +144,6 @@ export interface Applied { changes: StayChange[]; shares: (OwnerShare & { adjust
 export function undoProblem(applied: Applied, now: {
   stays: ReadonlyMap<string, { gross: number | null; state: string }>;
   finalMonthsOf: (unitId: string) => ReadonlySet<string>;
-  /** locked: why an O2 lock keeps the adjustment (owner statement close), when one does. */
   adjustments: ReadonlyMap<string, { state: string; final: boolean; locked?: string | null }>;
 }): string | null {
   for (const c of applied.changes) {

@@ -29,36 +29,8 @@ import { formatDate } from "../lib/utils";
 import { useStaffLookup } from "../hooks/useStaffLookup";
 import "./mobile.css";
 
-/* ------------------------------------------------------------------ *
- * Mobile SO-Amendments queue — the phone twin of desktop
- * pages/scm-v2/Amendments.tsx. One inbox of every pending SO revision;
- * status chips filter it and tapping a card opens the SO in MobileSODetail,
- * which ALREADY hosts the amendment diff / supplier-confirm / approve gates
- * (from feat/mobile-so-line-edit-amendment). This screen only lists + routes.
- *
- * CANCELLATION REQUESTS ARE IN THIS LIST TOO (owner 2026-09-24: 「当有 SO
- * request cancel bill - 需要在 SO amendment 出现」), on the same rows and with
- * the same approve / reject / withdraw the desktop queue puts on them. The
- * merge, the row shape and the action flow are the SHARED layer the desktop
- * uses (vendor/scm/lib/amendment-queue-rows + use-cancel-request-actions) —
- * the two surfaces differ in presentation only.
- *
- * REAL-DATA DISCIPLINE: the list endpoint (GET /so-amendments →
- * { amendments: AmendmentRow[] }) returns id / so_doc_no / amendment_no /
- * status / lane / reason / requested_by / created_at, the bound POs and the
- * SO's reference. It carries no customer name and no per-line change kinds,
- * so the mockup's customer line and QTY/SPEC/ADD/REMOVE change-tags are
- * intentionally dropped rather than paid for with a per-row detail fetch —
- * those live on AmendmentDetail.lines, surfaced on the SO detail's diff view.
- * ------------------------------------------------------------------ */
-
-// SIMPLIFIED status filter (owner 2026-07-24; Rejected added 2026-09-17): Requested /
-// Approved / Rejected / All — same as the desktop queue. The granular backend enum
-// is collapsed via amendmentBucketOf, a cancellation's own via cancelBucketOf.
 const STATUS_CHIPS = AMENDMENT_LIST_CHIPS;
 
-// Simplified status TONE → mobile .b-* badge class (info=Requested,
-// success=Approved, danger=Rejected). Mirrors MobileModuleList's TONE_BADGE_CLASS.
 const TONE_BADGE_CLASS: Record<StatusTone, string> = {
   neutral: "b-grey",
   info: "b-brand",
@@ -68,16 +40,11 @@ const TONE_BADGE_CLASS: Record<StatusTone, string> = {
   pending: "b-amber",
 };
 
-/* The phone badge stays the ONE-WORD bucket. A cancellation's precise state
-   ("waiting for level-2 approval (1 of 2)") is a sentence — as a badge beside
-   the order number it wrapped the number onto three lines at 375px, so the
-   sentence goes in the card body and the badge keeps the word. */
 function StatusBadge({ row }: { row: AmendmentQueueRow }) {
   const { label, tone } = simplifiedAmendmentPill(row.bucket);
   return <span className={`badge ${TONE_BADGE_CLASS[tone]}`}>{label}</span>;
 }
 
-// Who signs it — the desktop queue's Approver badge, same word and colour.
 function ApproverBadge({ row }: { row: AmendmentQueueRow }) {
   return (
     <span className="badge" style={{ background: row.approverTone.bg, color: row.approverTone.fg }} data-approver={row.approverKey}>
@@ -101,11 +68,7 @@ export function MobileAmendments({
 }) {
   const [chip, setChip] = useState<string>("all");
   const { data, isLoading, error } = useAmendments();
-  /* 'all' so the Approved / Rejected chips are true of cancellations too. A
-     caller who may not read the cancellation inbox simply gets none of these
-     rows — this read never fails the amendments list. */
   const cancels = useCancelRequests("all");
-  // requested_by is a bare scm.staff uuid — same roster resolve as desktop.
   const { actorNameOf } = useStaffLookup();
   const { user, can } = useHouzsAuth();
   const viewer = useMemo(() => ({ userId: user?.id ?? null, can }), [user?.id, can]);
@@ -163,9 +126,6 @@ export function MobileAmendments({
     );
   };
 
-  /* A cancellation card is a DIV, not the amendment card's <button>: it carries
-     its own approve / reject buttons, and a button inside a button is invalid
-     markup that swallows the taps. Tapping the card body still opens the SO. */
   const cancelCard = (r: AmendmentQueueRow, row: CancelRequestRow) => (
     <div key={r.key} className="amd" style={{ textAlign: "left" }}>
       <div onClick={() => onOpen(row.doc_key)}>{body(r)}</div>

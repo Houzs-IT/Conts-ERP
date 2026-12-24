@@ -1,6 +1,3 @@
-/* Renovation SKU Master components (spec 2026-10-09 section 3): chips, the
-   group / sub-category picker, New SKU, the status badge, the SKU drawer, the
-   photo gallery on a SKU, the first-binding-is-main default and the six badges. */
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -126,7 +123,6 @@ describe('RenovationSubCategorySettings', () => {
       expect(screen.queryByLabelText(`Name of ${label}`)).toBeNull();
       expect(screen.queryByLabelText(`Hide ${label}`)).toBeNull();
     }
-    // Airbnb setup cannot swap places with a fixed row below it
     expect((screen.getByLabelText('Move Airbnb setup down') as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByLabelText('Move Delivery down') as HTMLButtonElement).disabled).toBe(false);
   });
@@ -326,7 +322,6 @@ describe('units from SKU Master > Units', () => {
     wrap(<RenovationNewSku initialGroup="WORKS" initialSub={null} onClose={() => {}} onCreated={() => {}} />);
     await screen.findByRole('option', { name: 'Box (BOX)' });
     expect(screen.queryByRole('option', { name: /Point/ })).toBeNull();
-    // Electrical defaults to POINT, which is hidden here, so a new SKU starts on UNIT.
     fireEvent.change(screen.getByLabelText('Code'), { target: { value: 'EL-2' } });
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Switch point' } });
     fireEvent.change(screen.getByLabelText('Trade *'), { target: { value: 'ELECTRICAL' } });

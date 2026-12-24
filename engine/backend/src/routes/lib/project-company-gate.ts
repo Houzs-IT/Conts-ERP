@@ -1,13 +1,3 @@
-// ─────────────────────────────────────────────────────────────────────────
-// project-company-gate.ts — the company boundary for routes/projects.ts.
-//
-// Lives in its own module rather than inside the router for two reasons: the
-// router is over its file-size ceiling, and a boundary rule with its own file
-// is one the next reader can find. Both exports are listed in
-// check-company-scope.mjs's DELEGATION_GUARDS, which is that script's promise
-// that each was opened and read — see the salesDocOutOfScope note there for
-// what an unread entry on that list costs.
-// ─────────────────────────────────────────────────────────────────────────
 import type { Context } from "hono";
 import type { Env } from "../../types";
 import { activeCompanySql } from "../../scm/lib/companyScope";
@@ -39,7 +29,6 @@ import { activeCompanySql } from "../../scm/lib/companyScope";
    turning every child row into a 404. Same first branch as every helper in
    scm/lib/companyScope.ts. */
 
-/** Child tables reachable by their own id, and how each proves its company. */
 const CHILD_COMPANY_SHAPE = {
   project_finance_lines: "own",
   project_checklist: "own",
@@ -69,7 +58,7 @@ export async function refuseForeignChild(
   childId: number | string,
 ): Promise<Response | null> {
   const coSql = activeCompanySql(c);
-  if (!coSql) return null; // unresolved / single-company → degrade, as everywhere
+  if (!coSql) return null;
   const sql =
     CHILD_COMPANY_SHAPE[table] === "own"
       ? `SELECT 1 AS ok FROM ${table} WHERE id = ?${coSql}`

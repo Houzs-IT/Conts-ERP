@@ -1,9 +1,3 @@
-/* Opening a renovation project. One SQL statement (data-modifying CTEs), so the
-   project, its finance row, its 11 stage rows, its stage checklist copied from
-   the type's template and its template tasks all exist together or not at all.
-   No venue or event type: those belong to exhibitions. The brand (Dream Crafter or
-   The Conts) and its finance type are saved with it (chew, 10 Nov 2026). Code RN-YYMM-NNN. */
-
 import { RENO_STAGES } from "../../scm/shared/renovation-stages";
 import type { Db } from "./load";
 import { planTradeTasks } from "./tradeTasks";
@@ -25,13 +19,10 @@ export interface CreateRenovationInput {
   salespersonName?: string | null;
   picId?: number | null;
   notes?: string | null;
-  /* people master (migration 0083) */
   salesPersonId?: number | null;
   designerPersonId?: number | null;
   renoPicPersonId?: number | null;
-  /** People attending the project from the start (owner, 14 Oct 2026: People = Project PIC + Attending). */
   attendingPersonIds?: number[] | null;
-  /** The brand's name (public.project_brands.name) and its finance type, resolved by the caller (projectBrand.ts). */
   brand?: string | null;
   financeKind?: "RENOVATION" | "INHOUSE_RENOVATION" | null;
 }
@@ -67,7 +58,6 @@ export function validateCreate(body: Partial<CreateRenovationInput>): CreateRefu
   return null;
 }
 
-/** YYMM in Malaysia time. */
 export function codeMonth(now: Date): string {
   const myt = new Date(now.getTime() + 8 * 3600 * 1000);
   return `${String(myt.getUTCFullYear()).slice(2)}${String(myt.getUTCMonth() + 1).padStart(2, "0")}`;

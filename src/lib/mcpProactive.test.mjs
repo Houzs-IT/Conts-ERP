@@ -1,7 +1,3 @@
-// node --test src/lib/mcpProactive.test.mjs. AI Connector round 4d for The Conts: the morning brief email (D1), urgent
-// alerts (D2) and the Monday data gaps (D4). The pure logic in functions/_lib/mcpProactive.ts (opt-in, when a brief is
-// due, the alert rules, the debounce, the HTML builder), plus source checks that every run is AS THE PERSON, bounded,
-// idempotent and logged without the email body.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
@@ -14,18 +10,14 @@ const P = await import('../../functions/_lib/mcpProactive.ts');
 const read = p => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
 
 const O = 'https://erp.example';
-const TODAY = '2026-11-27'; // a Friday
+const TODAY = '2026-11-27';
 const at = iso => P.mytNow(new Date(iso));
-
-/* ---------- time ---------- */
 
 test('mytNow: Malaysia wall clock (UTC+8), weekday, minutes', () => {
   assert.deepEqual(P.mytNow(new Date('2026-11-30T00:15:00Z')), { day: '2026-11-30', hhmm: '08:15', minutes: 8 * 60 + 15, weekday: 1 });
   assert.equal(P.mytNow(new Date('2026-11-29T16:30:00Z')).day, '2026-11-30');
   assert.equal(P.plusDays('2026-03-01', -1), '2026-02-28');
 });
-
-/* ---------- opt-in ---------- */
 
 test('opt-in: defaults are OFF (08:00, weekdays); good input accepted, unknown keys ignored', () => {
   assert.deepEqual(P.DEFAULT_SUBSCRIPTION, { briefEnabled: false, briefTime: '08:00', briefDays: 'weekdays', alertsEnabled: false });
@@ -54,11 +46,11 @@ test('opt-in: rows read snake_case or camelCase, integers or booleans; junk fall
 const sub = (o = {}) => ({ userId: 'u1', briefEnabled: true, briefTime: '08:00', briefDays: 'weekdays', alertsEnabled: false, lastAlertCheckAt: '', ...o });
 
 test('isBriefDue: only when opted in, at/after the time, within 4 hours, weekdays unless daily', () => {
-  assert.equal(P.isBriefDue(sub(), at('2026-11-30T00:00:00Z')), true); // Mon 08:00
-  assert.equal(P.isBriefDue(sub(), at('2026-11-29T23:45:00Z')), false); // 07:45
-  assert.equal(P.isBriefDue(sub(), at('2026-11-30T03:45:00Z')), true); // 11:45
-  assert.equal(P.isBriefDue(sub(), at('2026-11-30T04:00:00Z')), false); // 12:00, past the cutoff
-  assert.equal(P.isBriefDue(sub(), at('2026-11-28T01:00:00Z')), false); // Saturday
+  assert.equal(P.isBriefDue(sub(), at('2026-11-30T00:00:00Z')), true);
+  assert.equal(P.isBriefDue(sub(), at('2026-11-29T23:45:00Z')), false);
+  assert.equal(P.isBriefDue(sub(), at('2026-11-30T03:45:00Z')), true);
+  assert.equal(P.isBriefDue(sub(), at('2026-11-30T04:00:00Z')), false);
+  assert.equal(P.isBriefDue(sub(), at('2026-11-28T01:00:00Z')), false);
   assert.equal(P.isBriefDue(sub({ briefDays: 'daily' }), at('2026-11-28T01:00:00Z')), true);
   assert.equal(P.isBriefDue(sub({ briefEnabled: false }), at('2026-11-30T00:00:00Z')), false, 'off = never');
   assert.equal(P.isMonday(at('2026-11-30T00:00:00Z')), true);
@@ -81,31 +73,29 @@ test('pickTickWork: skips people briefed today, caps per tick; alerts only 07-20
   assert.deepEqual(P.pickTickWork(a, at('2026-11-30T13:00:00Z'), new Set(), ms).alerts, [], '21:00 MYT: no alert checks');
 });
 
-/* ---------- alerts ---------- */
-
 const inputs = (o = {}) => ({
   today: TODAY, origin: O, canSeeFinance: true,
   exceptions: { exceptions: [
     { id: 'risk-t1', tone: 'critical', unitLabel: 'Tower A 12-3', nextGuestAt: '15:00', minutesLeft: 90, readiness: 'dirty', assigned: true, action: { taskId: 't1' } },
     { id: 'risk-t2', unitLabel: 'Tower A 12-4', minutesLeft: 120, readiness: 'ready', assigned: false, action: { taskId: 't2' } },
-    { id: 'risk-t3', unitLabel: 'Tower B 1-1', minutesLeft: 300, readiness: 'dirty', assigned: false, action: { taskId: 't3' } }, // beyond 3 hours
-    { id: 'risk-t4', unitLabel: 'Tower B 1-2', minutesLeft: -20, readiness: 'dirty', assigned: false }, // already past
-    { id: 'risk-t5', unitLabel: 'Tower B 1-3', minutesLeft: 60, readiness: 'ready', assigned: true }, // ready and assigned
-    { id: 'blocked-1', title: 'Unit blocked for maintenance' }, // not a check-in row
+    { id: 'risk-t3', unitLabel: 'Tower B 1-1', minutesLeft: 300, readiness: 'dirty', assigned: false, action: { taskId: 't3' } },
+    { id: 'risk-t4', unitLabel: 'Tower B 1-2', minutesLeft: -20, readiness: 'dirty', assigned: false },
+    { id: 'risk-t5', unitLabel: 'Tower B 1-3', minutesLeft: 60, readiness: 'ready', assigned: true },
+    { id: 'blocked-1', title: 'Unit blocked for maintenance' },
   ] },
   maintenance: { issues: [
-    { id: 'm1', title: 'Leaking tap', state: 'open', dueOn: '2026-11-23', propertyName: 'Tower A', unitNumber: '12-3' }, // 4 days: newly past 3
-    { id: 'm2', title: 'Aircon', state: 'open', dueOn: '2026-11-24' }, // 3 days: not MORE than 3
-    { id: 'm3', title: 'Old', state: 'open', dueOn: '2026-11-01' }, // long overdue, not newly
+    { id: 'm1', title: 'Leaking tap', state: 'open', dueOn: '2026-11-23', propertyName: 'Tower A', unitNumber: '12-3' },
+    { id: 'm2', title: 'Aircon', state: 'open', dueOn: '2026-11-24' },
+    { id: 'm3', title: 'Old', state: 'open', dueOn: '2026-11-01' },
     { id: 'm4', title: 'Done', state: 'resolved', dueOn: '2026-11-23' },
   ] },
   guestsOwing: { rows: [
-    { id: 'r1', guestName: 'Ali', externalRef: 'HM1', checkIn: '2026-10-27', outstanding: 150_000, propertyName: 'Tower A', unitNumber: '12-3' }, // 31 days, RM 1,500
-    { id: 'r2', guestName: 'Bo', checkIn: '2026-10-27', outstanding: 50_000 }, // below RM 1,000
-    { id: 'r3', guestName: 'Cy', checkIn: '2026-10-01', outstanding: 500_000 }, // long past, not newly
+    { id: 'r1', guestName: 'Ali', externalRef: 'HM1', checkIn: '2026-10-27', outstanding: 150_000, propertyName: 'Tower A', unitNumber: '12-3' },
+    { id: 'r2', guestName: 'Bo', checkIn: '2026-10-27', outstanding: 50_000 },
+    { id: 'r3', guestName: 'Cy', checkIn: '2026-10-01', outstanding: 500_000 },
   ] },
   invoices: { data: [
-    { id: 'si1', invoiceNumber: 'INV-1', customerName: 'Acme', status: 'SENT', dueDate: '2026-10-26', outstandingSen: 200_000 }, // 32 days
+    { id: 'si1', invoiceNumber: 'INV-1', customerName: 'Acme', status: 'SENT', dueDate: '2026-10-26', outstandingSen: 200_000 },
     { id: 'si2', invoiceNumber: 'INV-2', status: 'PAID', dueDate: '2026-10-26', outstandingSen: 200_000 },
   ] },
   ...o,
@@ -136,7 +126,7 @@ test('computeAlerts RBAC: no Finance access = no arrears alert at all, even if t
 
 test('computeAlerts RBAC: an amount the ERP hid from the person never passes the threshold', () => {
   const a = P.computeAlerts(inputs({
-    guestsOwing: { rows: [{ id: 'r1', checkIn: '2026-10-27' }] }, // outstanding removed
+    guestsOwing: { rows: [{ id: 'r1', checkIn: '2026-10-27' }] },
     invoices: { data: [{ id: 'si1', status: 'SENT', dueDate: '2026-10-26', outstandingSen: null }] },
   }));
   assert.ok(!a.some(x => x.kind === 'arrears'));
@@ -145,8 +135,6 @@ test('computeAlerts RBAC: an amount the ERP hid from the person never passes the
 test('computeAlerts: a list the person cannot read (null) yields nothing', () => {
   assert.deepEqual(P.computeAlerts({ today: TODAY, origin: O, canSeeFinance: true, exceptions: null, maintenance: null, guestsOwing: null, invoices: null }), []);
 });
-
-/* ---------- debounce ---------- */
 
 test('debounce: a key sent today is never resent; newly overdue / arrears once in their window; duplicates collapse', () => {
   const a = P.computeAlerts(inputs());
@@ -169,8 +157,6 @@ test('debounce over two days: a maintenance job alerted on day 4 is not alerted 
   assert.deepEqual(P.alertsToSend(day2, new Map([['maintenance:m1', '2026-11-27']]), '2026-11-28'), []);
   assert.equal(P.computeAlerts(inputs({ ...job, today: '2026-11-29' })).length, 0, 'day 6: past the window, never again');
 });
-
-/* ---------- the HTML builder ---------- */
 
 const brief = {
   date: TODAY, for: 'Lim Ah Kow',
@@ -231,8 +217,6 @@ test('thresholds: one config, shown read-only in words (RM, not sen); money thre
   assert.ok(t.some(r => /RM 1,000\.00/.test(r.value)));
   assert.ok(Number.isInteger(P.PROACTIVE_CONFIG.alerts.arrearsMinSen));
 });
-
-/* ---------- wiring: as the person, bounded, idempotent, logged without the body ---------- */
 
 test('run: brief = daily_brief (+ data_gaps) via runToolAs on the person\'s own token, revoked in finally; alerts via readAsPerson', () => {
   const r = read('functions/_lib/mcpProactiveRun.ts');

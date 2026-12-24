@@ -1,9 +1,3 @@
-/* Print a renovation document (quotation, contract sales order, variation order) through the app's one Print preview
-   (components/scm-v2/PrintPreviewModal): the same card, size and View full PDF / Print now / Download PDF as every
-   other document (owner, 3 Nov 2026: the print screens differed from one document to the next). The format picker and
-   compact rows sit above the card as the preview's options. The PDF is drawn by lib/renovation/renovation-doc-pdf.ts
-   from the same layout its tests pin. */
-
 import { useState } from 'react';
 import { PrintPreviewModal, type PrintPreviewRow } from '../../components/scm-v2/PrintPreviewModal';
 import type { PdfAction } from '../../vendor/scm/lib/pdf-common';
@@ -17,13 +11,10 @@ import { ErrorBanner } from './shared';
 const DOC_TITLE: Record<string, string> = { quotation: 'Quotation', 'sales order': 'Sales Order', 'variation order': 'Variation Order' };
 
 export function PrintDialog({ open, onClose, title, docNo, brandName, defaultFormat, build, rows, groupOf }: {
-  /** A sales order offers item, area or category: the category of a line, null for none. */
   groupOf?: (l: PrintLineInput) => string | null;
-  /** The document's own brand, as its PDF prints it. */
   brandName?: string;
   open: boolean; onClose: () => void; title: string; docNo: string; defaultFormat: PrintFormat;
   build: (format: PrintFormat) => Promise<PrintDoc>;
-  /** The card's summary lines (customer, date, total); without them the card names the paper. */
   rows?: PrintPreviewRow[];
 }) {
   const [format, setFormat] = useState<PrintFormat>(defaultFormat);

@@ -1,8 +1,3 @@
-// New renovation project — the brand (chew, 10 Nov 2026: "create new project 时没有办法选是 The Conts 还是 Dream
-// Crafter"). What is pinned:
-//   • a customer project must name its brand before it can be created, and the brand goes with it (by id);
-//   • an internal Renovation project names its brand the same way;
-//   • an internal Rental project has none.
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
@@ -22,7 +17,6 @@ vi.mock("./PersonSelect", () => ({
   usePeople: () => ({ data: { data: [] } }),
 }));
 vi.mock("./ProjectRecords", () => ({ AttendingPicker: () => null }));
-/* The customer block's one field this test needs: the customer's name. */
 vi.mock("./CustomerBlock", () => ({
   CustomerBlock: ({ value, onChange }: { value: { customerName: string }; onChange: (v: unknown) => void }) => (
     <input aria-label="Customer name" value={value.customerName} onChange={(e) => onChange({ ...value, customerName: e.target.value })} />

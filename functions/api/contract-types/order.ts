@@ -2,8 +2,6 @@ import { type Env, all, run, json, fail, audit, nowIso, transaction } from '../.
 import { requireSession } from '../../_lib/auth';
 import { contractTypesReady } from '../../_lib/contractTypes';
 
-/** POST /api/contract-types/order { codes } — the whole list in its new order, renumbered in one go, so a failed move never
- *  leaves two types on the same place. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

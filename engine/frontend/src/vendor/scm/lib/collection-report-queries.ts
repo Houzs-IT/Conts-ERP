@@ -1,8 +1,3 @@
-/* The Collection report (owner 2026-09-12): per salesman, deposit collected
-   against order value for the orders opened in a period, and the balance
-   collected on the delivered ones. Numbers come from
-   GET /accounting/reports/collection; see accounting.md (docs/bugs/0825). */
-
 import { useQuery } from '@tanstack/react-query';
 import { authedFetch } from './authed-fetch';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
@@ -11,7 +6,6 @@ export type CollectionOrder = {
   docNo: string; soDate: string; status: string; customer: string | null;
   totalSen: number; depositSen: number; balancePaidSen: number; collectedSen: number; outstandingSen: number;
   depositPct: number; balanceDueSen: number; balancePct: number; delivered: boolean; belowThreshold: boolean;
-  /** The live sales invoice on the order, when one exists, and what was billed (its total, else the order's). */
   invoiceNumber: string | null; billedSen: number;
 };
 export type CollectionDelivered = {

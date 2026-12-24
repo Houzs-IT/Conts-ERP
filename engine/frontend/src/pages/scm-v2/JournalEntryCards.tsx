@@ -1,22 +1,3 @@
-// ----------------------------------------------------------------------------
-// JournalEntryCards — a journal entry opened, and a manual journal drafted
-// (moved out of Accounting.tsx on 2026-09-15, docs/bugs/0920, when the owner
-// opened his June salary journal: manual journal 数字，account name 都没有，然后
-// 没有办法 copy). Two things a person needs of an entry: to READ it — every
-// line names its account by code on one line and by name on the next, the
-// convention for everything that shows an account from here on (owner: code
-// 一行，name 一行，接下来有显示资料的都是这样的) — and to COPY it: a manual journal
-// keyed every month (salary, rent) opens the draft form with its lines
-// already there, dated today, for the month's figures to be edited and the
-// draft posted. Copy never posts; it drafts.
-//
-// And to EDIT it (owner 2026-09-15, on a posted one: 我无法 edit): the same
-// form, opened on the entry's own date, lines and narration. Saving a posted
-// entry reverses it on its own day and posts the corrected entry under a new
-// number — one step, the server's (PUT /journal-entries/:id); a draft is
-// rewritten in place. Unlike Copy, an edit keeps the party on each line.
-// ----------------------------------------------------------------------------
-
 import { todayMyt } from '../../vendor/scm/lib/dates';
 import { useMemo, useState } from 'react';
 import { DEPARTMENT_OPTIONS, type Department } from '../../conts/department';
@@ -33,8 +14,6 @@ import { DateField } from '../../vendor/scm/components/DateField';
 import { SearchCombo } from '../../vendor/scm/components/SearchCombo';
 import { LineTableHead, useLineColumns, type LineColumn } from '../../vendor/scm/components/ResizableColumns';
 
-/* The journal's lines as one table with one heading row (chew, 25 Nov 2026), each person's column order and widths kept
-   on their account. */
 const JE_LINE_COLS: readonly LineColumn[] = [
   { key: 'account', label: 'Account', width: 260 },
   { key: 'debit', label: 'Debit (RM)', width: 110, align: 'right' },
@@ -54,7 +33,6 @@ import styles from './Suppliers.module.css';
 
 const fmt = (sen: number | null | undefined) => fmtSen(sen);
 
-/* Small shared form styling for the phase-1 cards. */
 export const cardStyle: React.CSSProperties = {
   padding: 'var(--space-4)',
   background: 'var(--c-cream)',
@@ -79,11 +57,9 @@ export const btnStyle = (primary?: boolean): React.CSSProperties => ({
   cursor: 'pointer',
 });
 
-/* JE status label — REVERSED wins over POSTED, then DRAFT. */
 export const jeStatus = (r: JournalEntry): string =>
   r.reversed ? 'REVERSED' : r.posted ? 'POSTED' : 'DRAFT';
 
-/* RM string → integer sen; null when the input is not money. */
 export const rmToSen = (raw: string): number | null => {
   const t = raw.trim();
   if (!t) return 0;
@@ -91,32 +67,21 @@ export const rmToSen = (raw: string): number | null => {
   if (!Number.isFinite(n) || n < 0) return null;
   return Math.round(n * 100);
 };
-/** Sen → the RM the form's boxes hold ("19206.98"); nothing for nothing. */
 export const senToRm = (sen: number): string => (sen > 0 ? (sen / 100).toFixed(2) : '');
 
 export type DraftLine = {
   accountCode: string; debit: string; credit: string; notes: string;
-  /* Conts: the line's department (spec 3.5), required before saving; a copy and an edit carry it. */
   department: Department | '';
-  /** Conts (SOP 1.1; chew 4 Nov 2026): the line's sub-department; it sets the department. */
   subDepartmentId?: string | null;
-  /* Conts (chew 2 Nov 2026): the project or unit the line belongs to (a unit only on a Rental line). */
   projectId?: number | null; unitId?: string | null;
-  /* Carried by an EDIT only — the form has no party boxes, and a copy drops
-     the party on purpose; an edit must not lose it. */
   partyType?: string | null; partyCode?: string | null; partyName?: string | null;
 };
 const EMPTY_LINE: DraftLine = { accountCode: '', debit: '', credit: '', notes: '', department: '', projectId: null, unitId: null };
 const departmentOf = (d: string | null | undefined): Department | '' => (DEPARTMENT_OPTIONS.some((o) => o.value === d) ? (d as Department) : '');
-/** A line's project and unit, only when it has them (chew 2 Nov 2026). */
 const tagsOf = (l: JournalEntryLine): Pick<DraftLine, 'projectId' | 'unitId'> => ({ ...(l.project_id != null ? { projectId: l.project_id } : {}), ...(l.unit_id ? { unitId: l.unit_id } : {}) });
 
-/** What a copy carries into the draft form: the narration and the lines,
-    never the date (a copy is a new month's) nor the party (the person on a
-    salary line changes with the month, the account does not). */
 export type DraftSeed = { narration: string; lines: DraftLine[] };
 
-/** A saved line's sub-department, when it has one (SOP 1.1). */
 const subOf = (l: JournalEntryLine): { subDepartmentId?: string } => {
   const s = (l as { sub_department_id?: string | null }).sub_department_id ?? null;
   return s ? { subDepartmentId: s } : {};
@@ -127,9 +92,6 @@ export const seedFromEntry = (je: JournalEntry, lines: JournalEntryLine[]): Draf
   lines: lines.map((l) => ({ accountCode: l.account_code, debit: senToRm(l.debit_sen), credit: senToRm(l.credit_sen), notes: l.notes ?? '', department: departmentOf(l.department), ...subOf(l), ...tagsOf(l) })),
 });
 
-/** What an EDIT opens the form with: the entry itself (its number decides the
-    title, its date the date box, posted decides what Save does) and its lines
-    with their parties kept. */
 export type EditSeed = DraftSeed & { id: string; jeNo: string; posted: boolean; entryDate: string };
 
 export const editSeedFromEntry = (je: JournalEntry, lines: JournalEntryLine[]): EditSeed => ({
@@ -145,8 +107,6 @@ export const editSeedFromEntry = (je: JournalEntry, lines: JournalEntryLine[]): 
   })),
 });
 
-/** Code on one line, name on the next — how an account reads on every screen
-    from 2026-09-15 on (owner: code 一行，name 一行). */
 export const AccountCell = ({ code, name }: { code: string; name: string | null | undefined }) => (
   <span style={{ display: 'inline-block', lineHeight: 1.25 }}>
     <span>{code}</span>
@@ -154,10 +114,6 @@ export const AccountCell = ({ code, name }: { code: string; name: string | null 
   </span>
 );
 
-/* One form for a new journal, a copy and an edit. `editing` names the entry
-   being edited: Save then goes to PUT /journal-entries/:id — a posted entry
-   is reversed and the corrected one posted in the same step, a draft is
-   rewritten in place — and the date box opens on the entry's own day. */
 export const NewJournalForm = ({ onDone, initial, editing }: { onDone: () => void; initial?: DraftSeed | null; editing?: EditSeed | null }) => {
   const accounts = useAccounts();
   const createM = useCreateJournalEntry();
@@ -171,8 +127,6 @@ export const NewJournalForm = ({ onDone, initial, editing }: { onDone: () => voi
   // — the engine's own rule from its one screen-side home, applied here so the
   // picker cannot offer an account the post will refuse.
   const postable = useMemo(() => leafAccounts(all), [all]);
-  /* Typed to, not scrolled through (owner 2026-09-15: 无法快速打关键字眼找
-     account): every word typed must match the code or the name. */
   const options = useMemo(
     () => [...postable].sort((a, b) => byText(a.account_code, b.account_code)).map((a) => ({ value: a.account_code, label: `${a.account_code} — ${a.account_name}` })),
     [postable],
@@ -253,7 +207,6 @@ export const NewJournalForm = ({ onDone, initial, editing }: { onDone: () => voi
         <tbody>
           {lines.map((l, i) => {
             const cell: Record<string, React.ReactNode> = {
-              /* The account fills its column (owner 2026-09-18: JE 显示 hide 掉名字了 — the box clipped the name). */
               account: <SearchCombo fill options={options} value={l.accountCode} onChange={(code) => setLine(i, { accountCode: code })}
                 placeholder="Type a code or a name…" aria-label={`Line ${i + 1} account`} />,
               debit: <input style={{ ...fieldStyle, width: '100%', textAlign: 'right' }} placeholder="0.00" inputMode="decimal" aria-label={`Line ${i + 1} debit`}
@@ -265,7 +218,6 @@ export const NewJournalForm = ({ onDone, initial, editing }: { onDone: () => voi
               department: <SubDepartmentSelect style={{ ...fieldStyle, width: '100%' }} label={`Line ${i + 1} department`} blank="Department…"
                 value={{ department: l.department, subDepartmentId: l.subDepartmentId ?? null }} onChange={(v) => setLine(i, { ...v, unitId: v.department === 'rental' ? l.unitId ?? null : null })} />,
               project: <ProjectPicker value={l.projectId ?? null} onChange={(id) => setLine(i, { projectId: id })} placeholder="No project" ariaLabel={`Line ${i + 1} project`} inputClass="" />,
-              /* A unit only on a Rental line. */
               unit: l.department === 'rental'
                 ? <UnitPicker value={l.unitId ?? null} onChange={(u) => setLine(i, { unitId: u })} ariaLabel={`Line ${i + 1} unit`} inputClass="" />
                 : <span style={{ color: 'var(--fg-muted)', fontSize: 'var(--fs-12)' }}>—</span>,
@@ -274,7 +226,6 @@ export const NewJournalForm = ({ onDone, initial, editing }: { onDone: () => voi
               <tr key={i}>
                 {jeCols.cols.map((c) => <td key={c.key} style={jeTd}>{cell[c.key]}</td>)}
                 <td style={{ ...jeTd, whiteSpace: 'nowrap' }}>
-                  {/* A line right below this one (chew, 25 Nov 2026: add a line between lines), with the department of this one. */}
                   <button type="button" style={btnStyle()} title="Add a line below" aria-label={`Add a line below line ${i + 1}`}
                     onClick={() => setLines((ls) => [...ls.slice(0, i + 1), { ...EMPTY_LINE, ...nextLineSub(ls.slice(0, i + 1).map((x) => ({ department: x.department, subDepartmentId: x.subDepartmentId ?? null }))) }, ...ls.slice(i + 1)])}>+ Below</button>
                   {lines.length > 2 && (

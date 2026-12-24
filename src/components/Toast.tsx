@@ -7,10 +7,8 @@ interface Toast { id: number; tone: Tone; title: string; body?: string }
 
 const Ctx = createContext<{ push: (t: Omit<Toast, 'id'>) => void } | null>(null);
 
-/** A toast is never the only record of something the user must revisit. */
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<Toast[]>([]);
-  // Each toast's dismiss timer, cleared if the provider goes away first (Houzs 16717662f): no state set after unmount.
   const timers = useRef(new Set<number>());
   useEffect(() => () => { timers.current.forEach(t => window.clearTimeout(t)); timers.current.clear(); }, []);
 
@@ -32,7 +30,6 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {children}
       <div
         aria-live="polite"
-        // Top centre: clear of the right-hand drawers and their action buttons, which a bottom-right toast covered.
         style={{ position: 'fixed', top: 16, left: '50%', transform: 'translateX(-50%)', zIndex: 80, display: 'flex', flexDirection: 'column', gap: 9, alignItems: 'center', width: 'max-content', maxWidth: 'calc(100vw - 32px)' }}
       >
         {items.map(t => (

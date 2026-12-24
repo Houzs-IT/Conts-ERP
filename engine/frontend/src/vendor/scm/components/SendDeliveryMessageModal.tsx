@@ -1,19 +1,3 @@
-// ----------------------------------------------------------------------------
-// SendDeliveryMessageModal — confirm + send the WhatsApp delivery message for
-// the selected Delivery Planning rows (owner 2026-07-22).
-//
-// Groups the selected SO rows by customer PHONE — one WhatsApp per phone
-// bundling all that customer's orders, exactly like the sheet-era BulkSend —
-// and shows the operator what will go out before anything is sent. Rows with
-// no usable phone are listed as skipped, never silently dropped. The actual
-// grouping/payload is the backend's job (POST /delivery-messages/send); this
-// preview mirrors it so what you see is what is sent.
-//
-// Mirrors ScheduleDpOrderDrawer's chrome + the Suppliers CSS module. In-app
-// NotifyDialog only. While Seampify is unconfigured the backend answers 503 —
-// surfaced here as the error notify.
-// ----------------------------------------------------------------------------
-
 import { X, MessageSquare } from 'lucide-react';
 import { Button } from '@2990s/design-system';
 import {
@@ -26,7 +10,6 @@ import styles from '../../../pages/scm-v2/Suppliers.module.css';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
-/** Same rule as the backend: digits only, '+' prefix, ≥8 digits or unusable. */
 const phoneKey = (raw: string | null | undefined): string | null => {
   const digits = String(raw ?? '').replace(/\D/g, '');
   return digits.length >= 8 ? `+${digits}` : null;
@@ -35,10 +18,6 @@ const phoneKey = (raw: string | null | undefined): string | null => {
 const effectiveDate = (o: PlanningOrder): string =>
   (o.amended_delivery_date ?? o.customer_delivery_date ?? '').slice(0, 10) || '—';
 
-/* Which message the header button asked to send (owner 2026-09-22). Only the
-   delivery message has a working send path today; amend / one-time messages are
-   sent through chat.houzscentury.com, wired in the next phase — so they preview
-   here but the send stays disabled until that connection lands. */
 export type SendMessageKind = 'delivery' | 'amend' | 'onetime';
 const KIND_TITLE: Record<SendMessageKind, string> = {
   delivery: 'Send delivery message',
@@ -52,7 +31,6 @@ export const SendDeliveryMessageModal = ({ rows, onClose, kind = 'delivery' }: {
   const notify = useNotify();
   const sendEnabled = kind === 'delivery';
 
-  // Preview grouping — mirrors the backend's phone grouping.
   const groups = new Map<string, PlanningOrder[]>();
   const noPhone: PlanningOrder[] = [];
   for (const r of rows) {
@@ -68,13 +46,6 @@ export const SendDeliveryMessageModal = ({ rows, onClose, kind = 'delivery' }: {
     if (sendableDocs.length === 0 || send.isPending || !sendEnabled) return;
     send.mutate({ docNos: sendableDocs }, {
       onSuccess: (res) => {
-        // Send Now completed → the customer-message workflow advances to
-        // "Pending Customer Reply (D)" (owner 2026-09-22: we've sent the delivery
-        // date; now we wait for the customer). The SEND status becomes "Done All"
-        // separately, derived from the wa_message_log send record. Fire-and-forget
-        // per successfully-sent doc; the board re-reads on invalidate.
-        // submit() returned early unless sendEnabled (kind === 'delivery'), so
-        // every successful send that reaches here is a delivery-date send.
         for (const s of res.sent) {
           for (const id of s.docNos) {
             updateFields.mutate({ type: 'so', id, deliveryMessageStatus: 'Pending Customer Reply (D)' });

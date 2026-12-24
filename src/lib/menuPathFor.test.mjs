@@ -1,6 +1,3 @@
-// node --test src/lib/menuPathFor.test.mjs. The sidebar a finance screen opens under (src/lib/scmEngine.ts menuPathFor):
-// a record opened from a page stays under that page's side (chew, 19 Nov 2026: a purchase invoice opened from Finance →
-// AP invoices must not move the sidebar to Dream Crafter).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -32,8 +29,6 @@ test('an open record is a path under its menu, and anything else goes into ?engi
   assert.equal(engineAddress('/finance/journal-entries', '/scm/accounting?tab=je&id=7'), '/finance/journal-entries?engine=%2Fscm%2Faccounting%3Ftab%3Dje%26id%3D7');
 });
 
-// A link opened in a new tab from inside the engine's frame (finance, 14 Dec 2026: a sales order from Bank statements
-// showed the sign-in page) comes to /engine?path=…, and opens under its menu item.
 const { engineOpenAddress } = await import('./scmEngine.ts');
 
 test('a sales order opened in a new tab opens under Sales orders', () => {

@@ -1,62 +1,5 @@
 import type { CompanyRow } from "../../middleware/companyContext";
 
-/**
- * Query-scoping helpers for the multi-company merge (Phase 0b).
- * Design: docs/2026-07-多公司合并设计.md. Depends on the company_id column
- * added to 118 tables by migration 0061 + the companyContext middleware.
- *
- * Two patterns, one company_id column:
- *
- *  • PER-COMPANY modules (SO / PO / GRN / PI / DO / SI / inventory / accounting
- *    / catalog / suppliers): the top-bar switcher ISOLATES the two companies'
- *    books. Their list + detail queries call `scopeToCompany(query, c)` to add
- *    `.eq('company_id', <active>)`, and stamp `company_id = <active>` on INSERT
- *    via `activeCompanyId(c)`.
- *
- *  • CROSS-COMPANY VIEW modules (TMS: trips / delivery-planning / fleet): ONE
- *    shared queue across both companies, each row tagged with its company. They
- *    call `scopeToAllowedCompanies(query, c)` to add `.in('company_id',
- *    <allowed>)` (WIDEN, don't isolate) and enrich rows with a company label via
- *    `companyCodeMap(c)` / `withCompanyCode(...)` so the UI can render a company
- *    column. On INSERT they still stamp the ACTIVE company (a trip is created
- *    from whichever company you're currently in; it can still reference the
- *    other company's DOs).
- *
- *  • Service Cases / ASSR was a THIRD pattern — a HOUZS-ONLY pin — until
- *    2026-07-20. It is not one any more: the owner put 2990's service cases on
- *    the merged platform, and ASSR now follows the caller's GRANTED companies
- *    like every other module (`assrCompanySql` in routes/assr.ts is
- *    `allowedCompaniesSql`; the dated decision trail is at routes/assr.ts:113).
- *    This paragraph used to describe the pin as current, and that is not a
- *    harmless staleness: routes/search.ts kept its own copy of the removed pin
- *    and answered the same rep differently from /api/assr until it was found.
- *    `houzsCompanySql` / `houzsCompanyIds` below served that pin and now have NO
- *    caller anywhere in backend/src, frontend/src or the tests.
- *
- * All helpers NO-OP when the active/allowed company is unresolved (companies
- * master absent pre-migration, or a DB cold-start) — so single-company Houzs
- * keeps working unchanged.
- *
- * supabase-js ONLY. Raw `env.DB` SQL paths (e.g. the native ASSR list) can't use
- * these — they must add the company predicate / column by hand. See the raw-SQL
- * checklist in the Phase 0b commit message.
- */
-
-/**
- * What these helpers ACTUALLY need from a context: a `get`. Nothing more.
- *
- * They used to demand a whole `Context<any>`, which quietly made them
- * request-only: a headless job (background scan, agent) has no Hono context, so
- * it could not call them and had to re-implement the three-state sentinel
- * locally instead — see createSalesOrderCore's local `stampCo`. That is a
- * cross-company LEAK waiting to happen, because the local copy is a copy: the
- * sentinel above can be corrected here and the copy keeps the old behaviour,
- * and nothing fails loudly when it does.
- *
- * Widening to the shape actually used lets BOTH a real request and a synthetic
- * headless context scope through this one implementation. Hono's Context
- * satisfies it structurally, so every existing caller is unchanged.
- */
 export type CompanyScopeCtx = { get(key: any): any };
 
 export function activeCompanyId(c: CompanyScopeCtx): number | undefined {
@@ -84,11 +27,6 @@ export function activeCompanyId(c: CompanyScopeCtx): number | undefined {
 
 export type CompanyScopeRefusal = { error: string; message: string };
 
-/** Plain-language refusal when the active company can't be resolved. Kept SHORT
- *  on purpose: the SCM client discards any server message of 200 characters or
- *  more and falls back to a generic clash line, so a long explanation reaches
- *  the operator as a blank wall. `error` is curated to the same sentence in the
- *  client's ERROR_CODE_MESSAGES, which is read before `message`. */
 export const COMPANY_UNRESOLVED: CompanyScopeRefusal = {
   error: "company_unresolved",
   message: "We couldn't tell which company this belongs to. Please refresh and try again.",
@@ -117,11 +55,6 @@ export function requireActiveCompanyId(c: CompanyScopeCtx): RequiredCompany {
   return { ok: false, refusal: COMPANY_UNRESOLVED };
 }
 
-/**
- * PER-COMPANY, STRICT: filter a supabase-js query to one company. The id is a
- * required argument, so there is no "unresolved" branch to fall through — get
- * it from requireActiveCompanyId first.
- */
 export function scopeToCompanyId<Q>(query: Q, companyId: number): Q {
   return (query as unknown as { eq(col: string, val: unknown): Q }).eq("company_id", companyId);
 }
@@ -190,10 +123,7 @@ export function isRestrictedToNoCompany(c: CompanyScopeCtx): boolean {
  */
 export function allowedCompaniesSql(c: CompanyScopeCtx, col = "company_id"): string {
   const ids = allowedCompanyIds(c);
-  // UNRESOLVED → no predicate (legacy single-company SQL runs unchanged).
   if (ids === undefined) return "";
-  // RESTRICTED TO NOTHING → a predicate that matches nothing. `1=0` (not
-  // `false`) so the fragment stays valid on the D1/SQLite test mirror too.
   if (ids.length === 0) return ` AND 1=0`;
   return ` AND ${col} IN (${ids.join(",")})`;
 }
@@ -221,11 +151,8 @@ export function activeCompanySql(c: CompanyScopeCtx, col = "company_id"): string
   return "";
 }
 
-/** A parameterised company predicate for a table keyed by company CODE. */
 export interface CompanyCodePredicate {
-  /** ` AND (...)` fragment to append to a WHERE, or "" to degrade. */
   sql: string;
-  /** The values for the `?` placeholders in `sql`, in order. */
   binds: string[];
 }
 
@@ -269,8 +196,6 @@ export function activeCompanyCodePred(
   c: CompanyScopeCtx,
   col = "company_code",
 ): CompanyCodePredicate {
-  // UNRESOLVED (pre-migration / D1 test mirror / cold-start) → no predicate, so
-  // single-company Houzs serves unchanged. Same first branch as activeCompanySql.
   if (allowedCompanyIds(c) === undefined) return { sql: "", binds: [] };
 
   const id = Number(activeCompanyId(c));
@@ -302,25 +227,6 @@ export function activeCompanyCodePred(
   };
 }
 
-/**
- * THE BASE COMPANY, resolved from `companies.code === 'HOUZS'` on context — no
- * hardcoded id (the bigint differs across staging/prod).
- *
- * This used to be documented as the "HOUZS-ONLY PIN (Service Cases / ASSR)".
- * THAT PIN NO LONGER EXISTS — the owner moved 2990's service cases onto the
- * merged platform on 2026-07-20 and ASSR now scopes to the caller's granted
- * companies (routes/assr.ts:113 carries the dated trail). Do not reintroduce it
- * from this comment; that is exactly how routes/search.ts came to answer a rep
- * differently from /api/assr.
- *
- * What still uses it: `assrCreateCompanyId` (routes/assr.ts:157) as the FALLBACK
- * when no active company resolves, routes/assr.ts:1300, and scm/routes/staff.ts
- * for attributing the unlinked mirror rows. All three want "the base company",
- * not a pin.
- *
- * Returns the resolved id, or undefined when the companies master is unresolved
- * (pre-migration / cold-start).
- */
 export function houzsCompanyId(c: CompanyScopeCtx): number | undefined {
   const rows = (c.get("companies") as CompanyRow[] | undefined) ?? [];
   const houzs = rows.find((r) => r.code === "HOUZS");
@@ -342,16 +248,6 @@ export function mirrorCompanyId(c: CompanyScopeCtx): number | undefined {
   return m?.id != null ? Number(m.id) : undefined;
 }
 
-/** houzsCompanyIds — the array flavour, for a callee that takes an id list.
- *  `[houzsId]` when resolved, else `undefined` — NOT `[]` — so the callee
- *  degrades to single-company (no predicate). It feeds the SAME sinks as
- *  allowedCompanyIds, where `[]` means "restricted to nothing / match nothing".
- *
- *  NO CALLER as of 2026-08-13. Its one consumer was the ASSR list/export
- *  `allowed_company_ids` param under the HOUZS-only pin removed on 2026-07-20;
- *  routes/assr.ts now passes `allowedCompanyIds`. Kept, not deleted, because the
- *  companion `houzsCompanyId` is live and the pair reads as one idea — but do
- *  not wire this back in on the strength of its name. */
 export function houzsCompanyIds(c: CompanyScopeCtx): number[] | undefined {
   const id = houzsCompanyId(c);
   return id != null ? [id] : undefined;
@@ -375,17 +271,11 @@ export function houzsCompanySql(c: CompanyScopeCtx, col = "company_id"): string 
   return ` AND ${col} = ${id}`;
 }
 
-/** id -> code map for tagging cross-company rows with a readable company. */
 export function companyCodeMap(c: CompanyScopeCtx): Map<number, string> {
   const rows = (c.get("companies") as CompanyRow[] | undefined) ?? [];
   return new Map(rows.map((r) => [r.id, r.code]));
 }
 
-/**
- * PER-COMPANY: filter a supabase-js query to the active company. No-op when the
- * active company is unresolved. Returns the builder so the caller can keep
- * chaining (.order / .eq / .maybeSingle / ...).
- */
 export function scopeToCompany<Q>(query: Q, c: CompanyScopeCtx): Q {
   const id = activeCompanyId(c);
   if (id != null) {
@@ -407,45 +297,12 @@ export function scopeToCompany<Q>(query: Q, c: CompanyScopeCtx): Q {
   return query;
 }
 
-/**
- * CROSS-COMPANY: widen a supabase-js query to every company the caller may see.
- * No-op when the allow-list is empty (unresolved). Returns the builder for
- * further chaining.
- */
 export function scopeToAllowedCompanies<Q>(query: Q, c: CompanyScopeCtx): Q {
   const ids = allowedCompanyIds(c);
-  // UNRESOLVED → no filter. Otherwise `.in` the resolved set — which for the
-  // RESTRICTED-TO-NOTHING state is an empty list, and an empty `in` matches no
-  // rows. Same three-state contract as allowedCompaniesSql; if these two ever
-  // disagree, that is the same bug class again.
   if (ids === undefined) return query;
   return (query as unknown as { in(col: string, vals: number[]): Q }).in("company_id", ids);
 }
 
-/* ═══════════════════════════════════════════════════════════════════════════
-   CROSS-COMPANY DETAIL MISS — turn a per-company by-id miss into an HONEST answer.
-   ═══════════════════════════════════════════════════════════════════════════
-
-   A PER-COMPANY detail route (scopeToCompany + .maybeSingle) returns nothing for
-   BOTH "no such row anywhere" AND "the row is in another company". Those are two
-   very different facts, and conflating them is the supplier-404 the owner kept
-   hitting (2026-07-24): a multi-company user reaches a detail by a bookmark, a
-   second window, or a link that carries the id but not the company, and the bare
-   `{ error: 'not_found' }` renders as the alarming "That item could no longer be
-   found — it may have been changed or removed." The record is right there; it is
-   simply in the company they are not currently switched to.
-
-   detailMissResponse re-looks-up the id WIDENED to the caller's ALLOWED companies
-   (via scopeToAllowedCompanies — never beyond, so a company-1-only user still gets
-   a plain not_found for a company-2 row and NOTHING leaks). When it resolves in
-   another allowed company, it returns an `in_other_company` body naming that
-   company so the UI can offer to switch, instead of implying the record is gone.
-
-   Deliberately NOT registered in the SCM client's ERROR_CODE_MESSAGES: that map is
-   consulted first and REPLACES the server message (authed-fetch humanApiError),
-   which would throw away the company name. Falling through to the plain-sentence
-   `message` below keeps it. The message is kept < 200 chars, no leading `{`, and
-   free of the internals the plain-sentence filter rejects. */
 export const IN_OTHER_COMPANY = "in_other_company";
 
 export type DetailMiss =
@@ -501,7 +358,6 @@ export function stampCompany<T extends Record<string, unknown>>(
   return rows.map((r) => ({ company_id: id, ...r }));
 }
 
-/** Tag one row (which carries company_id) with a readable `company_code`. */
 export function withCompanyCode<T extends Record<string, unknown>>(
   row: T,
   codes: Map<number, string>,
@@ -511,21 +367,6 @@ export function withCompanyCode<T extends Record<string, unknown>>(
   return { ...row, company_code: code };
 }
 
-/** The doc-number prefix each company mints under.
- *
- *  HOUZS is NOT its bare company code (owner 2026-08-07): its documents used to
- *  carry no prefix at all, which read as anonymous next to `2990-DO-2608-001`.
- *  Every other company keeps `<CODE>-`.
- *
- *  CONTS: in this copy the single company keeps the internal code HOUZS
- *  (root migrations-pg/0046), so this entry is Conts's own prefix. The Conts
- *  owner chose `TC-` on 11 Oct 2026 (Houzs's house code is `HC-`). Only NEW
- *  documents change: every minter reads and advances the series named by its
- *  full month prefix (`TC-SO-2610`), which no existing `HC-...` number is in,
- *  so the first TC- number of a series is -001 and no old number is re-issued
- *  or renamed. Booking references (`TC-2610-0001`, pos.reservations) have no
- *  document-kind segment and live in another table, so they cannot meet these.
- */
 export const BASE_COMPANY_CODE = "HOUZS";
 export const BASE_DOC_PREFIX = "TC-";
 const DOC_PREFIX_BY_COMPANY: Record<string, string> = {
@@ -566,9 +407,6 @@ export function companyDocPrefix(c: CompanyScopeCtx): string {
   return docPrefixForCode(code);
 }
 
-/** The prefix for a company CODE, for callers that hold the code rather than a
- *  request context (the Delivery-Planning convert mints under the SOURCE SO's
- *  company, not the active one). */
 export function docPrefixForCode(code: string): string {
   const upper = code.trim().toUpperCase();
   return DOC_PREFIX_BY_COMPANY[upper] ?? `${upper}-`;
@@ -611,7 +449,6 @@ export function docPrefixForCode(code: string): string {
  */
 export const MIRRORED_COMPANY_CODE = "2990";
 
-/** True for a document number minted by the mirrored system (see above). */
 export function isMirroredDocNo(docNo: unknown): boolean {
   return typeof docNo === "string" && docNo.startsWith(`${MIRRORED_COMPANY_CODE}-`);
 }
@@ -653,18 +490,12 @@ export function mintsIntoMirroredNamespace(c: CompanyScopeCtx): boolean {
   return companyDocPrefix(c) === `${MIRRORED_COMPANY_CODE}-`;
 }
 
-/** One wording for the read-only refusal, so every writer refuses identically.
- *  Plain language: the reader is a salesperson, not an engineer. The `error`
- *  code is curated to the same sentence in the SCM client's ERROR_CODE_MESSAGES
- *  (frontend/src/vendor/scm/lib/authed-fetch.ts), which reads `error` before
- *  `message` — a code with no entry there would surface to the operator raw. */
 export const MIRRORED_SO_READONLY: { error: string; message: string } = {
   error: "so_owned_by_2990",
   message:
     "This order belongs to 2990 and can only be changed in 2990. Any change made here would be undone automatically.",
 };
 
-/** One wording for the create refusal (see mintsIntoMirroredNamespace). */
 export const MIRRORED_SO_CREATE_BLOCKED: { error: string; message: string } = {
   error: "so_create_blocked_2990",
   message:
@@ -741,33 +572,13 @@ export function isCrossCompanySource(
   c: CompanyScopeCtx,
 ): boolean {
   const active = activeCompanyId(c);
-  if (active == null) return false; // unresolved -> degrade, as everywhere else
-  if (sourceCompanyId == null) return false; // pre-migration row -> degrade
+  if (active == null) return false;
+  if (sourceCompanyId == null) return false;
   const src = Number(sourceCompanyId);
   if (!Number.isInteger(src) || src <= 0) return false;
   return src !== Number(active);
 }
 
-/**
- * The refusal payload for a blocked cross-company conversion. Names the source
- * document and both companies, because the operator's next question is always
- * "which one am I in?" — a bare "not allowed" sends them to IT.
- *
- * DELIBERATELY NOT registered in the SCM client's ERROR_CODE_MESSAGES, unlike
- * the two mirrored-SO refusals above. That map is consulted FIRST and its hit
- * REPLACES the server message (authed-fetch.ts:366) — a static entry there
- * would throw away the doc number and the two company names, which are the only
- * parts that tell the operator what to actually do. Falling through to the
- * server `message` keeps them.
- *
- * The cost of that choice is that the message must survive the plain-sentence
- * filter one step further down: under 200 characters, no leading `{`, and none
- * of `violates|constraint|null value|column|relation|syntax|PGRST|error_code`
- * or a bare 5-digit number. Exceed 200 and the operator silently gets the
- * generic "That clashes with something already in the system" 409 instead —
- * which is precisely the blank-wall outcome this refusal exists to avoid. Keep
- * it short; the structured fields below carry the detail for the UI.
- */
 export function crossCompanyConversionBlocked(
   sourceDocNo: string | null | undefined,
   sourceCompanyId: unknown,

@@ -1,12 +1,3 @@
-/* The Reference column on the Sales Order Amendment queue (owner 2026-09-14:
- * 「要加上reference number」).
- *
- * GET /so-amendments carries each row's Sales Order reference RAW — `so_ref` and
- * `so_customer_so_no` — so the frontend can resolve the cell with customerRefOf,
- * the rule the Sales Order list already uses. Three things this read must not
- * get wrong: the value, the company it is read from, and a failed read passing
- * itself off as "no reference".
- */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import type { User } from '@supabase/supabase-js';
@@ -31,7 +22,6 @@ const ORDERS = (): Row[] => [
   { doc_no: 'HC-SO-012442', ref: 'MR TAN / SUNWAY', customer_so_no: 'MR TAN / SUNWAY', company_id: 1 },
   { doc_no: 'HC-SO-012713', ref: null, customer_so_no: 'CUST-PO-7', company_id: 1 },
   { doc_no: 'HC-SO-004928', ref: null, customer_so_no: null, company_id: 1 },
-  // Same number, another company: must never be the one read.
   { doc_no: 'HC-SO-012713', ref: 'OTHER COMPANY REF', customer_so_no: 'OTHER', company_id: 2 },
 ];
 
@@ -76,7 +66,6 @@ describe('GET /so-amendments — the Sales Order reference on each row', () => {
   });
 
   it('a failed reference read fails the list instead of reading as "no reference"', async () => {
-    // PostgREST fails the WHOLE read when a selected column is missing (42703).
     sb = fakeSb({ so_amendments: AMENDMENTS(), mfg_sales_orders: ORDERS() }, { mfg_sales_orders: ['customer_so_no'] });
     const res = await app().request('/');
     expect(res.status).toBe(500);

@@ -1,8 +1,3 @@
-/* All projects > Design > Variants as a list of SKUs (owner, 20 Nov 2026: "应该直接 show SKU 然后我填写就跳不见了, project 是我们的
-   column, 好像 SO details listing 那样"). One row per sales order line still missing a required variant, the project as a
-   column. Pick variants opens the SO tab's own picker and saves on the line (renovation-so-info spec route, no VO);
-   once every required field is picked the board reloads and the row is gone. */
-
 import { useState, type CSSProperties, type ReactElement } from "react";
 import { Link } from "react-router-dom";
 import { DataTable } from "../../components/DataTable";
@@ -21,7 +16,6 @@ export interface VariantRow {
   line: VariantPending & { id: string; docNo: string };
 }
 
-/** Every line still to pick across the projects shown, in the projects' order. */
 export function variantRows(projects: readonly DesignProject[]): VariantRow[] {
   return projects.flatMap((p) => p.variants.pending
     .filter((l): l is VariantPending & { id: string; docNo: string } => !!l.id && !!l.docNo)
@@ -59,7 +53,6 @@ export function VariantsSkuList({ projects, canWrite, cardStyle, onSaved }: {
 }): ReactElement {
   const rows = variantRows(projects);
   const [picking, setPicking] = useState<VariantRow | null>(null);
-  // The dialog sits outside the card: the card clips its overflow, which cut the dialog in half.
   return (
     <>
       <div style={cardStyle}>

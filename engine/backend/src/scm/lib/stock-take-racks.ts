@@ -1,32 +1,9 @@
-// stock-take-racks — at POST, the goods go on the racks the counter found them
-// on (owner 2026-10-06: 过账时真的搬到那个 rack). The rack ledger
-// (warehouse_rack_items / _movements) is separate from FIFO stock and is
-// placement only — so this is best-effort like the GRN sync
-// (lib/grn-rack-sync.ts), never a reason to fail a post.
-//
-// The rule, per counted (item code, variant) pair at the take's warehouse:
-//   - every counted line of the pair (counted > 0) names a rack → the pair's
-//     old placements in this warehouse are taken off (STOCK_OUT) and the counted
-//     quantity is placed on the named rack(s) (STOCK_IN);
-//   - any counted line of the pair has no rack → the pair is left alone: a
-//     partial answer would wipe placements nobody re-stated.
-// Placements of a variant nobody counted are never touched: a take that counted
-// only one variant of a code must not wipe where the code's other variants sit.
-// The variant-less '' placement (what a GRN writes) is cleared only when '' is
-// what was counted.
-//
-// REVERSE. The post records what it took off (the full rows) and the ids it put
-// on, in stock_takes.rack_moves. PATCH /:id/reverse hands that record to
-// reverseStockTakeRacks, which takes the placed rows off (whatever is left of
-// them) and puts the old rows back as they were. Best-effort the same way.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { todayMyt } from './my-time';
 import { deriveRackStatus } from './grn-rack-sync';
 import { paginateAll, chunkIn } from './paginate-all';
 
 export type RackCountLine = { item_code: string; variant_key: string | null; product_name: string | null; counted_qty: number | null; rack_id: string | null };
-/** A warehouse_rack_items row. The named fields drive the plan; the rest ride
-    along so a reverse can put the row back exactly as it was. */
 export type RackPlacement = {
   id: string; rack_id: string; item_code: string; variant_key?: string | null; product_name: string | null; qty: number;
   [col: string]: unknown;
@@ -35,21 +12,17 @@ export type RackPlacement = {
 export type RackMovePlan = {
   remove: RackPlacement[];
   place: Array<{ rack_id: string; item_code: string; variant_key: string; product_name: string | null; qty: number }>;
-  /** "CODE" or "CODE (variant)" per pair left alone because a counted line had no rack. */
   skippedCodes: string[];
 };
 
-/** What one post did to the racks, kept on the take (stock_takes.rack_moves) for the reverse. */
 export type RackMovesRecord = { removed: RackPlacement[]; placedIds: string[] };
 
-/** Every warehouse_rack_items column, so a removed row can be restored whole. */
 const PLACEMENT_COLS =
   'id, rack_id, item_code, variant_key, product_name, size_label, customer_name, source_doc_no, qty, ' +
   'stocked_in_date, notes, created_at, source_grn_id, company_id';
 
 const pairLabel = (code: string, vk: string) => (vk ? `${code} (${vk})` : code);
 
-/** Pure: what to take off and what to put on. `existing` = this warehouse's placements of the counted codes. */
 export const planStockTakeRackMoves = (lines: readonly RackCountLine[], existing: readonly RackPlacement[]): RackMovePlan => {
   const byPair = new Map<string, { code: string; vk: string; ls: RackCountLine[] }>();
   for (const l of lines) {
@@ -62,7 +35,7 @@ export const planStockTakeRackMoves = (lines: readonly RackCountLine[], existing
   }
   const plan: RackMovePlan = { remove: [], place: [], skippedCodes: [] };
   for (const { code, vk, ls } of byPair.values()) {
-    if (!ls.some((l) => l.rack_id)) continue; // nobody wrote a rack: nothing to say
+    if (!ls.some((l) => l.rack_id)) continue;
     if (ls.some((l) => !l.rack_id)) { plan.skippedCodes.push(pairLabel(code, vk)); continue; }
     plan.remove.push(...existing.filter((p) => p.item_code === code && (p.variant_key ?? '') === vk));
     const perRack = new Map<string, number>();
@@ -89,17 +62,12 @@ async function rackLabels(sb: any, warehouseId: string, companyId: number): Prom
   };
 }
 
-/** Rack status for every touched rack in a FIXED number of calls — one read of
-    which touched racks still hold anything, then one update per resulting
-    status (at most three). refreshRackStatus costs three calls per rack, and a
-    take that touches a dozen racks would spend the Worker's 50-subrequest
-    budget before the post's SO allocation recompute ran. */
 export async function refreshRackStatuses(sb: any, racks: Pick<WarehouseRacks, 'reserved'>, rackIds: Iterable<string>): Promise<void> {
   const ids = [...new Set(rackIds)];
   if (ids.length === 0) return;
   const { data: held, error } = await chunkIn<{ rack_id: string }>(ids, (batch, pFrom, pTo) => sb.from('warehouse_rack_items')
     .select('rack_id').in('rack_id', batch).order('id').range(pFrom, pTo));
-  if (error) return; // best-effort, like the moves themselves
+  if (error) return;
   const occupied = new Set(held.map((r) => r.rack_id));
   const byStatus = new Map<string, string[]>();
   for (const id of ids) {
@@ -111,7 +79,6 @@ export async function refreshRackStatuses(sb: any, racks: Pick<WarehouseRacks, '
   }
 }
 
-/** Apply the plan for one posted take. Best-effort; returns what it did. */
 export async function applyStockTakeRacks(
   sb: any,
   args: { takeId: string; takeNo: string; warehouseId: string; companyId: number; performedBy: string },
@@ -127,7 +94,6 @@ export async function applyStockTakeRacks(
   const racks = await rackLabels(sb, args.warehouseId, args.companyId);
   if (racks.error) return { moved: 0, skippedCodes: [], error: racks.error };
   const codes = [...new Set(counted.map((l) => l.item_code))];
-  /* Chunked + paged: a whole-warehouse take counts thousands of codes. */
   const rackSet = new Set(racks.ids);
   const { data: existingAll, error: eErr } = racks.ids.length === 0
     ? { data: [] as RackPlacement[], error: null }
@@ -180,9 +146,6 @@ async function recordRackMoves(sb: any, args: { takeId: string; companyId: numbe
   await sb.from('stock_takes').update({ rack_moves: rec }).eq('id', args.takeId).eq('company_id', args.companyId);
 }
 
-/** Undo what applyStockTakeRacks did for one take (on reverse). Best-effort;
-    the placed rows are taken off as they now stand (some may have been picked
-    or moved since), the removed rows go back whole. */
 export async function reverseStockTakeRacks(
   sb: any,
   args: { takeId: string; takeNo: string; warehouseId: string; companyId: number; performedBy: string },
@@ -199,7 +162,6 @@ export async function reverseStockTakeRacks(
 
   let removedRows: RackPlacement[] = [];
   if ((rec.placedIds ?? []).length > 0) {
-    // What is left of the placed rows (some may have been picked or moved since).
     const { data: left, error: sErr } = await sb.from('warehouse_rack_items')
       .select(PLACEMENT_COLS).in('id', rec.placedIds).eq('company_id', args.companyId);
     if (sErr) return { restored: 0, removed: 0, error: sErr.message };

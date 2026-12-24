@@ -1,24 +1,3 @@
-// ----------------------------------------------------------------------------
-// SetJobDateDrawer — put a date on ONE service-case (ASSR) job.
-//
-// WHY IT EXISTS. Owner's 2026-08-04 column pass removed the board's "Sched.
-// Date" column but kept scheduling: "删列但保留排期 —— 把排期挪进右键菜单 /
-// 展开行,板上不占列". SO rows already had somewhere to go — the row menu opens
-// ScheduleTripDrawer, which does date + driver + lorry + trip. ASSR rows had
-// nothing: that inline cell was the only way to date a service-case leg, so
-// removing it would have taken pickup / inspection / service jobs off the
-// planning board entirely.
-//
-// It is deliberately ONE field. ScheduleTripDrawer is SO-only by construction
-// (it keys every order by so_doc_no and applies with type:'so'), and teaching
-// it a second identity to gain crew assignment for ASSR would be a large change
-// to the drawer the whole bulk-scheduling flow runs through. A service case
-// takes its crew from the trip it is wired onto, which the board's own Driver /
-// Lorry cells still set.
-//
-// Chrome mirrors NewDpOrderDrawer (Suppliers CSS module, in-app NotifyDialog).
-// ----------------------------------------------------------------------------
-
 import { useState } from 'react';
 import { X } from 'lucide-react';
 import { Button } from '../../../components/Button';
@@ -37,8 +16,6 @@ export function SetJobDateDrawer({ order, onClose }: { order: PlanningOrder; onC
   const sched = useScheduleDelivery();
   const notify = useNotify();
 
-  /* The leg's current date. For an ASSR row the board puts the leg's own date on
-     amended_delivery_date, whichever leg it is — see the union's leg builder. */
   const current = (order.amended_delivery_date ?? '').slice(0, 10);
   const [date, setDate] = useState(current);
 
@@ -104,9 +81,6 @@ export function SetJobDateDrawer({ order, onClose }: { order: PlanningOrder; onC
         </div>
 
         <div style={{ display: 'flex', justifyContent: 'space-between', gap: 'var(--space-3)', padding: 'var(--space-4)' }}>
-          {/* Clearing is its own action rather than "save an empty field": an
-              operator emptying the box and pressing Save should not have to
-              wonder whether that meant anything. */}
           <Button variant="ghost" onClick={() => save(null)} disabled={sched.isPending || !current}>
             Clear date
           </Button>

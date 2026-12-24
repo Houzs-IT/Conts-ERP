@@ -4,8 +4,6 @@ import { requireSession } from '../../_lib/auth';
 import { isFieldKind, isKind, isSide, roleForKind, forgetRules, userRolesReady } from '../../_lib/access';
 import { type Department, type Position, IN_DEPARTMENT, cleanName, isRecord, isSort, isUniqueViolation, loadDepartment, managersIn, otherManagers, parseDepartmentMove } from '../../_lib/accessRules';
 
-/** PATCH /api/departments/:id { name?, kind?, side?, sort? } -> { department }. Management only. A new name, kind or
- *  side is carried to every member in the same request: the text department, the hidden role, the side. */
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response;
@@ -40,23 +38,17 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   }
 
   const rolesReady = await userRolesReady(env);
-  // Who is in it before the save re-roles them, so anyone who loses the supply chain can be signed out of it after.
   const members = await all<Member>(env, 'SELECT id, email, role, is_active FROM users WHERE department_id = ?', id);
   try {
     await transaction(env, async tx => {
       await run(tx, `UPDATE departments SET name = COALESCE(?, name), kind = COALESCE(?, kind), side = COALESCE(?, side), sort = COALESCE(?, sort), updated_at = ? WHERE id = ?`,
         name ?? null, kind ?? null, side ?? null, sort ?? null, nowIso(), id);
       if (name && name !== cur.name) await run(tx, 'UPDATE users SET department = ? WHERE department_id = ?', name, id);
-      // Extra roles (migration 0349) are desk roles held by desk staff: a department turned into Management drops the
-      // extra roles in its positions, and its own people (now management, Full everywhere) drop theirs.
       if (kind !== undefined && kind !== cur.kind && cur.kind === 'staff' && rolesReady) {
         await run(tx, `DELETE FROM user_roles WHERE position_id IN (SELECT id FROM positions WHERE department_id = ?)
                           OR user_id IN (SELECT id FROM users WHERE department_id = ?)`, id, id);
       }
-      // Every save brings the members' hidden role back in line with the kind, so an old account cannot drift from it.
-      // Owners have no department and are never touched.
       await run(tx, `UPDATE users SET role = ? WHERE department_id = ? AND role <> 'owner' AND role <> ?`, roleForKind(kind ?? cur.kind), id, roleForKind(kind ?? cur.kind));
-      // A department on one side puts its people there; made 'both', each person's own Works on choice stands again.
       if (side && side !== cur.side && side !== 'both') await run(tx, 'UPDATE users SET side = ? WHERE department_id = ?', side, id);
       await audit(tx, {
         actorId: session.userId, actorLabel: session.fullName, action: 'department.update', entityTable: 'departments', entityId: id,
@@ -103,7 +95,6 @@ export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params
   let targetPosition: Position | null = null;
   if (move) {
     target = await loadDepartment(env, move.departmentId);
-    // Management means Full access everywhere, so nobody is moved in by a delete. It is a per-person choice on the user form.
     if (target?.kind === 'management') {
       return fail('VALIDATION', 'Moving people into Management gives them Full access. Do that for each person on the user form instead.', 400,
         { moveTo: 'Choose a department other than Management.' });
@@ -128,14 +119,13 @@ export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params
   const movers = moveTarget ? await all<Member>(env, `SELECT id, email, role, is_active FROM users WHERE ${inside}`, id, id) : [];
   await transaction(env, async tx => {
     if (moveTarget) {
-      // Side as sideSql reads it: a one-sided target puts them there; a target on both sides keeps each person's own choice.
       await run(tx, `UPDATE users SET department_id = ?, position_id = ?, department = ?, position = ?, role = ?,
           side = CASE WHEN ? IN ('conts', 'dream_crafter') THEN ? ELSE side END, updated_at = ? WHERE ${inside}`,
         moveTarget.id, targetPosition?.id ?? null, moveTarget.name, targetPosition?.name ?? null, roleForKind(moveTarget.kind), moveTarget.side, moveTarget.side, nowIso(), id, id);
     }
     await run(tx, `DELETE FROM access_rules WHERE scope = 'department' AND scope_id = ?`, id);
     await run(tx, `DELETE FROM access_rules WHERE scope = 'position' AND scope_id IN (SELECT id FROM positions WHERE department_id = ?)`, id);
-    await run(tx, 'DELETE FROM departments WHERE id = ?', id); // its positions go with it (ON DELETE CASCADE)
+    await run(tx, 'DELETE FROM departments WHERE id = ?', id);
     await audit(tx, {
       actorId: session.userId, actorLabel: session.fullName, action: 'department.delete', entityTable: 'departments', entityId: id,
       before: { name: cur.name, kind: cur.kind, side: cur.side, positions: cur.positions.map(p => p.name) },

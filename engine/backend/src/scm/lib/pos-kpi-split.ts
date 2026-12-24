@@ -21,11 +21,6 @@
 
 import { unitKpiExcludedSen, type ItemKpiFlag, type KpiUnit } from '../shared/hr-commission';
 
-/** Σ the item-KPI-excluded amount across every unit of every listed order.
- *
- *  A doc with no units contributes 0 — that is the ordinary case (nothing on
- *  the order is flagged), not an error. Unknown doc numbers are simply absent
- *  from the map and likewise contribute nothing. */
 export const kpiSenForDocs = (
   docNos: readonly string[],
   unitsByDoc: ReadonlyMap<string, KpiUnit[]>,
@@ -42,11 +37,8 @@ export const kpiSenForDocs = (
   );
 
 export interface ScopeRevenueSen {
-  /** total_revenue_sen summed over the scope's orders. */
   totalSen: number;
-  /** mattress_sofa + bedframe + accessories + others, summed. */
   goodsSen: number;
-  /** The item-KPI portion, from kpiSenForDocs. */
   kpiSen: number;
 }
 
@@ -59,14 +51,6 @@ export interface ScopeRevenueMyr {
 
 const toMyr = (sen: number): number => Math.round(Number(sen) / 100);
 
-/** The three tile rows, in whole MYR.
- *
- *  Every branch is clamped at 0, and KPI is additionally clamped to `goodsSen`:
- *  the KPI portion is carved OUT of goods, so a flag mis-set larger than the
- *  order's own goods must never drive Products negative or make the rows sum
- *  past the headline total. A negative input (a credit-note-shaped order) reads
- *  as 0 for the same reason — these tiles are a month's sales pipeline, not a
- *  ledger. */
 export const splitScopeRevenue = (r: ScopeRevenueSen): ScopeRevenueMyr => {
   const total = Math.max(0, Number(r.totalSen) || 0);
   const goods = Math.max(0, Number(r.goodsSen) || 0);

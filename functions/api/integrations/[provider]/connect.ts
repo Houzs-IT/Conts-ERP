@@ -2,8 +2,6 @@ import { mayRun } from '../../../_lib/access';
 import { type Env, one, fail, audit } from '../../../_lib/db';
 import { requireSession } from '../../../_lib/auth';
 
-/** POST /api/integrations/:provider/connect — channels are connected per unit through Channex, so this points
- *  staff to the unit's Channels card rather than connecting anything here. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

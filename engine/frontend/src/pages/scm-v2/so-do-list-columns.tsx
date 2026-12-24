@@ -1,14 +1,3 @@
-/* The Sales Order and Delivery Order grids' LINE columns and MONEY columns
- * (owner 2026-09-15: one Export per list, one row per line, the columns the grid
- * shows, labels and values as AutoCount lists them, money in ringgit).
- *
- * Labels are AutoCount's own captions (vendor/scm/lib/so-line-export-columns.ts,
- * do-line-export-columns.ts). A LINE column is compact on a document's row and
- * writes each line's own value in the file (components/dataTableLineCells.tsx,
- * shared by every list that exports by line). A MONEY column keeps sen for
- * sorting and shows RM on screen; the file gets ringgit (`exportValue`), never
- * sen. The Delivery Order line shape carries no money at all. */
-
 import { fmtDate, fmtSen } from "@2990s/shared";
 import type { Column } from "../../components/DataTable";
 import { lineSumColumn, lineTextColumn } from "../../components/dataTableLineCells";
@@ -17,7 +6,6 @@ import { DO_LABELS, type DoListLine } from "../../vendor/scm/lib/do-line-export-
 
 type Sen = number | null | undefined;
 
-/** A document-level amount: sen to sort, RM on screen, ringgit in the file. */
 export function moneyColumn<R, L>(spec: {
   key: string;
   label: string;
@@ -108,8 +96,6 @@ function unitPriceColumn<R extends { lines?: L[] }, L extends { unit_price_sen: 
   };
 }
 
-/** The Sales Order grid's line columns, keyed. The page decides the order;
- *  `hidden` names the ones not in AutoCount's "SALES ORDER DETAILS-SALES". */
 export function soLineColumns<R extends { lines?: SoListLine[] }>(): Record<string, Column<R, SoListLine>> {
   const linesOf = (r: R): readonly SoListLine[] => r.lines ?? [];
   const text = (key: string, label: string, pick: (l: SoListLine) => string | null, o: { width?: string; mono?: boolean; hidden?: boolean } = {}) =>
@@ -145,8 +131,6 @@ export function soLineColumns<R extends { lines?: SoListLine[] }>(): Record<stri
   };
 }
 
-/** The Delivery Order grid's line columns, keyed. No price or amount exists on
- *  a delivery order line (owner 2026-09-15). */
 export function doLineColumns<R extends { lines?: DoListLine[] }>(): Record<string, Column<R, DoListLine>> {
   const linesOf = (r: R): readonly DoListLine[] => r.lines ?? [];
   const text = (key: string, label: string, pick: (l: DoListLine) => string | null, o: { width?: string; mono?: boolean; hidden?: boolean } = {}) =>

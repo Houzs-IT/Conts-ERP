@@ -1,5 +1,3 @@
-/* Worker actual hours on a production order (TODO item 16): Start time / Stop time, entries by hand, and what the order
-   page reads back. */
 import { describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import { fakeSb, type Row } from '../lib/fake-postgrest';
@@ -22,7 +20,6 @@ function world(o: Row = order(), entries: Row[] = []) {
   });
 }
 
-/* A worker with Edit on Production Orders, not Full: a supervisor is the default caller (Mei, matrix not set up). */
 const WORKER = { id: 10, name: 'Ali', scm_l2_configured: true, page_access: { 'scm.procurement.production': 'edit' } };
 
 function app(sb: ReturnType<typeof fakeSb>, houzsUser: Row = { id: 9, name: 'Mei' }) {
@@ -129,9 +126,7 @@ describe('what the order page reads', () => {
   });
 });
 
-/* ── Review fixes (#857) ───────────────────────────────────────────────── */
 const patch = (body: unknown) => ({ method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-/** The table answers the next write on it with this database error (an exclusion constraint the fake cannot model). */
 function failingWrites(sb: ReturnType<typeof fakeSb>, code: string) {
   const from = sb.from;
   return { ...sb, from: (t: string) => {
@@ -170,7 +165,6 @@ describe('review fixes', () => {
     expect((await app(sb, WORKER).request(`/o1/hours/${id}`, { method: 'DELETE' })).status).toBe(403);
     expect((await (await app(sb, WORKER).request('/o1/hours')).json() as { canSupervise: boolean }).canSupervise).toBe(false);
     expect((await (await app(sb).request('/o1/hours')).json() as { canSupervise: boolean }).canSupervise).toBe(true);
-    /* Full access supervises. */
     const lead = { ...WORKER, id: 11, page_access: { 'scm.procurement.production': 'full' } };
     expect((await app(sb, lead).request('/o1/hours/start', json({ personKey: 'tech-1' }))).status).toBe(201);
   });
@@ -181,7 +175,6 @@ describe('review fixes', () => {
     const raced = { ...sb, from: (t: string) => {
       const b = from(t) as Record<string, any>;
       if (t !== 'production_time_entries') return b;
-      /* Stop lands between the read and the write. */
       return { ...b, update: (u: Row) => { sb.tables.production_time_entries[0].stopped_at = new Date().toISOString(); return b.update(u); } };
     } } as unknown as ReturnType<typeof fakeSb>;
     const res = await app(raced).request('/o1/hours/e1', patch({ startedAt: new Date(Date.now() - 7200_000).toISOString() }));
@@ -198,7 +191,6 @@ describe('review fixes', () => {
   });
 });
 
-/* ── Second review (#857) ──────────────────────────────────────────────── */
 describe('second review fixes', () => {
   it('3. a timer forgotten past 16 h is closed at the limit and Start begins a fresh entry', async () => {
     const old = new Date(Date.now() - 20 * 3600_000).toISOString();
@@ -215,7 +207,6 @@ describe('second review fixes', () => {
     const sb = world();
     sb.rpcHandlers.production_actual_minutes = () => [{ production_order_id: 'o1', minutes: '125' }];
     expect((await actualMinutesByOrder(sb, ['o1'])).get('o1')).toBe(125);
-    /* No function yet: 1,500 one-hour entries, read in pages past the fake's 1,000-row cap, all counted. */
     const many: Row[] = Array.from({ length: 1500 }, (_, i) => ({ id: `e${String(i).padStart(5, '0')}`, production_order_id: 'o1', person_key: `p${i}`, name: 'X', started_at: '2026-11-01T00:00:00Z', stopped_at: '2026-11-01T01:00:00Z' }));
     const capped = fakeSb({ production_time_entries: many }, {}, [], [], 1000);
     expect((await actualMinutesByOrder(capped, ['o1'])).get('o1')).toBe(1500 * 60);
@@ -228,7 +219,6 @@ describe('second review fixes', () => {
     const raced = { ...sb, from: (t: string) => {
       const b = from(t) as Record<string, any>;
       if (t !== 'production_time_entries') return b;
-      /* The other press stops it between this one's read and write. */
       return { ...b, update: (u: Row) => { sb.tables.production_time_entries[0]!.stopped_at = new Date().toISOString(); return b.update(u); } };
     } } as unknown as ReturnType<typeof fakeSb>;
     (recordEntityAudit as unknown as { mockClear: () => void }).mockClear();

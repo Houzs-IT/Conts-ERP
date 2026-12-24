@@ -1,7 +1,3 @@
-/* Owner 2026-09-14:「SO / PO amendment需要单击打开 弹窗 像SO这样」. On both desktop
- * amendment queues a SINGLE click on a row opens its quick view, and a
- * double-click still opens the job card. On the PO queue an SO-driven row opens
- * the SO amendment's quick view, the same split its double-click has always made. */
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, test, vi } from 'vitest';
@@ -22,10 +18,6 @@ vi.mock('../../vendor/scm/lib/po-amendment-queries', async (orig) => ({
   usePoAmendments: () => ({ data: { amendments: poRows }, isLoading: false, error: null }),
   usePoAmendmentDetail: (id: string | null) => { poDetailIds.push(id); return { data: undefined, isLoading: true, error: null }; },
 }));
-/* The queue also lists CANCELLATION requests since owner 2026-09-24. This file
-   is about the amendment rows, so the cancellation half is stubbed empty — and
-   its hooks are stubbed rather than provided, because they want a QueryClient,
-   an AuthProvider and a ConfirmProvider this render deliberately does without. */
 vi.mock('../../vendor/scm/lib/document-cancel-queries', async (orig) => ({
   ...(await orig<typeof import('../../vendor/scm/lib/document-cancel-queries')>()),
   useCancelRequests: () => ({ data: { requests: [] }, isLoading: false, error: null }),

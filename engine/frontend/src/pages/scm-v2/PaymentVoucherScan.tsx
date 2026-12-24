@@ -1,35 +1,3 @@
-// ----------------------------------------------------------------------------
-// PaymentVoucherScan — the bill pile, read and grouped, at
-// /scm/payment-vouchers/scan.
-//
-// The owner's three cases (2026-09-02), his taxonomy exactly:
-//   1. 一张bill 几页   — tick the pages, press 合并: they become ONE bill;
-//   2. 一个supplier 多张单 — recognised bills GROUP by supplier, and a group
-//      opens as ONE voucher, one line per bill (a statement payment);
-//   3. 多个supplier 多个单 — every other group/bill opens separately.
-//
-// The rule that keeps it honest: ONE FILE = ONE BILL unless a human merged
-// pages at upload. The reader never guesses whether two files are one
-// document. And NOTHING saves here — each "Open as voucher" lands on the New
-// page pre-filled, where a person picks the account, checks the figures and
-// saves through the untouched approval cycle.
-//
-// The same pile serves the AP INVOICES (target="ap", at /scm/ap-invoices/scan;
-// owner 2026-09-08: 我可能同时 upload 多张 supplier 给的 invoice, 所以要分出来
-// 一张一张): the reading and the merge are identical, but every bill opens as
-// ITS OWN AP invoice — a bill is an invoice with its own number, so there is
-// no "one voucher for the group" here.
-//
-// Case 4 (owner 2026-09-08: 因为我是三个 receipt 开一张 voucher 罢了): DIFFERENT
-// receipts — different shops — on ONE petty-cash voucher. Read them first,
-// tick them across groups, "Open ticked as ONE voucher": one line per receipt
-// (what was bought as read, at the receipt's total), the payee LEFT for the person (three
-// shops have no one payee, and no vendor memory is borrowed), every receipt's
-// pages attached. Not the Merge — Merge makes PAGES of one bill; this makes
-// LINES of one voucher. He pressed Merge for it and the reader, told those
-// three receipts were one document, read one.
-// ----------------------------------------------------------------------------
-
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Camera, FileText, X } from 'lucide-react';
@@ -51,9 +19,7 @@ const fmtRm = (sen: number | null | undefined): string => fmtSen(sen);
 
 type PickedFile = { rid: string; file: File; merged: boolean };
 
-/** Bills read at once, one request each (Houzs #4463): each lands as it is read, and a slow bill holds up no other. */
 export const PILE_READS_AT_ONCE = 3;
-/** The most bills one pile reads (TODO item 19: up to 12 bills; the server's MAX_BILLS_PER_CALL). */
 export const MAX_PILE_BILLS = 12;
 
 export const PaymentVoucherScan = ({ target = 'pv' }: { target?: 'pv' | 'ap' } = {}) => {
@@ -63,25 +29,16 @@ export const PaymentVoucherScan = ({ target = 'pv' }: { target?: 'pv' | 'ap' } =
 
   const [picked, setPicked] = useState<PickedFile[]>([]);
   const [ticked, setTicked] = useState<Set<string>>(new Set());
-  /* bills[i] = the rids that form bill i (merged pages share an entry). */
   const [billGroups, setBillGroups] = useState<string[][]>([]);
   const [results, setResults] = useState<ExtractedBill[] | null>(null);
-  /* The read payload, kept by bill index — the voucher created from a bill
-     carries these as attachments (owner 2026-09-03: print pv include ocr 的
-     文件一起 — nothing to print if nothing was kept). */
   const [billFiles, setBillFiles] = useState<PvFilePayload[][]>([]);
   const [splitGroups, setSplitGroups] = useState<Set<string>>(new Set());
-  /* Case 4: the read bills (by index) ticked for ONE voucher across groups. */
   const [tickedForOne, setTickedForOne] = useState<Set<number>>(new Set());
   const [note, setNote] = useState<string | null>(null);
   const [reading, setReading] = useState(false);
-  /* Pages the person said ARE bills although the reader set them aside (Houzs #5243: "It is a bill"). */
   const [keptAsBill, setKeptAsBill] = useState<Set<number>>(new Set());
   const [splitting, setSplitting] = useState<string | null>(null);
 
-  /* The same allowlist the server enforces — a dropped .docx is refused at the
-     door with a sentence, not uploaded to fail later. ONE home: the string
-     feeds both the picker's accept= and the drop/paste filter. */
   const accepted = (f: File) => ACCEPT_MIMES.split(',').includes(f.type) || /\.pdf$/i.test(f.name);
 
   const addFileArray = (files: File[]) => {
@@ -95,8 +52,6 @@ export const PaymentVoucherScan = ({ target = 'pv' }: { target?: 'pv' | 'ap' } =
   };
   const addFiles = (list: FileList | null) => { if (list) addFileArray([...list]); };
 
-  /* 拖进来就收 (the owner, 2026-09-02: 我无法从我的folder 拖动进来upload) —
-     and Ctrl+V for a screenshot of a bill. */
   const [dragOver, setDragOver] = useState(false);
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
@@ -108,7 +63,6 @@ export const PaymentVoucherScan = ({ target = 'pv' }: { target?: 'pv' | 'ap' } =
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  /* 合并所选 — the ticked files become ONE bill (case 1). */
   const mergeTicked = () => {
     if (ticked.size < 2) return;
     setBillGroups((prev) => {
@@ -127,8 +81,6 @@ export const PaymentVoucherScan = ({ target = 'pv' }: { target?: 'pv' | 'ap' } =
     setResults(null);
   };
 
-  /* One bill per request, PILE_READS_AT_ONCE at a time: twelve bills in ONE request were read one after another past
-     the browser's wait (Houzs #4463). Each bill lands in its place as it is read; a failed bill names its first file. */
   const run = async () => {
     if (billGroups.length > MAX_PILE_BILLS) {
       setNote(`At most ${MAX_PILE_BILLS} bills in one pile — read these, then add the rest.`);
@@ -173,15 +125,12 @@ export const PaymentVoucherScan = ({ target = 'pv' }: { target?: 'pv' | 'ap' } =
     }
   };
 
-  /* Several bills in ONE PDF (Houzs HC-0204): the server cuts it into one PDF per page and each page joins the pile
-     as its own bill, in place of the PDF. A two-page bill is merged back with Merge. */
   const splitPdf = async (rid: string) => {
     const p = picked.find((x) => x.rid === rid);
     if (!p) return;
     setSplitting(rid);
     try {
       const pages = await splitPdfPages(p.file);
-      /* No pages back: the PDF stays in the pile as it was, never silently dropped. */
       if (pages.length === 0) { setNote(`${p.file.name} has no pages to split — it stays as one bill.`); return; }
       const next = pages.map((f) => ({ rid: `f${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, file: f, merged: false }));
       setPicked((prev) => prev.flatMap((x) => (x.rid === rid ? next : [x])));
@@ -195,8 +144,6 @@ export const PaymentVoucherScan = ({ target = 'pv' }: { target?: 'pv' | 'ap' } =
     }
   };
 
-  /* Set aside (Houzs #5243): a page that only proves a payment or lists other receipts, and a page repeating an
-     earlier receipt's number and total. Nothing is deleted: "It is a bill" puts a page back. */
   const setAside = useMemo(() => {
     const ok = (results ?? []).filter((b): b is Extract<ExtractedBill, { ok: true }> => b.ok);
     const out = new Map<number, string>();
@@ -205,8 +152,6 @@ export const PaymentVoucherScan = ({ target = 'pv' }: { target?: 'pv' | 'ap' } =
     return out;
   }, [results, keptAsBill]);
 
-  /* Group the READ bills by matched supplier; unmatched ones group by the
-     printed vendor name so two TNB bills still sit together. */
   const groups = useMemo(() => {
     const map = new Map<string, { label: string; supplierId: string | null; bills: Array<Extract<ExtractedBill, { ok: true }>> }>();
     for (const b of results ?? []) {
@@ -224,10 +169,6 @@ export const PaymentVoucherScan = ({ target = 'pv' }: { target?: 'pv' | 'ap' } =
   }, [results, setAside]);
 
   const openVoucher = (extraction: BillExtraction, extras?: { lines?: Array<{ description: string | null; amountSen: number | null }>; memory?: VendorMemory | null; files?: PvFilePayload[] }) => {
-    /* The bill's own bytes ride ALONG (module stash, not location.state — see
-       pv-file-handoff.ts): the New page attaches them once the voucher saves,
-       so the evidence lives with the document instead of dying with this tab.
-       Stashed even when empty, so a stale earlier pile can't attach here. */
     stashPvFiles(extras?.files ?? []);
     navigate('/scm/payment-vouchers/new', { state: { billPrefill: { extraction, ...(extras?.lines ? { lines: extras.lines } : {}), memory: extras?.memory ?? null } } });
   };
@@ -243,21 +184,15 @@ export const PaymentVoucherScan = ({ target = 'pv' }: { target?: 'pv' | 'ap' } =
     lines?: Array<{ description: string | null; amountSen: number | null }>,
     files: PvFilePayload[] = [],
   ) => {
-    /* The bill's pages ride along like the voucher's and the AP invoice's;
-       the New Purchase Invoice page attaches them once the bill saves. */
     stashPvFiles(files);
     navigate('/scm/purchase-invoices/new', { state: { scanBill: { extraction, supplierId, ...(lines ? { lines } : {}) } } });
   };
 
-  /* One bill = one AP invoice (target="ap"): the list page opens its New form
-     pre-filled from this bill, the pages riding the same stash the voucher
-     uses, attached on save. */
   const openApInvoice = (b: Extract<ExtractedBill, { ok: true }>) => {
     stashPvFiles(billFiles[b.index] ?? []);
     navigate('/scm/ap-invoices', { state: { apPrefill: { extraction: b.extraction, supplierMatch: b.supplierMatch, memory: b.memory } } });
   };
 
-  /* Case 4 — the ticked receipts, whatever shop each came from, as ONE voucher. */
   const okBills = useMemo(() => (results ?? []).filter((b): b is Extract<ExtractedBill, { ok: true }> => b.ok && !setAside.has(b.index)), [results, setAside]);
   const asideBills = (results ?? []).filter((b): b is Extract<ExtractedBill, { ok: true }> => b.ok && setAside.has(b.index));
   const labelOf = (b: Extract<ExtractedBill, { ok: true }>) => b.supplierMatch?.name ?? b.extraction.vendorName ?? `Unnamed bill ${b.index + 1}`;
@@ -265,20 +200,12 @@ export const PaymentVoucherScan = ({ target = 'pv' }: { target?: 'pv' | 'ap' } =
   const tickedCurrencies = new Set(tickedBills.map((b) => b.extraction.currency));
   const openTickedAsOne = () => {
     if (tickedBills.length < 2 || tickedCurrencies.size > 1) return;
-    /* One line per receipt, at the receipt's total, described by WHAT WAS
-       BOUGHT — the item descriptions the reader found, joined — not by the
-       shop (owner 2026-09-08, seeing "99 SPEEDMART" where the pile had shown
-       "EVEREADY SHD AAA…": 他 detect 的 description 是对的, 但是转去 voucher 就变
-       名字了). The shop + number is the fallback for a receipt with no
-       readable item; the shop is always on the attached page. */
     const lines = tickedBills.flatMap((b) => voucherLinesOf(b.extraction, [labelOf(b), b.extraction.invoiceNumber].filter(Boolean).join(' ')));
     const first = tickedBills[0]!;
     const dates = tickedBills.map((b) => b.extraction.invoiceDate).filter((d): d is string => !!d).sort();
     openVoucher(
       {
         ...first.extraction,
-        /* Three shops have no one payee: left blank for the person, and no
-           shop's vendor memory (payee, account) is borrowed for the lot. */
         vendorName: null, vendorRegNo: null, documentKind: 'receipt', sstSen: null, dueDate: null,
         invoiceDate: dates.length > 0 ? dates[dates.length - 1]! : null,
         invoiceNumber: tickedBills.map((b) => b.extraction.invoiceNumber).filter(Boolean).join(', ') || null,
@@ -287,8 +214,6 @@ export const PaymentVoucherScan = ({ target = 'pv' }: { target?: 'pv' | 'ap' } =
           : null,
         lines,
       },
-      /* Every ticked receipt's pages, in bill order — the voucher carries all
-         its evidence. */
       { lines, memory: null, files: tickedBills.flatMap((b) => billFiles[b.index] ?? []) },
     );
   };
@@ -299,12 +224,8 @@ export const PaymentVoucherScan = ({ target = 'pv' }: { target?: 'pv' | 'ap' } =
       description: [g.label, b.extraction.invoiceNumber].filter(Boolean).join(' '),
       amountSen: b.extraction.totalSen,
     }));
-    /* One vendor per group by construction, so the first bill's memory IS the
-       group's. */
     openVoucher(
       { ...first.extraction, invoiceNumber: g.bills.map((b) => b.extraction.invoiceNumber).filter(Boolean).join(', ') || null },
-      /* Every member bill's pages, in bill order — the ONE voucher carries the
-         whole statement's evidence. */
       { lines, memory: first.memory, files: g.bills.flatMap((b) => billFiles[b.index] ?? []) },
     );
   };
@@ -393,7 +314,6 @@ export const PaymentVoucherScan = ({ target = 'pv' }: { target?: 'pv' | 'ap' } =
             </section>
           )}
           {groups.map((g) => {
-            /* An AP invoice is one per bill by nature — a group never merges. */
             const split = ap || splitGroups.has(g.key) || g.bills.length === 1;
             return (
               <section key={g.key} className={styles.card}>
@@ -406,9 +326,6 @@ export const PaymentVoucherScan = ({ target = 'pv' }: { target?: 'pv' | 'ap' } =
                   </span>
                 </div>
                 <div className={styles.cardBody} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
-                  {/* 多可以，但要整齐 (the owner, 2026-09-02): one aligned grid
-                      per bill — number / dates / total on a fixed template, the
-                      bill's own line items as a two-column table under it. */}
                   {g.bills.map((b) => (
                     <div key={b.index} style={{ border: '1px solid var(--border-weak, #e3e1da)', borderRadius: 8, padding: 'var(--space-3)', display: 'flex', flexDirection: 'column', gap: 8 }}>
                       <div style={{ display: 'grid', gridTemplateColumns: `${ap ? '' : '18px '}minmax(120px, 180px) 100px 130px 1fr auto`, gap: 'var(--space-3)', alignItems: 'center', fontSize: 'var(--fs-13)' }}>

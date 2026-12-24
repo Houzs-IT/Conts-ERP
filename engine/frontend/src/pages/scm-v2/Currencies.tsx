@@ -1,20 +1,3 @@
-// ----------------------------------------------------------------------------
-// Currencies — the owner-maintained currency MASTER (backend Phase 1-A,
-// migration 0082).
-//
-// The single source of truth for the currency dropdown list everywhere (GRN /
-// Purchase Invoice / Payment Voucher) + each currency's current rate to MYR.
-// Adding a currency here makes it selectable across the app with NO code change;
-// GRN / PI / PV auto-fill their exchange rate from the rate set here.
-//
-// MYR is the base currency — its rate is fixed at 1 (a base-currency rate of 1
-// is a no-op in the money path) and is read-only here.
-//
-// HOUZS VENDOR — verbatim from 2990's apps/backend/src/pages/Currencies.tsx.
-// Import boundary only: currencies-queries / DataGrid / NotifyDialog →
-// ../../vendor/scm/*. Gated by scm.currency.manage at the route (App.tsx) + nav.
-// ----------------------------------------------------------------------------
-
 import { useMemo, useState } from 'react';
 import { Plus, X } from 'lucide-react';
 import { Button } from '@2990s/design-system';
@@ -159,7 +142,6 @@ const CurrencyDrawer = ({
     code: editing?.code ?? '',
     name: editing?.name ?? '',
     symbol: editing?.symbol ?? '',
-    // Show the stored rate as a plain string for editing (numeric → string).
     rate: editing ? String(Number(editing.rate_to_myr)) : '1',
     isActive: editing?.is_active ?? true,
   });

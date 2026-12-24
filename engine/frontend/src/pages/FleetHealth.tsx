@@ -17,19 +17,6 @@ import { cn } from "../lib/utils";
 import { fmtDate, fmtDateTime } from "../vendor/shared/format";
 import { DateField } from "../vendor/scm/components/DateField";
 
-// ---------------------------------------------------------------------------
-// Fleet Health — the Phase-1 desktop ops screen for Fleet Maintenance &
-// Compliance. KPI ribbon + a compliance reminders strip + a per-lorry status
-// board, each row opening a detail drawer with the compliance vault (current
-// document + full renewal history per type). All derived state (status,
-// reminder levels, KPIs) is computed by the backend from services/
-// fleet-status.ts, so this page only renders — it never re-derives the rules.
-//
-// Reuses the app's own design system: StatCard (KPI), ResizableDetailDrawer
-// (the shared SCM detail drawer chrome), PageHeader, Button. Status/expiry
-// pills follow the app's tone vocabulary. No dark standalone theme.
-// ---------------------------------------------------------------------------
-
 export const DOC_TYPES = ["PUSPAKOM", "ROAD_TAX", "INSURANCE", "APAD", "CROSS_BORDER"] as const;
 export type DocType = (typeof DOC_TYPES)[number];
 export const DOC_LABEL: Record<DocType, string> = {
@@ -56,7 +43,6 @@ export type DocView = {
   daysRemaining: number | null;
   reminderLevel: string;
   tone: Tone;
-  /** mig 0238 - the scans attached to this renewal. */
   files?: ComplianceFile[];
 };
 
@@ -134,7 +120,6 @@ export type VehicleRow = {
   plansOverdue: number;
   plansDueSoon: number;
   nextPlan: NextPlanView | null;
-  // Phase 3
   breakdownActive?: boolean;
   openBreakdowns?: number;
   openWorkOrders?: number;
@@ -142,9 +127,6 @@ export type VehicleRow = {
   openProblem?: string | null;
 };
 
-/* A copy of WORK_ORDER_STATES in services/fleet-status.ts, kept in step by
-   `npm run audit:work-order-states`. The stepper needs the ORDER, which the API
-   does not send. */
 const WORK_ORDER_STATES = [
   "REPORTED",
   "DIAGNOSED",
@@ -170,8 +152,6 @@ const WORK_ORDER_STATE_LABEL: Record<WorkOrderState, string> = {
 type PartView = { id: string; name: string; partNo: string | null; qty: number; unitPriceSen: number; lineSen: number; serial: string | null };
 export type WorkOrderView = {
   id: string;
-  /** WO-#### (mig 0248) — OURS. quotationNo is the workshop's own number, off
-   *  their document; it is not unique across vendors and is often absent. */
   woNo?: string | null;
   status: WorkOrderState;
   statusLabel: string;
@@ -180,8 +160,6 @@ export type WorkOrderView = {
   problem: string | null;
   diagnosis: string | null;
   workshop: string | null;
-  /** THEIRS — off the workshop's own document (mig 0241). Shown beside woNo so
-   *  the two are never confused for each other. */
   quotationNo?: string | null;
   invoiceNo?: string | null;
   labourSen: number;
@@ -196,14 +174,12 @@ export type WorkOrderView = {
   breakdownCaseId: string | null;
   componentId: string | null;
   notes: string | null;
-  /** The reporter's photos and a Lorry service job's POD (GET .../work-orders/:id/photo/:n). */
   photoRefs?: string[];
   parts: PartView[];
 };
 
 export type BreakdownView = {
   id: string;
-  /** BD-#### (mig 0248) — ours. */
   caseNo?: string | null;
   occurredAt: string | null;
   gpsLat: number | null;
@@ -285,11 +261,7 @@ type DashboardPayload = {
 export type VehicleDetailPayload = {
   vehicle: VehicleRow & {
     lastServiceWorkshop?: string | null;
-    /* WS3 (mig 0209) has stored the box since it shipped; the drawer never
-       showed it until 2026-08-01. capacity_m3 is derived from L x W x H. */
     isInternal?: boolean;
-    /* Mig 0245 — four dates that answer four different questions and are
-       routinely confused. Surfaced on the full record page. */
     manufactureDate?: string | null;
     registrationDate?: string | null;
     inServiceDate?: string | null;
@@ -340,7 +312,6 @@ export function money(centi: number | null): string {
   return "RM " + (centi / 100).toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
-/** Downtime hours as a compact "2d 4h" / "6h" string. */
 function fmtDowntime(hours: number | null): string {
   if (hours == null) return "—";
   if (hours < 24) return `${Math.round(hours)}h`;
@@ -349,8 +320,6 @@ function fmtDowntime(hours: number | null): string {
   return h > 0 ? `${d}d ${h}h` : `${d}d`;
 }
 
-/* Re-exported, not re-implemented — this printed the STORAGE shape at the
-   user. LorryRecord.tsx imports the name from here. */
 export { fmtDateTime };
 
 export function Pill({ tone, children }: { tone: Tone; children: React.ReactNode }) {
@@ -362,7 +331,6 @@ export function Pill({ tone, children }: { tone: Tone; children: React.ReactNode
   );
 }
 
-/** A compact expiry cell: the date + a days-remaining sub-line in its tone. */
 function ExpiryCell({ doc }: { doc: DocView | undefined }) {
   if (!doc) return <span className="text-[12px] text-ink-muted">—</span>;
   const toneText = doc.tone === "crit" ? "text-err" : doc.tone === "warn" ? "text-warning-text" : "text-ink-muted";
@@ -377,7 +345,6 @@ function ExpiryCell({ doc }: { doc: DocView | undefined }) {
   );
 }
 
-/** The days/km remaining for the most-urgent plan, in words. */
 export function fmtPlanRemaining(p: { kmRemaining: number | null; daysRemaining: number | null; overdue: boolean }): string {
   const parts: string[] = [];
   if (p.kmRemaining !== null) parts.push(p.kmRemaining < 0 ? `${(-p.kmRemaining).toLocaleString()} km over` : `${p.kmRemaining.toLocaleString()} km`);
@@ -385,8 +352,6 @@ export function fmtPlanRemaining(p: { kmRemaining: number | null; daysRemaining:
   return parts.join(" · ") || "—";
 }
 
-/** The board's "Next service" cell: the single most-urgent plan (per-component),
- *  falling back to the legacy next-service target when no plans exist yet. */
 function NextServiceCell({ v }: { v: VehicleRow }) {
   if (v.nextPlan) {
     const np = v.nextPlan;
@@ -406,9 +371,6 @@ function NextServiceCell({ v }: { v: VehicleRow }) {
   return <span className="text-[12px] text-ink-muted">No plan</span>;
 }
 
-/** What is wrong right now, in words — derived facts. The backend supplies the
- *  breakdown / work-order problem (the most urgent operational fault); fall back
- *  to the compliance / out-of-service / service-due reasons derived here. */
 export function openProblem(v: VehicleRow): string | null {
   if (v.openProblem) return v.openProblem;
   if (v.status === "OUT_OF_SERVICE") return v.outOfServiceReason || "Out of service";
@@ -443,10 +405,6 @@ export function FleetHealth() {
       key: "lorry", label: "Lorry", getValue: (v) => v.plate,
       render: (v) => (
         <>
-          {/* A REAL anchor, so the browser's own affordances work: Cmd/Ctrl-click
-              and middle-click open the record in a new tab (owner 2026-08-03:
-              "我在第二个页面打开进去是不能的吗?"). stopPropagation so the plate
-              does not ALSO fire the row's peek. */}
           <Link
             to={`/fleet-health/${v.id}`}
             onClick={(e) => e.stopPropagation()}
@@ -513,10 +471,6 @@ export function FleetHealth() {
     [all, region, statusFilter],
   );
 
-  // The reminders strip: every actionable current document, most-urgent first.
-  // Derived from the same payload the KPIs use, so it can never disagree with
-  // the board. (The /api/fleet-maintenance/reminders endpoint serves the same
-  // computation to a future scheduled-notification job.)
   const reminders = useMemo(() => {
     const scope = region === "ALL" ? all : all.filter((v) => v.region === region);
     const items: Array<{ v: VehicleRow; doc: DocView }> = [];
@@ -549,7 +503,6 @@ export function FleetHealth() {
         }
       />
 
-      {/* Region toggle */}
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-[11px] font-semibold uppercase tracking-brand text-ink-muted">Warehouse</span>
         <div className="inline-flex overflow-hidden rounded-lg border border-border">
@@ -573,7 +526,6 @@ export function FleetHealth() {
         </span>
       </div>
 
-      {/* KPI ribbon */}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <StatCard label="Expired documents" value={kpis?.expiredDocs ?? 0} tone="error" rail="bg-err" pending={dash.loading} onClick={() => setParam("status", "COMPLIANCE_BLOCKED")} active={statusFilter === "COMPLIANCE_BLOCKED"} />
         <StatCard label="Expiring ≤ 30 days" value={kpis?.expiring30 ?? 0} tone="warning" rail="bg-warning-text" pending={dash.loading} />
@@ -592,7 +544,6 @@ export function FleetHealth() {
         />
       </div>
 
-      {/* Reminders strip */}
       {reminders.length > 0 && (
         <section className="rounded-lg border border-border bg-surface p-4 shadow-stone">
           <div className="mb-3 flex items-center gap-2">
@@ -623,7 +574,6 @@ export function FleetHealth() {
         </section>
       )}
 
-      {/* Status filter chips */}
       <div className="flex flex-wrap gap-2">
         <FilterChip label={`All ${all.length}`} active={statusFilter === "ALL"} onClick={() => setParam("status", "ALL")} />
         {Object.entries(statusCounts)
@@ -639,7 +589,6 @@ export function FleetHealth() {
           ))}
       </div>
 
-      {/* Fleet board */}
       <div className="overflow-hidden rounded-lg border border-border bg-surface shadow-stone">
         <p className="border-b border-border bg-surface-2/40 px-3.5 py-1.5 text-[10.5px] text-ink-muted">
           Click a row for the quick look. Double-click, or click the plate, to open the full record — the plate is a link, so it opens in a new tab too.
@@ -697,7 +646,6 @@ export function statusLabel(status: string): string {
   return map[status] ?? status;
 }
 
-// ── Detail drawer — vehicle header + compliance vault with renewal history ──
 function VehicleDrawer({ id, onClose, onChanged }: { id: string | null; onClose: () => void; onChanged?: () => void }) {
   const detail = useQuery<VehicleDetailPayload>(
     `/api/fleet-maintenance/vehicles/${id}`,
@@ -745,13 +693,6 @@ function VehicleDrawer({ id, onClose, onChanged }: { id: string | null; onClose:
         {detail.loading && <ListSkeleton />}
         {v && (
           <div className="space-y-4">
-            {/* THE DRAWER ANSWERS ONE QUESTION: can I use this lorry today.
-                Owner, 2026-08-02 — "它应该只需要看得到现在的 Mileage，以及下一次
-                什么时候要去维修，有一些基础功能就行了... 要不然界面会显得非常乱".
-                The compliance vault, work orders, the workshop-document import,
-                tyres, plans and mileage history all moved to /fleet-health/:id.
-                Reporting a breakdown stays: it is the one thing that is urgent
-                while you are standing at the lorry. */}
             {v.outOfService && (
               <p className="rounded-md border border-err/25 bg-err/10 px-3 py-2 text-[12px] text-err">
                 Out of service{v.outOfServiceReason ? ` — ${v.outOfServiceReason}` : ""}.
@@ -808,13 +749,9 @@ function VehicleDrawer({ id, onClose, onChanged }: { id: string | null; onClose:
   );
 }
 
-/** Per-component preventive-maintenance plans, each with a due-bar showing how
- *  far through its interval it is (km OR months — whichever is more consumed). */
 export function PlansSection({ plans, currentKm, vehicleId, components, onChanged }: {
   plans: PlanView[];
   currentKm: number | null;
-  /* Optional so the section still renders read-only where there is nothing to
-     write to (the dashboard's own preview). Given all three, it can be edited. */
   vehicleId?: string;
   components?: { value: string; label: string }[];
   onChanged?: () => void;
@@ -827,10 +764,6 @@ export function PlansSection({ plans, currentKm, vehicleId, components, onChange
     <div className="space-y-2">
       {plans.length === 0 && !adding && (
         <p className="rounded-md border border-border bg-surface-2/40 px-3 py-2.5 text-[11.5px] text-ink-muted">
-          {/* This used to read "Seed the default set (backend/scripts/
-              seed-fleet-plans.mjs) or add plans via the API" — an empty state
-              that told the owner to run a Node script. The write routes existed
-              the whole time; only the form was missing. Owner: "我该怎么去用?" */}
           No preventive-maintenance plans on this lorry yet. A plan is one component and how often it is due —
           by kilometres, by months, or both, whichever comes first.
         </p>
@@ -844,9 +777,6 @@ export function PlansSection({ plans, currentKm, vehicleId, components, onChange
         <PlanForm
           vehicleId={vehicleId}
           components={components ?? []}
-          /* Editing an existing plan re-POSTs it: the route UPSERTs on
-             (lorry, component), so the component is the identity and PATCH by
-             id would be a second way to write the same row. */
           plan={editing}
           taken={new Set(plans.map((p) => p.component))}
           onCancel={() => { setAdding(false); setEditing(null); }}
@@ -861,9 +791,6 @@ export function PlansSection({ plans, currentKm, vehicleId, components, onChange
   );
 }
 
-/** Create or edit one plan. The route UPSERTs on (lorry, component), so the
- *  component picker is disabled while editing — changing it would silently move
- *  the plan to a different component instead of renaming this one. */
 function PlanForm({ vehicleId, components, plan, taken, onCancel, onSaved }: {
   vehicleId: string;
   components: { value: string; label: string }[];
@@ -890,7 +817,6 @@ function PlanForm({ vehicleId, components, plan, taken, onCancel, onSaved }: {
     const n = Number(t);
     return Number.isFinite(n) ? Math.round(n) : null;
   };
-  // The route refuses a plan with neither interval — nothing could make it due.
   const ok = component !== "" && (num(intervalKm) !== null || num(intervalMonths) !== null);
 
   const save = async () => {
@@ -970,8 +896,6 @@ function PlanForm({ vehicleId, components, plan, taken, onCancel, onSaved }: {
   );
 }
 
-/** Fraction of a plan's interval consumed, 0..1, on whichever axis is furthest
- *  along (closest to due). Used only for the visual bar. */
 function planProgress(p: PlanView, currentKm: number | null): number {
   const fracs: number[] = [];
   if (p.intervalKm && p.lastDoneKm != null && currentKm != null) {
@@ -1026,14 +950,8 @@ function PlanRow({ p, currentKm, onEdit }: { p: PlanView; currentKm: number | nu
   );
 }
 
-/** Recent daily mileage readings — day-complete captures, with flags. */
 export function MileageSection({ readings, vehicleId, onChanged }: {
   readings: MileageView[];
-  /* Optional so a read-only caller still renders. Given both, a reading can be
-     taken here — owner, 2026-08-03: "这部分应该用来记录每周的里程。比如我们每一次
-     检测的记录：在什么时间、当时的里程数是多少". The route has always accepted a
-     MANUAL reading; only the form was missing, so the odometer could be captured
-     from the driver's phone and nowhere else. */
   vehicleId?: string;
   onChanged?: () => void;
 }) {
@@ -1102,9 +1020,6 @@ export function MileageSection({ readings, vehicleId, onChanged }: {
               <input className={FIELD_CLS} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Optional — e.g. weekly check" />
             </div>
           </div>
-          {/* Two rules the route enforces, stated before you hit them: a reading
-              below the last one is a rollback and is REFUSED, and an abnormal
-              jump saves but is flagged for a human. */}
           <p className="mt-2 text-[10.5px] leading-snug text-ink-muted">
             {latest != null ? `The last reading was ${latest.toLocaleString()} km. ` : ""}
             An odometer cannot go backwards, so a lower number is refused. A very large jump saves but is flagged for review.
@@ -1124,8 +1039,6 @@ export function MileageSection({ readings, vehicleId, onChanged }: {
   );
 }
 
-// ── Phase 3 drawer sections ──────────────────────────────────────────────────
-
 export const FIELD_CLS = "w-full rounded-md border border-border bg-surface px-2.5 py-1.5 text-[12px] text-ink focus:border-primary focus:outline-none";
 export const FIELD_LABEL = "mb-1 block text-[10px] font-semibold uppercase tracking-brand text-ink-muted";
 
@@ -1140,15 +1053,6 @@ export function apiErrText(e: unknown): string {
   return "Could not save. Please try again.";
 }
 
-/** One record, closed to a single line and opened on demand.
- *
- *  Owner, 2026-08-03: "这个卡片或区域应该设计成可以展开和收起... 展开后能看到具体
- *  信息" and "要确保当资料密密麻麻、数据量很大的时候，界面依然清晰". A lorry with
- *  nineteen billed lines and four incidents was rendering every field of every
- *  record at once; the page could only get worse as the fleet aged.
- *
- *  CLOSED SHOWS WHAT YOU SCAN FOR: the number, how bad, what it was, when. The
- *  detail is one click away, never a scroll away. */
 export function RecordCard({ code, badge, title, when, subtitle, tone, defaultOpen = false, children }: {
   code?: string | null;
   badge?: React.ReactNode;
@@ -1186,10 +1090,6 @@ export function RecordCard({ code, badge, title, when, subtitle, tone, defaultOp
   );
 }
 
-/** One label + value inside an opened record. A grid of these reads far faster
- *  than the run-on "a · b · c · d" line it replaces. */
-/** One field inside an inline edit form. The forms own their own state, so a
- *  half-typed edit is never sent and Cancel really does discard. */
 export function EditField({ label, span, children }: { label: string; span?: boolean; children: React.ReactNode }) {
   return (
     <div className={span ? "col-span-2" : undefined}>
@@ -1211,7 +1111,6 @@ export function Detail({ label, value }: { label: string; value: React.ReactNode
 const SEVERITY_TONE: Record<BreakdownView["severity"], Tone> = { MINOR: "info", MAJOR: "warn", CRITICAL: "crit" };
 const BREAKDOWN_STATUS_LABEL: Record<BreakdownView["status"], string> = { OPEN: "Open", TOWING: "Towing", IN_WORKSHOP: "In workshop", RESOLVED: "Resolved" };
 
-/** Breakdown & incident cases — report a new one, advance status / resolve. */
 export function BreakdownSection({ vehicleId, breakdowns, onChanged }: { vehicleId: string; breakdowns: BreakdownView[]; onChanged: () => void }) {
   const [adding, setAdding] = useState(false);
   const [faultType, setFaultType] = useState("");
@@ -1234,8 +1133,6 @@ export function BreakdownSection({ vehicleId, breakdowns, onChanged }: { vehicle
     } catch (e) { setErr(apiErrText(e)); } finally { setBusy(false); }
   };
 
-  /* No render on a refusal, so this CONTROLLED select keeps the picked option:
-     the row reads "Resolved" while the lorry is still grounded. */
   const setStatus = async (id: string, status: BreakdownView["status"]) => {
     setErr(null);
     const patch: Record<string, unknown> = { status };
@@ -1246,7 +1143,6 @@ export function BreakdownSection({ vehicleId, breakdowns, onChanged }: { vehicle
 
   return (
     <div className="space-y-2">
-      {/* Section-level: a refused STATUS change has no form to sit under. */}
       {err && !adding && <div className="rounded-md border border-err/25 bg-err/10 px-3 py-2 text-[11px] text-err">{err}</div>}
       {impact && (
         <div className="rounded-md border border-err/25 bg-err/10 px-3 py-2 text-[11.5px] text-err">
@@ -1267,7 +1163,6 @@ export function BreakdownSection({ vehicleId, breakdowns, onChanged }: { vehicle
           subtitle={[BREAKDOWN_STATUS_LABEL[b.status], b.stillDrivable ? "still drivable" : "not drivable",
             b.downtimeHours != null ? `downtime ${fmtDowntime(b.downtimeHours)}` : null].filter(Boolean).join(" · ")}
           when={fmtDateTime(b.occurredAt)}
-          /* An unresolved case is the one you opened the page for. */
           defaultOpen={b.status !== "RESOLVED"}
         >
           <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-[11px] sm:grid-cols-3">
@@ -1296,10 +1191,6 @@ export function BreakdownSection({ vehicleId, breakdowns, onChanged }: { vehicle
                 ))}
               </select>
             )}
-            {/* Owner, 2026-08-03: "这些数据我要怎么去编辑呢? 所有的内容都是可以
-                编辑并保存的吗?". PATCH /breakdowns/:id has accepted every one of
-                these fields since Phase 3; only the status dropdown was wired,
-                so a typo in the fault was permanent. */}
             <BreakdownEdit b={b} onChanged={onChanged} />
           </div>
         </RecordCard>
@@ -1344,24 +1235,15 @@ export function BreakdownSection({ vehicleId, breakdowns, onChanged }: { vehicle
   );
 }
 
-/** Maintenance work orders — the state-machine stepper + parts table. */
 export function WorkOrdersSection({ vehicleId, plate, workOrders, breakdowns = [], onChanged }: { vehicleId: string; plate: string | null; workOrders: WorkOrderView[]; breakdowns?: BreakdownView[]; onChanged: () => void }) {
   const [adding, setAdding] = useState(false);
-  /* Importing a document is the OTHER way to open a work order, not a mode of
-     the manual form — the two share nothing but the outcome. */
   const [importing, setImporting] = useState(false);
   const [problem, setProblem] = useState("");
   const [workshop, setWorkshop] = useState("");
-  /* The case this repair came FROM. lorry_work_orders.breakdown_case_id has
-     existed since mig 0204 and the create route has always accepted it — no UI
-     ever wrote it, so every repair and the breakdown that caused it were two
-     unrelated rows. Owner: "它不是应该跟我们的 breakdown 还有 incident 有串联吗?" */
   const [caseId, setCaseId] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
-  // Only cases still open are offered. Attaching a repair to a case that was
-  // resolved weeks ago is almost always a mis-click, not a late link.
   const openCases = breakdowns.filter((b) => b.status !== "RESOLVED");
 
   const create = async () => {
@@ -1424,9 +1306,6 @@ export function WorkOrdersSection({ vehicleId, plate, workOrders, breakdowns = [
       ) : !importing && (
         <div className="flex flex-wrap gap-2">
           <Button variant="secondary" onClick={() => setAdding(true)}>New work order</Button>
-          {/* Scan it or type it — the same editor either way, so the fields mig
-              0241 added (workshop, document number, advisor, per-line UOM and
-              discount) are reachable without an OCR-able document. */}
           <Button variant="secondary" onClick={() => setImporting(true)}>
             <FileUp size={14} /> Workshop quotation or invoice
           </Button>
@@ -1436,8 +1315,6 @@ export function WorkOrdersSection({ vehicleId, plate, workOrders, breakdowns = [
   );
 }
 
-/** Edit the facts of a breakdown case. Every field here is one the PATCH route
- *  has always accepted; the screen only ever wired the status dropdown. */
 function BreakdownEdit({ b, onChanged }: { b: BreakdownView; onChanged: () => void }) {
   const [open, setOpen] = useState(false);
   const [faultType, setFaultType] = useState(b.faultType ?? "");
@@ -1503,8 +1380,6 @@ function BreakdownEdit({ b, onChanged }: { b: BreakdownView; onChanged: () => vo
           <input className={FIELD_CLS} value={description} onChange={(e) => setDescription(e.target.value)} />
         </EditField>
       </div>
-      {/* Severity is not cosmetic: CRITICAL + unresolved is what grounds the
-          lorry, so changing it here can put a lorry back on the road. */}
       <p className="mt-2 text-[10.5px] text-ink-muted">
         A CRITICAL case that is not resolved grounds the lorry, so severity changes what dispatch can use.
       </p>
@@ -1621,8 +1496,6 @@ function WorkOrderCard({ wo, cause, onChanged }: { wo: WorkOrderView; cause?: Br
   const [pName, setPName] = useState("");
   const [pQty, setPQty] = useState("1");
   const [pPrice, setPPrice] = useState("");
-  /* Every write below refused in silence: the refetch runs only on the success
-     path, so a refusal reads as "the button does nothing". */
   const [err, setErr] = useState<string | null>(null);
 
   const transition = async (to: WorkOrderState) => {
@@ -1644,9 +1517,6 @@ function WorkOrderCard({ wo, cause, onChanged }: { wo: WorkOrderView; cause?: Br
     catch (e) { setErr(apiErrText(e)); } finally { setBusy(false); }
   };
 
-  /* Closed, a work order has to answer: which one, how far along, what it was
-     for, whose incident, and how much. Owner, 2026-08-03: "工单页面需要清晰指示
-     它对应的是哪一个 Breakdown 编号，以及具体维修了什么东西". */
   const partCount = wo.parts?.length ?? 0;
   return (
     <RecordCard
@@ -1663,7 +1533,6 @@ function WorkOrderCard({ wo, cause, onChanged }: { wo: WorkOrderView; cause?: Br
       defaultOpen={wo.open}
     >
       {err && <div className="mt-2 rounded-md border border-err/25 bg-err/10 px-2.5 py-1.5 text-[11px] text-err">{err}</div>}
-      {/* Stepper */}
       <div className="mt-2 flex flex-wrap items-center gap-1">
         {WORK_ORDER_STATES.map((s, i) => {
           const idx = WORK_ORDER_STATES.indexOf(wo.status);
@@ -1693,7 +1562,6 @@ function WorkOrderCard({ wo, cause, onChanged }: { wo: WorkOrderView; cause?: Br
         {wo.actualComplete && <span>Done {fmtDateTime(wo.actualComplete)}</span>}
         {wo.warrantyUntil && <span>Warranty to {wo.warrantyUntil}</span>}
       </div>
-      {/* Parts table */}
       {(wo.photoRefs?.length ?? 0) > 0 && (
         <div className="mt-3">
           <PodPhotoAlbum paths={(wo.photoRefs ?? []).map((_, n) => `/api/fleet-maintenance/work-orders/${wo.id}/photo/${n}`)} fileStem={`WO-${wo.woNo ?? wo.id}`} />
@@ -1735,9 +1603,6 @@ function WorkOrderCard({ wo, cause, onChanged }: { wo: WorkOrderView; cause?: Br
         <div className="mt-2 flex items-center justify-between">
           <span className="flex items-center gap-3">
             <button type="button" onClick={() => setAddingPart(true)} className="text-[10.5px] font-semibold text-primary hover:underline">+ Add part</button>
-            {/* PATCH /work-orders/:id has always accepted the whole header —
-                problem, diagnosis, workshop, their document numbers, advisor,
-                and the four money legs. Nothing on screen sent any of it. */}
             <button type="button" onClick={() => setEditing((v) => !v)} className="text-[10.5px] font-semibold text-primary hover:underline">
               {editing ? "Close" : "Edit details"}
             </button>
@@ -1750,8 +1615,6 @@ function WorkOrderCard({ wo, cause, onChanged }: { wo: WorkOrderView; cause?: Br
   );
 }
 
-/** Tyre & component lifecycle — serial cards with derived km/cost, fit + remove +
- *  event logging. */
 export function ComponentsSection({ vehicleId, currentKm, components, onChanged }: { vehicleId: string; currentKm: number | null; components: ComponentView[]; onChanged: () => void }) {
   const [adding, setAdding] = useState(false);
   const [type, setType] = useState("TYRE");
@@ -1830,7 +1693,6 @@ function ComponentCard({ c, currentKm, onChanged }: { c: ComponentView; currentK
   const [logging, setLogging] = useState(false);
   const [eventType, setEventType] = useState<(typeof EVENT_TYPES)[number]>("ROTATION");
   const [eventNote, setEventNote] = useState("");
-  /* A refused removal left the tyre reading "still fitted", nothing said. */
   const [err, setErr] = useState<string | null>(null);
 
   const remove = async () => {
@@ -1860,7 +1722,6 @@ function ComponentCard({ c, currentKm, onChanged }: { c: ComponentView; currentK
         c.status === "ACTIVE" ? null : "removed",
       ].filter(Boolean).join(" · ")}
       when={c.fittedDate}
-      /* A fitted component is the live one; a removed one is history. */
       defaultOpen={c.status === "ACTIVE"}
     >
       <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-[11px] sm:grid-cols-3">
@@ -1910,12 +1771,6 @@ function ComponentCard({ c, currentKm, onChanged }: { c: ComponentView; currentK
     </RecordCard>
   );
 }
-
-/* ── Compliance attachments (mig 0238) ──────────────────────────────────────
-   The vault used to store a reference NUMBER and nothing else, and the drawer
-   had no way to add anything - owner, 2026-08-01: "为什么我的 Compliance、Road Tax
-   这些都是不能 Upload 的呢？". These two components are the missing half: a real
-   renewal form, and the scans hanging off each renewal. */
 
 const ATTACH_ACCEPT = ".pdf,.jpg,.jpeg,.png,.webp,.heic";
 
@@ -1987,7 +1842,6 @@ export function AddRenewalForm({ lorryId, docType, onSaved }: {
     setBusy(true);
     setErr(null);
     try {
-      /* Renewing APPENDS a row; the prior one survives as history (mig 0202). */
       const created = await api.post<{ id: string }>(
         `/api/fleet-maintenance/vehicles/${lorryId}/compliance`,
         {
@@ -2000,9 +1854,6 @@ export function AddRenewalForm({ lorryId, docType, onSaved }: {
           ...(docType === "PUSPAKOM" ? { result: result || null, reinspectionDeadline: reinspect || null } : {}),
         },
       );
-      /* Files go up one at a time against the row that now exists. A failed
-         upload leaves the renewal itself recorded - losing the dates because a
-         scan failed would be the worse outcome. */
       for (const f of files) {
         const ext = (f.name.split(".").pop() || "").toLowerCase();
         const qs = `?ext=${encodeURIComponent(ext)}&name=${encodeURIComponent(f.name)}`;
@@ -2080,8 +1931,6 @@ function RenewalField({ label, children }: { label: string; children: React.Reac
   );
 }
 
-/* The box (mig 0209) as one label: dimensions when they are on file, otherwise
-   the hand-entered capacity, otherwise nothing rather than "null m3". */
 export function boxLabel(v: { lengthFt?: number | null; widthFt?: number | null; heightFt?: number | null; capacityM3?: number | null }): string | null {
   if (v.lengthFt && v.widthFt && v.heightFt) {
     const m3 = v.capacityM3 != null ? ` (${v.capacityM3} m3)` : "";
@@ -2090,10 +1939,6 @@ export function boxLabel(v: { lengthFt?: number | null; widthFt?: number | null;
   return v.capacityM3 != null ? `${v.capacityM3} m3` : null;
 }
 
-/* Owner, 2026-08-01: an IN-HOUSE lorry must carry its road tax and the rest.
-   This states the gap instead of enforcing it - a hard requirement would block
-   editing the very rows that are incomplete, and the fleet has plenty of those
-   today. An outsourced lorry is the carrier's paperwork, so it is not counted. */
 const REQUIRED_FOR_INHOUSE: DocType[] = ["ROAD_TAX", "INSURANCE", "PUSPAKOM"];
 
 export function MissingComplianceNote({ vehicle, compliance }: {

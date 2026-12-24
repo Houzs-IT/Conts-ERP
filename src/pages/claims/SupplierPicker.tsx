@@ -8,8 +8,6 @@ import { cx } from '../../lib/design-tokens';
 
 export type Supplier = { id: string; code: string; name: string };
 
-/** Every supplier of the company in a table to search, with "Not on the list" first when the payee may be typed.
- *  `optional` (a Claim to Me: the shop may be any): "No supplier" first while one is chosen, to clear it. */
 export function SupplierPicker({ value, onChange, allowNotListed, optional = false }: {
   value: Supplier | null; onChange: (s: Supplier | null) => void; allowNotListed: boolean; optional?: boolean;
 }) {

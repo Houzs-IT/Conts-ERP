@@ -28,6 +28,5 @@ const MILLISECONDS_PER_DAY = 86_400_000;
 
 export const dayAfter = (day: string): string => new Date(Date.parse(`${day}T00:00:00Z`) + MILLISECONDS_PER_DAY).toISOString().slice(0, 10);
 
-/** A dated row strictly inside a price window would be lost when the old price comes back, so such a window is refused. */
 export const hasChangeInside = (effectiveFroms: string[], startDay: string, backOn: string): boolean =>
   effectiveFroms.some(day => day > startDay && day < backOn);

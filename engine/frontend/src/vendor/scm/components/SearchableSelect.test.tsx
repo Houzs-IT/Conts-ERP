@@ -2,12 +2,6 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, test, vi } from "vitest";
 import { SearchableSelect, nextOptionWindow } from "./SearchableSelect";
 
-// Unmount is handled by the global afterEach(cleanup) in src/test-setup.ts.
-// This file must NOT clear document.body by hand: the menu is portalled to
-// body, and racing innerHTML="" against RTL's own node removal throws
-// NotFoundError once auto-cleanup is registered.
-
-// A product-catalogue-sized list — the case that made this windowing necessary.
 const many = Array.from({ length: 360 }, (_, i) => ({
   value: `P${i}`,
   label: `Product ${i}`,
@@ -17,14 +11,11 @@ function openMenu() {
   fireEvent.focus(screen.getByRole("textbox"));
 }
 
-/** The portalled <ul> is the only list in the document. */
 function menu(): HTMLElement {
   return document.querySelector("ul") as HTMLElement;
 }
 
 function renderedOptions(): HTMLElement[] {
-  // The footer <li> carries no value; option rows are the ones with text
-  // matching an option label.
   return Array.from(menu().querySelectorAll("li")).filter((li) =>
     /^Product \d+$/.test(li.textContent ?? ""),
   ) as HTMLElement[];
@@ -55,7 +46,6 @@ describe("SearchableSelect windowing", () => {
   test("opening a 360-option picker renders ONE page, not the whole list", () => {
     render(<SearchableSelect value="" onChange={() => {}} options={many} />);
     openMenu();
-    // The regression this guards: all 360 <li> built into a 280px box.
     expect(renderedOptions()).toHaveLength(60);
   });
 
@@ -69,7 +59,6 @@ describe("SearchableSelect windowing", () => {
     render(<SearchableSelect value="" onChange={() => {}} options={many} />);
     openMenu();
     const ul = menu();
-    // jsdom reports 0 for layout; describe a list scrolled to its end.
     Object.defineProperty(ul, "scrollHeight", { value: 2000, configurable: true });
     Object.defineProperty(ul, "clientHeight", { value: 280, configurable: true });
     Object.defineProperty(ul, "scrollTop", { value: 1720, configurable: true });
@@ -86,8 +75,6 @@ describe("SearchableSelect windowing", () => {
   });
 
   test("FILTERING still runs over the full list, not the rendered page", () => {
-    // Product 359 is far past the first page. If filtering were applied to the
-    // slice, this would find nothing — the bug that windowing must not cause.
     render(<SearchableSelect value="" onChange={() => {}} options={many} />);
     openMenu();
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Product 359" } });
@@ -104,7 +91,6 @@ describe("SearchableSelect windowing", () => {
     fireEvent.scroll(ul);
     expect(renderedOptions()).toHaveLength(120);
 
-    // "Product" matches all 360; without the rewind this would still show 120.
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Product" } });
     expect(renderedOptions()).toHaveLength(60);
   });

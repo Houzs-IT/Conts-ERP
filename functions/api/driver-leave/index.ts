@@ -9,7 +9,6 @@ const LIST_SQL = `
   SELECT l.id, l.driver_id, l.start_date, l.end_date, l.reason, d.driver_code, d.name AS driver_name
   FROM driver_leave l JOIN drivers d ON d.id = l.driver_id`;
 
-/** GET /api/driver-leave?driverId=&from=&to= — overlapping leave, newest first. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -25,7 +24,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   return json({ generatedAt: nowIso(), data: rows.map(toDriverLeavePayload) });
 };
 
-/** POST /api/driver-leave { driverId, startDate, endDate, reason? } */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

@@ -1,8 +1,3 @@
-// Accounting phase 1 — the hooks the vendored accounting-queries slice does
-// not carry (that file is a verbatim vendor copy; module-owned additions live
-// here instead): chart management, manual-JV reversal, and the layer-1
-// control-account self-check.
-
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { authedFetch } from '../../vendor/scm/lib/authed-fetch';
 import { writeFailedAs } from '../../vendor/scm/lib/mutation-error';
@@ -45,10 +40,6 @@ export const useReverseJournalEntry = () => {
   });
 };
 
-/** A manual journal edited in one step (owner 2026-09-15: 我无法 edit). A
-    posted entry comes back under a NEW number with `replaced` naming the old
-    one and the contra that reversed it; a draft is rewritten in place and
-    `replaced` is null. */
 export type JournalEntryEdited = {
   journalEntry: JournalEntry;
   lineCount: number;
@@ -70,8 +61,6 @@ export const useEditJournalEntry = () => {
   });
 };
 
-/** The Journal page grouped per entry (docs/bugs/0935): every entry of the
-    period with its lines in order and the references the GL page prints. */
 export type JournalLineLite = { line_no: number; account_code: string; debit_sen: number; credit_sen: number; party_name: string | null; notes: string | null };
 export type JournalEntryGrouped = JournalEntry & {
   journal_class: string;
@@ -128,24 +117,15 @@ export type ControlCheckRow =
   | { role: string; accountCode: string; glBalanceSen: number; driftDocs: ControlDrift[]; foreignLines: ControlForeign[]; ok: boolean }
   | { role: string; accountCode: string; error: string };
 
-/** Money recorded on a document that never reached the ledger (acc/payments'
-    unbookedPayments). `since` is the derived boundary — the first day this
-    company ever booked one — and null means there is no period to check. */
 export type UnbookedPayments = {
   since: string | null;
   rows: Array<{ source: 'SOPAY' | 'SIPAY'; id: string; docNo: string; paidOn: string; amountSen: number; method: string }>;
   totalSen: number;
   ok: boolean;
-  /** Only when the check itself could not run. */
   error?: string;
-  /** When NOTHING has ever booked (since = null): what the payment tables hold
-      anyway — the money the hook should have moved (docs/bugs/0652). */
   neverBooked?: { count: number; totalSen: number; firstPaidOn: string | null; lastPaidOn: string | null };
 };
 
-/** The Self-check card's "Why?" — the backfill endpoint in dry-run mode: each
-    unbooked payment through the gate's own checks, verdict and reason back,
-    nothing written (docs/bugs/0652). */
 export type PaymentDryRunRow = { id: string; docNo: string; paidOn: string; method: string; amountSen: number; status: string; reason?: string };
 export type PaymentDryRun = {
   ok: boolean; dryRun: boolean; scanned: number; posted: number; wouldPost: number; skipped: number;
@@ -177,19 +157,11 @@ export type PaymentDriftRow = {
 };
 export type PaymentDrift = {
   rows: PaymentDriftRow[];
-  /** How many active payment entries were read — a clean answer over zero
-      entries is a different statement from a clean answer over 4,000. */
   scanned: number;
   ok: boolean;
-  /** Only when the check itself could not run. */
   error?: string;
 };
 
-/** The Finance report of every payment action made on the correction right
-    (docs/bugs/0785; widened to adds, deletes and proof attaches by a role
-    holding the right, docs/bugs/0888): a filtered read of the SO audit log,
-    one row per action, with the reason typed at the time, who first recorded
-    the payment, and what it did to the ledger. */
 export type PaymentCorrectionRow = {
   id: string;
   at: string;
@@ -201,14 +173,9 @@ export type PaymentCorrectionRow = {
   amountFromSen: number | null;
   amountToSen: number | null;
   reason: string;
-  /** No reason because the row predates the rule (owner 2026-09-14: 规则之前). */
   beforeRule: boolean;
-  /** Who FIRST recorded the payment this row concerns, and when (ISO); null
-      when it could not be read — never a guess. */
   recordedBy: string | null;
   recordedOn: string | null;
-  /** The entry that was voided, the contra that voided it, the entry booked
-      in its place — any null when that part did not happen. */
   originalJeNo: string | null;
   contraJeNo: string | null;
   jeNo: string | null;
@@ -229,8 +196,6 @@ export const usePaymentCorrections = (month: string) => useQuery({
   retryDelay: 800,
 });
 
-/** Book a sales invoice the ledger does not have: the posting its issue tried, run again. A refusal carries the server's
-    own reason (the Self-check card prints it). */
 export type InvoiceBooked = { ok: boolean; jeNo?: string; message?: string };
 export const useBookSalesInvoice = () => {
   const qc = useQueryClient();
@@ -325,18 +290,15 @@ export type ItemGroup = {
   code: string;
   name: string;
   isActive: boolean;
-  /** companyId → the four accounts; a missing key means UNBOUND there. */
   bindings: Record<string, ItemGroupBinding>;
 };
 
-/** A sub-category's own accounts for one company (renovation revenue, spec 2.4); null = that side uses the group's. */
 export type SubCategoryBinding = { salesAccount: string | null; purchaseAccount: string | null };
 
 export type ItemSubCategory = {
   code: string;
   label: string;
   groupCode: string;
-  /** companyId → its own accounts; a missing key means both sides use the group's. */
   bindings: Record<string, SubCategoryBinding>;
 };
 
@@ -392,8 +354,6 @@ export const usePatchItemGroup = () => {
   });
 };
 
-/* ── Month-end stock close (GL redesign item 4) — run log + manual run. ──── */
-
 export type StockCloseRun = {
   month: string;
   ran_at: string;
@@ -428,10 +388,6 @@ export const useRunStockClose = () => {
   });
 };
 
-/* ── Voucher numbering (GL redesign item 8a) — per-bank letters + width. ── */
-
-/* fixedCash marks the drawer: its letter is C on both papers (CPV / COR),
-   minted straight off roles.CASH — shown, never editable, never PUT. */
 export type NumberingAccount = { accountCode: string; accountName: string; letter: string | null; fixedCash?: boolean };
 
 export const useVoucherNumbering = () => useQuery({

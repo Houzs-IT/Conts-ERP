@@ -1,51 +1,25 @@
-// ----------------------------------------------------------------------------
-// doc-files — ONE home for a money document's EVIDENCE: the files it keeps
-// beside itself (a voucher's scanned bill, an AP invoice's supplier bill).
-//
-// Born 2026-09-06 when the AP invoice wanted what the PV already had (owner:
-// 附件也一起做). routes/pv-files.ts (2026-09-03) was the only copy; a second
-// document meant a second MIME allowlist, size cap, key layout and four
-// handlers — so the copy became this factory. What differs per document is
-// the spec: the index table and its FK column, the R2 key prefix, who may
-// write, how the document loads, and the two refusals — a CLOSED document
-// takes no more evidence, a LOCKED one keeps what it has.
-//
-// Bytes live in the SLIPS R2 bucket (the one binding that exists — see
-// slips.ts's history) under <keyPrefix>/<company>/<doc>/<uuid>.<ext>; the
-// index row's sort_no = attach order = print order. Reading rides the
-// document's own guard; upload and delete take the spec's write keys.
-// ----------------------------------------------------------------------------
-
 import { hasHouzsPerm } from './houzs-perms';
 import { requireActiveCompanyId, scopeToCompany } from './companyScope';
 import type { PdfAttachment } from './pdf-attach';
 
 type Row = Record<string, any>;
 
-/* The scan reader's own inputs plus PDF — one bill, one document, one truth. */
 export const DOC_FILE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']);
-export const MAX_DOC_FILE_BYTES = 20 * 1024 * 1024; // the scan pipeline's own per-file cap
+export const MAX_DOC_FILE_BYTES = 20 * 1024 * 1024;
 
 const EXT: Record<string, string> = {
   'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'application/pdf': 'pdf',
 };
 
-/** What a spec's loader hands back: the document's id and the two states the
-    handlers refuse on — `closed` takes no more evidence (cancelled), `locked`
-    keeps what it has (checked / posted). */
 export type DocForFiles = { id: string; closed: boolean; locked: boolean };
 
 export type DocFilesSpec = {
-  /** The index table (in scm) and the column that names the document. */
   table: string;
   fkColumn: string;
-  /** R2 key layout: <keyPrefix>/<company>/<doc>/<uuid>.<ext>. */
   keyPrefix: string;
-  /** Upload and delete need one of these; reading rides the document. */
   writePerms: readonly string[];
   /** The document under the active company — 404 when it is not there. */
   load: (c: any) => Promise<{ doc: DocForFiles } | { resp: Response }>;
-  /** The refusals, worded for THIS document. */
   closedRefusal: { error: string; message: string };
   lockedRefusal: { error: string; message: string };
 };
@@ -160,7 +134,6 @@ export function makeDocFileHandlers(spec: DocFilesSpec) {
     if (!bucket) return noBucket(c);
     const found = await spec.load(c);
     if ('resp' in found) return found.resp;
-    /* Evidence locks with the document: checked 的人就不可以改了. */
     if (found.doc.locked) return c.json(spec.lockedRefusal, 409);
     const sb = c.get('supabase');
     const { data: row, error } = await scopeToCompany(
@@ -175,8 +148,6 @@ export function makeDocFileHandlers(spec: DocFilesSpec) {
     return c.json({ ok: true });
   };
 
-  /* PUT /:id/files/order { fileIds } — the files in the order they print (finance, 7 Dec 2026: the print follows the
-     Files card, so the card can be put in order). Every file of the document, each once; the same lock as remove. */
   const reorder = async (c: Parameters<typeof remove>[0]): Promise<Response> => {
     if (!canWrite(c)) return noPerm(c);
     const found = await spec.load(c);
@@ -207,13 +178,6 @@ export function makeDocFileHandlers(spec: DocFilesSpec) {
   return { upload, list, stream, remove, reorder };
 }
 
-/**
- * A document's stored files as print attachments, sort order. A row whose R2
- * object is gone becomes a notice page (the index said it existed; paper must
- * say it didn't print). `label` prefixes each file's name so the notice page
- * can say WHICH document's file it was — the bundle prints a voucher's own
- * files unlabelled and the bills it pays under their invoice number.
- */
 export async function loadDocAttachments(
   c: any,
   bucket: Pick<Bucket, 'get'>,

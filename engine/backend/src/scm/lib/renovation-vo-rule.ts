@@ -22,10 +22,8 @@
 
 import type { AmendmentLane, LaneSplit } from '../shared/amendment-lane';
 
-/** Conts runs this copy of the engine; Houzs's rule is the `false` side. */
 export const CONFIRMED_SO_CHANGES_BY_VO = true;
 
-/** True when a confirmed (not Draft, not Cancelled) sales order may only change through a VO. */
 export function soVoLocked(header: { status?: string | null } | null | undefined): boolean {
   if (!CONFIRMED_SO_CHANGES_BY_VO || !header) return false;
   const status = String(header.status ?? '').toUpperCase();
@@ -39,25 +37,16 @@ export const SO_VO_LOCKED_RESPONSE = {
   message: 'This sales order is confirmed, so its lines can only change through a VO. Press "New VO" to record the change.',
 } as const;
 
-/** Under the rule a VO needs no second person: each half applies as soon as it is raised. */
 export function voAppliesOnRaise(): boolean {
   return CONFIRMED_SO_CHANGES_BY_VO;
 }
 
-// In Conts a PO amendment, like a VO, needs no approver.
 export function poAmendmentAppliesOnRaise(): boolean {
   return CONFIRMED_SO_CHANGES_BY_VO;
 }
 
 const LANE_ORDER: AmendmentLane[] = ['LINES', 'PRICE', 'DELIVERY'];
 
-/**
- * One VO per submission. Houzs splits a request per approving desk (product lines to
- * Purchasing, delivery to Logistics); with no approver there is nothing to split for, and
- * a split would show the client one change as two VOs. Everything moves into the first lane
- * present (LINES before PRICE before DELIVERY), so a product change keeps the PO follow-up
- * that the LINES lane carries.
- */
 export function mergeLanesForVo<L>(split: LaneSplit<L>): LaneSplit<L> {
   if (!CONFIRMED_SO_CHANGES_BY_VO || split.lanes.length <= 1) return split;
   const target = LANE_ORDER.find((l) => split.lanes.includes(l)) ?? split.lanes[0];

@@ -1,4 +1,3 @@
-// Text files found by content, mail and calendar files (review of #1718): ./text-files.ts.
 import { describe, expect, it } from "vitest";
 import { LINK_WITHHELD, withholdSigninLinks } from "./access";
 import { filePart, withoutSigninLinks } from "./file-parts";
@@ -10,7 +9,6 @@ const LINK = `${SITE}/invite/${TOKEN}`;
 const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
 const utf8 = (b: Uint8Array): string => new TextDecoder().decode(b);
 
-/** The scrubbed bytes as one character per byte (mail and Latin-1 are compared byte for byte). */
 function scrub(bytes: Uint8Array, mime = "application/octet-stream", name = "zztest.bin"): string {
   const r = withoutSigninLinks(bytes, mime, name);
   if (typeof r === "string") throw new Error(r);
@@ -81,7 +79,6 @@ describe("text found by content", () => {
     expect(withoutSigninLinks(bytes, "", "zztest")).toBe("binary-link");
     const clean = new Uint8Array([0, ...enc(" ZZTEST notes "), 0, 7]);
     expect(withoutSigninLinks(clean, "application/octet-stream", "zztest.bin")).toBe(clean);
-    // An ASCII signature (GIF8...) counts only with bytes that are not text after it.
     expect(scrub(enc(`GIF89a ${LINK}`), "application/octet-stream", "zztest.dat")).toBe(`GIF89a ${LINK_WITHHELD}`);
   });
 
@@ -251,7 +248,6 @@ describe("review of #1721", () => {
     expect(withholdSigninLinks(JSON.stringify({ note: "Scan here:\n/d/ZZTESTtok01\tand\t/c/ZZTESTcal01" }))).toBe(`{"note":"Scan here:\\n${LINK_WITHHELD}\\tand\\t${LINK_WITHHELD}"}`);
     const ics = `BEGIN:VCALENDAR\r\nDESCRIPTION:Scan here:\\n/d/ZZTESTtok01\r\nEND:VCALENDAR\r\n`;
     expect(scrub(enc(ics), "text/calendar", "zztest.ics")).toContain(`Scan here:\\n${LINK_WITHHELD}\r\n`);
-    // A word that merely ends in n, r or t still glues: "plan/d/1" is not a link.
     expect(withholdSigninLinks("plan/d/1 and part/c/2")).toBe("plan/d/1 and part/c/2");
   });
 });
@@ -550,7 +546,6 @@ describe("follow-up to #1721", () => {
     expect(withholdSigninLinks(`${around} go ${SITE}/in\u200bvite/${TOKEN} ${around}`)).toBe(`${around} go ${LINK_WITHHELD} ${around}`);
     expect(withholdSigninLinks("x\\57invite\\57abc rest")).toMatch(/ rest$/);
     expect(withholdSigninLinks(`${SITE}\\57invite\\57${TOKEN}\\2f rest`)).toBe(`${LINK_WITHHELD} rest`);
-    // Joined only across the CSS space: the joined word goes.
     expect(withholdSigninLinks(`go ${SITE}\\2f invite\\2f ${TOKEN} rest`)).toBe(`go ${LINK_WITHHELD} rest`);
     expect(withholdSigninLinks(`\ufeffgo ${SITE}/in\u200evite/${TOKEN}`)).toBe(`\ufeffgo ${LINK_WITHHELD}`);
   });

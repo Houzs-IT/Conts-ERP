@@ -1,6 +1,3 @@
-// node --test src/lib/mcpScreens.test.mjs. AI Connector screen map (owner, 27 Nov 2026): every router page explained,
-// explain_screen (from a URL or screenshot labels), where_is, and the ?highlight= matcher (functions/_lib/mcpScreens.ts,
-// src/lib/highlightMatch.ts). Honesty first: every path is in the router and every label is in the frontend.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -18,8 +15,6 @@ const ORIGIN = 'https://erp.example';
 const yes = { gate: async () => true, level: async () => 'full' };
 const no = { gate: async () => false, level: async () => 'none' };
 
-/** Router pages that render a screen: App.tsx routes that are not redirects / placeholders, plus the supply chain
- *  menu addresses (scmEngine.ts ENGINE_PATH and the ledger screens). */
 function pagePaths() {
   const out = new Set();
   const app = readFileSync(`${ROOT}/src/App.tsx`, 'utf8');
@@ -94,13 +89,11 @@ test('explain_screen canDo follows the ERP access; links carry ?highlight=', asy
   const denied = await S.explainScreen({ path: '/reservations/bookings' }, ORIGIN, no);
   assert.equal(denied.value.screen.canOpen, false);
   assert.ok(denied.value.screen.actions.every(x => x.canDo === false));
-  // Can open the page (Reservations at view) but not write: the write buttons are canDo false.
   const viewOnly = { gate: async (m) => m === 'GET', level: async (ar) => (ar === 'reservations' ? 'view' : 'none') };
   const v = await S.explainScreen({ path: '/reservations/bookings' }, ORIGIN, viewOnly);
   assert.equal(v.value.screen.canOpen, true);
   assert.equal(v.value.screen.actions.find(x => x.label === 'Create reservation').canDo, false);
   assert.equal(v.value.screen.actions.find(x => x.label === 'Duplicate').canDo, true);
-  // Engine screens say the button is inside the engine frame.
   assert.ok((await S.explainScreen({ path: '/sales/quotations' }, ORIGIN, yes)).value.screen.engineScreenNote);
 });
 
@@ -110,7 +103,6 @@ test('where_is: payouts, quotation, VO, maintenance job; follows the company', a
   assert.equal((await top('add a maintenance job', 'conts')).link, `${ORIGIN}/operations/maintenance?highlight=Add%20maintenance%20job`);
   assert.match((await top('quotation', 'dream_crafter')).link, /\/sales\/quotations/);
   assert.match((await top('new VO', 'dream_crafter')).link, /\/sales\/(orders|amendments)/);
-  // A The Conts person is not sent to Dream Crafter's quotations.
   const c = await S.whereIs({ thing: 'quotation' }, ORIGIN, yes, 'conts');
   assert.ok(!(c.value.places ?? []).some(p => /quotations/.test(p.link)));
   assert.equal((await S.whereIs({ thing: 'zzqq xyzzy' }, ORIGIN, yes, 'conts')).matched, false);

@@ -1,14 +1,3 @@
-/* The SO list quick-view drawer shows a per-line Stock pill (owner 2026-09-20:
- * its order lines showed only item / qty / amount, no stock status — the same
- * gap the drill-down had in 2026-07-24). The quick view is the TWIN of the
- * SoLinesExpansion drill-down, so it uses the IDENTICAL data path: the detail
- * payload plus GET /:docNo/coverage overlaid, rendered through the ONE shared
- * SoStockPill. This pins BOTH that the column exists and that it renders the
- * coverage-healed verdict, so the two surfaces can never hold two opinions.
- *
- * Mounts the real page and opens the drawer with a row click — the same harness
- * as MfgSalesOrdersListV2.export.test.tsx, data hooks faked.
- */
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -90,8 +79,6 @@ const mount = () =>
 
 const openDrawer = async () => {
   mount();
-  // The list renders a desktop table and a mobile card for the same row, so the
-  // debtor name appears twice; clicking either fires the row's onRowClick.
   fireEvent.click(screen.getAllByText("TAN AH KOW")[0]!);
   const drawer = await screen.findByRole("dialog", { name: new RegExp(`Sales order ${DOC}`) });
   await waitFor(() => within(drawer).getByText("Order lines"));
@@ -124,9 +111,6 @@ describe("SO quick-view drawer: per-line Stock", () => {
   });
 
   it("renders the coverage-healed verdict — the same overlay the drill-down uses", async () => {
-    // The base detail payload defers MRP, so its stored verdict is PENDING;
-    // GET /:docNo/coverage heals it to READY. The drawer must show READY, or it
-    // would disagree with the drill-down and the SO detail page for one order.
     h.detailItems = [
       { id: "L1", item_code: "SOFA A", description: "SOFA A", item_group: "SOFA", qty: 1,
         unit_price_sen: 500000, total_sen: 500000, stock_status: "PENDING", stock_status_effective: "PENDING",

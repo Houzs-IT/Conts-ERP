@@ -27,7 +27,6 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 export interface RentalUnitCosts {
   from: string; to: string;
   rows: Array<{ unitId: string; building: string; unitNumber: string; byAccount: Record<string, number>; totalSen: number;
-    /** The sub-departments that spent on it (SOP 1.1: Cleaning, Maintenance…); the money is counted once, here and there. */
     subDepartments: string[] }>;
   noUnitSen: number;
   noUnitByAccount: Record<string, number>;

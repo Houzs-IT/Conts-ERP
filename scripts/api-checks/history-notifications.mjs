@@ -1,11 +1,3 @@
-// Record history (GET /api/audit by record), in-app notifications (/api/notifications/**), the notices the
-// booking / cleaning / repair handlers send, the calendar block a finished repair gives back, and the scheduled
-// jobs' dry run and real run, end to end against a LOCAL app and its LOCAL database.
-//
-//   BASE=http://127.0.0.1:8793 DB=postgres://postgres:local@127.0.0.1:55433/postgres node scripts/api-checks/history-notifications.mjs
-//
-// The app must run with the SESSION_SECRET in this folder's .dev.vars (sessions are signed with it here). The script adds
-// five test accounts (s3-*) to the local database and refuses any database that is not on this computer.
 import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -22,7 +14,6 @@ if (!['127.0.0.1', 'localhost'].includes(new URL(DB).hostname) || !['127.0.0.1',
 const SECRET = readFileSync(join(root, '.dev.vars'), 'utf8').match(/^SESSION_SECRET="?([^"\r\n]+)"?/m)?.[1];
 if (!SECRET) { console.error('SESSION_SECRET is not in .dev.vars'); process.exit(2); }
 
-// PGlite serves one connection at a time: open, run, close, so the app is never kept waiting.
 async function sql(text, ...args) {
   const db = postgres(DB, { max: 1, prepare: false, fetch_types: false, connection: { search_path: 'pos' } });
   try { return await db.unsafe(text, args); } finally { await db.end({ timeout: 0 }); }
@@ -51,7 +42,6 @@ const check = (name, cond, extra = '') => { cond ? passes++ : fails++; console.l
 const notices = async (who, kind) => (await call(who, 'GET', '/api/notifications?pageSize=100')).json?.data?.filter(n => !kind || n.kind === kind) ?? [];
 const history = async (who, table, id) => call(who, 'GET', `/api/audit?entityTable=${table}&entityId=${encodeURIComponent(id)}&pageSize=50`);
 
-/* ---------- setup ---------- */
 const now = new Date().toISOString();
 for (const [id, email, name, role] of Object.values(U).slice(1)) {
   await sql(`insert into users (id, email, full_name, password_hash, role, must_change_password, created_at, updated_at) values ($1, $2, $3, 'x', $4, 0, $5, $5) on conflict (id) do update set is_active = 1, role = excluded.role, full_name = excluded.full_name`, id, email, name, role, now);
@@ -61,11 +51,9 @@ await sql(`update user_notifications set read_at = $1 where user_id like 's3-%' 
 const [unit] = await sql(`select u.id, u.unit_number, p.name from units u join properties p on p.id = u.property_id where u.parent_unit_id is null order by u.id limit 1`);
 check('setup: a unit to work on', !!unit, 'no unit');
 
-// Dates far ahead and unique to this run, so nothing clashes with the imported bookings or a previous run.
 const base = new Date(Date.UTC(2031, 0, 1) + Math.floor(Math.random() * 3000) * 864e5);
 const day = (n) => new Date(base.getTime() + n * 864e5).toISOString().slice(0, 10);
 
-/* ---------- notifications endpoints ---------- */
 let r = await call('opsMgr', 'GET', '/api/notifications/count');
 check('count: answers for a signed-in person', r.status === 200 && typeof r.json.unread === 'number', r.text);
 const before = r.json?.unread ?? 0;
@@ -74,7 +62,6 @@ check('list: own notices with total and unread', r.status === 200 && Array.isArr
 r = await fetch(BASE + '/api/notifications/count'); check('count: signed out is 401', r.status === 401, r.status);
 r = await call('opsMgr', 'PATCH', '/api/notifications', { ids: 'x' }); check('mark read: bad body is 422', r.status === 422, r.text);
 
-/* ---------- bookings ---------- */
 r = await call('management', 'POST', '/api/reservations', { unitId: unit.id, checkIn: day(0), checkOut: day(3), channel: 'direct', guest: { fullName: 'S3 History Guest' }, grossBookingValue: 45000 });
 check('booking created', r.status === 201, r.text);
 const bookingId = r.json?.id;
@@ -110,7 +97,6 @@ r = await call('management', 'PATCH', `/api/reservations/${bookingId}`, { state:
 check('booking cancelled', r.status === 200, r.text);
 check('cancellation: operations told', (await notices('opsMgr', 'booking.cancelled')).some(x => x.entityId === bookingId));
 
-/* ---------- who may read which history ---------- */
 r = await history('hk', 'reservations', bookingId); check('housekeeper cannot read a booking history (403)', r.status === 403, r.text);
 r = await history('fin', 'reservations', bookingId); check('finance can read a booking history', r.status === 200, r.text);
 const [stmt] = await sql(`select id from owner_statements limit 1`);
@@ -120,7 +106,6 @@ r = await call('ops', 'GET', '/api/audit'); check('the whole trail stays managem
 r = await call('ops', 'GET', `/api/audit?entityTable=units&entityId=${unit.id}&also=owner_contracts:x`);
 check('a record the role may not see is left out of "also", not refused', r.status === 200, r.text);
 
-/* ---------- unit edits show field by field ---------- */
 const [u0] = await sql(`select listing_name from units where id = $1`, unit.id);
 const label = `S3 listing ${Date.now()}`;
 r = await call('management', 'PATCH', `/api/units/${unit.id}`, { listingName: label });
@@ -130,7 +115,6 @@ const ue = r.json?.data?.find(e => e.action === 'unit.update');
 check('unit history: the changed field only, old -> new', !!ue && ue.after.listingName === label && ue.before.listingName === (u0.listing_name ?? null) && !('unitNumber' in ue.after), JSON.stringify(ue));
 await call('management', 'PATCH', `/api/units/${unit.id}`, { listingName: u0.listing_name ?? '' });
 
-/* ---------- cleaning ---------- */
 r = await call('opsMgr', 'POST', '/api/housekeeping/tasks', { unitId: unit.id, date: day(5), kind: 'turnover', scheduledFor: '11:00', dueAt: '15:00' });
 check('clean created', r.status === 201, r.text);
 const taskId = r.json?.id;
@@ -143,7 +127,6 @@ r = await history('hk', 'tasks', 'not-theirs'); check("housekeeper cannot read s
 r = await call('management', 'GET', `/api/audit?entityTable=tasks&entityId=${taskId}`);
 check('history names people, not ids', r.json?.names?.['s3-cleaner'] === 'S3 Housekeeper', JSON.stringify(r.json?.names));
 
-/* ---------- repairs and the calendar block ---------- */
 r = await call('ops', 'POST', '/api/maintenance/issues', { unitId: unit.id, title: `S3 leak ${Date.now()}`, category: 'plumbing', urgency: 'urgent' });
 check('repair reported', r.status === 201, r.text);
 const issueId = r.json?.id;
@@ -177,7 +160,6 @@ check('job done: operations told', (await notices('opsMgr', 'maintenance.done'))
 r = await history('management', 'maintenance_issues', issueId);
 check('job history: reported, assigned, visit, closed, nights given back', ['maintenance.create', 'maintenance.assign', 'maintenance.window_add', 'maintenance.complete', 'maintenance.block_released'].every(a => r.json.data.some(e => e.action === a)), r.json?.data?.map(e => e.action).join());
 
-/* ---------- scheduled jobs ---------- */
 await sql(`update tasks set due_at = $1, state = 'assigned' where id = $2`, new Date(Date.now() - 2 * 3600e3).toISOString(), taskId);
 let run = spawnSync(process.execPath, [join(root, 'scripts/cron-dry-run.mjs'), `--db=${DB}`], { encoding: 'utf8' });
 check('cron dry run: every job reports, nothing written', run.status === 0 && /\[overdue-sweep\] Would mark/.test(run.stdout) && /\[daily-digest\] Would send/.test(run.stdout), run.stdout + run.stderr);
@@ -193,7 +175,6 @@ check('overdue: a second run does not tell anyone twice', (await notices('hk', '
 run = spawnSync(process.execPath, [join(root, 'scripts/cron-dry-run.mjs'), `--db=${DB}`, '--apply', '--job=daily-digest'], { encoding: 'utf8' });
 check('daily digest reaches operations once a day', run.status === 0 && (await notices('opsMgr', 'digest.today')).length === 1, run.stdout);
 
-/* ---------- read all ---------- */
 r = await call('opsMgr', 'PATCH', '/api/notifications', { all: true });
 check('mark all read', r.status === 200 && r.json.read >= 1, r.text);
 r = await call('opsMgr', 'GET', '/api/notifications/count');

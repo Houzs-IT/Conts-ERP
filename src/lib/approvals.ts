@@ -16,19 +16,15 @@ export interface Approval {
   can: { approve: boolean; reject: boolean; cancel: boolean; why: string | null; selfApproval: boolean };
 }
 
-/** What a money action answers when it was staged instead of carried out (HTTP 202). */
 export interface Staged { pendingApproval: { id: string; kind: ApprovalKind; amount: number; summary: string; selfApproval: boolean } }
 export const isStaged = (x: unknown): x is Staged => !!x && typeof x === 'object' && 'pendingApproval' in (x as object);
 
 
-/** Whether money actions wait for a second person. Read from the shell's shared nav request; false until it answers,
- *  which is the default. */
 export const useApprovalsOn = () => useNavCounts()?.approvalsOn === true;
 
 export type Decision = 'approve' | 'reject' | 'cancel';
 export const decide = (id: string, decision: Decision, note?: string) => api.post<Approval>(`/approvals/${encodeURIComponent(id)}`, { decision, note: note || undefined });
 
-/** The toast after a money action was sent for approval. */
 export function stagedToast(s: Staged) {
   const p = s.pendingApproval;
   return {

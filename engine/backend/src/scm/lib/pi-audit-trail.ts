@@ -1,13 +1,3 @@
-// ----------------------------------------------------------------------------
-// pi-audit-trail — the purchase invoice's audit vocabulary and its two writers.
-//
-// Extracted from routes/purchase-invoices.ts VERBATIM (2026-08-17), same reason
-// and same rule as pi-money-rollups: mechanical plumbing, nothing asserts it
-// lives in the router, and no guard moved. Both writers are fail-open by design
-// (an audit row must never be the thing that refuses a legitimate write), which
-// is the opposite contract from the guards that stayed behind.
-// ----------------------------------------------------------------------------
-
 import type { Variables } from '../env';
 import { recordEntityAudit, compactChanges, fieldChange } from '../lib/entity-audit';
 
@@ -28,32 +18,11 @@ export const PI_AUDIT_FIELDS: Array<[string, string]> = [
   ['exchangeRate', 'exchange_rate'],
 ];
 
-/* CREATE was added after the post/payment/cancel/header pass, and it is recorded
-   LATE for a reason. All three create paths write the header first and DELETE it
-   again — on a failed line insert, and again when the post-insert over-invoice
-   re-verification finds this PI would over-bill a GRN line. A CREATE row emitted
-   at insert time would describe an invoice that never existed, against a GRN
-   whose invoiced_qty never moved. recordPiCreate re-reads the persisted row
-   rather than echoing the payload, which makes that ordering self-enforcing: a
-   rolled-back header reads back as nothing and no row is written.
-
-   The line vocabulary lives in lib/entity-audit-fields (imported above) — the
-   camelCase half is what AUDIT_FINANCE_FIELDS gates on and needs a test that can
-   import it without dragging Hono along. */
-
-/* The PI's identity for an audit row written from a LINE handler, which has the
-   line in hand but not the parent. Best-effort by design: the writer is
-   fail-open, so an unresolved doc number costs the row its human key and
-   nothing else. */
 export async function loadPiAuditMeta(
   sb: Variables['supabase'],
   piId: string,
 ): Promise<{ docNo: string | null; companyId: number | null; status: string | null }> {
   try {
-    /* BIND THE ERROR. The row stays fail-open — an unresolved doc number costs an
-       audit row its human key and nothing else — but a failed read and an invoice
-       that is genuinely gone are different facts, and only one of them is worth
-       looking into. */
     const { data, error } = await sb.from('purchase_invoices')
       .select('invoice_number, company_id, status').eq('id', piId).maybeSingle();
     if (error) {
@@ -67,15 +36,6 @@ export async function loadPiAuditMeta(
   }
 }
 
-/**
- * Record the CREATE of a PI that has SURVIVED its handler.
- *
- * Reads the row back rather than taking the caller's payload: the doc number is
- * minted server-side, the currency and exchange rate are resolved server-side,
- * the totals come off the lines — and a header a compensating branch already
- * deleted reads back as nothing, so this cannot write a CREATE row for an
- * invoice that was rolled back.
- */
 export async function recordPiCreate(
   sb: Variables['supabase'],
   actor: Variables['houzsUser'],
@@ -86,11 +46,6 @@ export async function recordPiCreate(
 ): Promise<void> {
   let row: Record<string, unknown> | null = null;
   try {
-    /* BIND THE ERROR, and keep the `!row` behaviour. `!row` is load-bearing — a
-       header a compensating branch already deleted reads back as nothing, and no
-       CREATE row must be written for it — but a FAILED read reaches the same
-       `!row` and silently loses the audit trail of an invoice that does exist.
-       Same outcome, no longer silent. */
     const { data, error } = await sb.from('purchase_invoices')
       .select('id, invoice_number, status, company_id, supplier_id, supplier_invoice_ref, ' +
         'purchase_order_id, grn_id, invoice_date, due_date, currency, exchange_rate, total_sen')
@@ -101,7 +56,7 @@ export async function recordPiCreate(
     }
     row = (data ?? null) as Record<string, unknown> | null;
   } catch { /* best-effort */ }
-  if (!row) return; // rolled back (or unreadable): a CREATE row here would be a lie
+  if (!row) return;
   await recordEntityAudit(sb, {
     entityType: 'PURCHASE_INVOICE',
     entityId: piId,
@@ -121,7 +76,6 @@ export async function recordPiCreate(
       fieldChange('dueDate', null, row.due_date ?? null),
       fieldChange('currency', null, row.currency ?? null),
       fieldChange('exchangeRate', null, row.exchange_rate ?? null),
-      /* INTEGER SEN, straight off the column. */
       fieldChange('totalSen', null, row.total_sen ?? null),
       fieldChange('lineCount', null, lineCount),
     ]),

@@ -1,38 +1,3 @@
-// DeliveryReturnDetailV2 — Theme C ("Ink & Petrol") redesign of the
-// Delivery Return detail page, the third + final piece of the sales-chain
-// detail sweep (SO/DO/SI/DR). Same DetailLayout shell as DO/SI detail V2
-// but pivoted around a return-specific reality: money moves OUT of the
-// biz (refund) and goods move BACK into stock.
-//
-// Key departures from the SI detail template (which itself pivoted the
-// DO template around money):
-//   · Aside dark hero swings from Outstanding to REFUND. A DR is a
-//     money-out doc; the number to lead with is what the biz owes back
-//     to the customer. Err-tinted while pending, synced (green) once
-//     refunded. Line cost + margin ride as sub-lines so ops can see
-//     the loss the return baked in.
-//   · Reason gets a red-rail hero banner right below the customer
-//     name — same shape as the listing drawer. Reason is what triage
-//     reads first on any DR, so it can't hide inside a Note field.
-//   · Line-items table adds a Condition column (RETURN-specific field
-//     not on SO/DO/SI) rendered as a warning Badge next to the qty.
-//     Warehouse code shows below the item code so ops can see which
-//     branch the return will restock into.
-//   · Status flow is the DR lifecycle: Pending/Received → Inspected
-//     → Refunded / Credit noted, plus Rejected / Cancelled. Mirrors
-//     DR listing V2.
-//   · Header CTA:
-//       Mark inspected — Pending/Received → INSPECTED
-//       Mark refunded  — Inspected → REFUNDED
-//   · Origin doc is a DO (returns come from delivered goods). Promoted
-//     into the sticky header meta + the People card.
-//   · No payments ledger (a return doesn't collect money — it pays
-//     money out via a refund JE done on Mark refunded).
-//
-// The old ledger-style DeliveryReturnDetail.tsx stays; App.tsx flip on
-// ScmDeliveryReturnDetailV2 is the whole switch. Data + mutations use
-// the vendored delivery-return-queries slice.
-
 import { takeBack } from '../../lib/backTrail';
 import { PHONE_MORE_BUTTON, phoneMoreHeaderClass } from "../../components/scm-v2/phoneMoreActions";
 import { lazy, useMemo, useState, type ReactNode } from "react";
@@ -86,9 +51,6 @@ import { buildVariantSummary, fmtDate, fmtMoneySen, orderLineIdentity, fmtQty } 
 import { formatPhone } from "@2990s/shared/phone";
 import { transferFromColumnLabel } from "../../lib/convertScope";
 import { customerRefOf } from '../../lib/customer-ref';
-
-// ─── Row shapes (subset — see DeliveryReturnDetail.tsx for full 40-field
-// header) ────────────────────────────────────────────────────────────────
 
 type DrStatus =
   | "PENDING"
@@ -170,14 +132,8 @@ type DrItem = {
   warehouse_code?: string | null;
 };
 
-// ─── Helpers ────────────────────────────────────────────────────────────────
-
-/* ONE shared centi formatter (vendor/shared/format.ts) — the page-local copy
-   this replaces had no finite guard, so an absent / non-numeric cost rendered
-   the literal "MYR NaN"; the shared helper renders "—" instead. */
 const fmtMoney = fmtMoneySen;
 
-// Ref chain matches the DR list V2 — the ONE rule in lib/customer-ref.ts.
 const refOf = (h: DrHeader): string => customerRefOf(h) || "—";
 
 const doOf = (h: DrHeader): string => {
@@ -191,11 +147,6 @@ const brandOf = (h: DrHeader): string => h.branding || "—";
 const refundOf = (h: DrHeader, items: DrItem[]): number =>
   h.local_total_sen || items.reduce((s, l) => s + (l.line_total_sen ?? 0), 0);
 
-// DR effective lifecycle:
-//   open      = PENDING + RECEIVED  (goods back, refund still owed)
-//   inspected = INSPECTED           (QC done, awaiting refund action)
-//   refunded  = REFUNDED + CREDIT_NOTED (loop closed happily)
-//   cancelled = REJECTED + CANCELLED (loop closed unhappily)
 type Effective = "open" | "inspected" | "refunded" | "cancelled";
 const effectiveOf = (h: DrHeader): Effective => {
   const s = (h.status || "").toUpperCase();
@@ -231,8 +182,6 @@ const EFFECTIVE_TONE: Record<
   },
 };
 
-// Fine-grained stage label — keeps the exact stored status readable in
-// the header Badge even when the effective bucket collapses it.
 const STAGE_LABEL: Record<string, string> = {
   DRAFT: "Draft",
   PENDING: "Pending",
@@ -255,8 +204,6 @@ const initialsOf = (name: string | null | undefined): string => {
       .join("") || "—"
   );
 };
-
-// ─── Field cell (identical to SO/DO/SI detail V2) ───────────────────────
 
 function Field({
   label,
@@ -290,8 +237,6 @@ function Field({
   );
 }
 
-// ─── Aside sub-primitives ───────────────────────────────────────────────────
-
 function AsideCard({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="rounded-lg border border-border bg-surface p-4 shadow-stone">
@@ -302,11 +247,6 @@ function AsideCard({ title, children }: { title: string; children: ReactNode }) 
     </div>
   );
 }
-
-// ─── Totals · Margin card — REMOVED (owner 2026-07-17) ─────────────────────
-// The Returned value / Cost / Margin / Margin% aside card is gone from the DR
-// document view for EVERYONE; costing moves to the separate Finance
-// "Fulfillment Costing" module. The customer-facing Refund figure is untouched.
 
 function KeyDateRow({ k, v, muted }: { k: string; v: string; muted?: boolean }) {
   return (
@@ -385,14 +325,6 @@ function ActivityRow({
     </div>
   );
 }
-
-// ─── Refund hero (dark aside slab) ─────────────────────────────────────────
-//
-// SO detail = Order total, DO detail = Dispatch, SI detail = Outstanding.
-// The DR detail hero is REFUND — the money the biz owes back. Big red
-// while pending, big green stamp once actually refunded. (Owner 2026-07-17:
-// the Line cost / Margin hit sub-lines were removed for EVERYONE — costing
-// moves to the separate Finance "Fulfillment Costing" module.)
 
 function RefundHeroCard({
   header,
@@ -478,16 +410,10 @@ function HeroLine({
   );
 }
 
-// ─── Editor (lazy) ─────────────────────────────────────────────────────────
-// This page is read-only. The Edit button (and the list's right-click Edit)
-// lands on ?edit=1, which is handed to ./DeliveryReturnDetail, the editor with
-// no route of its own. Same forward as PurchaseReturnDetailV2.
 const DeliveryReturnDetailInlineEditor = lazy(() =>
   import("./DeliveryReturnDetail").then((m) => ({ default: m.DeliveryReturnDetail })),
 );
 
-/* Thin router: its only hooks run unconditionally at the top, so the ?edit=1
-   flip between two children with different hook counts is safe. */
 export function DeliveryReturnDetailV2() {
   const [params] = useSearchParams();
   const location = useLocation();
@@ -503,8 +429,6 @@ export function DeliveryReturnDetailV2() {
   }
   return <DeliveryReturnDetailV2ReadOnly />;
 }
-
-// ─── Main page ─────────────────────────────────────────────────────────────
 
 function DeliveryReturnDetailV2ReadOnly() {
   const [moreOpen, setMoreOpen] = useState(false);
@@ -550,10 +474,6 @@ function DeliveryReturnDetailV2ReadOnly() {
 
   const refund = deliveryReturn ? refundOf(deliveryReturn, items) : 0;
 
-  // Back always returns to the Delivery Returns list (owner 2026-07-24: every
-  // details page's back button goes to its relevant list, not wherever
-  // browser history happens to point). The list restores its own sticky
-  // filters, so the prior filtered view comes back — no context lost.
   const goBack = () => navigate(takeBack(`${window.location.pathname}${window.location.search}`) ?? scmListReturnTo("/scm/delivery-returns"));
   const goEdit = () => docRef && navigate(`${DELIVERY_RETURN_REF.pagePath(docRef)}?edit=1`);
   const doCancel = async () => {
@@ -570,10 +490,6 @@ function DeliveryReturnDetailV2ReadOnly() {
   const [relMapOpen, setRelMapOpen] = useState(false);
   const goHistory = () => docRef && navigate(`${DELIVERY_RETURN_REF.pagePath(docRef)}?tab=history`);
   const goRelationshipMap = () => setRelMapOpen(true);
-  // Render + download the DR PDF via the shared jspdf generator (client-side),
-  // mirroring the V1 DeliveryReturnDetail handler (which maps the header + items
-  // into the generator's shape). The old `?print=1` navigation was dead —
-  // nothing consumed that param — so the button did nothing.
   const deliverPrintPdf = (action: PdfAction) => {
     if (!deliveryReturn) return;
     return import("../../vendor/scm/lib/delivery-return-pdf")
@@ -590,10 +506,6 @@ function DeliveryReturnDetailV2ReadOnly() {
             notes: deliveryReturn.note ?? deliveryReturn.notes,
             delivery_order_id: deliveryReturn.delivery_order_id,
             sales_invoice_id: null,
-            /* Feed the DO-clone address block (migration 0102) into the PDF's
-               unified BILL TO — the fields have always been on the DR record
-               but the printout ignored them, so a DR left the building with
-               no customer address on it (owner UI audit Item #9). */
             address1: deliveryReturn.address1,
             address2: deliveryReturn.address2,
             city: deliveryReturn.city,
@@ -624,11 +536,6 @@ function DeliveryReturnDetailV2ReadOnly() {
   const print = usePrintPreview(deliverPrintPdf);
   useOpenPrintPreviewFromUrl(print.openPreview, !!deliveryReturn);
 
-  // Chain nodes for the shared Relationship Map modal, read from the LIVE
-  // `/document-flow` graph (the SO map's source) instead of a hand-built chain.
-  // The old chain hard-coded "Upstream of DO" / "Upstream doc" for the Sales
-  // Order + Sales Invoice — neither showed the real number nor was clickable.
-  // The graph resolves them off this return's DO (audit R8).
   const relMapHeader = useMemo(
     () =>
       deliveryReturn
@@ -659,19 +566,12 @@ function DeliveryReturnDetailV2ReadOnly() {
     updateStatus.mutate({ id: deliveryReturn.id, status: "REFUNDED" });
   };
 
-  // ── DR line item columns — item · condition (DR-specific) · qty · refund
   const lineColumns: Column<DrItem>[] = [
     {
       key: "item",
       label: "Item",
       alwaysVisible: true,
       getValue: (l) => l.item_code,
-      /* Item CODE first, then the variant subtitle; description dropped (owner 2026-07-24) — the shared order-line rule
-         (vendor/shared/line-identity.ts). Converged onto the helper from this
-         page's own #647 copy: same behaviour, one source. The variant and the
-         warehouse pill stay — this row shows them nowhere else — and their row
-         is kept when only the pill is present. The code still BINDS via
-         getValue above. */
       render: (l) => {
         const { primary, secondary } = orderLineIdentity({
           code: l.item_code,
@@ -758,7 +658,6 @@ function DeliveryReturnDetailV2ReadOnly() {
     },
   ];
 
-  // ── Loading / error states ───────────────────────────────────────────
   if (!docRef) {
     return (
       <div className="p-8 text-center text-ink-muted">
@@ -807,7 +706,6 @@ function DeliveryReturnDetailV2ReadOnly() {
 
   return (
     <div className="pb-24 md:pb-0">
-      {/* ─── Mobile-only dark sticky header ─────────────────────────── */}
       <div className="sticky top-0 z-20 -mx-4 -mt-4 bg-sidebar text-sidebar-ink shadow-slab md:hidden">
         <div className="flex items-center justify-between gap-3 px-4 pt-3">
           <button
@@ -837,7 +735,6 @@ function DeliveryReturnDetailV2ReadOnly() {
         </div>
       </div>
 
-      {/* ─── Desktop sticky header ─────────────────────────────────── */}
       <div className={phoneMoreHeaderClass(moreOpen)}>
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex items-start gap-3 min-w-0">
@@ -953,9 +850,7 @@ function DeliveryReturnDetailV2ReadOnly() {
         </div>
       </div>
 
-      {/* ─── Detail body ────────────────────────────────────────────── */}
       <div className="py-5">
-        {/* Mobile-only Refund hero — sits at the top of the scroll body. */}
         <div className="mb-3 rounded-lg border border-border bg-surface p-4 shadow-stone md:hidden">
           <div className="font-mono text-[9.5px] font-semibold uppercase tracking-brand text-ink-muted">
             {effectiveOf(deliveryReturn) === "refunded" ? "Refunded" : effectiveOf(deliveryReturn) === "cancelled" ? (String(deliveryReturn.status).toUpperCase() === "REJECTED" ? "Rejected" : "Cancelled") : "Refund pending"}
@@ -975,9 +870,6 @@ function DeliveryReturnDetailV2ReadOnly() {
 
         <DetailGrid>
           <DetailMain>
-            {/* Reason — DR's most distinctive field. Red-rail banner up top so
-                triage doesn't have to scan for it. Same shape as the listing
-                drawer + the SI overdue banner. */}
             {deliveryReturn.reason && (
               <div className="mb-4 rounded-lg border-l-4 border-err bg-err-soft px-4 py-3">
                 <div className="font-mono text-[9.5px] font-semibold uppercase tracking-brand text-ink-muted">
@@ -989,7 +881,6 @@ function DeliveryReturnDetailV2ReadOnly() {
               </div>
             )}
 
-            {/* Customer */}
             <Section title="Customer">
               <div className="grid grid-cols-1 gap-x-5 gap-y-4 sm:grid-cols-3">
                 <Field
@@ -1027,7 +918,6 @@ function DeliveryReturnDetailV2ReadOnly() {
               </div>
             </Section>
 
-            {/* Return info — DR's editorial primary section. */}
             <Section title="Return info">
               <div className="grid grid-cols-1 gap-x-5 gap-y-4 sm:grid-cols-4">
                 <Field
@@ -1079,9 +969,6 @@ function DeliveryReturnDetailV2ReadOnly() {
               )}
             </Section>
 
-            {/* Delivery address + Emergency contact — same layout as DO/SI
-                V2. The return may involve a driver going back out to
-                collect goods, so the address is genuinely useful. */}
             <Section title="Pickup / return address">
               <div className="grid grid-cols-1 gap-6 sm:grid-cols-[1.4fr_1fr] sm:divide-x sm:divide-border-subtle">
                 <div className="sm:pr-6">
@@ -1136,9 +1023,6 @@ function DeliveryReturnDetailV2ReadOnly() {
               </div>
             </Section>
 
-            {/* Line items — DR-specific: Item · Condition · Qty · Unit ·
-                Refund (err-tinted). Condition + warehouse code on each row
-                are the two fields only a return page carries. */}
             <Section title={`Returned items · ${items.length}`}>
               <DataTable<DrItem>
                 tableId={`dr-lines-${id}`}
@@ -1157,11 +1041,6 @@ function DeliveryReturnDetailV2ReadOnly() {
           <DetailAside>
             <div className="hidden lg:sticky lg:top-[124px] space-y-3 md:block">
               <RefundHeroCard header={deliveryReturn} items={items} />
-
-              {/* Owner 2026-07-17: Totals·Margin (Returned value / Cost / Margin)
-                  card removed from the DR document view for EVERYONE — costing
-                  moves to the separate Finance "Fulfillment Costing" module. The
-                  customer-facing Refund figure is untouched. */}
 
               <AsideCard title="Key dates">
                 <KeyDateRow
@@ -1242,7 +1121,6 @@ function DeliveryReturnDetailV2ReadOnly() {
         </DetailGrid>
       </div>
 
-      {/* ─── Fixed bottom action bar (phone only) ───────────────────── */}
       <div className="fixed inset-x-0 bottom-0 z-20 border-t border-border bg-surface/95 px-3 pb-6 pt-2.5 shadow-slab backdrop-blur-sm md:hidden">
         <div className="flex items-center gap-2">
           {canInspect ? (
@@ -1294,20 +1172,14 @@ function DeliveryReturnDetailV2ReadOnly() {
         </div>
       </div>
 
-      {/* Relationship map modal — shared 5-node graph, live `/document-flow` */}
       <DocumentRelationshipMapModal
         open={relMapOpen}
         onClose={() => setRelMapOpen(false)}
         nodes={chainNodes}
         onNodeClick={(n) => {
-          // TRUE = the click navigated away, so close the map; a notice keeps it
-          // open (renders over the map).
           if (onChainNodeClick(n)) setRelMapOpen(false);
         }}
       />
-      {/* A chain slot standing for several documents opens this chooser instead
-          of a notice that only named them. The picked one opens in its own tab of the
-          in-app strip. */}
       <DocumentChoiceDialog
         prompt={chainChoice}
         onClose={closeChainChoice}

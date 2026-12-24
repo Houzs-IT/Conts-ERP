@@ -1,25 +1,6 @@
-// ----------------------------------------------------------------------------
-// PurchaseOrderNew — full-page Create PO at /scm/purchase-orders/new (PR #97).
-//
-// Commander 2026-05-26 (AutoCount parity): "Create PO 也要像这样子啊". The
-// old side-drawer is gone — replaced with a single full-page form that
-// mirrors AutoCount's "New Purchase Order" window: 2-col header above an
-// inline-editable items table.
-//
-// PR #103 — Layout fix: original landed using class names that don't exist
-// on SalesOrderDetail.module.css (header / titleRow / cardHeadRow / itemsTable).
-// CSS modules silently return undefined for missing keys, so half the page
-// fell back to default block layout. Switched to the real class names
-// (headerRow / titleBlock / cardHeader / cardBody / table / formGrid2) and
-// dropped the inline `grid-template-columns` in favour of formGrid2 + a
-// dedicated `.itemsGrid` table column setup.
-// ----------------------------------------------------------------------------
-
 import { pickableBindings } from '../../vendor/scm/lib/pickable-bindings';
 import { todayMyt } from '../../vendor/scm/lib/dates';
 import { useEffect, useMemo, useRef, useState } from 'react';
-// HOUZS VENDOR — Link lives on 'react-router-dom' in react-router v6 (the
-// version Houzs ships). Only the import specifier changed.
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Save, X, ArrowRightLeft, Plus, ChevronsDownUp, ChevronsUpDown, Package } from 'lucide-react';
 import { PackagePickerDialog } from '../renovation/renovationPackagePick';
@@ -96,23 +77,12 @@ const fmtRm = (centi: number | null | undefined, currency = 'MYR'): string => {
   return fmtMoneySen(v, currency);
 };
 
-/** Per-line draft row. PR #97 — materialKind uses the schema's lowercase
-    enum ('mfg_product' | 'fabric' | 'raw') so the POST body lines up with
-    apps/api/src/routes/mfg-purchase-orders.ts §VALID_KINDS.
-    PR #126 — Commander 2026-05-26: "Item Code 需要显示两行（internal +
-    supplier code）+ description 也要显示两行 + 根据 category 带出变体属性".
-    `category` is set when an SKU is picked; drives which variant editor
-    unfolds beneath the line. `variants` JSON ships to API as part of
-    NewPoItem.variants — already supported by the API §POST handler. */
 type DraftLine = {
   rid: string;
   bindingId?: string;
   materialKind: MaterialKind;
   itemCode: string;
   materialName: string;
-  /** Per-line free text — scm.purchase_order_items.notes, the PO twin of the
-      SO line's `remark` (owner 2026-09-04: 「SO line 和 PO line 的 remarks」).
-      NOT on the AutoCount write-back path, unlike description2. */
   notes?: string;
   supplierSku?: string;
   qty: number;
@@ -123,44 +93,25 @@ type DraftLine = {
   totalSen?: number | null;
   roundingSen?: number;
   deliveryDate?: string;
-  /* Mig 0026 — supplier-revised per-line delivery dates (optional). The
-     supplier pushes the date back; effective = MAX over non-null of
-     [deliveryDate, date2, date3, date4]. */
   supplierDeliveryDate2?: string;
   supplierDeliveryDate3?: string;
   supplierDeliveryDate4?: string;
   warehouseId?: string;
-  /* PR #126 — set when itemCode matches an mfg_product so the row knows
-     which variant editor to render (sofa / bedframe / mattress). Lowercase
-     to match SoLineCard's itemGroup convention. */
   category?: string;
-  /** PR #126 — variant payload (fabric / color / design / total height /
-      seat / leg / size depending on category). Shipped to API as
-      NewPoItem.variants. */
   variants: Record<string, unknown>;
   /** Phase 3 (2026-05-29) — true once the operator types into Unit Price.
       A manual override always wins: auto-pricing from the supplier price
       table + maintenance surcharges stops touching this line's cost. */
   priceTouched?: boolean;
-  /** Commander 2026-05-29 (BUG 1) — the source SO line this PO line came from
-      (set only when added via "From SO"). Threaded through the create payload
-      so the API increments mfg_sales_order_items.po_qty_picked, which drops the
-      line from the From-SO picker. NULL for manual / one-off PO lines. */
   soItemId?: string | null;
-  /** Conts — the options the source SO line carried, so the confirm gate asks for no more (conts/flowRules.ts). */
   soVariants?: Record<string, unknown>;
   soSourceLabel?: string;
-  /** Conts — the project of the sales order or production order this line was picked from (conts/poProject.ts). */
   project?: LineProject | null;
-  /** Conts — the project chosen on the line; null follows the PO's. A line whose order brings one keeps that. */
   projectId?: number | null;
-  /** Conts — the production order raw material this line buys (Transfer from Production Order). Saved on the PO line. */
   productionMaterialId?: string | null;
-  /** Conts — the material's main supplier code when it came from Transfer from Production Order; such a line follows it. */
   mainSupplierCode?: string | null;
 };
 
-/* One picked line handed over by a From-SO or From-Production picker (renovation-po-from-production.ts). */
 type FormPick = Pick<OutstandingSoItem, 'itemCode' | 'description' | 'remainingQty' | 'qty' | 'variants' | 'lineDeliveryDate' | 'deliveryDate' | 'salesLocation' | 'mainSupplierCode' | 'remark'> & Partial<Pick<OutstandingSoItem, 'soDocNo' | 'projectId' | 'projectName' | 'projectCode'>> & {
   itemGroup: string | null;
   soItemId: string | null;
@@ -185,11 +136,6 @@ type PackageLineOf = ExpandedPackage['sections'][number]['lines'][number];
 export const PurchaseOrderNew = () => {
   const navigate = useNavigate();
   const create   = useCreatePurchaseOrder();
-  /* One key for the one PO this page is open to raise (lib/idempotency.ts).
-     Route-level form, navigates to the PO detail on success, so the MOUNT is
-     exactly one PO: stable across re-renders (lazy init) and across a re-press
-     after a stalled submit — which is the point, since a duplicate PO orders and
-     pays for the same goods twice from a real supplier — and fresh on remount. */
   /* Bound to the form's CONTENT as well (lib/idempotency.ts, createContentBoundKey): the same form re-pressed replays,
      a form corrected after a refusal is a new request (owner, 19 Nov 2026: a refused save followed by an edit answered
      "an earlier submission with different details already finished"). */
@@ -198,35 +144,24 @@ export const PurchaseOrderNew = () => {
   const fetchSupplierDetail = useFetchSupplierDetail();
   const notify   = useNotify();
 
-  // ── Header state ────────────────────────────────────────────────────
   const [supplierId, setSupplierId]   = useState<string>('');
   const [poDate, setPoDate]           = useState<string>(() => todayMyt());
   const [expectedAt, setExpectedAt]   = useState<string>('');
-  // CONTS-0138: the delivery date is not known yet. Saved as ASAP, with no date.
   const [expectedAsap, setExpectedAsap] = useState(false);
-  /* Mig 0026 — supplier-revised header delivery dates. Fan down to lines that
-     don't carry their own revised date. */
   const [supplierDeliveryDate2, setSupplierDeliveryDate2] = useState<string>('');
   const [supplierDeliveryDate3, setSupplierDeliveryDate3] = useState<string>('');
   const [supplierDeliveryDate4, setSupplierDeliveryDate4] = useState<string>('');
   const [purchaseLocationId, setPurchaseLocationId] = useState<string>('');
   const [notes, setNotes]             = useState<string>('');
-  /* Conts — the project this PO is for, unless its lines bring one (chew, 16 Dec 2026: a manual PO can be linked to a
-     project; before, only one issued from a petty cash receipt could). */
   const [projectId, setProjectId]     = useState<number | null>(null);
 
-  // ── Items state ─────────────────────────────────────────────────────
   const [lines, setLines] = useState<DraftLine[]>([]);
   const linesProject = projectFromLines(lines);
   const [collapsedRids, setCollapsedRids] = useState<ReadonlySet<string>>(() => new Set());
 
-  /* Commander 2026-05-29 (BUG 2) — in-app result dialog. Used to surface the
-     "一张 PO 只能一个 supplier" guard when From-SO picks belong to a different
-     supplier than the one this PO is already bound to. */
   const [dialog, setDialog] = useState<{ title: string; body: string } | null>(null);
 
 
-  // ── Data ────────────────────────────────────────────────────────────
   const suppliers       = useSuppliers({ status: 'ACTIVE' });
   const supplierDetail  = useSupplierDetail(supplierId || null);
   const warehouses      = useWarehouses();
@@ -260,15 +195,6 @@ export const PurchaseOrderNew = () => {
     supplierDate4: setSupplierDeliveryDate4,
   };
 
-  // PR #114 — Commander 2026-05-26: "逻辑上应该可以让我选 Item，选好之后
-  // Supplier 的范围再缩小到目前供货这个 Item 的几个供应商". Item-first
-  // picking — item input is enabled even when supplier is unset; the
-  // datalist falls back to the full mfg_products list when no supplier is
-  // picked. Picking an item triggers a reverse lookup against the
-  // existing GET /suppliers/material/:kind/:code endpoint. Outcome:
-  //   1 binding   → auto-set supplier + pull the binding's price/SKU
-  //   N bindings  → show a hint banner so commander picks above
-  //   0 bindings  → one-off purchase, commander enters everything manually
   const allSkus = useMfgProducts();
   const pickable = useMemo(() => pickableBindings(bindings, allSkus.data ?? []), [bindings, allSkus.data]);
   /* PR #126 — Pull maintenance config + fabrics list so per-category variant
@@ -291,11 +217,6 @@ export const PurchaseOrderNew = () => {
     fabrics.filter((fabric) => fabric.is_active !== false || fabric.fabric_code === selectedCode)
       .sort((a, b) => byText(fabricOptionLabel(a), fabricOptionLabel(b)));
 
-  // Special Orders pool from special_addons (Backend↔POS parity, Loo
-  // 2026-06-08), filtered by category. The FULL rows feed the shared
-  // SpecialOrders block (owner 2026-07-20 unification) so the PO renders the
-  // SAME checkbox + choices + Custom/other editor as the SO and shows the human
-  // label, not the raw code.
   const specialAddonsQ = useSpecialAddons();
   const specialsPools = useMemo(() => {
     const rows = (specialAddonsQ.data ?? [])
@@ -306,9 +227,6 @@ export const PurchaseOrderNew = () => {
     return { bedframe: pick('BEDFRAME'), sofa: pick('SOFA') };
   }, [specialAddonsQ.data]);
 
-  /* PR #126 — Helper: look up an mfg_product by code → returns its category
-     (lowercased). Used by both supplier-first and item-first flows to tag
-     the line with which variant editor to show. */
   const categoryForCode = (code: string): string | undefined => {
     const sku = (allSkus.data ?? []).find((p) => p.code === code);
     return sku?.category.toLowerCase();
@@ -323,12 +241,9 @@ export const PurchaseOrderNew = () => {
     if (supplierId) { setPendingItemPick(null); return; }
     if (itemSuppliersQuery.isLoading) return;
     const matches = itemSuppliersQuery.data?.bindings ?? [];
-    // Conts (owner, 22 Oct 2026): picking a SKU must fill its supplier and cost, so with several suppliers the one
-    // marked main supplier is adopted; the banner stays only when none (or more than one) is main.
     const mains = matches.filter((m) => m.is_main_supplier);
     const b = matches.length === 1 ? matches[0] : mains.length === 1 ? mains[0] : undefined;
     if (b) {
-      // One supplier (or one main supplier) binds this — adopt it + autofill the line.
       setSupplierId(b.supplier.id);
       setLines((prev) => prev.map((l) => (l.rid === pendingItemPick.rid ? {
         ...l,
@@ -347,10 +262,6 @@ export const PurchaseOrderNew = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- categoryForCode is a stable code→category lookup, not a reactive trigger
   }, [pendingItemPick, supplierId, itemSuppliersQuery.isLoading, itemSuppliersQuery.data]);
 
-  // Item-first companion effect — once supplier resolves (commander clicked a
-  // hint banner link, or picked manually after typing an item), backfill any
-  // line whose itemCode matches a binding but lacks a bindingId. Mirrors
-  // pickBinding without forcing commander to re-type the code.
   useEffect(() => {
     if (!supplierId || bindings.length === 0) return;
     setLines((prev) => prev.map((l) => {
@@ -367,17 +278,10 @@ export const PurchaseOrderNew = () => {
         category:       l.category ?? categoryForCode(b.item_code),
       };
     }));
-    // Banner has done its job once a supplier is chosen.
     setPendingItemPick(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- categoryForCode is a stable code→category lookup, not a reactive trigger
   }, [supplierId, bindings]);
 
-  // PR #115 — Commander 2026-05-26: "Purchase Location 已经换了，可是下面的
-  // Warehouse 还没换". Header values fan out to all lines whenever they
-  // change — commander can still override any single line afterwards, but
-  // a fresh header change will overwrite again (matches AutoCount: header
-  // is the source of truth, lines inherit until explicitly diverged).
-  // Same pattern for Expected Delivery → per-line Delivery Date.
   useEffect(() => {
     if (!purchaseLocationId) return;
     setLines((prev) => prev.map((l) => ({ ...l, warehouseId: purchaseLocationId })));
@@ -387,23 +291,9 @@ export const PurchaseOrderNew = () => {
     setLines((prev) => prev.map((l) => ({ ...l, deliveryDate: expectedAt })));
   }, [expectedAt]);
 
-  /* "From SO" → add the picked SO lines into THIS form (Commander 2026-05-29).
-     A PO is one supplier, so adopt the picks' main supplier; the binding /
-     price backfill effects above then fill each line's supplier SKU + cost.
-
-     Commander 2026-05-29 (BUG 2) — a PO is ONE supplier. The picker greys out
-     other suppliers within a session, but the form may already be bound to a
-     supplier (a creditor was chosen, or earlier From-SO picks set one) before a
-     SECOND From-SO trip brings back a DIFFERENT supplier's lines. Guard here:
-     resolve the form's current supplier, and only append picks that match it.
-     If the form has no supplier yet, adopt the picks' supplier (old behaviour).
-     Mismatched picks are dropped and surfaced via the result dialog. */
   const applyFromSo = (picks: FormPick[]) => {
     if (picks.length === 0) return;
 
-    // The supplier CODE the form is already bound to (if any): explicit creditor
-    // wins; else fall back to the first existing non-empty line's resolved
-    // binding supplier code.
     const formSupplierCode = (() => {
       if (supplierId) {
         return (suppliers.data ?? []).find((s) => s.id === supplierId)?.code ?? null;
@@ -413,17 +303,12 @@ export const PurchaseOrderNew = () => {
       const b = existing.bindingId
         ? bindings.find((x) => x.id === existing.bindingId)
         : bindings.find((x) => x.item_code === existing.itemCode);
-      // bindings only resolve once a supplierId is set, so this is mostly a
-      // no-op when supplierId is empty — the explicit-creditor branch above is
-      // the real guard. Returned for completeness.
       return b ? (suppliers.data ?? []).find((s) => s.id === b.supplier_id)?.code ?? null : null;
     })();
 
-    // The picks' bound supplier — first pick that HAS a main supplier.
     const picksSupplierCode = picks.find((p) => p.mainSupplierCode)?.mainSupplierCode ?? null;
 
     if (formSupplierCode && picksSupplierCode && picksSupplierCode !== formSupplierCode) {
-      // Whole batch belongs to a different supplier — reject all, tell the user.
       setDialog({
         title: 'One supplier per PO',
         body: `These Sales Order lines belong to supplier ${picksSupplierCode}, but this PO is already bound to ${formSupplierCode}. Clear this PO first, or start a new PO to convert them.`,
@@ -431,15 +316,11 @@ export const PurchaseOrderNew = () => {
       return;
     }
 
-    // When the form is already bound, only keep picks that match (or are unbound
-    // — they ride as one-off lines under the current creditor). Drop the rest.
     const keep = formSupplierCode
       ? picks.filter((p) => !p.mainSupplierCode || p.mainSupplierCode === formSupplierCode)
       : picks;
     const dropped = picks.length - keep.length;
 
-    // No supplier yet → adopt the picks' supplier (old behaviour); the binding /
-    // price backfill effects then fill each line's supplier SKU + cost.
     if (!formSupplierCode && picksSupplierCode) {
       const sup = (suppliers.data ?? []).find((s) => s.code === picksSupplierCode);
       if (sup) setSupplierId(sup.id);
@@ -461,39 +342,9 @@ export const PurchaseOrderNew = () => {
       qty: p._pickQty ?? (p.remainingQty > 0 ? p.remainingQty : p.qty),
       unitPriceSen: 0,
       variants: (p.variants ?? {}) as Record<string, unknown>,
-      /* THE PICK'S OWN CATEGORY, not a re-derivation of it. `OutstandingSoItem
-         .itemGroup` is the SO LINE's stored item_group, served by
-         /mfg-purchase-orders/outstanding-so-items — the picker even renders it
-         as the Category chip on the row the operator just ticked.
-
-         This line used to throw that away and ask `categoryForCode`, which
-         searches the LOADED SKU list; a code that list does not hold answers
-         `undefined`, and the whole chain then runs on a category the system
-         already knew:
-
-           PO line item_group = null
-             -> GRN inherits null (grns.ts:1897 copies the PO line)
-               -> computeVariantKey(null, {fabric, seat}) = ''   <- sofa attrs
-                  are only composed for a sofa/bedframe group
-                 -> the receipt's stock lands in the UNCLASSIFIED bucket
-
-         The goods are then in the warehouse, at the right value, and NO sofa
-         order can ever see them: the DO looks for
-         `fabriccode=…|seatheight=…|legheight=…` and finds the empty bucket.
-         Owner 2026-08-22, on a receipt made minutes earlier: "我不是收货了吗？
-         为什么是show PO outstanding？". Reproduced end-to-end on HC-SO-2608-004
-         -> HC-PO-2608-003 -> HC-GRN-2608-003: stock 2, available 0, the
-         Inventory row reading "Standard".
-
-         Every OTHER conversion picker in this repo already carries the group
-         through — the mobile wizard has a test that says so by name. This hop
-         was the only one that guessed. */
       category: p.itemGroup || categoryForCode(p.itemCode),
       deliveryDate: p.lineDeliveryDate ?? p.deliveryDate ?? undefined,
-      // The SO line remark rides onto the PO line, which the PO PDF prints as "Remark:".
       notes: p.remark ?? '',
-      // Commander 2026-05-29 (BUG 1) — remember the source SO line so the
-      // create call can increment its po_qty_picked (drops it from the picker).
       soItemId: p.soItemId,
       soVariants: p.soItemId ? ((p.variants ?? {}) as Record<string, unknown>) : undefined,
       soSourceLabel: p.soItemId ? [p.soDocNo, p.projectName?.trim() || p.projectCode?.trim()].filter(Boolean).join(' · ') : undefined,
@@ -501,17 +352,8 @@ export const PurchaseOrderNew = () => {
       productionMaterialId: p.productionMaterialId ?? null,
       mainSupplierCode: p.productionMaterialId ? p.mainSupplierCode ?? null : null,
     }));
-    // Replace the initial blank line if the form is still empty; else append.
     setLines((prev) => (prev.some((l) => l.itemCode.trim()) ? [...prev, ...mapped] : mapped));
 
-    /* Commander 2026-05-29 — carry the SO's header context onto the PO so the
-       buyer doesn't re-key it: "为什么 convert 进来不会把 SO 的 Purchase
-       Location 跟 Delivery Date 带过来呢？SO 的 Delivery Date 就等于我们的
-       Expected Delivery Date". Use functional setState with `cur ||` so an
-       already-set value (e.g. restored draft) wins; otherwise adopt the SO's.
-         · Expected Delivery ← SO line delivery date (else SO header date)
-         · Purchase Location ← SO sales_location (a warehouse CODE) resolved to
-           the matching warehouse id in the Purchase Location dropdown. */
     const firstDelivery = keep.map((p) => p.lineDeliveryDate ?? p.deliveryDate).find(Boolean) ?? null;
     if (firstDelivery) setExpectedAt((cur) => cur || firstDelivery);
     const firstLoc = keep.map((p) => p.salesLocation).find(Boolean) ?? null;
@@ -520,8 +362,6 @@ export const PurchaseOrderNew = () => {
       if (wh) setPurchaseLocationId((cur) => cur || wh.id);
     }
 
-    // If some (but not all) picks were a supplier mismatch, tell the user what
-    // was skipped so the omission isn't silent.
     if (dropped > 0) {
       setDialog({
         title: 'Some lines skipped',
@@ -530,27 +370,10 @@ export const PurchaseOrderNew = () => {
     }
   };
 
-  /* Commander 2026-05-29 — when the From-SO grid hands back a selection, it
-     stashes the picked rows in sessionStorage and returns here. Apply them once
-     suppliers have loaded (so the creditor can resolve), then clear.
-
-     Commander 2026-05-29 (fix) — clicking "From SO" NAVIGATES away, which
-     unmounts this form and wipes the lines you already added. So before
-     leaving we stash the whole draft (header + lines) under `poNewDraft`; on
-     return we RESTORE that draft first, then applyFromSo APPENDS the new picks
-     to it (instead of the old behaviour where the remounted form started blank
-     and the picks replaced everything). The draft is only consumed when picks
-     are actually present; a stale draft (user cancelled the picker) is dropped
-     on the next New-PO mount. */
   const appliedFromSoRef = useRef(false);
   useEffect(() => {
     if (appliedFromSoRef.current || suppliers.isLoading) return;
     const pickedRows = readScmHandoff<Array<OutstandingSoItem & { _pickQty?: number }>>('poFromSoPicks');
-    /* Commander 2026-05-30 — restore the stashed draft REGARDLESS of whether
-       picks came back. If the operator hit Cancel on the picker, picks are
-       absent but they STILL want their in-progress lines/header back — losing
-       the draft on Cancel was the original complaint. The draft is cleared
-       once it's been read so a fresh /new visit (no draft) starts blank. */
     const draft = readScmHandoff<{
       supplierId?: string; poDate?: string; expectedAt?: string; expectedAsap?: boolean;
       purchaseLocationId?: string; projectId?: number | null; notes?: string; lines?: DraftLine[];
@@ -559,7 +382,6 @@ export const PurchaseOrderNew = () => {
 
     appliedFromSoRef.current = true;
     try {
-      // Restore the prior draft (header + lines) FIRST so any picks append.
       if (draft) {
         if (draft.supplierId)         setSupplierId(draft.supplierId);
         if (draft.poDate)             setPoDate(draft.poDate);
@@ -590,24 +412,12 @@ export const PurchaseOrderNew = () => {
      rule the SO copy applies, so auto-pricing does not silently re-cost it. */
   const [searchParams] = useSearchParams();
   const copyFrom = searchParams.get('copyFrom');
-  /* Issue PO from a petty cash receipt (finance, 11 Dec 2026): the float page hands the receipt over; its supplier (when
-     it named one), a note, and a line per receipt line with its description and amount. Finance picks each line's
-     product. Once saved, the receipt names the PO. */
   const fromReceipt = searchParams.get('fromReceipt');
   const receiptApplied = useRef(false);
-  /* Auto-fill (finance, 11 Dec 2026): the PO date and delivery date are the receipt's date (the goods are already
-     bought), the purchase location is the one last used for this float, the creditor is matched by the shop's name,
-     and each line's product by its description (receiptPoAutofill: only a clear match, else left blank). */
   const receiptFloatId = useRef<string | null>(null);
   const [receiptVendor, setReceiptVendor] = useState<string | null>(null);
   const [creditorChecked, setCreditorChecked] = useState(false);
-  /* A shop not yet in the creditor list (finance, 11 Dec 2026: "if the supplier is not added in supplier list, can
-     help add automatically?"): one click adds it under its own name, coded and filed like any new creditor (the next
-     code, trade creditors control), and picks it. Not on arrival, so a PO opened and then cancelled leaves no
-     creditor behind. */
   const [newShop, setNewShop] = useState<{ name: string; receiptNo: string } | null>(null);
-  /* The receipt's project (finance, 14 Dec 2026: "the purchase order is not linked to projects"): the PO's when every line
-     names the same one, else each line has its own (chew, 16 Dec 2026). */
   const [receiptProjects, setReceiptProjects] = useState<ReturnType<typeof projectsOfReceipt> | null>(null);
   const receiptNoRef = useRef('');
   const createSupplier = useCreateSupplier();
@@ -646,10 +456,6 @@ export const PurchaseOrderNew = () => {
     setReceiptVendor(null);
     setCreditorChecked(true);
   }, [receiptVendor, suppliers.data]);
-  /* Two ways (finance, 11 Dec 2026: "can also search for the item codes like 2 way? cause i doubt the creditors from
-     the petty cash are existing creditors"): first the creditor's own products (with its price link), then the whole
-     SKU Master, since item codes are company-wide and a petty cash shop often has no products linked. Waits until the
-     creditor is settled, so a creditor's own product is preferred over a look-alike in the master. */
   const creditorSettled = creditorChecked && (!supplierId || !supplierDetail.isLoading);
   useEffect(() => {
     if (!fromReceipt || !creditorSettled || !allSkus.data) return;
@@ -695,9 +501,6 @@ export const PurchaseOrderNew = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- categoryForCode is a stable code→category lookup, not a reactive trigger
   }, [copyFrom, copySource.data]);
 
-  /* Persist the in-progress draft, then go to the full-page From-SO picker.
-     Restored on return (see the effect above) so the picked lines APPEND to
-     what's already here instead of resetting the form. */
   const goToFromSo = () => {
     if (!writeScmHandoff('poNewDraft', {
       supplierId, poDate, expectedAt, expectedAsap, purchaseLocationId, projectId, notes, lines,
@@ -708,11 +511,6 @@ export const PurchaseOrderNew = () => {
     navigate('/scm/purchase-orders/from-so');
   };
 
-  /* Phase 3 (2026-05-29) — Resolve the fabric tier for a line from the
-     `fabrics` list by the line's `variants.fabricCode`, split per category
-     (sofa → sofa_price_tier, bedframe → bedframe_price_tier), mirroring
-     SoLineCard. Returns null for non-tiered categories or when no fabric /
-     tier is set → the cost engine then defaults to P2. */
   const fabricTierForLine = (line: DraftLine): MfgFabricTier | null => {
     const code = String(line.variants.fabricCode ?? '');
     if (!code) return null;
@@ -724,22 +522,11 @@ export const PurchaseOrderNew = () => {
     return null;
   };
 
-  /* Phase 3 (2026-05-29) — Auto-fill a PO line's unit COST from the SUPPLIER's
-     own price table (binding.price_matrix) + that supplier's maintenance
-     surcharges, instead of the flat binding.unit_price_sen. Falls back to
-     the flat binding price when there's no binding / matrix / maint, and is a
-     no-op (returns the line's current cost) when the operator has manually
-     overridden the price (priceTouched). Combos are OUT OF SCOPE this phase —
-     PO lines are per-SKU, so there's no combo override here. */
   const recomputeLineCost = (line: DraftLine): number => {
-    // Find the line's binding: by id when known, else by item_code.
     const binding = line.bindingId
       ? bindings.find((b) => b.id === line.bindingId)
       : bindings.find((b) => b.item_code === line.itemCode);
     if (!binding) return line.unitPriceSen;
-    // No maint config loaded yet (or none seeded) → don't crash / zero out;
-    // computeMfgPoUnitCost still returns the matrix/flat base with no
-    // surcharges, which is the right fallback.
     const category = (line.category?.toUpperCase() ?? '') as
       'BEDFRAME' | 'SOFA' | 'MATTRESS' | 'ACCESSORY' | 'SERVICE' | '';
     if (!category) return binding.unit_price_sen;
@@ -751,14 +538,10 @@ export const PurchaseOrderNew = () => {
         priceMatrix:    (binding.price_matrix ?? null) as PoPriceMatrix,
         unitPriceSen: binding.unit_price_sen,
         fabricTier:     fabricTierForLine(line),
-        // Sofa seat SIZE lives on variants.seatHeight; sofa leg height is the
-        // same variants.legHeight field (the editor only renders one leg input).
         seatSize:       category === 'SOFA' ? (v.seatHeight as string | undefined) ?? null : null,
         divanHeight:    (v.divanHeight as string | undefined) ?? null,
         legHeight:      category === 'BEDFRAME' ? (v.legHeight as string | undefined) ?? null : null,
         sofaLegHeight:  category === 'SOFA' ? (v.legHeight as string | undefined) ?? null : null,
-        // Bedframe Total Heights surcharge — Commander 2026-05-29: picking a
-        // total height now re-prices the line (engine reads totalHeights).
         totalHeight:    (v.totalHeight as string | undefined) ?? null,
         specials,
       },
@@ -767,10 +550,8 @@ export const PurchaseOrderNew = () => {
     return breakdown.unitPriceSen;
   };
 
-  // ── Helpers ─────────────────────────────────────────────────────────
   const setLine  = (rid: string, patch: Partial<DraftLine>) =>
     setLines((prev) => prev.map((l) => (l.rid === rid ? { ...l, ...patch } : l)));
-  /* Conts — the qty, price, discount and Total boxes: a typed total works the price out (conts/poLineTotal.ts). */
   const priceLine = (rid: string, patch: Partial<DraftLine>) =>
     setLines((prev) => prev.map((l) => (l.rid === rid ? { ...l, ...withTotal(l, patch) } : l)));
   const addLine  = () => setLines((prev) => [...prev, { ...newLine(), warehouseId: purchaseLocationId || undefined, deliveryDate: expectedAt || undefined }]);
@@ -781,8 +562,6 @@ export const PurchaseOrderNew = () => {
   // Lines carry the old creditor's supplier SKU and price: a different creditor keeps only the SKUs it also sells.
   const changeCreditor = async (nextSupplierId: string) => {
     if (nextSupplierId === supplierId) return;
-    /* Lines from Transfer from Production Order stay: they are raw materials still to buy, so moving them to another
-       creditor binds each one to it (as MRP's supplier pick does) and starts their price over. */
     const filled = lines.filter((l) => l.itemCode.trim());
     if (nextSupplierId && filled.length > 0 && filled.every((l) => l.productionMaterialId)) {
       const nextCode = (suppliers.data ?? []).find((s) => s.id === nextSupplierId)?.code ?? null;
@@ -872,7 +651,6 @@ export const PurchaseOrderNew = () => {
       const withMain = withMainByCode.get(p.code);
       const mainCostSen = withMain?.mainCostSen;
       return {
-        // No supplier chosen yet: every supplier's SKU is shown and searched.
         key: p.id, code: p.code, name: p.name, supplierSku: withMain?.supplierSkus?.join(' · ') || undefined,
         categoryLabel: mfgCategoryLabel(p.category), uom: p.uom ?? undefined,
         priceLabel: mainCostSen == null ? undefined : fmtRm(mainCostSen, 'MYR'),
@@ -903,11 +681,9 @@ export const PurchaseOrderNew = () => {
       ...pickedItemFields(row),
     };
     setLines((prev) => (prev.length === 1 && !prev[0].itemCode && !prev[0].materialName ? [line] : [...prev, line]));
-    // No supplier yet: the reverse lookup adopts the item's supplier, then the backfill effect fills the other lines.
     if (!supplierId) setPendingItemPick({ rid: line.rid, code: row.code });
   };
 
-  // Qty, discount, delivery date and remarks stay; the old item's options belong to the old item.
   const replacePickedItem = (rid: string, row: ItemPickerRow) => {
     setLine(rid, { ...pickedItemFields(row), variants: {} });
     if (!supplierId) setPendingItemPick({ rid, code: row.code });
@@ -978,20 +754,10 @@ export const PurchaseOrderNew = () => {
       supplierSku:    b.supplier_sku,
       unitPriceSen: b.unit_price_sen,
       category:       categoryForCode(b.item_code),
-      // Phase 3 — picking a (new) SKU re-arms supplier-price auto-fill; the
-      // auto-pricing effect below then overwrites the flat seed with the
-      // matrix + maintenance cost (mirrors SoLineCard re-enabling on re-pick).
       priceTouched:   false,
     });
   };
 
-  /* PR #126 — Patch only the variants bag for a line. Used by per-category
-     editors so other line fields (qty, price, supplier SKU) stay untouched.
-     Commander 2026-05-29: bedframe Total Height is NOT a manual pick — it's
-     AUTO-COMPUTED = Divan + Leg + Gap, recomputed whenever one of those three
-     changes. The arithmetic AND the "what if all three are blank" answer live
-     in vendor/shared/total-height.ts — this screen used to carry its own copy,
-     one of sixteen. */
   const setVariant = (rid: string, k: string, v: unknown) =>
     setLines((prev) => prev.map((l) => {
       if (l.rid !== rid) return l;
@@ -1002,13 +768,6 @@ export const PurchaseOrderNew = () => {
       return { ...l, variants };
     }));
 
-  /* Phase 3 (2026-05-29) — Auto-fill each line's unit COST from the supplier
-     price table + maintenance surcharges whenever a binding is picked
-     (pickBinding / the two item-first effects) or variants change (setVariant).
-     Centralised here so all those paths share one recompute. A manually
-     overridden line (priceTouched) is left alone — the manual value wins.
-     Updates only lines whose computed cost differs from the current value, so
-     this doesn't loop. */
   useEffect(() => {
     setLines((prev) => {
       let changed = false;
@@ -1052,29 +811,16 @@ export const PurchaseOrderNew = () => {
   const toggleAllLinesCollapsed = (): void =>
     setCollapsedRids(areAllLinesCollapsed ? new Set() : new Set(lines.map((line) => line.rid)));
 
-  // Draft/Confirmed — asDraft saves the PO as DRAFT (review queue; no MRP
-  // supply, no SO-quota lock) instead of a live SUBMITTED PO. Omitted/false
-  // keeps the original "Create Purchase Order" -> SUBMITTED behaviour.
   const onSave = (asDraft = false) => {
     if (!supplierId) {
       notify({ title: 'Pick a Creditor (supplier) first.', tone: 'error' });
       return;
     }
-    // Owner 2026-08-20 ("越松越好"): Expected Delivery must NOT block opening a PO.
-    // A blank is accepted and the API defaults it to today (it still fans out to
-    // per-line delivery date). Purchase Location stays required (per-line warehouse
-    // = stock location, an integrity field).
     if (!purchaseLocationId) {
       notify({ title: 'Purchase Location is required.', tone: 'error' });
       return;
     }
     const validLines = lines.filter((l) => l.itemCode.trim() && l.qty > 0);
-    /* PO variant gate (owner 2026-08-20). A supplier cannot make a sofa/bedframe
-       without the spec, so CONFIRMING a PO requires the core variant axes
-       (fabric / gaps / divan+leg+seat height) on every such line; Special Orders
-       stays OPTIONAL. Reuses the SAME missingRequiredVariants rule as the SO
-       proceed-gate so the two surfaces can never drift. A DRAFT skips it. All
-       gaps are collected and shown together (owner: never one-at-a-time). */
     if (!asDraft) {
       const variantGaps = validLines
         .map((l) => ({ code: l.itemCode, miss: poMissingOptionLabels(l.category, l.variants, l.itemCode, l.soItemId ? l.soVariants : undefined) }))
@@ -1100,19 +846,12 @@ export const PurchaseOrderNew = () => {
       bindingId:      l.bindingId,
       discountSen:  l.discountSen,
       deliveryDate:   l.deliveryDate || undefined,
-      /* Mig 0026 — per-line supplier-revised delivery dates. */
       supplierDeliveryDate2: l.supplierDeliveryDate2 || undefined,
       supplierDeliveryDate3: l.supplierDeliveryDate3 || undefined,
       supplierDeliveryDate4: l.supplierDeliveryDate4 || undefined,
       warehouseId:    l.warehouseId  || undefined,
-      /* PR #126 — Per-line variants + itemGroup. NewPoItem already supports
-         these (PR #41 schema). The API §POST handler persists them onto
-         purchase_order_items.variants JSONB / item_group. */
       itemGroup:      l.category,
       variants:       Object.keys(l.variants).length ? l.variants : undefined,
-      // Commander 2026-05-29 (BUG 1) — pass the source SO line id (when this
-      // line came from "From SO") so the API rolls po_qty_picked forward and
-      // the line disappears from the From-SO picker.
       soItemId:       l.soItemId ?? null,
       productionMaterialId: l.productionMaterialId ?? null,
       projectId:      l.project ? undefined : l.projectId ?? undefined,
@@ -1124,7 +863,6 @@ export const PurchaseOrderNew = () => {
       poDate,
       expectedAt,
       expectedAsap,
-      /* Mig 0026 — supplier-revised header delivery dates. */
       supplierDeliveryDate2: supplierDeliveryDate2 || undefined,
       supplierDeliveryDate3: supplierDeliveryDate3 || undefined,
       supplierDeliveryDate4: supplierDeliveryDate4 || undefined,
@@ -1132,7 +870,6 @@ export const PurchaseOrderNew = () => {
       purchaseLocationId,
       items,
       asDraft,
-      /* Lines from a sales order or a production order bring their own; the server saves the PO with it. */
       projectId: linesProject ? undefined : projectId ?? undefined,
     };
 
@@ -1148,12 +885,6 @@ export const PurchaseOrderNew = () => {
         {
           onSuccess: async (res) => {
             poKeys.settle('succeeded');
-            /* THE ACCOUNTS MAY HAVE REFUSED IT, and nothing said so before
-               2026-08-19: the reason went into a queue behind a permission key
-               buyers do not hold. BEFORE the navigation, so the page change
-               cannot swallow it. Never blocks — the order exists and the remedy
-               (a creditor code, a duplicate item to retire) is master data this
-               buyer does not own. */
             await notifyAcNotSent(notify, res, 'Purchase order');
             if (fromReceipt) {
               try {
@@ -1224,16 +955,12 @@ export const PurchaseOrderNew = () => {
         title="New purchase order"
         actions={
           <div className={styles.actions}>
-            {/* PR — Commander 2026-05-27: parity with PO list — quick swap into
-                the SO-driven flow without bouncing back to the list page. */}
             <Button variant="ghost" size="md" onClick={goToFromSo}>
               <ArrowRightLeft {...ICON} /> From Sales Order
             </Button>
             <Button variant="ghost" size="md" onClick={() => navigate('/scm/purchase-orders')}>
               <X {...ICON} /> Cancel
             </Button>
-            {/* Draft/Confirmed — opt-in DRAFT save. Lands the PO in the Draft
-                review queue (no MRP supply, no SO-quota lock) until Confirmed. */}
             <Button
               variant="ghost" size="md"
               onClick={() => onSave(true)}
@@ -1267,7 +994,6 @@ export const PurchaseOrderNew = () => {
         expectedAsap={expectedAsap}
         onExpectedAsapChange={(asap) => {
           setExpectedAsap(asap);
-          // ASAP has no date, so the header date and every line's date go blank.
           if (asap) { setExpectedAt(''); setLines((prev) => prev.map((l) => ({ ...l, deliveryDate: undefined }))); }
         }}
         purchaseLocationId={purchaseLocationId}
@@ -1287,10 +1013,6 @@ export const PurchaseOrderNew = () => {
         </div>
       )}
 
-      {/* Item-first lookup hint — only renders when commander picked an item
-          before a supplier and the reverse lookup found >1 bound suppliers
-          (or 0). The 1-supplier case is handled silently by the useEffect
-          above. */}
       {pendingItemPick && !supplierId && !itemSuppliersQuery.isLoading && (() => {
         const matches = itemSuppliersQuery.data?.bindings ?? [];
         if (matches.length === 0) {
@@ -1307,7 +1029,6 @@ export const PurchaseOrderNew = () => {
             </div>
           );
         }
-        // N > 1
         return (
           <div style={{
             padding: 'var(--space-3) var(--space-4)',
@@ -1349,12 +1070,9 @@ export const PurchaseOrderNew = () => {
         );
       })()}
 
-      {/* Items card */}
       <section className={styles.card}>
         <div className={styles.cardHeader}>
           <h2 className={styles.cardTitle} style={{ whiteSpace: 'nowrap' }}>Items ({lines.length})</h2>
-          {/* "Pick any item from 0 SKUs" was printed while the catalogue was still loading or had failed (owner,
-              19 Nov 2026), which reads as an empty catalogue. */}
           <div className="flex flex-wrap items-center justify-end gap-2">
             {lines.length > 0 && (
               <Button variant="ghost" size="md" onClick={toggleAllLinesCollapsed} style={{ minHeight: 44 }}>
@@ -1381,12 +1099,6 @@ export const PurchaseOrderNew = () => {
           </div>
         </div>
         <div className={styles.cardBody} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
-          {/* PR #129 — Card-per-line layout. Commander 2026-05-26: "其实有很
-              多字都塞在了一个小小的格子里，你可能 UI 整个要再整理过一下".
-              Replaces the 9-column cramped grid with breathing-room cards
-              (same shape as SoLineCard from PR #125). Each card has 4
-              sections: identity (item + supplier code), description,
-              variants (per category), pricing. */}
           {lines.length === 0 && (
             <div style={{
               border: '1px dashed var(--line-strong)',
@@ -1403,26 +1115,8 @@ export const PurchaseOrderNew = () => {
           {lines.map((l, idx) => {
             const lineTotalSen = Math.max(0, l.qty * l.unitPriceSen - (l.discountSen ?? 0));
             const categoryLabel = l.category?.toUpperCase() ?? 'UNSET';
-            // PR #135 — drop mattress from the variant editor list.
-            // Commander 2026-05-26: "mattress variant 还有 branding 为什么要带
-            // 出来呢？不需要带出来啊". For mattress SKUs the size + branding
-            // are already encoded in the SKU code itself (e.g. "HAPPI.S
-            // DEWCOOL MATT (S)"), so the editor was just visual noise.
             const variantCategory = purchaseLineVariantCategory(l.category, (allSkus.data ?? []).find((sku) => sku.code === l.itemCode));
             const showVariants  = showsVariantEditor(variantCategory) && maint;
-            /* THE SPECIAL ORDER IS A SEPARATE QUESTION FROM THE VARIANT GRID,
-               and the comment directly above is why this had to be said out
-               loud: the owner removed the MATTRESS VARIANT editor in 2026-05
-               because size and branding are already in the SKU code. That
-               ruling stands and nothing below reintroduces it.
-               What he asked for on 2026-09-10 is the SPECIAL ORDER text — an SP
-               mattress's size, a custom pillow's colour, a dining款式 — 「POGR
-               是不是也是要能看得到这些数据？」 It reaches the supplier's PDF
-               already (description2 carries the SPECIAL segment for every
-               category); it was only invisible on screen.
-               One rule, shared with the Sales Order and mobile:
-               vendor/scm/lib/special-order-surface.ts. Empty pool on purpose —
-               choosing WHAT to build belongs to the sales order. */
             const specialSurface = specialOrderSurface({
               category: l.category ?? '',
               hasItemCode: Boolean(l.itemCode),
@@ -1518,7 +1212,6 @@ export const PurchaseOrderNew = () => {
                   </PoLineField>
                 </div>
 
-                {/* Per-category variant editor (PR #126 logic, PR #129 card layout) */}
                 {specialSurface.block && (
                   <div style={{
                     background: 'var(--c-cream)',
@@ -1596,10 +1289,6 @@ export const PurchaseOrderNew = () => {
                       </div>
                     )}
 
-                    {/* BEDFRAME — Commander 2026-05-28: mirror the Sales Order
-                        variant editor exactly — Fabrics · Gaps · Divan · Leg
-                        (dropdowns) + Special Orders. Dropped the free-text
-                        Color + Design fields. */}
                     {l.category === 'bedframe' && (
                       <>
                         <div className={styles.formGrid4}>
@@ -1651,10 +1340,6 @@ export const PurchaseOrderNew = () => {
                               {sortByNumeric(activeOptions(maint!.legHeights, String(l.variants.legHeight ?? ''))).map((o) => (<option key={o.value} value={o.value}>{o.value}</option>))}
                             </select>
                           </label>
-                          {/* Total Heights — Commander 2026-05-29: removed the
-                              manual picker. Total Height is AUTO-COMPUTED from
-                              Divan + Leg + Gap (see setVariant), so there's
-                              nothing to choose here. */}
                         </div>
                         <SpecialOrders
                           options={specialsPools.bedframe}
@@ -1667,7 +1352,6 @@ export const PurchaseOrderNew = () => {
                       </>
                     )}
 
-                    {/* SOFA ACCESSORY (owner 2026-09-14): colour only. */}
                     {l.category === 'fabric_accessory' && (
                       <div className={styles.formGrid4}>
                         <label className={styles.field}>
@@ -1685,9 +1369,6 @@ export const PurchaseOrderNew = () => {
                         </label>
                       </div>
                     )}
-                    {/* SOFA — Commander 2026-05-28: mirror the SO editor —
-                        Fabrics · Seat · Leg + Special Orders. Dropped free-text
-                        Color. */}
                     {l.category === 'sofa' && (
                       <>
                         <div className={styles.formGrid4}>
@@ -1741,9 +1422,6 @@ export const PurchaseOrderNew = () => {
                       </>
                     )}
 
-                    {/* PR #135 — mattress block removed: size + branding are
-                        already encoded in the mattress SKU code itself, no
-                        need for a separate editor. */}
                   </div>
                 )}
 
@@ -1858,7 +1536,6 @@ export const PurchaseOrderNew = () => {
         />
       )}
 
-      {/* BUG 2 — one-supplier-per-PO guard surfaced in-app (no window.alert). */}
       {dialog && (
         <ActionResultDialog
           title={dialog.title}

@@ -19,13 +19,6 @@ import { useAnnouncementUnread } from "./useAnnouncementUnread";
 import { MobileCrashBoundary } from "./MobileCrashBoundary";
 import { IosInstallGuide } from "../components/IosInstallGuide";
 import { AndroidInstallGuide } from "../components/AndroidInstallGuide";
-// Heavy mobile screens are lazy-loaded so the initial mobile chunk stays small
-// (desktop routes were already lazy — this closes the mobile gap that made the
-// first mobile paint download/parse a ~10k-line monolith). Rendered under the
-// MobileCrashBoundary slots in MobileAppInner. Types import separately so they don't
-// pull a module into the eager bundle. MobileModuleList stays EAGER: its
-// MODULE_CONFIGS / FORM_MEMBERS_EDIT are read synchronously by the routing +
-// form logic below, so it can't be deferred without splitting those out first.
 import { MobileModuleList, MODULE_CONFIGS, FORM_MEMBERS_EDIT } from "./MobileModuleList";
 import { MobileInvitations } from "./MobileInvitations";
 import { mobileDestinationMatches, resolveMobileRoute, type MobileRoute } from "./mobileRoute";
@@ -51,16 +44,11 @@ const MobileInbox = lazy(() => import("./MobileInbox").then((m) => ({ default: m
 const MobileServiceCase = lazy(() => import("./MobileServiceCase").then((m) => ({ default: m.MobileServiceCase })));
 const MobileRenovationDocs = lazy(() => import("./MobileRenovationDocs").then((m) => ({ default: m.MobileRenovationDocs })));
 const MobilePMS = lazy(() => import("./MobilePMS").then((m) => ({ default: m.MobilePMS })));
-// Renovation mode (projects_mode, mig 0082) swaps PMS for the renovation board, detail and site receipt.
 const MobileProjectsEntry = lazy(() => import("./MobileRenovationProject").then((m) => ({ default: m.MobileProjectsEntry })));
 const MobileMailCenter = lazy(() => import("./MobileMailCenter").then((m) => ({ default: m.MobileMailCenter })));
 const MobileRoles = lazy(() => import("./MobileRoles").then((m) => ({ default: m.MobileRoles })));
 const MobileTitles = lazy(() => import("./MobileTitles").then((m) => ({ default: m.MobileTitles })));
 const MobileAnnouncements = lazy(() => import("./MobileAnnouncements").then((m) => ({ default: m.MobileAnnouncements })));
-// The unacknowledged-notice pop-up. Lazy like every other mobile screen, and
-// only mounted once the unread badge says something IS waiting — that hook
-// (useAnnouncementUnread) polls the same feed, so on the ordinary
-// nothing-new load the phone never downloads this chunk at all.
 const MobileAnnouncementPopup = lazy(() => import("./MobileAnnouncementPopup").then((m) => ({ default: m.MobileAnnouncementPopup })));
 const MobileModuleDetail = lazy(() => import("./MobileModuleDetail").then((m) => ({ default: m.MobileModuleDetail })));
 const MobileModuleForm = lazy(() => import("./MobileModuleForm").then((m) => ({ default: m.MobileModuleForm })));
@@ -82,29 +70,11 @@ const MobileFairReport = lazy(() => import("./MobileFairReport").then((m) => ({ 
 const MobileAutoCountSync = lazy(() => import("./MobileAutoCountSync").then((m) => ({ default: m.MobileAutoCountSync })));
 const MobileVenturePortalFeed = lazy(() => import("./MobileVenturePortalFeed").then((m) => ({ default: m.MobileVenturePortalFeed })));
 const MobileChangeLog = lazy(() => import("./MobileChangeLog").then((m) => ({ default: m.MobileChangeLog })));
-// SO Maintenance is the SAME desktop page (/scm/sales-orders/maintenance) — the
-// director-only State→Warehouse / Localities / SO-dropdown CRUD surface. Mobile
-// has no route table, so the vendored desktop page is mounted directly inside
-// its provider shell (Scm2990Shell) as a full-screen overlay. It's a desktop-
-// oriented layout (owner accepted this — the ask was to give directors the
-// entry on their phone, matching desktop; see BUG-HISTORY 2026-07-15).
 const ScmSalesOrderMaintenance = lazy(() => import("../pages/scm-v2/SalesOrderMaintenance").then((m) => ({ default: m.SalesOrderMaintenance })));
 const Scm2990Shell = lazy(() => import("../pages/scm-v2/Scm2990Shell"));
 import "./mobile.css";
 import { LazySlot } from "../components/LazySlot";
 
-/* LAZY, and it costs nothing: this is a modal nobody sees until after the
-   digest request answers, so it has no business in the chunk that has to arrive
-   before the first paint. Eager, it put initial JS at 168.0 KB against a 167.0 KB
-   ceiling and failed frontend-build.
-
-   A LazySlot, never a bare Suspense element — lazySlotAudit.test.ts gates the
-   class, and MobileCrashBoundary.test.tsx forbids a bare one in the mobile
-   shell by name (it reads the file as text, so even naming the tag here would
-   trip it). The resetKey is CONSTANT, for the reason AuthGate's mobile shell gives
-   for its own: there is no navigation above a global reminder to clear a crash
-   with, so keying on anything would be theatre. What the boundary buys here is
-   containment — a failed chunk takes the reminder, not the whole app. */
 const PendingTasksReminder = lazy(() =>
   import("../components/PendingTasksReminder").then((m) => ({ default: m.PendingTasksReminder })));
 
@@ -131,28 +101,13 @@ type Screen =
   | { t: "module-detail"; key: string; row: any; title: string }
   | { t: "stock-transfer-new"; key: string; row: any; title: string }
   | { t: "module-form"; key: string; mode: "new" | "edit"; row?: any }
-  /* Delivery Order header edit (owner 2026-09-12 parity). Its own screen, not the
-     generic module form: it needs the address cascade and the SI/DR lock. */
   | { t: "do-edit"; key: string; row: Record<string, unknown>; title: string }
   | { t: "convert"; key: string; title: string; target: ConvertTarget; initialSourceId?: string }
-  /* DIRECT create for PO / GRN / PI (owner 2026-09-12: create directly, not
-     only by converting). Entered from that module list's "+"; returns to it. */
   | { t: "purchase-doc-new"; key: string; title: string; kind: PurchaseDocKind }
-  /* `from` is the return address. Back/Done out of POD normally drops to the
-     tab, which is right when POD was opened from a document card — but the
-     delivery-planning board sends the driver here MID-RUN, and dumping them on
-     the home tab loses the run sheet they were working through. */
   | { t: "pod"; docNo: string; from?: "delivery-planning" }
-  /* Fleet Maintenance Phase 2 — the driver's day-complete odometer capture.
-     Mobile mounts this for /fleet-health; desktop mounts the full Fleet Health
-     admin dashboard at the same URL (one product, two presentations). */
   | { t: "mileage-capture" }
-  /* Warehouse rack LOOKUP — /scm/warehouses/racks. Read-only finder; the
-     desktop Racks & Bins page at the same URL is the edit surface. Rack
-     CREATE stays on MobileModuleList's FORM_RACK, unchanged. */
   | { t: "racks" }
   | { t: "service"; startNew?: boolean }
-  /* Conts: quotations and the other renovation sales documents; the address picks the screen inside it. */
   | { t: "renovation-docs" }
   | { t: "delivery-planning"; completedDoNumber?: string | null }
   | { t: "pms"; projectId?: number; view?: "monitor" }
@@ -161,20 +116,11 @@ type Screen =
   | { t: "titles" }
   | { t: "announcements" }
   | { t: "inbox" }
-  /* A real mobile destination this user's position may not open. Reached only
-     by URL — the menu never renders a row the user can't use. */
   | { t: "locked"; label: string }
-  /* A URL with no mobile screen at all. NOT a stub ("building this next") and
-     NOT a silent redirect to Orders — see mobileRoute.ts for what used to
-     happen here. */
   | { t: "desktop-only"; path: string }
   | { t: "not-found"; path: string }
   | { t: "stub"; title: string };
 
-/** Where a menu destination goes, as a PURE mapping. Shared by the menu tap
- *  (`openRoute`) and by the URL resolution at mount, so a path can never open
- *  one screen when tapped and a different one when typed. `orders-tab` is the
- *  one destination that is a bottom tab rather than an overlay. */
 type DestinationTarget = Screen | { t: "orders-tab" };
 
 export function destinationScreen(to: string, label: string): DestinationTarget {
@@ -199,16 +145,9 @@ export function destinationScreen(to: string, label: string): DestinationTarget 
   if (path === "/titles") return { t: "titles" };
   if (path === "/scm/delivery-planning") return { t: "delivery-planning" };
   if (path === "/scm/warehouses/racks") return { t: "racks" };
-  // Fleet Health on a phone IS the driver's mileage capture; the desktop Fleet
-  // Health dashboard (plans admin + board) is the same URL's desktop surface.
   if (path === "/fleet-health") return { t: "mileage-capture" };
   if (path === "/team") {
     const tab = new URLSearchParams((to.split("?")[1] || "")).get("tab");
-    // Positions is owner-managed through backend/tooling only. Keep it out of
-    // every mobile route, not merely out of the visible Profile row.
-    // The redesigned desktop tab values (directory / departments2) land on the
-    // same classic mobile modules; the legacy values stay accepted for old
-    // bookmarks until cutover.
     const teamKey =
       tab === "directory" || tab === "members"
         ? "members"
@@ -224,12 +163,9 @@ export function destinationScreen(to: string, label: string): DestinationTarget 
   return { t: "stub", title: label };
 }
 
-/** The screen the app opens on, given what the URL resolved to. */
 function initialScreenFor(route: MobileRoute): Screen {
   switch (route.t) {
     case "home":
-    // A tab path opens the shell on that tab (selected via `initialRoute`
-    // where the tab state is created), so the screen is the plain tab view.
     case "tab":
       return { t: "tab" };
     case "so-detail":
@@ -244,19 +180,11 @@ function initialScreenFor(route: MobileRoute): Screen {
       return { t: "not-found", path: route.path };
     case "menu": {
       const target = destinationScreen(route.to, route.label);
-      // The Orders destination lands on the default tab, which is already
-      // "orders" for anyone the resolver would have shown this destination to.
       return target.t === "orders-tab" ? { t: "tab" } : target;
     }
   }
 }
 
-// Doc modules whose "+ New" opens a convert wizard (create by converting a
-// source doc), matching desktop. Others with a `form` open MobileModuleForm.
-// Purchase Orders and Goods Receipts USED to be here: since 2026-09-13 their "+"
-// opens the DIRECT create (MODULE_TO_PURCHASE_DOC in mobile-purchase-doc.ts),
-// which offers the convert wizard as its secondary action — so both desktop
-// flows stay reachable, direct first, as the owner asked.
 const MODULE_TO_CONVERT: Record<string, ConvertTarget> = {
   "delivery-orders-mfg": "do",
   "sales-invoices": "si",
@@ -291,8 +219,6 @@ const ROUTE_TO_CONFIG: Record<string, string> = {
   "/scm/accounting": "accounting",
 };
 
-/* moduleKey → its menu path, for gating Relationship-Map node taps with the
- *  SAME `allowed()` the menu rows use. Derived, so it cannot drift. */
 const CONFIG_TO_ROUTE: Record<string, string> = Object.fromEntries(
   Object.entries(ROUTE_TO_CONFIG).map(([path, key]) => [key, path]),
 );
@@ -331,8 +257,6 @@ export type MobileMenuItem = {
   to: string;
   label: string;
   alwaysShow?: boolean;
-  /** Gate this row on one backend-resolved capability. Fails closed: an
-   *  unresolved capability set hides the row. */
   capability?: CapabilityKey;
   gateVia?: string;
 };
@@ -360,14 +284,6 @@ export const MOBILE_MENU_GROUPS: { group: string; items: MobileMenuItem[] }[] = 
     { to: "/scm/delivery-orders", label: "Delivery Orders" },
     { to: "/scm/sales-invoices", label: "Sales Invoices" },
     { to: "/scm/delivery-returns", label: "Delivery Returns" },
-    /* MODULE_CONFIGS.accounting → GET /accounting/accounts. Labelled "Chart of
-       Accounts", NOT "Accounting", because accounts is all it opens: the
-       journal-entry half of the desktop page (/accounting/journal-entries) has
-       no mobile screen. A row named "Accounting" would send someone looking for
-       journal entries and let them conclude the app is broken when they don't
-       find them — the label has to name what the screen actually is. Gated by
-       its own live nav entry (anyAccess scm.finance.accounting), which is also
-       the backend area guard on /api/scm/accounting/*. */
     { to: "/scm/accounting", label: "Chart of Accounts" },
     /* Sales Report — moved from the Projects PMS group into the Finance
        cluster (owner 2026-07-22, to match the desktop Sidebar move). Same
@@ -413,71 +329,24 @@ export const MOBILE_MENU_GROUPS: { group: string; items: MobileMenuItem[] }[] = 
   { group: "Logistics", items: [
     { to: "/scm/delivery-planning", label: "Delivery Planning" },
     { to: "/scm/fleet", label: "Fleet", gateVia: "/scm/delivery-maintenance" },
-    /* KEPT, unlike the retired DESKTOP /scm/drivers page — mobile is NOT the
-       same shape and the owner's "fleet 里面也是有 driver" is not true here.
-       Mobile's "fleet" module is LORRIES ONLY (MODULE_CONFIGS.fleet — title
-       "Lorries", endpoint /lorries); it does not merge drivers/helpers the way
-       the desktop Fleet page does. So this row is the only driver surface on a
-       phone, not a duplicate, and retiring it would delete the capability
-       instead of consolidating it. See the report to the owner: the mobile
-       "Fleet" LABEL is the thing that is wrong here, and renaming it is a
-       prototype/design call, not this PR's.
-
-       `gateVia` because the desktop /scm/drivers NAV_TABS entry — which used to
-       supply this row's permission — is gone with that page, and `allowed()`
-       now fails CLOSED for a path with no nav match ("matches.length === 0 ?
-       false"). Without this the row would silently VANISH for the drivers cohort
-       too. /scm/delivery-maintenance carries the byte-identical gate the
-       /scm/drivers entry had (anyPerm ["*","scm.access"] + anyAccess
-       ["scm.transportation.drivers"] + hideForSalesRep), so this preserves
-       today's behaviour exactly. It replaced /scm/fleet here on 2026-08-01 when
-       the six Transportation reference rows collapsed into that one nav entry —
-       the gate is the same pair, only the surviving path changed. */
     { to: "/scm/drivers", label: "Drivers", gateVia: "/scm/delivery-maintenance" },
-    /* Helpers — the delivery-crew master (scm.helpers, mig 0053). Same shape as
-       the Drivers row above and for the same reason: mobile's "Fleet" module is
-       LORRIES ONLY, so this is the only helper surface on a phone, not a
-       duplicate. `gateVia` because /scm/helpers is a mobile-only path with no
-       NAV_TABS entry, and `allowed()` fails CLOSED for an unmatched path — without
-       it the row would vanish for everyone. /scm/delivery-maintenance carries
-       the gate the backend applies to /api/scm/helpers/* (scmAreaGuard
-       "scm.transportation.drivers"), so the two agree. */
     { to: "/scm/helpers", label: "Helpers", gateVia: "/scm/delivery-maintenance" },
     { to: "/scm/delivery-planning-regions", label: "Regions", gateVia: "/scm/delivery-maintenance" },
-    /* Fleet Mileage — the Phase-2 driver action (mark day complete + odometer +
-       photo). Points at /fleet-health, which on a phone mounts the mileage
-       capture screen (destinationScreen), and gates on that path's own NAV_TABS
-       entry (perm fleet.read) — so the same positions that see the desktop Fleet
-       Health page get the mobile capture, and no one else. */
     { to: "/fleet-health", label: "Fleet Mileage" },
   ]},
   { group: "Warehouse", items: [
     { to: "/scm/warehouses", label: "Warehouse" },
-    /* Racks — the storekeeper's "where is it". Points at the desktop route
-       /scm/warehouses/racks, which is a real NAV_TABS entry (Sidebar.tsx,
-       anyAccess scm.warehouse.inventory, hideForSalesRep), so `allowed()`
-       gates the phone row off the SAME declaration as the desktop page. No
-       gateVia and no second rule. */
     { to: "/scm/warehouses/racks", label: "Racks" },
     { to: "/scm/inventory", label: "Inventory" },
     { to: "/scm/stock-transfers", label: "Stock Transfers" },
     { to: "/scm/stock-takes", label: "Stock Take" },
   ]},
-  /* System — the phone half of the desktop Sidebar's `system` section. */
   { group: "System", items: [
 
-    /* The go-live change log: "who changed my sales
-       order" is a question the owner asks away from a desk. Gated by its own
-       live NAV_TABS entry at /change-log. */
     { to: "/change-log", label: "Change Log" },
   ]},
 ];
 
-/** Organisation destinations — owner 2026-07: these do NOT live in the module
- *  menu ("这全部在 profile 里面") — they are rows inside the Profile screen.
- *  Same routes and the SAME per-item permission gate (`allowed`) the menu
- *  applied when they lived there; an item hidden from the old menu stays
- *  hidden in Profile. */
 export const PROFILE_ORG_ITEMS: MobileMenuItem[] = [
   /* DELIBERATELY UNGATED — but it does NOT lean on the fail-open default (there is
      none any more; allowed() fails CLOSED). /activity-inbox is a MOBILE-ONLY path:
@@ -499,30 +368,12 @@ export const PROFILE_ORG_ITEMS: MobileMenuItem[] = [
      to this user). So this row bypasses the desktop nav gate
      (announcements.read = the desktop ADMIN list/composer permission). */
   { to: "/announcements", label: "Announcements", alwaysShow: true },
-  /* Team destinations follow the desktop redesign's NAV_TABS rows
-     (?tab=directory / ?tab=departments2) so each mobile row keeps its exact
-     query-bearing gate; the screens themselves stay the classic mobile
-     members/departments modules until the handoff's mobile pass (S8). */
   { to: "/team?tab=directory", label: "Directory" },
   { to: "/team?tab=departments2", label: "Departments" },
-  /* Roles & Permissions admin — its own mobile screen (MobileRoles), single-role
-     edit. gateVia the /team hub tab (users.read/roles.read): roles has no nav
-     leaf to borrow, and a distinct /roles path keeps it out of the /team?tab=*
-     set mobileMenuGates.test pins. Screen mounts only for can("roles.read"). */
   { to: "/roles", label: "Roles", gateVia: "/team?tab=hub" },
-  /* Titles — its own mobile screen (MobileTitles), one Title's position_policy
-     row (cohort / profile / duty / flags). gateVia the /team hub tab like Roles;
-     a distinct /titles path keeps it out of the /team?tab=* set the gate test
-     pins. Reads ride users.read (screen mount); writes need roles.manage. */
   { to: "/titles", label: "Titles", gateVia: "/team?tab=hub" },
 ];
 
-/** Mobile app shell — bottom tab bar + slide-up module menu, permission-gated
- *  (same page_access the desktop uses). Every menu route maps to a real mobile
- *  screen; the menu is limited to MOBILE_MENU (the design's module set). */
-/** Registers the live confirm + notify fns with the module-level dialog-service
- *  bridge so non-React callers (authedFetch's short-stock gate, query onError)
- *  raise the in-app dialogs on mobile too. Renders inside both providers. */
 function MobileDialogBridge() {
   const notify = useNotify();
   const confirm = useConfirm();
@@ -532,9 +383,6 @@ function MobileDialogBridge() {
   return null;
 }
 
-// Shown while a lazy screen's chunk is in flight. Absolutely positioned so it
-// fills its boundary container (the overlay slot or the tab-content slot) without
-// disturbing the persistent tab bar, which lives outside the boundary.
 function MobileScreenFallback() {
   return (
     <div
@@ -556,10 +404,6 @@ function MobileScreenFallback() {
 }
 
 export function MobileApp() {
-  // Stamp <html lang> from the reader's chosen mobile language. This is what
-  // activates the `:root[lang="bn"]` Bengali font-stack + line-height rules in
-  // mobile.css, and it gives screen readers the right voice. Mounted at the
-  // shell root so it applies to every mobile screen, including pre-auth.
   useApplyHtmlLang();
   return (
     <NotifyProvider>
@@ -568,13 +412,6 @@ export function MobileApp() {
           <ChoiceProvider>
             <MobileDialogBridge />
             <VpBrandPromptBridge />
-            {/* Manual install coaches. Previously mounted only in the desktop
-                App shell, so phone users whose browser never fires
-                beforeinstallprompt (iOS Safari, Samsung Internet, in-app
-                webviews, Chrome post-decline) got NO install path at all —
-                the guides self-guard on platform/standalone/cool-off, and
-                the Android one defers to PwaBanners' one-tap Install. */}
-            {/* Conts: inside Property OS there is nothing to install; it is one screen of that system. */}
             {!CONTS_EMBEDDED && <IosInstallGuide />}
             {!CONTS_EMBEDDED && <AndroidInstallGuide />}
             <MobileAppInner />
@@ -590,10 +427,6 @@ function MobileAppInner() {
   const { user, can, pageAccess, logout } = useAuth();
   const notify = useNotify();
   const qc = useQueryClient();
-  // App-wide unread badge — un-acked human announcements AND the actionable
-  // system notices (scan / service case). Shown on the Profile tab (below) +
-  // the Profile > Announcements row, so a phone user sees a new broadcast or
-  // service case without opening the screen (B2).
   const annUnread = useAnnouncementUnread();
 
   // Single-source the mobile gating on the SHARED per-node predicate the desktop
@@ -632,41 +465,19 @@ function MobileAppInner() {
   const canOrders = allowed("/scm/sales-orders");
   const canService = allowed("/assr");
   const canCalendar = pageAccess("projects.calendar") !== "none";
-  // Land on the first tab the user can actually open (falls back to Profile) so
-  // no one starts on a locked screen.
   const firstTab: Tab = canOrders ? "orders" : canService ? "service" : canCalendar ? "calendar" : "profile";
 
-  // Build the grouped mobile Menu from MOBILE_MENU_GROUPS (design mirror), keeping
-  // only items this user may reach: a `capability` row asks the server answer, an
-  // `alwaysShow` row bypasses the gate, and every other row must pass the shared
-  // `allowed` above — which now fails CLOSED, so a row with no nav match and no
-  // capability/alwaysShow is hidden, not shown. Computed HERE, above the state,
-  // because the initial screen is resolved from the URL against exactly this
-  // permission-filtered list.
   const menuGroups = MOBILE_MENU_GROUPS
     .map((g) => ({ group: g.group, items: g.items.filter((it) => (it.capability ? capability(user, it.capability) : (it.alwaysShow || allowed(it.gateVia ?? it.to)))) }))
     .filter((g) => g.items.length > 0);
 
-  // Organisation rows shown inside the Profile screen — gated by the SAME
-  // `allowed` check (+ Announcements' alwaysShow bypass) the menu used when
-  // these items lived in its Organisation group.
   const profileOrgItems = PROFILE_ORG_ITEMS.filter((it) =>
     it.capability ? capability(user, it.capability) : (it.alwaysShow || allowed(it.gateVia ?? it.to)),
   );
 
-  // What this user may open, and what the mobile app implements at all. The
-  // difference between the two is the "your position can't open this" answer;
-  // absence from both is the "no mobile screen exists" answer.
   const visibleDestinations = [...menuGroups.flatMap((g) => g.items), ...profileOrgItems];
   const allKnownDestinations = [...MOBILE_MENU_GROUPS.flatMap((g) => g.items), ...PROFILE_ORG_ITEMS];
 
-  /* URL → screen, ONCE at mount. The mobile shell has no router and does not
-     write to the URL as the user moves, so this is deliberately an initial
-     resolution and not a two-way sync: adding history syncing would change what
-     every already-working mobile screen does, which this fix must not. What it
-     buys is that a typed, bookmarked, notification or shared link either lands
-     on the RIGHT screen or says so plainly — instead of silently rendering the
-     Sales Orders list under, say, /scm/purchase-orders. */
   const routeNow = () => resolveMobileRoute(
     typeof window === "undefined"
       ? "/"
@@ -674,14 +485,10 @@ function MobileAppInner() {
     visibleDestinations,
     allKnownDestinations,
   );
-  /* Conts only: Property OS's menu names a view of Service cases and Projects (?view=...). The phone has the
-     case list, the project list and monitor, and the calendar tab; the other views exist on a computer only,
-     and saying so is better than showing the list under another menu item's name. */
   const contsView = (route: MobileRoute): { tab?: Tab; screen: Screen } | null => {
     if (route.t !== "menu" || typeof window === "undefined") return null;
     const path = window.location.pathname.replace(/\/+$/, "");
     const view = new URLSearchParams(window.location.search).get("view");
-    // The monitor link opens the calendar, as on a computer (owner, 14 Oct 2026: one calendar, the Houzs one).
     if (path === "/projects" && (view === "calendar" || view === "monitor") && canCalendar) return { tab: "calendar", screen: { t: "tab" } };
     const computerOnly = (path === "/assr" && (view === "metrics" || view === "settings"))
       || (path === "/projects" && (view === "finances" || view === "maintenance"));
@@ -689,15 +496,12 @@ function MobileAppInner() {
   };
   const tabFor = (route: MobileRoute): Tab => (route.t === "tab" ? route.tab : contsView(route)?.tab ?? firstTab);
   const screenFor = (route: MobileRoute): Screen => {
-    /* A quotation, its sales order or a variation order has its own address under the list's; the menu row
-       only names the list, so any of them opens the renovation documents when the list may be opened. */
     if (typeof window !== "undefined" && window.location.pathname.startsWith("/scm/renovation/")) {
       return allowed("/scm/renovation/quotations") ? { t: "renovation-docs" } : { t: "locked", label: "Quotations" };
     }
     const named = contsView(route);
     if (named) return named.screen;
     const first = initialScreenFor(route);
-    /* /projects?view=monitor (the Property OS "Project monitor" entry) opens the monitor tab of Projects. */
     const monitor = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("view") === "monitor";
     return first.t === "pms" && monitor ? { ...first, view: "monitor" } : first;
   };
@@ -706,8 +510,6 @@ function MobileAppInner() {
   const [tab, setTab] = useState<Tab>(() => tabFor(initialRoute));
   const [menuOpen, setMenuOpen] = useState(false);
   const [screen, setScreen] = useState<Screen>(() => screenFor(initialRoute));
-  /* Conts only: inside Property OS the menu is Property OS's. It changes the address without reloading
-     (conts/embed.ts), so here, and only here, the address is followed after mount as well. */
   const followMenu = useRef<() => void>(() => {});
   followMenu.current = () => {
     const route = routeNow();
@@ -721,11 +523,7 @@ function MobileAppInner() {
     window.addEventListener("popstate", follow);
     return () => window.removeEventListener("popstate", follow);
   }, []);
-  /* The crash-reset key for the overlay boundaries. Mobile navigation lives in
-     `screen`, never in the URL, so the desktop shell's pathname key is useless
-     here — serialise the state itself, which is a small discriminated union. */
   const screenKey = JSON.stringify(screen);
-  // Conts: "back" returns to the screen Property OS's menu is on, not to this app's own first tab.
   const back = () => setScreen(CONTS_EMBEDDED ? screenFor(routeNow()) : { t: "tab" });
   const leaveUrlDeadEnd = () => {
     navigate("/", { replace: true });
@@ -747,26 +545,17 @@ function MobileAppInner() {
       if (nav.kind === "so") { setScreen({ t: "so-detail", docNo: nav.docNo }); return; }
       const cfg = MODULE_CONFIGS[nav.moduleKey];
       if (!cfg) return;
-      // A synthetic { id } row is enough: DocumentDetail fetches the full
-      // header + items by id and falls back to the row only while loading.
       setScreen({ t: "module-detail", key: nav.moduleKey, row: { id: nav.id }, title: cfg.title ?? nav.moduleKey });
     },
   };
 
-  // Search → calendar jump target. When a project search hit is tapped we route
-  // to the Calendar tab and snap it to the project's start-date month, with the
-  // project's bar highlighted (see MobileCalendar focusProjectId). A monotonic
-  // nonce lets a repeat jump to the SAME month re-fire the calendar's effects.
   const [calJump, setCalJump] = useState<{ year: number; month: number; projectId: number; nonce: number } | null>(null);
 
-  // Route a typed search hit onto the right mobile screen.
   const onSearchNavigate = (nav: SearchNav) => {
     switch (nav.kind) {
       case "sales_order":
         return setScreen({ t: "so-detail", docNo: nav.docNo });
       case "project": {
-        // A dated project jumps the calendar to its month + highlights it; an
-        // undated one falls back to opening the project in PMS.
         const iso = (nav.date ?? "").slice(0, 10);
         const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
         if (m) {
@@ -789,23 +578,12 @@ function MobileAppInner() {
     }
   };
 
-  /* Scan → background DRAFT: MobileScan has FIRED the enqueue(s)/create(s).
-     The operator now STAYS on the Scan screen (owner 2026-07-04) watching the
-     Recent-scans pills progress — navigation was split OUT of this handler; he
-     leaves via Cancel/back whenever. This handler only nudges the Orders-list
-     query (so the drafts surface when he does go back) and toasts. */
   const onScanDrafted = (count: number) => {
-    /* The minted draft is an ordinary SO, so the desktop SO lists must refetch
-       alongside the phone's own list — the job creates it server-side, where no
-       mutation hook runs to invalidate anything. */
     const bumpSoLists = () => {
       void qc.invalidateQueries({ queryKey: ["mobile-so-list-paged"] });
       invalidateSoShared(qc);
     };
     bumpSoLists();
-    // The scan runs as a BACKGROUND job now (upload returns before the OCR),
-    // so refetch again on the OCR's typical timescale — a slow job still
-    // surfaces its draft without the operator reloading.
     window.setTimeout(bumpSoLists, 2500);
     window.setTimeout(bumpSoLists, 45_000);
     window.setTimeout(bumpSoLists, 120_000);
@@ -820,31 +598,16 @@ function MobileAppInner() {
   const openRoute = (to: string, label: string) => {
     setMenuOpen(false);
     const target = destinationScreen(to, label);
-    // The Orders destination is a bottom TAB, not an overlay screen.
     if (target.t === "orders-tab") { setTab("orders"); setScreen({ t: "tab" }); return; }
     setScreen(target);
   };
 
-  /* The un-acked announcement pop-up. It rides above EVERYTHING — the tab
-     shell and any overlay screen — because a notice has to reach the user
-     wherever they happen to be, which is exactly what the desktop gets from
-     mounting AnnouncementBanner at the app root (App.tsx). Suppressed on the
-     Announcements screen itself (the reader is already there, and a sheet over
-     the list is noise, not news) and while the badge count is 0 — a notice the
-     pop-up would show is by definition un-acked, so it is always counted, and
-     gating on the count keeps the chunk off the wire on a quiet day. */
   const annPopup = screen.t === "announcements" || annUnread === 0 ? null : (
-    /* Boundaried like the screens: this is a NON-route lazy that renders over
-       whatever the operator has open, so a stale chunk here used to take the
-       whole app down through main.tsx's unkeyed top-level boundary. */
     <MobileCrashBoundary resetKey={`ann:${screenKey}`} fallback={null}>
       <MobileAnnouncementPopup onOpenList={() => setScreen({ t: "announcements" })} />
     </MobileCrashBoundary>
   );
 
-  // Overlay screens (pushed above the tab bar). These resolve to lazy-loaded
-  // components, so the chosen element is returned under a single crash+Suspense
-  // boundary (full-screen fallback — an overlay owns the whole viewport anyway).
   let overlay: ReactNode = null;
   if (screen.t === "search") overlay = <MobileSearch onBack={back} onNavigate={onSearchNavigate} />;
   else if (screen.t === "so-detail") overlay = <MobileSODetail docNo={screen.docNo} onBack={back} onEdit={(d) => setScreen({ t: "new-so", mode: "edit", docNo: d })} onAddLine={(d) => setScreen({ t: "new-so", mode: "edit", docNo: d, addLine: true })} flowNav={flowNav} onConvert={(convertFrom) => setScreen({ t: "new-so", mode: "new", convertFrom })} />;
@@ -867,8 +630,6 @@ function MobileAppInner() {
           <button onClick={back} style={{ display: "flex", alignItems: "center", gap: 4, background: "none", border: "none", color: "var(--teal)", fontFamily: "inherit", fontSize: 13, fontWeight: 600 }}>‹ Back</button>
           <div style={{ fontSize: 19, fontWeight: 800, color: "var(--ink)", marginTop: 6 }}>SO Maintenance</div>
         </header>
-        {/* The vendored desktop maintenance page mounted inside its provider shell.
-            Desktop-oriented layout — scrolls within this container on a phone. */}
         <div style={{ flex: 1, overflow: "auto", WebkitOverflowScrolling: "touch" }}>
           <Scm2990Shell><ScmSalesOrderMaintenance /></Scm2990Shell>
         </div>
@@ -892,7 +653,6 @@ function MobileAppInner() {
     /* Guard the SCREEN, not only the menu row: an /autocount-sync URL must not
        mount the page or fire its query for someone the endpoint would 403.
        Same two keys the desktop route and the server accept. OFF, not hidden. */
-    // Conts: AutoCount is switched off (conts/navOnly.ts), so a typed address never mounts the page or its calls.
     const mayRead = !isContsHiddenPath("/autocount-sync") && (can("*") || can("scm.autocount.read") || can("settings.manage"));
     overlay = !mayRead ? <TabLocked title="AutoCount Sync" /> : <MobileAutoCountSync onBack={back} />;
   }
@@ -952,10 +712,6 @@ function MobileAppInner() {
       : MODULE_CONFIGS[k]?.form
         ? () => setScreen({ t: "module-form", key: k, mode: "new" })
         : undefined;
-    // Document scanners rendered via the list's existing aboveList slot (a
-    // top-of-list CTA) so MobileModuleList stays unchanged and under its size
-    // ceiling. GRN -> delivery-order scanner; Purchase Invoices -> invoice
-    // scanner. Each gated by the same operate/create helper as its "+".
     const grnScanEntry = k === "grns" && canOperateGoodsReceipts(can, pageAccess) ? (
       <button
         onClick={() => setScreen({ t: "grn-scan", key: k, title: screen.title })}
@@ -987,9 +743,6 @@ function MobileAppInner() {
       onConvertInstead={alt ? { label: alt.label, open: () => setScreen({ t: "convert", key, title, target: alt.target }) } : null} />;
   }
   else if (screen.t === "convert") {
-    // Convert is entered from a module list ("+ New") → return to that list
-    // afterwards. If ever re-seeded with an initialSourceId (source doc), return
-    // to that SO detail instead so the operator sees the updated state.
     const fromSo = screen.target === "do" && !!screen.initialSourceId;
     const backToConvertHome = fromSo
       ? () => setScreen({ t: "so-detail", docNo: screen.initialSourceId! })
@@ -997,7 +750,6 @@ function MobileAppInner() {
     overlay = <MobileConvertWizard target={screen.target} initialSourceId={screen.initialSourceId} onBack={backToConvertHome} onCreated={backToConvertHome} />;
   }
   else if (screen.t === "module-detail" && screen.key === "inventory") {
-    // Inventory row → the richer per-SKU stock card (replaces the generic detail).
     overlay = <MobileStockCard
       itemCode={screen.row?.item_code ?? ""}
       productName={screen.row?.product_name ?? null}
@@ -1060,7 +812,6 @@ function MobileAppInner() {
   else if (screen.t === "pod") {
     const fromSheet = screen.from === "delivery-planning";
     const leavePod = fromSheet ? () => setScreen({ t: "delivery-planning", completedDoNumber: null }) : back;
-    // Confirmed from the run-sheet: go back to it and on to the next stop.
     const donePod = fromSheet ? () => setScreen({ t: "delivery-planning", completedDoNumber: screen.docNo }) : back;
     overlay = <MobilePOD docNo={screen.docNo} onBack={leavePod} onDone={donePod} />;
   }
@@ -1091,9 +842,6 @@ function MobileAppInner() {
   return (
     <div className="hz-m" style={{ position: "fixed", inset: 0, background: "var(--app-bg)", display: "flex", flexDirection: "column" }}>
       <div style={{ flex: 1, position: "relative", overflow: "hidden" }}>
-        {/* The boundary wraps only the tab CONTENT — the tab bar below stays mounted,
-            so switching to a not-yet-loaded tab shows a content skeleton without
-            the nav flashing. */}
         <MobileCrashBoundary resetKey={`tab:${tab}`} fallback={<MobileScreenFallback />}>
           {/* Each content tab mounts its screen ONLY when the user can reach the
               destination (same makeNavVisible gate as the nav). A tab the user
@@ -1105,8 +853,6 @@ function MobileAppInner() {
               onScan={() => setScreen({ t: "scan" })}
               onOpen={(doc) => setScreen({ t: "so-detail", docNo: doc })}
               onNew={() => setScreen({ t: "new-so", mode: "new" })}
-              // FAB "+" second action — open the service-case create sheet on the
-              // Service screen (parity with the desktop QuickActionsFAB two-choice).
               onNewCase={() => setScreen({ t: "service", startNew: true })}
             />
           ) : <TabLocked title="Sales Orders" />)}
@@ -1117,8 +863,6 @@ function MobileAppInner() {
             <MobileCalendar
               onOpenProject={(id) => setScreen({ t: "pms", projectId: id })}
               onOpenSearch={CONTS_EMBEDDED ? undefined : () => setScreen({ t: "search" })}
-              // Search → calendar jump: keyed by the jump nonce so re-jumping to the
-              // same month re-triggers the snap + highlight.
               key={calJump ? `caljump-${calJump.nonce}` : "cal"}
               initialYear={calJump?.year}
               initialMonth={calJump?.month}
@@ -1129,7 +873,6 @@ function MobileAppInner() {
         </MobileCrashBoundary>
       </div>
 
-      {/* Conts: Property OS's own bottom bar and menu do the navigating; a second bar under it only gets in the way. */}
       <div className="navwrap" style={CONTS_EMBEDDED ? { display: "none" } : undefined}>
         <nav className="tabbar">
           <button className={`tab${tab === "orders" ? " on" : ""}`} onClick={() => setTab("orders")}>
@@ -1141,10 +884,6 @@ function MobileAppInner() {
             <span className="tl">Service</span>
           </button>
           <div className="tab-center">
-            {/* center Menu disc — icon ported VERBATIM from the owner's design
-                prototype (houzs-mobile.html `var DISC`): a 4-square grid / apps
-                icon (four rounded rects), NOT the hamburger. Toggles the
-                permission-gated module sheet, matching the design's toggle. */}
             <button className="disc" onClick={() => setMenuOpen((s) => !s)} aria-label="Menu">
               <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="7.5" height="7.5" rx="2" /><rect x="13.5" y="3" width="7.5" height="7.5" rx="2" /><rect x="3" y="13.5" width="7.5" height="7.5" rx="2" /><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2" /></svg>
             </button>
@@ -1159,8 +898,6 @@ function MobileAppInner() {
             aria-label={annUnread > 0 ? `Profile, ${annUnread} unread notification${annUnread > 1 ? "s" : ""}` : "Profile"}
           >
             <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="8" r="3.7" /><path d="M4.8 20a7.2 7.2 0 0 1 14.4 0" /></svg>
-            {/* App-wide unread badge — same red count pill as the Profile >
-                Announcements row (owner B2); the un-acked system-notice count. */}
             {annUnread > 0 && (
               <span aria-hidden style={{ position: "absolute", top: 4, left: "calc(50% + 5px)", minWidth: 16, height: 16, padding: "0 4px", borderRadius: 8, background: "#c0392b", color: "#fff", fontSize: 10, fontWeight: 800, display: "flex", alignItems: "center", justifyContent: "center", lineHeight: 1, boxSizing: "border-box" }}>
                 {annUnread > 9 ? "9+" : annUnread}
@@ -1185,10 +922,6 @@ function MobileAppInner() {
               </button>
             </div>
             <div className="sheet-scroll">
-              {/* Grouped module menu — mirrors the owner's design MobileShell.tsx
-                  sheet: each group is a card with an uppercase group title and a
-                  2-column grid of plain label buttons (no per-item / per-group
-                  icons, no footer). Routing stays real via openRoute(it.to). */}
               {menuGroups.map(({ group, items }) => (
                 <div className="mgroup" key={group}>
                   <div className="mgh"><span className="gl">{group}</span></div>
@@ -1209,17 +942,10 @@ function MobileAppInner() {
 
       {annPopup}
       <LazySlot resetKey="pending-reminder" fallback={null}><PendingTasksReminder /></LazySlot>
-      {/* MobileAssistant intentionally NOT rendered — owner 2026-09-11:
-          "那个 assistant 的功能是直接不要的". The whole surface is off on
-          mobile: no launcher, no sheet, no /api/assistant calls fire. The
-          backend service stays for the desktop `/assistant` page. */}
     </div>
   );
 }
 
-/** Locked placeholder for a bottom tab the user can't access — the tab button
- *  stays in the fixed bar (design), but its screen (and every query it fires)
- *  never mounts. OFF, not hide: no fetch, no 403. */
 function TabLocked({ title }: { title: string }) {
   return (
     <div className="hz-m" style={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", background: "var(--app-bg)" }}>
@@ -1233,9 +959,6 @@ function TabLocked({ title }: { title: string }) {
   );
 }
 
-/** Shared frame for the two honest URL dead ends below. Deliberately has no
- *  "Back" — the user arrived by URL, so there is usually nothing behind them;
- *  the way out is into the app. */
 function UrlDeadEnd({ title, body, onHome }: { title: string; body: string; onHome: () => void }) {
   return (
     <div className="hz-m" style={{ position: "fixed", inset: 0, display: "flex", flexDirection: "column", background: "var(--app-bg)" }}>
@@ -1244,7 +967,6 @@ function UrlDeadEnd({ title, body, onHome }: { title: string; body: string; onHo
       </header>
       <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 16, padding: 24, textAlign: "center" }}>
         <div style={{ color: "#9aa093", fontSize: 12.5, lineHeight: 1.6, maxWidth: 300 }}>{body}</div>
-        {/* Conts: inside Property OS the way out is its own menu, right below. */}
         {!CONTS_EMBEDDED && (
           <button
             onClick={onHome}
@@ -1258,8 +980,6 @@ function UrlDeadEnd({ title, body, onHome }: { title: string; body: string; onHo
   );
 }
 
-/** A URL naming a real mobile screen this position may not open. Says so —
- *  rather than dropping the user on whatever screen happens to be first. */
 function UrlLocked({ label, onHome }: { label: string; onHome: () => void }) {
   return (
     <UrlDeadEnd
@@ -1270,9 +990,6 @@ function UrlLocked({ label, onHome }: { label: string; onHome: () => void }) {
   );
 }
 
-/** A URL with no mobile screen at all. The page EXISTS on desktop, so the
- *  honest answer is "open it on a computer" — not a 404, and above all not
- *  another document type rendered under this URL. */
 function DesktopOnly({ path, onHome }: { path: string; onHome: () => void }) {
   return (
     <UrlDeadEnd
@@ -1285,7 +1002,6 @@ function DesktopOnly({ path, onHome }: { path: string; onHome: () => void }) {
   );
 }
 
-/** A genuine typo/retired URL, distinct from a real desktop-only page. */
 function MobileNotFound({ path, onHome }: { path: string; onHome: () => void }) {
   return (
     <UrlDeadEnd

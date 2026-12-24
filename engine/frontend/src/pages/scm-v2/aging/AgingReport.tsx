@@ -1,15 +1,3 @@
-// ----------------------------------------------------------------------------
-// AgingReport — Reports › AR aging / AP aging, the formal debtor and creditor
-// aging from the books (ported from Houzs pages/scm-v2/AgingReport.tsx on
-// 21 Nov 2026, drawn with the Conts Accounting page's own parts). As at any day;
-// one row per customer or supplier; columns by the bill's month — This month ·
-// 1 · 2 · 3 · 4 months + — or by days, or by due date; money not tied to a bill
-// in Unapplied (未冲); a row opens its bills and its unapplied money; the rows
-// add up to the control accounts and the foot says so. Conts: every customer
-// (SDC) or supplier (SCC) control, or one; one department; the OPENING journal
-// shown by the opening documents it stands for.
-// ----------------------------------------------------------------------------
-
 import { useMemo, useState, type CSSProperties } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -41,10 +29,8 @@ const TONE: Record<BucketTone | 'brass', { bg: string; fg: string }> = {
   late: { bg: 'rgba(184, 51, 31, 0.14)', fg: INK_BAD },
   brass: { bg: 'rgba(34, 31, 32, 0.06)', fg: 'var(--c-ink)' },
 };
-/* The five columns, the older the warmer. */
 const COLUMN_TONES: BucketTone[] = ['calm', 'info', 'warn', 'late', 'late'];
 
-/** A figure as the statements print it: 1,234.56, a negative in brackets, nothing as a dash. */
 const money = (sen: number): string => (sen === 0 ? '—' : fmtSenPlain(sen));
 const sumOf = <T,>(rows: readonly T[], sen: (r: T) => number): number => rows.reduce((n, r) => n + sen(r), 0);
 const daysText = (days: number | null): string => (days != null && days > 0 ? String(days) : '—');
@@ -84,14 +70,12 @@ function Tile({ label, value, sub, on, tone, onClick }: { label: string; value: 
   );
 }
 
-/** A bill's number: on AR, the order it belongs to opens. */
 function BillNo({ side, docNo, so }: { side: AgingSide; docNo: string; so: string | null }) {
   return side === 'ar' && so
     ? <Link to={`/scm/sales-orders/${encodeURIComponent(so)}`} onClick={(e) => e.stopPropagation()} className={styles.codeChip}>{docNo}</Link>
     : <span className={styles.codeChip}>{docNo}</span>;
 }
 
-/** A party: its code (opening its ledger as at the day) and its name. */
 function PartyCell({ side, row, asOf }: { side: AgingSide; row: Pick<AgingRow, 'code' | 'name'>; asOf: string }) {
   const ledger = row.code ? `/scm/party-ledger?kind=${SIDE[side].kind}&code=${encodeURIComponent(row.code)}&to=${asOf}` : null;
   return (
@@ -109,7 +93,6 @@ function PartyCell({ side, row, asOf }: { side: AgingSide; row: Pick<AgingRow, '
 const cell: CSSProperties = { padding: '4px 10px', borderBottom: '1px solid var(--c-line, rgba(34,31,32,0.08))', fontSize: 'var(--fs-13)' };
 const num: CSSProperties = { ...cell, textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' };
 
-/** A party's bills and its unapplied money, under its row. */
 function PartyBills({ side, row, labels }: { side: AgingSide; row: AgingRow; labels: readonly string[] }) {
   return (
     <table style={{ width: '100%', maxWidth: 920, borderCollapse: 'collapse', margin: '2px 0 6px' }} aria-label={`${row.name}'s bills`}>
@@ -148,7 +131,6 @@ function PartyBills({ side, row, labels }: { side: AgingSide; row: AgingRow; lab
   );
 }
 
-/** The foot: the books' figure beside the report's, the opening split, and what is not in the books. */
 export function agingNotes(side: AgingSide, d: AgingReportData): string[] {
   const books = d.controls.reduce((n, k) => n + k.balanceSen, 0);
   const notes = [

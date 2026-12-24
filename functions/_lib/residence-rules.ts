@@ -1,5 +1,3 @@
-/** Delivery Residence Rules, ported from 2990's SCM. Per-building-type delivery config. */
-
 export interface ResRuleRow {
   id: string; building_type: string; service_duration_minutes: number; earliest_delivery_time: string | null;
   latest_delivery_time: string | null; requires_lift_booking: number; requires_registration: number;

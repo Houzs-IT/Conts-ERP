@@ -1,18 +1,7 @@
-/* Cancelling a Delivery Return puts its units back on the SO lines' delivered
- * total. A return frees those units for a later DO to ship again, so cancelling
- * it after a re-ship would leave the line above its ordered qty (qty 10, DO1
- * ships 10, DR returns 4, DO2 ships 4, cancel DR -> 14 delivered).
- *
- * Houzs closes this with a DB trigger (127f66943, migration
- * 20261029T1000) that calls its SO -> DO over-delivery cap function; Conts never
- * received that cap, so the check lives here and uses the same remaining
- * (qty - delivered + returned, soDeliverableRemaining) the DO screens cap against.
- */
 import { soDeliverableRemaining } from '../routes/delivery-orders-mfg';
 
 export type DrCancelOverDelivery = { soItemId: string; remaining: number; returnedByThisDr: number };
 
-/** Lines whose remaining would go below zero once this return's units come back off. */
 export function drCancelOverDeliveries(
   returnedBySoItem: Map<string, number>,
   remainingBySoItem: Map<string, number>,
@@ -21,7 +10,7 @@ export function drCancelOverDeliveries(
   for (const [soItemId, returnedByThisDr] of returnedBySoItem) {
     if (returnedByThisDr <= 0) continue;
     const remaining = remainingBySoItem.get(soItemId);
-    if (remaining === undefined) continue; // line cancelled or gone: nothing left to over-deliver
+    if (remaining === undefined) continue;
     if (remaining - returnedByThisDr < 0) out.push({ soItemId, remaining, returnedByThisDr });
   }
   return out;
@@ -34,7 +23,6 @@ export const DR_CANCEL_OVER_DELIVERS = {
     'already re-shipped the returned units. Cancel or reduce that Delivery Order first.',
 } as const;
 
-/** null when the cancel is safe; the refusal body when it is not; 'unreadable' when a read failed. */
 export async function drCancelCapRefusal(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- PostgREST-shaped client, as in the routes.
   sb: any,

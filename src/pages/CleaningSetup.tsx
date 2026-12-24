@@ -20,7 +20,6 @@ import { ServicePrices } from './ServicePrices';
 import { CleaningPriceTable } from './CleaningPriceTable';
 import { PriceChangePanel } from './units/PriceChangePanel';
 
-/* GET /api/housekeeping/prices, /unit-prices and /pay (functions/api/housekeeping). Amounts in sen; null = not set. */
 interface PriceRow { kind: string; layout: string; internalCost: number | null; externalCharge: number | null }
 interface PriceTable { ready: boolean; kinds: string[]; layouts: string[]; rows: PriceRow[]; mayEdit: boolean }
 interface UnitPrice {
@@ -37,12 +36,9 @@ const LAYOUT: Record<string, string> = {
   studio: 'Studio', '1_bedroom': '1 bedroom', '2_bedroom': '2 bedroom', '3_bedroom': '3 bedroom', '4_plus_bedroom': '4+ bedroom',
   duplex: 'Duplex', dual_key: 'Dual key', penthouse: 'Penthouse', other: 'Other',
 };
-/** This month and the ones before it, newest first, YYYY-MM. */
 const lastMonths = (n: number) => Array.from({ length: n }, (_, k) => { const d = new Date(`${mytDay(0).slice(0, 7)}-01T00:00:00Z`); d.setUTCMonth(d.getUTCMonth() - k); return d.toISOString().slice(0, 7); });
 const money = (v: number | null) => (v == null ? <span className="text-warning">Not set</span> : <span className="tabular-nums">{rm(v)}</span>);
 
-/** Cleaning > Prices: the price table (clean type x unit layout, the cleaner's pay and the charge per clean) and each
- *  unit's own figures where it differs. Management edits; everyone in the office reads. */
 export function PricesView({ tabs }: { tabs: ReactNode }) {
   const table = useApi<PriceTable>('/housekeeping/prices');
   const units = useApi<{ ready: boolean; rows: UnitRow[]; mayEdit: boolean; byBed?: boolean; bedPricing?: 'size' | 'count'; guestPrices?: boolean }>('/housekeeping/unit-prices');
@@ -57,11 +53,7 @@ export function PricesView({ tabs }: { tabs: ReactNode }) {
       {!t || !service.data ? <Skeleton height={240} /> : !t.ready ? (
         <EmptyState icon="Sparkles" title="Cleaning prices are not switched on yet." body="They need a database update (migration 0126). Until then cleaning jobs are charged at the old rates." />
       ) : <>
-        {/* By number of beds (chew, 10 Nov 2026), Basic and Deep clean as one table; it shows nothing otherwise. */}
         {service.data.ready && <CleaningPriceTable key={priceListVersion} onSaved={() => { setPriceListVersion(version => version + 1); units.reload(); }} />}
-        {/* Service prices (0127) replace the price table; before it, the old table is still the one in use. Priced by
-            number of beds, the table above already holds Basic and Deep clean, so the item list stays under Settings only
-            (chew, 10 Nov 2026). */}
         {service.data.ready && units.data?.bedPricing === 'count' && (
           <p className="m-0 text-meta text-muted-ink">Light clean and the full list of cleaning items are under <Link to="/system/settings/services" className="text-gold-ink font-medium">Settings, Service prices</Link>.</p>
         )}
@@ -85,7 +77,6 @@ function PriceTableCard({ data, onSaved }: { data: PriceTable; onSaved: () => vo
   const [kind, setKind] = useState(data.kinds[0] ?? 'turnover');
   const [draft, setDraft] = useState<Record<string, PriceRow>>({});
   const [busy, setBusy] = useState(false);
-  // Cleared after a save, once the saved prices are read back; not on every answer, which wiped prices being typed.
   const reseed = useSeedOnce(data, 'prices', () => setDraft({}));
   const rows = data.rows.filter(r => r.kind === kind).map(r => draft[`${r.kind}:${r.layout}`] ?? r);
   const changed = Object.keys(draft).length > 0;
@@ -130,7 +121,6 @@ function PriceTableCard({ data, onSaved }: { data: PriceTable; onSaved: () => vo
   );
 }
 
-/* With the guest's charge (0257) the per-unit list has one more figure column. Literal classes: Tailwind reads them as written. */
 const UNIT_COLS = 'md:grid-cols-[minmax(0,1.4fr)_minmax(0,0.8fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,0.6fr)]';
 const UNIT_COLS_GUEST = 'md:grid-cols-[minmax(0,1.4fr)_minmax(0,0.8fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,0.6fr)]';
 
@@ -193,8 +183,6 @@ function UnitPriceEdit({ row, kind, guest, onClose, onSaved }: { row: UnitRow; k
   const [pay, setPay] = useState<number | null>(p?.override?.internalCost ?? null);
   const [charge, setCharge] = useState<number | null>(p?.override?.externalCharge ?? null);
   const [guestCharge, setGuestCharge] = useState<number | null>(p?.override?.guestCharge ?? null);
-  /* Effective from (chew, 8 Dec 2026): empty = from now on, as before; a day still to come is scheduled; today or a day
-     before it also changes the cleans already charged from that day (PUT /api/housekeeping/unit-prices, previewed first). */
   const [from, setFrom] = useState('');
   const [busy, setBusy] = useState(false);
   const today = todayMyt();
@@ -251,9 +239,6 @@ function UnitPriceEdit({ row, kind, guest, onClose, onSaved }: { row: UnitRow; k
   );
 }
 
-/** Cleaning > Pay: each cleaner's pay for a month, from the cleans they finished: on our units the cleaner's pay of each
- *  clean, on external jobs the job's amount; a team's clean is split equally. By unit: what each owner is charged for
- *  the month's cleans, each counted on its own day as the owner statement counts it, however late it was marked done. */
 export function PayView({ tabs }: { tabs: ReactNode }) {
   const [month, setMonth] = useState(mytDay(0).slice(0, 7));
   const [by, setBy] = useState<'staff' | 'unit'>('staff');

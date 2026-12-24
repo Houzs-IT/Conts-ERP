@@ -1,13 +1,3 @@
-// A company-1 sofa / Sofa Accessory purchase line must stay countable by MRP as
-// the purchase for its own sales line (owner 2026-09-15, 「我们明明已经开了 PO，
-// 可是它又显示着 shortage」). Drives the REAL PO line handlers through the fake
-// PostgREST client and pins the write-side rules of lib/hard-bound-po-line.ts:
-//   1. add-line refuses a link whose category disagrees with a bound sales line;
-//   2. line edit stores the SKU's category, not the one the client sent;
-//   3. line edit refuses clearing the link on a bound line, and a wrong-category
-//      relink;
-//   4. an allocation split of a bound line is refused;
-//   5. bare create refuses the same cross-category link.
 import { describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import type { User } from '@supabase/supabase-js';

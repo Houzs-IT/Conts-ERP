@@ -1,16 +1,3 @@
-// The presentation atoms the two settlement screens share.
-//
-// Two screens, because the work is two jobs on two different days, and the
-// owner named them himself (2026-08-17: 就不能分成 merchant reconciliation,
-// bank statement reconciliation 吗？):
-//
-//   /scm/merchant-recon — the MERCHANT statement vs what the ERP recorded;
-//   /scm/bank-recon     — the BANK statement vs what those merchants owe.
-//
-// They are one feature, so they must not drift into looking like two products.
-// Everything that decides how they LOOK lives here; everything that decides
-// what they MEAN lives on the server.
-
 import type { CSSProperties } from 'react';
 import { fmtSen } from '../../vendor/shared/format';
 import type { SettlementBucket } from './settlement-queries';
@@ -55,18 +42,6 @@ export const BUCKET_LABEL: Record<SettlementBucket, string> = {
   IGNORED: 'Set aside',
 };
 
-/**
- * The server's OWN sentence, not the humanised one.
- *
- * authedFetch runs every failure through the shared `humanApiError`, which
- * drops any message containing "column" / "relation" / "constraint" as a
- * suspected database internal — and this feature's whole contract is that a
- * statement it cannot read says WHY ("no Txn Date heading; the file has: …"),
- * and that a credit bigger than the statement says BY HOW MUCH. Those messages
- * were being replaced with "some details weren't accepted", which is precisely
- * the silence §2.14 forbids. The raw body is preserved on the error object, so
- * read it there and fall back to the humanised text.
- */
 export const refusalText = (err: unknown, fallback: string): string => {
   const e = err as { body?: string; message?: string } | null;
   try {
@@ -74,11 +49,8 @@ export const refusalText = (err: unknown, fallback: string): string => {
     const own = parsed.message ?? parsed.reason;
     if (typeof own === 'string' && own.trim()) return own;
   } catch { /* not JSON — fall through */ }
-  /* An EMPTY message is silence too — fall through to the caller's sentence
-     rather than render a blank red line. */
   return e?.message?.trim() ? e.message : fallback;
 };
 
-/** What a statement promised to pay: its own stated total, else its lines. */
 export const payableOf = (b: { stated_net_sen?: number | null; net_sen?: number | null }): number =>
   Number(b.stated_net_sen ?? b.net_sen ?? 0);

@@ -1,23 +1,3 @@
-/**
- * Saved answers of the main screens' first reads, kept in this browser per person, so the next visit shows the screen
- * at once and reads it again behind (owner, 12 Nov 2026: "kept as a snapshot, so the page shows something at once").
- *
- * The rules, all enforced here so a screen gets them without code of its own (lib/useApi.ts reads, lib/api.ts keeps):
- *  - Only the reads listed in SNAPSHOT_READS are kept. Money screens, Users and roles, permissions, System health,
- *    reveals (door codes, access credentials, IC and bank numbers) and anything answered no-store never are
- *    (NEVER_SNAPSHOT, and api.ts for no-store). Pure money reads (the dashboard trend and channels, Portfolio,
- *    Performance, the Unit report) are left out too: their figures wait for the server (owner, 12 Nov 2026, rule 3).
- *  - Each entry belongs to one person: their user id, role and a fingerprint of their permissions, levels, side and
- *    Demo mode. Another person, a role or view-as change, or any change in what the session may see drops them all.
- *  - Before an entry is shown, the session must still be allowed the area of that read (snapshotAllowed).
- *  - Any write empties them, the same rule as readCache (api.ts wrote()), and an answer from a read sent before a
- *    write is never kept (api.ts remember() and its write counter).
- *  - At most SNAPSHOT_MAX_BYTES per person; the oldest go first.
- * What a screen shows from a snapshot is display-only: lib/snapshotView.ts keeps every action disabled until the
- * fresh answer has landed.
- */
-
-/** The parts of the session that decide what a person's reads answer. */
 export interface SnapshotWho {
   id: string;
   role: string;
@@ -32,7 +12,6 @@ export interface SnapshotWho {
 
 export interface SnapshotEntry { id: string; owner: string; path: string; data: unknown; savedAt: number; bytes: number }
 
-/** Where entries live between visits (IndexedDB in the browser, a Map in the tests). */
 export interface SnapshotBackend {
   loadAll(): Promise<SnapshotEntry[]>;
   put(entry: SnapshotEntry): Promise<void>;
@@ -46,25 +25,19 @@ export const SNAPSHOT_MAX_BYTES = 2_000_000;
  *  must not be "none" for the snapshot to be shown. `null`: a read every signed-in desk account may make. Each path
  *  must be exactly the one the screen asks for (the same as lib/routePrefetch.ts). */
 const SNAPSHOT_READS: { path: RegExp; areas: string[] | null }[] = [
-  // Dashboard: the tiles (money tiles are not shown from a snapshot, DashboardPage), Today and Needs attention.
   { path: /^\/dashboard\/(kpis|today|exceptions)$/, areas: ['dashboard'] },
-  // Calendar: the board and the channel marks. View-only while shown from a snapshot.
   { path: /^\/reservations\/calendar\?from=\d{4}-\d{2}-\d{2}&to=\d{4}-\d{2}-\d{2}(&property=[^&]+)?$/, areas: ['calendar'] },
   { path: /^\/integrations$/, areas: ['calendar'] },
-  // Reservations and Guests lists (not a guest's record).
   { path: /^\/reservations(\?[^/]*)?$/, areas: ['reservations'] },
   { path: /^\/guests\?[^/]*$/, areas: ['guests'] },
-  // Today, Cleaning board, Maintenance list.
   { path: /^\/operations\/day\?date=\d{4}-\d{2}-\d{2}$/, areas: ['operations'] },
   { path: /^\/housekeeping\/board\?date=\d{4}-\d{2}-\d{2}$/, areas: ['cleaning'] },
   { path: /^\/housekeeping\/cleaners\?active=1$/, areas: null },
   { path: /^\/maintenance\/issues(\?view=open&limit=\d+)?$/, areas: ['maintenance'] },
-  // Units: the tree, the roster, the contract types and one unit's record (secrets are never in it).
   { path: /^\/properties$/, areas: ['properties', 'unitSettings'] },
   { path: /^\/units$/, areas: null },
   { path: /^\/units\/detail\?unitId=[^&]+$/, areas: ['properties'] },
   { path: /^\/contract-types$/, areas: null },
-  // Owners list, this month.
   { path: /^\/owners$/, areas: ['owners'] },
 ];
 
@@ -72,15 +45,12 @@ const SNAPSHOT_READS: { path: RegExp; areas: string[] | null }[] = [
  *  System health, sign-in and the person's own account, and exports. */
 export const NEVER_SNAPSHOT = /reveal|secret|access-credentials|export|\/(finance|statements|payouts|owner-close|deductions|airbnb-recon|approvals|expenses|payment-vouchers|credit-notes|collections|bank|billing|accounting|users|departments|permissions|access-rules|system|audit|account|auth)(\/|\?|$)/i;
 
-/** Whether a read's answer may be kept at all. */
 export function snapshottable(path: string): boolean {
   return !NEVER_SNAPSHOT.test(path) && SNAPSHOT_READS.some(r => r.path.test(path));
 }
 
 const FIELD_ROLES = new Set(['housekeeper', 'technician', 'renovator']);
 
-/** The person's level in an area, the same reading as lib/areaAccess.ts levelOf (kept here without React imports so
- *  this file loads in the tests). */
 function levelIn(who: SnapshotWho, area: string): string {
   if (who.role === 'management') return 'full';
   if (who.role === 'owner' || FIELD_ROLES.has(who.role)) return 'none';
@@ -95,15 +65,12 @@ export function snapshotAllowed(who: SnapshotWho | null | undefined, path: strin
   return rule.areas === null || rule.areas.some(a => levelIn(who, a) !== 'none');
 }
 
-/** FNV-1a, enough to tell two permission sets apart in a key. */
 function hash(s: string): string {
   let h = 0x811c9dc5;
   for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); }
   return (h >>> 0).toString(16).padStart(8, '0');
 }
 
-/** The key every entry of this person carries: user id, role, and a fingerprint of everything that changes what the
- *  server answers them (permissions, levels, side, department, position, Demo mode). */
 export function snapshotOwner(who: SnapshotWho): string {
   const print = JSON.stringify([
     who.role, who.side ?? '', who.kind ?? '', who.departmentId ?? '', who.positionId ?? '', !!who.demo?.on,
@@ -115,13 +82,10 @@ export function snapshotOwner(who: SnapshotWho): string {
 
 let backend: SnapshotBackend | null = null;
 let hydrating: Promise<void> = Promise.resolve();
-/** Entries read from storage before the person was known. */
 let loaded: SnapshotEntry[] = [];
-/** The current person's entries, by path. */
 const mem = new Map<string, SnapshotEntry>();
 let who: SnapshotWho | null = null;
 let owner: string | null = null;
-/** Moved by every clear, so a save scheduled before it is dropped. */
 let generation = 0;
 
 const later: (fn: () => void) => void = (fn) => {
@@ -130,7 +94,6 @@ const later: (fn: () => void) => void = (fn) => {
 };
 const quietly = (p: Promise<unknown> | undefined) => { p?.catch(() => { /* storage blocked or full: just not kept */ }); };
 
-/** Uses this storage and reads what it holds. Called once at start-up (main.tsx), and by the tests. */
 export function setSnapshotBackend(next: SnapshotBackend | null) {
   backend = next;
   loaded = []; mem.clear(); owner = null; who = null; generation++;
@@ -138,13 +101,10 @@ export function setSnapshotBackend(next: SnapshotBackend | null) {
   hydrating = next ? next.loadAll().then(list => { if (at !== generation) return; loaded = list; if (owner) adopt(); }).catch(() => {}) : Promise.resolve();
 }
 
-/** Resolves once the stored entries are read, or after `ms`, whichever is first (session.tsx waits for it alongside
- *  the session read, so the first screen can already use them). */
 export function snapshotsReady(ms = 400): Promise<void> {
   return Promise.race([hydrating, new Promise<void>(r => setTimeout(r, ms))]);
 }
 
-/** Moves the stored entries of the current person into memory and drops everyone else's. */
 function adopt() {
   const others: string[] = [];
   for (const e of loaded) {
@@ -169,7 +129,6 @@ export function setSnapshotOwner(next: SnapshotWho | null) {
   adopt();
 }
 
-/** The kept answer for this read, when the current session may still see it. */
 export function snapshotOf(path: string): { data: unknown; savedAt: number } | undefined {
   if (!owner || !who) return undefined;
   const e = mem.get(path);
@@ -178,7 +137,6 @@ export function snapshotOf(path: string): { data: unknown; savedAt: number } | u
   return { data: e.data, savedAt: e.savedAt };
 }
 
-/** Keeps a read's answer for the next visit. Measured and stored when the browser is idle; a clear in between drops it. */
 export function saveSnapshot(path: string, data: unknown) {
   if (!owner || !who || !snapshotAllowed(who, path)) return;
   const at = generation, forOwner = owner;
@@ -187,7 +145,7 @@ export function saveSnapshot(path: string, data: unknown) {
     let json: string | undefined;
     try { json = JSON.stringify(data); } catch { return; }
     if (json === undefined) return;
-    const bytes = json.length * 2; // UTF-16, as the browser counts it
+    const bytes = json.length * 2;
     if (bytes > SNAPSHOT_MAX_BYTES) return;
     const entry: SnapshotEntry = { id: `${forOwner}\n${path}`, owner: forOwner, path, data, savedAt: Date.now(), bytes };
     mem.delete(path);
@@ -197,7 +155,6 @@ export function saveSnapshot(path: string, data: unknown) {
   });
 }
 
-/** Drops the oldest entries until the person's total is under the cap. */
 function evict() {
   let total = 0;
   for (const e of mem.values()) total += e.bytes;
@@ -218,7 +175,6 @@ export function forgetSnapshot(path: string) {
   quietly(backend?.remove([e.id]));
 }
 
-/** Empties every snapshot. `stored: false` only empties this tab's copy (another tab already cleared storage). */
 export function clearSnapshots({ stored = true }: { stored?: boolean } = {}) {
   generation++;
   mem.clear();
@@ -226,14 +182,12 @@ export function clearSnapshots({ stored = true }: { stored?: boolean } = {}) {
   if (stored) quietly(backend?.clear());
 }
 
-/** What is kept for the current person (the tests, and the PR's storage figure). */
 export function snapshotStats(): { entries: number; bytes: number; paths: string[] } {
   let bytes = 0;
   for (const e of mem.values()) bytes += e.bytes;
   return { entries: mem.size, bytes, paths: [...mem.keys()] };
 }
 
-/** IndexedDB storage: structured copies, no JSON parse on the way back, and room beyond localStorage's few MB. */
 export function indexedDbBackend(): SnapshotBackend | null {
   const idb = (globalThis as { indexedDB?: IDBFactory }).indexedDB;
   if (!idb) return null;

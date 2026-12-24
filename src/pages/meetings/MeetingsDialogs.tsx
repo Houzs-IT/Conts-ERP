@@ -119,7 +119,6 @@ export function MeetingDetail(props: {
   }, [props]);
   const row = (icon: ReactNode, body: ReactNode) => (<><span className="mt-0.5 text-ink-2">{icon}</span><div className="min-w-0">{body}</div></>);
   const cardPosition = popStyle(props.x, props.y);
-  // popStyle clamps top for a 470px card, so a taller card must also stop 12px above the viewport bottom.
   const cardStyle: CSSProperties = typeof cardPosition.top === "number" ? { ...cardPosition, maxHeight: `min(85vh, calc(100vh - ${cardPosition.top + 12}px))` } : cardPosition;
   return (
     <>
@@ -195,7 +194,6 @@ const REPEAT_OPTIONS = (start: number): [Draft["repeat"], string][] => [
   ["none", "Does not repeat"], ["daily", "Every day"], ["weekdays", "Every weekday (Mon - Fri)"], ["weekly", `Every week on ${DAY_NAMES[new Date(start).getDay()]}`], ["monthly", `Every month on day ${new Date(start).getDate()}`],
 ];
 
-// Over-full rooms warn but still book.
 function VideoCallField({ draft, canMakeMeet, isOnline, savedMeetUrl, onChange, onRemove }: { draft: Draft; canMakeMeet: boolean; isOnline: boolean; savedMeetUrl: string; onChange: (patch: Partial<Draft>) => void; onRemove: () => void }) {
   const isMeetMadeOnSave = draft.videoType === "meet" && canMakeMeet && !draft.videoUrl;
   const pickVideo = (videoType: "meet" | "link"): void => onChange(videoType === "meet" && draft.videoType !== "meet" ? { videoType, videoUrl: savedMeetUrl } : { videoType });
@@ -702,7 +700,6 @@ export async function copyText(text: string): Promise<boolean> {
   }
 }
 
-// They get the invitation, changes, reminder and Meet link by email; they do not see the ERP.
 function GuestEmails({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
   const [emailText, setEmailText] = useState("");
   const [emailError, setEmailError] = useState<string | null>(null);

@@ -47,7 +47,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
     return fail('DUPLICATE', 'Another account already uses that email address.', 409, { email: 'Already in use.' });
   }
 
-  // Department and position. Owners have none: their login comes from the owner's record.
   const jobTouched = b.departmentId !== undefined || b.positionId !== undefined || b.side !== undefined;
   let job: { departmentId: string; positionId: string | null; department: string; position: string | null; side: string; role: string; moved: boolean } | null = null;
   if (jobTouched) {
@@ -64,13 +63,11 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
     const position = wanted ? department.positions.find(p => p.id === wanted) ?? null : null;
     if (wanted && !position) return fail('VALIDATION', 'That position is not in the department.', 422, { positionId: 'Choose a position of this department.' });
     if (!isFieldLogin && isRenovationWorkerPosition(position?.name)) return fail('VALIDATION', 'Renovation workers sign in on the phone app and are added on HR > Employees.', 422, { positionId: 'Add Renovation workers on HR > Employees.' });
-    // The hidden role is worked out from the department's kind on every save, so an old account cannot drift from it.
     job = { departmentId: department.id, positionId: position?.id ?? null, department: department.name, position: position?.name ?? null, side, role: before.role === 'renovator' ? 'renovator' : roleForKind(department.kind), moved };
   }
 
   // Extra roles: only a desk (staff) account holds them, and only desk positions; Management is Full already.
   let extraRoles: { before: string[]; after: string[] } | null = null;
-  // Made management, a person needs no extra roles (Full everywhere): they go whether or not the body lists them.
   const becomesManagement = job?.role === 'management' && before.role !== 'management';
   if (becomesManagement && !extras && await userRolesReady(env)) {
     const current = await all<{ position_id: string }>(env, 'SELECT position_id FROM user_roles WHERE user_id = ? ORDER BY position_id', id);
@@ -95,7 +92,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   }
 
   const losesAdmin = before.role === 'management' && before.is_active === 1 && ((job !== null && job.role !== 'management') || b.isActive === false);
-  // A View as test account is not an administrator, so changing one never needs the check.
   if (losesAdmin && !before.email.toLowerCase().endsWith('@staging.invalid')) {
     if (await otherManagers(env, { userId: id }) === 0) return fail('LAST_ADMIN', 'There must always be at least one active management account.', 409);
   }
@@ -106,7 +102,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
         full_name = COALESCE(?, full_name), email = COALESCE(?, email), phone = CASE WHEN ? THEN ? ELSE phone END, updated_at = ? WHERE id = ?`,
       b.isActive === undefined ? null : (b.isActive ? 1 : 0), b.managerId !== undefined, b.managerId ?? null,
       b.fullName?.trim() || null, b.email?.trim().toLowerCase() || null, b.phone !== undefined, b.phone?.trim() || null, nowIso(), id);
-    // The text department and position stay in step with the names: the engine's pickers read them.
     if (job) {
       await run(tx, 'UPDATE users SET department_id = ?, position_id = ?, department = ?, position = ?, side = ?, role = ? WHERE id = ?',
         job.departmentId, job.positionId, job.department, job.position, job.side, job.role, id);

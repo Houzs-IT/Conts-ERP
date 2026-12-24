@@ -3,8 +3,6 @@ import { knownSoStatuses } from './so-list-read';
 import { knownDoStatuses } from './do-list-read';
 import { inArm, supplierIdsByName } from './so-ref-search';
 
-/* The phone's convert picker asks the lists for several statuses at once (audit 20 Nov 2026). Only real enum labels
-   may reach Postgres: an unknown one fails the whole read with 22P02. */
 describe('comma status lists on the SO and DO lists', () => {
   it('keeps real SO statuses, drops the rest', () => {
     expect(knownSoStatuses('CONFIRMED,reno_confirmed, DELIVERED,BOGUS,CONFIRMED')).toEqual(['CONFIRMED', 'RENO_CONFIRMED', 'DELIVERED']);

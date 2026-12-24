@@ -27,8 +27,6 @@ const dayOf = (v: unknown): string | null => {
   return /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : null;
 };
 
-/** A failed read is { ok: false }, never the defaults: defaults mean "no start
-    date", and that would let a pre-start document post. */
 export async function loadLedgerSettings(
   sb: Db,
   companyId: number | null,
@@ -41,7 +39,6 @@ export async function loadLedgerSettings(
   return { ok: true, settings: ledgerSettingsOf(data as LedgerSettingsRow | null) };
 }
 
-/** The company's settings row, as the ledger reads it (a caller holding the row already parses it here). */
 export type LedgerSettingsRow = { ledger_start_date?: string | null; fiscal_year_end_month?: number | null };
 export function ledgerSettingsOf(row: LedgerSettingsRow | null): LedgerSettings {
   const month = Number(row?.fiscal_year_end_month);
@@ -69,8 +66,6 @@ export function isBeforeLedgerStart(date: string, s: LedgerSettings): boolean {
   return s.ledgerStartDate != null && String(date).slice(0, 10) < s.ledgerStartDate;
 }
 
-/** The first day of the fiscal year a date falls in (spec 3.7): the day after the year-end month closes. Conts ends
-    in August, so its year runs 1 September to 31 August. */
 export function fiscalYearStart(asOf: string, fyEndMonth: number): string {
   const year = Number(asOf.slice(0, 4));
   const month = Number(asOf.slice(5, 7));

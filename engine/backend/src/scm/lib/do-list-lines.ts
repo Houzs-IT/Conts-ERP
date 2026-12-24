@@ -1,14 +1,3 @@
-// ----------------------------------------------------------------------------
-// do-list-lines — every line of a set of delivery orders, as the DO list shows
-// and exports them (owner 2026-09-15: ONE Export, one row per line, the grid's
-// columns, values as AutoCount holds them, NO prices).
-//
-// ONE reader for both the screen and the file: GET /delivery-orders-mfg?page=
-// attaches `lines` to the page it returns, and GET
-// /delivery-orders-mfg/export/rows attaches them to EVERY delivery order the
-// list's filter matches. Both go through attachDoLines.
-// ----------------------------------------------------------------------------
-
 import type { Context } from 'hono';
 import type { Env, Variables } from '../env';
 import { scopeToCompany, type CompanyScopeCtx } from './companyScope';
@@ -77,9 +66,6 @@ const byLinePosition = (a: LineRow, b: LineRow): number => {
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 };
 
-/* "Detail Description 2" is the text composed from the line's variants (owner
-   2026-09-15), the stored text only where the variants compose nothing — the same
-   rule lib/so-list-lines.ts applies to a sales order line. */
 function lineDescription2(itemGroup: string | null, variants: unknown, stored: string | null): string | null {
   const summary = variants && typeof variants === 'object' && !Array.isArray(variants)
     ? buildVariantSummary(itemGroup, variants as Record<string, unknown>).trim()
@@ -98,8 +84,6 @@ type HeaderFields = { id: string } & Record<string, unknown> & {
   so_doc_no?: string | null;
 };
 
-/** Attach `lines` (DoListLine[], printed order) and the AutoCount header
- *  spellings (DoBookHeader) to each delivery order row. */
 export async function attachDoLines(
   sbIn: unknown,
   c: CompanyScopeCtx,
@@ -118,13 +102,11 @@ export async function attachDoLines(
   if (lineRead.error) return { error: `lines: ${lineRead.error.message}`, lineCount: 0 };
   const all = lineRead.data;
 
-  /* AutoCount's number — not in the list's HEADER select. */
   const acNo = await lookupByIds<{ id: string; linked_ac_docno: string | null }>(ids, (batch, from, to) =>
     scopeToCompany(sb.from('delivery_orders').select('id, linked_ac_docno'), c)
       .in('id', batch).order('id', { ascending: true }).range(from, to) as Res<never>);
   if (acNo.error) return { error: `delivery order numbers: ${acNo.error}`, lineCount: 0 };
 
-  /* Invoiced / Returned / Uninvoiced — the app's own Pending ledger. Fails closed. */
   const pending = await doLineRemaining(sb, ids, 'invoiceable');
   if (!pending.ok) return { error: `invoiced quantities: ${pending.reason}`, lineCount: 0 };
 
@@ -145,8 +127,6 @@ export async function attachDoLines(
     invoiceNos.set(l.do_item_id, (invoiceNos.get(l.do_item_id) ?? new Set()).add(si.invoice_number));
   }
 
-  /* The Sales Order line each DO line was raised from (company-scoped), and the
-     purchase orders raised for that SO line — AutoCount's "PO Doc No.". */
   const so = await lookupByIds<{ id: string; doc_no: string | null }>(
     all.map((l) => l.so_item_id),
     (batch, from, to) => scopeToCompany(sb.from('mfg_sales_order_items').select('id, doc_no'), c)
@@ -200,7 +180,6 @@ export async function attachDoLines(
       ac_debtor_code: inBook ? (text(r.debtor_code) ?? AC_DEBTOR_CODE) : text(r.debtor_code),
       ac_agent: inBook ? resolveAcAgent(r.agent, staffName) : (text(r.agent) ?? staffName),
     };
-    /* The delivery warehouse lives on the DO header; AutoCount's short code. */
     const location = bookSpellingOrOwn(
       warehouseLabel(r.warehouse_id ? wh.byId.get(r.warehouse_id) : null) ?? text(r.sales_location), LOCATION_MAP);
     const lines: DoListLine[] = [...(byDo.get(r.id) ?? [])].sort(byLinePosition).map((l) => {
@@ -242,9 +221,6 @@ export type DoExportRows =
   | { error: string }
   | { error: null; deliveryOrders: Array<{ id: string } & Record<string, unknown>>; total: number; lineCount: number; next: number | null };
 
-/** One WINDOW of the delivery orders the list's filter matches, in the list's
- *  own row shape (lib/do-list-rows.ts), each carrying `lines`. `next` is the
- *  offset of the following window, null after the last. */
 export async function buildDoExportRows(
   sb: Variables['supabase'],
   c: Context<{ Bindings: Env; Variables: Variables }>,

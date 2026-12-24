@@ -7,10 +7,6 @@ import { knownInvoice } from '../../../../_lib/cleaningBilling';
 const DAY = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 const MAX_SLIP = 10 * 1024 * 1024;
 
-/** POST /api/housekeeping/cleaning-invoices/:id/payments (multipart: paidAt, method cash|transfer, amount in sen, note?, slip)
- *  What the client paid on a cleaning invoice. It waits for finance: the engine records it with a draft receipt and
- *  posts nothing until finance confirms the money against the bank (Official receipts), which makes the receipt formal
- *  and books it. A transfer needs its slip. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

@@ -1,22 +1,3 @@
-// ----------------------------------------------------------------------------
-// PoAmendments — the PO-amendment / revision inbox. A DataGrid queue of every
-// Purchase Order revision, Requested first — BOTH kinds (owner 2026-07-27,
-// "这个应该出现在 PO Amendment"):
-//   · direct po_amendments (raised from a PO — the single-approver flow), AND
-//   · SO amendments that revise a BOUND PO (the SO-driven flow: once the SO
-//     side approves, the bound PO must be revised + re-sent to the supplier —
-//     purchasing needs those in ITS queue, not only on the SO side).
-// The PO-side sibling of pages/scm-v2/Amendments.tsx, built to the owner's
-// SIMPLIFIED model: the status filter is just Requested / Approved / Rejected / All.
-//
-// Double-clicking a row opens its job card: a direct amendment opens
-// PoAmendmentDetailV2 (/scm/po-amendments/:id); an SO-driven row opens the SO
-// amendment job card (/scm/amendments/:id) — the before/after diff + revision
-// stepper + "Revise the bound PO" gate the owner pointed at. A SINGLE click opens
-// the quick view drawer (AmendmentQuickView) for the same row, like the Sales
-// Order list (owner 2026-09-14).
-// ----------------------------------------------------------------------------
-
 import { useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AmendmentQuickView, amendmentJobCardPath, type AmendmentQuickViewTarget } from './AmendmentQuickView';
@@ -44,22 +25,12 @@ import { PageHeader } from '../../components/Layout';
 import { FilterPills } from '../../components/FilterPills';
 import { useStaffLookup } from '../../hooks/useStaffLookup';
 
-// SIMPLIFIED status filter (owner 2026-07-24; Rejected added 2026-09-17): Requested /
-// Approved / Rejected / All — the same shared chip list as the SO amendment queue.
 const STATUS_CHIPS = AMENDMENT_LIST_CHIPS;
 
-/* New unique storage key — NEVER reuse another list's key. (v2: the merged
-   two-source inbox replaced the po_amendments-only grid; new column set.) */
 const PO_AMENDMENT_LIST_STORAGE_KEY = 'po-amendment-list.layout.v2';
 
-/* Opens with Requested on top across both sources (status-pill.ts owns the
-   order), EVERY time: the grid is sortForSessionOnly, so a header click sorts
-   this visit and is not remembered (owner 2026-09-14). */
 const OPEN_ORDER = compareAmendmentsForList<InboxRow>((a) => a.status, (a) => a.createdAt);
 
-/* `requestedBy` is a bare scm.staff uuid on both sources — resolve through the
-   shared staff roster exactly as the SO amendment / PO lists resolve their
-   people columns; search / group / sort all key off the RESOLVED name. */
 const buildColumns = (
   actorNameOf: (id: string | null | undefined, empty?: string) => string,
 ): GridColumn<InboxRow>[] => [
@@ -79,8 +50,6 @@ const buildColumns = (
     sortFn: (a, b) => a.amendmentNo.localeCompare(b.amendmentNo),
   },
   {
-    /* Which flow the row belongs to — a direct PO amendment vs the PO leg of an
-       SO amendment. Doubles as the visual cue for where double-click lands. */
     key: 'source', label: 'Source', width: 160, sortable: true, groupable: true,
     accessor: (a) => (
       <span style={{
@@ -98,10 +67,6 @@ const buildColumns = (
     sortFn: (a, b) => a.kind.localeCompare(b.kind),
   },
   {
-    /* Who signs it (owner 2026-09-14) — the same badge as the SO queue. A
-       direct PO amendment has one approve key, Purchaser's; an SO-driven row
-       follows its lane (DELIVERY rows never reach this queue, see
-       po-amendment-inbox.ts). */
     key: 'approver', label: 'Approver', width: 130, sortable: true, groupable: true,
     accessor: (a) => <AmendmentApproverBadge approver={a.approver} />,
     searchValue: (a) => AMENDMENT_APPROVER_LABEL[a.approver],
@@ -129,7 +94,6 @@ const buildColumns = (
     searchValue: (a) => simplifiedAmendmentPill(a.status).label,
     groupValue: (a) => simplifiedAmendmentPill(a.status).label,
     exportValue: (a) => simplifiedAmendmentPill(a.status).label,
-    // Ascending = Requested -> Approved -> Rejected, not the bucket names A-Z.
     sortFn: (a, b) => amendmentBucketRank(a.status) - amendmentBucketRank(b.status),
   },
   {
@@ -168,8 +132,6 @@ export const PoAmendments = () => {
   );
   const columns = useMemo(() => buildColumns(actorNameOf), [actorNameOf]);
 
-  /* A direct amendment opens its own job card; an SO-driven row opens the SO
-     amendment job card (diff + stepper + "Revise the bound PO" gate). */
   const openRow = (a: InboxRow) => {
     navigate(amendmentJobCardPath(a));
   };
@@ -195,9 +157,6 @@ export const PoAmendments = () => {
           </div>
         )}
 
-        {/* Status strip — the SO page's OWN FilterPills component with
-            counted labels (owner 2026-07-26, same ruling as the SO
-            Amendments page). Shared component, so the strips never drift. */}
         <FilterPills
           options={STATUS_CHIPS.map((s) => ({
             value: s,
@@ -222,11 +181,8 @@ export const PoAmendments = () => {
           groupBanner={false}
           defaultSort={OPEN_ORDER}
           sortForSessionOnly
-          /* Single click: the quick view. Double-click: the job card. */
           onRowClick={(a) => setQuick({ kind: a.kind, id: a.id, label: a.amendmentNo || a.poLabel })}
           onRowDoubleClick={(a) => openRow(a)}
-          /* Closed amendments (REJECTED / withdrawn) grey out so they read as
-             dead — mirrors the SO amendment queue + the GRN cancelled treatment. */
           rowStyle={(a) => amendmentBucketOf(a.status) === 'REJECTED'
             ? { opacity: 0.6, filter: 'grayscale(0.4)' }
             : undefined}

@@ -3,9 +3,6 @@ import { requireSession } from '../../../_lib/auth';
 import { hasTaskTypes, loadTaskTypes, mayEditJobList, isNameClash, COLUMN_OF, toColumn } from '../../../_lib/maintenanceTaskTypes';
 import { checkTaskType, type TaskTypeInput } from '../../../../src/lib/maintenanceTaskTypes';
 
-/** PATCH /api/maintenance/task-types/:id { category?, name?, asksOutsource?, needsCheckTarget?, needsFreeText?,
- *  directOutsource?, withHelper?, sortOrder?, active? } — changes a kind of job on the job list; active false retires
- *  it (no new job can use it; jobs that used it keep it), true brings it back. Its prices change on their own route. */
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -19,7 +16,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   const { value, errors } = checkTaskType(b, false, before);
   if (Object.keys(errors).length) return fail('VALIDATION', Object.values(errors)[0], 422, errors);
 
-  // Only what differs is written and kept in the history.
   const changed = (Object.keys(value) as (keyof TaskTypeInput)[]).filter(k => value[k] !== before[k]);
   if (!changed.length) return json({ type: before });
   const category = value.category ?? before.category, name = value.name ?? before.name, active = value.active ?? before.active;

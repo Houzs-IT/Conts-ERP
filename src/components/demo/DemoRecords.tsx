@@ -14,9 +14,6 @@ import { useToast } from '../Toast';
 import { ConfirmDialog, type ConfirmSpec } from '../ConfirmDialog';
 import { SampleMark } from '../DemoMode';
 
-/** Sample reservations and reviews in Demo mode (functions/api/demo). Saved in the demo store only: a real record
- *  edited here gets a demo copy that Demo mode shows in its place, and the real record stays as it was. */
-
 interface DemoUnit { id: string; unitNumber: string; unitCode?: string | null; propertyId: string; propertyName: string; purpose: string; sample?: boolean }
 const useDemoUnits = () => useApi<{ units: DemoUnit[] }>('/demo').data?.units ?? [];
 export const useDemoOn = () => !!useSession().user?.demo?.on;
@@ -29,7 +26,6 @@ export interface DemoReservationValues {
 }
 const fieldsOf = (e: unknown): Record<string, string> => (e instanceof ApiFailure && e.fields ? e.fields : {});
 
-/** Add a sample reservation, or edit any reservation in Demo mode (`id` set). */
 export function DemoReservationModal({ id, initial, onClose, onSaved }: {
   id?: string; initial?: Partial<DemoReservationValues>; onClose: () => void; onSaved: (id: string) => void;
 }) {
@@ -91,7 +87,6 @@ export function DemoReservationModal({ id, initial, onClose, onSaved }: {
 
 export interface DemoReviewValues { unitId: string; channel: string; rating: number | null; comment: string; reply: string; reviewedAt: string }
 
-/** Add a sample review, or edit any review in Demo mode (`id` set). */
 export function DemoReviewModal({ id, initial, onClose, onSaved }: {
   id?: string; initial?: Partial<DemoReviewValues>; onClose: () => void; onSaved: () => void;
 }) {
@@ -141,7 +136,6 @@ export function DemoReviewModal({ id, initial, onClose, onSaved }: {
   );
 }
 
-/** Asks, then removes a sample record or undoes a real record's Demo mode changes. Calls onDone afterwards. */
 export function useDemoRemove(kind: 'reservations' | 'reviews', onDone: () => void) {
   const toast = useToast();
   const [spec, setSpec] = useState<ConfirmSpec | null>(null);
@@ -160,7 +154,6 @@ export function useDemoRemove(kind: 'reservations' | 'reviews', onDone: () => vo
   return { ask, dialog: <ConfirmDialog spec={spec} busy={busy} onClose={() => setSpec(null)} /> };
 }
 
-/** The reservation drawer's Demo mode strip: what this record is in Demo mode, and its Demo mode actions. */
 export function DemoReservationBar({ id, sample, values, onChanged, onRemoved }: {
   id: string; sample?: 'demo' | 'shadow'; values: Partial<DemoReservationValues>; onChanged: () => void; onRemoved: () => void;
 }) {
@@ -183,7 +176,6 @@ export function DemoReservationBar({ id, sample, values, onChanged, onRemoved }:
   );
 }
 
-/** A review's Demo mode actions: edit it as sample data (a real review gets a demo copy), remove a sample, or undo. */
 export function DemoReviewActions({ review, onChanged }: {
   review: { id: string; sample?: 'demo' | 'shadow'; unitId: string | null; channel: string; rating: number; comment: string | null; reply: string | null; reviewedAt: string };
   onChanged: () => void;

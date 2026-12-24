@@ -34,12 +34,6 @@ const UtilitiesModal = lazy(() => import('../owners/ExpenseEntry').then(m => ({ 
 const AddUtilityBill = lazy(() => import('../../components/AddUtilityBill').then(m => ({ default: m.AddUtilityBill })));
 const ScanBills = lazy(() => import('./ScanBills'));
 
-/** Finance > Utility bills (plan docs/superpowers/plans/2026-10-28-utility-listing.md): every unit's electricity, water,
- *  internet and Indah Water bills month by month, newest month first, coloured by whether the owner has been charged;
- *  one unit on its own; the bills that moved more than half against the unit's previous three months. The month's
- *  entry screen opens from "Enter this month's bills". "By payment request" (chew, 5 Nov 2026; SOP 3.10) places each
- *  bill in the month its payment request was made instead, coloured by the request; both views filter by the unit's
- *  purpose (rental, showroom, warehouse). */
 interface Unit { id: string; buildingId: string; building: string; number: string; owner: string | null; purpose?: string }
 interface Listing { months: string[]; units: Unit[]; bills: GridBill[]; nights: Record<string, Record<string, number>> }
 type View = 'all' | 'requests' | 'unusual';
@@ -55,21 +49,16 @@ const cellStyle = (c: Cell | undefined, mode: Mode = 'bill') => {
   return tone === 'neutral' ? undefined : { background: TONE_STYLE[tone].bg, color: TONE_STYLE[tone].fg };
 };
 const amountText = (sen: number | null | undefined) => (sen == null ? '–' : rm(sen).replace(/^RM /, ''));
-/** "1 record-only bill not added" when a by-bill-month cell lists record-only bills it does not add (notAdded), else ''. */
 const notAddedText = (c: Cell | undefined, mode: Mode) => {
   const n = c && mode === 'bill' ? notAdded(c).length : 0;
   return n ? `${n === 1 ? '1 record-only bill' : `${n} record-only bills`} not added` : '';
 };
-/** A by-bill-month cell's parts (cellParts) in words, for its hint and the export: "RM 42.13 Charged to owner, RM 15.32
- *  Not charged yet (a late bill, on the Nov 2026 statement)". */
 const partsText = (parts: CellPart[]) => parts.map(p => {
   const state = statusLabel(ENTITY.bill, p.state);
   const on = p.deductMonth ? ` (${p.late ? 'a late bill, ' : ''}on the ${monthLabel(p.deductMonth)} statement)` : '';
   return `${rm(p.amount)} ${state}${on}`;
 }).join(', ');
 
-/** A cell whose bills are told apart (chew, 4 Dec 2026): each part on its own line in its own colour, a late part with
- *  the month whose statement deducts it ("→ Nov"); with `labels`, each part's state under its amount. */
 function CellParts({ parts, labels = false }: { parts: CellPart[]; labels?: boolean }) {
   return (
     <span className="flex flex-col items-end gap-0.5">
@@ -102,7 +91,6 @@ export default function UtilityListing() {
   const monthList = data?.months ?? monthsOf(from, to);
   const buildings = useMemo(() => [...new Map((data?.units ?? []).map(u => [u.buildingId, buildingName(u.building)])).entries()]
     .sort((a, b) => a[1].localeCompare(b[1], 'en', { numeric: true })).map(([value, label]) => ({ value, label })), [data]);
-  // By payment request lists only the units with a request in the months shown.
   const units = useMemo(() => (data?.units ?? []).filter(u => (!building || u.buildingId === building)
     && (!purpose || (u.purpose ?? 'rental') === purpose)
     && (!q || unitName(u).toLowerCase().includes(q) || (u.owner ?? '').toLowerCase().includes(q))
@@ -162,8 +150,6 @@ export default function UtilityListing() {
         <Tabs<View> label="By bill month, by payment request or unusual bills" value={view} onChange={v => url.set({ view: v === 'all' ? null : v })} className="self-start"
           options={[{ value: 'all', label: 'By bill month' }, { value: 'requests', label: 'By payment request' }, { value: 'unusual', label: 'Unusual' }]} />
         {filters}
-        {/* The Utilities lock (Unit report locks): this listing shows many months, so the bar keeps its own month,
-            last month to begin with. */}
         <LockBars stages={['utilities']} onChange={reload} />
         {error && <StaleBanner message={data ? `Showing the last figures we have. ${error}` : error} onRetry={reload} />}
         {mode === 'request' && <SentBack requests={sentBack(data?.bills ?? [])} units={data?.units ?? []} onSent={reload} />}
@@ -204,8 +190,6 @@ function AllBills({ units, months, kinds, cells, nights, loading, filtered, mode
   const cols: (UtilityKind | 'total')[] = kinds.length > 1 ? [...kinds, 'total'] : kinds;
   const label = (k: UtilityKind | 'total') => (k === 'total' ? 'Total' : KIND_LABEL[k]);
   const byBill = mode === 'bill';
-  // A bill not charged yet says which owner report takes it (its deduction month), in the cell's hint and the export; a
-  // cell whose bills are told apart (cellParts) gives each part.
   const stateText = (c: Cell | undefined) => {
     if (!c?.state) return '';
     const parts = byBill ? cellParts(c) : [];
@@ -394,7 +378,6 @@ function Unusual({ units, months, cells, nights, loading, error, onRetry, kind, 
 const editable = (b: GridBill) => !b.final && (!b.recordOnly || !!b.scanned)
   && (!b.request || ['SUBMITTED', 'WITHDRAWN', 'REJECTED'].includes(b.request.status));
 
-/** The whole printed bill and the owner's own part changed in place (chew, 19 Nov 2026); the shared part is the rest. */
 function EditAmount({ bill, onSaved }: { bill: GridBill; onSaved: () => void }) {
   const whole = bill.whole ?? bill.request?.amount ?? bill.amount;
   const now = { whole, amount: bill.amount, recordOnly: bill.recordOnly };
@@ -406,7 +389,6 @@ function EditAmount({ bill, onSaved }: { bill: GridBill; onSaved: () => void }) 
   const [paid, setPaid] = useState(false);
   const toast = useToast();
   if (!open) return <div><Button size="sm" variant="secondary" icon={<Icon name="Pencil" size="sm" />} onClick={() => setOpen(true)}>Edit amount</Button></div>;
-  /* A record-only bill whose part is left as it was follows the whole, so it stays the owner's. */
   const partTyped = part !== wasPart;
   const next = value == null ? null : billEdit(now, value, partTyped ? part ?? 0 : null);
   const ownerPart = next?.ownerPart ?? part ?? 0;
@@ -554,7 +536,6 @@ function SplitBill({ bill, onSaved }: { bill: GridBill; onSaved: () => void }) {
   );
 }
 
-/** The parts of a split bill put back on it, to fix the split (DELETE /expenses/utilities/bills/:id/split). */
 function UndoSplit({ bill, onSaved }: { bill: GridBill; onSaved: () => void }) {
   const [busy, setBusy] = useState(false);
   const toast = useToast();
@@ -575,7 +556,6 @@ function UndoSplit({ bill, onSaved }: { bill: GridBill; onSaved: () => void }) {
 
 function BillPanel({ unit, month, kind, cell, mode = 'bill', onClose, onSaved }: { unit: Unit; month: string; kind: UtilityKind | 'total'; cell: Cell; mode?: Mode; onClose: () => void; onSaved: () => void }) {
   const title = `${unitName(unit)} · ${kind === 'total' ? 'All bills' : KIND_LABEL[kind]} · ${monthLabel(month)}`;
-  // A record-only bill whose month has another bill of its kind is listed but not added (chew, 3 Dec 2026).
   const left = new Set(mode === 'bill' ? notAdded(cell).map(b => b.id) : []);
   const leftText = notAddedText(cell, mode);
   return (
@@ -597,8 +577,6 @@ function BillPanel({ unit, month, kind, cell, mode = 'bill', onClose, onSaved }:
             <Row label="Bill month">{monthLabel(b.billMonth)}</Row>
             <Row label="Deducted on">{monthLabel(b.deductMonth)} statement{b.rolled ? ' (late bill)' : ''}</Row>
             <Row label="Who pays">{PAYER_LABEL[b.chargeTo] ?? b.chargeTo}</Row>
-            {/* What an owner-paid bill comes to (chew, 4 Dec 2026): deducted, then the whole bill given back, so the owner
-                pays nothing for it on the statement. */}
             {b.ownerPaid && <Row label="Provider paid by">{b.chargeTo === 'owner' && !b.recordOnly
               ? `The owner: ${rm(b.amount)} deducted and the whole ${rm(b.whole ?? b.amount)} given back as O2, so nothing is taken from the owner for it`
               : 'The owner (the whole bill given back as O2)'}</Row>}
@@ -620,15 +598,11 @@ function BillPanel({ unit, month, kind, cell, mode = 'bill', onClose, onSaved }:
   );
 }
 
-/** "Rejected by Chew" or "Withdrawn" for a request that came back, else null. */
 function returnedLabel(r: { status: string; decidedBy?: string | null }): string | null {
   if (r.status === 'REJECTED') return `Rejected${r.decidedBy ? ` by ${r.decidedBy}` : ''}`;
   return r.status === 'WITHDRAWN' ? 'Withdrawn' : null;
 }
 
-/** Payment requests finance sent back, or that were withdrawn (chew, 13 Nov 2026; SOP 3.10): why, their bills, and Send
- *  again, which sends the same request and number with its bills as they are now. A bill is fixed first on "Enter this
- *  month's bills", where a bill on a request that came back can be changed and keeps the request. */
 function SentBack({ requests, units, onSent }: { requests: SentBackRequest[]; units: Unit[]; onSent: () => void }) {
   const toast = useToast();
   const [busy, setBusy] = useState<string | null>(null);

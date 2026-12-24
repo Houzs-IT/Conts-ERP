@@ -1,5 +1,3 @@
-/** Customer master (debtors), the sell-side counterpart of suppliers. Money integer sen. */
-
 export const CUSTOMER_STATUSES = ['ACTIVE', 'INACTIVE', 'BLOCKED'] as const;
 export const isCustomerStatus = (v: unknown): v is typeof CUSTOMER_STATUSES[number] => typeof v === 'string' && (CUSTOMER_STATUSES as readonly string[]).includes(v);
 

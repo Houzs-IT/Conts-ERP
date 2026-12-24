@@ -34,30 +34,10 @@ import { ConfirmDialog, type ConfirmSpec } from '../components/ConfirmDialog';
 import { mayInviteOwners, portalAction, portalBadge } from './owners/portalAccess';
 
 
-/**
- * Owners list. Each row opens the full owner profile at `/owners/:id`
- * (OwnerProfilePage) — the real profile with per-unit P&L, expenses and the
- * owner-level default fee — rather than a small drawer. Add-owner lives here;
- * link unit, contract, invite, delete and the per-unit financials all live on
- * the profile. The rows, stats and fee model are shared with the profile so the
- * two surfaces never drift.
- *
- * About 120 owners: the whole list comes in one response (~60 KB) and is
- * searched and sorted here, which keeps sorting by net instant.
- *
- * Owner statements and owner payouts live on the owner (owner, 11 Oct 2026). One owner's month is on their profile;
- * the whole month for every owner (generate, mark final, send, start the payout run, mark paid) is this page's
- * Owner statements and Owner payouts sub-tabs, for people with the Finance area. `/finance/statements` and
- * `/finance/payouts` redirect there. On a phone those tabs show only when a link opened one.
- */
-
 type ModelFilter = '' | RevenueModel | 'none';
 interface ListedStatement { id: string; ownerId: string; ownerName: string }
 const modelOf = (u: Owner['units'][number]): RevenueModel => u.revenueModel ?? (u.model === 'grr' ? 'grr' : 'management');
 
-/** Terms shown for an owner in the list. A single-unit owner reads exactly as that unit's terms; an owner with
- *  several units shows them all when they match, else how many differ, and the row opens to one line per unit
- *  (never only the first unit's terms). No units: em dash. */
 function ownerTerms(o: Owner): string {
   if (o.units.length === 0) return '—';
   const all = o.units.map(terms);
@@ -65,27 +45,20 @@ function ownerTerms(o: Owner): string {
   return all.every(t => t === all[0]) ? `All ${all.length}: ${all[0]}` : `${new Set(all).size} different terms`;
 }
 const unitsText = (o: Owner) => o.units.length === 0 ? 'No units yet' : o.units.length === 1 ? o.units[0].unitLabel : `${o.units.length} units`;
-/** Under the name in the list: email and phone, whichever are on file (the Phone column shows the phone alone). */
 const contactText = (o: Owner) => [o.email, formatPhone(o.phone)].filter(Boolean).join(' · ');
 const addressText = (o: Owner) => addressLines(o.address).join(', ');
-/** What the search box matches: name, legal name, email, phone (digits only, so "012 345" finds "+60 12-345..."),
- *  address and unit names. */
 const digits = (v: string) => v.replace(/\D/g, '');
 function matches(o: Owner, q: string) {
   const qd = digits(q);
-  // A Malaysian number typed with its leading 0 is stored as +60...: compare without the 0 / 60.
   const local = (d: string) => d.replace(/^(?:60|0)/, '');
   return [o.displayName, o.legalName, o.email, addressText(o), ...o.units.map(u => u.unitLabel)].some(s => (s ?? '').toLowerCase().includes(q))
     || (qd.length >= 3 && !!o.phone && local(digits(o.phone)).includes(local(qd)));
 }
-/** The owner's contract code for the list's filter: the one code all their units share, "Mixed", or none. */
 const codeText = (o: Owner) => {
   const codes = [...new Set(o.units.map(u => u.contractCode).filter(Boolean))] as string[];
   return codes.length === 0 ? null : codes.length === 1 ? codes[0] : 'Mixed';
 };
 const bankText = (o: Owner) => (o.hasBankDetails ? 'On file' : 'Missing');
-/** The DataTable's own column filters (the Filter button), applied again here so the totals under the table add up
- *  the owners the table shows. Same rules as DataTable: select = any of the ticked values, number = from~to, text = contains. */
 function byColumnFilters(list: Owner[], get: (k: string) => string, buildingName: (o: Owner) => string): Owner[] {
   const sel = (k: string, v: string | null) => { const f = get(`f.${k}`); return !f || f.split(',').includes(v ?? ''); };
   const units = get('f.units'), [lo, hi] = units ? units.split('~') : ['', ''];
@@ -95,8 +68,6 @@ function byColumnFilters(list: Owner[], get: (k: string) => string, buildingName
 }
 const initials = (name: string) => name.split(/\s+/).filter(Boolean).map(n => n[0]).slice(0, 2).join('').toUpperCase();
 
-/** The month's statements and payouts for every owner are the Owner statements and Owner payouts sub-tabs now, at
- *  /owners/statements and /owners/payouts (owner, 12 Nov 2026); /owners?view=... still opens them (App.tsx). */
 export default function OwnersPage() {
   return <OwnerList />;
 }
@@ -114,7 +85,6 @@ function OwnerList() {
   const toggle = (id: string) => setOpen(m => ({ ...m, [id]: !m[id] }));
 
   const { data, loading, error, reload, fromSnapshot } = useApi<Payload>(`/owners${month === thisMonth ? '' : `?month=${month}`}`, FALLBACK);
-  // Money is not shown from a saved snapshot (owner, 12 Nov 2026, rule 3): the totals wait for the fresh answer.
   const figures = data && !fromSnapshot;
   const filters = useFinanceFilters();
   const buildingNameOf = useMemo(() => new Map((filters?.buildings ?? []).map(b => [b.id, buildingName(b.name)])), [filters]);
@@ -125,7 +95,6 @@ function OwnerList() {
   const { user } = useSession();
   const inviter = mayInviteOwners(user);
   const [dialog, setDialog] = useState<ConfirmSpec | null>(null);
-  // Read through a ref: the memoised columns would otherwise hold a stale toast/dialog closure.
   const actionsRef = useRef<(o: Owner) => RowAction[]>(() => []);
   actionsRef.current = o => {
     const portal = portalAction(o, { toast, confirm: setDialog, onDone: () => reload() });
@@ -139,7 +108,6 @@ function OwnerList() {
     none: all.filter(o => o.units.length === 0).length,
   }), [all]);
 
-  // Name order until someone sorts by a column.
   const rows = useMemo(() => all.filter(o =>
     (!q || matches(o, q)) &&
     (!building || o.units.some(u => u.buildingId === building)) &&
@@ -147,7 +115,6 @@ function OwnerList() {
     .sort((a, b) => a.displayName.localeCompare(b.displayName)), [all, q, building, model]);
 
   const unitCount = all.reduce((s, o) => s + o.units.length, 0);
-  // Portfolio rollup — pure client compute over loaded owners, reusing the same per-owner net the profile shows.
   const portfolioNet = all.reduce((s, o) => s + netOf(o), 0);
   const portfolioGuaranteed = all.reduce((s, o) => s + guaranteedOf(o), 0);
   const portfolioManagedNet = all.reduce((s, o) => s + managedNetOf(o), 0);
@@ -158,8 +125,6 @@ function OwnerList() {
   const filtered = !!(q || building || model);
   const monthText = month === thisMonth ? 'this month' : monthLabel(month);
 
-  /** The month's statement of every unit of the owners the table shows, one PDF per unit (its month, with or without the year to date),
-   *  in one zip (owner, 22 Oct 2026). Drawn in the browser: the server has no PDF renderer. Four reports are fetched at a time. */
   const finance = !!user && areaOpen(user.role, 'finance', user.access);
   const [zipping, setZipping] = useState(false);
   async function withZipping(task: () => Promise<void>): Promise<void> {
@@ -173,7 +138,6 @@ function OwnerList() {
   }
 
   async function listShownStatements(): Promise<ListedStatement[]> {
-    // period always given: left out, the endpoint answers the latest month that has statements instead.
     const list = await api.get<{ data: ListedStatement[] }>('/statements', { period: month, pageSize: 500 });
     const shown = new Set(tableRows.map(o => o.id));
     return list.data.filter(s => shown.has(s.ownerId));
@@ -282,7 +246,6 @@ function OwnerList() {
     }
   }
 
-  // Column filters are off: the totals under the table add up the owners the page's own search and chips leave.
   const columns = useMemo<Column<Owner>[]>(() => [
     { key: 'owner', label: 'Owner', value: o => personName(o.displayName), hideable: false, width: 220, filter: false,
       render: o => (
@@ -342,7 +305,6 @@ function OwnerList() {
       <PageHeader title="Owners" sub={data ? `${plural(all.length, 'owner')} · ${plural(unitCount, 'unit')} under management` : 'Loading owners…'}
         primary={<Button size="sm" variant="primary" icon={<Icon name="Plus" size="sm" />} onClick={() => setModal(true)}>Add owner</Button>} />
 
-      {/* The month's payout as the dark statement tile; the split and the gross beside it; the month stepper on top. */}
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <Eyebrow>Owner payouts · {monthText} (estimate)</Eyebrow>
         <span className="flex items-center gap-2 flex-wrap">
@@ -361,7 +323,6 @@ function OwnerList() {
           ))}
         </span>
       </div>
-      {/* The month's payout leads as the dark hero tile; the split and the gross beside it (StatTile, Conts DS v2). */}
       <StatRow cols={4}>
         <StatTile hero label="To pay owners" value={figures ? rm(portfolioNet) : undefined} loading={fromSnapshot || (loading && !data)} hint={data ? `${plural(all.length, 'owner')} · ${plural(unitCount, 'unit')}` : undefined} />
         <StatTile label="From managed units" value={figures ? rm(portfolioManagedNet) : undefined} loading={fromSnapshot || (loading && !data)} hint="Income split, after costs" />

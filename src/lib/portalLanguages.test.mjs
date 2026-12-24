@@ -1,4 +1,3 @@
-// node --test src/lib/portalLanguages.test.mjs. The languages a worker can pick on the portal's Me screen (src/lib/portalI18n.ts).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';

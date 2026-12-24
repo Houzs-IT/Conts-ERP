@@ -1,10 +1,3 @@
-/* A Booking.com payout on the bank statement books itself (finance, 22 Dec 2026). Pinned:
-     · the bank's words say Booking.com, one stay fits (its payout to a sen or two, left 1 to 30 days before): posted,
-       Dr the bank, Cr 550-0020 naming the stay's unit, dated the bank's day, and the line matched to it;
-     · two stays that fit, or two lines that can only be one stay: left for a person; of two lines of the same money,
-       the one only one stay fits settles the other;
-     · not before 1 November 2026, not a cancelled stay, not a stay already in the books (its own entry, or
-       AutoCount's receipt naming its unit). */
 import { describe, expect, test } from 'vitest';
 import { fakeSb, publicTablesOnly } from '../scm/lib/fake-postgrest';
 import {

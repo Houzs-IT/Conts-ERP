@@ -4,7 +4,6 @@ import { isCategory, toModelPayload, strOrNull, flag, type ModelRow } from '../.
 
 const COLS = 'id, model_code, name, category, branding, description, photo_url, allowed_options, active';
 
-/** GET /api/product-models/:id */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -13,7 +12,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
   return json({ data: toModelPayload(row) });
 };
 
-/** PATCH /api/product-models/:id — only fields present in the body change. */
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -49,7 +47,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   return json({ id });
 };
 
-/** DELETE /api/product-models/:id */
 export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

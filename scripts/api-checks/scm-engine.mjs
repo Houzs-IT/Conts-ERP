@@ -1,7 +1,3 @@
-// Sign-on from Property OS into the supply chain engine: who is offered it, who is refused, that the
-// session the engine opens is for the same person, and that the engine refuses a sign-on it cannot verify.
-// Needs the local engine on :8790 (engine/backend) and this app started with SCM_ENGINE_API,
-// SCM_ENGINE_SITE and SCM_ENGINE_SSO_SECRET pointing at it.
 import { call, callAsUser, check, done } from './harness.mjs';
 
 const E = 'http://localhost:8790';

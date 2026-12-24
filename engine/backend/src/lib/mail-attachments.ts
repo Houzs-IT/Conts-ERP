@@ -14,7 +14,7 @@
 
 // Allow images + PDF only (the compose <input> sets accept="image/*,application/pdf").
 export const MAIL_ATTACH_MAX_COUNT = 10;
-export const MAIL_ATTACH_MAX_TOTAL_BYTES = 5 * 1024 * 1024; // 5 MB decoded
+export const MAIL_ATTACH_MAX_TOTAL_BYTES = 5 * 1024 * 1024;
 export const MAIL_ATTACH_ALLOWED_EXTENSIONS = [
   "png",
   "jpg",
@@ -35,14 +35,10 @@ export interface MailAttachmentInput {
 
 export interface MailAttachmentValidationResult {
   ok: boolean;
-  // Human-readable, English. Used verbatim in the 400 body / inline FE error.
   error?: string;
-  // Total decoded byte count across all attachments (handy for logging).
   totalDecodedBytes: number;
 }
 
-// Decoded binary size of a base64 string WITHOUT decoding it: each 4 base64
-// chars carry 3 bytes, minus 1 per '=' pad char.
 export function decodedBase64Bytes(contentBase64: string): number {
   const s = (contentBase64 ?? "").trim();
   if (s.length === 0) return 0;
@@ -61,9 +57,6 @@ export function isAllowedMailAttachment(filename: string): boolean {
   return (MAIL_ATTACH_ALLOWED_EXTENSIONS as readonly string[]).includes(ext);
 }
 
-// Validate the whole batch the way the route must: count cap, per-extension
-// allow-list, and a COMBINED decoded-size cap. Returns a single English error
-// for the first violation (interactive path -> reject clearly, don't drop).
 export function validateMailAttachments(
   attachments: MailAttachmentInput[] | undefined,
 ): MailAttachmentValidationResult {

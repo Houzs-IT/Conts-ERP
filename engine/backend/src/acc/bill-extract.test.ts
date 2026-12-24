@@ -1,14 +1,3 @@
-/* The bill reader's pure halves — coercion, JSON tolerance, the supplier
- * fuzzy match — and the one vision call with fetch injected. What is pinned:
- *
- *   • an unreadable field arrives null and STAYS null — never invented,
- *     never computed (the scan-so discipline, kept);
- *   • RM figures become integer sen exactly once, here;
- *   • supplier matching is code, not prompt: SDN BHD tails and punctuation
- *     do not defeat it, and below its two confidence rungs it returns
- *     NOTHING — a wrong supplier pre-selected is worse than none;
- *   • API trouble comes back as a sentence, not a throw.
- */
 import { describe, expect, it } from 'vitest';
 import {
   coerceBillJson, parseModelJson, extractOneBill, matchSupplier, normalizeVendor,
@@ -37,13 +26,11 @@ describe('coerceBillJson', () => {
   it('garbage in, nulls out — a finance screen never crashes on a bad photo', () => {
     const out = coerceBillJson({ documentKind: 'poem', invoiceDate: '01/09/2026', totalRm: 'a lot', lines: 'none' });
     expect(out.documentKind).toBe('unknown');
-    expect(out.invoiceDate).toBeNull();   // non-ISO refused, not re-parsed
+    expect(out.invoiceDate).toBeNull();
     expect(out.totalSen).toBeNull();
     expect(out.lines).toEqual([]);
   });
 
-  /* Owner 2026-11-03: a staff claim PDF split by page — its bank slips and
-     summary pages are not bills, and a Shopee screenshot held two orders. */
   it('keeps the payment_proof / summary kinds and the several-receipts flag; anything else is false', () => {
     expect(coerceBillJson({ documentKind: 'payment_proof' }).documentKind).toBe('payment_proof');
     expect(coerceBillJson({ documentKind: 'summary' }).documentKind).toBe('summary');
@@ -52,8 +39,6 @@ describe('coerceBillJson', () => {
     expect(coerceBillJson({}).severalReceipts).toBe(false);
   });
 
-  /* Owner 2026-10-02 (upload 后很多资料都没有填): a payment request fills its
-     "What is it for" and the payee's bank from the paper — read as printed. */
   it('reads the one-line summary and the printed bank account; nothing printed is null', () => {
     const out = coerceBillJson({
       vendorName: 'HOUZS VENTURE HOLDINGS SDN BHD', totalRm: 8082.33,
@@ -71,7 +56,6 @@ describe('coerceBillJson', () => {
 
   it('an account number the model sent as a JSON number is kept only while it is exact', () => {
     expect(coerceBillJson({ payTo: { accountNo: 12345678901 } }).payTo).toEqual({ bankName: null, accountNo: '12345678901', accountName: null });
-    /* 17 digits cannot survive a JSON number — no account beats a wrong one. */
     expect(coerceBillJson({ payTo: { bankName: 'Maybank', accountNo: 51234567890123456 } }).payTo).toEqual({ bankName: 'Maybank', accountNo: null, accountName: null });
   });
 
@@ -80,10 +64,6 @@ describe('coerceBillJson', () => {
     expect(parseModelJson('no json at all')).toBeNull();
   });
 
-  /* docs/bugs/0702 — the owner's 99 Speedmart receipt (2026-09-08: 这个 ocr 会
-     显示 sub total, 这样我开 ocr 时会开, 不太对): the reader listed the footer
-     rows as line items, so the voucher pre-filled at roughly TWICE the receipt.
-     The shape below is that receipt's, with made-up goods. */
   const SPEEDMART = {
     vendorName: '99 SPEEDMART S/B', documentKind: 'receipt', invoiceNumber: 'T0012-3456',
     invoiceDate: '2026-09-07', currency: 'MYR', totalRm: 19.10, sstRm: null,
@@ -166,7 +146,6 @@ describe('matchSupplier', () => {
     expect(normalizeVendor('HOOKKA INDUSTRIES SDN BHD')).toBe('HOOKKA INDUSTRIES');
     expect(normalizeVendor('HOOKKA INDUSTRIES SDN. BHD.')).toBe('HOOKKA INDUSTRIES');
     expect(normalizeVendor('Hookka Industries S/B')).toBe('HOOKKA INDUSTRIES');
-    // A stored key (acc_vendor_memory.vendor_key): BERHAD and LTD stay as they always did.
     expect(normalizeVendor('Tenaga Nasional Berhad')).toBe('TENAGA NASIONAL BERHAD');
     expect(matchSupplier('HOOKKA INDUSTRIES SDN BHD', SUPPLIERS)).toMatchObject({ supplier: { id: 's1' }, confidence: 'exact' });
   });

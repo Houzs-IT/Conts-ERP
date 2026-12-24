@@ -1,42 +1,6 @@
-/* ----------------------------------------------------------------------------
-   source-document-gates — "may this document be the SOURCE of a downstream one",
-   for the four conversions where the answer depends on a HOLD.
-
-     Sales Order  -> Delivery Order    firstUndeliverableSo
-     Sales Order  -> Purchase Order    firstUnorderableSo
-     Purchase Order -> GRN             isReceivablePo
-     GRN -> Purchase Invoice           grnOnHoldRefusal
-
-   WHY THEY MOVED HERE (2026-08-22, mig 0324). Each one used to live inside its
-   own route file and each one used to be able to see a hold FOR FREE, because
-   the hold was written into the `status` column those three already read. It is
-   a marker beside the status now, so all three had to be taught to read it — and
-   two of them were described in their own migration headers as blocks that
-   "come for free and cannot be forgotten" (0318 and 0319), which is exactly the
-   kind of sentence that stops being true without anything failing.
-
-   Putting them side by side is the point. They are three spellings of one
-   question, they now share one dependency (`isDocumentHeld`), and the three
-   route files they came from are all over their size ceilings, so a fourth
-   inline copy could not have been added anyway.
-
-   THEY REMAIN THE CALLER'S RULE, not this module's. Each takes the untyped
-   supabase-js client the SCM tree passes around and performs its own read; none
-   of them holds a company predicate, because the callers scope their own writes
-   and a predicate hidden in here would be a scope nobody can see. That is the
-   same posture `outstanding-po-lines.ts` states in its header.
-
-   WHAT THEY ALL GET RIGHT, and it is the one thing to preserve: the hold column
-   is SELECTED, never inferred. An unselected column reads `undefined`, which is
-   not held, which is the permissive answer — so forgetting it is not a type
-   error, it is a silently-open gate.
-   ---------------------------------------------------------------------------- */
-
 import { isDocumentHeld } from './document-hold';
 import { soCanRaiseDo } from '../shared/so-deliverable-states';
 
-/** The offender a gate returns: which document, what it says, and whether the
- *  reason is a hold rather than a status. */
 export type BlockedSo = { docNo: string; status: string; onHold: boolean };
 
 type SoStateRow = { doc_no: string; status: string | null; on_hold: boolean | null };
@@ -68,23 +32,12 @@ async function readSoStates(
   return { rows: (data ?? []) as SoStateRow[], error: null };
 }
 
-/** The offender a gate reports when it could not read at all. `UNREADABLE` is
- *  not a status any enum has, so the refusal messages name it as itself rather
- *  than dressing a database failure up as a document state. */
 const unreadable = (docNos: Array<string | null | undefined>, why: string): BlockedSo => ({
   docNo: docNos.find((d): d is string => !!d) ?? '(unknown)',
   status: `UNREADABLE (${why})`,
   onHold: false,
 });
 
-/**
- * The first Sales Order in this set that a Delivery Order may NOT be raised
- * from, or null.
- *
- * A row with no readable status is left to fall through (never over-block); an
- * unknown doc_no simply is not returned by the read (the FK rejects it
- * downstream anyway).
- */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- see readSoStates
 export async function firstUndeliverableSo(sb: any, soDocNos: Array<string | null | undefined>): Promise<BlockedSo | null> {
   const read = await readSoStates(sb, soDocNos);
@@ -115,8 +68,6 @@ export async function firstUndeliverableSo(sb: any, soDocNos: Array<string | nul
    sourced from. */
 export const SO_UNORDERABLE_STATUSES = new Set(['DRAFT', 'CANCELLED', 'ON_HOLD', 'CLOSED']);
 
-/** The first Sales Order in this set that a Purchase Order may NOT be raised
- *  from, or null. Same never-over-block posture as the deliverable gate. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- see readSoStates
 export async function firstUnorderableSo(sb: any, soDocNos: Array<string | null | undefined>): Promise<BlockedSo | null> {
   const read = await readSoStates(sb, soDocNos);
@@ -129,9 +80,6 @@ export async function firstUnorderableSo(sb: any, soDocNos: Array<string | null 
   return null;
 }
 
-/* THE HOLD IS NAMED FIRST IN BOTH REFUSALS BELOW. A held order's status is a
-   LIVE one — Confirmed, In Production — so any later arm would explain the
-   refusal with the one fact that is not the reason for it. */
 const refusalLabel = (o: BlockedSo, draftWords: string): string =>
   o.status.startsWith('UNREADABLE') ? 'could not be read just now, so this was refused rather than guessed'
   : o.onHold ? 'is on hold'
@@ -140,21 +88,17 @@ const refusalLabel = (o: BlockedSo, draftWords: string): string =>
   : o.status === 'ON_HOLD' ? 'is on hold'
   : `is ${o.status.toLowerCase()}`;
 
-/* A hold stops work on what the SO ordered, whatever the document in hand is. Lines are followed to their SO, because one
-   document may carry several; one read, because a DO confirm already spends most of a request's outside calls. */
 const firstHeld = (rows: readonly SoStateRow[]): BlockedSo | null => {
   const held = rows.find((r) => isDocumentHeld(r));
   return held ? { docNo: held.doc_no, status: (held.status ?? '').toUpperCase(), onHold: true } : null;
 };
 
-/** The first Sales Order on hold among these, or null. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- see readSoStates
 export async function firstHeldSo(sb: any, soDocNos: Array<string | null | undefined>): Promise<BlockedSo | null> {
   const read = await readSoStates(sb, soDocNos);
   return read.error ? unreadable(soDocNos, read.error) : firstHeld(read.rows);
 }
 
-/** The first Sales Order on hold behind a document's lines, or null. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- see readSoStates
 export async function heldSoBehindLines(sb: any, table: 'delivery_order_items' | 'production_order_items', parentColumn: string, parentId: string): Promise<BlockedSo | null> {
   const { data, error } = await sb.from(table).select('line:mfg_sales_order_items!so_item_id (so:mfg_sales_orders (doc_no, status, on_hold))').eq(parentColumn, parentId).not('so_item_id', 'is', null);
@@ -185,23 +129,8 @@ export function soNotOrderableResponse(offender: BlockedSo) {
   };
 }
 
-/* A source PO can only be received against while it is still open for receipt —
-   SUBMITTED (nothing received yet) or PARTIALLY_RECEIVED (some received). A
-   DRAFT / CANCELLED / already-RECEIVED PO must NOT accept a GRN (it would write
-   stock IN against a PO that isn't live). This is the SINGLE predicate every GRN
-   create path shares, and the picker reads it too, so the picker cannot offer
-   what the create paths refuse. */
 export const RECEIVABLE_PO_STATUSES = ['SUBMITTED', 'PARTIALLY_RECEIVED'] as const;
 
-/**
- * May a GRN be received against this Purchase Order?
- *
- * TAKES THE ROW, NOT THE STATUS, since mig 0324. Migration 0318's header said a
- * held PO was excluded from this allow-list "for free and cannot be forgotten",
- * and that was true only while the hold OVERWROTE the status. A held PO now
- * reads SUBMITTED, so the marker is read here. Getting it wrong writes stock IN
- * against a purchase order somebody deliberately stopped.
- */
 export const isReceivablePo = (po: { status?: string | null; on_hold?: boolean | null } | null): boolean =>
   !isDocumentHeld(po) && (RECEIVABLE_PO_STATUSES as readonly string[]).includes(po?.status ?? '');
 

@@ -10,14 +10,11 @@ export interface FieldRepair {
   reportedAt: string; reporter: string | null; assigneeName: string | null;
   startedAt: string | null; endedAt: string | null; resolvedAt: string | null; blocksUnit: boolean;
   waitingForOwner: boolean; supportRequestedAt: string | null; supportNote: string | null; beforeCount: number; afterCount: number; documentCount: number;
-  /** Its kind on Maintenance > Job list (0461), flags only: Done / Need outsource, and a helper named at Done (stage 5). */
   kind: { id: string; name: string; asksOutsource: boolean; withHelper: boolean } | null;
-  /** The technician who helped on a "Big item + helper" job (0465). */
   helperName: string | null;
   windows: { id: string; startsAt: string; endsAt: string; note: string | null; guestStaying: boolean }[];
 }
 
-/** Repair jobs on alias `m` matching `where` (with `args`): Urgent, Pass key, then Normal by due date. */
 export async function fieldRepairs(env: Env, where: string, args: unknown[], limit = 200): Promise<FieldRepair[]> {
   const cols = await hasJobType(env);
   const support = await hasSupportRequest(env);
@@ -51,7 +48,6 @@ export async function fieldRepairs(env: Env, where: string, args: unknown[], lim
     beforeCount: Number(r.before_count), afterCount: Number(r.after_count), documentCount: Number(r.document_count),
     kind: r.task_type_id && r.kind_name ? { id: r.task_type_id, name: r.kind_name, asksOutsource: !!r.kind_asks_outsource, withHelper: !!r.kind_with_helper } : null,
     helperName: r.helper_name ?? null,
-    // Who is staying is the office's business; the technician only needs to know someone is.
     windows: (windows.get(r.id) ?? []).map(w => ({ id: w.id, startsAt: w.startsAt, endsAt: w.endsAt, note: w.note, guestStaying: w.overlaps.length > 0 })),
   }));
 }

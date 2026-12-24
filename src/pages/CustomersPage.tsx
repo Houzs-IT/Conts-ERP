@@ -19,8 +19,6 @@ import { rm } from '../lib/format';
 import { statusLabel } from '../lib/status';
 import { CloseButton } from '../components/CloseButton';
 
-/** Customers (debtors) — sell-side counterpart of Suppliers, drawn in Conts. Money sen. */
-
 type Status = 'ACTIVE' | 'INACTIVE' | 'BLOCKED';
 const STATUSES: Status[] = ['ACTIVE', 'INACTIVE', 'BLOCKED'];
 

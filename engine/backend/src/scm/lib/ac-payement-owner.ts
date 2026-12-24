@@ -18,7 +18,6 @@
 // payment for such an order does not reach the book's text.
 // ----------------------------------------------------------------------------
 
-/** True when the ERP owns the payment text: not yet in the book (a create), or in it under an ERP number. */
 export function erpOwnsPaymentText(linkedAcDocNo: unknown): boolean {
   const no = String(linkedAcDocNo ?? '').trim().toUpperCase();
   return no === '' || no.startsWith('HC-');

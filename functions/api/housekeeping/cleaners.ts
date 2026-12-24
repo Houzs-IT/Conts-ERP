@@ -8,11 +8,8 @@ const EMPLOYMENT = ['internal', 'outsourced'] as const;
 type Employment = (typeof EMPLOYMENT)[number];
 const isEmployment = (v: unknown): v is Employment => EMPLOYMENT.includes(v as Employment);
 
-const MANAGE = ['management']; // everyone else follows the area's level (mayWork / maySee / mayRun)
+const MANAGE = ['management'];
 
-/** GET /api/housekeeping/cleaners?active=1&date=YYYY-MM-DD — the cleaner roster the operator
- *  maintains: internal staff vs outsourced third parties, each with the open job load on
- *  `date` (default today) so the assign picker can spread work. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -22,9 +19,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const activeOnly = q.get('active') === '1';
   const date = q.get('date') ?? '';
   const day = /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null;
-  // The roster was seeded from the housekeeper logins once (migration 0008); a cleaner login made after that was in
-  // no picker until someone added it here by hand. Add each active one that no roster entry links to or is named
-  // after, the same way the seed did. A cleaner taken off the roster stays as an inactive entry, so is never re-added.
   const at = nowIso();
   await run(env, `
     WITH added AS (
@@ -61,9 +55,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   });
 };
 
-/** POST /api/housekeeping/cleaners — add a cleaner to the roster.
- *  Internal cleaners may link to an existing housekeeper login (userId); outsourced
- *  cleaners carry the third-party company name and never a login. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

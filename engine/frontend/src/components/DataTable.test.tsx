@@ -10,7 +10,6 @@ vi.mock("../lib/csv", async (importOriginal) => {
   return { ...actual, downloadCSV: vi.fn() };
 });
 
-// jsdom has no Element.scrollTo; DataTable calls it on page change (DataTable.tsx:2281).
 Element.prototype.scrollTo = () => {};
 
 type Row = { id: number; name: string; status: string };
@@ -74,11 +73,6 @@ afterEach(() => {
 });
 
 describe("DataTable onFilteredRowsChange", () => {
-  /* Owner 2026-08-12 — the per-column funnels are client-side AND persisted, so
-     a page that summarises its rows had no way to know what the operator can
-     actually see. A stuck DATE funnel on Purchase Orders left 5 rows worth
-     RM 9,112.50 under a "Sum on this page" card reading RM 164,349.70, and two
-     POs were reported missing when they were simply filtered out. */
   it("reports every row when no column filter is set", () => {
     setViewport(1280);
     const seen: Row[][] = [];
@@ -94,9 +88,6 @@ describe("DataTable onFilteredRowsChange", () => {
     expect(seen.at(-1)).toHaveLength(rows.length);
   });
 
-  /* docs/bugs 2026-09-15: a remembered funnel made a fresh filtered array on
-     every render, and a page that stores the report and rebuilds its columns on
-     each render (every list page) looped forever — the vitest worker crashed. */
   it("settles when a funnel is saved and the parent stores the report and rebuilds its columns", () => {
     setViewport(1280);
     primeInVisitColFilters("orders-loop", { status: ["Open"] });
@@ -116,7 +107,6 @@ describe("DataTable onFilteredRowsChange", () => {
 
   it("reports only the rows a persisted column filter leaves visible", () => {
     setViewport(1280);
-    // A funnel restored on remount, as in-visit memory rehydrates it.
     primeInVisitColFilters("orders-filtered", { status: ["Open"] });
     const seen: Row[][] = [];
     render(
@@ -131,8 +121,6 @@ describe("DataTable onFilteredRowsChange", () => {
     const last = seen.at(-1)!;
     expect(last).toHaveLength(rows.filter((r) => r.status === "Open").length);
     expect(last.every((r) => r.status === "Open")).toBe(true);
-    // The caller compares against rows.length to decide "is a funnel active" —
-    // so a filtered set MUST NOT be the full length.
     expect(last.length).not.toBe(rows.length);
   });
 
@@ -382,22 +370,8 @@ describe("DataTable column width persistence", () => {
     );
 
     const keys = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index) ?? "");
-    // The guarantee: nothing is keyed by the DOCUMENT (that would grow
-    // localStorage without bound, one entry per SO ever opened) — every
-    // per-table preference is keyed by the layout FAMILY instead.
     expect(keys.some((key) => key.includes("SO-2026-000123"))).toBe(false);
-    // `dt:cols-drawer-az` is the one deliberate exception: how the Columns
-    // drawer LISTS columns (table order vs A-Z) is a habit that belongs to the
-    // operator, not to a table, so it is a single global key. Anything else
-    // appearing outside the family is a regression.
     const perTable = keys.filter((key) => key !== "dt:cols-drawer-az");
-    // hidden, shown, order, sort, mview, widths, pinned, pinnedr, groups, groupby, wrap.
-    // `groupby` is the group-banner column list (DataGrid parity, 2026-09-25).
-    // `wrap` is the wrap-text switch (2026-09-26).
-    // `pinnedr` is the right-freeze list (owner 2026-08-03) — a second flat list
-    // rather than a reshaped `pinned`, so every layout already on disk keeps
-    // reading. Funnel filters are NO LONGER here (owner 2026-09-16): they live in
-    // in-visit memory (dataTableColFilterMemory), never localStorage.
     expect(perTable).toHaveLength(11);
     expect(perTable.every((key) => key.endsWith(":sales-order-lines"))).toBe(true);
   });
@@ -454,8 +428,6 @@ describe("DataTable column width persistence", () => {
       />,
     );
 
-    // Ignore the preference hooks' initial mount writes; this assertion is
-    // specifically about writes caused by the resize gesture.
     setItem.mockClear();
     const handle = screen.getAllByRole("separator", { name: "Resize column" })[0];
 
@@ -680,13 +652,6 @@ describe("DataTable server search feedback", () => {
 });
 
 describe("DataTable column reorder", () => {
-  /* Four columns whose LABELS sort A-Z into a different order than the table
-     order (Alpha, Delta, Charlie, Bravo). That gap is the whole point: PR #1169
-     sorted the Columns drawer A-Z on top of the drag added in #1004, and the
-     drop then read its target index out of the STORAGE order while the operator
-     was pointing at the ALPHABETICAL one — so the column landed somewhere the
-     operator never pointed. Anything that re-introduces that mismatch fails
-     these tests. */
   const reorderCols: Column<Row>[] = [
     { key: "a", label: "Alpha", render: (r) => r.name },
     { key: "d", label: "Delta", render: (r) => r.name },
@@ -697,7 +662,6 @@ describe("DataTable column reorder", () => {
   const headerLabels = (container: HTMLElement) =>
     Array.from(container.querySelectorAll("thead th")).map((th) => th.textContent?.trim());
 
-  /** jsdom has no drag machinery — hand the events the dataTransfer they need. */
   function dragOnto(source: Element, target: Element) {
     const dataTransfer = { effectAllowed: "", dropEffect: "", setData: vi.fn(), getData: vi.fn() };
     fireEvent.dragStart(source, { dataTransfer });
@@ -722,7 +686,6 @@ describe("DataTable column reorder", () => {
       Array.from(container.querySelectorAll("thead th")).find(
         (el) => el.textContent?.trim() === label,
       )!;
-    // Carry the last column onto the first — it should land in first place.
     dragOnto(th("Bravo"), th("Alpha"));
 
     expect(headerLabels(container)).toEqual(["Bravo", "Alpha", "Delta", "Charlie"]);
@@ -748,9 +711,6 @@ describe("DataTable column reorder", () => {
     // Chromium delivers this click after the drag; it must be swallowed.
     fireEvent.click(th("Bravo"));
 
-    // useLocalStorage persists the initial null state as the string "null", so
-    // assert the PARSED value: no sort is active. (A swallowed click leaves it
-    // null; a leaked one would have written {key:"b",dir:"asc"}.)
     expect(JSON.parse(localStorage.getItem("dt:sort:reorder-no-sort") ?? "null")).toBeNull();
   });
 
@@ -766,8 +726,6 @@ describe("DataTable column reorder", () => {
     );
     fireEvent.click(screen.getByTitle(/^Columns —/));
 
-    // Scope to the drawer's draggable rows — the label text also appears in
-    // the table header, so an unscoped getByText would be ambiguous.
     const drawerRow = (label: string) =>
       Array.from(document.querySelectorAll("div[draggable='true']")).find(
         (el) => el.textContent?.includes(label),
@@ -790,11 +748,6 @@ describe("DataTable column reorder", () => {
     fireEvent.click(screen.getByTitle(/^Columns —/));
     expect(document.querySelectorAll("[title='Drag to reorder']").length).toBe(4);
 
-    /* The redesign replaced the drawer's A-Z mode with search (handoff
-       2026-08-01) — but the hazard it existed for is the same one: dropping a
-       row into a FILTERED list would land it at a position the operator never
-       pointed at, because the rows either side are hidden. So a filtered list
-       refuses the drag outright rather than offering a handle that lies. */
     fireEvent.change(screen.getByLabelText("Search columns"), { target: { value: "a" } });
 
     expect(document.querySelectorAll("div[draggable='true']").length).toBe(0);
@@ -802,12 +755,6 @@ describe("DataTable column reorder", () => {
 });
 
 describe("DataTable layout presets", () => {
-  /* Two companies read the same list differently (owner 2026-08-01: the 2990
-     Sales Order view vs the Houzs one), so a page can declare named layouts and
-     mark one as this company's default. "Sales Layout" below is deliberately
-     IDENTICAL to what the column flags produce on their own — that is the case
-     where a stored pick could be mistaken for "never customised" and snap back
-     to the other company's default. */
   const presetCols: Column<Row>[] = [
     { key: "a", label: "Alpha", render: (r) => r.name },
     { key: "b", label: "Bravo", render: (r) => r.name },
@@ -833,15 +780,11 @@ describe("DataTable layout presets", () => {
       />,
     );
 
-    // Charlie is defaultHidden yet named by the preset → shown; Alpha and Delta
-    // are default-visible yet unnamed → hidden. The preset order wins too.
     expect(headerLabels(container)).toEqual(["Bravo", "Charlie"]);
   });
 
   it("leaves an already-customised table alone", () => {
     setViewport(1280);
-    // A user who has only ever ticked a column keeps BOTH their set and the
-    // plain column order — a new default must never rearrange it under them.
     localStorage.setItem("dt:hidden:preset-stored", JSON.stringify(["d"]));
 
     const { container } = render(
@@ -874,8 +817,6 @@ describe("DataTable layout presets", () => {
     fireEvent.click(screen.getByRole("option", { name: /Sales Layout/ }));
 
     expect(headerLabels(container)).toEqual(["Alpha", "Bravo", "Delta"]);
-    // Written as the same prefs a hand-arranged layout writes, so the very next
-    // toggle edits it instead of fighting a separate "preset mode".
     expect(JSON.parse(localStorage.getItem("dt:order:preset-apply")!)).toEqual(["a", "b", "d", "c"]);
     expect(JSON.parse(localStorage.getItem("dt:hidden:preset-apply")!)).toEqual(["c"]);
   });
@@ -896,8 +837,6 @@ describe("DataTable layout presets", () => {
     fireEvent.click(screen.getByRole("option", { name: /Sales Layout/ }));
     cleanup();
 
-    // Remount: the pick must survive rather than reading as "untouched" and
-    // snapping back to the default preset.
     const { container } = render(
       <DataTable
         tableId="preset-equal"
@@ -923,34 +862,22 @@ describe("DataTable layout presets", () => {
     );
     fireEvent.click(screen.getByTitle(/^Columns —/));
 
-    // The picker line names the layout the table currently matches.
     const picker = screen.getByRole("button", { name: /^Layout/ });
     expect(picker.textContent).toContain("Ops Layout");
     expect(screen.getByText(/of .* shown/).textContent).not.toContain("edited");
 
-    // …and the popover marks that row as the selected one.
     fireEvent.click(picker);
     expect(
       screen.getByRole("option", { name: /Ops Layout/ }).getAttribute("aria-selected"),
     ).toBe("true");
     fireEvent.keyDown(window, { key: "Escape" });
 
-    /* Hide a column the layout shows: the arrangement is now the operator's,
-       not the layout's. The redesign says so in the footer ("· edited") and by
-       dropping the layout name — the old panel's "Custom" chip. */
     fireEvent.click(screen.getAllByRole("button", { name: "Hide column" })[0]!);
 
     expect(screen.getByText(/of .* shown/).textContent).toContain("edited");
     expect(screen.getByRole("button", { name: /^Layout/ }).textContent).toContain("Custom");
   });
 
-  /* Owner 2026-08-14, on Purchase Orders under a "PO Outstanding" default: the
-     GRN No checkbox would not tick. Alpha here is the same shape — hidden ONLY
-     because the default layout omits it, carrying no `defaultHidden` flag of its
-     own. The reveal used to write nothing at all (the hidden list was already
-     empty, and the shown list is only written for a flagged column), leaving the
-     baseline in charge and the column hidden. Every hidden column on a list whose
-     defaults live entirely in a saved layout was un-tickable. */
   it("reveals a column the default layout hides but the column flags don't", () => {
     setViewport(1280);
     const { container } = render(
@@ -965,21 +892,13 @@ describe("DataTable layout presets", () => {
     expect(headerLabels(container)).toEqual(["Bravo", "Charlie"]);
 
     fireEvent.click(screen.getByTitle(/^Columns —/));
-    // Alpha and Delta are both hidden; the drawer lists them in table order.
     fireEvent.click(screen.getAllByRole("button", { name: "Show column" })[0]!);
 
-    // Alpha lands in the preset's own order (which the toggle also banks, or the
-    // columns would snap back to definition order as the baseline lifts).
     expect(headerLabels(container)).toEqual(["Bravo", "Charlie", "Alpha"]);
     expect(JSON.parse(localStorage.getItem("dt:order:preset-reveal")!)).toEqual(["b", "c", "a", "d"]);
     expect(JSON.parse(localStorage.getItem("dt:hidden:preset-reveal")!)).toEqual(["d"]);
   });
 
-  /* The other half of banking the baseline: hiding ONE column under a default
-     used to store only that column, and the first stored pref ends the baseline
-     for good — so the next mount read "hid Bravo, arranged nothing else" and
-     brought Alpha and Delta back. Hiding a column is not a request to unhide
-     two, nor to re-sort the table into definition order. */
   it("hiding one column under a default doesn't unhide the rest on remount", () => {
     setViewport(1280);
     render(
@@ -1026,8 +945,6 @@ describe("DataTable layout presets", () => {
 });
 
 describe("DataTable header filter + sort menu", () => {
-  // status repeats (Open/Closed); name is unique per row. Both have getValue,
-  // so both must expose the funnel now (owner 2026-07-24: every header).
   const openFunnel = (label: string) => {
     const btn = screen.getByTitle(`Filter & sort ${label}`);
     fireEvent.click(btn);
@@ -1040,7 +957,6 @@ describe("DataTable header filter + sort menu", () => {
     render(
       <DataTable tableId="filter-ubiquity" rows={rows.slice(0, 6)} columns={columns} getRowKey={(r) => r.id} />,
     );
-    // Neither column sets `filterable`, yet both are funnellable.
     expect(screen.getByTitle("Filter & sort Order")).toBeTruthy();
     expect(screen.getByTitle("Filter & sort Status")).toBeTruthy();
   });
@@ -1054,7 +970,6 @@ describe("DataTable header filter + sort menu", () => {
 
     openFunnel("Status");
     fireEvent.click(screen.getByRole("checkbox", { name: /Open/ }));
-    // rows: id 1..6 → status Closed,Open,Closed,Open,Closed,Open → 3 Open.
     expect(rowCount(container)).toBe(3);
 
     fireEvent.click(screen.getByText("Clear"));
@@ -1069,12 +984,10 @@ describe("DataTable header filter + sort menu", () => {
 
     openFunnel("Status");
     fireEvent.click(screen.getByText("Select all"));
-    // Both values allowed = every row visible.
     expect(rowCount(container)).toBe(6);
     const boxes = () => screen.getAllByRole("checkbox") as HTMLInputElement[];
     expect(boxes().every((b) => b.checked)).toBe(true);
 
-    // Invert with all selected → none selected → no filter → all rows show.
     fireEvent.click(screen.getByText("Invert"));
     expect(boxes().every((b) => !b.checked)).toBe(true);
     expect(rowCount(container)).toBe(6);
@@ -1086,15 +999,12 @@ describe("DataTable header filter + sort menu", () => {
       <DataTable tableId="filter-search" rows={rows.slice(0, 6)} columns={columns} getRowKey={(r) => r.id} />,
     );
     openFunnel("Status");
-    // Tick Closed, then search "Open" and Select-all the search — Closed must
-    // survive because it is outside the current search.
     fireEvent.click(screen.getByRole("checkbox", { name: /Closed/ }));
     fireEvent.change(screen.getByPlaceholderText("Search values…"), { target: { value: "Open" } });
     expect(screen.queryByRole("checkbox", { name: /Closed/ })).toBeNull();
     expect(screen.getByRole("checkbox", { name: /Open/ })).toBeTruthy();
 
     fireEvent.click(screen.getByText("Select all"));
-    // Clear the search box; both Closed and Open should now be ticked.
     fireEvent.change(screen.getByPlaceholderText("Search values…"), { target: { value: "" } });
     const boxes = screen.getAllByRole("checkbox") as HTMLInputElement[];
     expect(boxes.every((b) => b.checked)).toBe(true);
@@ -1103,8 +1013,6 @@ describe("DataTable header filter + sort menu", () => {
   it("client-sorts a disableSort column on a server-sorted table without touching the server query", () => {
     setViewport(1280);
     const onSortChange = vi.fn();
-    // name = backend-sortable; status = NOT in the backend whitelist
-    // (disableSort) → must still sort, client-side over the loaded page.
     const serverCols: Column<Row>[] = [
       { key: "name", label: "Order", render: (r) => r.name, getValue: (r) => r.name },
       { key: "status", label: "Status", render: (r) => r.status, getValue: (r) => r.status, disableSort: true },
@@ -1119,7 +1027,6 @@ describe("DataTable header filter + sort menu", () => {
         onSortChange={onSortChange}
       />,
     );
-    // Mount handshake: exactly one call, with no restored sort → null.
     expect(onSortChange).toHaveBeenCalledTimes(1);
     expect(onSortChange).toHaveBeenLastCalledWith(null);
 
@@ -1130,17 +1037,12 @@ describe("DataTable header filter + sort menu", () => {
       Array.from(container.querySelectorAll("tbody tr[data-vrow]")).map(
         (tr) => tr.querySelectorAll("td")[1]?.textContent?.trim(),
       );
-    // Loaded order alternates Closed/Open. Clicking the non-whitelisted
-    // header sorts the LOADED rows in memory…
     fireEvent.click(statusTh);
     expect(statusColumn()).toEqual(["Closed", "Closed", "Closed", "Open", "Open", "Open"]);
     fireEvent.click(statusTh);
     expect(statusColumn()).toEqual(["Open", "Open", "Open", "Closed", "Closed", "Closed"]);
-    // …and never reports the un-whitelisted key upward (the mapped value is
-    // still null, and null was already reported on mount — deduped).
     expect(onSortChange).toHaveBeenCalledTimes(1);
 
-    // A whitelisted column still goes to the server and is NOT re-sorted here.
     const nameTh = Array.from(container.querySelectorAll("thead th")).find(
       (el) => el.textContent?.trim().startsWith("Order"),
     )!;
@@ -1157,15 +1059,11 @@ describe("DataTable header filter + sort menu", () => {
       <DataTable tableId="clip-cells" rows={rows.slice(0, 2)} columns={clipCols} getRowKey={(r) => r.id} />,
     );
     const td = container.querySelector<HTMLElement>("tbody tr[data-vrow] td")!;
-    // The clip rule: never paint over a neighbour column.
     expect(td.className).toContain("overflow-hidden");
     expect(td.className).toContain("text-ellipsis");
     expect(td.className).toContain("whitespace-nowrap");
-    // A declared px width is a cap, not a suggestion.
     expect(td.style.maxWidth).toBe("80px");
-    // The cropped value stays readable via the native tooltip.
     expect(td.getAttribute("title")).toBe("Order 1");
-    // Headers clip too.
     const th = container.querySelector<HTMLElement>("thead th")!;
     expect(th.className).toContain("overflow-hidden");
     expect(th.style.maxWidth).toBe("80px");
@@ -1185,8 +1083,6 @@ describe("DataTable header filter + sort menu", () => {
       key: "name",
       dir: "desc",
     });
-    // "Order 6" sorts last ascending, first descending (string compare puts
-    // "Order 6" after "Order 1".."Order 5" but the reverse leads with 6).
     expect(firstName()).toBe("Order 6");
   });
 
@@ -1197,20 +1093,12 @@ describe("DataTable header filter + sort menu", () => {
     );
     openFunnel("Status");
     const menu = screen.getByPlaceholderText("Search values…").closest("div.fixed")!;
-    // Scroll originating INSIDE the popover (the value checklist is its own
-    // scroller) must not dismiss it — this was the "can't scroll the list"
-    // bug: the capture-phase window listener heard the inner scroll too.
     fireEvent.scroll(menu.querySelector(".overflow-y-auto")!);
     expect(screen.queryByPlaceholderText("Search values…")).toBeTruthy();
-    // A scroll anywhere else (page/table) still closes it: the menu is
-    // fixed-positioned and would detach from its anchor.
     fireEvent.scroll(document);
     expect(screen.queryByPlaceholderText("Search values…")).toBeNull();
   });
 
-  /* Owner 2026-09-16 ("进入那个东西都是不要 filter 先的"): a funnel set this visit
-     survives a client-side remount (drilling into a record and back), but it
-     never reaches localStorage, so a fresh page load opens clean. */
   it("keeps a funnel across a remount this visit, without touching localStorage", () => {
     setViewport(1280);
     const { container, unmount } = render(
@@ -1219,18 +1107,14 @@ describe("DataTable header filter + sort menu", () => {
     openFunnel("Status");
     fireEvent.click(screen.getByRole("checkbox", { name: /Open/ }));
     expect(rowCount(container)).toBe(3);
-    // The funnel is NOT written to localStorage — it lives in in-visit memory.
     expect(localStorage.getItem("dt:filters:filter-visit")).toBeNull();
 
-    // A client-side remount (the module stays loaded) keeps the funnel…
     unmount();
     const second = render(
       <DataTable tableId="filter-visit" rows={rows.slice(0, 6)} columns={columns} getRowKey={(r) => r.id} />,
     );
     expect(rowCount(second.container)).toBe(3);
-    // …and the funnel stays highlighted so the narrowed view is explained.
     expect(screen.getByTitle("Filter & sort Status").className).toContain("text-accent");
-    // Clear drops the remembered entry so a later remount reads clean.
     openFunnel("Status");
     fireEvent.click(screen.getByText("Clear"));
     expect(rowCount(second.container)).toBe(6);
@@ -1241,13 +1125,10 @@ describe("DataTable header filter + sort menu", () => {
     expect(rowCount(third.container)).toBe(6);
   });
 
-  /* Fresh page load = empty module store = clean list, even if a pre-2026-09-16
-     dt:filters:* key is still sitting in localStorage; that stale key is erased
-     on mount so it can never re-narrow the list again. */
   it("opens clean on a fresh load and erases a stale localStorage funnel", () => {
     setViewport(1280);
     localStorage.setItem("dt:filters:filter-fresh", JSON.stringify({ status: ["Open"] }));
-    resetInVisitColFilters(); // simulate a fresh bundle evaluation
+    resetInVisitColFilters();
     const { container } = render(
       <DataTable tableId="filter-fresh" rows={rows.slice(0, 6)} columns={columns} getRowKey={(r) => r.id} />,
     );
@@ -1256,16 +1137,12 @@ describe("DataTable header filter + sort menu", () => {
     expect(localStorage.getItem("dt:filters:filter-fresh")).toBeNull();
   });
 
-  /* SKU Master (owner 2026-09-15): a remembered funnel made his catalogue look
-     short and hid the row he had just renamed. persistFilters={false} opens with
-     no filter every time and erases the one an earlier visit saved. */
   it("persistFilters={false} filters for this visit only and erases a saved filter", () => {
     setViewport(1280);
     localStorage.setItem("dt:filters:filter-session", JSON.stringify({ status: ["Open"] }));
     const first = render(
       <DataTable tableId="filter-session" persistFilters={false} rows={rows.slice(0, 6)} columns={columns} getRowKey={(r) => r.id} />,
     );
-    // The old saved filter does not apply, and is gone from storage.
     expect(rowCount(first.container)).toBe(6);
     expect(localStorage.getItem("dt:filters:filter-session")).toBeNull();
 
@@ -1281,28 +1158,21 @@ describe("DataTable header filter + sort menu", () => {
     expect(rowCount(second.container)).toBe(6);
   });
 
-  /* The sticky funnel is the one filter with no representation outside the
-     header that set it: owner 2026-08-14, a Purchaser reported 5 of 60 POs
-     missing — his own funnel, months old, on a machine whose localStorage the
-     owner's login never touched. So the toolbar Reset must see column filters,
-     on the lists that pass no `resetFilters` of their own too. */
   it("offers a toolbar Reset for a sticky column filter, and clears it", () => {
     setViewport(1280);
     const { container } = render(
       <DataTable tableId="filter-reset" rows={rows.slice(0, 6)} columns={columns} getRowKey={(r) => r.id} />,
     );
-    // Nothing filtered → no button, so a fresh list carries no extra chrome.
     expect(screen.queryByTitle("Clear all filters and search")).toBeNull();
 
     openFunnel("Status");
     fireEvent.click(screen.getByRole("checkbox", { name: /Open/ }));
-    fireEvent.scroll(document); // dismiss the funnel popover
+    fireEvent.scroll(document);
     expect(rowCount(container)).toBe(3);
 
     const reset = screen.getByTitle("Clear all filters and search");
     fireEvent.click(reset);
     expect(rowCount(container)).toBe(6);
-    // The funnel lived in in-visit memory, never localStorage.
     expect(localStorage.getItem("dt:filters:filter-reset")).toBeNull();
     expect(screen.queryByTitle("Clear all filters and search")).toBeNull();
   });
@@ -1323,8 +1193,6 @@ describe("DataTable header filter + sort menu", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: /Open/ }));
     fireEvent.scroll(document);
 
-    // The page says "no filters"; the table knows better and still offers the
-    // button — under the page's own label, clearing both sides at once.
     fireEvent.click(screen.getByText("Reset layout"));
     expect(rowCount(container)).toBe(6);
     expect(onReset).toHaveBeenCalledTimes(1);
@@ -1332,8 +1200,6 @@ describe("DataTable header filter + sort menu", () => {
 
   it("ignores any leftover localStorage funnel instead of applying or crashing on it", () => {
     setViewport(1280);
-    // A pre-2026-09-16 dt:filters:* blob (even a corrupt one) is never read as a
-    // funnel now — the list opens clean and the stale key is erased on mount.
     localStorage.setItem(
       "dt:filters:filter-corrupt",
       JSON.stringify({ status: ["Open"], name: [1, 2], "": ["x"] }),
@@ -1346,13 +1212,6 @@ describe("DataTable header filter + sort menu", () => {
   });
 });
 
-/* An expandable table used to be disqualified from row windowing outright,
-   which excluded the biggest list in the app (/scm/inventory: 344 rows,
-   11,963 DOM nodes). It may window WHILE COLLAPSED — the reason for the
-   exclusion, an expanded sub-row of unpredictable height breaking the uniform
-   row-height the spacers assume, only exists once something is open. These pin
-   both halves, because "windows while collapsed" is worthless if the fallback
-   on expand does not actually happen. */
 describe("DataTable windowing with expandable rows", () => {
   const expandable = {
     render: (row: Row) => <div data-testid={`detail-${row.id}`}>detail for {row.name}</div>,
@@ -1394,8 +1253,6 @@ describe("DataTable windowing with expandable rows", () => {
 
     fireEvent.click(screen.getAllByLabelText("Expand row")[0]);
 
-    // Every row is realized while one is open — the spacers are gone, so the
-    // expanded sub-row cannot be measured against a stale uniform height.
     expect(container.querySelectorAll("tr[data-vrow]").length).toBe(rows.length);
     expect(screen.getByTestId("detail-1")).toBeTruthy();
 
@@ -1422,10 +1279,6 @@ describe("DataTable windowing with expandable rows", () => {
   });
 });
 
-/* The cancelled-row treatment (owner 2026-08-02) mutes a row AND its
-   drill-down: the class from getRowClassName must land on the expanded
-   sub-<tr> too, or the expansion under a faded row pops back to full
-   strength — live-looking lines on a dead document. */
 describe("DataTable getRowClassName with expandable rows", () => {
   it("puts the row class on the expanded sub-row as well", () => {
     setViewport(1280);
@@ -1447,7 +1300,6 @@ describe("DataTable getRowClassName with expandable rows", () => {
 
     fireEvent.click(screen.getAllByLabelText("Expand row")[0]);
 
-    // The data row AND its expansion row carry the class; other rows never do.
     expect(container.querySelectorAll("tr.dt-row-cancelled").length).toBe(2);
     expect(screen.getByTestId("detail-1").closest("tr")?.className).toContain(
       "dt-row-cancelled",
@@ -1455,18 +1307,6 @@ describe("DataTable getRowClassName with expandable rows", () => {
   });
 });
 
-// ── A stored sort must not outlive "Reset" ───────────────────────────────────
-//
-// Owner, 2026-08-04, on the Delivery Orders list opening oldest-first every
-// single time: "为什么当我打开这个系统的一瞬间，它不是默认自动 sort 那个
-// documentation 呢？"
-//
-// The backend's default IS newest-first (`do_date` DESC). It never got a chance:
-// DataTable persists the sort per table in `dt:sort:<id>` and replays it on
-// mount, so a column clicked once — months ago — becomes the permanent default
-// for that browser. And `resetLayout()` cleared visibility and order but NOT the
-// sort, so the one control named for undoing a layout could not undo its most
-// visible part.
 describe("Sort is persisted, and Reset must clear it", () => {
   const renderSorted = (onSortChange: (s: unknown) => void) =>
     render(
@@ -1502,8 +1342,6 @@ describe("Sort is persisted, and Reset must clear it", () => {
     fireEvent.click(screen.getByTitle(/^Columns —/));
     fireEvent.click(screen.getByRole("button", { name: "Reset to default" }));
 
-    // The parent must be told, or the next query keeps the old ORDER BY even
-    // though the table no longer shows a sorted column.
     expect(onSortChange).toHaveBeenCalledWith(null);
     const stored = localStorage.getItem("dt:sort:sort-persist");
     expect(stored === null || stored === "null").toBe(true);
@@ -1511,10 +1349,6 @@ describe("Sort is persisted, and Reset must clear it", () => {
 });
 
 describe("DataTable onColFiltersChange (server-side funnel push)", () => {
-  /* Owner 2026-09-16 — a server-paged list pushes its SERVER-FILTERABLE funnels
-     into the list query so pagination runs over the filtered set. The grid still
-     owns the funnels (in-visit); it just REPORTS them so the page can build the
-     query (mirrors onSortChange + serverSort). */
   it("reports a restored funnel on mount", async () => {
     setViewport(1280);
     primeInVisitColFilters("ccf-mount", { status: ["Open"] });
@@ -1564,12 +1398,6 @@ describe("DataTable onColFiltersChange (server-side funnel push)", () => {
   });
 });
 
-/* A row's own colour must reach the screen (owner 2026-09-15, MRP: "之前是有一点
-   看到颜色的"). The zebra class sits on the same <tr> as a row's colour, and in
-   the built stylesheet `.bg-surface` / `.bg-surface-dim/35` come AFTER
-   `.bg-primary/10`, `.bg-primary-soft` and `.bg-err-bg` — equal specificity, so
-   the zebra won and a ticked row or a caller's tone never painted. A row that
-   has its own background therefore carries no zebra class at all. */
 describe("DataTable row colours are not overpainted by the zebra", () => {
   const zebra = /(^|\s)bg-surface(-dim\/35)?(\s|$)/;
   const dataRows = (container: HTMLElement) =>
@@ -1654,11 +1482,6 @@ describe("phone card labels on top, badge and subtitle", () => {
   });
 });
 
-/* Document line tables (owner 2026-09-15: "我看到的东西，我要去 edit 的时候，突然它
-   位置不见了"). A line table's layout is shared by every document of its kind,
-   and so were its sort and funnels: a header clicked on one Sales Order re-sorted
-   the lines of every order opened after it, while the editor behind Edit shows
-   the document's own line order. persistSort={false} keeps a sort for this visit. */
 describe("persistSort={false} sorts for this visit only", () => {
   const names = (container: HTMLElement) =>
     Array.from(container.querySelectorAll("tbody tr[data-vrow] td:first-child")).map((td) => td.textContent);
@@ -1704,15 +1527,12 @@ describe("DataTable initialRowLimit — first page + Load more (owner 2026-09-26
         onFilteredRowsChange={(r) => seen.push(r)}
       />,
     );
-    // First page: 1-3 shown, 4 hidden behind the limit.
     expect(screen.getByText("Order 1")).toBeTruthy();
     expect(screen.queryByText("Order 4")).toBeNull();
-    // The button counts the rest of the whole set, and the parent still saw all 10.
     expect(seen.at(-1)?.length).toBe(10);
     const more = screen.getByRole("button", { name: /7 more rows/ });
 
     fireEvent.click(more);
-    // Second page: up to 6 shown now, 7 still hidden.
     expect(screen.getByText("Order 6")).toBeTruthy();
     expect(screen.queryByText("Order 7")).toBeNull();
     expect(screen.getByRole("button", { name: /4 more rows/ })).toBeTruthy();
@@ -1743,7 +1563,6 @@ describe("DataTable pageSize — real pages with the house pager", () => {
     expect(screen.queryByText("Order 101")).toBeNull();
     expect(screen.getByText("51–100")).toBeTruthy();
 
-    // Sorting resets to page 1 and orders the whole set: text-descending puts Order 99 first, though it sat on page 2.
     fireEvent.click(screen.getByText("Order"));
     if (!screen.queryByText("Order 99")) fireEvent.click(screen.getByText("Order"));
     expect(screen.getByText("Order 99")).toBeTruthy();
@@ -1768,7 +1587,6 @@ describe("DataTable onRowReorder — drag to reorder (owner 2026-09-26)", () => 
     );
     const rows = container.querySelectorAll<HTMLElement>("tr[data-rowkey]");
     const dataTransfer = { effectAllowed: "", setData: () => {}, getData: () => "" };
-    // Drag row 1 and drop it on row 3 → 1 moves to just before 3.
     fireEvent.dragStart(rows[0], { dataTransfer });
     fireEvent.dragOver(rows[2], { dataTransfer, clientY: 100 });
     fireEvent.drop(rows[2], { dataTransfer });

@@ -54,12 +54,10 @@ const URGENCY = [{ value: 'high', label: 'High' }, { value: 'medium', label: 'Me
 const MAX_FILES = 5;
 const MAX_BYTES = 10 * 1024 * 1024;
 const ACCEPT = 'image/*,video/mp4,video/quicktime,application/pdf,.zip';
-/* ACCEPT only filters the file browser; a dropped or pasted file is checked here. */
 const accepted = (f: File) => f.type.startsWith('image/') || ['application/pdf', 'video/mp4', 'video/quicktime'].includes(f.type)
   || f.name.toLowerCase().endsWith('.zip');
 const TEXTAREA = 'w-full box-border px-3 py-2.5 [font-family:inherit] text-copy text-ink bg-card border border-solid border-line rounded-control outline-none resize-y';
 
-/** IT Support answered that it is not set up here, as opposed to failing. */
 const notConnected = (e: unknown) => e instanceof ApiFailure && e.code === 'NOT_CONFIGURED';
 
 function Files({ files, onChange }: { files: File[]; onChange: (f: File[]) => void }) {
@@ -82,20 +80,17 @@ function Files({ files, onChange }: { files: File[]; onChange: (f: File[]) => vo
     setRefused(null); onChange(next);
   }, [files, onChange]);
 
-  // Made in the effect, not a memo, so StrictMode's second mount never holds revoked addresses.
   useEffect(() => {
     const made = files.map(f => (f.type.startsWith('image/') ? URL.createObjectURL(f) : null));
     setUrls(made);
     return () => made.forEach(u => u && URL.revokeObjectURL(u));
   }, [files]);
 
-  // A screenshot pasted anywhere on the screen (Ctrl+V) is attached. Pasted text is left alone.
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
       const pasted = Array.from(e.clipboardData?.files ?? []).filter(f => f.type.startsWith('image/'));
       if (!pasted.length) return;
       e.preventDefault();
-      // Every clipboard screenshot arrives as "image.png"; give each its own name.
       const stamp = Date.now();
       add(pasted.map((f, i) => new File([f], `screenshot-${stamp}-${i + 1}.${f.type.split('/')[1] || 'png'}`, { type: f.type })));
     };
@@ -150,7 +145,6 @@ function NewRequest({ from, onSent, onCancel }: { from: string; onSent: (code: s
   const [description, setDescription] = useState('');
   const [kind, setKind] = useState('bug');
   const [urgency, setUrgency] = useState('medium');
-  // Picked from the page they came from; they can change it or leave "Not sure".
   const [module, setModule] = useState(() => (from ? itModuleFor(from) : ''));
   const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
@@ -230,9 +224,7 @@ function OneRequest({ code }: { code: string }) {
   const [editTitle, setEditTitle] = useState('');
   const [editDetails, setEditDetails] = useState('');
 
-  // Opening a request marks it read at IT's end, so the menu's count has just changed.
   useEffect(() => { if (data) refreshItUnread(); }, [data]);
-  // IT's reply appears while the person keeps the request open.
   useEffect(() => {
     const t = window.setInterval(() => { if (document.visibilityState === 'visible') poll(); }, 30_000);
     return () => window.clearInterval(t);
@@ -279,7 +271,6 @@ function OneRequest({ code }: { code: string }) {
       toast({ tone: 'success', title: `${code} is changed.`, body: 'IT sees the new text.' });
       reload();
     } catch (err) {
-      // 409: IT picked the request up while the form was open. Leave edit mode and reload, so the Edit button goes.
       if (err instanceof ApiFailure && err.status === 409) {
         setEditing(false);
         toast({ tone: 'critical', title: `${code} can no longer be changed.`, body: errorMessage(err, 'IT has this request now.') });
@@ -387,8 +378,6 @@ function OneRequest({ code }: { code: string }) {
   );
 }
 
-/* The list's three tabs. Done-please-confirm sits with Resolved: IT's part is over and the request waits only on
-   the person's "Yes, it is fixed". */
 type Tab = 'all' | 'active' | 'resolved';
 const TABS: { key: Tab; label: string }[] = [{ key: 'all', label: 'All' }, { key: 'active', label: 'Active' }, { key: 'resolved', label: 'Resolved' }];
 const RESOLVED = new Set(['resolved', 'closed', 'rejected']);
@@ -413,7 +402,6 @@ function List({ tab, onTab, onOpen, onNew }: { tab: Tab; onTab: (t: Tab) => void
     return () => window.clearInterval(t);
   }, [load]);
 
-  // Counts come from every request, never from what the search box left.
   const counts = useMemo(() => Object.fromEntries(TABS.map(t => [t.key, (rows ?? []).filter(r => inTab(r.status, t.key)).length])) as Record<Tab, number>, [rows]);
   const q = search.trim().toLowerCase();
   const shown = useMemo(() => (rows ?? []).filter(r => inTab(r.status, tab) && (!q
@@ -432,13 +420,11 @@ function List({ tab, onTab, onOpen, onNew }: { tab: Tab; onTab: (t: Tab) => void
     },
     { key: 'status', label: 'Status', type: 'status', value: r => r.status, entity: 'it_request', phone: 'badge' },
     {
-      // Sorted most urgent first, not by the word.
       key: 'priority', label: 'Urgency', type: 'number', align: 'left', value: r => URGENCY_RANK.indexOf(r.priority), filter: false, phone: 'meta',
       render: r => <span className="inline-flex"><StatusBadge entity="it_urgency" value={r.priority} size="sm" dot={false} /></span>, exportValue: r => statusLabel('it_urgency', r.priority),
     },
     { key: 'assignee', label: 'Handled by', value: r => r.assignee_name ?? 'Not picked up yet', phone: 'meta' },
     {
-      // A phone card shows two dates; this one says which it is.
       key: 'created', label: 'Submitted', type: 'datetime', value: r => r.created_at, phone: 'meta',
       render: r => <><span className="md:hidden">Submitted </span>{dateTime(r.created_at)}</>,
     },

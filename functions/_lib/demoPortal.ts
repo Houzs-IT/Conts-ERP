@@ -10,7 +10,6 @@ import { daysIn, todayMyt } from './ops';
 export interface SampleOwner { id: string; display_name: string; default_management_fee_pct: number | null }
 export interface SampleUnit { id: string; label: string }
 
-/** The share a sample statement takes when the sample owner has none set. */
 const DEFAULT_SHARE = 25;
 const COUNTED = `r.state NOT IN ('cancelled', 'no_show') AND r.channel NOT IN ('maintenance_block', 'owner_stay')`;
 
@@ -28,7 +27,6 @@ export async function sampleOwnerFor(env: Env, url: URL): Promise<{ owner: Sampl
 export const shareOf = (o: SampleOwner) => Number(o.default_management_fee_pct ?? DEFAULT_SHARE);
 const ym = (d: string) => d.slice(0, 7);
 
-/** Each unit's gross, nights and stays in a month, by check-in (sen). */
 async function monthRows(env: Env, unitIds: string[], period: string) {
   if (!unitIds.length) return [];
   return all<{ unit_id: string; gross: number; nights: number; stays: number }>(env, `
@@ -37,7 +35,6 @@ async function monthRows(env: Env, unitIds: string[], period: string) {
     GROUP BY r.unit_id`, JSON.stringify(unitIds), period);
 }
 
-/** The months that have a sample statement: every month up to this one with a counted sample stay, newest first. */
 export async function statementMonths(env: Env, unitIds: string[]): Promise<string[]> {
   if (!unitIds.length) return [];
   const rows = await all<{ m: string }>(env, `
@@ -53,7 +50,6 @@ export function parseStatementId(id: string): { period: string; ownerId: string 
   return m ? { period: m[1], ownerId: m[2] } : null;
 }
 
-/** One month's sample statement: per unit, gross, the operator's share and the net, in the owner portal's shape. */
 export async function sampleStatement(env: Env, owner: SampleOwner, units: SampleUnit[], period: string) {
   const share = shareOf(owner);
   const rows = new Map((await monthRows(env, units.map(u => u.id), period)).map(r => [r.unit_id, r]));
@@ -91,7 +87,6 @@ export const occupancy = (nights: number, unitCount: number, period: string) => 
   return available ? Math.round((nights / available) * 1000) / 10 : 0;
 };
 
-/** Net Payout to Owner by month for the sample owner, every month at once: gross by check-in month less the share. */
 export async function monthlyNet(env: Env, owner: SampleOwner, unitIds: string[]): Promise<{ period: string; netPayout: number }[]> {
   if (!unitIds.length) return [];
   const share = shareOf(owner);

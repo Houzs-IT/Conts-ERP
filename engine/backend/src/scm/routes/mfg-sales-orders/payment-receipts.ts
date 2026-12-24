@@ -1,18 +1,3 @@
-// ----------------------------------------------------------------------------
-// The official receipt of each payment on a sales order, seen from the order
-// (chew, 21 Nov 2026: the salesperson gets the invoice and the formal OR).
-//
-//   receiptFactsFor   what GET /:docNo/payments adds to each payment row: its
-//                     receipt (number, DRAFT / FORMAL), the instalment invoice a
-//                     renovation receipt is for (acc/receipt-invoice), and
-//                     whether finance has confirmed the money (acc/receipts:
-//                     unconfirmed money is waiting for finance, not paid).
-//   POST /:docNo/payments/:id/receipt
-//                     the receipt row to print, for anyone who may see the order
-//                     (the salesperson included; /accounting/receipts/ensure is
-//                     the finance area's door). Fetches or heals it as ensure
-//                     does; a draft prints without a watermark, a formal one with its formal number.
-// ----------------------------------------------------------------------------
 import { withInstalments } from '../../../acc/receipt-for';
 import type { Context, Hono } from 'hono';
 import type { Env, Variables } from '../../env';
@@ -38,17 +23,13 @@ export interface PaymentReceiptFacts {
   receipt_id: number | null;
   or_number: string | null;
   or_status: string | null;
-  /** The instalment invoice a renovation receipt is for (null: the order alone). */
   sales_invoice_id: string | null;
   invoice_no: string | null;
-  /** Finance has confirmed the money (or it is not money arriving: moved, imported, a credit). */
   confirmed: boolean;
 }
 
 type ReceiptRow = { id: number; or_number: string; status: string; payment_id: string; sales_invoice_id?: string | null; invoice_no?: string | null };
 
-/** Each payment's receipt facts, keyed by payment id. A read that fails answers null: the list still shows the money,
-    and says nothing about receipts rather than something wrong. */
 export async function receiptFactsFor(
   sb: Sb,
   companyId: number | null,
@@ -62,7 +43,6 @@ export async function receiptFactsFor(
     return q;
   };
   let res = await read('id, or_number, status, payment_id, sales_invoice_id, invoice_no');
-  /* A database without migration 0358 yet: the receipts without their invoice. */
   if (res.error && /sales_invoice_id|invoice_no/.test(res.error.message)) res = await read('id, or_number, status, payment_id');
   if (res.error) return null;
   const confirmed = await confirmedPaymentIds(sb, companyId, 'SOPAY', payments.filter((p) => awaitsConfirmation(p.method, p.amount_sen)).map((p) => String(p.id)));
@@ -83,7 +63,6 @@ export async function receiptFactsFor(
   return out;
 }
 
-/** The company the request acts for, or null when it is not resolved (scopeToCompany degrades the same way). */
 export const companyOf = (c: C): number | null => activeCompanyId(c) ?? null;
 
 export function registerPaymentReceiptRoutes(
@@ -105,16 +84,12 @@ export function registerPaymentReceiptRoutes(
     }
     const r = await ensureReceiptForPayment(sb, 'SOPAY', paymentId, companyOf(c));
     if (!r.ok) return c.json({ error: 'ensure_failed', reason: r.reason }, r.reason.endsWith('not found') ? 404 : 500);
-    /* A draft renovation receipt names its invoice as things stand now (a formal one keeps its own). */
     if (r.status === 'DRAFT') await linkReceiptInvoiceBestEffort(sb, r.id);
     const { data: row, error: rowErr } = await sb.from('acc_official_receipts').select('*').eq('id', r.id).maybeSingle();
     if (rowErr || !row) return c.json({ error: 'ensure_failed', reason: rowErr?.message ?? 'receipt vanished after ensure' }, 500);
-    /* RECEIVED FROM on the print: the order's phone and address, its brand — as finance's print gets them. */
     const co = companyOf(c);
     const rec = row as Record<string, unknown>;
     if (co == null) return c.json({ receipt: rec });
-    /* Its building, unit and instalment for the description (chew, 30 Nov 2026); its payment's approval code, the
-       Ref No. a The Conts receipt prints (3 Dec 2026). */
     const withParty = withReceiptParty(rec, await loadReceiptParties(sb, co, [rec]));
     return c.json({ receipt: (await withInstalments(c.env, sb, co, await withApprovalCodes(sb, co, [withParty])))[0] });
   });

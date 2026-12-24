@@ -1,15 +1,3 @@
-/* The Purchase Invoices list's ONE Export (owner 2026-09-15: "exactly like
- * AutoCount — one row per line, the columns I show").
- *
- * Mounts the real page with its data hooks faked; the network and the sheet
- * writer are the seams asserted:
- *   - the Export asks /purchase-invoices/export/rows with the list's tab and search, no page;
- *   - the file holds one row per LINE of every receipt, not the page on screen;
- *   - a fresh grid's columns are AutoCount's Purchase Invoice Detail Listing
- *     (layout "SS"), in its order, with its captions;
- *   - money cells are ringgit numbers, never sen;
- *   - a stopped read writes no file.
- */
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -102,7 +90,6 @@ const all = [
 ];
 
 beforeEach(() => {
-  // The SCREEN holds one receipt; the filtered set holds two with three lines.
   h.rows = [all[0]!];
   h.aoa = [];
   h.written = [];
@@ -139,9 +126,7 @@ describe("Purchase Invoices list: the one Export", () => {
 
   it("names a bill by its supplier's invoice, whether an order came before it or not", async () => {
     const bills = [
-      // Booked in AutoCount on the supplier's order, its formal invoice after.
       pi("p-3", "IV-2609-0007", [line("l-4")], { supplier_invoice_ref: "IV-2609-0007", linked_ac_docno: "SO-2609-0031" }),
-      // Straight from the invoice, no order: in AutoCount, then here.
       pi("p-4", "IV-2609-0008", [line("l-5")], { supplier_invoice_ref: null, linked_ac_docno: "IV-2609-0008" }),
       pi("p-5", "HC-PI-000253", [line("l-6")], { supplier_invoice_ref: "IV-2609-0009", linked_ac_docno: null }),
     ];

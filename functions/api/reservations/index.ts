@@ -11,9 +11,6 @@ import { bookingNotice } from '../../_lib/notices';
 import { countsAsIncome, incomeNotice, stayMonthsOf } from '../../_lib/lockGuards';
 import { demoOn, tablesFor } from '../../_lib/demo';
 
-/** GET /api/reservations?view=&todo=&ch=&building=&st=&country=&from=&to=&nightsMin=&nightsMax=&page=&size=&sort=&q=&ref=&guest=&unit=&stay=&gross=&status=
- *  One page of the Bookings list; each tab's count and each to-do card's count and amount under the same searches
- *  and filters; and the totals of the whole filtered set (not just the page). Blocks and owner stays are not listed. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -26,11 +23,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const t = tablesFor(demo);
   const todo = q.todo ? todoWhere(q.todo, q.today, schema) : 'TRUE';
   const current = `${viewWhere(q.view, q.today)} AND ${todo}`;
-  // What each filter can pick from, with how many bookings each choice would show under everything else on screen
-  // (the tab, the card, the search and the other filters), so the Filter panel offers the data's own values.
   const FACET_SQL: Record<typeof FACETS[number], string> = { ch: 'r.channel', building: 'u.property_id', st: 'r.state', country: 'gc.iso' };
-  // Filters that leave out the same conditions share one query (usually all four: one GROUPING SETS pass), and the
-  // money join is only read when the to-do card needs it.
   const needsMoney = q.todo === 'unpaid' || q.todo === 'payout';
   const groups = new Map<string, { w: { where: string; args: unknown[] }; keys: (typeof FACETS[number])[] }>();
   for (const f of FACETS) {
@@ -65,7 +58,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
 
   const total = Number(sums?.n ?? 0);
   const page = Math.min(q.page, Math.max(1, Math.ceil(total / q.pageSize)));
-  // The requested page is read alongside the totals; only a page past the end is read again as the last one.
   const rows = !total ? [] : page === q.page ? requestedRows : await pageRows(page);
 
   const facets = Object.fromEntries(FACETS.map(f => [f, facetMap[f].sort((a, b) => b.count - a.count).slice(0, 300)]));
@@ -86,9 +78,6 @@ const CHANNELS = ['airbnb', 'booking_com', 'agoda', 'direct', 'owner_stay'];
 const OTA = ['airbnb', 'booking_com', 'agoda'];
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
-/** POST /api/reservations { unitId, channel, guest | guestId, checkIn, checkOut, guestsCount, grossBookingValue, externalRef?, notes? }
- *  A direct booking or an owner stay gets our own TC-YYMM-#### reference; a booking-site booking typed in by hand
- *  keeps the site's reference when one is given. The nights are closed on the booking sites (when the unit is linked). */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -107,7 +96,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const channel = b.channel ?? 'direct';
   if (!CHANNELS.includes(channel)) return fail('VALIDATION', 'Unknown channel.', 422, { channel: 'Pick a channel.' });
   if (!(await one(env, 'SELECT 1 AS x FROM units WHERE id = ?', b.unitId))) return fail('NOT_FOUND', 'That unit does not exist.', 404);
-  // A showroom or warehouse takes no reservations, so it never gets a turnover clean or a channel hold (0125).
   if ((await purposeOf(env, b.unitId)) !== 'rental') return fail('NOT_RENTAL', 'Showroom and warehouse units take no reservations.', 409, { unitId: 'Pick a rental unit.' });
   for (const k of ['checkInTime', 'checkOutTime'] as const) if (b[k] != null && !TIME.test(String(b[k]))) return fail('VALIDATION', 'Times are HH:MM.', 422, { [k]: 'Use HH:MM, e.g. 15:00.' });
 
@@ -134,7 +122,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const sync = await holdOnChannels(env, b.unitId, b.checkIn, b.checkOut, false, id);
   await bookingNotice(env, id, 'created', session.userId);
   await ensureTurnovers(env, { reservationIds: [id] });
-  // A new reservation counts in income at once (it is saved confirmed): told when its month's income is locked.
   const notice = countsAsIncome('confirmed', channel) ? await incomeNotice(env, b.unitId, stayMonthsOf(b.checkIn, b.checkOut)) : null;
   return json({ id, externalRef: ref, effects: { channel: sync }, notice }, 201);
 };

@@ -1,5 +1,3 @@
-/* The printed "Payments received" list's rows (owner 2026-10-06): the order's
-   own rows and the invoice's, oldest first, amounts as numbers. */
 import { describe, expect, test } from 'vitest';
 import { invoiceReceipts } from './si-receipts';
 
@@ -22,7 +20,6 @@ describe('every sum received towards an invoice', () => {
   });
 
   test("money from AutoCount beside the order's: no order rows, or one payment would print on two invoices", () => {
-    /* 1,000 from AutoCount paid the first invoice and the order's 1,000 the second. */
     for (const autocount of [100_000, -100_000]) {
       const r = invoiceReceipts({
         so_doc_no: '2990-SO-2606-012', order_collected_sen: 200_000, autocount_sen: autocount, applied_sen: 100_000,

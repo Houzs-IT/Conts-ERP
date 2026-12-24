@@ -1,7 +1,3 @@
-/* A production order on the phone (owner, 6 Nov 2026): what a worker on site needs, plan first, raw materials and the day's
-   photos, with one thumb action at the bottom. The dialogs, the day strip and the press logic are the desktop page's own
-   (pages/scm-v2/renovationProductionParts.tsx), so the two screens cannot disagree. */
-
 import { useMemo, useState, type ReactNode } from "react";
 import { ArrowLeft } from "lucide-react";
 import { fmtDate, fmtMoneySen, fmtQty } from "@2990s/shared";

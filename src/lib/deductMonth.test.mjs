@@ -1,4 +1,3 @@
-// node --test src/lib/deductMonth.test.mjs (npm test). Which statement takes a utility bill (spec 2026-10-27 §3.2).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { firstOpenMonth } from './deductMonth.ts';
@@ -9,8 +8,6 @@ test('two final months in a row are both passed, across a year end', () =>
   assert.equal(firstOpenMonth('2025-11', new Set(['2025-11', '2025-12'])), '2026-01'));
 test('a final month after the bill month does not matter', () => assert.equal(firstOpenMonth('2026-08', new Set(['2026-09'])), '2026-08'));
 
-// A scanned bill stays in its own month while that month is not closed (chew, 4 Dec 2026); a bill whose month is closed
-// is a late bill, charged in the month it is recorded, as the owner workbook did (chew, 30 Nov 2026).
 import { chargeMonth, mytMonth } from './deductMonth.ts';
 const none = new Set();
 test('a bill recorded in its own month is charged in its month', () => assert.equal(chargeMonth('2026-11', '2026-11', none), '2026-11'));

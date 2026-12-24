@@ -31,7 +31,7 @@ export async function poWarehouseGap(
   const { data: hdr, error: hErr } = await sb.from('purchase_orders').select('purchase_location_id').eq('id', poId).maybeSingle();
   if (hErr) return { missing: true, codes: [] };
   const headerWh = (hdr as { purchase_location_id: string | null } | null)?.purchase_location_id ?? null;
-  if (headerWh) return { missing: false }; // header default covers every line
+  if (headerWh) return { missing: false };
   const { data: lines, error: lErr } = await sb.from('purchase_order_items').select('item_code, warehouse_id').eq('purchase_order_id', poId);
   if (lErr) return { missing: true, codes: [] };
   const bad = ((lines ?? []) as Array<{ item_code: string | null; warehouse_id: string | null }>).filter((l) => !l.warehouse_id);
@@ -56,7 +56,6 @@ export async function poVariantGaps(
     .eq('purchase_order_id', poId);
   if (error) return { checkFailed: error.message };
   const rows = (data ?? []) as Array<{ item_code: string | null; item_group: string | null; variants: Record<string, unknown> | null; so_item_id: string | null }>;
-  /* Conts (renovation-flow-rules.ts): a line taken from an SO line needs only the options that SO line has. */
   const soVariants = new Map<string, Record<string, unknown> | null>();
   const soIds = PO_VARIANTS_FOLLOW_SO ? [...new Set(rows.map((r) => r.so_item_id).filter((v): v is string => !!v))] : [];
   if (soIds.length > 0) {
@@ -76,7 +75,6 @@ export async function poVariantGaps(
   return { gaps };
 }
 
-/** The 503 body when the variant check itself could not run (fail-closed). */
 export function poVariantCheckFailedBody(reason: string) {
   return {
     error: 'variant_check_failed',
@@ -86,8 +84,6 @@ export function poVariantCheckFailedBody(reason: string) {
   };
 }
 
-/** The 422 body listing every incomplete line, and — when the ship-to warehouse
- *  is also missing — that gap too, so both show at once (never fix-one-retry-one). */
 export function poVariantConfirmRefusal(gaps: PoVariantGap[], warehouseGap: PoWarehouseGap) {
   const whTail = warehouseGap.missing
     ? `\n\nThe ship-to warehouse is also missing (${warehouseGap.codes.slice(0, 20).join(', ')}) — set it too.`
@@ -103,22 +99,6 @@ export function poVariantConfirmRefusal(gaps: PoVariantGap[], warehouseGap: PoWa
   };
 }
 
-/* HC-0153 (Sim 2026-10-23, "Why item has been deactive still can choose for
-   create PO?"): a SKU deactivated in SKU Master stayed pickable on the PO
-   because the Item Code dropdown lists the supplier's bindings, and
-   supplier_material_bindings has no status of its own. The dropdown now drops
-   those; this is the server half, the same requireActive rule the SO create
-   path enforces (lib/validate-item-codes.ts).
-
-   Only a NEW pick of an mfg_product is refused:
-   - an unknown code still passes — a PO may carry a one-off code the catalogue
-     does not hold (fabric / raw lines, or a supplier with no bindings), so
-     existence is not this gate's business;
-   - a line linked to an SO line passes — its code must equal the SO line's
-     (soLinkItemMismatch), and a confirmed order for a since-retired SKU still
-     has to be bought;
-   - an edit that keeps the stored code passes — the caller only asks when the
-     code moves, so a legacy line stays editable. */
 export type PoPickLine = { materialKind?: unknown; itemCode?: unknown; soItemId?: unknown };
 
 export async function poInactivePickRefusal(

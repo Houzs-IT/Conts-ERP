@@ -4,19 +4,8 @@ import { api } from "../api/client";
 import { UserMultiSelect, type UserOptionItem } from "./UserMultiSelect";
 import { PanelSection } from "./Panel";
 
-/** Access rows arrive snake_case from our SQL; the PG driver may camelCase them, so read both. */
 type AccessRow = { user_id?: number; userId?: number; user_name?: string | null; userName?: string | null };
 
-/**
- * Access — Nth-person visibility (owner 2026-09-09). Grants extra staff read
- * access to a service case WITHOUT changing the Salesperson or the two
- * Assigned-to slots. Unlimited; each chip is a granted person who (with their
- * upline) can see and open the case. Lives in its own component so the ~9k-line
- * ServiceCases.tsx does not grow past its size ceiling.
- *
- * The picker hands back the full desired id set; diff it against the current
- * grants and POST additions / DELETE removals.
- */
 export function CaseAccessSection({
   caseId,
   access,
@@ -27,8 +16,6 @@ export function CaseAccessSection({
   onChanged: () => void;
 }) {
   const toast = useToast();
-  // Chips resolve from the access rows themselves (each carries user_name), so a
-  // granted person always displays even if outside the loaded users list.
   const accessIds: number[] = access
     .map((a) => Number(a.user_id ?? a.userId))
     .filter((n: number) => Number.isFinite(n) && n > 0);

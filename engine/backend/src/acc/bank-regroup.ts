@@ -23,13 +23,11 @@ import {
 import { loadLiveMonthLock } from './bank';
 import { lockMonthOf, lockedRefusal } from './bank-lock';
 
-/** A row of acc_bank_statement_lines, as far as joining it cares. */
 export type StoredLine = {
   id: number; line_no: number | null; booked_on: string; description: string | null;
   reference: string | null; amount_sen: number; charge_sen: number | null; state: string; kind: string;
 };
 
-/** The decision columns the upload writes for a movement. */
 export type StoredDecision = {
   kind: string; acquirer_code: string | null; trading_date: string | null; merchant_no: string | null;
   matched_batch_id: number | null; split: Array<{ batchId: number; amountSen: number }> | null; note: string | null;
@@ -43,22 +41,14 @@ export type RegroupPair = {
   grossSen: number;
   chargeSen: number;
   netSen: number;
-  /** What the upload would have written for the joined movement, decided now. */
   decision: StoredDecision;
 };
 
-/** YYYY-MM-DD, whether the client hands a date column back as text (PostgREST)
-    or as a Date (postgres.js, which the repair script reads through). The first
-    plan run on production printed "Mon Sep 07" — String(Date) cut to ten
-    characters — and a receipt dated that is refused as no date at all. */
 const isoDay = (v: unknown): string => (v instanceof Date ? v.toISOString().slice(0, 10) : String(v ?? '').slice(0, 10));
 
-/** The pairs a statement's rows hold that the upload would now join. Reads only. */
 export function planRegroup(
   rows: StoredLine[], rules: BankRecognitionRule[], batches: PayableBatch[], payouts: PayoutAdviceForMatch[],
 ): RegroupPair[] {
-  /* A row with a charge already IS a joined movement; a decided or ignored row
-     is somebody's answer; a repeat is a copy. None of them is joined again. */
   const open = rows.filter((r) => String(r.state) === 'OPEN' && Number(r.charge_sen ?? 0) === 0 && String(r.kind) !== 'DUPLICATE');
   const byNo = new Map<number, StoredLine>();
   const clash = new Set<number>();
@@ -67,8 +57,6 @@ export function planRegroup(
     if (byNo.has(n)) clash.add(n);
     byNo.set(n, r);
   }
-  /* Rows are joined by their place in the file; two rows claiming one place
-     cannot be told apart, so neither is touched. */
   const lines = open
     .filter((r) => !clash.has(Number(r.line_no ?? 0)))
     .map((r) => ({
@@ -96,11 +84,6 @@ export function planRegroup(
   });
 }
 
-/**
- * Write the pairs: the credit row takes the net, the charge and the decision;
- * the fee row(s) go; the statement's movement count follows. One pair at a
- * time, and a pair whose fee rows cannot all be removed puts its credit back.
- */
 export async function applyRegroup(
   sb: any, companyId: number, statement: { id: number; account_code: string; line_count: number | null }, pairs: RegroupPair[],
 ): Promise<{ ok: true; joined: RegroupPair[] } | { ok: false; reason: string; joined: RegroupPair[] }> {
@@ -119,8 +102,6 @@ export async function applyRegroup(
 
     const { error: dErr } = await sb.from('acc_bank_statement_lines')
       .delete().eq('company_id', companyId).eq('statement_id', statement.id).eq('state', 'OPEN').in('id', p.feeIds);
-    /* Asked again rather than trusted: whether the rows are gone is what
-       matters, and a read answers it the same way on every client. */
     const { data: left, error: lErr } = await sb.from('acc_bank_statement_lines')
       .select('id').eq('company_id', companyId).in('id', p.feeIds);
     const remaining = Array.isArray(left) ? left.length : 0;

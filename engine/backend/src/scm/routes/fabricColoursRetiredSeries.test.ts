@@ -1,17 +1,3 @@
-// A colour of a DISCONTINUED fabric is not on offer — owner 2026-09-11,
-// 「inactive的就不需要了」.
-//
-// `fabric_colours.active` is the colour's own flag and this route always
-// honoured it. Nothing on the selling path read the SERIES' flag
-// (`fabric_library.active`), so a fabric switched off in the library kept
-// offering every shade. MEASURED on production that day, company 1: 32 active
-// colours belong to a discontinued series — FG66151 (17), J9226 (14) and
-// `GARFIELD ` (1). They were invisible only because no sofa Model happened to
-// list those series.
-//
-// The values below are that production data verbatim, including the whitespace
-// twin: the library holds BOTH `GARFIELD` (active) and `GARFIELD ` (retired),
-// and the colour `GARFIELD-03` points at the padded one.
 import { describe, expect, it } from 'vitest';
 
 import { retiredByCode, retiredSeriesSet, seriesIsRetired } from './fabric-colours';
@@ -33,11 +19,6 @@ describe('seriesIsRetired', () => {
     expect(seriesIsRetired(RETIRED, 'GD2034')).toBe(false);
   });
 
-  /* THE REGRESSION THIS FILE SHIPPED, kept as the first case so it cannot come
-     back. An earlier builder took only the INACTIVE rows and trimmed them, so
-     the retired `GARFIELD ` trimmed onto the LIVE `GARFIELD` and switched it
-     off - nine colours a customer buys, measured gone minutes after deploy. A
-     LIVE row must win over a retired twin, so the question is per CODE. */
   it('a LIVE row wins over a retired padded twin — the regression', () => {
     const set = retiredSeriesSet([
       { id: 'GARFIELD', active: true },
@@ -65,8 +46,6 @@ describe('seriesIsRetired', () => {
   });
 
   it('the builder handles the real production shape', () => {
-    /* Verbatim from production 2026-09-11: two retired series, plus GARFIELD's
-       live row and its retired padded twin. */
     const set = retiredSeriesSet([
       { id: 'FG66151', active: false },
       { id: 'J9226', active: false },
@@ -103,20 +82,10 @@ describe('seriesIsRetired', () => {
   });
 
   it('is case SENSITIVE, because a fabric code is an identifier', () => {
-    // The library and the colour rows are written by the same import, so the
-    // casing agrees. Folding case here would start matching two codes that the
-    // catalogue deliberately keeps apart.
     expect(seriesIsRetired(RETIRED, 'fg66151')).toBe(false);
   });
 });
 
-/* The same rule over fabric_trackings, which is keyed by id and NOT by code.
-   21 codes on production carry TWO rows for one code: an active one beside a
-   retired one, usually a plain id next to a `FABRIC_`-prefixed twin. The desktop
-   picker asked per ROW and the dead twin hid the live fabric - 21 active colours
-   hidden, ALL 21 wrongly - while the mobile sheet, which never filtered, showed
-   them. That split is how the owner found it. Rows below are the production data
-   verbatim. docs/bugs/0818. */
 describe('retiredByCode - fabric_trackings', () => {
   const PROD = [
     { fabric_code: 'HR805-09', is_active: true },

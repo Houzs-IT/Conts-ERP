@@ -3,17 +3,6 @@ import { requireSession } from '../../_lib/auth';
 import { differingAccountTails } from '../../_lib/ownerBank';
 import { companyDetails, printPage, esc, ringgit, longDate } from '../../_lib/letterhead';
 
-/**
- * GET /api/statements/pdf?id=…
- *
- * Returns a print-ready HTML document rather than a binary PDF. Cloudflare Workers
- * have no PDF renderer, and every consumer of this — the owner portal download, the
- * email attachment, the finance export — can print to PDF from HTML. The document
- * carries its own @page rules, so "Save as PDF" produces the same file everywhere.
- *
- * If a binary is later required, point a headless-Chrome service at this URL; the
- * markup needs no changes.
- */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -26,7 +15,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     FROM owner_statements s JOIN owners o ON o.id = s.owner_id WHERE s.id = ?`, id);
   if (!s) return fail('NOT_FOUND', 'That statement no longer exists.', 404);
 
-  // Owners may only download their own.
   if (session.role === 'owner' && s.owner_user !== session.userId) {
     return fail('FORBIDDEN', 'This statement belongs to another owner.', 403);
   }
@@ -38,9 +26,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     return fail('FORBIDDEN', 'Statements are available to finance, management and the owner.', 403);
   }
 
-  // A statement built by the workbook rules (it has unit figures) opens as the Owner Income Report, so the owner
-  // portal button and any link sent earlier land on the same report finance sees. ?format=legacy keeps this page;
-  // months paid before Property OS (only a payout line) have no report and stay here.
   const url = new URL(request.url);
   if (url.searchParams.get('format') !== 'legacy' && await one(env, 'SELECT 1 AS x FROM statement_units WHERE statement_id = ? LIMIT 1', id)) {
     return new Response(null, { status: 302, headers: { location: `${url.origin}/finance/statements/${encodeURIComponent(id)}/report`, 'cache-control': 'no-store' } });
@@ -58,7 +43,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const company = await companyDetails(env);
   const signed = (sen: number) => sen < 0 ? `− ${ringgit(sen)}` : ringgit(sen);
   const period = new Date(s.period_start).toLocaleDateString('en-MY', { month: 'long', year: 'numeric' });
-  // Provisional figures must be labelled as such wherever they appear.
   const provisional = s.state === 'provisional';
 
   const body = `

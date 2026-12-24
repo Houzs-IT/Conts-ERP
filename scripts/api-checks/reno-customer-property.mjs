@@ -1,21 +1,3 @@
-// Customer + property information shared by a renovation sales order and its project (owner, 14 Oct 2026;
-// migrations 0112, 0115: the SO and the project ask for the same fields), through a local engine's HTTP API:
-// the pick lists are seeded -> a project gets its customer and property -> the SO form's project picker finds it and
-// prefills from it -> the validate dry run and the create both refuse a renovation SO missing the owner's required
-// fields (and neither asks for a venue or a fair) -> a complete SO saves, carries its own copy of the fields and writes
-// them back to the project -> editing the project refreshes that still-open SO -> once the SO is proceeded a project
-// edit leaves it as printed -> the edit form's PUT saves the order information and writes back again.
-// Start / End date (owner, 15 Oct 2026; migration 0117): a new project starts on the day it is created, moving it to
-// Closed sets the end to that day on the project, its SO and the board, moving it back clears it, the project PATCH
-// cannot change either, and an SO with no project has none.
-//
-// Runs against a local engine (wrangler dev on :8790 in engine/backend) with its CONTS_SSO_SECRET from
-// engine/backend/.dev.vars, like renovation-project.mjs. It WRITES one project and one or two sales orders named
-// "TEST CP <run>" into whatever database that engine points at. Never point it at production; refuses any ENGINE
-// that is not localhost. Needs migration 0112 applied to that database and one ACTIVE product (RN- generic SKUs
-// from migration 0085 do).
-//
-// Run: node scripts/api-checks/reno-customer-property.mjs
 import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
@@ -51,7 +33,6 @@ const R = '/api/renovation';
 const SI = '/api/scm/renovation-so-info';
 const SO = '/api/scm/mfg-sales-orders';
 
-/* ---------- lists ---------- */
 let r = await call('GET', `${SI}/lists`);
 if (!check('the SO form sees renovation mode with the lists ready', r.status === 200 && r.json?.ready === true && r.json?.renovationMode === true, show(r))) stop('0112 not applied or not renovation mode');
 check('property types seeded: Condo, Landed, Serviced apartment, Commercial, Other',
@@ -70,13 +51,11 @@ check('and switched off, not deleted', r.status === 200, show(r));
 r = await call('POST', `${R}/layouts`, { label: 'bad', bedrooms: 2.5, bathrooms: 1 });
 check('a layout with half a bedroom is refused (400)', r.status === 400, show(r));
 
-/* ---------- staff: two salespeople to move between ---------- */
 const staffR = await call('GET', '/api/scm/staff/pickable');
 const staffIds = (staffR.json?.staff ?? []).filter((x) => x.active && x.staffCode !== 'SYSTEM').map((x) => x.id);
 if (!check('two employees to use as salesperson', staffIds.length >= 2, show(staffR))) stop('need two staff rows');
 const [salesA, salesB] = staffIds;
 
-/* The complete Customer info the shared block sends (every field, the required ones filled). */
 const full = (over = {}) => ({
   customerName: `TEST CP Customer ${run}`, customerPhone: '+60123456789', customerEmail: 'cp@example.test', salespersonId: salesA,
   address1: 'A-12-3 TEST Skyline', address2: 'Jalan Ampang', state: 'Selangor', city: 'Ampang', postcode: '68000', country: 'Malaysia', salesLocation: 'TESTWH',
@@ -85,7 +64,6 @@ const full = (over = {}) => ({
 });
 const info = async (pid) => (await call('GET', `${R}/${pid}/customer-info`)).json?.project;
 
-/* ---------- project ---------- */
 const types = await call('GET', `${R}/types`);
 const type = types.json?.data?.find((t) => t.slug === 'full_renovation') ?? types.json?.data?.[0];
 r = await call('POST', R, { projectTypeId: type?.id, customerInfo: full({ customerPhone: '', propertyType: '' }) });
@@ -116,7 +94,6 @@ r = await call('GET', `${SI}/projects/${projectId}`);
 check('prefill read of one project carries the dates and the structured address', r.status === 200 && 'startDate' in (r.json?.project ?? {})
   && r.json?.project?.city === 'Ampang', show(r));
 
-/* ---------- SO: refuse, then create ---------- */
 const prod = await call('GET', '/api/scm/mfg-products?status=ACTIVE&limit=5');
 const productList = prod.json?.products ?? prod.json?.data ?? prod.json?.items ?? (Array.isArray(prod.json) ? prod.json : []);
 const product = productList.find((x) => x.code);
@@ -151,7 +128,6 @@ check('SO -> project: name, phone, salesperson, address line 1 and 2, state, cit
 check("SO -> project: the SO's empty email did not clear the project's", pj?.customerEmail === 'cp@example.test', show(r));
 check('the project lists the SO as following it', r.json?.salesOrders?.some((x) => x.docNo === docNo && x.followsProject === true), show(r));
 
-/* ---------- rooms ---------- */
 r = await call('GET', `${SI}/so/${encodeURIComponent(docNo)}`);
 const roomIds = Object.keys(r.json?.itemRooms ?? {});
 check('the new SO keeps its rooms in order and the first line is in Bedroom 1',
@@ -163,7 +139,6 @@ r = await call('GET', `${SO}/${encodeURIComponent(docNo)}`);
 const head = r.json?.salesOrder ?? r.json?.header ?? r.json;
 check('totals are untouched by rooms (2 lines, RM 200.00)', Number(head?.local_total_sen ?? head?.localTotalSen) === 20000, JSON.stringify(head).slice(0, 200));
 
-/* ---------- project -> open SO: every field ---------- */
 r = await call('PATCH', `${R}/${projectId}/customer-info`, full({
   customerName: `TEST CP Owner ${run}`, customerPhone: '+60111111111', customerEmail: 'owner@example.test', salespersonId: salesA,
   address1: 'B-1-1 TEST Tower', address2: 'Jalan Tun Razak', state: 'Selangor', city: 'Petaling Jaya', postcode: '46000',
@@ -180,10 +155,8 @@ r = await call('GET', `${SI}/so/${encodeURIComponent(docNo)}`);
 check('project -> SO: building, unit and property come across', r.json?.info?.building === 'TEST Tower' && r.json?.info?.unitNo === 'B-1-1'
   && r.json?.info?.propertyType === 'Serviced apartment' && r.json?.info?.bedrooms === '2' && r.json?.info?.builtUpSqft === '850', show(r));
 
-/* ---------- link from the project side; no automatic Signed ---------- */
 r = await call('GET', `${R}/${projectId}/step`);
 check('an SO made under the project leaves it in Design (Signed is set by hand)', r.json?.current === 'design' || r.json?.flow?.current === 'design', show(r));
-/* A second, almost empty project (the old create without the block, then an email): linking an existing SO fills it. */
 r = await call('POST', R, { projectTypeId: type?.id, customerName: `TEST CP Link ${run}` });
 const linkProjectId = r.json?.id;
 r = await call('PATCH', `${R}/${linkProjectId}`, { customerEmail: 'keep@example.test' });
@@ -212,7 +185,6 @@ check('the SO side shows the project', r.json?.info?.projectId === linkProjectId
 r = await call('GET', `${R}/${linkProjectId}/step`);
 check('still Design after the link', r.json?.current === 'design' || r.json?.flow?.current === 'design', show(r));
 
-/* ---------- the name rule: Building + Unit, else the customer name ---------- */
 r = await call('POST', R, { projectTypeId: type?.id, customerInfo: full({ customerName: `TEST CP Name ${run}`, building: ' TEST  Vista Harmoni ', unitNo: 'B-8-2' }) });
 const nameProjectId = r.json?.id;
 check('a project created with no name and no "Customer is" is named Building + Unit', r.status === 201 && (await info(nameProjectId))?.name === 'TEST Vista Harmoni B-8-2', show(r));
@@ -224,14 +196,12 @@ r = await call('POST', SO, { debtorName: `TEST CP Name ${run}`, phone: '+6012333
   renovation: { projectId: nameProjectId, building: 'TEST Seri Ampang', unitNo: 'D-1-9', propertyType: 'Condo', layoutLabel: 'Studio', bedrooms: '0', bathrooms: '1', builtUpSqft: '500' }, noFair: true });
 check('an SO saved under it with another building and unit renames it too', r.status === 201 && (await info(nameProjectId))?.name === 'TEST Seri Ampang D-1-9', show(r));
 
-/* ---------- edit form PUT ---------- */
 r = await call('PUT', `${SI}/${encodeURIComponent(docNo)}`, { ...block, propertyType: 'Commercial', builtUpSqft: '' });
 check('the edit form refuses a blank sq ft (422)', r.status === 422 && r.json?.problems?.some((x) => x.field === 'Built-up sq ft'), show(r));
 r = await call('PUT', `${SI}/${encodeURIComponent(docNo)}`, { ...block, propertyType: 'Commercial', builtUpSqft: '990.5' });
 check('the edit form saves the order information', r.status === 200, show(r));
 check('and writes it back to the project', (await info(projectId))?.propertyType === 'Commercial' && (await info(projectId))?.builtUpSqft === 990.5);
 
-/* ---------- attachments on the whole order (mig 0115) ---------- */
 const upload = async (name, type, bytes) => {
   const fd = new FormData();
   fd.append('file', new Blob([bytes], { type }), name);
@@ -251,7 +221,6 @@ check('the file comes back as the photo', fileRes.status === 200 && fileRes.head
 r = await call('DELETE', `${SI}/${encodeURIComponent(docNo)}/attachments/${attId}`);
 check('and can be removed', r.status === 200 && (await call('GET', `${SI}/${encodeURIComponent(docNo)}/attachments`)).json?.attachments?.length === 0, show(r));
 
-/* ---------- a proceeded SO keeps what it was printed with ---------- */
 if (process.env.DATABASE_URL) {
   const { default: postgres } = await import('postgres');
   const sql = postgres(process.env.DATABASE_URL, { max: 1, onnotice: () => {} });
@@ -265,7 +234,6 @@ if (process.env.DATABASE_URL) {
   console.log('skip the proceeded-SO check (set DATABASE_URL to the same local database to run it)');
 }
 
-/* ---------- Start / End date fill themselves (migration 0117) ---------- */
 {
   const today = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
   const dates = async () => {

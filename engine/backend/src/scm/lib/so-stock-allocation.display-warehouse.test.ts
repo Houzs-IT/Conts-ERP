@@ -1,20 +1,3 @@
-/* THE ALLOCATOR MUST SKIP NON-SELLING WAREHOUSES (owner ruling, 2026-09-08
- * 09:30 +08: 「分配时跳过这九个仓」, shown the measurement in
- * docs/showroom-stock-sellable-options.md — he picked option A).
- *
- * Until this shipped, `so-stock-allocation` read `inventory_balances` with no
- * warehouse predicate of any kind and bucketed strictly on the SO LINE's own
- * `warehouse_id`, so a line pointing at KL DISPLAY drew display stock and read
- * READY. Measured the same day (read-only run 34177208009): 9 non-selling
- * warehouses holding 1,897 units, 1,642 of them pooled — and 0 lines pointing
- * at any of them yet.
- *
- * Test 1 FAILS pre-fix: a pooled mattress at a display warehouse with matching
- * on-hand read READY. The rest pin the four ways the rule could ship
- * half-applied — a SELLING warehouse must be untouched, a SERVICE warehouse
- * must bite too, the BOUND path (a line's own received PO) must not walk past
- * the gate, and neither must the SOFA dye-lot path.
- */
 import { describe, expect, test } from 'vitest';
 import { recomputeSoStockAllocation } from './so-stock-allocation';
 
@@ -76,8 +59,6 @@ function fakeSb(tables: Record<string, Row[]>) {
   return { from, tables } as any;
 }
 
-/* Codes and names are the production ones the probe named, so a reader can put
-   this test next to run 34177208009 without a translation step. */
 const SELLING = 'wh-hq';
 const DISPLAY = 'wh-kl-display';
 const SERVICE = 'wh-kl-service';
@@ -146,10 +127,6 @@ describe('display / showroom / service warehouses are never promised to a custom
   });
 
   test('BOUND MODE does not walk past the gate: a C1 bedframe with its OWN received PO at a display warehouse stays PENDING', async () => {
-    /* The bound pass lights off `purchase_order_items.received_qty` and never
-       consults `inventory_balances`, so filtering the pool alone would leave
-       this path wide open — the exact half-applied shape this repo keeps
-       shipping. */
     const sb = world({
       warehouse: DISPLAY, group: 'bedframe', code: 'JAGER-(Q)',
       category: 'BEDFRAME', poItems: [{ qty: 1, received_qty: 1 }],

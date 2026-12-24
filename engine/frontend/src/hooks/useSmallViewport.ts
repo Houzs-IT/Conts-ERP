@@ -1,13 +1,5 @@
 import { useEffect, useState } from "react";
 
-/**
- * True below the `sm` breakpoint. The one source of "is this a phone" for the
- * table components — DataTable renders cards instead of a grid, and the columns
- * drawer becomes a bottom sheet, so both must agree on the same pixel.
- *
- * Extracted from DataTable so the drawer can read it without importing the
- * table (which imports the drawer — a cycle).
- */
 export const SMALL_VIEWPORT_QUERY = "(max-width: 639px)";
 
 export function readSmallViewport(): boolean {

@@ -1,19 +1,3 @@
-// Shared ordering for the Projects calendar day cells — used by BOTH the
-// desktop calendar (pages/Projects.tsx) and the mobile calendar
-// (mobile/MobileCalendar.tsx) so the two surfaces read identically.
-//
-// Owner rule 2026-07-20: within a day, order fair events by STATE first
-// (fixed geographic sequence, PENANG at the top down to JOHOR, East Malaysia
-// last — NOT alphabetical), then keep the events of one fair together by
-// venue + organizer, then brand. That stops one fair's brands being split
-// apart and stops states from scattering (a fair spanning three brands now
-// stacks as one block).
-
-// Fixed display order, north -> south, PENANG on top per the owner; East
-// Malaysia last. Cities that show up in the free-text state field (e.g. IPOH
-// for Perak) sit next to their state. Any value not listed sorts AFTER all of
-// these, then alphabetically among themselves — so an unexpected label never
-// breaks the sort, it just lands at the bottom.
 export const CALENDAR_STATE_ORDER: readonly string[] = [
   "PENANG",
   "KEDAH",
@@ -50,9 +34,6 @@ export interface CalendarSortable {
   brand?: string | null;
 }
 
-// State (fixed order) -> venue -> organizer -> brand. Venue+organizer together
-// keep one fair's brand rows adjacent; brand is the final tiebreak so the
-// stack reads in a stable brand order.
 export function compareCalendarEvents(a: CalendarSortable, b: CalendarSortable): number {
   return (
     calendarStateRank(a.state) - calendarStateRank(b.state) ||

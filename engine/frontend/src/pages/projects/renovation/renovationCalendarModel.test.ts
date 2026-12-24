@@ -1,4 +1,3 @@
-/* The Notion-style renovation calendar's pure parts: windows, filters in the URL, departments, week lanes. */
 import { describe, expect, it } from "vitest";
 import { itemsByDate, type RenoCalendarItem } from "./renovationCalendarItems";
 import {

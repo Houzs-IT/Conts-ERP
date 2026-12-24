@@ -1,8 +1,3 @@
-// Finance's To do page (Conts; ported from Houzs FinanceTodo.test.tsx): it draws what the server raised — the jobs
-// in their groups with how long they waited, who the others wait for, what was done today, the month's checklist —
-// and says when part of it could not be read. authed-fetch is mocked at the module seam; the rules themselves are
-// pinned in backend conts/finance-todo.test.ts.
-
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";

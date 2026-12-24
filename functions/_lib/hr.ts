@@ -4,19 +4,8 @@ import { moveLoginToRenovation } from './fieldAccess';
 import { hasRealEmail } from './fieldPin';
 import { EMPLOYEE_DEFAULTS, type Bank, type Employee, type EmployeeStatus, type PayBasis, type PaymentMethod, type RenovationBrand, type RenovationPersonInput, type TaxCategory, type TaxResidency } from './hrFields';
 
-/**
- * The employee record (migration 0165, PLAN-hr-employees.md): the HR side of an in-house cleaner, technician or
- * Renovation person (migration 0315),
- * ported from Hookka's Employee Master. The database side; the fields and their rules are in hrFields.ts.
- */
-
 export const hasEmployees = (env: Env): Promise<boolean> => hasColumn(env, 'employees', 'id');
 
-/**
- * Every in-house person on the two rosters, one row each: an in-house cleaner (with the in-house technician entry of the
- * same login, if any), then each in-house technician who is not also a cleaner. Each gets the HR record that holds either
- * of their ids, preferring the one on the cleaner when two exist.
- */
 const PEOPLE = `
   WITH people AS (
     SELECT c.id AS cleaner_id, t.id AS technician_id, c.full_name, c.phone, c.user_id, GREATEST(c.is_active, COALESCE(t.is_active, 0)) AS is_active,
@@ -59,9 +48,7 @@ function toEmployee(r: Row): Employee {
     renovatorId: r.renovator_id ?? null,
     brandId: r.brand_id == null ? null : Number(r.brand_id), brandName: r.brand_name ?? null,
     employeeId: r.employee_id, isActive: !!r.is_active, cleanerActive: !!r.cleaner_active, technicianActive: !!r.technician_active, userId: r.p_user_id,
-    // Free text saved before the Leader tick ("Cleaning leader") reads as a leader when it says so.
     position: r.position?.toLowerCase().includes('leader') ? 'leader' : 'employee', nationality: r.nationality, joinDate: r.join_date,
-    // Read before migration 0170 the columns are missing: the record's defaults apply.
     leaderAllowanceSen: r.leader_allowance_sen ?? d.leaderAllowanceSen, efficiencyAllowanceSen: r.efficiency_allowance_sen ?? d.efficiencyAllowanceSen,
     efficiencyThresholdPct: r.efficiency_threshold_pct ?? d.efficiencyThresholdPct,
     status: r.status ?? d.status, resignedAt: r.resigned_at, payBasis: r.pay_basis ?? d.payBasis,
@@ -83,7 +70,6 @@ export const notTestCleaner = (cleaner: string): string => `NOT EXISTS (SELECT 1
 export const notTestTechnician = (technician: string): string => `NOT EXISTS (SELECT 1 FROM employees te WHERE te.status = 'test'
   AND (te.technician_id = ${technician}.id OR te.cleaner_id IN (SELECT tc.id FROM cleaners tc WHERE tc.user_id = ${technician}.user_id)))`;
 
-/** Every in-house person: the cleaners and technicians, then the Renovation department, switched-off entries last in each. */
 export async function listEmployees(env: Env): Promise<Employee[]> {
   const [roster, renovation] = await Promise.all([
     all<Row>(env, `${PEOPLE} ORDER BY p.is_active DESC, p.full_name`),
@@ -92,7 +78,6 @@ export async function listEmployees(env: Env): Promise<Employee[]> {
   return [...roster, ...renovation].map(toEmployee);
 }
 
-/** One person, found by either roster id. Null when neither is an in-house roster entry. */
 export async function findEmployee(env: Env, by: { cleanerId?: string | null; technicianId?: string | null; renovatorId?: string | null }): Promise<Employee | null> {
   if (by.renovatorId) return findRenovationPerson(env, by.renovatorId);
   const row = by.cleanerId
@@ -123,7 +108,6 @@ async function findRenovationPerson(env: Env, renovatorId: string): Promise<Empl
   return row ? toEmployee(row) : null;
 }
 
-/** The brands a Renovation person can work under, in the engine's order. Empty before migration 0324. */
 export async function listRenovationBrands(env: Env): Promise<RenovationBrand[]> {
   if (!(await hasRenovatorBrand(env))) return [];
   const rows = await all<{ id: string | number; name: string }>(env,
@@ -134,7 +118,6 @@ export async function listRenovationBrands(env: Env): Promise<RenovationBrand[]>
 export const isActiveRenovationBrand = async (env: Env, brandId: number): Promise<boolean> =>
   !!(await one(env, 'SELECT 1 AS x FROM public.renovation_brands WHERE id = ? AND active', brandId));
 
-/** Adds a Renovation person (their roster entry and HR record, in one statement) or renames one. Returns the roster id. */
 export async function saveRenovationPerson(env: Env, renovatorId: string | null, person: RenovationPersonInput): Promise<string> {
   const now = nowIso();
   if (renovatorId) {
@@ -166,15 +149,12 @@ export async function moveIntoRenovation(env: Env, from: Employee, person: Renov
 export const isInRenovation = async (env: Env, userId: string): Promise<boolean> =>
   !!(await one(env, 'SELECT 1 AS x FROM renovators WHERE user_id = ?', userId));
 
-/** The in-house person a login belongs to (from "Give app access" on any roster). Null for anyone else. */
 export async function employeeForUser(env: Env, userId: string): Promise<Employee | null> {
   const row = await one<Row>(env, `${PEOPLE} WHERE p.user_id = ?`, userId)
     ?? (await hasRenovationDepartment(env) ? await one<Row>(env, `${await renovationPeople(env)} WHERE r.user_id = ?`, userId) : null);
   return row ? toEmployee(row) : null;
 }
 
-/** The HR record's id, making the row with the defaults if nobody has saved one yet (a first clock-in). Two requests at
- *  once both land on the one row: the roster ids are unique. */
 export async function ensureEmployeeId(env: Env, e: Employee): Promise<string> {
   if (e.id) return e.id;
   const now = nowIso();
@@ -185,13 +165,8 @@ export async function ensureEmployeeId(env: Env, e: Employee): Promise<string> {
   return made.id;
 }
 
-/** Someone in a form: by HR record, or by roster entry before they have one. */
 export interface PersonRef { employeeId?: string | null; cleanerId?: string | null; technicianId?: string | null }
 
-/**
- * The HR record id of each person given, making the missing records in one statement (Working Hours, Worker Penalty
- * name people by roster entry before anyone saved an HR record). Throws for anyone who is not an in-house person.
- */
 export async function employeeIdsFor(env: Env, refs: PersonRef[]): Promise<string[]> {
   const unnamed = refs.filter(r => !r.employeeId);
   const byRoster = new Map<string, string>();

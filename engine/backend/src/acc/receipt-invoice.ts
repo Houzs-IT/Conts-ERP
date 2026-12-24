@@ -1,51 +1,19 @@
-// ----------------------------------------------------------------------------
-// acc/receipt-invoice — which instalment invoice a renovation payment's receipt
-// is for (chew, 21 Nov 2026: the OR is linked to the sales order AND the invoice).
-//
-// A renovation contract is billed one instalment invoice at a time
-// (scm/lib/renovation-billing.ts) and the salesperson records the customer's
-// money on the order. The receipt of that money names the invoice it pays: the
-// OLDEST live instalment invoice of the order (by instalment) that the money
-// finance has ALREADY CONFIRMED does not cover yet. Earlier confirmed money fills
-// the invoices in order, the invoice's own confirmed payments first; unconfirmed
-// money covers nothing (it is not received until finance confirms it, SOP 4.2).
-// What the customer had paid in AutoCount beyond what AutoCount had billed is
-// earlier money too, and what AutoCount had billed and was not paid comes before
-// the invoices (goLiveMoneyOf): a payment that goes there whole names none.
-// No such invoice (nothing billed yet, or every invoice already covered: money
-// ahead of its invoice) leaves the receipt on the order alone.
-//
-// The link is made when the payment is recorded (its draft receipt is born) and
-// worked out again when finance confirms it, since an invoice may have been
-// issued in between. A formal receipt keeps the invoice it was confirmed with.
-// Only receipts of order payments (SOPAY) on renovation orders are linked; any
-// other receipt is left exactly as it was.
-//
-// Best-effort like every receipt hook: a link that cannot be worked out never
-// un-records the money or blocks a confirmation.
-// ----------------------------------------------------------------------------
-
 import { awaitsConfirmation, confirmedPaymentIds } from './receipts';
 import { goLiveMoneyOf } from './reno-paid-before-golive';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client, untyped throughout the acc layer */
 type Db = any;
 
-/** One instalment invoice competing for the order's confirmed money, in instalment order. */
 export interface InstalmentInvoice {
   id: string;
   invoiceNo: string;
   seq: number;
   totalSen: number;
-  /** Confirmed money taken on the invoice itself (its own SIPAY payments). */
   ownConfirmedSen: number;
 }
 
 export type ReceiptInvoice = { salesInvoiceId: string; invoiceNo: string };
 
-/** The invoice the next money is for: the first, by instalment, that `orderConfirmedSen` (confirmed money on the
-    order, filling the invoices in order) and its own confirmed payments do not cover. Null when every one is covered
-    or there is none. */
 export function pickInvoiceForPayment(invoices: readonly InstalmentInvoice[], orderConfirmedSen: number): ReceiptInvoice | null {
   let pool = Math.max(0, orderConfirmedSen);
   for (const inv of [...invoices].sort((a, b) => a.seq - b.seq || a.invoiceNo.localeCompare(b.invoiceNo))) {
@@ -62,7 +30,6 @@ const DEAD = new Set(['CANCELLED', 'DRAFT', 'VOID']);
 
 type Result = { ok: true; renovation: false } | { ok: true; renovation: true; invoice: ReceiptInvoice | null } | { ok: false; reason: string };
 
-/** The invoice a payment on this order is for. `renovation: false` for any other order: its receipt is not linked. */
 export async function renoInvoiceForPayment(sb: Db, companyId: number, soDocNo: string, paymentId: string): Promise<Result> {
   const { data: so, error: soErr } = await sb.from('mfg_sales_orders').select('so_kind').eq('company_id', companyId).eq('doc_no', soDocNo).maybeSingle();
   if (soErr) return { ok: false, reason: `order: ${String(soErr.message)}` };
@@ -103,7 +70,6 @@ export async function renoInvoiceForPayment(sb: Db, companyId: number, soDocNo: 
   }
   if (invoices.length === 0) return { ok: true, renovation: true, invoice: null };
 
-  /* Earlier confirmed money on the order: every confirmed payment but this one. */
   const payRows = (pays.data ?? []) as Array<{ id: string; method: string | null; amount_sen: number }>;
   const others = payRows.filter((p) => String(p.id) !== paymentId);
   const confirmed = await confirmedPaymentIds(sb, companyId, 'SOPAY', others.filter((p) => awaitsConfirmation(p.method, p.amount_sen)).map((p) => String(p.id)));
@@ -122,8 +88,6 @@ export async function renoInvoiceForPayment(sb: Db, companyId: number, soDocNo: 
   return { ok: true, renovation: true, invoice: pickInvoiceForPayment(invoices, orderConfirmedSen) };
 }
 
-/** Work out the receipt's invoice again and store it. Silent for a receipt that is not an order payment's, or not on a
-    renovation order. `includeFormal` lets the confirm itself relink the receipt it has just made formal. */
 export async function linkReceiptInvoice(sb: Db, receiptId: number, opts: { includeFormal?: boolean } = {}): Promise<{ ok: true; invoice: ReceiptInvoice | null; linked: boolean } | { ok: false; reason: string }> {
   const { data, error } = await sb.from('acc_official_receipts').select('id, company_id, status, payment_source, payment_id, doc_no').eq('id', receiptId).maybeSingle();
   if (error) return { ok: false, reason: String(error.message) };
@@ -140,7 +104,6 @@ export async function linkReceiptInvoice(sb: Db, receiptId: number, opts: { incl
   return { ok: true, invoice: found.invoice, linked: true };
 }
 
-/** linkReceiptInvoice for the hooks: logs, never throws. A payment key (an order payment's id) finds its receipt. */
 export async function linkReceiptInvoiceBestEffort(sb: Db, receipt: number | { orderPaymentId: string }, opts: { includeFormal?: boolean } = {}): Promise<void> {
   try {
     let receiptId: number;

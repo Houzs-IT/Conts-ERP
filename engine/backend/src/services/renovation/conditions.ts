@@ -1,16 +1,3 @@
-/* Board conditions derived from the purchase side (owner's Notion "Project" table):
-
-   Furniture condition: lines in FURNITURE / BUILTIN / APPLIANCE / SOFT / LIGHTING.
-   Reno item condition: WORKS lines, and the site-trade services filed under
-   SERVICE (aircon install, cleaning, project management; see lineGroup).
-     pending_purchased  some live line has no live PO line (and no delivery from stock)
-     pending_arrived    every line is ordered, some are not fully received
-                        (GRN, site receipt, or delivered from our warehouse by DO)
-     all_arrived        everything received
-     none               the contract has no such line
-   Supply-by-owner goods are not bought by us, so they are left out of the
-   furniture condition (their install labour is a WORKS line and still counts). */
-
 import type { CatalogGroup } from "../../scm/shared/renovation-catalog";
 import { lineGroup, type ContractLine } from "./stages";
 
@@ -26,13 +13,9 @@ export const SUPPLY_CONDITION_LABEL: Readonly<Record<SupplyCondition, string>> =
 export const FURNITURE_GROUPS: readonly CatalogGroup[] = ["FURNITURE", "BUILTIN", "APPLIANCE", "SOFT", "LIGHTING", "AIRBNB"];
 export const RENO_ITEM_GROUPS: readonly CatalogGroup[] = ["WORKS"];
 
-/** What the purchase and delivery side holds for one SO line. */
 export interface LineSupply {
-  /** sum of qty over live PO lines (PO not cancelled) with this so_item_id */
   orderedQty: number;
-  /** sum of received_qty over those PO lines (GRN + site receipt) */
   receivedQty: number;
-  /** qty delivered from our warehouse on a delivered/signed DO */
   deliveredQty: number;
 }
 

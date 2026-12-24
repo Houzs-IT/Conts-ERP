@@ -1,15 +1,3 @@
-// MfgDeliveryOrdersListV2 — Theme C redesign of the Delivery Orders listing.
-// Mirrors the SO V2 template (MfgSalesOrdersListV2): PageHeader + StatCard
-// grid + FilterPills + Table/Cards toggle + right slide-over detail drawer.
-// See MfgSalesOrdersListV2.tsx for the deep dive on primitives + Theme C
-// conventions — this file is deliberately structured the same way so the
-// three-headed sales chain (DO / SI / DR) can share the template.
-//
-// Route: /scm/delivery-orders (App.tsx flips ScmDeliveryOrdersV2 here).
-// Data: useMfgDeliveryOrders / useMfgDeliveryOrderDetail /
-//       useUpdateMfgDeliveryOrderStatus (all live in the vendored SCM lib —
-//       we don't re-derive them; the Theme C paint is chrome-only).
-
 import { todayMyt } from '../../vendor/scm/lib/dates';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { conditionDateRange } from "../../components/dataTableConditionFilters";
@@ -92,11 +80,6 @@ import { useHoldAction } from "./use-hold-action";
 import { StatusWithHold, rowIsHeld, type HoldFields } from "../../vendor/scm/components/HoldChip";
 import { customerRefOf } from '../../lib/customer-ref';
 
-// ─── Types ──────────────────────────────────────────────────────────────────
-// Subset of the full DoRow (see MfgDeliveryOrdersList.tsx for the 40-field
-// shape). Fields not listed here still exist on the API payload — they just
-// aren't rendered by this V2 chrome.
-
 type DoRow = HoldFields & {
   id: string;
   do_number: string;
@@ -104,8 +87,6 @@ type DoRow = HoldFields & {
   do_date: string;
   expected_delivery_at: string | null;
   customer_delivery_date: string | null;
-  /** Linked SO's Processing date (mfg_sales_orders.processing_date),
-   *  stamped server-side onto every list row for the quick-view drawer. */
   so_processing_date?: string | null;
   debtor_name: string;
   debtor_code: string | null;
@@ -114,20 +95,10 @@ type DoRow = HoldFields & {
   warehouse_id?: string | null;
   customer_so_no: string | null;
   po_doc_no: string | null;
-  /** Source PO(s) this DO's shipped goods came from (batch_no = source PO on the
-   *  OUT movements ∪ consumed FIFO lots). "—" for un-batched (plain-FIFO /
-   *  pre-batch) stock. A DO is a sales-side doc, so it shows Source PO, not an
-   *  Assigned SO (owner 2026-07-31). */
   source_pos?: string[] | null;
-  /* The SOs this DO's LINES draw on. so_doc_no above is only the header LABEL
-     (from-sos copies the first pick's SO), so a merged DO named one source and
-     hid the rest. */
   source_sos?: string[] | null;
-  /** Shipped (at least partly) from a PO-less stock ADJUSTMENT lot — renders a
-   *  "STOCK ADJ" chip so the cell is explained, never blank (owner 2026-08-01). */
   source_adj?: boolean;
   ref: string | null;
-  /** POD, as stored — the list select is HEADER, which carries both. */
   signature_data?: string | null; pod_r2_key?: string | null;
   branding: string | null;
   driver_name: string | null;
@@ -144,19 +115,14 @@ type DoRow = HoldFields & {
   local_total_sen: number;
   line_count?: number;
   lifecycle_state?: "shipped" | "invoiced" | "returned";
-  /** Transfer-to relations (display-only, audit R8): the SI number(s) this DO
-   *  was invoiced into, and the DR number(s) returned against it. */
   invoiced_si_nos?: string[] | null;
   return_nos?: string[] | null;
   is_dropship?: boolean;
   isDropship?: boolean;
-  // ── Phase 2: NON-finance fields already on the DO list payload (HEADER).
   venue: string | null;
   note: string | null;
   customer_type: string | null;
   building_type: string | null;
-  // ── Phase 2 FINANCE: backend OMITS these keys for non-finance callers
-  //    (canViewScmFinance), so each is optional. margin_pct_basis = basis points.
   mattress_sofa_sen?: number;
   bedframe_sen?: number;
   accessories_sen?: number;
@@ -170,33 +136,21 @@ type DoRow = HoldFields & {
   total_cost_sen?: number;
   total_margin_sen?: number;
   margin_pct_basis?: number;
-  /** The delivery order's lines (no money), and its AutoCount spellings (do-list-lines.ts). */
   lines?: DoListLine[];
 } & Partial<DoBookHeader>;
 
 
-// ─── Helpers ────────────────────────────────────────────────────────────────
-
-/* A stable empty list while the funnel's names load, so the column set is not rebuilt each render. */
 const EMPTY_NAMES: string[] = [];
 const fmtRm = (centi: number): string => fmtSen(centi);
 
 
-// Customer's PO / Ref. Same fallback chain as the SO V2 template.
 const refOf = (r: DoRow): string => customerRefOf(r) || "—";
 
-// Origin SO number for the "SO Ref" column — the Delivery Order's most useful
-// cross-doc anchor. Falls back to a dash for direct-issue DOs.
 const soOf = (r: DoRow): string => r.so_doc_no || "—";
 
 const brandOf = (r: DoRow): string => r.branding || "—";
-/* Colour says WHAT THE LINE IS; the label says whose brand it is.
-   ../../lib/brandingTone is the one home. This copy had lost the BEDFRAME
-   arm too. */
 const brandTone = brandingToneForLabel;
 
-
-// ─── Split-menu dropdown (mirrors SO V2) ───────────────────────────────────
 
 function SplitDropdown({
   onFromSo,
@@ -301,8 +255,6 @@ function ViewToggle({
   );
 }
 
-// ─── Cards grid (shared shape with SO V2 — only fields differ) ─────────────
-
 function CardsGrid({ rows, onOpen }: { rows: DoRow[]; onOpen: (r: DoRow) => void }) {
   if (rows.length === 0) {
     return (
@@ -362,8 +314,6 @@ function CardsGrid({ rows, onOpen }: { rows: DoRow[]; onOpen: (r: DoRow) => void
   );
 }
 
-// ─── Detail drawer ─────────────────────────────────────────────────────────
-
 function DetailDrawer({
   row,
   onClose,
@@ -380,14 +330,12 @@ function DetailDrawer({
   onOpenFull: () => void;
   onEdit: () => void;
   onPrint: () => void;
-  /** Advance THIS document one status step — see do-next-step.ts for the verb. */
   onAdvance: () => void;
   onConvertToSi: () => void;
   canWrite: boolean;
   salespersonName: string;
 }) {
   const detailQ = useMfgDeliveryOrderDetail(row?.id ?? null);
-  /* As on the DO page: the warehouse the goods leave; the order's sales location only when the DO names none. */
   const warehousesQ = useWarehouses();
   const shipFrom = (warehousesQ.data ?? []).find((w) => w.id === row?.warehouse_id)?.code ?? row?.sales_location;
   const items: Array<{
@@ -418,9 +366,6 @@ function DetailDrawer({
   const open = !!row;
   const st = row ? statusFor(row.status) : null;
 
-  /* Both status questions come from the SAME module the detail page and the
-     mobile shell import, so this drawer and the page it opens can no longer
-     answer them differently. See vendor/scm/lib/do-next-step.ts. */
   const advanceStep = doAdvanceStep(row?.status);
   const advanceReason = doAdvanceBlockReason(row?.status);
   const siReason = siTransferBlockReason(row?.status);
@@ -477,8 +422,6 @@ function DetailDrawer({
               <dl className="mt-5 grid grid-cols-2 gap-x-4 gap-y-3 rounded-lg border border-border bg-surface-2 px-4 py-4">
                 <MetaItem k={transferFromColumnLabel('so')} v={soOf(row)} mono />
                 <MetaItem k="Ref No." v={refOf(row)} mono />
-                {/* Owner 2026-07-24 — Processing date (linked SO's
-                    processing_date) must be visible in every quick view. */}
                 <MetaItem k="Processing" v={fmtDate(row.so_processing_date ?? null)} />
                 <MetaItem k="Delivery Date" v={fmtDate(row.customer_delivery_date)} />
                 <MetaItem k="Expected at" v={fmtDate(row.expected_delivery_at)} />
@@ -601,15 +544,6 @@ function DetailDrawer({
                 Print
               </Button>
               <div className="flex-1" />
-              {/* TWO FIXED SLOTS, NEVER ONE SLOT WITH THREE VERBS. This footer
-                  is the screen the owner was looking at on 2026-08-18: one green
-                  button said "Mark signed" on a dispatched row and "Transfer to
-                  Sales Invoice" on a signed one — same pixels, different action,
-                  status badge the only clue. Advance and transfer now each keep
-                  one meaning, disabled with a reason rather than swapped out.
-                  The third verb, "Reopen", is gone entirely: the server refuses
-                  every transition out of CANCELLED (`do_cancelled_final`), so it
-                  could not once have worked. Full account: do-next-step.ts. */}
               {canWrite && advanceStep && (
                 <Button
                   variant="secondary"
@@ -710,19 +644,10 @@ function TotalRow({
   );
 }
 
-// Table column key → backend sort-whitelist column. The DO backend whitelist is
-// { do_date, do_number, debtor_name, status, customer_delivery_date } — only the
-// delivery_date column key differs from its backend name; every other sortable
-// column matches 1:1. Columns absent from the whitelist carry `disableSort`.
 const SORT_COL_MAP: Record<string, string> = {
   delivery_date: "customer_delivery_date",
 };
 
-/* AutoCount's Delivery Order Detail Listing, layout "LISTING ITEM DETAIL", in
-   its order, without its prices (a delivery order file carries none). Offered
-   in the Columns panel only: NOT a default — the company default an admin saved
-   for this table decides what people see (owner 2026-09-15). Doc No is
-   alwaysVisible, so it is implicit here. */
 const DO_LAYOUT_PRESETS: ColumnLayoutPreset[] = [
   {
     id: "do-autocount",
@@ -735,21 +660,10 @@ const DO_LAYOUT_PRESETS: ColumnLayoutPreset[] = [
   },
 ];
 
-// ─── Row drill-down (DataTable `expandable`) ──────────────────────────────────
-// Inline per-line breakdown for one DO under its parent row when the chevron is
-// toggled (2990 MfgDeliveryOrdersList drill-down parity). Lazy-fetches the DO
-// detail via the same useMfgDeliveryOrderDetail hook the drawer uses — TanStack
-// caches it, so re-expanding (or expanding a row the drawer already opened) is
-// instant.
-
 type DoDrillItem = {
   item_code?: string;
   product_name?: string;
   description?: string;
-  /* Variant fields — the SAME payload the quick-view drawer above already
-     renders; the drill-down previously dropped them and showed the bare
-     name + code (owner 2026-07-24, "为什么没有这个 description 的呢？全部文件
-     by right 都要一样的啦"). */
   item_group?: string | null;
   variants?: Record<string, unknown> | null;
   description2?: string | null;
@@ -757,17 +671,8 @@ type DoDrillItem = {
   unit_price_sen?: number;
   amount_sen?: number;
   total_sen?: number;
-  /* Source PO(s) this DO line's shipped goods came from (owner 2026-07-31) — the
-     durable batch_no = source-PO hard link resolved by the DO detail endpoint
-     from the OUT movements ∪ consumed FIFO lots. A DO is a sales-side doc, so it
-     shows Source PO, not an Assigned SO. */
   source_pos?: string[] | null;
-  /* The SOs this DO's LINES draw on. so_doc_no above is only the header LABEL
-     (from-sos copies the first pick's SO), so a merged DO named one source and
-     hid the rest. */
   source_sos?: string[] | null;
-  /* Shipped (at least partly) from a PO-less stock ADJUSTMENT lot — renders a
-     "STOCK ADJ" chip so the cell is explained, never blank (owner 2026-08-01). */
   source_adj?: boolean;
 };
 
@@ -792,7 +697,7 @@ function DoLinesExpansion({ doId }: { doId: string }) {
     <div className="flex flex-col gap-2">
       <DocumentLinesExpansion
         isLoading={detailQ.isLoading}
-        coverage="ready" /* one query fills this drill-down — coverage-state.tsx */
+        coverage="ready"
         isError={Boolean(detailQ.error)}
         errorMessage={detailQ.error instanceof Error ? detailQ.error.message : null}
         lines={lines}
@@ -802,8 +707,6 @@ function DoLinesExpansion({ doId }: { doId: string }) {
     </div>
   );
 }
-
-// ─── Main page ──────────────────────────────────────────────────────────────
 
 export function MfgDeliveryOrdersListV2() {
   const navigate = useNavigate();
@@ -832,33 +735,18 @@ export function MfgDeliveryOrdersListV2() {
   const doType = (params.get("type") ?? "all") as TypeTab;
   const view = (params.get("view") ?? "table") as "table" | "cards";
   const search = params.get("q") ?? "";
-  // URL is state — the 0-based page index lives in `?page=`. pageSize is a
-  // fixed 50 (backend caps at 100). Server-side paging + search + counts + sort
-  // span the FULL scoped set, not just the visible page.
   const page = Math.max(0, parseInt(params.get("page") ?? "0", 10) || 0);
   const [pageSize, setPageSize] = useLocalStorage<number>("scm:perpage:delivery-orders", 50);
 
   const [selected, setSelected] = useState<DoRow | null>(null);
-  // Multi-select for batch PDF export. The Set owns the ticked DO ids; the
-  // DataTable `selection` prop below drives the leading checkbox column and a
-  // bulk-action bar renders once ≥1 row is ticked. `exporting` guards the
-  // Export button against double-clicks while PDFs generate.
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [exporting, setExporting] = useState(false);
-  /* Server-filterable column funnels the grid pushes down (owner 2026-09-16) so
-     pagination runs over the filtered set: Customer (debtor) Name + Currency.
-     Debtor CODE (grid value prefers ac_debtor_code) and line-level / MRP funnels
-     stay client-side on the loaded page. */
   const [serverFunnels, setServerFunnels] = useState<{ debtorNames?: string[]; currencies?: string[]; from?: string; to?: string }>({});
   const customerNamesQ = useDoCustomerNames();
   const customerNames = customerNamesQ.data ?? EMPTY_NAMES;
   const [sort, setSort] = useState<string | undefined>(undefined);
   const { requestTerm: debouncedSearch } = useDebouncedSearchTerm(search);
 
-  // Send the active tab's BUCKET NAME as `status`; the backend resolves each
-  // bucket to the raw statuses it covers (open = DRAFT+LOADED, in_transit =
-  // DISPATCHED+IN_TRANSIT, delivered = SIGNED+DELIVERED+INVOICED+COMPLETED,
-  // cancelled = CANCELLED). `all` omits the filter.
   const apiStatus = status === "all" ? undefined : status;
   const apiType = doType === "all" ? undefined : doType;
 
@@ -881,45 +769,23 @@ export function MfgDeliveryOrdersListV2() {
     hasError: Boolean(error),
   });
   const listLoading = isLoading || searchTransition.isSearching;
-  // The list below is replaced by a pending panel while a search is in flight,
-  // and these tiles summarise the SAME payload - so a settled-looking "RM 0.00"
-  // (or the PREVIOUS term's money under a placeholder page) would outlive the
-  // rows it describes. Same flag SearchScopeHint already uses for its count.
   const statsPending =
     isLoading || isPlaceholderData || Boolean(error) || searchTransition.resultsAreStale;
-  // Conts: a failed load says so on the cards, with Retry, instead of "Loading…" for ever.
   const statsFail = { failed: Boolean(error), onRetry: () => void refetch() };
   const updateStatus = useUpdateMfgDeliveryOrderStatus();
 
-  // Server already filtered + sorted this page — render verbatim, no client
-  // re-filter / re-sort (wrong on a partial page).
   const rows = (data?.deliveryOrders ?? []) as DoRow[];
   const total = data?.total ?? 0;
-  // Full-set status-tab counts from the server (stable while paging / searching).
   const counts: Record<string, number> = data?.statusCounts ?? {};
 
-  /* The rows the TABLE is showing — the server page minus whatever the
-     per-column funnels hide (owner 2026-08-13, following the Purchase Orders
-     fix). See hooks/useVisibleRows for why summarising the server page put two
-     contradictory numbers on one screen. */
   const visible = useVisibleRows(rows);
 
-  // Revenue sums the rows ON SCREEN (the paginated contract returns counts but
-  // not full-set money sums), so the card and the table can never disagree.
   const revenueSen = useMemo(() => {
     let sum = 0;
     for (const r of visible.rows) sum += r.local_total_sen ?? 0;
     return sum;
   }, [visible.rows]);
 
-  /* In-transit / Delivered normally read the server's FULL-set statusCounts —
-     right, and deliberately unaffected by paging. But under an active column
-     funnel they would state a whole-dataset count beside a table showing a
-     handful of rows, which is the exact contradiction this change exists to
-     remove. So while a funnel is narrowing the page, they describe the visible
-     set instead; with no funnel they are byte-identical to before. */
-  /* The TABS split one-per-status; these two cards must NOT — an invoiced
-     delivery was delivered, and en-route is dispatched + in transit. */
   const visibleBucketCounts = useMemo(() => {
     let inTransit = 0;
     let delivered = 0;
@@ -941,7 +807,7 @@ export function MfgDeliveryOrdersListV2() {
     const next = new URLSearchParams(params);
     if (s === "all") next.delete("status");
     else next.set("status", s);
-    next.delete("page"); // status change → back to page 0
+    next.delete("page");
     setParams(next, { replace: true });
   };
   const setTypeChip = (t: TypeTab) => {
@@ -961,7 +827,7 @@ export function MfgDeliveryOrdersListV2() {
     const next = new URLSearchParams(params);
     if (!q.trim()) next.delete("q");
     else next.set("q", q);
-    next.delete("page"); // typing → back to page 0
+    next.delete("page");
     setParams(next, { replace: true });
   };
   const sortSyncedRef = useRef(false);
@@ -971,12 +837,8 @@ export function MfgDeliveryOrdersListV2() {
       sortSyncedRef.current = true;
       return;
     }
-    setPageParam(0); // sort change → back to page 0
+    setPageParam(0);
   };
-  /* DataTable reports funnel state; lift the SERVER-FILTERABLE ones (Customer
-     Name, Currency) into the list query. Mirrors setSortAndReset: first
-     (mount-restore) report adopts without clobbering ?page=; later changes reset
-     to page 1. */
   const funnelSyncedRef = useRef(false);
   const serverFunnelSigRef = useRef("");
   const onColFiltersChange = (colFilters: Record<string, string[] | undefined>) => {
@@ -1006,7 +868,6 @@ export function MfgDeliveryOrdersListV2() {
     ]);
   };
 
-  // Wired actions
   const goNewDo = () => navigate("/scm/delivery-orders/new");
   const goFromSo = () => navigate("/scm/delivery-orders/from-so");
   const goImport = () => navigate("/scm/delivery-orders?import=1");
@@ -1016,14 +877,9 @@ export function MfgDeliveryOrdersListV2() {
   const goEdit = (r: DoRow) => navigate(`/scm/delivery-orders/${r.id}?edit=1`);
   const printDocument = usePrintDocument();
   const goFullPage = (r: DoRow) => navigate(`/scm/delivery-orders/${r.id}`);
-  /* One advance handler, target status supplied by do-next-step.ts — so this
-     drawer walks the same ladder as the detail page and the mobile shell. */
   const doAdvance = (r: DoRow) => {
     const step = doAdvanceStep(r.status);
     if (!step) return;
-    /* Only DRAFT → Confirm remains (owner 2026-08-21 removed "Mark signed"), so
-       there is no delivery-close to warn about here — the driver's Proof-of-
-       Delivery screen is what closes a delivery with its signature. */
     updateStatus.mutate(
       { id: r.id, status: step.status },
       { onSuccess: () => setSelected(null) }
@@ -1031,20 +887,8 @@ export function MfgDeliveryOrdersListV2() {
   };
   const doConvertToSi = (r: DoRow) => navigate(convertToLink('doToSi', r.id));
   const doConvertToDr = (r: DoRow) => navigate(convertToLink('doToDr', r.id));
-  /* Cancel REVERSES STOCK and costs a REASON (owner 2026-09-14) — the detail
-     page's own prompt and endpoint, from ./use-do-cancel-action. */
   const doCancelDo = (r: DoRow) => void cancelDo(r.id, r.do_number);
-  // Put On Hold / Take Off Hold — the mig-0324 MARKER, never the status. Wording in ./use-hold-action.ts.
   const setDoHold = (r: DoRow, onHold: boolean) => holdAction(r.id, r.do_number, onHold);
-  /* Every predicate here is a SHARED one, not a status list typed at this call
-     site. doCountsAsInvoiceable carries the owner's 2026-08-20 ruling that a
-     LOADED delivery may be invoiced (「不要拦 —— 人自己知道」);
-     doCountsAsDelivered is the same rule the server's returnable-DO picker
-     applies (do-line-remaining.ts) — goods still on the lorry never left, so
-     nothing can come back; doAdvanceStep supplies the one DRAFT rung.
-     THE HOLD IS A SECOND AXIS (mig 0324), ANDed with them rather than folded in:
-     those answer "where has this delivery got to", the marker answers "did
-     somebody stop it". A held DO's stage is still its real stage. */
   const doContextMenu = deliveryOrderRowMenu<DoRow>({
     open: goFullPage, edit: goEdit, print: printDocument,
     transferToSi: doConvertToSi, transferToDr: doConvertToDr,
@@ -1056,35 +900,15 @@ export function MfgDeliveryOrdersListV2() {
     canSetStatus: (r) => canWriteDo && !rowIsHeld(r),
     canCancel: (r) => canWriteDo && doCancellableStatus(r.status),
   });
-  /* `doReopen` (cancelled DO → LOADED) was REMOVED, not disabled. It could
-     never succeed: PATCH /:id/status refuses every transition out of CANCELLED
-     with `do_cancelled_final` (delivery-orders-mfg.ts:5401), because
-     un-cancelling leaves the cancel's stock add-back standing while the
-     re-deduct no-ops — the DO's whole quantity is then permanently added to
-     stock. The drawer showed it as the green PRIMARY action on every cancelled
-     row. A control whose only possible outcome is a 409 is not a capability to
-     explain, so do-next-step.ts states the real next step instead: raise a new
-     delivery order. */
 
-  // ─── Batch PDF export (ported from MfgDeliveryOrdersList) ─────────────────
-  /* Delegated to lib/printDocumentPdf, which is now the ONE place that knows a
-     DO's detail endpoint and that its header must carry `loadScanId` to arm the
-     print's "scan to mark loaded" QR. The row menu's print reads the same
-     function, so batch and single cannot drift apart. */
   const fetchDoBundle = async (row: DoRow): Promise<{ header: unknown; items: unknown[] }> => {
     const bundle = await fetchPrintBundle({ doc: "do", docNo: row.do_number, key: row.id });
-    // Attach the resolved salesperson name for the PDF's DELIVERY DETAILS block —
-    // the generator can't run the staff lookup. Resolved the same way the list
-    // column is (ac_agent, else the staff lookup); blank ⇒ the row is omitted.
     const salesperson = row.ac_agent ?? salespersonNameOf(null, row.salesperson_id, "");
     return { ...bundle, header: { ...(bundle.header as Record<string, unknown>), salesperson } };
   };
 
   const clearSelection = () => setSelectedIds(new Set());
 
-  // Batch "Export PDF" — one ticked DO downloads straight; several prompt
-  // "One combined PDF" vs "Separate files", then fetch each bundle and render
-  // into one merged file or one file per DO. Combined filename is date-stamped.
   const deliverSelectedDos = async (action: PdfAction) => {
     if (exporting) return;
     const chosen = rows.filter((r) => selectedIds.has(r.id));
@@ -1099,9 +923,6 @@ export function MfgDeliveryOrdersListV2() {
         clearSelection();
         return;
       }
-      /* View / Print always render ONE document — a preview or a print run
-         is about the stack, not N separate files. Only the download exit
-         still asks combined-vs-separate. */
       const how = action !== "save" ? "one" : await askChoice({
         title: `Download ${chosen.length} delivery orders`,
         options: [
@@ -1135,24 +956,10 @@ export function MfgDeliveryOrdersListV2() {
   };
   const batchPrint = usePrintPreview(deliverSelectedDos);
 
-  // Table columns
-  /* Labels are AutoCount's captions; Doc No / Debtor Code / Agent are the book's
-     spellings where the delivery order is in AutoCount (server-stamped ac_*). */
   const columns: Column<DoRow, DoListLine>[] = [
     {
       key: "do_number",
       label: DO_LABELS.docNo,
-      // 156, not 132 (owner 2026-07-31, "每次都看不完整"). A px width is a
-      // hard cap here — DataTable pins min/max to it and clips with an
-      // ellipsis — and "2990-DO-2607-001" measured 109.6px at the old
-      // 12.5px/600 system stack, which lands on 133.6 once px-3 adds 24px of
-      // padding: 1.6px over the old 132, so EVERY row truncated. Same owner
-      // call moved doc numbers to `font-docno` (Plex Sans), which measures
-      // 115.3px — 122.8 with a 4-digit tail → 146.8 with padding. 156 clears it.
-      // Widening costs no other column: every column pins its own min/max, so
-      // the table just scrolls 24px further. Houzs numbers are bare
-      // ("DO-2607-001" — companyDocPrefix returns '' for HOUZS), so the 2990
-      // prefix is the worst case.
       width: "156px",
       alwaysVisible: true,
       getValue: (r) => r.ac_doc_no ?? r.do_number,
@@ -1183,25 +990,12 @@ export function MfgDeliveryOrdersListV2() {
       ),
     },
     {
-      // Owner 2026-07-31: a DO is BORN FROM a Sales Order, so "Assigned SO" is
-      // redundant here — restore the document-flow "From SO" anchor (clickable to
-      // the parent SO). The useful cross-doc fact for a shipped DO is its Source
-      // PO, in the next column.
       key: "so_doc_no",
       label: transferFromColumnLabel('so'),
       width: "150px",
       disableSort: true,
-      /* 2026-08-04: show the SOs this DO's LINES actually draw on, not the
-         header label. so_doc_no is set by from-sos to the FIRST pick's SO, so a
-         DO merging several SOs displayed one and hid the rest — and two DOs
-         then looked like they shipped the same Sales Order while sharing no
-         quantity at all. Owner: "为什么一张SO可以开两张DO？？"; the read-only
-         split check proved that SO was delivered exactly once.
-
-         Falls back to the header label when a DO has no linked lines (an ad-hoc
-         DO legitimately has only the header), so no cell goes blank. */
       getValue: (r) => (r.source_sos?.length ? r.source_sos.join(" ") : r.so_doc_no ?? ""),
-      lineValue: (_r, l) => l.so_doc_no, // the file: the SO THIS line was delivered from
+      lineValue: (_r, l) => l.so_doc_no,
       render: (r) => {
         const sos = r.source_sos?.length ? r.source_sos : (r.so_doc_no ? [r.so_doc_no] : []);
         return sos.length > 0 ? (
@@ -1226,11 +1020,6 @@ export function MfgDeliveryOrdersListV2() {
       },
     },
     {
-      // Owner 2026-07-31: which PO the shipped goods actually came from — the
-      // durable batch_no = source-PO hard link (GRN-healed), not a guess.
-      // "STOCK ADJ" when the goods entered via a PO-less adjustment; "—" only
-      // when the ledger says nothing. List cells overflow past a few chips
-      // into an in-place "+N" toggle (owner 2026-08-01 scale ruling).
       key: "source_pos",
       label: "Source PO",
       width: "168px",
@@ -1260,9 +1049,6 @@ export function MfgDeliveryOrdersListV2() {
       },
     },
     {
-      /* Transfer-to (audit R8): the SI(s) this DO was invoiced into, mirroring
-         the SO list's "PO No." (converted_po_nos) convert-to column. Server-
-         derived (invoiced_si_nos); DR returns share the tooltip via return_nos. */
       key: "invoiced_si_nos",
       label: "Invoiced to",
       width: "150px",
@@ -1301,8 +1087,6 @@ export function MfgDeliveryOrdersListV2() {
       key: "debtor_name",
       label: DO_LABELS.debtorName,
       getValue: (r) => r.debtor_name,
-      // Server-filterable: seed the checklist with every customer (not just the
-      // loaded page's), so a customer whose DOs are all on a later page is pickable.
       filterSeedValues: customerNames,
       render: (r) => (
         <span className="text-[13px] font-semibold text-ink">
@@ -1316,7 +1100,7 @@ export function MfgDeliveryOrdersListV2() {
       width: "128px",
       exportFormat: "date",
       getValue: (r) => r.customer_delivery_date ?? "",
-      lineValue: (_r, l) => l.delivery_date, // the file: the line's own date, else the order's
+      lineValue: (_r, l) => l.delivery_date,
       render: (r) => (
         <span className="text-[12.5px] text-ink-secondary">
           {fmtDate(r.customer_delivery_date)}
@@ -1349,13 +1133,11 @@ export function MfgDeliveryOrdersListV2() {
       key: "status",
       label: "Status",
       width: "116px",
-      // Exempt from the cancelled-row fade — the pill is WHY the row is grey.
       className: "dt-cancel-keep",
       getValue: (r) => r.status,
       exportValue: (r) => doStatusWord(r.status, r.on_hold ?? null),
       render: (r) => {
         const st = statusFor(r.status);
-        /* mig 0324 — the Hold marker sits BESIDE the real status pill. */
         return <StatusWithHold tone={st.tone} label={st.label} row={r} />;
       },
     },
@@ -1368,11 +1150,6 @@ export function MfgDeliveryOrdersListV2() {
       getValue: (r) => r.currency,
       render: (r) => <span className="text-[12.5px] text-ink-secondary">{r.currency}</span>,
     },
-    // ── Re-added columns (Phase 1) — data already on the DoRow payload, ported
-    //    from the legacy MfgDeliveryOrdersList buildColumns (labels/widths). All
-    //    default-hidden so the column chooser exposes them without changing the
-    //    slim default view. disableSort because the DO list is server-sorted and
-    //    these keys aren't in the backend sort whitelist.
     {
       key: "salesperson",
       label: DO_LABELS.agent,
@@ -1525,8 +1302,6 @@ export function MfgDeliveryOrdersListV2() {
         <span className="text-[12.5px] text-ink-secondary">{r.customer_state || "—"}</span>
       ),
     },
-    // ── Re-added columns (Phase 2) — NON-finance fields already on the DO
-    //    payload (HEADER). Default-hidden + disableSort. Safe for everyone.
     {
       key: "venue",
       label: "Venue",
@@ -1578,7 +1353,6 @@ export function MfgDeliveryOrdersListV2() {
   ];
 
   const statusPillOptions: Array<{ value: StatusTab; label: string }> = (
-    // `on_hold` sits before Cancelled, as on the other four lists. Mig 0324.
     [["all", "All"], ["draft", "Draft delivery"], ["loaded", "Confirmed"], ["dispatched", "Loaded"],
      ["in_transit", "In transit"], ["delivered", "Delivered"], ["invoiced", "Invoiced"],
      ["on_hold", "On Hold"], ["cancelled", "Cancelled"]] as Array<[StatusTab, string]>
@@ -1592,16 +1366,12 @@ export function MfgDeliveryOrdersListV2() {
 
   return (
     <PullToRefresh onRefresh={onPullToRefresh}>
-      {/* When the drawer is open the desktop shell reflows into the left
-          520 + gutter so stats/table are cleanly visible next to it instead
-          of being half-covered. Mobile keeps the full-width overlay. */}
       <div
         className={cn(
           "transition-[padding] duration-200",
           selected ? "md:pr-[540px]" : ""
         )}
       >
-      {/* Mobile-only compact header — hides at md+. */}
       <div className="mb-3 flex items-start justify-between gap-3 md:hidden">
         <div className="min-w-0">
           <h1 className="font-display text-[22px] font-extrabold leading-tight tracking-tight text-ink">
@@ -1614,8 +1384,6 @@ export function MfgDeliveryOrdersListV2() {
         </div>
       </div>
 
-      {/* Desktop sticky page chrome — pinned PageHeader + KPIs + FilterPills
-          + ViewToggle. Matches SO listing V2 pattern. */}
       <div className="hidden md:contents">
         <PageHeader
           eyebrow="Sales"
@@ -1658,11 +1426,6 @@ export function MfgDeliveryOrdersListV2() {
       <div className="-mx-4 hidden pb-3 sm:-mx-6 md:block">
         <div className="px-4 sm:px-6">
           <div className="mb-3 flex flex-wrap gap-2">
-            {/* Every tile describes the rows ON SCREEN and says so while a
-                column funnel narrows them (owner 2026-08-13). The count tiles
-                switch SOURCE, not just wording: the server's counts are right
-                until a client-side funnel hides part of the page, at which
-                point they contradict the table beneath them. */}
             <StatCard compact
               pending={statsPending} {...statsFail}
               label="Total Orders"
@@ -1713,7 +1476,6 @@ export function MfgDeliveryOrdersListV2() {
         </div>
       </div>
 
-      {/* Mobile sticky search */}
       <div className="dc-glass sticky top-2 z-10 mb-3 rounded-xl border border-border bg-surface p-2 shadow-stone md:hidden">
         <input
           type="search"
@@ -1726,7 +1488,6 @@ export function MfgDeliveryOrdersListV2() {
         <SearchScopeHint scope="server" searching={searchTransition.isSearching} countPending={isLoading || isPlaceholderData || Boolean(error) || searchTransition.resultsAreStale} resultCount={total} term={search} className="mt-1 px-1" />
       </div>
 
-      {/* Mobile filter row — desktop pills live inside the sticky chrome above. */}
       <div className="mb-4 flex flex-wrap items-center gap-3 md:hidden">
         <FilterPills
           options={statusPillOptions}
@@ -1736,7 +1497,6 @@ export function MfgDeliveryOrdersListV2() {
         <FilterPills options={typePillOptions} value={doType} onChange={(v) => setTypeChip(v)} />
       </div>
 
-      {/* Phone → Cards */}
       <div className="md:hidden">
         {error ? (
           <ListErrorPanel message={(error as Error).message} />
@@ -1756,14 +1516,9 @@ export function MfgDeliveryOrdersListV2() {
         </div>}
       </div>
 
-      {/* Desktop → Table / Cards */}
       <div className="hidden md:block">
         {view === "table" ? (
           <>
-            {/* Bulk-action bar — appears once ≥1 row is ticked. Mirrors the
-                DeliveryPlanning "Convert N to DO" bar's look/placement (count
-                on the left, primary action + Clear on the right), rendered in
-                Theme C Tailwind instead of the vendored CSS module. */}
             {selectedIds.size > 0 && !searchTransition.resultsAreStale && (
               <div className="mb-3 flex items-center gap-3 rounded-lg border border-primary/40 bg-primary-soft px-4 py-2.5 shadow-stone">
                 <span className="text-[13px] font-semibold text-ink">
@@ -1801,7 +1556,6 @@ export function MfgDeliveryOrdersListV2() {
             <DataTable<DoRow, DoListLine>
               tableId="delivery-orders-v2"
               rows={rows}
-              /* Feeds the stat strip so the tiles describe what is on screen. */
               onFilteredRowsChange={visible.onFilteredRowsChange}
               onColFiltersChange={onColFiltersChange}
               loading={listLoading}
@@ -1837,9 +1591,6 @@ export function MfgDeliveryOrdersListV2() {
               contextMenu={doContextMenu}
               documentLabel="Delivery Orders"
               layoutPresets={DO_LAYOUT_PRESETS}
-              /* The ONE Export (owner 2026-09-15): every delivery order the tab,
-                 search and sort match, not the page; one row per line; the
-                 visible columns, funnels and sort. */
               exportLines={{
                 fetchRows: () => fetchDoExportRows<DoRow>({ status: apiStatus, type: apiType, q: debouncedSearch, sort }),
                 linesOf: (r) => r.lines ?? [],

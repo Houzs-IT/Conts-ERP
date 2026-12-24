@@ -39,7 +39,6 @@ vi.mock("../api/client", async (importOriginal) => {
 
 import { MobileSiteReceipt, siteReceiptProblems, type StagedPhoto } from "./MobileSiteReceipt";
 
-// jsdom has no canvas; the signature pad only needs getContext to answer.
 HTMLCanvasElement.prototype.getContext = (() => null) as unknown as HTMLCanvasElement["getContext"];
 
 const LINES: OpenLine[] = [

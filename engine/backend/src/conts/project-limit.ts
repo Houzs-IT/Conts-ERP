@@ -26,7 +26,6 @@ export const DEFAULT_LIMIT_PCT_BP = 7000;
 
 export type ProjectLimit = {
   ok: true; projectId: number; projectName: string; funding: 'customer' | 'internal';
-  /** The company checks project limits; off, the figures are for reference only. */
   checked: boolean;
   pctBp: number | null; receivedSen: number | null; limitSen: number; usedSen: number; reservedSen: number; leftSen: number;
 };
@@ -34,7 +33,6 @@ export type ProjectLimit = {
 type PvLine = { pv_id: string; project_id: number | null; amount_sen: number; debit_account_code: string; staff_receipt_id?: string | null };
 type Pv = { id: string; status: string; submitted_at: string | null; staff_receipt_id?: string | null };
 
-/** The project's lines on every voucher, with each voucher's state; everyday-expense lines left out. */
 async function projectLines(sb: Db, companyId: number, projectIds: number[]): Promise<{ ok: true; lines: Array<PvLine & { pv: Pv }> } | Fail> {
   const read = await paginateAll<PvLine>((f, t) => sb.from('payment_voucher_lines').select('pv_id, project_id, amount_sen, debit_account_code, staff_receipt_id')
     .eq('company_id', companyId).in('project_id', projectIds).order('pv_id').range(f, t));
@@ -49,8 +47,6 @@ async function projectLines(sb: Db, companyId: number, projectIds: number[]): Pr
   if (accts.error) return { ok: false, error: accts.error.message };
   const pvOf = new Map(((pvs.data ?? []) as Pv[]).map((p) => [p.id, p]));
   const everyday = new Set(((accts.data ?? []) as Array<{ account_code: string; everyday_expense: boolean | null }>).filter((a) => a.everyday_expense === true).map((a) => a.account_code));
-  /* A line paying a staff receipt back (its voucher names the receipt, or it does on a voucher for several) counts once
-     the voucher has posted; until then the receipt itself counts. */
   const receiptCounts = (l: PvLine, pv: Pv) => !!(pv.staff_receipt_id || l.staff_receipt_id) && pv.status !== 'POSTED';
   return {
     ok: true,
@@ -97,11 +93,8 @@ async function claimsOnProject(sb: Db, companyId: number, projectId: number): Pr
     const openRows = ((qs ?? []) as Array<{ id: string; status: string; ap_invoice_id?: string | null }>).filter((q) => q.status === 'SUBMITTED' || q.status === 'PART_PAID');
     const open = openRows.map((q) => q.id);
     if (open.length) {
-      /* Its own vouchers: one for it alone, or one paying several that names it on a line (0330). */
       let pays: Awaited<ReturnType<typeof requestPayments>>;
       try { pays = await requestPayments(sb, open); } catch (e) { return { ok: false, error: (e as Error).message }; }
-      /* A request paid through an AP invoice (chew, 15 Nov 2026) is paid by vouchers made on the Payment voucher page,
-         which name the bill, not the request: they take over from it as its own vouchers do. */
       const billOf = new Map(openRows.filter((q) => !!q.ap_invoice_id).map((q) => [q.id, String(q.ap_invoice_id)]));
       const billIds = [...new Set(billOf.values())];
       const { data: allocs, error: aErr } = billIds.length
@@ -142,10 +135,6 @@ async function claimsOnProject(sb: Db, companyId: number, projectId: number): Pr
 
 type PayRow = { id: string; amount_sen: number; method: string | null };
 
-/** The money of these payment rows that counts as received. A customer payment counts once finance has confirmed it
- *  (its official receipt is FORMAL — SOP 4.2/4.5: 财务核对银行确实收到 → 才算已收，项目额度才增加); a 'converted' row is
- *  money moved in (positive) or out / refunded (negative) and counts as it stands (SOP 4.4: a refund lowers the limit),
- *  as do migration-era 'imported' rows and a customer credit applied (acc/receipts awaitsConfirmation). */
 async function receivedOf(sb: Db, companyId: number, source: 'SOPAY' | 'SIPAY', rows: PayRow[]): Promise<{ ok: true; sen: number } | Fail> {
   const needsConfirm = (p: PayRow) => awaitsConfirmation(p.method, p.amount_sen);
   const conf = await confirmedPaymentIds(sb, companyId, source, rows.filter(needsConfirm).map((p) => String(p.id)));
@@ -153,7 +142,6 @@ async function receivedOf(sb: Db, companyId: number, source: 'SOPAY' | 'SIPAY', 
   return { ok: true, sen: rows.filter((p) => !needsConfirm(p) || conf.ids.has(String(p.id))).reduce((s, p) => s + Number(p.amount_sen ?? 0), 0) };
 }
 
-/** What the customer of a project has paid: the confirmed payments on its sales orders and on their invoices. */
 async function projectReceived(sb: Db, companyId: number, projectId: number): Promise<{ ok: true; sen: number } | Fail> {
   const { data: sos, error } = await sb.from('mfg_sales_orders').select('doc_no, status').eq('company_id', companyId).eq('project_id', projectId);
   if (error) return { ok: false, error: error.message };
@@ -181,7 +169,6 @@ async function projectReceived(sb: Db, companyId: number, projectId: number): Pr
 
 export type LimitSettings = { ok: true; checked: boolean; pctBp: number };
 
-/** The company's limit settings: is the limit checked, and its share of what a customer paid (default 70%). */
 export async function limitSettings(sb: Db, companyId: number): Promise<LimitSettings | Fail> {
   const { data, error } = await sb.from('acc_company_settings').select('project_limit_pct_bp, project_limit_check').eq('company_id', companyId).maybeSingle();
   if (error) return { ok: false, error: error.message };
@@ -189,7 +176,6 @@ export async function limitSettings(sb: Db, companyId: number): Promise<LimitSet
   return { ok: true, checked: st?.project_limit_check !== false, pctBp: st?.project_limit_pct_bp ?? DEFAULT_LIMIT_PCT_BP };
 }
 
-/** A project's limit, used, reserved and left. `exceptPvId`: a voucher left out of the reservation (checking itself). */
 export async function projectLimit(sb: Db, companyId: number, projectId: number, exceptPvId: string | null = null): Promise<ProjectLimit | Fail> {
   const { data: p, error } = await sb.schema('public').from('projects').select('id, name, funding, limit_pct_bp, budget_sen').eq('company_id', companyId).eq('id', projectId).maybeSingle();
   if (error) return { ok: false, error: error.message };
@@ -232,7 +218,6 @@ export async function projectLimit(sb: Db, companyId: number, projectId: number,
 
 export type LimitCheck = { ok: true } | { ok: false; over: Array<{ projectId: number; projectName: string; leftSen: number; overSen: number }> } | Fail;
 
-/** Does this voucher fit every project it pays? Checked when it is submitted and when it is posted at once. */
 export async function checkVoucherLimit(sb: Db, companyId: number, pvId: string): Promise<LimitCheck> {
   /* Paying a staff receipt back moves money already spent and already counted: it is flagged, never refused (SOP 6). */
   const { data: head, error: hErr } = await sb.from('payment_vouchers').select('staff_receipt_id').eq('company_id', companyId).eq('id', pvId).maybeSingle();
@@ -259,9 +244,6 @@ export async function checkVoucherLimit(sb: Db, companyId: number, pvId: string)
   return over.length ? { ok: false, over } : { ok: true };
 }
 
-/** The projects the bills a voucher pays belong to: a purchase invoice through its PO's lines, an AP invoice through its
-    own. `projectId` is the one project when there is exactly one, else null; `projects` lists them all (an AP invoice
-    may be split over projects, chew 11 Nov 2026; so may a PO, chew 16 Dec 2026). */
 export async function projectOfBills(sb: Db, companyId: number, bills: { piIds: string[]; apInvoiceIds: string[] }): Promise<{ ok: true; projectId: number | null; projects: number[] } | { ok: false; error: string }> {
   const projects = new Set<number>();
   if (bills.piIds.length > 0) {
@@ -284,8 +266,6 @@ export async function projectOfBills(sb: Db, companyId: number, bills: { piIds: 
 
 export type BillShare = { sen: number; lines: ProjectShare[] };
 
-/** What each allocation of a voucher pays, with the projects of the bill it settles: an AP invoice's lines (amounts by
-    project), a purchase invoice its PO's projects (what the PO buys for each). In allocation order. */
 export async function billProjectLines(
   sb: Db, companyId: number, allocations: ReadonlyArray<{ pi_id: string | null; ap_invoice_id: string | null; amount_sen: number }>,
 ): Promise<{ ok: true; bills: BillShare[] } | Fail> {
@@ -343,9 +323,6 @@ export function settlementProjects(totalSen: number, bills: ReadonlyArray<BillSh
   return [...parts.filter((p) => p.projectId != null), ...parts.filter((p) => p.projectId == null)];
 }
 
-/** What one purchase invoice was bought for, by project: its PO's, which can buy for several (chew, 16 Dec 2026), else its
-    GRN's. Empty when neither names one, or a read fails (the posting goes ahead without it; booked cost by project is
-    management information). */
 export async function projectsOfPurchaseInvoice(sb: Db, companyId: number, pi: { purchase_order_id?: string | null; grn_id?: string | null }): Promise<ProjectShare[]> {
   if (pi.purchase_order_id) {
     const { shares } = await poProjectShares(sb, companyId, [pi.purchase_order_id]);
@@ -358,9 +335,6 @@ export async function projectsOfPurchaseInvoice(sb: Db, companyId: number, pi: {
   return received == null ? [] : [{ projectId: Number(received), sen: 1 }];
 }
 
-/** The department of a voucher line that names a project (chew 2 Nov 2026; plan 2026-11-02-voucher-line-purpose): a
-    customer's project is Renovation (supply); the company's own project counts to the side it was made for
-    (internal_department: rental for a unit to rent out, supply for the showroom), Renovation when that is not set. */
 export function lineDepartmentOfProject(p: { funding: string | null; internal_department: string | null }): 'rental' | 'supply' {
   return p.funding === 'internal' && p.internal_department === 'rental' ? 'rental' : 'supply';
 }
@@ -390,7 +364,6 @@ export async function resolveVoucherProject(
   return { ok: true, projectId: id, split: false };
 }
 
-/** The refusal of a voucher over a project's limit, in the SOP's words: what is left and by how much it is over. */
 export function overLimitBody(over: Array<{ projectId: number; projectName: string; leftSen: number; overSen: number }>): Record<string, unknown> {
   const o = over[0]!;
   const rm = (sen: number) => (sen / 100).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -400,10 +373,6 @@ export function overLimitBody(over: Array<{ projectId: number; projectName: stri
   };
 }
 
-/** A new project's funding, as the form sends it (SOP 3.4): a customer project (the default), or an internal one —
-    the company's own money — with the department it counts to (rental: a unit to rent out; supply: the showroom) and
-    its budget. An internal Renovation project also names its brand (SOP 1.1; chew 4 Nov 2026): Dream Crafter
-    (RENOVATION) or The Conts (INHOUSE_RENOVATION), stored as its finance_kind; an internal Rental one has none. */
 export function fundingFrom(body: Record<string, unknown>): { ok: true; funding: 'customer' | 'internal'; department: 'rental' | 'supply' | null; budgetSen: number | null; financeKind: 'RENOVATION' | 'INHOUSE_RENOVATION' | null } | { ok: false; error: string } {
   if (body.funding == null || body.funding === 'customer') return { ok: true, funding: 'customer', department: null, budgetSen: null, financeKind: null };
   if (body.funding !== 'internal') return { ok: false, error: 'funding_invalid' };

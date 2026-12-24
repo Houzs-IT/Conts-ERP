@@ -5,7 +5,7 @@ import { requireSession } from '../../_lib/auth';
 import { findEmployee, ensureEmployeeId } from '../../_lib/hr';
 import { hasPayroll, NOT_MIGRATED } from '../../_lib/payroll';
 
-const MANAGE = ['management']; // everyone else needs Full on HR (functions/_lib/access.ts)
+const MANAGE = ['management'];
 const advance = z.object({
   cleanerId: z.string().nullable().default(null),
   technicianId: z.string().nullable().default(null),

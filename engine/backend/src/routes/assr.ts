@@ -45,8 +45,6 @@ import {
 } from "../scm/lib/companyScope";
 import { hasPermission } from "../services/permissions";
 import { subtreeUserIds } from "../services/orgScope";
-/* Row-level case visibility + the creditor strip. Lives in services/ so the
-   PRINT route can apply the SAME rule — see assrVisibility.ts. */
 import {
   assrUnrestricted, assrVisibleUserIds, assrVisibilityPredicateSql,
   assrCaseRowInScope, assrCallerIsScoped, stripCreditorFields, listMyCases,
@@ -64,10 +62,6 @@ import { ASSR_SUB_STATUS_KEYS } from "../scm/shared/assr-sub-statuses";
 import { sendCompletionSurvey } from "../services/assrCompletionSurvey";
 import { parsePageNumber, parsePerPage } from "../lib/page-params";
 
-/* The context the extracted handlers below receive. They are exported so the
-   route tests can drive them directly; the shape is exactly what app.get/post
-   would have passed to an inline handler — including the PATH literal, which is
-   what keeps c.req.param("id") a plain string rather than string | undefined. */
 type HandlerCtx = Context<{ Bindings: Env }, "/:id/cost-suggestion">;
 const app = new Hono<{ Bindings: Env }>();
 
@@ -92,34 +86,6 @@ const enforceCaseScope: MiddlewareHandler<{ Bindings: Env }> = async (c, next) =
 app.use("/:id{[0-9]+}", enforceCaseScope);
 app.use("/:id{[0-9]+}/*", enforceCaseScope);
 
-// ── Company access to Service Cases (owner rule 8, 2026-07;
-//    re-keyed from job title to the COMPANY grant 2026-08-20) ──
-// Service Cases + My Case are granted WITHOUT relying on the configurable
-// permission matrix: whoever is authorised for the company may VIEW cases,
-// CREATE cases, and see the status of cases they handled. Their DATA is still
-// narrowed by assrVisibilityPredicateSql — this gate only decides who gets
-// THROUGH the route, not which rows they see.
-//
-// WHAT CHANGED AND WHY. The middle term used to be `isSalesUser(user)`: a
-// `/^sales/i` test on `position_name` plus a "sales" substring on
-// `department_name`. The owner ruled that out on 2026-08-20 —
-// "有 Houzs 这家公司的授权 就好（不看职称）" / "我们不 control Agent，可是我们
-// control Company." A job TITLE is owner-editable free text that nobody
-// re-checks against this gate, so a rename or a department move silently
-// revoked Service Cases from people who still had the job. The company grant is
-// provisioned deliberately, in one place, by someone who meant to.
-//
-// `canAccessServiceCases` passes when the caller holds ANY of the given
-// permissions (the legacy path — unchanged for existing ASSR staff), OR holds
-// ANY company grant, OR is a director (Owner/IT `*`, Super Admin, Sales
-// Director, Finance Manager). It is applied ONLY to the read + create endpoints
-// — NOT to write / manage / approve / delete, which keep their original
-// `requirePermission` gate so this never widens mutation access.
-//
-// Takes the context, not just the user, because a company grant is resolved per
-// REQUEST by companyContext. Required, never optional: a gate that silently
-// keeps its old answer when a caller forgets to pass the context is the
-// optional-param-noop bug class at the top of BUG-HISTORY.md.
 export function canAccessServiceCases(
   c: CompanyScopeCtx,
   user: AuthUser | null | undefined,
@@ -160,7 +126,7 @@ export function canAccessServiceCases(
  */
 export function holdsAnyCompanyGrant(c: CompanyScopeCtx): boolean {
   const allowed = allowedCompanyIds(c);
-  if (allowed === undefined) return true; // unresolved -> legacy single-company
+  if (allowed === undefined) return true;
   return allowed.length > 0;
 }
 
@@ -183,15 +149,12 @@ export function holdsAnyCompanyGrant(c: CompanyScopeCtx): boolean {
  */
 export function holdsHouzsCompanyGrant(c: CompanyScopeCtx): boolean {
   const allowed = allowedCompanyIds(c);
-  if (allowed === undefined) return true; // unresolved -> legacy single-company
+  if (allowed === undefined) return true;
   const houzs = houzsCompanyId(c);
   if (houzs === undefined) return false;
   return allowed.includes(houzs);
 }
 
-/** Route gate that admits the service_cases permission holder OR a HOUZS company
- *  grantee OR a director (see canAccessServiceCases). `perms` defaults to the
- *  read key. */
 function requireServiceCaseAccess(
   perms: string[] = ["service_cases.read"],
 ): MiddlewareHandler<{ Bindings: Env }> {
@@ -205,28 +168,6 @@ function requireServiceCaseAccess(
   };
 }
 
-// ── Multi-company (cross-company module) ──────────────────────
-// Decision trail: 2026-07-16 ASSR shipped HOUZS-only ("Service pricing CANNOT
-// merge") → 2026-07-19 owner: "Assr 是兩個公司的" (reads widened for office /
-// directors) → 2026-07-20 owner: 2990 raises Service Cases on the merged
-// platform too, and Service Cases now follow the caller's GRANTED companies
-// like the rest of the SCM portal — no ASSR-specific role pin. A rank-and-file
-// rep sees ONLY their own company (a HOUZS rep's grant is {HOUZS}; a future
-// 2990 rep's is {2990}); managers / office / directors granted both see the
-// combined HOUZS+2990 queue. Every reader scopes to allowedCompanyIds, every
-// creator stamps the switcher's active company, and an SO-attached case takes
-// the SO's OWN company (createAssrCase override). Verified safe on the flip
-// from the old HOUZS pin (2026-07-20): all 77 active staff carry explicit
-// user_companies grants and every both-company grantee is already office /
-// director, so no rank-and-file rep's scope changes today. The helpers return
-// "" / [] / undefined when the companies master is unresolved (pre-migration /
-// D1 test mirror / cold-start), so legacy single-company SQL runs unchanged.
-//
-/* Exported for backend/tests/assrCompanyScope.test.ts AND for routes/search.ts,
-   which kept its own copy and drifted — global search and /api/assr answered the
-   same rep differently. Takes CompanyScopeCtx, not Context<any>: all it needs is
-   a `get`, and demanding a whole Hono Context is what pushes a caller into
-   re-implementing it locally. */
 export function assrCompanySql(c: CompanyScopeCtx, col = "company_id"): string {
   return allowedCompaniesSql(c, col);
 }
@@ -236,31 +177,10 @@ export function assrCompanySql(c: CompanyScopeCtx, col = "company_id"): string {
 function assrCompanyIds(c: Context<any>): number[] | undefined {
   return allowedCompanyIds(c);
 }
-// CREATE stamp resolver (owner 2026-07-20 — 2990 runs Service Cases here).
-// Every creator raises a case for the company their top-bar switcher sits on,
-// falling back to HOUZS when no active company resolves (single-company legacy
-// / cold-start). When the case's doc_no resolves to a local scm SO,
-// createAssrCase overrides this with the SO's own company. Exported for
-// backend/tests/assrCompanyScope.test.ts.
 export function assrCreateCompanyId(c: Context<any>): number | undefined {
   return activeCompanyId(c) ?? houzsCompanyId(c);
 }
 
-// ` AND (...)` wrapper around THE row-visibility rule, for the AGGREGATE
-// endpoints (/summary, /metrics, /by-creditor, /metrics/drill, /logistics/all),
-// which build their WHERE by interpolation. The rule itself is
-// assrVisibilityPredicateSql (services/assrVisibility.ts) — the same string the
-// paginated list and the CSV export splice in through pushVisibilityScope, and
-// the same one the detail / print row check asks the database. ONE rule, ONE
-// home: this used to be a hand-maintained TWIN of pushVisibilityScope, and a
-// drift between them is what `fix/assr-aggregate-scope` had to close when the
-// list and its own totals disagreed.
-//
-// `binds` is now always EMPTY — every id is inlined after re-validation, so
-// there is nothing positional left to get wrong. The field is kept because the
-// aggregate handlers splice it into their own bind arrays at the position the
-// fragment appears; spreading an empty array there is a no-op and removing it
-// would touch every one of those call sites for no behaviour change.
 function assrVisibilitySql(
   ids: number[] | undefined,
   prefix: string,
@@ -270,17 +190,11 @@ function assrVisibilitySql(
   return { sql: ` AND (${pred})`, binds: [] };
 }
 
-/** The row-level scope for the aggregate endpoints, resolved once per request.
- *  Returns a builder because the same scope has to be rendered against several
- *  table aliases within one handler. */
 async function assrVisibilityScope(c: {
   get(key: "user"): unknown;
   env: Env;
 }): Promise<(prefix?: string) => { sql: string; binds: string[] }> {
   const ids = await assrVisibleUserIds(c);
-  // "assr_cases." — not "" — for an unaliased `FROM assr_cases`: the rule
-  // references doc_no inside a subquery-bearing expression and an unqualified
-  // column there is ambiguous. See assrVisibilityPredicateSql.
   return (prefix = "c.") => assrVisibilitySql(ids, prefix);
 }
 
@@ -304,10 +218,7 @@ async function caseInCallerScope(
   caseId: number,
 ): Promise<boolean> {
   const visibleIds = await assrVisibleUserIds(c);
-  // Every caller passes a full Hono Context; the structural param type above is
-  // just the minimal shape this fn reads. assrCompanyIds wants the real Context.
   const allowedCo = assrCompanyIds(c as Context<any>);
-  // Fully unrestricted on BOTH dimensions — no read needed.
   if (visibleIds === undefined && allowedCo === undefined) return true;
   const row = await c.env.DB.prepare(
     `SELECT id, created_by, assigned_to, assigned_to_2, doc_no, company_id FROM assr_cases WHERE id = ?`,
@@ -323,16 +234,9 @@ async function caseInCallerScope(
     const caseCo = Number(row.company_id ?? NaN);
     if (Number.isFinite(caseCo) && !allowedCo.includes(caseCo)) return false;
   }
-  if (visibleIds === undefined) return true; // unrestricted visibility tier
+  if (visibleIds === undefined) return true;
   return assrCaseRowInScope(c as Context<any>, row);
 }
-
-// ── Module-level settings (default assignees) ─────────────────
-//
-// Stored in `system_settings` under keys `assr_default_assignee_id`
-// (primary) and `assr_default_assignee2_id` (co-assignee — the desk
-// is run by two people). Read on each create_case call so changes
-// take effect immediately without a deploy.
 
 const DEFAULT_ASSIGNEE_KEYS = {
   default_assignee_id: "assr_default_assignee_id",
@@ -370,7 +274,7 @@ app.put("/settings", requirePageAccess("service_cases.settings", "full"), async 
     default_assignee2_id?: number | null;
   }>();
   for (const [field, key] of Object.entries(DEFAULT_ASSIGNEE_KEYS)) {
-    if (!(field in body)) continue; // untouched fields stay as-is
+    if (!(field in body)) continue;
     const id = body[field as keyof typeof DEFAULT_ASSIGNEE_KEYS];
     if (id === null || id === undefined) {
       await c.env.DB.prepare(`DELETE FROM system_settings WHERE key = ?`).bind(key).run();
@@ -378,7 +282,6 @@ app.put("/settings", requirePageAccess("service_cases.settings", "full"), async 
       if (typeof id !== "number" || isNaN(id)) {
         return c.json({ error: `${field} must be a number or null` }, 400);
       }
-      // INSERT OR REPLACE so we don't care whether the row exists yet.
       await c.env.DB.prepare(
         `INSERT INTO system_settings (key, value) VALUES (?, ?)
            ON CONFLICT(key) DO UPDATE SET value = excluded.value`
@@ -390,22 +293,11 @@ app.put("/settings", requirePageAccess("service_cases.settings", "full"), async 
   return c.json({ ok: true });
 });
 
-// ── Lookups (mig 065) ─────────────────────────────────────────
-//
-// Per-module pickers maintained from Service Maintenance. Same
-// shape across the four kinds — slug + name + sort_order + active —
-// so one set of routes handles them all via a `kind` path param.
-// Slugs are stable values; names are display labels admins can
-// rename without breaking historical case data.
-
 const LOOKUP_TABLES = {
   "issue-categories": "assr_issue_categories",
   "resolution-methods": "assr_resolution_methods",
   "priorities": "assr_priorities",
   "ncr-categories": "assr_ncr_categories",
-  // Mig 0112 — mirrors AutoCount's item groups; seeded with the common
-  // furniture groups, admin-maintained until the AutoCount reconnect
-  // back-fills the authoritative list.
   "product-categories": "assr_product_categories",
 } as const;
 type LookupKind = keyof typeof LOOKUP_TABLES;
@@ -420,9 +312,6 @@ app.get("/lookups/:kind", requireServiceCaseAccess(), async (c) => {
   const table = lookupTable(kind);
   if (!table) return c.json({ error: "Unknown lookup kind" }, 400);
   const includeInactive = c.req.query("include_inactive") === "1";
-  // priorities surface sla_hours so the manager UI can edit it; the
-  // other three only have the common columns. Casting to ANY at the
-  // bind layer because column shape varies.
   const slaCol = kind === "priorities" ? ", sla_hours" : "";
   const rows = await c.env.DB.prepare(
     `SELECT id, slug, name, sort_order, active${slaCol}
@@ -445,9 +334,6 @@ app.post("/lookups/:kind", requirePageAccess("service_cases.settings", "full"), 
   }>();
   const name = (body.name ?? "").trim();
   if (!name) return c.json({ error: "name required" }, 400);
-  // Auto-slug when not provided. Lowercased, spaces → underscores,
-  // strip anything that isn't alnum/underscore. Manual override is
-  // accepted to keep historical slugs stable.
   const slug = (
     body.slug?.trim() ||
     name.toLowerCase().replace(/\s+/g, "_").replace(/[^a-z0-9_]/g, "")
@@ -509,9 +395,6 @@ app.patch("/lookups/:kind/:id", requirePageAccess("service_cases.settings", "ful
   return c.json({ ok: true });
 });
 
-// Bulk reorder. Same shape as the project bulk-reorder endpoints:
-// `{ ids: [...] }` in the new display order; sort_order is rewritten
-// in steps of 10 so future inserts can slot between rows.
 app.put("/lookups/:kind/reorder", requirePageAccess("service_cases.settings", "full"), async (c) => {
   const kind = c.req.param("kind");
   const table = lookupTable(kind);
@@ -537,23 +420,11 @@ app.delete("/lookups/:kind/:id", requirePageAccess("service_cases.settings", "fu
   if (!table) return c.json({ error: "Unknown lookup kind" }, 400);
   const id = parseInt(c.req.param("id"), 10);
   if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
-  // Soft-delete only — historical case rows still hold the slug as
-  // their `priority` / `resolution_method` / etc., and we don't want
-  // to break filters retroactively. `active = 0` just hides from the
-  // picker.
   await c.env.DB.prepare(`UPDATE ${table} SET active = 0 WHERE id = ?`)
     .bind(id)
     .run();
   return c.json({ ok: true });
 });
-
-// ── Cost auto-fill suggestion ─────────────────────────────────
-//
-// Looks up the case's item_code in (a) the linked sales order's lines,
-// and (b) the linked purchase order's lines. Returns the unit-price ×
-// qty for each side so the frontend can offer to populate
-// customer_amount and po_amount in one click. The user can still edit
-// after — this is a suggestion, not a write.
 
 export const assrCostSuggestionHandler = async (c: HandlerCtx) => {
   const id = parseInt(c.req.param("id"), 10);
@@ -565,11 +436,6 @@ export const assrCostSuggestionHandler = async (c: HandlerCtx) => {
     .bind(id)
     .first<{ doc_no: string | null; po_no: string | null; item_code: string | null }>();
   if (!caseRow) return c.json({ error: "Not found" }, 404);
-  /* Go-live review #11 — this sub-panel used requirePermission("service_cases.
-     read"), 403-ing a Sales viewer who legitimately opened this case. Gate on
-     requireServiceCaseAccess (admits Sales / director) + the SAME case-in-scope
-     check the detail GET performs, so a scoped viewer of THIS case can load the
-     panel while an out-of-scope case still answers 404. */
   if (!(await caseInCallerScope(c, id))) return c.json({ error: "Not found" }, 404);
 
   const itemCode = (caseRow.item_code || "").trim();
@@ -582,8 +448,6 @@ export const assrCostSuggestionHandler = async (c: HandlerCtx) => {
     });
   }
 
-  // ── Sales order lookup (revenue side) ──────────────────────────
-  // SO line detail isn't cached in D1; fetch live from AutoCount.
   let customerAmount: number | null = null;
   let soSource: { doc_no: string; unit_price: number; qty: number } | null = null;
   if (caseRow.doc_no) {
@@ -603,16 +467,9 @@ export const assrCostSuggestionHandler = async (c: HandlerCtx) => {
     }
   }
 
-  // ── Purchase order lookup (supplier cost side) ─────────────────
   let poAmount: number | null = null;
   let poSource: { doc_no: string; unit_price: number; qty: number } | null = null;
   if (caseRow.po_no) {
-    // PO line table is purchase_orders (one row per outstanding line),
-    // keyed by (doc_no, item_code). Pull the matching line.
-    // The PO line table stores `original_qty` (the full line quantity at
-    // doc creation, added in migration 030) and `remaining_qty` (still
-    // outstanding). Earlier code referenced `ordered_qty`, which never
-    // existed and crashed auto-fill with a SQLite "no such column" error.
     const poRow = await c.env.DB.prepare(
       `SELECT remaining_qty AS qty,
               original_qty  AS ord_qty,
@@ -638,20 +495,10 @@ export const assrCostSuggestionHandler = async (c: HandlerCtx) => {
 };
 app.get("/:id/cost-suggestion", requireServiceCaseAccess(), assrCostSuggestionHandler);
 
-// ── Summary ───────────────────────────────────────────────────
-
 app.get("/summary", requireAnyAccess(["service_cases.metrics"], ["service_cases.read"]), async (c) => {
-  // Accept the same period filter the /metrics endpoint takes so the
-  // ServiceMetrics dashboard can share one dropdown. The pulse row
-  // (Pending Review / Aging / Breach) and Stage Funnel below now narrow
-  // to cases whose complaint / creation date falls inside the window —
-  // previously they were always "real-time across all data" and so
-  // looked frozen as the user switched periods.
   const sinceDays = Math.min(730, Math.max(1, parseInt(c.req.query("since_days") || "90", 10) || 90));
   const periodAnd =
     `AND COALESCE(c.complained_date, c.created_at) >= date('now', '-${sinceDays} days')`;
-  // Allowed-companies predicates ("" when unresolved) — one per table alias
-  // used below.
   const coC = assrCompanySql(c, "c.company_id");
   const coBare = assrCompanySql(c);
   // Row-level visibility, the SAME scope the list applies. Without it every
@@ -662,13 +509,6 @@ app.get("/summary", requireAnyAccess(["service_cases.metrics"], ["service_cases.
   const visC = vis("c.");
   const visBare = vis("assr_cases.");
 
-  // These 13 aggregates are independent of one another and depend only on the
-  // predicates resolved above, so they run as ONE concurrent wave instead of 13
-  // serial round trips. They share a Postgres client either way (routes/search.ts
-  // and routes/finance.ts do the same over env.DB), so this only removes
-  // round-trip latency — every statement is byte-identical to its serial form.
-  // Measured serially at ~219ms, the slower half of the Service Cases page load
-  // (docs/modules/service-case.md section 5, which prescribes exactly this fix).
   const [
     totals,
     active,
@@ -690,11 +530,6 @@ app.get("/summary", requireAnyAccess(["service_cases.metrics"], ["service_cases.
       .bind(...visBare.binds)
       .first<{ total: number }>(),
 
-    // Active backlog: cases still in progress (not completed) and not
-    // archived — "how many cases are open right now". Deliberately NOT
-    // period-filtered: the Overview KPI reflects the live workload, not a
-    // rolling window. 'completed' is the only terminal stage (same
-    // definition the breach / aging queries use).
     c.env.DB.prepare(
       `SELECT COUNT(*) as count FROM assr_cases
       WHERE ${assrOpenStageSql()} AND archived_at IS NULL${coBare}${visBare.sql}`
@@ -722,9 +557,6 @@ app.get("/summary", requireAnyAccess(["service_cases.metrics"], ["service_cases.
       .bind(...visBare.binds)
       .all(),
 
-    // Group by issue_category. The intake form now captures this on
-    // every new case (replacing the older service_category-driven flow),
-    // so this gives dispatchers a live view of what's coming in.
     c.env.DB.prepare(
       `SELECT issue_category as name, COUNT(*) as count FROM assr_cases
      WHERE issue_category IS NOT NULL${coBare}${visBare.sql}
@@ -741,7 +573,6 @@ app.get("/summary", requireAnyAccess(["service_cases.metrics"], ["service_cases.
       .bind(...visBare.binds)
       .first<{ count: number }>(),
 
-    // Aging: cases still open that have been in their current stage >3 days
     c.env.DB.prepare(
       `SELECT COUNT(*) as count
        FROM assr_cases c
@@ -761,12 +592,6 @@ app.get("/summary", requireAnyAccess(["service_cases.metrics"], ["service_cases.
       .bind(...visC.binds)
       .first<{ count: number }>(),
 
-    // SLA breach: open cases whose CURRENT stage has crossed 100% of its
-    // snapshotted per-stage target. Uses the SAME stage-level definition as
-    // the Stage Funnel below (assr_stage_history.target_days + entered_at)
-    // so the KPI tile and the funnel's breach totals reconcile. Previously
-    // this used case-level deadline_at, which diverged from the funnel and
-    // showed a different number on the same page.
     c.env.DB.prepare(
       `SELECT COUNT(*) as count
        FROM assr_cases c
@@ -781,7 +606,6 @@ app.get("/summary", requireAnyAccess(["service_cases.metrics"], ["service_cases.
       .bind(...visC.binds)
       .first<{ count: number }>(),
 
-    // v3.1 — Pending Review tile
     c.env.DB.prepare(
       `SELECT COUNT(*) as count FROM assr_cases c
       WHERE c.stage = 'pending_review' AND c.archived_at IS NULL
@@ -790,12 +614,6 @@ app.get("/summary", requireAnyAccess(["service_cases.metrics"], ["service_cases.
       .bind(...visC.binds)
       .first<{ count: number }>(),
 
-    // v3.1 — Avg end-to-end lead time (days), completed cases only.
-    // Filter out rows where closed_at < created_at — legacy data has
-    // some rows with a closed_at predating the case created_at (likely
-    // imported from AutoCount with a different timestamp source), and
-    // including them produces a wildly negative average. Window now
-    // honours the dashboard's since_days instead of the old hardcoded 90d.
     c.env.DB.prepare(
       `SELECT AVG(julianday(closed_at) - julianday(created_at)) AS avg_days
        FROM assr_cases
@@ -808,13 +626,6 @@ app.get("/summary", requireAnyAccess(["service_cases.metrics"], ["service_cases.
       .bind(...visBare.binds)
       .first<{ avg_days: number | null }>(),
 
-    // v3.1 — Stage funnel: count by 9-stage enum, in canonical order,
-    // with breach-aware fill colour (% of cases in this stage that have
-    // crossed 100% of their snapshotted target). sub_return (Nico
-    // 2026-08-22) counts the supplier bucket's RETURN leg so the funnel
-    // card reads "X await pickup · Y await return" for supplier chasing.
-    // (No -- comments inside prepared SQL: a quote in one breaks the
-    // d1-compat placeholder scan — the 2026-08-11 prod outage.)
     c.env.DB.prepare(
       `SELECT c.stage AS stage,
             COUNT(*) AS total,
@@ -834,7 +645,6 @@ app.get("/summary", requireAnyAccess(["service_cases.metrics"], ["service_cases.
       .bind(...visC.binds)
       .all<{ stage: string; total: number; breached: number; sub_return: number; sub_customer: number }>(),
 
-    // v3.1 — CSAT 13-week rolling trend (weekly average ratings)
     c.env.DB.prepare(
       `SELECT strftime('%Y-W%W', closed_at) AS week,
             AVG(satisfaction_rating) AS avg_rating,
@@ -860,15 +670,12 @@ app.get("/summary", requireAnyAccess(["service_cases.metrics"], ["service_cases.
     recent_30d: recent?.count || 0,
     aging_count: aging?.count || 0,
     breach_count: breach?.count || 0,
-    // v3.1 enrichments
     pending_review_count: pendingReview?.count || 0,
     avg_e2e_days: avgE2E?.avg_days != null ? Number(Number(avgE2E.avg_days).toFixed(1)) : null,
     stage_funnel: funnel.results ?? [],
     csat_trend: csatTrend.results ?? [],
   });
 });
-
-// ── List ──────────────────────────────────────────────────────
 
 app.get("/", requireServiceCaseAccess(), async (c) => {
   const assignedToParam = c.req.query("assigned_to");
@@ -886,8 +693,6 @@ app.get("/", requireServiceCaseAccess(), async (c) => {
     include_archived: c.req.query("include_archived") === "1",
     archived_only: c.req.query("archived_only") === "1",
     exclude_stage: c.req.query("exclude_stage") || undefined,
-    // Calendar month-window bound (perf/servicecase-board-calendar-bound).
-    // Additive: absent from/to leaves the query unbounded (List view et al).
     from: c.req.query("from") || undefined,
     to: c.req.query("to") || undefined,
     date_field: c.req.query("date_field") === "deadline" ? "deadline" : "reported",
@@ -902,9 +707,6 @@ app.get("/", requireServiceCaseAccess(), async (c) => {
   return c.json(result);
 });
 
-// Manually re-run the item → creditor lookup for a single case.
-// Useful for backfilling existing cases whose creditor_code is null
-// (e.g. cases created before the auto-resolve hook shipped).
 app.post("/:id/resolve-creditor", requirePermission("service_cases.manage"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
   if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
@@ -930,33 +732,19 @@ app.post("/:id/resolve-creditor", requirePermission("service_cases.manage"), asy
         : `${row.item_code} has no MainSupplier in AutoCount`,
     });
   } catch {
-    // Plain-language rule: never surface raw exception text to the user.
     return c.json({ error: "Couldn't reach AutoCount to resolve the supplier. Try again shortly." }, 502);
   }
 });
 
-// Manual AutoCount DO-mirror refresh. The daily 02:00 cron does this
-// unattended; this path exists for the first backfill right after deploy
-// and for "the DO I just cut isn't showing yet" moments. Incremental via
-// getSince where the middleware supports it; otherwise streams the full
-// ~70 MB dump, so expect a few seconds.
 app.post("/sync-delivery-orders", requirePermission("service_cases.manage"), async (c) => {
   try {
     const { runDoMirrorSync } = await import("../services/doMirror");
     const r = await runDoMirrorSync(c.env, "MANUAL");
     return c.json(r);
   } catch {
-    // Plain-language rule: never surface raw exception text to the user.
     return c.json({ error: "Couldn't reach AutoCount to refresh delivery orders. Try again shortly." }, 502);
   }
 });
-
-// ── Creditor search / manual assignment ──────────────────────
-// AutoCount's creditor sync is partial and many items carry no
-// MainSupplier, so staff can search the local creditors mirror and
-// hand-link a supplier — or register one AutoCount doesn't have yet
-// (type='MANUAL'). Hand-picked links set creditor_source='manual' so
-// auto-resolution leaves them alone.
 
 app.get("/creditors/search", requireServiceCaseAccess(), async (c) => {
   const q = (c.req.query("q") || "").trim().toLowerCase();
@@ -1012,10 +800,6 @@ app.post("/creditors/create", requirePermission("service_cases.write"), async (c
     `INSERT INTO creditors (creditor_code, company_name, phone1, email, type, type_description, updated_at)
      VALUES (?, ?, ?, ?, 'MANUAL', 'Added manually from Service Cases', datetime('now'))`
   )
-    // phone1 is stored E.164 like every other creditor phone written through
-    // the SCM supplier routes; this "add supplier from a Service Case" path was
-    // the one creditor writer that only trimmed, so it seeded rows the supplier
-    // screens then displayed in a different format from their neighbours.
     .bind(code, name, normalizePhone(body.phone), (body.email || "").trim() || null)
     .run();
 
@@ -1033,11 +817,6 @@ app.post("/:id{[0-9]+}/set-creditor", requirePermission("service_cases.write"), 
   return c.json({ ok: true, creditor_code: code, creditor_name: res.creditor_name });
 });
 
-// ── Cases grouped by creditor ────────────────────────────────
-// Feeds the "By Creditor" tab. One row per creditor_code with open /
-// closed / breached counts, joined to the creditors mirror for the
-// display name. Null creditor_code (unresolved) rolls up into a
-// separate `unassigned` bucket so the caller can surface it.
 app.get("/by-creditor", requirePermission("service_cases.read"), async (c) => {
   const search = (c.req.query("search") || "").trim();
   const like = search ? `%${search}%` : null;
@@ -1066,8 +845,6 @@ app.get("/by-creditor", requirePermission("service_cases.read"), async (c) => {
       GROUP BY c.creditor_code
       ORDER BY total DESC, creditor_name ASC`
   );
-  // Binds are positional and the visibility fragment sits BEFORE the search
-  // clause in the SQL above, so its binds must lead here too.
   const rows = like
     ? await rowsQ.bind(...visC.binds, like, like).all()
     : await rowsQ.bind(...visC.binds).all();
@@ -1089,13 +866,6 @@ app.get("/by-creditor", requirePermission("service_cases.read"), async (c) => {
     },
   });
 });
-
-// ── Bulk actions ──────────────────────────────────────────────
-// Operate on a list of case IDs in one request. Each item is best-effort:
-// failures are collected per-id rather than aborting the batch, so a stale
-// row in the selection (e.g. someone else just archived it) doesn't kill
-// the rest. Returns counts + per-id errors so the UI can show a useful
-// summary toast.
 
 async function bulkRun(
   ids: number[],
@@ -1166,8 +936,6 @@ app.post("/bulk/assign", requirePermission("service_cases.manage"), async (c) =>
   // company-scope: scoped by string-built SQL the checker cannot see — :1116 takes assrCompanySql (allowedCompaniesSql, the caller's granted companies) and :1119 applies it to the UPDATE itself. Out of scope moves no row, and :1123 stops rather than log an assignment that did not happen. Verified 2026-08-19.
   const userId = (c as any).get?.("userId") ?? null;
   const body = await c.req.json<{ ids?: number[]; assigned_to?: number | null }>();
-  // De-dupe: a repeated id would assign + notify the SAME case twice, posting
-  // two identical "reassigned" cards (owner 2026-07-20).
   const ids = [...new Set((body.ids || []).filter((n) => Number.isInteger(n)))];
   if (!ids.length) return c.json({ error: "ids[] required" }, 400);
   const assigneeId = body.assigned_to ?? null;
@@ -1178,8 +946,6 @@ app.post("/bulk/assign", requirePermission("service_cases.manage"), async (c) =>
     )
       .bind(assigneeId, id)
       .run();
-    /* Out of scope -> no row moved. Stop rather than log an assignment that did
-       not happen; bulkRun collects the throw as this id's per-item error. */
     if (!res.meta.changes) throw new Error("Not found");
     await c.env.DB.prepare(
       `INSERT INTO assr_activity (assr_id, action, from_value, to_value, note, user_id)
@@ -1187,9 +953,6 @@ app.post("/bulk/assign", requirePermission("service_cases.manage"), async (c) =>
     )
       .bind(id, String(assigneeId ?? ""), userId)
       .run();
-    // Same responsible-change notice as the single PATCH (owner 2026-07-15):
-    // tell the new assignee + their upline. Only on assignment TO someone
-    // (un-assign has nobody new to notify). Best-effort — never throws.
     if (assigneeId != null) {
       const row = await c.env.DB.prepare(
         `SELECT assr_no, customer_name FROM assr_cases WHERE id = ?`,
@@ -1206,11 +969,6 @@ app.post("/bulk/assign", requirePermission("service_cases.manage"), async (c) =>
   });
   return c.json(result);
 });
-
-// ── CSV export ────────────────────────────────────────────────
-// Returns the full filtered case list (capped at 10k rows) as CSV.
-// Honors the same filters as the list endpoint so "what you see is
-// what you export" matches the table.
 
 app.get("/export.csv", requireServiceCaseAccess(), async (c) => {
   const csvVisibleIds = await assrVisibleUserIds(c);
@@ -1253,8 +1011,6 @@ app.get("/export.csv", requireServiceCaseAccess(), async (c) => {
   const lines = [headers.join(",")];
   for (const r of rows as any[]) {
     if (csvVisibleIds !== undefined) stripCreditorFields(r);
-    // Hand-entered DO wins; the live SCM merge (do_numbers) fills the rest —
-    // same precedence as the list's DO No column.
     r.delivery_order = r.delivery_order || r.do_numbers || null;
     lines.push(fields.map((f) => esc(f === "po_amount" && r[f] != null && Number.isFinite(Number(r[f])) ? Number(r[f]).toFixed(2) : r[f])).join(","));
   }
@@ -1268,33 +1024,12 @@ app.get("/export.csv", requireServiceCaseAccess(), async (c) => {
   });
 });
 
-// ── SO item lookup ────────────────────────────────────────────
-
 app.get("/lookup-items/:docNo", requireServiceCaseAccess(), async (c) => {
   const docNo = c.req.param("docNo");
   const items = await lookupSOItems(c.env, docNo);
   return c.json({ items });
 });
 
-// ── SO search (typeahead for create-case intake) ──────────────
-// Returns up to 20 SO candidates matched by partial DocNo, reference
-// number, customer name, or — SCM arm only — the linked AutoCount
-// DocNo (case-insensitive).
-//
-// Company reach mirrors the ASSR read rule (assrCompanySql): every caller
-// searches across their GRANTED companies — a rank-and-file rep sees only their
-// own company's SOs, while managers / office / directors granted both see the
-// combined HOUZS + 2990 set (2990 orders became attachable with the owner's
-// 2026-07-20 "2990 加 service case"). Two sources, merged:
-//   (1) public.sales_orders — the Houzs AutoCount mirror (no company_id; Houzs
-//       only). Unchanged legacy behaviour.
-//   (2) scm.mfg_sales_orders — the SCM-native SO table carrying both companies'
-//       orders, filtered by assrCompanySql. This adds the 2990 orders (for the
-//       cross-company portal) and Houzs SCM SOs that never reached the mirror.
-// Deduped by doc_no (prefer the SCM row — it carries a company tag), newest
-// first, capped at 20.
-// Renovation mode (projects_mode = 'renovation'): the New Service Case form looks up a PROJECT, not an SO
-// (owner, 15 Oct 2026). Bodies in routes/renovationServiceCases.ts.
 app.get("/renovation/context", requireServiceCaseAccess(), (c) => renovationCaseContextRoute(c));
 app.get("/renovation/projects", requireServiceCaseAccess(), (c) => renovationCaseProjectsRoute(c));
 
@@ -1334,13 +1069,7 @@ app.get("/search-so", requireServiceCaseAccess(), async (c) => {
         .all()
     : { results: [] as Array<Record<string, unknown>> };
 
-  // (2) SCM-native SOs. assrCompanySql pins rank-and-file SALES to HOUZS
-  // (inlining the validated int id, or "" when unresolved -> degrades to all
-  // rows, same as legacy single-company); office/backend/directors get their
-  // allowed set. This is the fix that stops 2990 orders leaking into the
-  // service-case SO picker for a both-company SALES user.
   const coFilter = assrCompanySql(c, "so.company_id");
-  // Migrated/写回 orders keep their AutoCount number in linked_ac_docno (doc_no is the ERP one); customers quote it.
   const scmRows = await c.env.DB.prepare(
     `SELECT so.doc_no, so.ref, so.debtor_name, so.phone,
             so.so_date AS doc_date, so.agent AS sales_agent, co.code AS company_code
@@ -1357,8 +1086,6 @@ app.get("/search-so", requireServiceCaseAccess(), async (c) => {
     .bind(pattern, pattern, pattern, pattern)
     .all();
 
-  // Merge: SCM rows first so a doc_no present in both keeps the company-tagged
-  // SCM row; dedupe by doc_no; newest doc_date first; cap 20.
   const seen = new Set<string>();
   const merged = [
     ...((scmRows.results ?? []) as Array<Record<string, unknown>>),
@@ -1439,17 +1166,6 @@ app.get("/so-cases/:docNo", requireServiceCaseAccess(), async (c) => {
   return c.json({ cases: rows.results ?? [] });
 });
 
-// ── Manual single-SO backfill into the local mirror ───────────
-// The cron pull is incremental (getSince) AND content-filtered by the
-// AutoCount middleware, so a doc can be absent from `sales_orders` even
-// though it exists in AutoCount — e.g. one modified during a sync outage
-// that never re-surfaced in an incremental batch (SO-011902 was one such
-// gap: KL/WEST, passes routeRegion, filter-fields identical to synced
-// neighbours). This fetches the doc directly via getSingle — which
-// bypasses the getSince content filter — and upserts it through the SAME
-// routeRegion path the cron uses, so the re-match typeahead can find it.
-// Gated at service_cases.write: the same permission that PATCH (where the
-// SO-No re-match lives) already requires.
 app.post("/resync-so/:docNo", requirePermission("service_cases.write"), async (c) => {
   const docNo = (c.req.param("docNo") ?? "").trim();
   if (!docNo) return c.json({ error: "docNo required" }, 400);
@@ -1465,9 +1181,6 @@ app.post("/resync-so/:docNo", requirePermission("service_cases.write"), async (c
   }
   if (!so) return c.json({ error: "SO not found in AutoCount", docNo }, 404);
 
-  // Same skip rule the cron applies — an SO that doesn't route to a known
-  // region is intentionally not mirrored, so report that explicitly rather
-  // than silently dropping it.
   const region = routeRegion(so);
   if (!region) {
     return c.json(
@@ -1496,24 +1209,12 @@ app.post("/resync-so/:docNo", requirePermission("service_cases.write"), async (c
   return c.json({ ok: true, region, mirrored: row });
 });
 
-// ── My Cases (sales-side portal) ──────────────────────────────
-// A case is YOURS if you RAISED it (created_by, self + downline BY ID — owner
-// ruling 2026-08-21: submitting is claiming) OR if the legacy free-text
-// `sales_agent` names someone in your reporting subtree. THE RULE and the
-// measurement that says both arms have to stay live in
-// services/assrVisibility.ts `myCasesPredicateSql` — this handler only resolves
-// the per-REQUEST company predicate, which is the one thing a service cannot.
 app.get("/my-cases", requireServiceCaseAccess(), requirePageAccessOrSalesView("service_cases.my_cases"), async (c) => {
   const userId = (c as any).get?.("userId") ?? 0;
   if (!userId) return c.json({ cases: [] });
   return c.json(await listMyCases(c.env, Number(userId), assrCompanySql(c)));
 });
 
-// ── Sales comment ─────────────────────────────────────────────
-// Sales rep posts a comment on a case they own (matched by
-// sales_agent). Lands in assr_activity with source_channel=
-// 'sales_portal' so the timeline distinguishes it from staff /
-// customer / supplier notes.
 app.post("/:id{[0-9]+}/sales-comment", requireServiceCaseAccess(), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
   if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
@@ -1535,11 +1236,6 @@ app.post("/:id{[0-9]+}/sales-comment", requireServiceCaseAccess(), async (c) => 
   return c.json({ ok: true }, 201);
 });
 
-// ── Sales nudge ───────────────────────────────────────────────
-// One-tap "poke the office" from the sales portal — the rep can't
-// dispatch or reassign but they can flag that the customer is on
-// their case, so ops treats the row as fresh. Rate-limited to one
-// nudge per hour per case so it stays useful (spam ≠ signal).
 app.post("/:id{[0-9]+}/sales-nudge", requireServiceCaseAccess(), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
   if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
@@ -1571,14 +1267,6 @@ app.post("/:id{[0-9]+}/sales-nudge", requireServiceCaseAccess(), async (c) => {
   return c.json({ ok: true }, 201);
 });
 
-// ── Detail ────────────────────────────────────────────────────
-
-// Numeric-only guard on the catch-all detail route. Hono's
-// RegExpRouter is order-sensitive — declaring `/:id` before
-// `/metrics` lets `/:id` swallow `GET /api/assr/metrics` because
-// "metrics" matches the param. The `{[0-9]+}` constraint scopes the
-// param to digits so /metrics + any future literal route under
-// /api/assr falls through to its dedicated handler.
 app.get("/:id{[0-9]+}", requireServiceCaseAccess(), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
   if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
@@ -1614,8 +1302,6 @@ app.get("/:id{[0-9]+}", requireServiceCaseAccess(), async (c) => {
     const row = (detail as { case?: Record<string, any> }).case ?? (detail as Record<string, any>);
     if (!(await assrCaseRowInScope(c as any, row))) return c.json({ error: "Not found" }, 404);
   }
-  /* Supplier identity is office + supplier-portal only — see
-     stripCreditorFields above. */
   if (visibleIds !== undefined) {
     stripCreditorFields((detail as { case?: Record<string, any> }).case);
   }
@@ -1623,35 +1309,18 @@ app.get("/:id{[0-9]+}", requireServiceCaseAccess(), async (c) => {
   return c.json(detail);
 });
 
-// Access list (Nth-person visibility) — literals here (route generator sees the path + gate); bodies in routes/assrAccess.ts for the size ceiling. See §6.
 app.post("/:id{[0-9]+}/access", requirePermission("service_cases.write"), (c) => grantCaseAccess(c, caseInCallerScope));
 app.delete("/:id{[0-9]+}/access/:userId{[0-9]+}", requirePermission("service_cases.write"), (c) => revokeCaseAccess(c, caseInCallerScope));
-
-// ── Supplier rating ──────────────────────────────────────────
-// Posted from the Close-Case prompt when the case had a supplier
-// assigned. Stored on the case row (one rating per case) and
-// stamped with the rater + timestamp for audit. Re-posting the
-// same case overwrites — staff can correct a misclick.
-
-// ── Customer history ──────────────────────────────────────────
-// Returns prior cases for the same customer (matched on phone if
-// present, otherwise on exact name) so staff can spot repeat
-// complaints. Excludes the current case and archived rows.
 
 app.get("/:id/customer-history", requireServiceCaseAccess(), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
   if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
-  // Column is `phone`, not `customer_phone` — pre-v3.1 naming kept for
-  // SQL compatibility. Same applies to the WHERE below.
   const cur = await c.env.DB.prepare(
     `SELECT customer_name, phone FROM assr_cases WHERE id = ?${assrCompanySql(c)}`
   )
     .bind(id)
     .first<{ customer_name: string | null; phone: string | null }>();
   if (!cur) return c.json({ error: "Not found" }, 404);
-  /* Go-live review #11 — same fix as /cost-suggestion: admit a scoped Sales
-     viewer of this case (requireServiceCaseAccess + case-in-scope) instead of
-     403-ing on the raw service_cases.read permission. */
   if (!(await caseInCallerScope(c, id))) return c.json({ error: "Not found" }, 404);
 
   const phone = (cur.phone || "").trim();
@@ -1681,14 +1350,8 @@ app.get("/:id/customer-history", requireServiceCaseAccess(), async (c) => {
   return c.json({ cases: rows.results ?? [] });
 });
 
-// ── Create ────────────────────────────────────────────────────
-
 app.post(
   "/",
-  // Owner rule 8: Sales may CREATE cases too. Widen the existing create/write/
-  // manage gate to also admit Sales / director (canAccessServiceCases). The new
-  // case is stamped created_by = caller, so the creator owns it and the
-  // self+downline data scope (rule 9) lets them see it afterwards.
   requireServiceCaseAccess([
     "service_cases.create",
     "service_cases.write",
@@ -1711,7 +1374,6 @@ app.post(
     project_id?: number | null;
   }>();
 
-  // Renovation mode: the case names a project; its SO (if any) rides along as doc_no, never picked.
   let renoProject: CaseProject | null = null;
   if (body.project_id != null) {
     const got = await caseProjectForCreate(c, body.project_id);
@@ -1720,9 +1382,6 @@ app.post(
     body.doc_no = got.project.soDocNo;
   }
 
-  // Owner ruling (2026-07): Issue Category is REQUIRED and must be enforced
-  // server-side, not only by the FE button gate — the server previously
-  // accepted a null/blank category. Treat whitespace-only as missing.
   const hasCategory =
     typeof body.issue_category === "string" && body.issue_category.trim().length > 0;
   if ((!body.doc_no && !renoProject) || !body.complaint_issue || !hasCategory) {
@@ -1732,29 +1391,12 @@ app.post(
     );
   }
 
-  // Support both old format (item_code string) and new (items array).
-  //
-  // Owner audit 2026-07-22 — items[] MAY be empty. A Service Case is not
-  // necessarily about a defective product: a driver damaged the customer's
-  // floor, a lorry problem left the delivery incomplete, etc. Those cases
-  // legitimately have no item_code, and the previous 400 "At least one item
-  // is required" forced staff to invent a fake code just to submit.
   const items = body.items?.length
     ? body.items
     : body.item_code
     ? [{ item_code: body.item_code }]
     : [];
 
-  // Duplicate-open-case guard (owner audit 2026-07-22). If ANY of the items
-  // being submitted is already attached to a still-OPEN case on the same SO
-  // (any stage that isn't 'completed' or archived), refuse with a payload the
-  // caller can turn into a friendly "Case #XXX is already open on this item"
-  // dialog. Office and sales often opened parallel cases on the same fault
-  // because neither saw the other's; this makes the DB the arbiter, not luck.
-  //
-  // No-item cases (see block above) can't collide by item_code, so they skip
-  // this check — a floor-damage / lorry-issue case has no product signature
-  // to conflict on. Coordinators can still dedupe those manually.
   if (items.length) {
     const codes = Array.from(new Set(
       items.map((it) => (it.item_code ?? "").trim()).filter((s) => s.length > 0),
@@ -1774,8 +1416,6 @@ app.post(
         .all<{ id: number; doc_no: string; stage: string | null; customer_name: string | null; created_at: string | null; item_code: string }>();
       const rows = dup.results ?? [];
       if (rows.length) {
-        // Group by case id so a single case that spans several ticked items
-        // shows once with its items[] rather than N repeated rows.
         const byCase = new Map<number, {
           id: number; docNo: string; stage: string | null;
           customerName: string | null; createdAt: string | null; items: string[];
@@ -1801,9 +1441,6 @@ app.post(
     }
   }
 
-  // Normalise the intake extras: trim strings to null, coerce the
-  // assignee to a valid positive integer or null. Null-safe so the
-  // existing minimal create flow (no extras) is unaffected.
   const trimOrNull = (v: unknown): string | null => {
     if (typeof v !== "string") return null;
     const t = v.trim();
@@ -1827,31 +1464,17 @@ app.post(
     complained_date: trimOrNull(body.complained_date),
     ref_no: trimOrNull(body.ref_no),
     customer_email: trimOrNull(body.customer_email),
-    // Multi-select: pass an array straight through (createAssrCase resolves
-    // it against the lookup); trim only the legacy single-string form.
     service_category: Array.isArray(body.service_category)
       ? body.service_category
       : trimOrNull(body.service_category),
     assigned_to: assignedTo,
     created_by: userId,
-    // Owner 2026-07-20: 2990 raises Service Cases on the merged platform too.
-    // The case's company = the SO's own company when the doc resolves to a
-    // local scm SO (createAssrCase override); else the switcher's active
-    // company (assrCreateCompanyId). Undefined pre-migration / cold-start ->
-    // createAssrCase falls back to the Houzs default, else omits the column
-    // (single-company safe).
     company_id: assrCreateCompanyId(c),
   });
   if (renoProject) {
     await stampCaseFromProject(c.env.DB as unknown as RenoDb, result.id, renoProject, trimOrNull(body.customer_email));
   }
 
-  // Notify the responsible person(s) + their recursive upline that a new case
-  // landed (owner 2026-07-15). createAssrCase resolves the effective assignees
-  // (explicit or the admin defaults) and mirrors the SO's sales_agent, so read
-  // the committed row back for the actual values. Best-effort: notify never
-  // throws, and it is awaited so it can't be dropped by isolate suspension —
-  // it adds only one small insert. A raw env.DB read returns snake_case.
   try {
     const row = await c.env.DB.prepare(
       `SELECT assigned_to, assigned_to_2, sales_agent, customer_name, created_by
@@ -1866,10 +1489,6 @@ app.post(
         created_by: number | null;
       }>();
     if (row) {
-      // Notify the CREATOR too (owner 2026-07-16): the salesperson who opened
-      // the case should hear that it landed. The notify service de-dupes +
-      // expands upline, so adding created_by is safe even when the creator is
-      // also an assignee.
       await notifyServiceCaseResponsible(c.env, {
         reason: "created",
         assrNo: result.assr_no,
@@ -1885,11 +1504,6 @@ app.post(
   return c.json(result, 201);
 });
 
-// ── Patch ─────────────────────────────────────────────────────
-
-// Same digit-only constraint as the GET — keeps any future literal
-// route under /api/assr (e.g. /metrics, /summary) reachable when the
-// methods overlap.
 app.patch("/:id{[0-9]+}", requirePermission("service_cases.write"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
   if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
@@ -1898,17 +1512,10 @@ app.patch("/:id{[0-9]+}", requirePermission("service_cases.write"), async (c) =>
   if (
     body.sub_status !== undefined &&
     body.sub_status !== null &&
-    // The one list the screens offer (docs/bugs/0890): a hand-kept copy here
-    // once lacked Pending Customer Pickup and refused the screens' own choice.
     !ASSR_SUB_STATUS_KEYS.has(String(body.sub_status))
   ) {
     return c.json({ error: "Unknown sub-status" }, 400);
   }
-  // Snapshot the responsible fields BEFORE the patch so we notify only on an
-  // ACTUAL change (owner 2026-07-15). A doc_no re-match inside patchAssrCase can
-  // also rewrite sales_agent, so we compare committed before/after values
-  // rather than trusting which keys the caller sent. Raw env.DB read is
-  // snake_case (D1-compat shim).
   const before = await c.env.DB.prepare(
     `SELECT assigned_to, assigned_to_2, sales_agent FROM assr_cases WHERE id = ?`,
   )
@@ -1918,8 +1525,6 @@ app.patch("/:id{[0-9]+}", requirePermission("service_cases.write"), async (c) =>
   const ok = await patchAssrCase(c.env, id, body, userId);
   if (!ok) return c.json({ error: "Not found or no changes" }, 404);
 
-  // Notify newly-responsible people (+ their recursive upline) when an assignee
-  // or the sales_agent changed. Best-effort: never fails the PATCH.
   try {
     const after = await c.env.DB.prepare(
       `SELECT assigned_to, assigned_to_2, sales_agent, customer_name, assr_no
@@ -1935,9 +1540,6 @@ app.patch("/:id{[0-9]+}", requirePermission("service_cases.write"), async (c) =>
       }>();
     if (after && before) {
       const changedUserIds: number[] = [];
-      // Only a change TO a non-null assignee is worth a notice (un-assignment
-      // has no new person to tell). NaN != NaN would false-positive when both
-      // are null, but the `!= null` guard suppresses that case.
       if (
         after.assigned_to != null &&
         Number(after.assigned_to) !== Number(before.assigned_to ?? NaN)
@@ -2013,10 +1615,6 @@ app.post("/:id/track-link", requirePermission("service_cases.write"), async (c) 
   return c.json({ token, path: `/portal/case/${token}` }, 201);
 });
 
-// ── Sales portal link ─────────────────────────────────────────
-// Same per-case portal as the customer link but source='sales' —
-// the portal shows the salesperson variant (full stage progress,
-// comments attributed to sales). Idempotent per case.
 app.post("/:id/sales-link", requirePermission("service_cases.write"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
   if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
@@ -2075,12 +1673,6 @@ app.delete("/:id/track-link", requirePermission("service_cases.write"), async (c
   return c.json({ ok: true });
 });
 
-// ── Supplier portal link (v3.1) ───────────────────────────────
-//
-// Idempotent: re-clicking the button returns the existing active
-// token. Scoped to the case's resolved creditor_code so the supplier
-// only sees jobs assigned to them.
-
 app.post("/:id/supplier-link", requirePermission("service_cases.write"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
   if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
@@ -2130,19 +1722,12 @@ app.delete("/:id/supplier-link", requirePermission("service_cases.write"), async
   return c.json({ ok: true });
 });
 
-// ── Generate satisfaction survey token ────────────────────────
-
 app.post("/:id/survey-token", requirePermission("service_cases.write"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
   if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
   const token = await issueSurveyToken(c.env, id);
   return c.json({ token });
 });
-
-// ── Soft-delete (archive) endpoints ───────────────────────────
-// No rows are ever physically deleted. Archive stamps archived_at +
-// archived_by; restore clears them. Default queries skip archived
-// rows so the UI is clean without losing data or audit trail.
 
 async function setArchived(
   env: Env,
@@ -2168,9 +1753,6 @@ async function setArchived(
   return (r.meta.changes ?? 0) > 0;
 }
 
-// Case — archive/unarchive. Manager-level (service_cases.manage).
-// No predicate here BY DESIGN: the path is /<numeric id>/archive, so
-// enforceCaseScope has already run caseInCallerScope — company AND row scope.
 app.post("/:id/archive", requirePermission("service_cases.manage"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
   if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
@@ -2191,7 +1773,6 @@ app.post("/:id/unarchive", requirePermission("service_cases.manage"), async (c) 
   return c.json({ ok: true });
 });
 
-// Logistics entry archive.
 app.post("/:id/logistics/:logId/archive", requirePermission("service_cases.write"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
   const logId = parseInt(c.req.param("logId"), 10);
@@ -2209,13 +1790,10 @@ app.post("/:id/logistics/:logId/archive", requirePermission("service_cases.write
   return c.json({ ok: true });
 });
 
-// Attachment archive — hard replacement for the old "delete" wish.
 app.post("/attachments/:attId/archive", requireAnyPermission(["service_cases.write", "service_cases.manage"]), async (c) => {
   const attId = parseInt(c.req.param("attId"), 10);
   if (isNaN(attId)) return c.json({ error: "Invalid ID" }, 400);
   const userId = (c as any).get?.("userId") ?? 0;
-  // Resolve the owning case + file so the removal is recorded on the right
-  // timeline (append-only — the record survives the file being archived).
   const att = await c.env.DB.prepare(
     `SELECT assr_id, category, file_name FROM assr_attachments WHERE id = ?`
   )
@@ -2278,9 +1856,6 @@ app.post("/activity/:actId/archive", requirePermission("service_cases.write"), a
   return c.json({ ok: true });
 });
 
-// ── Toggle an attachment's visibility to the portal customer ──
-// Lets staff hide an internal photo so it doesn't show up on the
-// customer's portal view of the case.
 app.patch("/attachments/:attId/visibility", requirePermission("service_cases.write"), async (c) => {
   const attId = parseInt(c.req.param("attId"), 10);
   if (isNaN(attId)) return c.json({ error: "Invalid ID" }, 400);
@@ -2299,26 +1874,16 @@ app.patch("/attachments/:attId/visibility", requirePermission("service_cases.wri
   return c.json({ ok: true });
 });
 
-// ── Manual SLA escalation sweep ───────────────────────────────
-
 app.post("/run-escalation", requirePermission("service_cases.manage"), async (c) => {
   const result = await runSlaEscalation(c.env);
   return c.json(result);
 });
 
-// ── Quality metrics (for manager dashboard) ───────────────────
-
 app.get("/metrics", requirePageAccessOrSalesView("service_cases.metrics"), async (c) => {
   const sinceDays = Math.min(730, Math.max(1, parseInt(c.req.query("since_days") || "90", 10) || 90));
-  // Period filter falls back to created_at when complained_date is
-  // NULL — legacy rows + manual SQL inserts often skipped the intake
-  // date, so a strict `complained_date >= …` was silently excluding
-  // them from EVERY window (which makes 30d / 90d / 365d look identical
-  // because the same too-small subset survives the filter).
   const sinceFor = (prefix = "") =>
     `AND COALESCE(${prefix}complained_date, ${prefix}created_at) >= date('now', '-${sinceDays} days')`;
   const sinceClause = sinceFor();
-  // Allowed-companies predicates per table alias ("" when unresolved).
   const coBare = assrCompanySql(c);
   const coC = assrCompanySql(c, "c.company_id");
   const coA = assrCompanySql(c, "a.company_id");
@@ -2331,11 +1896,6 @@ app.get("/metrics", requirePageAccessOrSalesView("service_cases.metrics"), async
   const visC = vis("c.");
   const visA = vis("a.");
 
-  // Headline numbers. avg_resolution_hours filters out legacy rows
-  // where julianday(closed_at) <= julianday(created_at) (corrupt
-  // timestamps from old imports) OR the diff exceeds 1 year — a
-  // healthy ASSR case never takes that long, so it's almost certainly
-  // a data anomaly skewing the mean.
   const headline = await c.env.DB.prepare(
     `SELECT
         COUNT(*) as total,
@@ -2356,10 +1916,6 @@ app.get("/metrics", requirePageAccessOrSalesView("service_cases.metrics"), async
     .bind(...visBare.binds)
     .first();
 
-  // NCR category breakdown — engineering taxonomy (material_defect /
-  // workmanship / transit_damage / …). Used for quality root-cause
-  // analysis. Distinct from `issue_category` below, which is the
-  // customer-facing category captured at intake.
   const ncr = await c.env.DB.prepare(
     `SELECT COALESCE(ncr_category, 'unclassified') as category, COUNT(*) as count
        FROM assr_cases
@@ -2370,10 +1926,6 @@ app.get("/metrics", requirePageAccessOrSalesView("service_cases.metrics"), async
     .bind(...visBare.binds)
     .all();
 
-  // Customer-facing issue category — what the dashboards in the legacy
-  // Excel called "Service issues category". One row per ISSUE_CATEGORIES
-  // value (Product defect / Incorrect item delivered / etc.) plus an
-  // "Other" bucket for anything else.
   const issueCategories = await c.env.DB.prepare(
     `SELECT COALESCE(issue_category, 'Other') as category, COUNT(*) as count
        FROM assr_cases
@@ -2384,13 +1936,6 @@ app.get("/metrics", requirePageAccessOrSalesView("service_cases.metrics"), async
     .bind(...visBare.binds)
     .all();
 
-  // Case Duration buckets — mirrors the legacy Excel "Case Duration"
-  // tile. All counts are *open* cases (${assrOpenStageSql()}) bucketed by
-  // age since complaint date. The buckets are non-overlapping so the
-  // sum + still-younger-than-2wks == opening_count.
-  //
-  // avg_per_month is the rolling monthly intake over the last 4 months
-  // (matching the Excel formula `monthly_case/month (last 4 month data)`).
   const caseDuration = await c.env.DB.prepare(
     `SELECT
         SUM(CASE WHEN ${assrOpenStageSql()} THEN 1 ELSE 0 END) AS opening_count,
@@ -2427,7 +1972,6 @@ app.get("/metrics", requirePageAccessOrSalesView("service_cases.metrics"), async
     .bind(...visBare.binds)
     .first<{ avg_per_month: number | null }>();
 
-  // Resolution method mix
   const resolutions = await c.env.DB.prepare(
     `SELECT COALESCE(resolution_method, 'unset') as method, COUNT(*) as count
        FROM assr_cases
@@ -2438,7 +1982,6 @@ app.get("/metrics", requirePageAccessOrSalesView("service_cases.metrics"), async
     .bind(...visBare.binds)
     .all();
 
-  // Repeat offenders — items with >= 2 cases in window
   const repeatItems = await c.env.DB.prepare(
     `SELECT i.item_code,
             COUNT(DISTINCT i.assr_id) as cases,
@@ -2454,7 +1997,6 @@ app.get("/metrics", requirePageAccessOrSalesView("service_cases.metrics"), async
     .bind(...visC.binds)
     .all();
 
-  // Repeat customers — customers with >= 2 cases in window
   const repeatCustomers = await c.env.DB.prepare(
     `SELECT customer_name, phone,
             COUNT(*) as cases,
@@ -2470,9 +2012,6 @@ app.get("/metrics", requirePageAccessOrSalesView("service_cases.metrics"), async
     .bind(...visBare.binds)
     .all();
 
-  // Creditor performance (within window). Joined against the
-  // creditors mirror via a.creditor_code rather than the old
-  // suppliers table — creditor is now the source of truth.
   const creditorPerf = await c.env.DB.prepare(
     `SELECT a.creditor_code as creditor_code,
             cr.company_name as name,
@@ -2498,12 +2037,6 @@ app.get("/metrics", requirePageAccessOrSalesView("service_cases.metrics"), async
     .bind(...visA.binds)
     .all();
 
-  // Monthly trend (last 12 months of case opens). Use complained_date
-  // when populated, fall back to created_at — legacy rows imported
-  // before the intake form required complained_date have it NULL, and
-  // excluding them left the chart blank for tenants whose oldest data
-  // predated the form change. strftime returns NULL on bad inputs;
-  // HAVING strips those rows so the chart never receives a NULL month.
   const trend = await c.env.DB.prepare(
     `SELECT strftime('%Y-%m', COALESCE(complained_date, created_at)) as month,
             COUNT(*) as opened,
@@ -2537,16 +2070,6 @@ app.get("/metrics", requirePageAccessOrSalesView("service_cases.metrics"), async
   });
 });
 
-// ── Metric drill-down ─────────────────────────────────────────
-//
-// Returns the case list behind a single ServiceMetrics card. The
-// frontend just passes which card was clicked (`metric=`) plus the
-// active period window (`since_days=`, matching the dashboard's
-// FilterPills) and the route resolves both into a WHERE clause.
-//
-// Response shape is slim — only what the side-panel rows render. The
-// case detail page is fetched separately when the user clicks through.
-
 const DRILL_METRICS = new Set([
   "pending_review",
   "aging",
@@ -2572,10 +2095,6 @@ app.get("/metrics/drill", requirePageAccessOrSalesView("service_cases.metrics"),
   const sinceDays = Math.min(730, Math.max(1, parseInt(c.req.query("since_days") || "90", 10) || 90));
   const limit = Math.min(parseInt(c.req.query("limit") || "100", 10), 500);
 
-  // Collect WHERE fragments + their bind values together so user input
-  // (customer_name / phone / item_code) is always parameterised. The
-  // hard-coded `sinceDays` is parsed to an int above so interpolating
-  // it into the SQL string is safe.
   const conds: string[] = ["c.archived_at IS NULL"];
   const binds: any[] = [];
   let joinItems = false;
@@ -2639,11 +2158,6 @@ app.get("/metrics/drill", requirePageAccessOrSalesView("service_cases.metrics"),
         AND julianday('now') - julianday(c.complained_date) < 21`);
       break;
     case "customer_cases": {
-      // Repeat-customer drill — feeds the "Repeat Customers" panel
-      // when a row is clicked. Match by name (required) and phone
-      // (optional, mirroring how the metrics group identifies a
-      // customer). Window by sinceDays so the panel matches the
-      // count on the originating card.
       const name = (c.req.query("customer_name") || "").trim();
       const phone = (c.req.query("phone") || "").trim();
       if (!name) {
@@ -2655,15 +2169,11 @@ app.get("/metrics/drill", requirePageAccessOrSalesView("service_cases.metrics"),
         conds.push("c.phone = ?");
         binds.push(phone);
       } else {
-        // The metrics aggregate groups by (customer_name, phone) so a
-        // NULL-phone row is its own bucket. Match the same shape here.
         conds.push("c.phone IS NULL");
       }
       break;
     }
     case "item_cases": {
-      // Repeat-item drill — joins assr_items so we can filter by
-      // item_code. Window by sinceDays for parity with the card.
       const code = (c.req.query("item_code") || "").trim();
       if (!code) {
         return c.json({ error: "We couldn't load that item's cases. Please try again." }, 400);
@@ -2679,10 +2189,6 @@ app.get("/metrics/drill", requirePageAccessOrSalesView("service_cases.metrics"),
     ? "FROM assr_cases c LEFT JOIN creditors cr ON cr.creditor_code = c.creditor_code JOIN assr_items i ON i.assr_id = c.id"
     : "FROM assr_cases c LEFT JOIN creditors cr ON cr.creditor_code = c.creditor_code";
   const distinct = joinItems ? "DISTINCT" : "";
-  // Row-level visibility. This endpoint returns the CASES behind a tile, so an
-  // unscoped drill handed the caller the rows themselves, not just a count —
-  // and `total` below is the length of this fetch, so scoping here fixes both.
-  // Appended last, and its binds go last, because binds are positional.
   const visDrill = (await assrVisibilityScope(c))("c.");
   const where =
     conds.join(" AND ") + assrCompanySql(c, "c.company_id") + visDrill.sql;
@@ -2712,18 +2218,12 @@ app.get("/metrics/drill", requirePageAccessOrSalesView("service_cases.metrics"),
   });
 });
 
-// ── Auto-generate service PO number ───────────────────────────
-
 app.post("/:id/generate-po", requirePermission("service_cases.manage"), async (c) => {
   // company-scope: the READ at :2683 carries assrCompanySql and :2691 returns 404 when it misses, so the unscoped UPDATE at :2699 can only ever reach an id this company owns. Verified 2026-08-19.
   const id = parseInt(c.req.param("id"), 10);
   if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
   const userId = (c as any).get?.("userId") ?? 0;
 
-  // A case's supplier is its creditor_code resolved against the creditors
-  // mirror. assr_cases has never had a `supplier` column, so the old SELECT
-  // raised `column "supplier" does not exist` and 500'd every click. Same join
-  // the case detail already uses (services/assr.ts:489).
   /* COMPANY SCOPE — this read is the gate for the PO mint and the UPDATE that
      follows, both keyed on the same id. Unscoped, one company could burn a
      service-PO number onto the other company's case. Aliased column because the
@@ -2754,9 +2254,6 @@ app.post("/:id/generate-po", requirePermission("service_cases.manage"), async (c
     .bind(poNo, id)
     .run();
 
-  // Name when the mirror has the creditor, else the raw code — a case can carry
-  // a creditor_code the mirror has not synced yet, and the code still tells the
-  // reader who the PO is for.
   const supplierLabel = existing.creditor_name || existing.creditor_code;
   await logActivity(
     c.env,
@@ -2770,8 +2267,6 @@ app.post("/:id/generate-po", requirePermission("service_cases.manage"), async (c
 
   return c.json({ po_no: poNo }, 201);
 });
-
-// ── Manager approval / quality sign-off ───────────────────────
 
 app.post("/:id/approve", requirePermission("service_cases.approve"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
@@ -2810,7 +2305,6 @@ app.post("/:id/approve", requirePermission("service_cases.approve"), async (c) =
     .run();
   if (!r.meta.changes) return c.json({ error: "Not found" }, 404);
 
-  // Log to activity trail so the timeline captures the sign-off.
   await c.env.DB.prepare(
     `INSERT INTO assr_activity (assr_id, action, from_value, to_value, note, user_id)
      VALUES (?, 'approval', NULL, ?, ?, ?)`
@@ -2826,8 +2320,6 @@ app.post("/:id/approve", requirePermission("service_cases.approve"), async (c) =
   return c.json({ ok: true, approved_at: now });
 });
 
-// ── Stage transition ──────────────────────────────────────────
-
 app.post("/:id/transition", requirePermission("service_cases.write"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
   if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
@@ -2839,11 +2331,6 @@ app.post("/:id/transition", requirePermission("service_cases.write"), async (c) 
     const ok = await transitionStage(c.env, id, body.stage as any, userId, body.note);
     if (!ok) return c.json({ error: "Not found" }, 404);
 
-    // Auto-dispatch satisfaction survey when case is completed.
-    // Fire-and-forget: if email is disabled or the customer has no
-    // survey recipient, the email service silently skips (and still
-    // logs the attempt). Prefer `email_for_survey` (proposal §14 —
-    // separate from notify channel) and fall back to `customer_email`.
     if (body.stage === "completed") await sendCompletionSurvey(c.env, id);
     return c.json({ ok: true });
   } catch (e: any) {
@@ -2855,11 +2342,7 @@ app.post("/:id/supplier-returns", requirePermission("service_cases.write"), open
 app.patch("/:id/supplier-returns/:roundId{[0-9]+}", requirePermission("service_cases.write"), patchSupplierReturnRoute);
 app.delete("/:id/supplier-returns/:roundId{[0-9]+}", requirePermission("service_cases.write"), archiveSupplierReturnRoute);
 app.post("/:id/reopen", requirePermission("service_cases.write"), reopenCaseRoute);
-// ── Notes ─────────────────────────────────────────────────────
 
-// Manual-note audience buckets (mig 0108). Legacy 'purchasing' from
-// not-yet-refreshed clients maps to 'service'; unknown values fall back
-// to 'service' too so nothing lands unclassified.
 const NOTE_CATEGORIES = new Set(["service", "customer", "supplier", "sales"]);
 function noteCategory(v?: string): "service" | "customer" | "supplier" | "sales" {
   if (v === "purchasing") return "service";
@@ -2888,12 +2371,6 @@ app.post("/:id/notes", requirePermission("service_cases.write"), async (c) => {
   return c.json({ ok: true });
 });
 
-// ── Service Log corrections (v3.1 mig 077) ────────────────────
-//
-// assr_activity is append-only: instead of editing a row, post a new
-// "correction" entry that references the prior one. Useful for fixing
-// a misposted note or stage_change without erasing the audit trail.
-
 app.post("/:id/notes/:noteId/correct", requirePermission("service_cases.write"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
   const noteId = parseInt(c.req.param("noteId"), 10);
@@ -2902,7 +2379,6 @@ app.post("/:id/notes/:noteId/correct", requirePermission("service_cases.write"),
   const body = await c.req.json<{ note: string; category?: string }>();
   if (!body.note?.trim()) return c.json({ error: "correction note is required" }, 400);
 
-  // Verify the referenced entry belongs to this case.
   const prior = await c.env.DB.prepare(
     `SELECT id FROM assr_activity WHERE id = ? AND assr_id = ?`
   )
@@ -2991,7 +2467,6 @@ app.get("/:id/timeline.csv", requireServiceCaseAccess(), async (c) => {
     lines.push(fields.map(csvField).join(","));
   }
 
-  // BOM so Excel reads the file as UTF-8 and Chinese notes stay readable.
   return new Response("\uFEFF" + lines.join("\n"), {
     headers: {
       "content-type": "text/csv; charset=utf-8",
@@ -3007,8 +2482,6 @@ function csvField(v: any): string {
   }
   return s;
 }
-
-// ── Items ─────────────────────────────────────────────────────
 
 app.post("/:id/items", requirePermission("service_cases.write"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
@@ -3028,8 +2501,6 @@ app.delete("/:id/items/:itemId", requirePermission("service_cases.write"), async
   return c.json({ ok: true });
 });
 
-// Per-item remark — prints in the ITEMS table's REMARK column on both
-// the customer and supplier copies (Nick 2026-07-15).
 app.patch("/:id/items/:itemId", requirePermission("service_cases.write"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
   const itemId = parseInt(c.req.param("itemId"), 10);
@@ -3044,7 +2515,6 @@ app.patch("/:id/items/:itemId", requirePermission("service_cases.write"), async 
   if (!prevItem) return c.json({ error: "Not found" }, 404);
   const code = prevItem.item_code ?? `#${itemId}`;
 
-  // Quantity — clamp to a positive integer; log the change.
   if (body.qty !== undefined) {
     const qty = Math.max(1, Math.round(Number(body.qty) || 0));
     const ok = await setItemQty(c.env, id, itemId, qty);
@@ -3063,16 +2533,12 @@ app.patch("/:id/items/:itemId", requirePermission("service_cases.write"), async 
     }
   }
 
-  // Carton quantity — a second, user-selected quantity. Not logged to the
-  // timeline (date + remark only, owner 2026-07-21).
   if (body.qty_carton !== undefined) {
     const qtyCarton = Math.max(1, Math.round(Number(body.qty_carton) || 0));
     const ok = await setItemCartonQty(c.env, id, itemId, qtyCarton);
     if (!ok) return c.json({ error: "Not found" }, 404);
   }
 
-  // Remark — capture the prior value so the change is recorded
-  // append-only on the timeline (removing logs a "cleared" event).
   if (body.remark !== undefined) {
     const remark = body.remark == null ? null : String(body.remark).trim() || null;
     const ok = await setItemRemark(c.env, id, itemId, remark);
@@ -3092,8 +2558,6 @@ app.patch("/:id/items/:itemId", requirePermission("service_cases.write"), async 
       );
     }
   }
-  // Supplier-copy remark — same append-only audit trail, supplier
-  // timeline bucket.
   if (body.supplier_remark !== undefined) {
     const remark = body.supplier_remark == null ? null : String(body.supplier_remark).trim() || null;
     const ok = await setItemSupplierRemark(c.env, id, itemId, remark);
@@ -3116,10 +2580,8 @@ app.patch("/:id/items/:itemId", requirePermission("service_cases.write"), async 
   return c.json({ ok: true });
 });
 
-// ── Attachments ───────────────────────────────────────────────
-
 const ALLOWED_EXTENSIONS = new Set(["jpg", "jpeg", "png", "webp", "mp4", "mov", "webm", "pdf"]);
-const MAX_SIZE = 25 * 1024 * 1024; // 25 MB
+const MAX_SIZE = 25 * 1024 * 1024;
 
 app.put("/:id/attachments", requireAnyPermission(["service_cases.write", "service_cases.create", "service_cases.manage"]), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
@@ -3164,10 +2626,6 @@ app.put("/:id/attachments", requireAnyPermission(["service_cases.write", "servic
   return c.json({ id: attachId, key }, 201);
 });
 
-// WO-7 — optional client-generated thumbnail for a photo attachment, stored
-// at `<r2_key>.thumb`. The frontend uploads it right after the main PUT above;
-// old clients never call this and nothing changes for them. Best-effort by
-// design: a failed thumb never invalidates the already-saved attachment.
 app.put("/:id/attachments/thumb", requireAnyPermission(["service_cases.write", "service_cases.create", "service_cases.manage"]), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
   if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
@@ -3221,21 +2679,12 @@ app.get("/attachments/:key{.+}", requireServiceCaseAccess(), async (c) => {
   return new Response(obj.body as ReadableStream, {
     headers: {
       "Content-Type": obj.httpMetadata?.contentType || "application/octet-stream",
-      // Block MIME-sniffing the server-derived content-type back into
-      // html/svg (parity with mail-center.ts's INLINE_SAFE serve).
       "X-Content-Type-Options": "nosniff",
       "Cache-Control": "public, max-age=86400",
     },
   });
 });
 
-// ── Logistics ─────────────────────────────────────────────────
-
-/**
- * Service-wide logistics feed for the Logistics tab's Service sub-tab.
- * Returns ASSR logistics rows joined with case context so ops can see
- * pickups/deliveries across all open cases in one list.
- */
 app.get("/logistics/all", requirePermission("service_cases.read"), async (c) => {
   const page = Math.max(1, parseInt(c.req.query("page") || "1", 10));
   const perPage = Math.min(200, Math.max(10, parseInt(c.req.query("per_page") || "50", 10)));
@@ -3318,9 +2767,6 @@ app.patch("/:id/logistics/:logId", requirePermission("service_cases.write"), asy
   return c.json({ ok: true });
 });
 
-// ── Cost-suggestion helpers ───────────────────────────────────
-
-/** Parse the AutoCount line set: case-insensitive ItemCode match. */
 function matchLine(
   lines: Array<Record<string, any>> | null | undefined,
   itemCode: string

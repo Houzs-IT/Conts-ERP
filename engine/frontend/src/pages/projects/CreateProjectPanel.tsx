@@ -9,12 +9,6 @@ import type { EventType } from "./types";
 import { composeDefaultProjectName } from "./projectHelpers";
 import { OrganizerPicker, VenuePicker } from "./ProjectPickers";
 
-/* Canonical Malaysian states — aligned to `scm.my_localities` after mig 0172
-   (owner 2026-07-22). PMS used to store an UPPERCASE short list (`JOHOR` /
-   `KL` / `PENANG`) while SCM stored the Title Case full names (`Johor` /
-   `Kuala Lumpur` / `Pulau Pinang`); a shared Sales-by-state report split the
-   same physical state into two buckets. This list IS the SCM one — new rows
-   land canonical, existing UPPERCASE rows are back-filled by the migration. */
 const PROJECT_STATES = [
   "Johor",
   "Kedah",
@@ -33,8 +27,6 @@ const PROJECT_STATES = [
   "Selangor",
   "Terengganu",
 ] as const;
-
-// ── Create Panel ─────────────────────────────────────────────
 
 export function CreateProjectPanel({
   onClose,
@@ -61,8 +53,6 @@ export function CreateProjectPanel({
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [venue, setVenue] = useState("");
-  // State is derived from the picked venue (project_venues stores it).
-  // Not user-editable — the venue is the single source of truth.
   const [stateName, setStateName] = useState("");
   const [organizer, setOrganizer] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -70,7 +60,6 @@ export function CreateProjectPanel({
   const eventTypeSlug =
     eventTypes.find((t) => String(t.id) === eventTypeId)?.slug ?? null;
 
-  // Name is fully derived — user can't override.
   const derivedName = composeDefaultProjectName({
     state: stateName,
     brand,
@@ -81,9 +70,6 @@ export function CreateProjectPanel({
 
   const dateInvalid = !!(startDate && endDate && endDate < startDate);
 
-  // The backend derives the project code from state/venue/brand and
-  // throws when any are missing. Validate all three client-side so the
-  // user gets a clear inline message instead of a server round-trip.
   async function submit() {
     if (!brand) {
       toast.error("Brand is required");
@@ -300,8 +286,6 @@ export function CreateProjectPanel({
         </div>
       </PanelSection>
 
-      {/* Ownership/PIC section removed at creation (owner 2026-08-19) — the
-          Sales Director assigns the PIC on the detail page after creation. */}
     </Panel>
   );
 }

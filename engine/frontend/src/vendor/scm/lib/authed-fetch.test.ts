@@ -94,9 +94,6 @@ describe("authedFetch cancellation", () => {
   });
 });
 
-/* Owner 2026-09-22: a transient gateway 504 on a SAVE must be ridden out, not
-   surfaced as a failure the operator's edit gets lost behind — but only when a
-   replay is safe (an Idempotency-Key dedupes the write). */
 describe("authedFetch rides out a transient 502/504", () => {
   const jsonOk = (body: unknown) =>
     new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
@@ -143,9 +140,6 @@ describe("authedFetch rides out a transient 502/504", () => {
     vi.useRealTimers();
   });
 });
-/* The bill readers (owner 2026-10-05): ONE paper to the AI reader can take past
-   30 s, so they get the scan wait; they write nothing, so a timeout says so
-   instead of warning of a duplicate save — and is not replayed by itself. */
 describe("the bill readers", () => {
   const withDeadline = async (run: (deadline: AbortController, asked: number[]) => Promise<void>) => {
     const original = Object.getOwnPropertyDescriptor(AbortSignal, "timeout");

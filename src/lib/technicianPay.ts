@@ -12,19 +12,15 @@ import { priceOn, type TaskPrice } from './maintenanceTaskTypes';
  *  - A job with no kind, or a kind with no technician pay on that day, is counted, never guessed: the office picks the
  *    kind in the job and management sets the prices on the job list. */
 
-/** A kind as the report prices it: its name and every dated price. */
 export interface PayKind { id: string; name: string; prices: readonly TaskPrice[] }
 
-/** A job a technician finished: `day` is the MYT day of ended_at. A Pass key job carries the Pass key kind. */
 export interface FinishedJob {
   id: string; day: string; title: string;
   technicianId: string | null; helperId: string | null; kindId: string | null;
   unitId: string | null; unitNumber: string | null; propertyName: string | null;
-  /** Contractor jobs made from it by Need outsource. */
   outsourced: number;
 }
 
-/** A problem a technician handed to the office: `day` is the MYT day he reported it. */
 export interface HandOver {
   id: string; day: string; title: string; technicianId: string | null;
   unitId: string | null; buildingId: string | null; unitNumber: string | null; propertyName: string | null;
@@ -32,22 +28,16 @@ export interface HandOver {
 
 export type PayStatus = 'paid' | 'no_price' | 'no_kind';
 
-/** One line of a technician's month: a job (his share of it), or one Check for the problems he handed over at a unit
- *  on a day. */
 export interface PayLine {
   key: string; technicianId: string; type: 'job' | 'check'; day: string;
-  /** The job, or the first problem handed over; `issueIds` every one. */
   issueId: string; issueIds: string[];
   title: string; unitNumber: string | null; propertyName: string | null;
   kindName: string | null;
-  /** His share in sen, or null when it is not known (no kind, or no technician pay that day). */
   pay: number | null; status: PayStatus;
-  /** The other technician on a job with a helper; `helped`: he was the helper. */
   splitWith: string | null; helped: boolean;
   outsourced: number; problems: number;
 }
 
-/** A share of `pay` sen for each of `n` people, the first ones taking the odd sen so the shares add up to it. */
 export function splitPay(pay: number, n: number): number[] {
   if (n <= 1) return [pay];
   const base = Math.floor(pay / n);
@@ -63,8 +53,6 @@ function priced(kind: PayKind | null, day: string): { pay: number | null; status
 const byDay = (a: PayLine, b: PayLine) => a.day.localeCompare(b.day) || `${a.propertyName} ${a.unitNumber}`.localeCompare(`${b.propertyName} ${b.unitNumber}`, 'en', { numeric: true })
   || a.type.localeCompare(b.type) || a.key.localeCompare(b.key);
 
-/** Every line of the month: the finished jobs and the hand-over Checks. `checkKind` is Check item, the kind a hand-over
- *  pays as. */
 export function payLines(jobs: readonly FinishedJob[], handOvers: readonly HandOver[], kinds: ReadonlyMap<string, PayKind>, checkKind: PayKind | null): PayLine[] {
   const lines: PayLine[] = [];
   for (const j of jobs) {
@@ -97,7 +85,6 @@ export function payLines(jobs: readonly FinishedJob[], handOvers: readonly HandO
   return [...lines, ...checks.values()].sort(byDay);
 }
 
-/** A technician's month: lines counted by what they are, and the pay that is known. */
 export interface PayTotal { technicianId: string; jobs: number; checks: number; pay: number; noPrice: number; noKind: number }
 
 export function payTotals(lines: readonly PayLine[]): PayTotal[] {

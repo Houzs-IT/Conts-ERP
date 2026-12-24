@@ -1,8 +1,3 @@
-// The cleaner's own phone list says what the office's board says when the system marked a guest out: "Auto at 11:00" or
-// "Auto at 13:00 (late checkout)", in every language of the portal. Two jobs for the seeded cleaner, one on time and one
-// with a late checkout; a guest marked out by a person keeps "Guest has left".
-//
-//   API_BASE=http://localhost:8815 DB_URL=postgres://postgres@127.0.0.1:5432/ci node scripts/api-checks/field-auto-out.mjs
 import { readFileSync } from 'node:fs';
 import postgres from 'postgres';
 import { call, check, done } from './harness.mjs';

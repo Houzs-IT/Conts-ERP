@@ -1,7 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 import { useNavigationType } from 'react-router-dom';
 
-/** Where each screen was scrolled to, for this tab only (the content area and any `[data-keep-scroll]` box in it). */
 const KEY = 'conts.scroll';
 type Saved = Record<string, Record<string, number>>;
 
@@ -18,13 +17,6 @@ function snapshot(main: HTMLElement): Record<string, number> {
   return pos;
 }
 
-/**
- * The app shell's content area keeps one scroll position per screen.
- * - Opening another screen starts it at the top (the content area outlives the page, so it used to keep the old offset).
- * - Back and Forward return to where that list was, once its rows have loaded; any wheel, touch or key stops the wait.
- * - A change of filters or tab on the same screen (query string only) does not move the page.
- * - The content area takes focus on a new screen, so PageUp/PageDown and the arrows scroll it without a click first.
- */
 export function useScrollMemory(ref: RefObject<HTMLElement | null>, path: string) {
   const navType = useNavigationType();
   const shown = useRef(path);
@@ -32,7 +24,6 @@ export function useScrollMemory(ref: RefObject<HTMLElement | null>, path: string
   useEffect(() => {
     const main = ref.current;
     if (!main) return;
-    // The snapshot is taken as the screen scrolls: by the time this effect is cleaned up the next screen is already in.
     let t = 0;
     let last: Record<string, number> | null = null;
     const save = () => { if (!last) return; const all = read(); all[path] = last; write(all); last = null; };
@@ -48,7 +39,6 @@ export function useScrollMemory(ref: RefObject<HTMLElement | null>, path: string
     const want = navType === 'POP' ? read()[path] : undefined;
     main.scrollTop = 0;
 
-    // Focus the content area unless the new screen already put the cursor somewhere (a search box).
     const focusMain = () => {
       const a = document.activeElement;
       if (!a || a === document.body || !a.isConnected) main.focus({ preventScroll: true });
@@ -56,7 +46,6 @@ export function useScrollMemory(ref: RefObject<HTMLElement | null>, path: string
     const ft = window.setTimeout(focusMain, 0);
 
     if (!want) return () => window.clearTimeout(ft);
-    // Rows arrive after the screen mounts: retry until each box is tall enough or the person scrolls themselves.
     let stopped = false;
     const stop = () => { stopped = true; };
     const opts = { passive: true, capture: true } as const;

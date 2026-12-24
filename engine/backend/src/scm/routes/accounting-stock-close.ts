@@ -1,18 +1,9 @@
-// ----------------------------------------------------------------------------
-// accounting-stock-close — the month-end screen's two doors (GL redesign
-// item 4). The CLOSE itself lives in acc/stock-close.ts and mostly runs from
-// the nightly cron; this file is the visible half the owner asked for
-// (我有没有办法看到你每天检查的成果): the run log, the live value, and a
-// manual Run button for the impatient path.
-// ----------------------------------------------------------------------------
-
 import { hasHouzsPerm } from '../lib/houzs-perms';
 import { requireActiveCompanyId } from '../lib/companyScope';
 import { closeStockMonth, stockValueAsOf, sweepMonths } from '../../acc/stock-close';
 
 const requirePerm = (c: any): boolean => hasHouzsPerm(c, 'scm.payment_voucher.post');
 
-/* ── GET /accounting/stock-close — run log + the live number ──────────────── */
 export const stockCloseStatus = async (c: any): Promise<Response> => {
   if (!requirePerm(c)) return c.json({ error: "You don't have permission to post to the general ledger." }, 403);
   const co = requireActiveCompanyId(c);
@@ -37,7 +28,6 @@ export const stockCloseStatus = async (c: any): Promise<Response> => {
   });
 };
 
-/* ── POST /accounting/stock-close/run — {month?} defaults to last month ───── */
 export const stockCloseRun = async (c: any): Promise<Response> => {
   if (!requirePerm(c)) return c.json({ error: "You don't have permission to post to the general ledger." }, 403);
   const co = requireActiveCompanyId(c);

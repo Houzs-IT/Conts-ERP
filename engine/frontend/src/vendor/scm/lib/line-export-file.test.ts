@@ -1,6 +1,3 @@
-// The one sheet writer the line exports and the commission export share: a
-// money column is a ringgit NUMBER shown #,##0.00, the way AutoCount prints it.
-// docs/bugs/0928-datagrid-export-wrote-money-as-rm-text-or-blank-cells-and-ha.md
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { writeLineExportXlsx } from './line-export-file';
 

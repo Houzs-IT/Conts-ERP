@@ -1,9 +1,3 @@
-// The standard statements' screen (GL redesign item 6): the P&L renders the
-// owner's sections with gross and net where they belong, and the balance
-// sheet says BALANCED only when the self-check is zero. Since docs/bugs/0911
-// the P&L draws each block on the report's LAYOUT — category subtotals, % of
-// sales on every row, L1..Ln buttons — and offers the layout editor.
-
 import { describe, expect, test, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 
@@ -34,7 +28,7 @@ const pnlData = {
   otherIncome: [{ code: '590-0000', name: 'RENT RECEIVED', amountSen: 5_000 }],
   expenses: [
     { code: '900-A001', name: 'ADVERT', amountSen: 12_000 },
-    { code: '900-A014', name: 'ADVERT - SHOWROOM', amountSen: -1_500 },   // reversed this period: credits beat debits
+    { code: '900-A014', name: 'ADVERT - SHOWROOM', amountSen: -1_500 },
   ],
   taxation: [{ code: '950-0000', name: 'TAXATION', amountSen: 3_000 }],
   layout: pnlLayout,
@@ -71,12 +65,9 @@ vi.mock('../../conts/subDepartmentQueries', () => ({
 }));
 vi.mock('../../vendor/scm/lib/authed-fetch', () => ({ authedFetch: vi.fn() }));
 vi.mock('../../auth/AuthContext', () => ({ useAuth: () => ({ can: () => true }) }));
-/* A figure opens the General Ledger (docs/bugs/0924): the navigation is caught, not followed. */
 const { navigateSpy } = vi.hoisted(() => ({ navigateSpy: vi.fn() }));
 vi.mock('react-router-dom', async (orig) => ({ ...(await orig<Record<string, unknown>>()), useNavigate: () => navigateSpy }));
-/* The editor has its own contract (ReportLayoutEditor.test.tsx); here it only has to open. */
 vi.mock('./ReportLayoutEditor', () => ({ ReportLayoutEditor: () => <div role="dialog" aria-label="Layout · P&L">editor</div> }));
-/* The monthly view has its own contract (MonthlyReport.test.tsx); here it only has to be reached. */
 vi.mock('./MonthlyReport', () => ({
   MonthlyReport: (p: { title: string; withCumulative: boolean }) => <div role="region" aria-label={`Monthly · ${p.title}`}>{p.withCumulative ? 'with 累计' : 'no 累计'}</div>,
   ByMonthButton: ({ on, onToggle }: { on: boolean; onToggle: () => void }) => <button type="button" aria-pressed={on} onClick={onToggle}>By month</button>,
@@ -96,7 +87,6 @@ describe('the standard statements', () => {
     expect(screen.getByText(/Cost of sales/)).toBeTruthy();
     const gross = screen.getByText('GROSS PROFIT').closest('tr')!;
     expect(gross.textContent).toContain('500.00');
-    /* Tax posted → profit before tax, the Taxation section, then net AFTER tax. */
     expect(screen.getByText('PROFIT BEFORE TAX').closest('tr')!.textContent).toContain('445.00');
     expect(screen.getByText('Taxation')).toBeTruthy();
     const net = screen.getByText('NET PROFIT').closest('tr')!;
@@ -104,24 +94,17 @@ describe('the standard statements', () => {
     expect(screen.getByText(/620-0000/)).toBeTruthy();
   });
 
-  /* SIGNS (owner 2026-09-14, docs/bugs/0910): an expense is the positive
-     figure it is; only a period whose credits beat its debits prints in
-     parentheses — and never "(-1,139.19)", a minus inside the brackets. No RM
-     prefix, as the Cash Flow reads (owner 2026-09-19). */
   test('P&L: expenses print plain, a reversed line in parentheses with no minus inside them', () => {
     render(<PnLTab />);
     expect(screen.getByText(/900-A001/).closest('tr')!.textContent).toContain('120.00');
     expect(screen.getByText(/900-A001/).closest('tr')!.textContent).not.toContain('(');
     expect(screen.getByText(/900-A014/).closest('tr')!.textContent).toContain('(15.00)');
-    /* The closing-stock credit inside cost of sales is a credit too. */
     expect(screen.getByText(/620-0000/).closest('tr')!.textContent).toContain('(100.00)');
     expect(screen.getByText(/601-0003/).closest('tr')!.textContent).toContain('600.00');
     expect(screen.getByText('Total expenses').closest('tr')!.textContent).toContain('105.00');
     expect(document.body.textContent).not.toMatch(/\(-/);
   });
 
-  /* LAYOUT (owner 2026-09-14, docs/bugs/0911): category subtotals, % of
-     sales on every row, the tree opened to a level. */
   test('P&L: the tree — a category with its subtotal and %, every row with its % of sales, totals too', () => {
     render(<PnLTab />);
     expect(screen.getByText('% of sales')).toBeTruthy();
@@ -137,9 +120,6 @@ describe('the standard statements', () => {
     expect(screen.getByText('Total expenses').closest('tr')!.textContent).toContain('10.5%');
   });
 
-  /* 点开看明细其实就是看 general ledger (owner 2026-09-14; docs/bugs/0924): a
-     figure opens the ledger on the row's accounts for the period — an account
-     on its own, a category on every account beneath it. */
   test('P&L: a figure opens the General Ledger on its accounts and the period', () => {
     navigateSpy.mockClear();
     render(<PnLTab />);
@@ -157,7 +137,6 @@ describe('the standard statements', () => {
     fireEvent.click(screen.getByRole('button', { name: 'L1' }));
     expect(screen.queryByText(/900-A001/)).toBeNull();
     expect(screen.queryByText('ADVERTISEMENT')).toBeNull();
-    /* The subtotal stands while the rows are folded. */
     expect(screen.getByText('Operating Expense').closest('tr')!.textContent).toContain('105.00');
     fireEvent.click(screen.getByRole('button', { name: 'L2' }));
     expect(screen.getByText(/900-A001/)).toBeTruthy();
@@ -169,8 +148,6 @@ describe('the standard statements', () => {
     expect(screen.getByRole('dialog', { name: 'Layout · P&L' })).toBeTruthy();
   });
 
-  /* BY MONTH (docs/bugs/0916): the switch swaps the period for the monthly
-     view — the P&L with a 累计 column, the balance sheet without one. */
   test('By month: the P&L opens the monthly view with 累计; the balance sheet without; the period controls step aside', () => {
     render(<PnLTab />);
     expect(screen.queryByRole('region')).toBeNull();
@@ -193,19 +170,15 @@ describe('the standard statements', () => {
 
   test('Balance sheet: earnings inside equity and BALANCED at zero check', () => {
     render(<BalanceSheetTab />);
-    /* Earnings split at the fiscal year (spec 3.7): retained before it, this year's from it. */
     expect(screen.getByText('Retained earnings').closest('tr')!.textContent).toContain('300.00');
     expect(screen.getByText('Profit this year').closest('tr')!.textContent).toContain('130.00');
     const check = screen.getByText('BALANCED').closest('tr')!;
     expect(check.textContent).toContain('1,030.00');
-    /* A credit-side balance on the wrong side prints in parentheses, never a minus. */
     expect(screen.getByText(/410-0010/).closest('tr')!.textContent).toContain('(20.00)');
     expect(document.body.textContent).not.toMatch(/\(-/);
     expect(document.body.textContent).not.toContain('RM ');
   });
 
-  /* LAYOUT (docs/bugs/0912): the balance sheet on its tree, every line's %
-     of TOTAL ASSETS — on the liability side too. */
   test('Balance sheet: the tree with % of total assets on both sides, L1 folds it, the Layout button opens the editor', () => {
     render(<BalanceSheetTab />);
     expect(screen.getByText('% of total assets')).toBeTruthy();
@@ -214,7 +187,6 @@ describe('the standard statements', () => {
     expect(assets.textContent).toContain('1,030.00');
     expect(assets.textContent).toContain('100.0%');
     expect(screen.getByText(/330-0000/).closest('tr')!.textContent).toContain('9.7%');
-    /* A liability's % is of total assets. */
     expect(screen.getByText(/400-0000/).closest('tr')!.textContent).toContain('58.3%');
     expect(screen.getByText('Total liabilities').closest('tr')!.textContent).toContain('58.3%');
     expect(screen.getByText('Retained earnings').closest('tr')!.textContent).toContain('29.1%');
@@ -229,8 +201,6 @@ describe('the standard statements', () => {
     expect(screen.getByRole('dialog', { name: 'Layout · P&L' })).toBeTruthy();
   });
 
-  /* EXPORTS (owner 2026-09-19: 我这页显示什么就要 export 什么): Excel and PDF carry
-     the statement as shown — the lines at the level chosen, no RM. */
   test('Excel and PDF carry the statement as shown — the lines at the level chosen', () => {
     type Sheet = { title: string; subtitle: string; tables: Array<{ columns: Array<{ label: string }>; rows: Array<{ label: string; kind: string; depth: number; cells: unknown[] }> }> };
     render(<PnLTab />);
@@ -244,7 +214,6 @@ describe('the standard statements', () => {
     expect(sheet.tables[0]!.columns.map((c) => c.label)).toEqual(['Amount', '% of sales']);
     const labels = sheet.tables[0]!.rows.map((r) => r.label);
     expect(labels).toContain('Operating Expense');
-    /* Folded away at L1, as on the screen. */
     expect(labels).not.toContain('900-A001 — ADVERT');
     expect(sheet.tables[0]!.rows.find((r) => r.label === 'NET PROFIT')).toMatchObject({ kind: 'net', cells: [41_500, 41.5] });
     fireEvent.click(screen.getByRole('button', { name: 'PDF' }));
@@ -261,7 +230,6 @@ describe('the standard statements', () => {
 
 });
 
-/* By department (Conts, finance phase 1, spec 3.5): the P&L asks for the chosen department's figures. */
 describe('the P&L by department', () => {
   test('All departments by default; choosing one keys the query on it and sends ?department=', async () => {
     const { authedFetch } = await import('../../vendor/scm/lib/authed-fetch');
@@ -277,7 +245,6 @@ describe('the P&L by department', () => {
   });
 });
 
-/* By sub-department (SOP 1.1; chew 4 Nov 2026): once a department is chosen, one of its sub-departments may be. */
 describe('the P&L by sub-department', () => {
   test('only the chosen department’s sub-departments are offered; choosing one sends ?subDepartment=', async () => {
     const { authedFetch } = await import('../../vendor/scm/lib/authed-fetch');
@@ -292,7 +259,6 @@ describe('the P&L by sub-department', () => {
     expect(pnl.queryKey).toContain('s-cln');
     void pnl.queryFn?.();
     expect(String((authedFetch as unknown as { mock: { calls: unknown[][] } }).mock.calls.at(-1)![0])).toContain('&subDepartment=s-cln');
-    /* Another department clears it. */
     fireEvent.change(screen.getByLabelText('P&L department'), { target: { value: 'supply' } });
     expect((screen.getByLabelText('P&L sub-department') as HTMLSelectElement).value).toBe('');
   });
@@ -308,7 +274,6 @@ describe('a department P&L opens its own ledger', () => {
   });
 });
 
-/* The fiscal year (spec 3.7): the P&L opens on this fiscal year to date — Conts ends its year in August. */
 describe('the P&L opens on this fiscal year', () => {
   test('From is the first day of this fiscal year', async () => {
     const { fiscalYearStart } = await import('../../conts/ledgerSettings');

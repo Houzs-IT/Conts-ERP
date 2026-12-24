@@ -1,5 +1,3 @@
-/* Which status moves the contract page offers (chew, 30 Oct 2026: an in-progress contract may be cancelled too, by
-   the same rules as a confirmed one; the server gate is acc/reno-ledger cancelGate and renovation-so). */
 import { describe, expect, test } from 'vitest';
 import { CONTRACT_NEXT_STATUS } from './api';
 

@@ -1,9 +1,3 @@
-// Page totals against the owner's sample PDFs:
-//   AVA Residence B31-09 (Dream Crafter, format 1, six pages): 11,418 / 11,830 / 6,057.5 / 10,080 / 6,561 / -40,
-//     GRAND TOTAL 45,906.5. Every line transcribed from the PDF; page breaks where the sample breaks.
-//   D'Clover A-3A-3A (Dream Crafter, format 3): page 1 transcribed line by line (net 20,577.71 against list
-//     37,215.52, each discounted line rounded to the sen); pages 2-8 as one line per page carrying that page's
-//     list and net totals (typed amount); last page TOTAL 137,866.56 / DISCOUNT 42,623.42 / FINAL 95,243.14.
 import { describe, expect, test } from 'vitest';
 import { closingHeight, layoutDocument, pageTotalSen, summaryRows } from './print-layout';
 import { buildRows, clientContactLine, rmGrouped, splitDimensions } from './print-model';
@@ -103,7 +97,6 @@ describe('the other formats', () => {
     const d = kl48();
     const rows = buildRows(d).filter((r) => r.type === 'line');
     expect([rows[0].cells.promo, rows[0].cells.standard, rows[0].cells.qty]).toEqual(['1,800.00', '2,000.00', 'FULL UNIT']);
-    // The sample prints 14,200; its lines add to 14,600 (owner question 1: lines are the rule).
     expect(layoutDocument(d).closing.summary.finalSen).toBe(RM(14600));
   });
 

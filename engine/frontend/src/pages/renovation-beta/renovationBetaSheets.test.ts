@@ -79,7 +79,6 @@ describe("removed sheets", () => {
     expect(sheetSetAt(files, sheets, 2).map((s) => s.key)).toEqual(["s1", "s4"]);
     expect(sheetSetAt(files, sheets, 1).map((s) => s.key)).toEqual(["s1"]);
     const onlyGone = [sheet(1, 1, "A-01"), gone(sheet(2, 2, "A-01"))];
-    // V2 held only the removed sheet: it is not a one-file version, so V1's A-01 is not replaced by "v2".
     expect(sheetSetAt(files, onlyGone, 2).map((s) => s.name)).toEqual(["A-01"]);
   });
 

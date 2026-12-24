@@ -5,7 +5,6 @@ import { pkceS256 } from '../../../_lib/mcpAccess';
 const NO_STORE = { 'cache-control': 'no-store', pragma: 'no-cache' };
 const err = (error: string, description: string, status = 400) => json({ error, error_description: description }, status, NO_STORE);
 
-/** The form fields of a token request, sent as a form (the OAuth standard) or as JSON. */
 async function fieldsOf(request: Request): Promise<Record<string, string>> {
   const out: Record<string, string> = {};
   try {

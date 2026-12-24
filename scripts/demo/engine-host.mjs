@@ -1,15 +1,3 @@
-// Runs a renovation demo browser snippet from Node, against an engine reached over HTTP.
-//
-// The browser snippets (renovation-demo-*.browser.js) are the only copy of the seed and cleanup logic:
-// this file evaluates the same file in a sandbox with a small host object (base URL, auth header,
-// confirm, where to save the manifest), so what is tested locally is exactly what the owner pastes.
-//
-// Auth, in this order:
-//   ENGINE_TOKEN (environment)  a bearer token for that engine (optional ENGINE_SESSION_PASS). Any engine URL.
-//   otherwise                   a local engine only: signs on through /api/conts-sso with the
-//                               CONTS_SSO_SECRET in engine/backend/.dev.vars, as management with Full
-//                               in every area (the role the owner uses). Same as scripts/api-checks.
-// Nothing secret is written to disk or printed.
 import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
@@ -60,7 +48,6 @@ export async function askConfirm(question, { yes, engine }) {
   return a === want;
 }
 
-/** Evaluates a browser snippet with the given host and options; resolves to what the snippet returns. */
 export async function runSnippet(file, host, options = {}) {
   const code = readFileSync(new URL(file, import.meta.url), 'utf8');
   const context = vm.createContext({

@@ -2,9 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { DataTable, type Column } from "./DataTable";
 
-/* The row behaviours the SCM DataGrid pages rely on, which DataTable must carry
-   before those pages can move onto it (one-table plan, owner 2026-09-25). */
-
 type Row = { id: number; code: string; rank: number };
 const rows: Row[] = [
   { id: 1, code: "B", rank: 2 },
@@ -126,8 +123,6 @@ describe("DataTable DataGrid-parity row behaviours", () => {
   });
 
   it("the header menu lists hidden columns to show again, and scrolls when long", () => {
-    // #4290 on the old grid: ~20 hidden columns on the Delivery Planning board
-    // ran the Show list off the screen.
     const many: Column<Row>[] = [
       columns[0],
       ...Array.from({ length: 20 }, (_, i) => ({
@@ -187,7 +182,6 @@ describe("DataTable DataGrid-parity row behaviours", () => {
 
   it("a row with no click handler is not a tab stop", () => {
     render(<DataTable tableId="parity-nokeys" columns={columns} rows={rows} getRowKey={(r) => r.id} />);
-    // -1: out of the Tab order, but a click still focuses it so Ctrl+C knows the row.
     expect(screen.getByText("A").closest("tr")!.tabIndex).toBe(-1);
   });
 

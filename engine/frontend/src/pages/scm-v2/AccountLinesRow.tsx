@@ -1,7 +1,3 @@
-// An account's lines for the report's period, opened under its row on the
-// statement itself — read from the General Ledger's own endpoint so the two
-// never disagree; a link opens the full ledger page.
-
 import { Link } from 'react-router-dom';
 import type { Department } from '../../conts/department';
 import { fmtDate } from '../../vendor/shared/format';

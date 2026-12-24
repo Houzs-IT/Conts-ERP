@@ -1,8 +1,3 @@
-// Conts only (not part of Houzs's code): "A contract AutoCount booked, entered again" on the Ledger setup page (chew,
-// 3 Dec 2026). Six ASTRUM contracts AutoCount booked in July and August were entered again as orders after go-live, and
-// the ledger signed each as a new contract, so each was in the books twice. Finance names the order, AutoCount's
-// customer code and advance account and what AutoCount invoiced on it; Check shows what would happen (the contract
-// journals reversed, the customer code merged into the order's) and Apply does it. The order stays as it is.
 import { useState } from "react";
 import { Button } from "@2990s/design-system";
 import { SetupCard } from "./SetupCard";
@@ -23,7 +18,6 @@ const rm = (sen: number): string => {
 };
 const errText = (e: unknown, fallback: string): string => (e instanceof Error ? e.message : fallback);
 
-/** The form as the server reads it; null while the amount is not a plain RM figure. */
 export function readForm(f: { soDocNo: string; autocountDebtorCode: string; advanceAccountCode: string; billed: string }): AutocountContractInput | null {
   const sen = toSen(f.billed);
   if (sen == null || f.billed.trim() === "") return null;

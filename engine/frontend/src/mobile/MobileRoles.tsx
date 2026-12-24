@@ -6,15 +6,6 @@ import { api } from "../api/client";
 import type { PermissionDef, Role } from "../types";
 import { buildModules, diffGrants, isLockedRole } from "../lib/rolesPermissionModel";
 
-/**
- * Mobile Roles & Permissions — the phone presentation of the desktop
- * `pages/Roles.tsx` editor. One shared logic layer (`lib/rolesPermissionModel`)
- * and the SAME `/api/roles*` endpoints; only the presentation differs: a role
- * LIST, then a per-role detail where each module (resource) is a collapsible
- * card of permission toggles, staged and saved through a sticky action bar.
- * Single-role edit — the desktop's bulk multi-role selection is left off the
- * phone by design.
- */
 export function MobileRoles({ onBack }: { onBack: () => void }) {
   const rolesQ = useQuery<{ roles: Role[] }>("/api/roles", () => api.get("/api/roles"));
   const permsQ = useQuery<{ permissions: PermissionDef[] }>("/api/roles/permissions", () =>
@@ -25,7 +16,6 @@ export function MobileRoles({ onBack }: { onBack: () => void }) {
   const roles = rolesQ.data?.roles ?? [];
   const selected = selectedId != null ? roles.find((r) => r.id === selectedId) ?? null : null;
 
-  // A role that vanished under us (deleted elsewhere) drops back to the list.
   useEffect(() => {
     if (selectedId != null && roles.length > 0 && !roles.some((r) => r.id === selectedId)) {
       setSelectedId(null);
@@ -68,7 +58,6 @@ const HDR_BACK: React.CSSProperties = {
 };
 const MONO = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
 
-// ── List view ────────────────────────────────────────────────
 function RoleList({
   roles,
   permissions,
@@ -176,7 +165,6 @@ function RoleList({
   );
 }
 
-// ── Detail view ──────────────────────────────────────────────
 function RoleDetail({
   role,
   permissions,
@@ -206,8 +194,6 @@ function RoleDetail({
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState(false);
 
-  // Re-seed when the selected role changes (id is stable across data reloads, so
-  // a save+reload does not clobber the edits we just persisted).
   useEffect(() => {
     setStaged(new Set(role.permissions));
     setOpen({});

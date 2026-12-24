@@ -2,7 +2,6 @@ import { type Env, one, run, json, fail, audit } from '../../_lib/db';
 import { requireSession } from '../../_lib/auth';
 import { invalidContract, normalise } from '../../_lib/contracts';
 
-/** PATCH /api/contracts/:id — changes the terms. Statements already finalised keep the fee they were made with. */
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -17,7 +16,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   if (Object.keys(fields).length) return fail('VALIDATION', 'Check the contract details.', 422, fields);
 
   const n = normalise(b);
-  // A renewal must fall after the start date, whichever of the two is being changed.
   const start = n.starts ?? cur.starts_on, renews = b.renewsOn === undefined ? cur.renews_on : n.renews;
   if (renews && start && renews <= start) return fail('VALIDATION', 'Check the contract details.', 422, { renewsOn: 'Renewal must be after the start date.' });
   await run(env, `

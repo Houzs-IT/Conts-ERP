@@ -1,26 +1,6 @@
-// ----------------------------------------------------------------------------
-// Effective-dated resolvers for auto-derive stage 3 (owner 2026-09-16:
-// "effective date 也很重要"). Copied from the sell-price resolver shape
-// (product-pricing-history.ts): newest effective_from <= asOf, tie-broken by
-// created_at. supabase-js only (`sb: any`, like po-pricing.ts).
-//
-// INERT until wired: with the history tables empty every resolver returns
-// null / [] so the caller falls back to the live flat values and pricing is
-// byte-identical to today. Company-scoped throughout.
-// ----------------------------------------------------------------------------
-
 import { todayMyt } from './my-time';
 import type { SupplierBindingCost } from './derive-product-cost-from-suppliers';
 
-/**
- * Each supplier's cost for `code` AS OF `asOf` — the newest
- * supplier_binding_price_history row per supplier with effective_from <= asOf.
- *
- * Returns [] when the code has no history at/under asOf, so the caller falls
- * back to the live scm.supplier_material_bindings rows. The shape matches
- * `SupplierBindingCost`, so the result feeds `deriveProductCostFromSuppliers`
- * directly (stage 3b's as-of recompute).
- */
 export async function resolveSupplierPricesAsOf(
   sb: any, // eslint-disable-line @typescript-eslint/no-explicit-any
   companyId: number,
@@ -47,7 +27,6 @@ export async function resolveSupplierPricesAsOf(
     supplier_id: string; is_main_supplier: boolean | null;
     unit_price_sen: number | null; price_matrix: unknown;
   }> | null) ?? [];
-  // First row per supplier wins (ordered newest-first within each supplier).
   const seen = new Set<string>();
   const out: SupplierBindingCost[] = [];
   for (const r of rows) {
@@ -63,21 +42,12 @@ export async function resolveSupplierPricesAsOf(
   return out;
 }
 
-/** The derived PRODUCT cost fields to use as of a date, or null when no history
- *  applies (caller then uses the flat mfg_products columns). */
 export type AsOfProductCost = {
   base_price_sen: number | null;
   price1_sen: number | null;
   seat_height_prices: unknown | null;
 };
 
-/**
- * The derived product cost AS OF `asOf` — the newest mfg_product_cost_history
- * row for (company, code) with effective_from <= asOf. Returns null when none,
- * so the SO recompute (stage 3c) falls back to the flat mfg_products cost. This
- * is the performance-critical read: one indexed single-row lookup, not an
- * aggregate over suppliers.
- */
 export async function resolveMfgProductCostAsOf(
   sb: any, // eslint-disable-line @typescript-eslint/no-explicit-any
   companyId: number,

@@ -6,7 +6,6 @@ import { resolveAccessToken } from "./store";
 
 export type McpIdentity = { tokenId: string; clientId: string; user: AuthUser };
 
-/** The person behind a connector token, or null (unknown / expired / revoked / account turned off). */
 export async function mcpIdentity(env: Env, token: string): Promise<McpIdentity | null> {
   const row = await resolveAccessToken(env.DB, token);
   if (!row) return null;

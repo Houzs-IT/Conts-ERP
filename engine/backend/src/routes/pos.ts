@@ -31,17 +31,10 @@ import {
   SESSION_ORIGIN_POS,
 } from "../services/auth";
 import { posPinWriteRefusal, readPosPinStatus, setPosPinForUser } from "../services/posPin";
-/* item-KPI: the SAME source /hr/commission reads, so the dashboard's KPI row
-   and the commission run can never disagree about what a flagged item earned.
-   getSupabaseService rather than the `supabase` middleware: /api/pos is
-   session-authed and mounted pre-auth, so it has no Supabase context to read. */
 import { getSupabaseService } from "../db/supabase";
 import { loadKpiUnitsByDoc } from "../scm/lib/kpi-units";
 import { kpiSenForDocs, splitScopeRevenue } from "../scm/lib/pos-kpi-split";
 
-/* No `sessionOrigin` here on purpose. This router does not READ the origin of
-   the caller's session anywhere — /exchange-web-session used to, and the ruling
-   at that handler is why it no longer does. */
 type Vars = { user?: { id: number }; companyId?: number };
 const pos = new Hono<{ Bindings: Env; Variables: Vars }>();
 
@@ -50,20 +43,16 @@ const WINDOW_SECONDS = 60;
 const isPin = (v: unknown): v is string => typeof v === "string" && /^\d{6}$/.test(v);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-// ── PRE-AUTH: PIN login → Houzs session ─────────────────────────────────────
 pos.post("/pin-login", async (c) => {
   let body: { staffId?: string; pin?: string };
   try { body = await c.req.json(); } catch { return c.json({ error: "invalid_json" }, 400); }
   const staffId = String(body.staffId ?? "").trim();
   const pin = body.pin;
   if (!staffId) return c.json({ error: "staff_required" }, 400);
-  // staff_id is a uuid column — a malformed value would 500 on the DB (22P02).
-  // Treat a non-uuid like a bad login (401), not a crash, and skip the DB hit.
   if (!UUID_RE.test(staffId)) return c.json({ error: "bad_pin" }, 401);
   if (!isPin(pin)) return c.json({ error: "pin_invalid" }, 400);
   const DB = c.env.DB;
 
-  // 1) brute-force gate (durable, 60s rolling window; fails OPEN on DB blip)
   try {
     const chk = await DB.prepare(`SELECT allowed, retry_after FROM scm.pin_attempt_check(?, ?)`)
       .bind(staffId, MAX_FAILURES).first<{ allowed: boolean; retry_after: number }>();
@@ -114,7 +103,6 @@ pos.post("/pin-login", async (c) => {
   return c.json({ token, userId: Number(row!.user_id), staffId });
 });
 
-// ── PRE-AUTH: salesperson picker for the PIN screen ─────────────────────────
 pos.get("/sales-staff", async (c) => {
   // The POS sends X-Company-Id (queries.ts) — HONOUR it so a 2990 tablet's PIN
   // picker shows ONLY company-2 SALES staff, never HOUZS's roster or non-sales
@@ -140,7 +128,6 @@ pos.get("/sales-staff", async (c) => {
   return c.json({ staff: rows.results ?? [] });
 });
 
-// helper: resolve the logged-in Houzs user → their scm.staff uuid
 async function callerStaffId(c: Context<{ Bindings: Env; Variables: Vars }>): Promise<string | null> {
   const uid = c.get("user")?.id;
   if (uid == null) return null;
@@ -148,7 +135,6 @@ async function callerStaffId(c: Context<{ Bindings: Env; Variables: Vars }>): Pr
   return s?.id ?? null;
 }
 
-// ── AUTHED: set / change own PIN ────────────────────────────────────────────
 pos.post("/set-pin", auth, async (c) => {
   let body: { pin?: string };
   try { body = await c.req.json(); } catch { return c.json({ error: "invalid_json" }, 400); }
@@ -211,7 +197,6 @@ pos.post("/admin-reset-pin/:userId", auth, requirePermission("users.manage"), as
   return c.json({ ok: true, cleared: true });
 });
 
-// ── AUTHED: re-verify PIN for a sensitive action ────────────────────────────
 pos.post("/verify-pin", auth, async (c) => {
   let body: { pin?: string };
   try { body = await c.req.json(); } catch { return c.json({ error: "invalid_json" }, 400); }
@@ -221,63 +206,9 @@ pos.post("/verify-pin", auth, async (c) => {
   const row = await c.env.DB.prepare(`SELECT pin_hash FROM scm.pos_pins WHERE staff_id = ?`)
     .bind(staffId).first<{ pin_hash: string }>();
   const ok = row ? await verifyPassword(body.pin!, row.pin_hash) : false;
-  // Return `valid` for POS parity — 2990's verify-pin returns {valid,...} and the
-  // POS reads body.valid; keep `ok` for any other caller.
   return c.json({ valid: ok, ok });
 });
 
-// ── AUTHED: caller's KPI tiles (personal + showroom) — the POS home dashboard ─
-// Ported from 2990's /pos/sales-stats to the full SalesStatsRow shape. Personal
-// = the caller; Showroom = the caller's showroom mates (or the whole company
-// when the caller has no showroom — admin/owner/coordinator). Period defaults to
-// the current MY calendar month; ?from=&to= (MY YYYY-MM-DD, `to` inclusive)
-// override, sharing the My-orders board window.
-//
-// companyContext runs here explicitly: /api/pos is pre-auth (mounted before the
-// global /api/* companyContext, which must stay off pin-login), so without it
-// the scope below would pool BOTH companies' orders.
-//
-// Revenue split (Loo 2026-06-20): Products = goods (mattress/sofa + bedframe +
-// accessories + others) MINUS the item-KPI portion, Service = total − goods
-// (delivery + SERVICE lines), KPI = the item-KPI-flagged add-on amount.
-//
-// KPI was hardcoded 0 here until 2026-08-26, on a comment saying the HR
-// commission machinery had "no Houzs home yet (#19)". That stopped being true
-// when hr.ts and lib/kpi-units.ts were ported — the tables (scm.hr_item_kpi),
-// the loader, the per-unit rule and the admin UI (HrSettings) have all been
-// live for weeks. Only this read was never wired up, so the tile answered RM 0
-// for every salesperson in both companies and no amount of tracing from the POS
-// could find a source, because there wasn't one. It now reads the real flags.
-//
-// An empty scm.hr_item_kpi still yields 0 — correctly, and that is the same
-// answer 2990's own API gives when no flag is active. Zero means "nothing is
-// flagged", not "not implemented".
-// status::text guards the enum (excludes CANCELLED/ON_HOLD safely).
-// ?salesperson targets the Personal card at ANOTHER salesperson. Honoured since
-// 2026-08-19, and gated on canViewAllSales HERE, not on the POS: the board was
-// already filtering by it while this card silently kept answering for the
-// caller, so a director reading "SCARLETT · RM 2,990 · 2 orders" was reading his
-// OWN two orders under her name. A client-side gate is not a permission — the
-// param arrives from a browser, so an ungated read would hand any salesperson a
-// colleague's month. Unknown/unauthorised name => the caller's own figures, the
-// behaviour every caller had before.
-//
-// `showroomScope` says WHICH scope the Showroom card used, because the two are
-// not the same question: staff WITH a showroom get their showroom mates, staff
-// WITHOUT one (director / owner / coordinator) get the whole company. Both used
-// to render under the word "SHOWROOM", so a director saw company-wide figures
-// under a showroom heading and no two people's tiles agreed.
-/** May this caller point the Personal KPI tile at ANOTHER salesperson?
- *
- *  EXPORTED AND PURE so the test EXECUTES it. Its two predecessors both died
- *  in ways a source-text pin cannot see: canViewAllSales(c) was called with a
- *  context whose houzsUser is never set on this route (gate permanently
- *  closed), and then hasPermission was handed the USER where it takes the
- *  PERMISSIONS — `user.has is not a function`, a 500 on every sales-stats read,
- *  both tiles "Couldn't load" (2026-08-20, reported with a screenshot both
- *  times). An `as never` cast silenced the compiler on the second one. The
- *  test now calls this function with real shapes instead of matching its
- *  spelling. */
 export function canTargetSalesperson(
   caller: { position_name?: string | null; permissions_set?: ReadonlySet<string>; permissions?: ReadonlyArray<string> } | null | undefined,
   wantSalesperson: string,
@@ -314,10 +245,6 @@ pos.get("/sales-stats", auth, companyContext, async (c) => {
      A miss still falls back to the caller rather than erroring — the card is a
      dashboard tile, and a 500 here would blank the whole page. */
   const wantSalesperson = (c.req.query("salesperson") || "").trim();
-  /* Vars types `user` as { id } only; the runtime object is the full session
-     user (services/auth.ts getUserBySession — permissions_set: Set<string>,
-     position_name). Widening cast, not `as never`: the parameter type still
-     checks every property we read. */
   const mayTarget = canTargetSalesperson(
     c.get("user") as Parameters<typeof canTargetSalesperson>[0],
     wantSalesperson,
@@ -330,7 +257,6 @@ pos.get("/sales-stats", auth, companyContext, async (c) => {
         .bind(wantSalesperson).first<{ id: string; name: string }>()
     : null;
 
-  // Period (Asia/Kuala_Lumpur = UTC+8). so_date is a DATE → range compares are tz-free.
   const fromYmd = c.req.query("from") || null;
   const toYmd = c.req.query("to") || null;
   const nowMy = new Date(Date.now() + 8 * 3600 * 1000);
@@ -349,18 +275,6 @@ pos.get("/sales-stats", auth, companyContext, async (c) => {
   };
   if (!me) return c.json(empty);
 
-  // Shared period + company + status predicate.
-  // DRAFT is COUNTED here, deliberately. #2356 excluded it on the reasoning that
-  // a draft is not a sale, which is true of commission and of the MTD reports —
-  // but this card is not a commission figure. It is the salesperson's pipeline
-  // for the month, and the owner wants a started order to appear in it.
-  // The mismatch #2356 was chasing (card 28, board 1) is closed from the other
-  // side instead: GET /mfg-sales-orders/mine now returns drafts too, so the
-  // board lists the same 28 orders this card counts. Change the two together or
-  // they drift apart again.
-  /* `NOT on_hold` since mig 0324. The hold is a MARKER beside the status, so
-     the status test alone stopped being able to see one. Raw SQL rather than a
-     PostgREST predicate here because this whole card is one aggregate query. */
   const conds = ["NOT on_hold", "status::text NOT IN ('CANCELLED','ON_HOLD')", "so_date >= ?"];
   const binds: unknown[] = [monthStart];
   if (toYmd) { conds.push("so_date <= ?"); binds.push(toYmd); }
@@ -373,7 +287,6 @@ pos.get("/sales-stats", auth, companyContext, async (c) => {
        FROM scm.mfg_sales_orders
       WHERE ${[...conds, extraWhere].join(" AND ")}`;
 
-  // Showroom scope: the caller's showroom mates, else the whole company.
   let showroomWhere = "true";
   const showroomBinds: unknown[] = [];
   if (me.showroom_id) {
@@ -394,10 +307,6 @@ pos.get("/sales-stats", auth, companyContext, async (c) => {
   const personalRow = await DB.prepare(aggSql("salesperson_id = ?"))
     .bind(...binds, target?.id ?? me.id).first<Agg>();
 
-  /* The item-KPI portion is per-LINE, so it cannot come out of the header
-     aggregate above — these read the doc numbers the same predicate matched, and
-     kpi-units resolves their lines. Same WHERE, same binds: the two queries
-     cannot describe different order sets. */
   // company-scope: same `conds` as aggSql above — identical WHERE, identical
   // binds, so this cannot read an order the aggregate did not count. Verified
   // 2026-08-26.
@@ -413,8 +322,6 @@ pos.get("/sales-stats", auth, companyContext, async (c) => {
   const showroomDocNos = showroomDocs.results.map((r) => r.doc_no);
   const personalDocNos = personalDocs.results.map((r) => r.doc_no);
 
-  /* Resolved ONCE for both scopes — personal orders are a subset of showroom
-     ones, so a second pass would re-read the same lines. */
   let kpiFlags: Awaited<ReturnType<typeof loadKpiUnitsByDoc>>["flags"] = [];
   let kpiUnitsByDoc: Awaited<ReturnType<typeof loadKpiUnitsByDoc>>["unitsByDoc"] = new Map();
   if (companyId != null && (showroomDocNos.length > 0 || personalDocNos.length > 0)) {
@@ -427,17 +334,12 @@ pos.get("/sales-stats", auth, companyContext, async (c) => {
       kpiFlags = kpi.flags;
       kpiUnitsByDoc = kpi.unitsByDoc;
     } catch (e) {
-      /* Mirrors hr.ts: a KPI read failure must NOT fall through to "no flags".
-         Silently answering 0 is indistinguishable from "nothing is flagged",
-         which is the exact ambiguity this endpoint just spent weeks in. */
       return c.json(
         { error: "kpi_failed", reason: e instanceof Error ? e.message : String(e) },
         500,
       );
     }
   }
-  /* The money split + every clamp lives in lib/pos-kpi-split, where it is
-     tested; this route only supplies the three sums and the count. */
   const card = (r: Agg | null, docNos: string[]) => ({
     ...splitScopeRevenue({
       totalSen: Number(r?.total_sen ?? 0),
@@ -451,8 +353,6 @@ pos.get("/sales-stats", auth, companyContext, async (c) => {
 
   return c.json({
     monthLabel, monthStart, monthEnd,
-    /* WHOSE Personal card this is. The POS labels the tile from this, so the
-       name and the number can no longer disagree. */
     staffName: target?.name ?? me.name,
     showroomScope: me.showroom_id ? "showroom" : "company",
     showroomTotal: s.total, showroomCount: s.count,
@@ -503,4 +403,3 @@ pos.post("/exchange-web-session", auth, async (c) => {
 });
 
 export default pos;
-// touch: trigger backend redeploy for #979 SSO endpoint

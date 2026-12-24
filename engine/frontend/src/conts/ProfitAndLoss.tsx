@@ -1,17 +1,3 @@
-// Conts only (not part of Houzs's code): Profit and loss by department — /scm/pnl?view=overall|rental|cleaning|
-// maintenance|renovation|company (finance, 18 Dec 2026; the design approved on the P&L canvas). Property OS lists the
-// views under Finance › Reports › Profit and loss; the view is chosen there, not on the page. What each view reads, and
-// why Rental is worked out as Rental less its two teams: profitAndLoss.ts.
-//
-// The page: a month (‹ month year ›), how many months back (1, 3, 6, 12, or the fiscal year to date), the level (L1–L5)
-// and Excel / PDF; four figures for the period (gross profit, income, cost of sales, gross margin); on Overall, each
-// department's totals; then the statement, one column for one month, or the months together first and then each month,
-// newest first; on Rental, what sets its profit apart from the ledger's. Rental, Cleaning and Maintenance have a switch
-// (chew, 22 Dec 2026): from the records, which they open on, or from the ledger (pnlRecords.ts); from the records, a team's
-// page ends with what finance should check. Every other column is the ledger's own P&L for its period, so it never argues
-// with the General Ledger. No month before the books start (Ledger setup): the day before holds the opening entry, last
-// year's whole figures (finance, 21 Dec 2026). A figure is the positive amount it is; only a line whose credits beat its
-// debits prints in parentheses (fmtSenPlain, as every Finance report).
 import { useMemo, useState, type CSSProperties } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQueries, useQuery } from "@tanstack/react-query";
@@ -37,7 +23,6 @@ import {
 
 type PnlResponse = Parameters<typeof pnlLines>[0] & { departments?: PnlPart[] };
 
-/* The design's look (finance, 18 Dec 2026: the P&L canvas), on the engine's own colours, so night mode follows. */
 const C = {
   ink: "rgb(var(--eng-ink))", muted: "rgb(var(--eng-ink-muted))", surface: "rgb(var(--eng-surface))", band: "rgb(var(--eng-surface-2))",
   shade: "rgb(var(--eng-surface-dim))", border: "rgb(var(--eng-border))", rule: "rgb(var(--eng-border-subtle))", bad: "var(--c-error)",
@@ -56,7 +41,6 @@ const th: CSSProperties = {
 const td: CSSProperties = { fontSize: 13, borderBottom: `1px solid ${C.rule}`, whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums", textAlign: "right", padding: "8px 6px 8px 12px" };
 const pctTd: CSSProperties = { ...td, padding: "8px 12px 8px 4px", fontSize: 11, color: C.muted };
 
-/** The four figures on top: their names, and what the last three say under theirs. Rental's from the records are its own. */
 const TILES = {
   ledger: { names: ["GROSS PROFIT", "TOTAL INCOME", "COST OF SALES", "GROSS MARGIN"], says: ["Trading income", "Direct costs", "Gross profit ÷ income"] },
   split: { names: ["OPERATOR INCOME", "TOTAL INCOME", "DEDUCTIONS AND OWNERS' PART", "OPERATOR MARGIN"], says: ["Income on the Unit report", "With late changes to earlier months", "Operator income ÷ income"] },
@@ -65,7 +49,6 @@ const TILES = {
 const card: CSSProperties = { overflowX: "auto", scrollbarWidth: "thin", paddingBottom: 4, background: C.surface, borderRadius: 14, boxShadow: "0 1px 2px rgba(18,23,20,.06)" };
 const indent = (depth: number): string => `8px 12px 8px ${14 + Math.max(0, depth - 1) * 16 + (depth > 0 ? 16 : 0)}px`;
 
-/** How a line is dressed: headings bold, totals banded, the profits shaded with their % beside. */
 const rowLook = (l: MonthlyLine): { bg: string; weight: number } => {
   if (l.kind === "net") return { bg: C.shade, weight: 700 };
   if (l.kind === "total") return { bg: C.band, weight: 600 };
@@ -74,7 +57,6 @@ const rowLook = (l: MonthlyLine): { bg: string; weight: number } => {
   return { bg: C.surface, weight: 400 };
 };
 
-/** A small table beside the statement: a name, then plain amounts. A department's name opens its page. */
 function SideTable({ title, columns, rows }: { title: string; columns: readonly SideColumn[]; rows: ReadonlyArray<MonthlyLine & { view?: PnlView }> }) {
   return (
     <div style={card}>
@@ -107,7 +89,6 @@ function SideTable({ title, columns, rows }: { title: string; columns: readonly 
   );
 }
 
-/** Costs worth a look, one by one, under the Checks. */
 function CheckedLines({ title, lines }: { title: string; lines: readonly CheckedLine[] }) {
   const left: CSSProperties = { ...td, textAlign: "left", paddingRight: 12 };
   return (
@@ -144,16 +125,12 @@ export function ProfitAndLoss() {
   const [span, setSpan] = useState<Span>(1);
   const [level, setLevel] = useState<number>(5);
   const [exportOpen, setExportOpen] = useState(false);
-  /* Rental's, Cleaning's and Maintenance's figures from the records or from the ledger (chew, 22 Dec 2026: 照记录, 照总账):
-     pnlRecords.ts. */
   const [basis, setBasis] = useState<Basis>("records");
   const recordsSide = recordsSideOf(view);
   const onRecords = recordsSide !== null && basis === "records";
 
-  /* The day the books start and the fiscal year's end: nothing is asked of the ledger before they are known. */
   const settings = useLedgerSettings();
   const start = settings.data?.ledgerStartDate ?? null;
-  /* The first month the page offers: the one the books start in; with no such day set, January of last year. */
   const startMonth = start ? start.slice(0, 7) : `${Number(latestOpen.slice(0, 4)) - 1}-01`;
   const first = startMonth > latestOpen ? latestOpen : startMonth;
   const within = (ym: string): string => (ym > latestOpen ? latestOpen : ym < first ? first : ym);
@@ -167,9 +144,6 @@ export function ProfitAndLoss() {
   const periodColumnsAll = useMemo(() => periodColumns(latest, asked, start), [latest, asked, start]);
   const reads: PnlQuery[] = settings.data && plan && !("missing" in plan) ? [plan.plus, ...plan.minus] : [];
 
-  /* Rental from the records, by contract type (finance, 18 Dec 2026): the Unit report's figures, month by month, added up
-     for the period; the ledger is read for the period alone (Rental's own lines, below Operator income). If the Unit
-     report's figures cannot be had, the page says why and shows the ledger's ordinary Rental statement instead. */
   const split = view === "rental" && onRecords;
   const splitMonths = split && settings.data ? months : [];
   const splitReads = useQueries({
@@ -185,8 +159,6 @@ export function ProfitAndLoss() {
   const splitOn = split && !splitFailed;
   const columns = splitOn ? periodColumnsAll.slice(0, 1) : periodColumnsAll;
 
-  /* Rental from the ledger, by contract type too (chew, 22 Dec 2026): the period's four columns, in one request. If the Unit
-     report cannot say which unit is on which contract, the page says why and shows the statement without them. */
   const typesAsked = view === "rental" && !onRecords && reads.length > 0;
   const typesRead = useQuery({
     queryKey: ["conts-rental-ledger", columns[0]!.from, columns[0]!.to],
@@ -198,8 +170,6 @@ export function ProfitAndLoss() {
   const typesFailed = typesAsked && typesRead.isError;
   const typesOn = typesAsked && !typesFailed;
 
-  /* A team from the records: what its work earns inside the company, one request per column, added to the team's own lines
-     in the ledger. If it cannot be had, the page says why and shows the ledger alone. */
   const team = view === "cleaning" || view === "maintenance" ? TEAM_RECORDS[view] : null;
   const teamReads = useQueries({
     queries: (team && onRecords && reads.length > 0 ? columns : []).map((col) => ({
@@ -212,7 +182,6 @@ export function ProfitAndLoss() {
   const teamFailed = teamReads.find((r) => r.isError);
   const teamLoading = teamReads.some((r) => r.isLoading);
   const teamOn = team !== null && onRecords && !teamFailed;
-  /* Cleaning's checks for the period (the old Cleaning P&L page's). */
   const checksRead = useQuery({
     queryKey: ["conts-cleaning-checks", columns[0]!.from, columns[0]!.to],
     queryFn: () => authedFetch<CleaningChecks>(`${CHECKS_PATH}?from=${columns[0]!.from}&to=${columns[0]!.to}`),
@@ -221,7 +190,6 @@ export function ProfitAndLoss() {
     retry: false,
   });
 
-  /* One request per column and per P&L the view reads: the view's own, then each it is less. */
   const results = useQueries({
     queries: columns.flatMap((col) => reads.map((q) => ({
       queryKey: ["conts-pnl", col.from, col.to, q.department ?? "", q.subDepartment ?? ""],
@@ -246,23 +214,19 @@ export function ProfitAndLoss() {
   const splitData = splitOn && !splitLoading ? splitReads.map((r) => r.data).filter((d): d is RentalSplit => !!d) : [];
   const splitSum = period && splitData.length > 0 && splitData.length === splitMonths.length ? addSplits(splitData) : null;
   const types = typesOn ? typesRead.data : undefined;
-  /* The period's own column first: it has every line the contract types' have. */
   const lines = splitOn ? (splitSum && period ? recordsLines(splitSum, period.lines) : [])
     : typesOn ? (types && period ? mergeColumns([period, ...typeLines(types), ...perColumn.filter((c) => c !== period)]) : [])
       : mergeColumns(perColumn);
-  /* The profits as the design writes them: Gross profit, Net profit (the ledger prints them in capitals). */
   const NET_LABEL: Record<string, string> = { "net:gross": "Gross profit", "net:pbt": "Profit before tax", "net:net": "Net profit" };
   const shown = monthlyLinesAtLevel(lines, level).map((l) => (NET_LABEL[l.id] ? { ...l, label: NET_LABEL[l.id]! } : l));
   const tiles = splitOn ? (splitSum ? splitTilesOf(splitSum) : null) : period ? tilesOf(period.lines) : null;
   const periodName = columns[0]!.label.replace(/^Total /, "");
   const tableColumns = splitOn ? splitColumns(periodName) : typesOn ? [...splitColumns(periodName, columns[0]!.key), ...columns.slice(1)] : columns;
 
-  /* Beside the statement: Overall's departments, and what sets Rental's profit apart from the ledger's. */
   const parts = view === "overall" ? results[0]?.data?.departments : undefined;
   const byDepartment = parts && subs.data ? departmentRows(parts, subs.data.subDepartments) : null;
   const comparison = splitSum && period ? monthlyLinesAtLevel(ledgerComparison(splitSum, period.lines), level) : null;
 
-  /* What finance should check beside a team's figures from the records: what they leave out, then Cleaning's own checks. */
   const periodRecords = teamOn ? teamRecords.get(columns[0]!.key) : undefined;
   const cleaningChecks = view === "cleaning" && periodRecords ? checksRead : null;
   const elsewhere = cleaningChecks?.data?.elsewhere.lines ?? [];
@@ -319,7 +283,6 @@ export function ProfitAndLoss() {
   ] : names.map((n, i) => ({ name: n, v: loading ? "…" : "–", unit: "", note: " ", dark: i === 0 }));
 
   return (
-    /* The room below keeps Net profit's % clear of the back-to-top button. */
     <div style={{ display: "flex", flexDirection: "column", gap: 18, color: C.ink, paddingBottom: 72 }}>
       <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: "12px 20px" }}>
         <div>

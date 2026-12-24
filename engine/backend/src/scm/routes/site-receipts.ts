@@ -1,23 +1,3 @@
-/* Site receipt: /api/scm/site-receipts (renovation flow, spec section 5 POD).
-
-   A supplier delivers straight to the customer's unit, or a subcontractor
-   finishes a trade; the site supervisor receives the purchase order on the
-   phone, at the unit. It IS the PO's goods receipt (same GRN numbering, PO
-   received_qty rollup, audit) with proof of delivery attached, and it books no
-   stock (scm/lib/renovation-site-receipt.ts).
-
-   Order of work, so a refusal never leaves a half receipt:
-     1. validate everything that can be validated without writing
-        (lines belong to this project's SO, quantities, photos, signature,
-        hardware gate for WORKS lines)
-     2. create DRAFT GRN(s) with the shared core (same as /grns/from-po-items)
-     3. stamp the POD + photos on each draft in one transaction
-        (a failure deletes that draft again)
-     4. post through postGrnAndRollup, which skips stock for a site receipt
-     5. tick the trade tasks whose purchase order is now fully received
-   Photos and signatures are uploaded first to /api/renovation/:id/files, so
-   only their keys travel here; every key must sit under renovation/{projectId}/. */
-
 import { Hono, type Context } from "hono";
 import type { Env, Variables } from "../env";
 import { supabaseAuth } from "../middleware/auth";
@@ -78,7 +58,6 @@ export interface OpenLine {
 
 export type BodyRefusal = { error: string; message: string };
 
-/** Everything that can be refused from the body alone. */
 export function validateSiteReceiptBody(b: Partial<SiteReceiptBody> | null | undefined): BodyRefusal | null {
   if (!b || !Number.isInteger(b.projectId) || Number(b.projectId) <= 0) return { error: "project_required", message: "Pick the project." };
   const prefix = `renovation/${b.projectId}/`;
@@ -114,8 +93,6 @@ export function validateSiteReceiptBody(b: Partial<SiteReceiptBody> | null | und
   return null;
 }
 
-/** Photo rules once the lines are known: items in place (or after photos for a
-    trade), and the supplier's delivery order whenever goods arrive. */
 export function photoRuleRefusal(photos: SiteReceiptBody["photos"], hasGoods: boolean): BodyRefusal | null {
   const kinds = new Set((photos ?? []).map((p) => p.kind));
   if (!kinds.has("in_place") && !kinds.has("after")) return { error: "photo_required", message: "Add at least one photo of the items in place (or an after photo for a trade)." };
@@ -123,7 +100,6 @@ export function photoRuleRefusal(photos: SiteReceiptBody["photos"], hasGoods: bo
   return null;
 }
 
-/** The group a line works as on site: a site-trade service (aircon install, cleaning) is a trade, like WORKS. */
 export function lineGroupOf(l: Pick<OpenLine, "category" | "category_group" | "sub_category">) {
   const g = l.category_group ? l.category_group.toUpperCase() : null;
   return siteGroupOf(isCatalogGroup(g) ? g : categoryGroupOf(l.category), l.sub_category);
@@ -168,7 +144,6 @@ async function projectInCompany(c: Ctx, projectId: number, companyId: number): P
   return !!row;
 }
 
-/** Open PO lines of the project's renovation SO, with their product group and room. */
 export async function loadOpenLines(d: Db, projectId: number): Promise<OpenLine[]> {
   const res = await d.prepare(
     `SELECT poi.id::text AS po_item_id, poi.so_item_id::text AS so_item_id, poi.purchase_order_id::text AS purchase_order_id,
@@ -243,7 +218,6 @@ siteReceipts.post("/", async (c) => {
 
   const sb = c.get("supabase");
   const user = c.get("user");
-  /* The real person who signed, not the pinned system staff row every SCM call runs as. */
   const supervisorStaffId = (await resolveCallerStaffId(sb, c.get("houzsUser")?.id)) ?? user.id;
   const hasGps = body.lat != null && body.lng != null;
   const created: Array<{ id: string; grnNumber: string; posted: boolean; postError?: string; deliveryError?: string }> = [];
@@ -275,12 +249,10 @@ siteReceipts.post("/", async (c) => {
     }
     const postRes = await postGrnAndRollup(sb, draft.id, user.id, draft.companyId);
     await recordGrnCreate(sb, c.get("houzsUser"), co.companyId, draft.id, draft.lineCount, `Site receipt at the unit (project ${projectId}) from ${draft.poNumbers.join(", ")}`);
-    /* Drop ship (owner, 7 Nov 2026): the receipt becomes its DO at once, POD shared, and neither touches stock. */
     const deliveryError = postRes.ok ? await deliverSiteReceipt(c, sb, draft.id, draft.companyId) : null;
     created.push({ id: draft.id, grnNumber: draft.grnNumber, posted: postRes.ok, ...(postRes.ok ? {} : { postError: postRes.reason }), ...(deliveryError ? { deliveryError } : {}) });
   }
 
-  /* Trade tasks complete when their purchase order is fully received. */
   let tasksCompleted = 0;
   try {
     const res = await db(c).prepare(
@@ -315,7 +287,6 @@ siteReceipts.get("/:grnId", async (c) => {
        LEFT JOIN scm.suppliers sup ON sup.id = g.supplier_id
       WHERE g.id = ?::uuid AND g.received_at_site AND g.company_id = ?`,
   ).bind(grnId, co.companyId).first<Record<string, unknown>>();
-  /* Every goods receipt page asks: an ordinary warehouse receipt is an answer, not an error in the console. */
   if (!head) return c.json({ receipt: null, photos: [], lines: [] });
   const photos = await db(c).prepare(
     `SELECT id::text AS id, grn_item_id::text AS grn_item_id, location, kind, r2_key, caption, taken_at FROM scm.grn_site_photos WHERE grn_id = ?::uuid ORDER BY created_at`,

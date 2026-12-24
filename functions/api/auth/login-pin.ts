@@ -28,7 +28,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
        FROM users WHERE employee_id = ? AND role IN (${PIN_ROLES.map(() => '?').join(', ')}) LIMIT 1`, employeeId, ...PIN_ROLES)
     : null;
 
-  // Same response shape and timing whether or not the account exists.
   const ok = user ? await verifyPassword(pin, user.password_hash) : false;
   const wrong = `Wrong employee ID or PIN. ${settings.maxAttempts} wrong tries lock the account for ${settings.lockoutMinutes} minutes.`;
 

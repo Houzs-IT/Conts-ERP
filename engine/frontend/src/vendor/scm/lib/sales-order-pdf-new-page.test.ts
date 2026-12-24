@@ -4,7 +4,6 @@ import { DEFAULT_BRANDING, clearBrandingLogoCache, setBrandingCache } from '../.
 
 type JsPdf = import('jspdf').jsPDF;
 
-/* Each text drawn, with the page it was drawn on. */
 function captureTextPages(doc: JsPdf): Array<{ text: string; page: number }> {
   const drawn: Array<{ text: string; page: number }> = [];
   const original = doc.text.bind(doc);

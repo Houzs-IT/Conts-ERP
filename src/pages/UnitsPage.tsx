@@ -49,8 +49,6 @@ import { statusLabel, statusOf, TONE_STYLE } from '../lib/status';
 import { PnlTable } from './units/PnlTable';
 import { stayPhase, stayWho } from '../lib/bookingStatus';
 
-/** True at the width where the tree becomes a sticky pane (Tailwind xl). */
-/** True at 768px and up: the unit record uses tabs; below it the sections stack. */
 function useSmUp() {
   const q = '(min-width: 768px)';
   const read = () => typeof window !== 'undefined' && 'matchMedia' in window && window.matchMedia(q).matches;
@@ -59,9 +57,6 @@ function useSmUp() {
   return v;
 }
 
-/** A section further down the phone's one-page record: drawn, and its data read, once it scrolls near the screen
- *  (performance, 12 Nov 2026: every section's reads, the owner list and cleaning prices among them, used to start
- *  together the moment the record opened, behind the part on screen). Until then it keeps its place with a skeleton. */
 function NearView({ children }: { children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   const [near, setNear] = useState(() => typeof IntersectionObserver === 'undefined');
@@ -86,26 +81,20 @@ function useWide() {
   return on;
 }
 
-/** The unit lifecycle states an operator can set by hand, in the order they read on the record. */
 const READINESS_OPTIONS: UnitReadiness[] = ['ready', 'occupied', 'cleaning', 'dirty', 'inspection', 'maintenance', 'blocked'];
 
-// Short labels so the eight tabs sit on one row; the title carries the full name.
 const TABS = [
   ['overview', 'Overview', 'Overview'], ['details', 'Details', 'Details and owner'], ['contract', 'Contract', 'Contract and documents'],
   ['access', 'Access', 'Access and keys'], ['reservations', 'Reservations', 'Reservations'], ['operations', 'Jobs', 'Cleaning, maintenance and fit-out'],
   ['financials', 'Financials', 'Financials'], ['letting', 'Agent to let', 'Agent to let: finding a long-term tenant for the owner'], ['activity', 'History', 'History of changes'],
 ] as const;
 type Tab = typeof TABS[number][0];
-/** The Reservations and Jobs tabs' filters and paging in the address. */
 const TAB_PARAMS = ['fmonth', 'when', 'from', 'to', 'page', 'size', 'jfrom', 'jto', 'clean', 'repair'];
-/** A change to these moves away from the form on the same page; the tree search and a tab's filters do not. */
 const LEAVE_PARAMS = ['tab', 'view'];
 const isTab = (t: string | null): t is Tab => TABS.some(([k]) => k === t);
 
 type Modal = null | { kind: 'building' } | { kind: 'editBuilding'; building: Building } | { kind: 'subunit'; buildingId: string; parent: Unit };
 
-/** Units: the building and unit tree on the left, the whole record of the chosen unit on the right.
- *  Replaces the separate Properties, Units and Access and keys screens (old addresses redirect here, App.tsx). */
 export default function UnitsPage({ unitId }: { unitId: string }) {
   const types = useContractTypes();
   const navigate = useNavigate();
@@ -124,13 +113,11 @@ export default function UnitsPage({ unitId }: { unitId: string }) {
   const [saving, setSaving] = useState(false);
   const inFlight = useRef(false);
   const [dialog, ask] = useConfirm();
-  // The open tab lives in the address (?tab=), so a link or a reload lands on the same tab.
   const tabParam = params.get('tab');
   const tab: Tab = isTab(tabParam) ? tabParam : 'overview';
   const setTab = (t: Tab) => setParams(p => {
     const n = new URLSearchParams(p);
     if (t === 'overview') n.delete('tab'); else n.set('tab', t);
-    // A tab's own filters and page do not carry over to another tab.
     for (const k of TAB_PARAMS) n.delete(k);
     return n;
   }, { replace: true });
@@ -144,7 +131,6 @@ export default function UnitsPage({ unitId }: { unitId: string }) {
     return { ...m, ...readinessEdits };
   }, [roster.data, readinessEdits]);
 
-  // An address with no unit (or one that no longer exists) opens the first unit in the tree.
   const openId = unitId && (!props.data || units.some(u => u.id === unitId)) ? unitId : (firstUnitId(buildings, units) ?? unitId);
   const form = units.find(u => u.id === openId) ?? null;
   const detail = useApi<UnitDetail>(openId ? `/units/detail?unitId=${encodeURIComponent(openId)}` : null, DETAIL_FALLBACK);
@@ -152,7 +138,6 @@ export default function UnitsPage({ unitId }: { unitId: string }) {
 
   function select(id: string) {
     setTreeOpen(false);
-    // The tab and the tree search carry over to the next unit; the Bookings filter and page do not.
     const next = new URLSearchParams();
     if (tab !== 'overview') next.set('tab', tab);
     const q = params.get('q');
@@ -167,7 +152,6 @@ export default function UnitsPage({ unitId }: { unitId: string }) {
   const dirty = !!form && !!edits[form.id];
   const dropEdits = (id: string) => setEdits(e => { const n = { ...e }; delete n[id]; return n; });
 
-  // The Details tab saves only on Save (owner, 30 Oct 2026), so going to another tab, unit or page asks first.
   useLeaveGuard(dirty, async () => {
     const left = await ask({ title: 'Save your changes first?', body: `You changed ${form?.unitCode || form?.listingName || 'this unit'} and have not saved it. Leaving now throws those changes away.`,
       confirmLabel: 'Leave without saving', cancelLabel: 'Stay and save', danger: true });
@@ -176,7 +160,6 @@ export default function UnitsPage({ unitId }: { unitId: string }) {
     return true;
   }, LEAVE_PARAMS);
 
-  // Every write waits for the server; a refused save leaves the edits in place to correct and save again.
   async function save(): Promise<void> {
     if (!form || inFlight.current) return;
     const sent = edits[form.id];
@@ -188,8 +171,6 @@ export default function UnitsPage({ unitId }: { unitId: string }) {
     // The nightly price is set on the Pricing page (PUT /rates), never from this form.
     const { baseRate: _rate, contract: _contract, revenueModel: _model, termsLabel: _terms, ownerName: _on, ic: _ic, bankName: _bn, bankAccount: _ba,
       accountHolder: _ah, expenses: _ex, cleaningPrice: _cp, deepCleaningPrice: _dcp, passKeyFee: _pkf, bedsLabel: _bl, parkingLabel: _pl, contractCode: _cc, ownerId, ...rest } = form;
-    // An empty layout takes the one proposed from the bedrooms, as the form shows it.
-    // The purpose, beds and bays go only when changed: a database without migration 0125 never sees them.
     const changed = (k: 'purpose' | 'usedBy' | 'beds' | 'parkingBays') => JSON.stringify(rest[k] ?? null) !== JSON.stringify(before?.[k] ?? null);
     const { purpose, usedBy, beds, parkingBays, ...plain } = rest;
     const body = {
@@ -201,7 +182,6 @@ export default function UnitsPage({ unitId }: { unitId: string }) {
     try {
       await api.patch(`/units/${form.id}`, body);
       toast({ tone: 'success', title: 'Changes saved.', body: `${form.listingName || form.unitCode} updated.` });
-      // Only what was sent is cleared: a box changed while this save was on its way stays, to be saved next.
       setEdits(e => { if (e[form.id] !== sent) return e; const n = { ...e }; delete n[form.id]; return n; });
       reloadAll();
     } catch (e) {
@@ -218,7 +198,6 @@ export default function UnitsPage({ unitId }: { unitId: string }) {
     try {
       await api.del(`/units/${encodeURIComponent(form.id)}`);
       toast({ tone: 'success', title: 'Unit deleted.', body: `${name} is gone from the list.` });
-      // Right away: there is nothing left to save, so the move below must not ask.
       flushSync(() => dropEdits(form.id));
       navigate('/properties/units');
       reloadAll();
@@ -268,7 +247,6 @@ export default function UnitsPage({ unitId }: { unitId: string }) {
       props.reload(); roster.reload();
     } catch (e) { notifyFailure(e); }
   }
-  // Only the unit's own fields go to the server; the owner is picked (a sub-unit takes its parent's).
   const newUnit = (u: Unit) => ({ id: u.id, buildingId: u.buildingId, parentUnitId: u.parentUnitId, ownerId: u.ownerId, listingName: '', unitCode: '', pkg: u.pkg, term: u.term, split: u.split, splitValue: u.splitValue });
   const addUnit = (buildingId: string) => navigate(`/properties/units/new?building=${encodeURIComponent(buildingId)}`);
   function addSubUnit(buildingId: string, parent: Unit) {
@@ -276,7 +254,6 @@ export default function UnitsPage({ unitId }: { unitId: string }) {
     void createUnit(newUnit(nu), 'Sub-unit added.', 'Fill in its details below.');
   }
 
-  // ?view=list shows every unit as one table instead of the tree and one record.
   const listMode = params.get('view') === 'list';
   const setListMode = (on: boolean) => setParams(p => { const n = new URLSearchParams(on ? '' : p); if (on) n.set('view', 'list'); else n.delete('view'); return n; }, { replace: true });
   const header = (
@@ -310,7 +287,6 @@ export default function UnitsPage({ unitId }: { unitId: string }) {
     );
   }
   if (props.loading && units.length === 0) {
-    // The tree and the record as they will stand, so the page does not rearrange itself when the units arrive.
     return (
       <div className="flex flex-col gap-5 min-w-0">
         {header}
@@ -352,10 +328,7 @@ export default function UnitsPage({ unitId }: { unitId: string }) {
       {(props.error || detail.error) && <StaleBanner message={`Showing the last record we have. ${props.error ?? detail.error}`} onRetry={reloadAll} />}
 
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(300px,340px)_minmax(0,1fr)] 2xl:grid-cols-[minmax(340px,380px)_minmax(0,1fr)] gap-5 items-start min-w-0">
-        {/* On a wide screen the tree is its own pane: it stays put under the top bar, as tall as the window, and
-            scrolls by itself, so it never runs out while the record on the right scrolls. */}
         <div className="flex flex-col gap-2 min-w-0 xl:sticky xl:top-0 xl:h-[calc(100vh-100px)] xl:z-[1]">
-          {/* Below the wide-desktop breakpoint the tree folds away behind a picker once a unit is open. */}
           <button onClick={() => setTreeOpen(o => !o)} aria-expanded={treeOpen}
             className="xl:hidden flex items-center gap-3 w-full py-[11px] px-[14px] bg-card border border-solid border-line rounded-card cursor-pointer [font-family:inherit] text-copy text-left">
             <Icon name="Building2" size="sm" color={color.textMuted} />
@@ -401,7 +374,6 @@ function UnitRecord({ d, form, buildings, building, unitLabel, tab, setTab, canE
   const types = useContractTypes();
   const toast = useToast();
   const { user } = useSession();
-  // Same people as edit the unit's master data (the server's channex-setup / channex-connect).
   const canManageChannels = mayEditUnits(user);
   const wideRecord = useSmUp();
   const [fmonth, setFmonth] = useFinancialMonth();
@@ -410,33 +382,26 @@ function UnitRecord({ d, form, buildings, building, unitLabel, tab, setTab, canE
   const tabsRef = useRef<HTMLDivElement>(null);
   const [photo, setPhoto] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
-  // The newest photo is the unit's cover.
   const cover = d.coverPhotoId ?? null;
   useEffect(() => { setPhoto(cover ? `/api/documents/${cover}/download` : null); }, [d.unit.id, cover]);
 
   const u = d.unit;
   const p = d.performance;
   const money = !!d.pnl;
-  // A showroom or warehouse is never on the channels (0125): no channel card, no nightly price, no occupancy.
   const rental = (u.purpose ?? form?.purpose ?? 'rental') === 'rental';
   const openIssues = d.openMaintenanceCount ?? d.maintenance.filter(m => m.state !== 'resolved').length;
   // Financial sections are absent from the payload for roles without access, so that tab is not offered.
   const tabs = TABS.filter(([k]) => k !== 'financials' || money);
   const shown: Tab = tabs.some(([k]) => k === tab) ? tab : 'overview';
-  // Phones (owner, Oct 2026): the record is one page you scroll down, not eight tabs you scroll sideways.
-  // Each section keeps its own component and data; only the tab gate is lifted. Desktop is unchanged.
   const stacked = !wideRecord;
   const on = (k: Tab) => stacked || shown === k;
-  // On a phone every section is on the page: those below the overview wait until they scroll near (NearView).
   const later = (n: ReactNode) => (stacked ? <NearView>{n}</NearView> : n);
-  // On a phone the strip scrolls sideways; keep the open tab in view (a link can land on the last one).
   useEffect(() => {
     const strip = tabsRef.current, el = strip?.querySelector<HTMLElement>(`[data-tab="${shown}"]`);
     if (strip && el && (el.offsetLeft < strip.scrollLeft || el.offsetLeft + el.offsetWidth > strip.scrollLeft + strip.clientWidth)) {
       strip.scrollLeft = el.offsetLeft - 20;
     }
   }, [shown]);
-  // The P and L and the stats are both the current calendar month to date (units/detail.ts).
   const periodLabel = `${monthLabel(p.period)} to date`;
 
   function changeReadiness(next: UnitReadiness) {
@@ -481,8 +446,6 @@ function UnitRecord({ d, form, buildings, building, unitLabel, tab, setTab, canE
             <h2 className="m-0 text-title font-semibold tracking-[-0.01em] [overflow-wrap:anywhere]">{title}</h2>
             <span className="text-copy text-muted-ink">{form?.address || `${u.addressLine}, ${u.city}`}</span>
             <div className="flex items-center gap-3 flex-wrap">
-              {/* One control for the state; the dot keeps its colour. A native select, so the list is never clipped by the card. */}
-              {/* Each state has its colour (staff sheet UNIT): the box takes the current one, the list shows each row in its own. */}
               <span className="inline-flex items-center gap-2 [&_select]:[border-color:var(--tone)] [&_select]:[box-shadow:inset_3px_0_0_var(--tone)]" title="Change the unit state"
                 style={{ ['--tone' as string]: TONE_STYLE[statusOf('readiness', readiness).tone].line }}>
                 <StatusDot entity="readiness" value={readiness} />
@@ -501,7 +464,6 @@ function UnitRecord({ d, form, buildings, building, unitLabel, tab, setTab, canE
               {!u.isListed && rental && <span title="This unit is not for sale on Airbnb, Booking.com or any other channel, so no reservations come in through them. Connect it under Channels on the Overview tab."><StatusBadge tone="neutral" label="Not listed on any channel" /></span>}
             </div>
           </div>
-          {/* Owner names run long (several co-owners, company names); they wrap instead of running off a phone. */}
           <div className="flex flex-col gap-1 min-w-0 max-w-full sm:max-w-[45%] items-start">
             <Eyebrow>Owner</Eyebrow>
             <Link to={`/owners/${encodeURIComponent(u.owner.id)}`} className="text-heading font-semibold no-underline text-ink! [overflow-wrap:anywhere]">{personName(u.owner.name)}</Link>
@@ -521,7 +483,6 @@ function UnitRecord({ d, form, buildings, building, unitLabel, tab, setTab, canE
           ))}
         </div>
         {rental && (
-          // The unit's reviews in one click (Reviews, owner 2 Nov 2026).
           <Link to={`/performance/reviews?tab=all&unitId=${encodeURIComponent(u.id)}`} className="-mt-2 mb-4 mx-5 sm:mx-6 block w-fit text-meta text-ink-2 underline">
             {p.reviewCount ? `See its ${p.reviewCount === 1 ? 'review' : `${p.reviewCount} reviews`}` : 'No reviews yet'}
           </Link>

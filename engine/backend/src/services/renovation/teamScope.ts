@@ -1,17 +1,9 @@
-/* Dream Crafter project visibility (feedback list, 11 Nov 2026). A renovation project belongs to everyone who handles
-   one of its steps: Measure, 3D, 2D, Carpentry, Site PIC, PO (the Beta board's STEPS, renovationBetaBoard.ts). A person
-   sees their own projects plus those of everyone who reports to them, at any depth (System > Users > Reports to,
-   read through public.conts_staff.manager_id, migration-pg 0299). Before 0299 the view has no manager_id, so the
-   reporting line reads as empty and a person sees only their own projects. */
-
 import { calendarMePersonIds } from "./calendarItems";
 import type { Db } from "./load";
 
-/** The project_people ids of the caller and of everyone under them in the reporting line. */
 export async function teamPersonIds(db: Db, userId: number | null | undefined, email: string | null | undefined): Promise<number[]> {
   if (!email) return calendarMePersonIds(db, userId, email);
   try {
-    // UNION (not UNION ALL) drops rows already seen, so a reporting loop ends instead of recursing forever.
     const rows = (await db.prepare(
       `WITH RECURSIVE team AS (
          SELECT s.id::text AS id FROM conts_staff s WHERE lower(s.email) = lower(?)
@@ -22,14 +14,10 @@ export async function teamPersonIds(db: Db, userId: number | null | undefined, e
     ).bind(email, userId ?? 0).all<{ id: number }>()).results ?? [];
     return [...new Set(rows.map((r) => Number(r.id)))];
   } catch {
-    // No conts_staff view (before migration 0113): the caller's own people, as the calendar finds them.
     return calendarMePersonIds(db, userId, email);
   }
 }
 
-/** The scm.staff ids of the caller and of everyone under them in the reporting line: the salesperson vocabulary of a
-    sales order (salesperson_id) and of a project (salesperson_staff_id). A person sees the projects they sell
-    (owner, 27 Nov 2026: "销售看到自己的项目"). */
 export async function teamStaffIds(db: Db, email: string | null | undefined): Promise<string[]> {
   if (!email) return [];
   try {

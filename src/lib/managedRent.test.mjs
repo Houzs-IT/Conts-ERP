@@ -1,5 +1,3 @@
-// node --test src/lib/managedRent.test.mjs (npm test). A managed unit let by the month (migration 0527): the bills its
-// tenant pays, and the words its owner's statement prints for the rent we collect and for one the owner collects.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { RENT_BY, isRentBy, tenantBillsOf, tenantBillsText } from './managedRent.ts';
@@ -26,7 +24,6 @@ test('what a unit\'s income is, read from its own statement lines', () => {
   assert.equal(incomeKindOf('management', []), 'stays');
   assert.equal(incomeKindOf('management', [gross('long_term_rent')]), 'rent');
   assert.equal(incomeKindOf('management', [gross('rent_fee')]), 'fee');
-  // A long-term let with nothing this month is still let by the month.
   assert.equal(incomeKindOf('long_term', []), 'rent');
   assert.equal(incomeKindOf(null, [{ line_type: 'expense', category: 'rent_fee', description: null }]), 'stays');
 });

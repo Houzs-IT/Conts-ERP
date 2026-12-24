@@ -1,4 +1,3 @@
-// A bill's later pages are not read (chew, 16 Nov 2026: a Unifi bill's 5 pages, only the first is to be read).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 

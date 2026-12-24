@@ -4,10 +4,6 @@ import { requireSession } from '../../../_lib/auth';
 import { guestStay } from '../../../_lib/guestReviews';
 import { badGuestSendAt, BAD_GUEST_SEND_DAY } from '../../../../src/lib/reviewRules';
 
-/** POST /api/reviews/guest-reviews/bad-guest { reservationId, badGuest: true|false, note } — marks an Airbnb stay's
- *  guest as a Bad guest (owner, 3 Nov 2026). No rule ever reviews them; the review written by hand is held and sent on
- *  day BAD_GUEST_SEND_DAY after checkout, just before the window closes, so the guest cannot answer it with a review
- *  of their own. Clearing the flag lets a held review go on the next run. A review already sent is not affected. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

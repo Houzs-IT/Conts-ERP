@@ -8,15 +8,7 @@ import {
   currentEpoch,
   invalidatedSince,
 } from "./cache";
-// Multi-company (Phase 0c): stamp the active company on every request. Returns
-// {} when no company is selected (single-company / pre-activation), so the
-// backend falls back to its hostname default and nothing changes.
 import { companyHeader } from "../lib/activeCompany";
-// The token's storage key + the read that knows about BOTH backing stores.
-// Shared with the vendored SCM fetch layer — see lib/authToken.
-// AUTH_TOKEN_KEY is no longer imported here: tokenStore below now delegates to
-// writeAuthToken/clearAuthToken instead of poking both stores itself, so the
-// session-only-logout suppression rule lives in exactly one place.
 import { clearAuthToken, readAuthToken, writeAuthToken, readAuthPass, writeAuthPass } from "../lib/authToken";
 import {
   consumeCorrelated,
@@ -29,24 +21,12 @@ import { abortableDelay, abortReason, combineAbortSignals } from "../lib/abort";
 
 export { requestIdFromError } from "../lib/requestCorrelation";
 
-// Production default is SAME-ORIGIN: /api/* is proxied to the Worker by the
-// Pages Function (functions/api/[[path]].ts). Calling the Worker's
-// *.workers.dev origin directly broke for field staff on Malaysian mobile
-// carriers that intermittently block that domain (2026-07-09 driver login
-// timeouts). VITE_API_URL still overrides (the staging Pages build points at
-// the staging Worker); local `vite dev` has no proxy, so dev builds keep the
-// absolute workers.dev fallback.
 const baseUrl =
   (import.meta.env.VITE_API_URL as string) ||
   (import.meta.env.PROD ? "" : "https://conts-scm-engine.invalid");
 
-// Token storage — the writer. The AuthContext writes here on login/logout.
-// The READ lives in lib/authToken so the vendored SCM layer shares it verbatim
-// rather than re-deriving which store the token is in.
 export const tokenStore = {
   get: readAuthToken,
-  /** persistent = true (Remember me) → localStorage, survives browser close.
-   *  persistent = false → sessionStorage, cleared when the tab/app closes. */
   set(token: string, persistent = true) {
     writeAuthToken(token, persistent);
   },
@@ -66,21 +46,11 @@ export const passStore = {
   },
 };
 
-/** The signed pass header for a request (stage 3). Empty when there is no pass,
- *  so a legacy client or a deployment without the signing secret sends nothing
- *  and the server takes the DB path. Sent BESIDE the Bearer token, never instead
- *  of it: the server binds the pass to the token and falls back to the token's
- *  DB validation on any mismatch. */
 function passHeader(): Record<string, string> {
   const p = readAuthPass();
   return p ? { "X-Session-Pass": p } : {};
 }
 
-/**
- * Listeners for unauthenticated responses. The AuthContext subscribes
- * to these to log the user out and bounce them back to the login page
- * the moment any request returns 401.
- */
 type UnauthorizedListener = () => void;
 const unauthorizedListeners = new Set<UnauthorizedListener>();
 export function onUnauthorized(fn: UnauthorizedListener): () => void {
@@ -88,11 +58,6 @@ export function onUnauthorized(fn: UnauthorizedListener): () => void {
   return () => unauthorizedListeners.delete(fn);
 }
 
-/**
- * Listeners for 403 responses. ToastProvider subscribes so any
- * permission-denied response surfaces a single, friendly toast even
- * if the calling page silently swallows the error.
- */
 type ForbiddenListener = (message: string) => void;
 const forbiddenListeners = new Set<ForbiddenListener>();
 export function onForbidden(fn: ForbiddenListener): () => void {
@@ -100,17 +65,6 @@ export function onForbidden(fn: ForbiddenListener): () => void {
   return () => forbiddenListeners.delete(fn);
 }
 
-/**
- * Request telemetry, delivered as a listener for the SAME reason onForbidden is
- * one: errorReporter already imports `api` from this module (it needs baseUrl
- * for its POST target), so importing the reporter back would close a cycle that
- * bites at module-init time. The subscriber registers itself at boot instead.
- *
- * This exists because the window-level crash capture is blind to the two things
- * staff actually report. A slow request still RESOLVES, and a failed one is
- * turned into a toast — neither reaches `window.onerror`, so System Health
- * could only ever show crashes, never "it's slow" or "it failed to load".
- */
 export type RequestTelemetry =
   | { kind: "slow"; method: string; path: string; ms: number }
   | { kind: "server-error"; method: string; path: string; status: number }
@@ -140,24 +94,8 @@ function extractErrorMessage(body: string): string {
   return "";
 }
 
-/** Thrown when the server returns a non-OK HTTP status. Distinct from a
- *  network/timeout failure so request() knows NOT to retry it — a 403/404/500
- *  is a real answer, not a transient hang. Message keeps the historic
- *  `"<status>: <body>"` shape that callers and toasts parse. */
-/* Turn an HTTP failure into ONE plain-language sentence for the user — never a
-   raw "<status>: <json>" dump. Prefer the human message the server already put
-   in the JSON body ({error|message|detail}); otherwise map the status code.
-   The 503 wording keeps the "briefly unavailable / try again in a moment"
-   phrases that isColdPool503() matches on, so cold-pool retry still works. */
-/* A machine CODE, not a sentence: snake_case with no spaces. The backend sends
-   these in `error` alongside a human `message` (see middleware/idempotency.ts).
-   Returning one verbatim shows the operator literal "idempotency_in_flight",
-   which is exactly the DB-internals leak this function exists to prevent. */
 const isErrorCode = (s: string) => /^[a-z][a-z0-9_]*$/.test(s);
 
-/* Curated plain-language text for codes worth their own wording. Mirrors the
-   SCM client's ERROR_CODE_MESSAGES (vendor/scm/lib/authed-fetch.ts); an
-   uncurated code falls back to the body's `message`, then the status map. */
 const ERROR_CODE_MESSAGES: Record<string, string> = {
   // The idempotency middleware's in-flight 409: this exact write is ALREADY
   // running. That is not a failure and must never read like one — telling the
@@ -198,11 +136,6 @@ const looksLikeInternals = (s: string) =>
     s,
   );
 
-/* Bare HTTP reason phrases ("Not Found", "Forbidden", …) are the status code
-   spelled out — machine vocabulary, not a message. When a backend answers with
-   one verbatim, drop it and let the plain status sentence below speak instead.
-   EXACT (case-insensitive) match only, so a real sentence like "That code is
-   already in use." is never touched. */
 const HTTP_REASON_PHRASES = new Set([
   "bad request", "unauthorized", "payment required", "forbidden", "not found",
   "method not allowed", "not acceptable", "request timeout", "conflict", "gone",
@@ -212,8 +145,6 @@ const HTTP_REASON_PHRASES = new Set([
   "service unavailable", "gateway timeout",
 ]);
 
-/* Returns the backend string ONLY when it is safe to show a user as-is; an
-   empty return means "not presentable — use the status-code sentence". */
 function presentable(s: string): string {
   const v = s.trim();
   if (!v) return "";
@@ -227,8 +158,6 @@ export function humanHttpMessage(status: number, body: string): string {
   if (t && (t.startsWith("{") || t.startsWith("["))) {
     try {
       const j = JSON.parse(t) as { error?: unknown; message?: unknown; detail?: unknown; reason?: unknown };
-      // A code-shaped `error` is looked up, never shown raw; a sentence-shaped
-      // `error` keeps the historic behaviour of being surfaced as-is.
       if (typeof j?.error === "string" && isErrorCode(j.error.trim())) {
         const mapped = ERROR_CODE_MESSAGES[j.error.trim()];
         if (mapped) return mapped;
@@ -246,7 +175,7 @@ export function humanHttpMessage(status: number, body: string): string {
       }
     } catch { /* not json — fall through to the status map */ }
   } else if (t && t.length <= 200 && !t.startsWith("<") && !/^\d+\s*:/.test(t)) {
-    const safe = presentable(t); // a short plain-text body (not HTML, not a code dump)
+    const safe = presentable(t);
     if (safe) return safe;
   }
   switch (status) {
@@ -279,12 +208,6 @@ class HttpError extends Error {
   }
 }
 
-// Binary upload / download / blob fetches below bypass request()'s GET cap, so
-// a stalled Hyperdrive cold-start would hang the UI forever (staff stares at a
-// spinner with no way out). Give each its own AbortSignal deadline — generous
-// for uploads (large bodies over slow links), tighter for downloads/blobs — and
-// translate a timeout into a plain-language retryable error. A caller's own
-// abort (if any) is never rewritten.
 const UPLOAD_TIMEOUT_MS = 120_000;
 const BINARY_GET_TIMEOUT_MS = 60_000;
 
@@ -292,7 +215,7 @@ function binarySignal(ms: number): AbortSignal | undefined {
   try {
     return AbortSignal.timeout(ms);
   } catch {
-    return undefined; // pre-2022 browsers
+    return undefined;
   }
 }
 
@@ -329,31 +252,8 @@ async function binaryFetch(
 // is aborted, then retried once the connection has had a moment to warm.
 // Mutations are NOT retried (not idempotent).
 const GET_TIMEOUT_MS = 27_000;
-/* Mutations used to be left UNCAPPED — a hung save spun forever and the
-   operator walked away believing it had gone through ("人家以为做成功了，然后
-   才发现没有" — owner, 2026-07-19). A save must fail LOUDLY, never quietly, so
-   a mutation now gets its own deadline and a plain-language failure.
-   Deliberately higher than the GET cap: a save legitimately does more work
-   (document-number mint, line writes, stock moves) and must not be aborted
-   while it is still making progress. This is safe to add ONLY because the
-   idempotency middleware landed first — see the message split in request(),
-   which is where the abort-a-committed-write hazard is actually handled. */
 const MUTATION_TIMEOUT_MS = 45_000;
-// Cold-start ride-through (2026-07-04): a Worker isolate that just restarted
-// (deploy) OR woke from idle (first user in the morning) opens COLD Hyperdrive
-// connections; for a few seconds requests answer 503 "briefly unavailable"
-// before self-healing. HOOKKA rarely shows this because it stays warm under
-// steady daily traffic — Houzs, under active dev + lighter traffic, hits the
-// cold window more. We can't shorten the window (the pg connection layer is the
-// months-proven HOOKKA config and MUST NOT gain retries/pool — 2026-06-13), so
-// we widen the CLIENT's patience: 4 spaced retries (~10s) rides out a typical
-// cold window silently instead of dumping "Couldn't load" on the first tap.
 const GET_RETRIES = 4;
-// A cold Hyperdrive pool answers with a 503 carrying a "database is briefly
-// unavailable" body — raised by the connection layer BEFORE the handler/DB is
-// touched, so the request never executed. That makes it safe to retry even for
-// a mutation (no double-write). We retry ONLY this specific cold-pool 503; every
-// other 503 and all 4xx/5xx still surface as-is.
 const COLD_POOL_RETRIES = 4;
 const isColdPool503 = (e: HttpError) =>
   e.status === 503 &&
@@ -366,8 +266,6 @@ async function handleResponse<T>(
   sentToken = "",
 ): Promise<T> {
   if (res.status === 401) {
-    // Don't fire on the auth probe endpoints themselves — they're allowed
-    // to return 401 without booting the user.
     const isAuthProbe =
       path.startsWith("/api/auth/me") ||
       path.startsWith("/api/auth/login") ||
@@ -398,31 +296,14 @@ async function handleResponse<T>(
     } catch {}
     if (res.status === 403) {
       const msg = extractErrorMessage(body) || "You don't have permission to do that";
-      /* "Off, not hide": a 403 on a background GET read is a query the UI
-         shouldn't have fired for this user — it must NEVER surface as a toast
-         (that was the "Forbidden: missing …" storm). Only a user-initiated
-         write (POST/PATCH/PUT/DELETE) that gets denied shows the toast. The
-         proper fix for a leaked read is to gate that query's `enabled:` so it
-         never fires; this global guard is the belt-and-braces safety net. */
       if (method !== "GET") {
         for (const fn of forbiddenListeners) fn(msg);
       } else if (import.meta.env?.DEV) {
         console.warn(`[403 suppressed] GET ${path} — gate this query's enabled: ${msg}`);
       }
-      /* Reported for BOTH shapes, and the GET one is the more valuable of the
-         two. A denied write is a user hitting a wall they can see; a denied
-         background GET is a query that should never have fired for this role —
-         the comment above says the fix is to gate its `enabled:`, but in prod
-         that case is silent (DEV-only console), so nobody knows which queries
-         leak for which roles. This is the signal that answers "is it RBAC". */
       emitTelemetry({ kind: "forbidden", method, path });
     }
     if (res.status >= 500) {
-      /* 5xx only. A 4xx is a decision the app already handles — the same
-         reasoning queryClient's retry policy rests on. A 5xx is the server
-         breaking, and it is what a user experiences as "failed to load".
-         503 is deliberately included: it is the cold-start shape System
-         Health's own note calls out, and making it countable is the point. */
       emitTelemetry({ kind: "server-error", method, path, status: res.status });
     }
     throw new HttpError(
@@ -435,12 +316,8 @@ async function handleResponse<T>(
   return consumeCorrelated(res, () => res.json() as Promise<T>);
 }
 
-// RUM-lite: warn in the console on any request slower than this, so a
-// future slow endpoint surfaces itself (the "find the next slow thing" signal —
-// how this whole perf campaign started). Pure observability, no behaviour change.
 const SLOW_FETCH_MS = 800;
 
-/** Wait on a keyed save's idempotency_in_flight answer (same values as vendor/scm/lib/authed-fetch.ts). */
 const IN_FLIGHT_POLL_MS = 1000;
 const IN_FLIGHT_MAX_WAIT_MS = 60_000;
 
@@ -449,10 +326,7 @@ async function request<T>(path: string, opts?: RequestInit): Promise<T> {
   const method = (opts?.method || "GET").toUpperCase();
   const retries = method === "GET" ? GET_RETRIES : 0;
   const isGet = method === "GET";
-  // Whether THIS request carried an idempotency key decides what we may honestly
-  // tell the operator when it times out — see the two messages below.
   const hasIdemKey = new Headers(opts?.headers).has("Idempotency-Key");
-  /* How long this keyed save has waited on the server's idempotency_in_flight answer (see IN_FLIGHT_MAX_WAIT_MS). */
   let inFlightWaited = 0;
 
   for (let attempt = 0; ; attempt++) {
@@ -471,13 +345,6 @@ async function request<T>(path: string, opts?: RequestInit): Promise<T> {
       new Headers(opts?.headers).forEach((value, key) => headers.set(key, value));
       const res = await correlatedFetch(`${baseUrl}${path}`, {
         ...opts,
-        // Honour a caller-supplied signal alongside our own GET timeout: the
-        // request aborts if EITHER fires. Without this the caller's signal was
-        // silently dropped (overwritten by ctrl.signal).
-        // combineAbortSignals is AbortSignal.any with a manual fallback, so a
-        // runtime without AbortSignal.any still honours BOTH signals instead of
-        // throwing. `headers` above is a Headers instance, which also accepts a
-        // caller-supplied Headers object (a plain spread would drop one).
         signal: combineAbortSignals(opts?.signal, ctrl.signal),
         headers,
       });
@@ -490,20 +357,8 @@ async function request<T>(path: string, opts?: RequestInit): Promise<T> {
       return await handleResponse<T>(res, path, method, token);
     } catch (e) {
       const requestId = requestIdFromError(e);
-      // Caller-initiated abort (e.g. a debounced typeahead superseding its own
-      // in-flight request) — propagate immediately. It is a cancellation, not a
-      // transient failure, so it must never be retried or reworded as a network
-      // error. Our own GET timeout leaves opts.signal.aborted false, so it still
-      // falls through to the retry path below.
       if (opts?.signal?.aborted) throw abortReason(opts.signal);
-      // A 503 is the server's "transient — try again" contract; retry it for
-      // idempotent GETs (within the GET budget) so a cold-start / connection
-      // blip self-heals instead of surfacing as "Failed to load". Every other
-      // HTTP answer (500, 4xx) is a real result — surfaced as-is so genuine
-      // errors fail fast and are never masked.
       if (e instanceof HttpError) {
-        /* The same save pressed twice: the first is still running under this key. Its answer replays once it has
-           one, so wait for it instead of reporting a failure (click sweep F11/F12). */
         if (e.status === 409 && hasIdemKey && inFlightWaited < IN_FLIGHT_MAX_WAIT_MS && e.rawBody.includes('"idempotency_in_flight"')) {
           await abortableDelay(IN_FLIGHT_POLL_MS, opts?.signal);
           inFlightWaited += IN_FLIGHT_POLL_MS;
@@ -514,16 +369,12 @@ async function request<T>(path: string, opts?: RequestInit): Promise<T> {
           await abortableDelay(600 + attempt * 1200, opts?.signal);
           continue;
         }
-        // Cold-pool 503 (DB not yet touched) is safe to retry for mutations too,
-        // so a save early after idle doesn't dump a raw 503 on the user.
         if (isColdPool503(e) && method !== "GET" && attempt < COLD_POOL_RETRIES) {
           await abortableDelay(600 + attempt * 1200, opts?.signal);
           continue;
         }
         throw e;
       }
-      // Network drop or our abort-timeout: retry idempotent GETs, since a
-      // cold Hyperdrive connection has usually warmed by the next attempt.
       if (attempt < retries) {
         await abortableDelay(600 + attempt * 1200, opts?.signal);
         continue;
@@ -559,21 +410,12 @@ async function request<T>(path: string, opts?: RequestInit): Promise<T> {
   }
 }
 
-/**
- * GET with the SWR cache: serve fresh-enough cached payloads instantly,
- * join an identical in-flight request instead of duplicating it, and
- * fall through to the network otherwise. Mutations below invalidate the
- * touched resource family so the next read is fresh.
- */
 function cachedGet<T>(path: string): Promise<T> {
   if (!cacheable(path)) return request<T>(path);
   const hit = getCached<T>(path);
   if (hit !== undefined) return Promise.resolve(hit);
   const joined = getInflight<T>(path);
   if (joined) return joined;
-  // Capture the invalidation clock at request start. If a mutation invalidates
-  // this resource family while the request is in flight, we must NOT cache the
-  // (now-stale) response when it resolves.
   const startedEpoch = currentEpoch();
   const p = request<T>(path).then((data) => {
     if (data !== undefined && !invalidatedSince(path, startedEpoch)) setCached(path, data);
@@ -583,8 +425,6 @@ function cachedGet<T>(path: string): Promise<T> {
   return p;
 }
 
-// Uploads below call invalidateForMutation too: a just-uploaded photo or file
-// was otherwise hidden by the cached read for up to its TTL.
 function mutate<T>(path: string, opts: RequestInit): Promise<T> {
   return request<T>(path, opts).then((r) => {
     invalidateForMutation(path);
@@ -605,10 +445,6 @@ const idemHeader = (o?: MutateOpts) =>
 
 export const api = {
   baseUrl,
-  // A caller that passes an AbortSignal (e.g. a debounced typeahead that
-  // supersedes its own in-flight request) bypasses the SWR cache and goes
-  // straight to the network, so aborting one caller never disturbs a shared
-  // cached read or in-flight join.
   get: <T>(p: string, init?: { signal?: AbortSignal }) =>
     init?.signal ? request<T>(p, init) : cachedGet<T>(p),
   post: <T>(p: string, b?: any, o?: MutateOpts) =>
@@ -624,10 +460,6 @@ export const api = {
   del: <T>(p: string, o?: MutateOpts) =>
     mutate<T>(p, { method: "DELETE", headers: idemHeader(o) }),
 
-  /**
-   * Raw binary upload — used for POD photos and signatures. Skips the
-   * default Content-Type: application/json header.
-   */
   async putBinary<T>(path: string, body: Blob | ArrayBuffer, contentType: string): Promise<T> {
     const token = tokenStore.get();
     const res = await binaryFetch(`${baseUrl}${path}`, {
@@ -650,10 +482,6 @@ export const api = {
     return consumeCorrelated(res, () => res.json() as Promise<T>);
   },
 
-  /**
-   * Raw binary POST — same contract as putBinary but for endpoints that
-   * create-or-replace via POST (e.g. the Branding logo upload).
-   */
   async postBinary<T>(path: string, body: Blob | ArrayBuffer, contentType: string): Promise<T> {
     const token = tokenStore.get();
     const res = await binaryFetch(`${baseUrl}${path}`, {
@@ -676,14 +504,6 @@ export const api = {
     return consumeCorrelated(res, () => res.json() as Promise<T>);
   },
 
-  /**
-   * Multipart upload — POSTs a FormData with one or more files under
-   * `fieldName`. Crucially we do NOT set Content-Type: the browser must set
-   * `multipart/form-data; boundary=…` itself, so we only attach the bearer.
-   * Mirrors putBinary's auth + error handling. Used for the SCM SO / CO
-   * per-line photo endpoints (each POST takes a single `file`, so the typical
-   * caller loops uploadFile per staged photo).
-   */
   async uploadFiles<T>(path: string, files: File[], fieldName = "files"): Promise<T> {
     const token = tokenStore.get();
     const form = new FormData();
@@ -705,15 +525,10 @@ export const api = {
     return consumeCorrelated(res, () => res.json() as Promise<T>);
   },
 
-  /** Single-file multipart upload (one `fieldName` part). Thin wrapper over
-   *  uploadFiles for the common one-file-per-request routes. */
   uploadFile<T>(path: string, file: File, fieldName = "file"): Promise<T> {
     return this.uploadFiles<T>(path, [file], fieldName);
   },
 
-  /** Multipart POST of a caller-built FormData (mixed text fields + files, e.g.
-   *  the Assistant chat sending a message plus an image/PDF). Same auth as
-   *  uploadFiles; no Content-Type so the browser sets the boundary. */
   async postForm<T>(path: string, form: FormData): Promise<T> {
     const token = tokenStore.get();
     const res = await binaryFetch(`${baseUrl}${path}`, {
@@ -733,10 +548,6 @@ export const api = {
     return consumeCorrelated(res, () => res.json() as Promise<T>);
   },
 
-  /**
-   * Fetches a protected asset (e.g. R2-backed POD photo) as a blob URL,
-   * because <img src> can't pass the Authorization header.
-   */
   async fetchBlobUrl(path: string, typeHint?: string | null): Promise<string> {
     const token = tokenStore.get();
     const res = await binaryFetch(`${baseUrl}${path}`, {
@@ -745,10 +556,6 @@ export const api = {
     if (!res.ok) throw new HttpError(res.status, res.statusText, requestIdFromResponse(res));
     return consumeCorrelated(res, async () => {
       let blob = await res.blob();
-      // R2 hands back files it stored without a content type as
-      // application/octet-stream, and window.open()/an <iframe> on such a blob
-      // DOWNLOADS a PDF instead of rendering it. When the caller knows the real
-      // type (from the file extension), re-type the blob so an inline view views.
       if (typeHint && (!blob.type || blob.type === "application/octet-stream")) {
         blob = blob.slice(0, blob.size, typeHint);
       }
@@ -756,16 +563,6 @@ export const api = {
     });
   },
 
-  /**
-   * Fetch an auth-protected HTML document and open it in a new tab via
-   * blob: URL. Used for the ASSR print/PDF view where we can't just
-   * window.open() the endpoint directly (no way to attach the bearer).
-   */
-  /**
-   * Download a server-generated file (e.g. CSV export) honoring the
-   * bearer token. Browsers can't attach Authorization to a plain
-   * <a download>, so we fetch + blob: + click an off-DOM anchor.
-   */
   async downloadFile(path: string, fallbackName = "download"): Promise<void> {
     const token = tokenStore.get();
     const res = await binaryFetch(`${baseUrl}${path}`, {
@@ -788,12 +585,6 @@ export const api = {
     });
   },
 
-  /* The server-rendered print views (ASSR case, project sheet) as TEXT, so the
-     caller can show the document BEFORE committing to a tab — the Print preview
-     dialog renders this in an iframe. openHtml below is the same read, opened
-     straight into a tab; both go through the authenticated binaryFetch because
-     these routes need the bearer token (an <iframe src="/api/…"> would not carry
-     it). */
   async getHtml(path: string): Promise<string> {
     const token = tokenStore.get();
     const res = await binaryFetch(`${baseUrl}${path}`, {
@@ -818,7 +609,6 @@ export const api = {
       const blob = new Blob([html], { type: "text/html" });
       const url = URL.createObjectURL(blob);
       window.open(url, "_blank");
-      // Revoke after the new tab has had time to parse; instant revoke breaks some browsers.
       setTimeout(() => URL.revokeObjectURL(url), 60_000);
     });
   },

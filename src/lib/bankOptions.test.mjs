@@ -1,5 +1,3 @@
-// node --test src/lib/bankOptions.test.mjs. The bank pickers offer the list kept on Owners > Banks (chew, 2 Dec 2026),
-// keep an owner's own bank when it is hidden or an imported code, and print the names staff gave.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';

@@ -34,8 +34,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   }
   const propertyId: string = target ?? cur.property_id;
   const ready = await purposeReady(env);
-  // A purpose change (0125). A showroom or warehouse is never on the channels; its contract follows the same Package A
-  // to D as any unit (migration 0181), so the contract is left as it is.
   const purpose = ready && typeof b.purpose === 'string' ? b.purpose as Purpose : undefined;
   if (purpose && purpose !== 'rental') {
     const now0 = await one<any>(env, 'SELECT purpose, channex_property_id FROM units WHERE id = ?', id);
@@ -58,7 +56,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   }
   let number = cur.unit_number as string;
   const code = typeof b.unitCode === 'string' ? b.unitCode.trim() : undefined;
-  // A unit still carrying a placeholder number takes its code as its number; an established number is never renamed here.
   if (code && number.startsWith('NEW-')) number = code;
   if ((number !== cur.unit_number || target) && await one(env, 'SELECT 1 AS x FROM units WHERE property_id = ? AND lower(unit_number) = lower(?) AND id != ?', propertyId, number, id)) {
     return fail('CONFLICT', 'That building already has a unit with this code.', 409, { unitCode: 'This code is already used in the building.' });
@@ -83,7 +80,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
     await run(env, `UPDATE units SET purpose = COALESCE(?, purpose), used_by = CASE WHEN ? THEN ? ELSE used_by END,
       beds = CASE WHEN ? THEN ?::text::jsonb ELSE beds END, updated_at = ? WHERE id = ?`,
       purpose ?? null, b.usedBy !== undefined, b.usedBy ?? null, b.beds !== undefined, JSON.stringify(b.beds ?? []), now, id);
-    // Not sold anywhere: off the channel list, and nothing left waiting to be sent to Channex.
     if (purpose && purpose !== 'rental') {
       await run(env, 'UPDATE units SET is_listed = 0 WHERE id = ?', id);
       await run(env, "DELETE FROM channex_outbox WHERE unit_id = ? AND status IN ('queued','failed')", id);
@@ -102,7 +98,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   return json({ ok: true });
 };
 
-/** The unit as the History panel shows it: names rather than ids, the contract in force. */
 async function snapshot(env: Env, id: string): Promise<Record<string, unknown>> {
   const r = await one<Record<string, unknown>>(env, `
     SELECT p.name AS building, u.unit_number AS "unitNumber", u.unit_code AS "unitCode", u.listing_name AS "listingName", u.address,
@@ -131,7 +126,6 @@ export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params
   if (!u) return fail('NOT_FOUND', 'That unit no longer exists.', 404);
 
   const lettings = await one<{ x: number }>(env, "SELECT 1 AS x FROM information_schema.tables WHERE table_schema = 'pos' AND table_name = 'unit_lettings'");
-  // Everything that would be lost or left pointing at nothing, counted in one query.
   const c = await one<Record<string, number>>(env, `SELECT
       (SELECT COUNT(*) FROM units WHERE parent_unit_id = $1) AS sub_units,
       (SELECT COUNT(*) FROM reservations WHERE unit_id = $1) AS reservations,
@@ -156,7 +150,6 @@ export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params
   const docs = await all<{ storage_key: string }>(env, 'SELECT storage_key FROM documents WHERE unit_id = ?', id);
   const before = await snapshot(env, id);
   await run(env, 'DELETE FROM units WHERE id = ?', id);
-  // Files are removed after the record; a storage hiccup leaves an orphan file, never a half-deleted unit.
   if (env.MEDIA) for (const d of docs) await env.MEDIA.delete(d.storage_key).catch(() => {});
   await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'unit.delete', entityTable: 'units', entityId: id, before: { ...before, label, files: docs.length } });
   return json({ ok: true });

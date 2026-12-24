@@ -65,8 +65,6 @@ import { DocAttachments, LineFilesButton } from '../../components/doc-attachment
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
-/** What the official receipt prints as Unit (chew, 4 Dec 2026): each line's unit ("SKYLINE EMBASSY B-43A-08"), or its
-    project's name where the line names no unit; several, comma-separated, each once; null when no line names either. */
 export const receiptUnitOf = (
   lines: ReadonlyArray<{ unit_id?: string | null; project_id?: number | null }>,
   units: readonly PickUnit[],
@@ -87,17 +85,11 @@ const KIND_LABEL: Record<ReceiptRow['kind'], string> = {
 };
 
 const RECEIPTS_STORAGE_KEY = 'receipts-list.layout.v1';
-/* Newest first, the voucher list's order. Module-level on purpose: the grid
-   re-derives its visible rows whenever a prop like this changes identity and
-   reports them back — an inline comparator would report on every render. */
 const NEWEST_FIRST = (a: ReceiptRow, b: ReceiptRow): number => b.date.localeCompare(a.date) || b.number.localeCompare(a.number);
 const NO_ROWS: ReceiptRow[] = [];
 
 const iconButton = { background: 'none', border: 'none', cursor: 'pointer', color: 'var(--fg-muted)', padding: 2 } as const;
 
-/* The grid's columns — the voucher list's shape: a cell, what search and the
-   funnel see of it, how it sorts. Edit / Void live in a last column so the
-   row tests (and the operator) find them by the receipt's number. */
 const buildReceiptColumns = (h: {
   canEdit: boolean; canCancel: boolean;
   onEdit: (r: ReceiptRow) => void; onVoid: (r: ReceiptRow) => void; onPrint: (r: ReceiptRow) => void;
@@ -121,7 +113,6 @@ const buildReceiptColumns = (h: {
             : r.number}
       </span>
     ),
-    /* A customer receipt is also found by its order's reference. */
     searchValue: (r) => `${r.number} ${soRefOfCamelStamp(r)}`,
     filterValue: (r) => r.number,
     exportValue: (r) => r.number,
@@ -170,7 +161,6 @@ const buildReceiptColumns = (h: {
     key: 'actions', label: '', exportLabel: 'Actions', width: 100, align: 'right',
     accessor: (r) => (
       <span style={{ whiteSpace: 'nowrap' }}>
-        {/* Its official receipt (chew, 4 Dec 2026): anyone who may see the list may print it. */}
         {r.kind === 'GENERAL' && r.status === 'POSTED' && (
           <button type="button" aria-label={`Print official receipt ${r.number}`} title="Print official receipt" style={{ ...iconButton, marginRight: 4 }}
             onClick={(e) => { e.stopPropagation(); h.onPrint(r); }}>
@@ -196,10 +186,8 @@ const buildReceiptColumns = (h: {
   },
 ];
 
-/* Conts: each line's department (finance phase 1, spec 3.5), required. */
 type Line = {
   rid: number; id?: string; description: string; creditAccountCode: string; amountSen: number; department: Department | ''; subDepartmentId?: string | null;
-  /* Conts (chew 2 Nov 2026): the project or unit the money is for, e.g. a building deposit coming back. */
   projectId: number | null; unitId: string | null;
 };
 const departmentOf = (d: unknown): Department | '' => (DEPARTMENT_OPTIONS.some((o) => o.value === d) ? (d as Department) : '');
@@ -212,13 +200,9 @@ export const Receipts = () => {
   const canCancel = can('scm.payment_voucher.cancel');
   const canEdit = can('scm.payment_voucher.write') || canCreate;
 
-  /* Every month by default; the month is a FILTER (owner 2026-09-08: 月份只是
-     筛选 — the page used to open on this month alone). '' = all. */
   const [month, setMonth] = useState<string>('');
   const listQ = useReceipts(month || undefined);
   const accountsQ = useAccounts();
-  /* The whole chart goes in: a header whose children are all retired is still
-     a header (docs/bugs/0693). */
   const accounts = useMemo<Account[]>(() => postableAccounts(accountsQ.data?.accounts ?? []), [accountsQ.data]);
   const moneyAccounts = useMemo(() => accounts.filter((a) => a.acc_money === true), [accounts]);
 
@@ -228,8 +212,6 @@ export const Receipts = () => {
 
   const [adding, setAdding] = useState(false);
   const createKeys = useContentBoundIdempotencyKeyFor(adding);
-  /* Which money this New receipt takes: sundry income (lines pick their own
-     credit accounts) or an Other Debtor's (bills ticked, control credited). */
   const [kind, setKind] = useState<'GENERAL' | 'DEBTOR'>('GENERAL');
   const [debtorId, setDebtorId] = useState('');
   const [debtorAllocs, setDebtorAllocs] = useState<Record<string, number>>({});
@@ -250,14 +232,8 @@ export const Receipts = () => {
   const [receiptDate, setReceiptDate] = useState<string>(() => todayMyt());
   const [lines, setLines] = useState<Line[]>([{ rid: 1, description: '', creditAccountCode: '', amountSen: 0, department: '', projectId: null, unitId: null }]);
   const total = lines.reduce((s, l) => s + (l.amountSen > 0 ? l.amountSen : 0), 0);
-  /* Editing a POSTED general receipt (owner 2026-09-07: 收钱的日期错了 → 做 b):
-     the same form, seeded from the receipt, saved through PATCH — the server
-     reverses the old RCT entry as it was dated and books a fresh one on the
-     new date; the number stays. */
   const [editing, setEditing] = useState<ReceiptRow | null>(null);
   const detailQ = useReceiptDetail(editing?.id ?? null);
-  /* Seed ONCE per receipt opened — the operator's edits must not be overwritten
-     by a refetch, and a hook that hands back a fresh object must not loop. */
   const seededFor = useRef<string | null>(null);
   useEffect(() => {
     if (!editing || !detailQ.data || seededFor.current === editing.id) return;
@@ -331,12 +307,8 @@ export const Receipts = () => {
       void notify({ title: 'Void failed', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
     }
   };
-  /* The columns are built once; the void handler closes over dialogs and
-     mutations that change identity every render, so it is reached by ref. */
   const voidRef = useRef(onVoid);
   voidRef.current = onVoid;
-  /* The receipt's official receipt (chew, 4 Dec 2026): read its lines, name the account the money went into and the
-     unit (or project) its lines are for. */
   const onPrint = async (r: ReceiptRow) => {
     try {
       const d = await authedFetch<ReceiptDetail>(`/receipts/${r.id}`);
@@ -354,7 +326,6 @@ export const Receipts = () => {
         status: d.receipt.status,
         money_account: nameOf(d.receipt.bank_account_code) || d.receipt.bank_account_code || null,
         unit: receiptUnitOf(d.lines, units, projects),
-        /* A line with no description prints the account it was booked to. */
         lines: d.lines.map((l) => ({ description: (l.description ?? '').trim() || nameOf(l.credit_account_code) || null, amount_sen: l.amount_sen })),
         total_sen: d.receipt.total_sen,
       }, { action: 'print' });
@@ -371,20 +342,14 @@ export const Receipts = () => {
     onPrint: (r) => { void printRef.current(r); },
   }), [canEdit, canCancel]);
 
-  /* The one "may post" for the button and the key alike. */
   const debtorMode = !editing && kind === 'DEBTOR';
   const canPost = debtorMode
     ? debtorTotal > 0 && !!debtorId && !!bank && !!receiptDate
     : total > 0 && !!payer.trim() && !!bank && !!receiptDate && !lines.some((l) => l.amountSen > 0 && (!l.creditAccountCode || !l.department));
   const saving = createReceipt.isPending || updateReceipt.isPending || createDebtorReceipt.isPending;
-  /* F3 / Ctrl+S posts the open form (owner 2026-09-08: 像 autocount 按 f3). */
   useSaveHotkey(() => { if (canPost) void save(); }, adding && !saving);
 
-  /* One identity per load: a fresh `[]` per render would have the grid
-     re-derive and report its rows every render, and the report re-renders. */
   const rows = listQ.data?.receipts ?? NO_ROWS;
-  /* What the grid currently shows after its search and funnels — the count
-     and the total below follow it, so a filtered list totals itself. */
   const [visible, setVisible] = useState<ReceiptRow[] | null>(null);
   const shown = visible ?? rows;
   const listTotal = shown.filter((r) => r.status !== 'CANCELLED').reduce((s, r) => s + r.totalSen, 0);
@@ -409,10 +374,6 @@ export const Receipts = () => {
           width="min(980px, 100%)"
           ariaLabel={editing ? 'Edit receipt' : 'New receipt'}
         >
-          {/* Every control wears the same field dress (styles.fieldInput — the
-              PV form's), on a grid: Date | Received from | Received into, then
-              Description | Account | Amount per line. Owner 2026-09-07: 没办法
-              输入日期, 格子等等不整齐, 有些有格子有些没有. */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)', fontSize: 'var(--fs-13)' }}>
             {!editing && (
               <div role="radiogroup" aria-label="Receipt kind" style={{ display: 'flex', gap: 6 }}>
@@ -457,8 +418,6 @@ export const Receipts = () => {
               </label>
             </div>
             {debtorMode && (
-              /* The Other Debtors page's own picker: tick pays a bill in full,
-                 type for a partial; nothing above the bill's outstanding. */
               !debtorId ? (
                 <div style={{ color: 'var(--fg-muted)' }}>Pick the debtor to list what they still owe.</div>
               ) : debtorDetailQ.isLoading ? (

@@ -1,32 +1,8 @@
-/* ---------------------------------------------------------------------------
-   Which file is this, and what are its columns called?
-
-   Split out of Products.tsx rather than added to it: that page is one of the
-   large ones and the file-size ratchet refuses growth past its ceiling, which
-   is the repo asking for a module instead of a bigger number.
-
-   THE OWNER'S CASE (2026-09-07). He exported the SKU page, edited prices,
-   imported it back, and got "No rows had a code" over a file whose 164 rows
-   parse perfectly. The page has TWO exports and the dialog says only "exported
-   from this page", which is true of both. He also recognised it —
-   「这个问题好像之前也是有」 — and he was right: docs/bugs/0605 gave the FABRIC
-   import tolerant headers on 2026-09-02 and this importer never got them.
-   -------------------------------------------------------------------------- */
-
-/* Tolerant of case AND of space-vs-underscore, so a hand-made sheet with
-   "Base Price" maps to the same column as the export's `base_price`. This is
-   the rule `vendor/scm/lib/fabric-csv.ts` has run since 0605. Runs of
-   whitespace and underscore collapse to one underscore; the export's own
-   headers are already lower snake_case, so this is IDENTITY on an exported file
-   and only ever LOOSENS matching. */
 export function normalizeImportHeader(h: string): string {
   const n = h.trim().toLowerCase().replace(/[\s_]+/g, '_');
   return IMPORT_HEADER_ALIASES[n] ?? n;
 }
 
-/* Conts renovation catalog columns as people type them ("Sub-category",
-   "Subcategory", "Trade"). None of these is a header the round-trip export
-   writes, so on an exported file this is still identity. */
 const IMPORT_HEADER_ALIASES: Record<string, string | undefined> = {
   'sub-category': 'sub_category',
   subcategory: 'sub_category',
@@ -72,18 +48,6 @@ export function looksLikeGridExport(header: string[]): boolean {
    than one not filed.
    -------------------------------------------------------------------------- */
 
-/** The grid's LABEL, exactly as a person reads it (lower-cased, spaces kept)
- *  -> the key the importer reads.
- *
- *  KEYED ON THE LABEL, NOT ON A NORMALISED COLUMN NAME, and deliberately: these
- *  are the UI's words, not this system's field names. Writing the code column's
- *  heading as one underscored token would spell a term the catalogue retired
- *  (`audit:vocabulary` refuses it, and it is right to — the field is spelled
- *  `item_code` here). Keeping the label in its own spelling says what it is: a
- *  foreign string being translated, not one of our names.
- *
- *  Grounded in `gridColumns` in Products.tsx, where each column's `getValue`
- *  names the field it renders — "Description" really is the product NAME. */
 const GRID_LABEL_TO_KEY: Record<string, string | undefined> = {
   'product code': 'code',
   description: 'name',
@@ -92,7 +56,6 @@ const GRID_LABEL_TO_KEY: Record<string, string | undefined> = {
   branding: 'branding',
   size: 'size_label',
   category: 'category',
-  // Conts renovation SKU Master columns (Sub-category, Unit) and hand-typed variants.
   'sub category': 'sub_category',
   'sub-category': 'sub_category',
   subcategory: 'sub_category',
@@ -101,9 +64,6 @@ const GRID_LABEL_TO_KEY: Record<string, string | undefined> = {
   uom: 'uom',
 };
 
-/** A heading as a person reads it: lower-cased, runs of space collapsed, and
- *  underscores read as the spaces they stand in for — so both the label and a
- *  hand-typed `product_code` land on the same entry above. */
 function asLabel(h: string): string {
   return h.trim().toLowerCase().replace(/[\s_]+/g, ' ');
 }
@@ -116,17 +76,6 @@ export function gridSizeHeaderToKey(h: string): string | null {
   return /^\d+$/.test(h) ? `price_${h}_sen` : null;
 }
 
-/** Map a table-export header row onto the importer's keys.
- *
- *  TRANSLATES WHAT NEEDS TRANSLATING AND LEAVES THE REST ALONE. Only a heading
- *  that is a display label ("Product Code") or a bare seat height ("24") is
- *  rewritten; anything else passes through unchanged, which is what lets a sheet
- *  exported AFTER the category and price_tier columns were added come back in
- *  answering both by itself — those two are written under the importer's own
- *  key names, so a mapper that blanked everything it did not recognise would
- *  have thrown away the very columns added to make the file self-describing.
- *  A passed-through heading the importer has no use for costs nothing: the row
- *  builder reads the keys it knows and ignores the rest. */
 export function mapGridHeaders(header: string[]): string[] {
   return header.map((h) => GRID_LABEL_TO_KEY[asLabel(h)] ?? gridSizeHeaderToKey(h) ?? h);
 }
@@ -138,14 +87,6 @@ export function isGridNoPrice(raw: string): boolean {
   return raw.trim() === '-1';
 }
 
-/** What the file cannot tell us and the operator must. Returned so the dialog
- *  asks for exactly what is missing and nothing more.
- *
- *  TAKES THE RAW normalised headers, not the mapped ones. Reading the mapped
- *  list looked equivalent and was not: a size column is `24` before mapping and
- *  `price_24_sen` after, so the tier question — which only arises when a size
- *  column is present — answered NO on every file. Caught by the test over the
- *  owner's own header row. */
 export function missingGridFacts(rawHeader: string[]): { needsCategory: boolean; needsTier: boolean } {
   const mapped = mapGridHeaders(rawHeader);
   return {
@@ -154,16 +95,6 @@ export function missingGridFacts(rawHeader: string[]): { needsCategory: boolean;
   };
 }
 
-/** What to tell the operator when a file yielded no importable row.
- *
- *  Lives here, beside the rules it is explaining, rather than inline in the
- *  page: the page is one of the large ones and the size ratchet refuses growth,
- *  which is the repo asking for the prose to sit next to the rule. It also
- *  keeps the two in step — a message that drifts from the check it describes is
- *  how "No rows had a code" came to be printed over 163 rows that all had one.
- *
- *  `headersSeen` are the RAW normalised headings, so the missing-facts test can
- *  see a size column before it is mapped. */
 export function importFailureMessage(headersSeen: string[]): string {
   const missing = missingGridFacts(headersSeen);
   const lacks = [

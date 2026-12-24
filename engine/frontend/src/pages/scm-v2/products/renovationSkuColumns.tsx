@@ -1,6 +1,3 @@
-/* Columns and small cells of the renovation SKU Master: photo, code, name,
-   group, sub-category, unit, main supplier (the default PO party) and status.
-   Photos are optional (owner, 20 Oct 2026): a SKU with none shows a blank thumb. */
 import { costMarker } from '../costMarker';
 import { ImageOff } from 'lucide-react';
 import type { Column } from '../../../components/DataTable';
@@ -39,8 +36,6 @@ export function SkuThumb({ row, size = 40 }: { row: MfgProductRow; size?: number
   return <img src={resolveApiAssetUrl(src)} alt="" loading="lazy" style={box} className="rounded border border-border object-cover" />;
 }
 
-/* Export and Copy write the stored codes under the importer's own headings, so
-   the exported sheet goes straight back in through Import SKUs unchanged. */
 export function renovationSkuColumns(opts: {
   showCost: boolean;
   subLabel: (code: string | null | undefined) => string;
@@ -82,7 +77,6 @@ export function renovationSkuColumns(opts: {
       render: (r) => (
         <span className="whitespace-nowrap">
           {r.mainCostSen != null ? fmtSen(r.mainCostSen) : <span className="text-ink-muted">—</span>}
-          {/* The main supplier's price is the cost: green when it is set. A client-supplied item costs us nothing. */}
           {r.mainSupplierName !== 'Customer' && costMarker((r.mainCostSen ?? 0) > 0 ? 'ok' : 'empty')}
         </span>
       ),

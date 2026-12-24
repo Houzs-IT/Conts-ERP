@@ -66,8 +66,6 @@ function isMissingTable(err: { code?: string; message?: string } | null): boolea
   return err.code === '42P01' || /relation .* does not exist/i.test(err.message ?? '');
 }
 
-// so_scan_samples row for a GR scan (status EXTRACTED, or FAILED with the error
-// blob). document_type='GR' partitions the learning pool. Best-effort.
 async function insertGrnScanSample(
   svc: SupabaseClient,
   args: { imageSha256: string | null; parsed: GrnExtracted | null; errorMsg: string | null; claudeText: string },
@@ -95,10 +93,6 @@ async function insertGrnScanSample(
   }
 }
 
-// Store the delivery-order photo (first uploaded image) under scan-slips/{id} —
-// the SAME key shape + bucket the SO slip proxy serves, so GET /scan-gr/slip-image
-// (and the SO one) can stream it back on the GRN detail. PDFs are not stored
-// (not inline-viewable). Never fails the job.
 async function storeGrnScanImage(
   bucket: R2Bucket | undefined,
   svc: SupabaseClient,
@@ -140,8 +134,6 @@ const toScanned = (l: GrnExtracted['lines'][number]): ScannedGrnLine => ({
   qty: l.qty,
 });
 
-// A plain-language note for a NEEDS-REVIEW job (no GRN created): tell the
-// operator what we saw so they can receive from the PO by hand.
 function buildNeedsReviewNote(parsed: GrnExtracted, poMatched: string | null): string {
   const po = parsed.poNo ? `P.O. ${parsed.poNo}` : 'this delivery order';
   const doRef = parsed.doNo ? ` (D.O. ${parsed.doNo})` : '';
@@ -151,11 +143,6 @@ function buildNeedsReviewNote(parsed: GrnExtracted, poMatched: string | null): s
   return `We could not match ${po}${doRef} to an open purchase order automatically. Please open the PO and create the goods receipt from it.`;
 }
 
-// ---------------------------------------------------------------------------
-// The GR scan pipeline. Reads the delivery order, matches it to open PO lines,
-// and CONVERTS the confident picks into a DRAFT GRN. Mirrors runScanJob's
-// touch/fail lifecycle. NEVER posts stock; NEVER creates a standalone GRN.
-// ---------------------------------------------------------------------------
 async function runGrnScanJob(
   env: Env,
   job: {
@@ -187,8 +174,6 @@ async function runGrnScanJob(
       body: `${plainMsg}`,
     });
   };
-  // A NEEDS-REVIEW outcome: no document created (safe), slip retained, operator
-  // told to receive by hand. Terminal 'done' (persists; not a red failure card).
   const needsReview = async (note: string): Promise<void> => {
     await touch({ status: 'done', error: note });
     await postGrScanNotice(env, {
@@ -226,7 +211,6 @@ async function runGrnScanJob(
     // request context). companyCodeById reads public.companies.
     const companyCode = await companyCodeById(svc, job.companyId);
 
-    // Candidate open PO lines + supplier-SKU bindings, then the pure match.
     const [openLines, bindings] = await Promise.all([
       loadOpenPoLines(svc, job.companyId),
       loadSupplierBindings(svc, job.companyId),
@@ -234,11 +218,9 @@ async function runGrnScanJob(
     const match = matchGrnScanToPoLines(parsed.poNo, parsed.lines.map(toScanned), openLines, bindings);
 
     if (match.picks.length === 0) {
-      // No confident PO line — never fabricate a standalone GRN or a wrong link.
       return await needsReview(buildNeedsReviewNote(parsed, match.matchedPoNumberValue));
     }
 
-    // CONVERT the confident picks into a DRAFT GRN, linked to the source PO(s).
     const doRef = parsed.doNo ? `D.O. ${parsed.doNo}` : 'scanned delivery order';
     const res = await createDraftGrnFromPoItems(env, {
       userId: job.uploaderStaffId,
@@ -251,10 +233,6 @@ async function runGrnScanJob(
     });
 
     if (!res.ok) {
-      // The convert refused (e.g. a concurrent receive pushed a line over its
-      // cap, or the PO is no longer receivable). The delivery order is still
-      // valid — land it needs-review, not a red failure, so the operator can
-      // receive from the PO by hand.
       const reason =
         typeof res.body.reason === 'string' ? res.body.reason
         : typeof res.body.error === 'string' ? String(res.body.error)
@@ -265,7 +243,6 @@ async function runGrnScanJob(
       );
     }
     if (res.created.length === 0) {
-      // Defensive — ok:true with nothing created (every bucket dropped).
       return await needsReview(
         `We read ${doRef} but could not create the receipt automatically. Please create it from the PO.`,
       );
@@ -275,7 +252,6 @@ async function runGrnScanJob(
     const primary = grnNumbers[0];
     const poNumbers = [...new Set(res.created.flatMap((g) => g.poNumbers))];
 
-    // Unmatched scanned lines the operator must add manually on the draft.
     const unmatchedCount = match.unmatched.length;
     const unmatchedNote = unmatchedCount > 0
       ? `${unmatchedCount} scanned ${unmatchedCount === 1 ? 'line' : 'lines'} could not be matched to this PO and ${unmatchedCount === 1 ? 'was' : 'were'} left off — please add ${unmatchedCount === 1 ? 'it' : 'them'} on the draft.`
@@ -298,11 +274,6 @@ async function runGrnScanJob(
   }
 }
 
-// ---------------------------------------------------------------------------
-// POST /scan-gr/enqueue — persist photos + a document_type='GR' job row, respond
-// FAST, run the pipeline off the queue (no queue: the screen drives /jobs/:id/work). Same
-// multipart contract as /scan-so/enqueue (repeated `file` field).
-// ---------------------------------------------------------------------------
 scanGr.post('/enqueue', async (c) => {
   /* company-scope: the scan_jobs row is stamped with the active company on
      insert (company_id: activeCompanyId(c) below); the later by-id reads/writes
@@ -325,8 +296,6 @@ scanGr.post('/enqueue', async (c) => {
   const houzsUserId = houzsUser?.id != null && Number.isFinite(Number(houzsUser.id)) ? Number(houzsUser.id) : null;
 
   const svc = serviceClient(c.env);
-  // Attribute the receipt to whoever scanned it (their own scm.staff row),
-  // falling back to the SCM bridge id when unresolved — same as the SO scanner.
   const uploaderStaffId = (await resolveCallerStaffId(svc, houzsUserId)) ?? user.id;
 
   const { data: jobRow, error: jobErr } = await svc
@@ -352,8 +321,6 @@ scanGr.post('/enqueue', async (c) => {
     return c.json({ error: 'enqueue_failed', reason: 'Could not queue the scan. Please try again.' }, 500);
   }
 
-  // Persist uploaded photos to R2 before responding (durability). The pipeline
-  // runs off the in-memory buffers, so a failed put never blocks the job.
   const imageKeys: string[] = [];
   if (c.env.SO_ITEM_PHOTOS) {
     for (let i = 0; i < allFiles.length; i += 1) {
@@ -370,11 +337,6 @@ scanGr.post('/enqueue', async (c) => {
     }
   }
 
-  // Hand to the Cloudflare Queue; the consumer rebuilds everything from the row
-  // + R2 photos. Without a queue the screen runs the job by holding
-  // POST /jobs/:id/work open (scan-job-drive.ts): never waitUntil, which
-  // Cloudflare cancels ~30 s after this reply. Photos that did not reach R2
-  // cannot be replayed by /work, so that job runs here before answering.
   if (c.env.SCAN_QUEUE) {
     try {
       await c.env.SCAN_QUEUE.send({ jobId });
@@ -397,8 +359,6 @@ scanGr.post('/enqueue', async (c) => {
   return c.json({ job_id: jobId, status: 'queued', drive: !c.env.SCAN_QUEUE }, 202);
 });
 
-// Rebuild the reaper/queue file inputs, run the GR pipeline. Shared by the queue
-// consumer and the stale-job reaper.
 async function runGrnJobFromRow(
   env: Env,
   id: string,
@@ -450,9 +410,6 @@ export async function processGrnScanQueueMessage(env: Env, jobId: string): Promi
   }
 }
 
-// Stale-job reaper for GR jobs, scoped to document_type='GR' so it and the SO
-// reaper never touch each other's rows. One automatic re-run (retry_count 0->1),
-// then terminal error — same policy as the SO reaper.
 async function reapStaleGrnScanJobs(env: Env, svc: SupabaseClient): Promise<void> {
   try {
     const nowIso = new Date().toISOString();
@@ -481,7 +438,6 @@ async function reapStaleGrnScanJobs(env: Env, svc: SupabaseClient): Promise<void
         .eq('id', id).eq('retry_count', 0).in('status', ['queued', 'running'])
         .select('id');
       if (claimErr || !claimed || claimed.length === 0) continue;
-      // Re-queued, not re-run here: the queue or the screen's /work call runs it.
       await handOffReclaimedJob(env, id);
     }
     await svc.from('scan_jobs')
@@ -494,7 +450,6 @@ async function reapStaleGrnScanJobs(env: Env, svc: SupabaseClient): Promise<void
 
 const JOB_SELECT = 'id, status, salesperson, so_doc_no, linked_doc_no, document_type, error, sample_id, duplicate_of, image_keys, created_at, updated_at';
 
-// GET /scan-gr/jobs — latest 20 GR jobs for the active company.
 scanGr.get('/jobs', async (c) => {
   const svc = serviceClient(c.env);
   await reapStaleGrnScanJobs(c.env, svc);
@@ -513,7 +468,6 @@ scanGr.get('/jobs', async (c) => {
   return c.json({ success: true, data: { jobs } });
 });
 
-// GET /scan-gr/jobs/:id — poll one GR job.
 scanGr.get('/jobs/:id', async (c) => {
   const id = (c.req.param('id') ?? '').trim();
   if (!id) return c.json({ error: 'bad_request', reason: 'Missing job id.' }, 400);
@@ -533,8 +487,6 @@ scanGr.get('/jobs/:id', async (c) => {
   return c.json({ success: true, data: { job: jobToJson(data as Record<string, unknown>) } });
 });
 
-// POST /scan-gr/jobs/:id/work — the screen holds this open while the job runs
-// (scan-job-drive.ts). Answers with the job as it stands afterwards.
 scanGr.post('/jobs/:id/work', async (c) => {
   const id = (c.req.param('id') ?? '').trim();
   if (!id) return c.json({ error: 'bad_request', reason: 'Missing job id.' }, 400);
@@ -544,8 +496,6 @@ scanGr.post('/jobs/:id/work', async (c) => {
   return c.json({ success: true, data: { ran, job: jobToJson(job) } });
 });
 
-// POST /scan-gr/jobs/:id/retry — a failed or stalled scan back in the queue; the
-// screen then drives it with /work.
 scanGr.post('/jobs/:id/retry', async (c) => {
   const id = (c.req.param('id') ?? '').trim();
   if (!id) return c.json({ error: 'bad_request', reason: 'Missing job id.' }, 400);
@@ -554,7 +504,6 @@ scanGr.post('/jobs/:id/retry', async (c) => {
   return c.json({ success: true });
 });
 
-// POST /scan-gr/jobs/clear-failed — delete this company's terminal error GR rows.
 scanGr.post('/jobs/clear-failed', async (c) => {
   const svc = serviceClient(c.env);
   const { error } = await svc
@@ -568,9 +517,6 @@ scanGr.post('/jobs/clear-failed', async (c) => {
   return c.json({ success: true });
 });
 
-// GET /scan-gr/slip-image?key=scan-slips/<sampleId> — serve the stored delivery
-// order photo on the GRN detail. Same R2 proxy + prefix guard as the SO route,
-// under the GR permission so procurement users can view it.
 scanGr.get('/slip-image', async (c) => {
   const key = c.req.query('key') ?? '';
   if (!key.startsWith('scan-slips/')) return c.json({ error: 'bad_request', reason: 'key must start with scan-slips/' }, 400);

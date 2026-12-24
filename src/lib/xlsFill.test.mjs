@@ -1,4 +1,3 @@
-// Filling the bank's bulk payment template (an .xls) without touching anything else in it (chew, 8 Dec 2026).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

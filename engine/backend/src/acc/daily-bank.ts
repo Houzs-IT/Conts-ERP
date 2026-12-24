@@ -1,23 +1,3 @@
-// ----------------------------------------------------------------------------
-// acc/daily-bank — "today, where is the money, and how much can actually move"
-// (brief §3.6, owner decision 2b: build it).
-//
-// Everything is computed LIVE from the ledger (§2.3: no balance caches), with
-// the same posted-and-not-reversed predicate every balance view uses — so the
-// board, the trial balance and the reconciliation pages can never disagree.
-//
-// The board's shape:
-//   yesterday's closing (opening)
-//   + today's money-account receipts (green, listed)
-//   − today's money-account payouts  (orange, listed)
-//   = closing per account, summed into "what can actually move"
-//   plus the settlement-in-transit balances per acquirer (swiped, not yet
-//   remitted) — visible but NOT counted as movable.
-//
-// Pending-approval payment vouchers subtract from available once the phase-3
-// approval flow exists; until then the field is 0 and says so.
-// ----------------------------------------------------------------------------
-
 export type GlLine = {
   entry_date: string;
   je_no: string;
@@ -63,9 +43,6 @@ export type DailyBankBoard = {
   note: string;
 };
 
-/** Pure board computation over the account's ledger lines — testable without a
-    database. `lines` must already be the POSTED, non-reversed lines of the
-    accounts involved (any date range that covers ≤ the board date). */
 export function computeDailyBank(
   date: string,
   moneyAccounts: MoneyAccount[],
@@ -108,8 +85,6 @@ export function computeDailyBank(
         if (net > 0) { inSen += net; receipts.push(move); }
         else if (net < 0) { outSen += -net; payouts.push(move); }
       }
-      // Lines after the board date are ignored: the board answers "as of that
-      // evening", so tomorrow's money must not bleed backwards.
     }
     return {
       accountCode: a.account_code,

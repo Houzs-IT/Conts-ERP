@@ -1,4 +1,3 @@
-/* Click sweep F19 (21 Nov 2026): Book appointment closed on a click outside and lost the typed note. */
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { BetaModal } from "./BetaForms";

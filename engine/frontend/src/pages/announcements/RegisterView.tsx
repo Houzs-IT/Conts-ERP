@@ -48,9 +48,7 @@ export type RegisteredDocument = {
   voidReason: string | null;
 };
 
-/** The default family when the registry offers it; else the first offered. */
 const DEFAULT_TYPE = "MEMO";
-/** Composed in Announcements, never registered here. */
 const COMPOSED_TYPE = "ANN";
 
 const FIELD = "h-9 w-full rounded-md border border-border bg-surface px-2.5 text-[12.5px] text-ink outline-none focus:border-primary";
@@ -69,9 +67,6 @@ export function RegisterView({ docTypes, className }: { docTypes: DocumentTypeOp
   const canManage = can("memos.manage");
   const myDeptId = user?.department_id ?? null;
 
-  // The families a document written outside the ERP can be registered as:
-  // every ACTIVE registry type but ANN (the page's own /api/document-types
-  // read, so Settings → Documents governs this list too).
   const registrableTypes = useMemo(() => docTypes.filter((t) => t.code !== COMPOSED_TYPE), [docTypes]);
   const typeLabel = useMemo(() => new Map(docTypes.map((t) => [t.code, t.label])), [docTypes]);
 
@@ -88,7 +83,6 @@ export function RegisterView({ docTypes, className }: { docTypes: DocumentTypeOp
     [canManage, departments, myDeptId],
   );
 
-  // ── Register form ─────────────────────────────────────────────────────────
   const [open, setOpen] = useState(false);
   const [docType, setDocType] = useState<string>("");
   const [title, setTitle] = useState("");
@@ -99,7 +93,6 @@ export function RegisterView({ docTypes, className }: { docTypes: DocumentTypeOp
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  // The picked type, or the default once the registry has answered.
   const typeChosen: DocumentTypeOption | null =
     registrableTypes.find((t) => t.code === docType) ??
     registrableTypes.find((t) => t.code === DEFAULT_TYPE) ??
@@ -130,7 +123,6 @@ export function RegisterView({ docTypes, className }: { docTypes: DocumentTypeOp
     !saving && !uploading && title.trim().length > 0 && !!typeChosen && !!deptChosen && deptHasCode && (!needsFile || !!file);
 
   async function register() {
-    // canRegister is an aliased condition: TS narrows typeChosen / deptChosen past it.
     if (!canRegister) return;
     setSaving(true);
     try {
@@ -179,9 +171,6 @@ export function RegisterView({ docTypes, className }: { docTypes: DocumentTypeOp
   const rows = listQ.data?.data ?? [];
   const canRegisterAny = registrable.length > 0 && registrableTypes.length > 0;
 
-  // The number Register would mint right now (owner 2026-09-09: 需要显示目前档案
-  // 号码) — a preview from GET /api/document-refs/next, nothing claimed; it
-  // follows the picked department + type and refreshes after each registration.
   const [nextRef, setNextRef] = useState<string | null>(null);
   const peekDept = deptChosen?.code ?? null;
   const peekType = typeChosen?.code ?? null;

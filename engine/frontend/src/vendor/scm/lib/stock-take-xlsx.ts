@@ -1,20 +1,9 @@
-// ----------------------------------------------------------------------------
-// stock-take-xlsx — the Count Sheet as an Excel workbook (2990-0014, Sim:
-// "need export to excel format also", next to Print PDF). The screen's columns
-// in the screen's order; quantities and RM are numbers in the cell, so a sum
-// in Excel still adds. SERVER rows, like the PDF: a typed-but-unsaved count is
-// not on the record. When the server withheld every system qty (blind take,
-// non-supervising viewer) System / Variance / Value are left out, decided from
-// the data as the PDF does. `write-excel-file` is loaded lazily.
-// ----------------------------------------------------------------------------
-
 import type { Cell, SheetData } from 'write-excel-file';
 import type { StockTakeLine } from './stock-queries';
 import { AMOUNT_FORMAT, sheetName } from './report-sheet-xlsx';
 
 export type StockTakeXlsxHeader = {
   takeNo: string;
-  /* One line under the title: warehouse · date · scope · status · assignees. */
   subtitle: string;
 };
 
@@ -31,10 +20,6 @@ const INK = '#11140f';
 const text = (v: string | null | undefined): Cell => (v ? { value: v, type: String } : null);
 const qty = (v: number | null | undefined): Cell => (v == null ? null : { value: v, type: Number, align: 'right' });
 
-/* counted − system, as the screen computes it (StockTakeDetail varianceOf):
-   the stored `variance` column is written by nothing, so it read blank. An
-   UNCOUNTED line has no variance — a 0 there would say the count agreed — and
-   a withheld system qty (blind) has none either. */
 export const varianceOf = (l: StockTakeLine): number | null =>
   l.counted_qty == null || l.system_qty == null ? null : l.counted_qty - l.system_qty;
 
@@ -65,7 +50,6 @@ export function stockTakeColumns(lines: StockTakeLine[], names: StockTakeXlsxNam
   return cols.filter((c): c is Col => c !== false);
 }
 
-/** The whole sheet as write-excel-file's matrix — pure, so a test reads it without a workbook. */
 export function stockTakeMatrix(header: StockTakeXlsxHeader, lines: StockTakeLine[], cols: Col[]): SheetData {
   return [
     [{ value: header.takeNo, type: String, fontWeight: 'bold', fontSize: 14, span: cols.length }],
@@ -86,7 +70,6 @@ export async function downloadStockTakeXlsx(header: StockTakeXlsxHeader, lines: 
     fileName: `${header.takeNo}.xlsx`,
     sheet: sheetName(header.takeNo),
     columns: cols.map((c) => ({ width: c.width })),
-    /* Title, subtitle, a blank and the column header stay put; so does the SKU. */
     stickyRowsCount: 4,
     stickyColumnsCount: 1,
   });

@@ -1,7 +1,3 @@
-/* Delivery order > "Mark delivered" for office staff (Conts, owner run 24 Oct 2026). Houzs closes a delivery on the
-   driver's Proof-of-Delivery phone screen; Conts has no driver app, so every DO stayed "Ready to dispatch". This
-   runs the SAME delivered transition (PATCH /delivery-orders-mfg/:id/status DELIVERED) with the day it arrived and
-   optional photos, all saved as the proof of delivery (the phone POD's upload and columns). */
 import { useState, type ReactElement } from "react";
 import { PackageCheck } from "lucide-react";
 import { Button } from "../../components/Button";
@@ -11,10 +7,8 @@ import { useUpdateMfgDeliveryOrderStatus } from "../../vendor/scm/lib/delivery-o
 import { refusal } from "../../components/doc-attachments/docAttachmentsApi";
 import { useQueryClient } from "@tanstack/react-query";
 
-/** Conts switch: office staff may mark a delivery done. */
 export const CONTS_OFFICE_MARK_DELIVERED = true as boolean;
 
-/** Statuses a delivery can be marked delivered from: shipped, not yet delivered. */
 const OPEN_SHIPPED = new Set(["LOADED", "DISPATCHED", "IN_TRANSIT", "SIGNED"]);
 
 export function canMarkDelivered(status: string | null | undefined): boolean {
@@ -69,10 +63,6 @@ function MarkDeliveredDialog({ doId, doNumber, onClose }: { doId: string; doNumb
     setBusy(true);
     setError(null);
     try {
-      /* The photo is stored BEFORE the status flips, the phone POD's order: a delivery is never marked done on a
-         photo that did not save. */
-      /* Every photo is a POD photo (delivery_orders.pod_photo_keys, the phone's multi-photo POD), so the Proof of
-         delivery card shows them all; it showed only the first (owner run, 3 Nov 2026). */
       const podKeys: string[] = [];
       for (const f of files) podKeys.push((await uploadSlipFull({ file: f })).r2Key);
       await update.mutateAsync({ id: doId, status: "DELIVERED", evidence: { podKey: podKeys[0], podKeys, deliveredOn: day } });

@@ -1,19 +1,8 @@
-/* Import document files (owner, 16 Oct 2026: "after that I will import those documents into the project"):
-   attach a folder of photos and PDFs to existing documents and their lines, many at once. Two ways to say which
-   file goes where (both are described on the page and in the PR):
-   - a folder laid out as <type>/<document number>/<file>, or <type>/<document number>/<line>/<file>, where <line>
-     is the line number on the document (1, 2, ...) or the line's item code / SKU;
-   - or a CSV beside the files with the columns file, type, document, line, caption.
-   "Check" changes nothing: it finds every document and line and says what would happen. "Import" then sends only
-   the files that are not there yet, through each document's own attachment endpoint (and its access rules). The
-   same file on the same document or line is recognised by its fingerprint, so running it again adds nothing twice. */
-
 import { useMemo, useRef, useState } from 'react';
 import { FolderOpen, FileSpreadsheet, Search, Upload } from 'lucide-react';
 import { authedFetch } from '../../vendor/scm/lib/authed-fetch';
 import { DOC_LABEL, mimeOf, refusal, sha256Of, uploadDocFile, type DocType } from '../../components/doc-attachments/docAttachmentsApi';
 
-/* Folder and CSV names for each document type; the type's own name works too ("purchase_order", "Purchase order"). */
 const ALIASES: Record<DocType, string[]> = {
   quotation: ['QT', 'QUO', 'QUOTE', 'QUOTATION'], sales_order: ['SO'], variation_order: ['VO'], production_order: ['PRO'], purchase_order: ['PO'],
   delivery_order: ['DO'], goods_received: ['GR', 'GRN'], delivery_return: ['DR'], purchase_return: ['PR'],
@@ -80,7 +69,6 @@ const STATUS_TEXT: Record<Status, string> = {
   no_lines: 'This document type has no lines',
 };
 
-/* The path inside the chosen folder, without the chosen folder's own name. */
 const relPath = (f: File) => {
   const p = (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name;
   return p.includes('/') ? p.split('/').slice(1).join('/') : p;

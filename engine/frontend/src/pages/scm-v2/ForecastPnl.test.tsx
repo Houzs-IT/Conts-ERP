@@ -1,11 +1,3 @@
-/* The Forecast P&L page (owner 2026-09-21). Pinned: the rows are the P&L's
-   tree over the forecast's accounts (categories with subtotals, the unplaced
-   under Unassigned); a sales line takes an amount and its % box is read-only;
-   keying a % shows the implied amount in grey and keying an amount clears
-   the %; the totals follow the shared arithmetic; Add month inherits the
-   percentages and starts the amounts blank; Save sends the whole grid and a
-   refused save shows the server's sentence naming the cell; empty lines hide
-   and show. The server half is backend/tests/forecastPnl.test.ts. */
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
@@ -58,17 +50,14 @@ describe('the Forecast P&L page', () => {
     expect(screen.getByText('Administrative expense')).toBeTruthy();
     expect(screen.getByText('Salary & related')).toBeTruthy();
     expect(screen.getByText('500-0003 · SALES OF SOFA')).toBeTruthy();
-    /* Saved: sales 100,000 as an amount; cost 60% with its implied 60,000; salary 20,000 with its implied 20%. */
     expect(amount('2026-09', '500-0003').value).toBe('100,000.00');
     expect(percent('2026-09', '601-0003').value).toBe('60');
     expect(amount('2026-09', '601-0003').placeholder).toBe('60,000.00');
     expect(amount('2026-09', '900-S001').value).toBe('20,000.00');
     expect(percent('2026-09', '900-S001').placeholder).toBe('20');
-    /* The statement's arithmetic. */
     expect(rowText('gross-profit')).toContain('40,000.00');
     expect(rowText('net-profit')).toContain('20,000.00');
     expect(rowText('pl:general:salary')).toContain('20,000.00');
-    /* A sales line has no % box; ADVERT and the discount, never keyed, are hidden until asked. */
     expect(screen.queryByLabelText('2026-09 500-0003 percent')).toBeNull();
     expect(screen.queryByText('900-A001 · ADVERT')).toBeNull();
     fireEvent.click(screen.getByText('Show empty lines'));
@@ -84,12 +73,10 @@ describe('the Forecast P&L page', () => {
     expect(rowText('gross-profit')).toContain('80,000.00');
     expect(percent('2026-09', '900-S001').placeholder).toBe('10');
     expect(screen.getByText('Not saved')).toBeTruthy();
-    /* An amount on the cost line replaces its %. */
     key(amount('2026-09', '601-0003'), '50,000');
     expect(percent('2026-09', '601-0003').value).toBe('');
     expect(percent('2026-09', '601-0003').placeholder).toBe('25');
     expect(rowText('gross-profit')).toContain('150,000.00');
-    /* A % on the salary line replaces its amount. */
     key(percent('2026-09', '900-S001'), '12.5');
     expect(amount('2026-09', '900-S001').value).toBe('');
     expect(amount('2026-09', '900-S001').placeholder).toBe('25,000.00');
@@ -120,7 +107,6 @@ describe('the Forecast P&L page', () => {
     act(() => { opts.onError(new Error('2026-09 900-S001 amount: amount must be a whole number of sen')); });
     expect(within(screen.getByRole('alert')).getByText('2026-09 900-S001 amount: amount must be a whole number of sen')).toBeTruthy();
     expect(document.activeElement).toBe(amount('2026-09', '900-S001'));
-    /* Removing the only month empties the grid the PUT will send. */
     fireEvent.click(screen.getByLabelText('Remove 09/2026'));
     expect(screen.getByText(/No month yet/)).toBeTruthy();
     fireEvent.click(screen.getByText('Save'));

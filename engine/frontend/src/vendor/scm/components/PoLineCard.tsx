@@ -1,38 +1,3 @@
-// ----------------------------------------------------------------------------
-// PoLineCard — shared inline per-line editor for Purchase Orders.
-//
-// Owner 2026-06-19: "PO Edit 也要像 Create 那样可以整行编辑" — Edit mode must
-// restore the full Create line editor. Extracted verbatim from
-// PurchaseOrderNew's inline line card (the §lines.map block, PR #126/#129) so
-// BOTH PurchaseOrderNew (Create) and PurchaseOrderDetail (Edit) render the SAME
-// rich editor. Mirrors the SoLineCard pattern (one component reused by
-// SalesOrderNew + SalesOrderDetail Edit mode).
-//
-// Owns, per line:
-//   - Item Code picker (supplier-binding-filtered datalist + catalogue fallback)
-//   - bi-directional Supplier SKU picker
-//   - Description (free text, auto-filled on bind)
-//   - SOFA / BEDFRAME variant selects (fabric / seat / leg · gap / divan / leg)
-//   - Special Orders checkboxes
-//   - the qty / unit-price / discount / delivery / ship-to row
-//
-// The COST auto-recompute (computeMfgPoUnitCost from the supplier price matrix +
-// maintenance surcharges) stays in the PARENT, which runs ONE effect across all
-// lines (it depends on bindings / fabrics / maint and the per-line priceTouched
-// flag). This card only emits draft patches via onChange + the binding/variant
-// callbacks; the parent's effect re-prices any non-touched line. Bedframe Total
-// Height (= Divan + Leg + Gap) auto-compute lives in the parent's setVariant so
-// the rule stays single-sourced; this card calls onSetVariant for it.
-//
-// HOUZS VENDOR — verbatim from apps/backend/src/components/PoLineCard.tsx. Import
-// boundary only: ../lib/* + ./MoneyInput stay (the vendored siblings), the
-// @2990s/shared import is verbatim, and the SalesOrderDetail.module.css resolves
-// to pages/scm-v2/ (same path PcVariantEditor uses). The Supplier Date 2/3/4
-// inputs (Houzs mig 0026) write through the line draft; PurchaseOrderNew +
-// PurchaseOrderDetail now seed them from supplier_delivery_date_2/3/4 and send
-// supplierDeliveryDate2/3/4 on create + item add/update.
-// ----------------------------------------------------------------------------
-
 import { useState } from 'react';
 import { PO_LINE_CONTROL, PO_LINE_IDENTITY_GRID, PO_LINE_PRICING_GRID, PoLineCardBody, PoLineCardFrame, PoLineCategoryBadge, PoLineField, PoLineHeader, PoLineRemoveButton } from './PoLineCardShell';
 import type { MfgProductRow, MaintenanceConfig, SpecialAddonRow } from '../lib/mfg-products-queries';
@@ -61,27 +26,12 @@ const fmtRm = (centi: number | null | undefined, currency = 'MYR'): string => {
   return fmtMoneySen(v, currency);
 };
 
-/** Per-line PO draft. Mirrors PurchaseOrderNew's DraftLine shape so the same
- *  card drives Create and Edit. `rid` is the client-side row id; on Edit the
- *  parent keys it by the persisted item id. */
 export type PoLineDraft = {
   rid: string;
   bindingId?: string;
   materialKind: MaterialKind;
   itemCode: string;
   materialName: string;
-  /** Per-line free text — scm.purchase_order_items.notes. The PO twin of the
-      SO line's `remark`, and the column AutoCount's own Description 2 was
-      copied into by the 2026-08-28 migration (measured on production
-      2026-09-04: 923 of 1,117 migrated company-1 PO lines carry the book's
-      wording here — 891 byte-identical to description2, 32 the same text plus
-      a suffix).
-      It is NOT on the AutoCount write-back path — PO_ITEM_COLS
-      (backend/src/scm/lib/autocount-outbox.ts) does not select `notes` — so it
-      is the one place the book's wording survives a save, unlike description2,
-      which the item PATCH regenerates from buildVariantSummary on every write
-      (mfg-purchase-orders.ts, "Description 2 is server-owned"). Until 2026-09-04
-      this card had no field for it at all, so the text was invisible. */
   notes?: string;
   supplierSku?: string;
   qty: number;
@@ -92,31 +42,17 @@ export type PoLineDraft = {
   totalSen?: number | null;
   roundingSen?: number;
   deliveryDate?: string;
-  /* Supplier-revised per-line delivery dates (migration 0180). All optional;
-     the supplier pushes the date back. The EFFECTIVE line date readers use =
-     MAX over non-null of [deliveryDate, date2, date3, date4]. */
   supplierDeliveryDate2?: string;
   supplierDeliveryDate3?: string;
   supplierDeliveryDate4?: string;
   warehouseId?: string;
-  /* Set when itemCode matches an mfg_product — drives which variant editor
-     renders (sofa / bedframe). Lowercase to match SoLineCard's itemGroup. */
   category?: string;
-  /** Variant payload (fabric / gap / divan / leg / seat / total height /
-      specials). Shipped to the API as NewPoItem.variants. */
   variants: Record<string, unknown>;
-  /** true once the operator types into Unit Price — a manual override wins and
-      the parent's supplier-price auto-fill stops touching this line's cost. */
   priceTouched?: boolean;
-  /** Source SO line id. Set by the "From SO" flows, and — since 2026-07-31 —
-      editable on the PO detail grid so a hand-typed line can be bound to the
-      Sales Order line it is actually buying for. Null = stock replenishment. */
   soItemId?: string | null;
-  /** Conts — the project chosen on the line; null follows the PO (conts/PoLineProjectField.tsx). */
   projectId?: number | null;
 };
 
-/** Factory for a fresh blank PO line draft. */
 export const emptyPoLine = (): PoLineDraft => ({
   rid: `l${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
   materialKind: 'mfg_product',
@@ -128,10 +64,6 @@ export const emptyPoLine = (): PoLineDraft => ({
   variants: {},
 });
 
-
-/* ──────────────────────────────────────────────────────────────────────
-   PoLineCard
-   ────────────────────────────────────────────────────────────────────── */
 
 export const PoLineCard = ({
   index,
@@ -161,119 +93,44 @@ export const PoLineCard = ({
 }: {
   index: number;
   line: PoLineDraft;
-  /* THE PHOTO RAIL, and it is a RENDER SLOT rather than data.
-     Owner 2026-08-28: 「还是不能添加照片啊」. The Sales Order's line card has had
-     one since PR-F; this card was written as "the same SHAPE as SoLineCard" —
-     a copy of the layout, not a use of the component — so the rail SoLineCard
-     grew later never appeared here. #2759 had already given the server the
-     upload and delete routes; only the control was missing.
-
-     Passed as a node instead of props because the strip needs the document id,
-     the mutation helpers and the cohort gate, none of which this card has any
-     business knowing. Null = no rail, which is what every pre-existing caller
-     (the PI and PC cards) keeps getting. */
   photos?: React.ReactNode;
   currency: string;
-  /** Picked supplier id ('' when none yet). Gates the binding-filtered pickers. */
   supplierId: string;
-  /** Bindings for the picked supplier (empty when no supplier / no bindings). */
   bindings: BindingRow[];
-  /** Full mfg_products catalogue — the picker fallback when a supplier has no
-      bindings (or no supplier is picked yet). */
   allSkus: MfgProductRow[];
-  /** Warehouses for the per-line ship-to override. */
   warehouses: Warehouse[];
-  /** Maintenance config (variant option pools). null until loaded. */
   maint: MaintenanceConfig | null;
-  /** Fabric trackings (variant fabric dropdown). */
   fabrics: FabricTrackingRow[];
-  /** Per-category Special Orders pools (full special_addons rows) — feed the
-      shared SpecialOrders block (owner 2026-07-20 unification). */
   specialsPools: { bedframe: SpecialAddonRow[]; sofa: SpecialAddonRow[] };
-  /** Patch arbitrary line fields (qty / price / discount / delivery / ship-to /
-      supplierSku / description …). */
   onChange: (patch: Partial<PoLineDraft>) => void;
-  /** Adopt a supplier binding (fills code + name + SKU + price + category and
-      re-arms supplier-price auto-fill). */
   onPickBinding: (b: BindingRow) => void;
-  /** Patch one variant key (parent owns the bedframe Total-Height auto-compute). */
   onSetVariant: (k: string, v: unknown) => void;
-  /** Item-first reverse lookup — fired when a code is typed before a supplier is
-      picked, so the parent can narrow the supplier list. Pass null to clear. */
   onPendingItemPick: (code: string | null) => void;
-  /** Remove this line. */
   onRemove: () => void;
-  /** Read-only when true (locked PO). */
   disabled?: boolean;
-  /** T12 — PI reuse: hide the PO-only fields that don't apply to a Purchase
-      Invoice (per-line delivery date, supplier-revised dates, ship-to warehouse,
-      supplier SKU). Defaults off (PO renders them). */
   hidePoFields?: boolean;
   /** T12 — PI reuse: a line that descends from a GRN keeps its identity
       (item code + supplier SKU) and variants READ-ONLY; only qty/price/discount
       stay editable. Defaults off (full Create-style editing). */
   identityReadOnly?: boolean;
-  /** Source-SO-line picker. Pass the candidate SO lines for THIS line's SKU and
-      the picker renders; omit it entirely and the card behaves exactly as
-      before (Create + the PI reuse do not offer it). The parent owns candidate
-      selection so the card never fetches — see PurchaseOrderDetail, which reads
-      the SAME /outstanding-so-items shortage view the From-SO picker and the
-      mobile convert wizard use, rather than inventing a second query. */
   soLinkOptions?: Array<{ value: string; label: string }>;
-  /** The same picker, but it loads the candidate SO lines itself, only when opened, one page at a time
-      (SoLineBinderSelect). `linkedLabel` names the line already bound when the editor opened. */
   soLinkBinder?: { linkedLabel: string | null };
-  /** Render the per-line Remarks box (writes `notes`). OPT-IN, and default OFF
-      on purpose: this card is reused by the Purchase Invoice and the
-      Purchase-Consignment Order details, and each of those parents enumerates
-      the fields it sends on add/update. A box those parents do not send would
-      accept typing and silently discard it on save, which is worse than no box
-      at all. Turn it on in a parent only when that parent also carries `notes`
-      in BOTH its add-item and update-item payloads. On today's tree that is
-      the Purchase Order detail. */
   showRemarks?: boolean;
-  /** Conts — the line's Project box (conts/PoLineProjectField.tsx), a render slot like the photo rail: it sits beside the
-      Remarks on a row of their own. Only for a parent that saves `projectId`, as with the Remarks box. */
   projectBox?: React.ReactNode;
-  /** Conts — the line's Total box (conts/PoLineTotalField.tsx), a render slot beside the Discount. Only for a parent that
-      prices the line from it (conts/poLineTotal.ts withTotal), as the PO editor does. */
   totalBox?: React.ReactNode;
 }) => {
   const l = line;
   const showProject = Boolean(projectBox);
-  /* Per-Model allowed_options for this line's SKU — the SAME by-code source
-     SoLineCard reads, so a PO variant dropdown offers ONLY what the SKU's Model
-     permits (owner 2026-07-15 "not a backdoor"). Null for legacy/unknown codes
-     ⇒ no restriction, exactly the SoLineCard fallback. */
   const allowOpts = useModelAllowedOptionsByCode(l.itemCode || undefined).data ?? null;
   const lineTotalSen = Math.max(0, l.qty * l.unitPriceSen - (l.discountSen ?? 0));
   const categoryLabel = l.category?.toUpperCase() ?? 'UNSET';
-  // PR #135 — only sofa / bedframe carry a variant editor (mattress size +
-  // branding are encoded in the SKU code itself).
   const variantCategory = purchaseLineVariantCategory(l.category, allSkus.find((sku) => sku.code === l.itemCode));
   const showVariants = showsVariantEditor(variantCategory) && Boolean(maint);
-  /* THE SPECIAL ORDER IS NOT A BEDFRAME/SOFA FEATURE. Owner 2026-09-10, after
-     the field opened on the Sales Order: 「你确定是 CS order 有而已，还是全部吗？
-     我们的包括 DO 等等，全部都是要带过去的哦…POGR 是不是也是要能看得到这些数据？」
-     A mattress's SIZE and a custom pillow's COLOUR reached the supplier's
-     purchase-order PDF (description2 is stamped from buildVariantSummary, which
-     appends the SPECIAL segment for every category) — but this card rendered the
-     editor only inside its bedframe and sofa branches, so on screen the buyer
-     could neither see nor correct it, and `showVariants` above hid the whole box
-     for those categories anyway.
-     ONE rule, shared with the Sales Order and both mobile surfaces
-     (vendor/scm/lib/special-order-surface.ts). The pool is empty here on
-     purpose: this document carries no catalogue for those categories, and
-     choosing WHAT to build is the sales order's job, not the buyer's. Since
-     2026-09-10 SpecialOrders no longer calls a carried pick "retired" when it
-     has no pool to judge it against. */
   const specialSurface = specialOrderSurface({
     category: l.category ?? '',
     hasItemCode: Boolean(l.itemCode),
     pickedSpecialCount: 0,
   });
-  // T12 — identity (code/SKU/description) + variants lock for GRN-sourced PI
-  // lines; the whole card's `disabled` (locked doc) still wins over everything.
   const identityLocked = disabled || identityReadOnly;
   const curtainFabricOptions = (selectedCode: string): { value: string; label: string }[] =>
     fabrics.filter((fabric) => fabric.is_active !== false || fabric.fabric_code === selectedCode)
@@ -406,11 +263,6 @@ export const PoLineCard = ({
           />
         </PoLineField>
       </div>
-      {/* Source Sales Order line — OPTIONAL by design. A genuine stock
-          replenishment PO has no SO and must stay valid, so the empty option is
-          first and is the default. Only lines still short of supply for THIS
-          SKU are offered (the parent filters); the server re-checks company,
-          cancellation and SKU match and refuses a mismatch. */}
       {soLinkBinder && !soLinkOptions && !hidePoFields && (
         <PoLineField label="Source Sales Order line (optional)">
           <SoLineBinderSelect
@@ -440,8 +292,6 @@ export const PoLineCard = ({
         </PoLineField>
       )}
 
-      {/* SPECIAL ORDER for the categories with no variant grid — mattress,
-          accessory, dining. Free text only; see specialSurface above. */}
       {specialSurface.block && (
         <div style={{
           background: 'var(--c-cream)',
@@ -461,7 +311,6 @@ export const PoLineCard = ({
         </div>
       )}
 
-      {/* Per-category variant editor (PR #126 logic, PR #129 card layout) */}
       {showVariants && (
         <div style={{
           background: 'var(--c-cream)',
@@ -513,9 +362,6 @@ export const PoLineCard = ({
             </div>
           )}
 
-          {/* BEDFRAME — Fabrics · Gaps · Divan · Leg (dropdowns) + Special Orders.
-              Total Height is AUTO-COMPUTED (Divan + Leg + Gap) in the parent's
-              setVariant, so there's no manual Total picker here. */}
           {l.category === 'bedframe' && (
             <>
               <div className={styles.formGrid4}>
@@ -572,7 +418,6 @@ export const PoLineCard = ({
             </>
           )}
 
-          {/* SOFA — Fabrics · Seat · Leg + Special Orders. */}
           {l.category === 'sofa' && (
             <>
               <div className={styles.formGrid4}>
@@ -697,10 +542,6 @@ export const PoLineCard = ({
         )}
       </div>
 
-      {/* Supplier-revised delivery dates (Houzs mig 0026). The supplier pushes
-          the delivery back; the latest non-empty date is the effective one used
-          downstream (MRP / GRN / on-time). All optional. T12: PO-only — hidden
-          on the PI card. Seeded + persisted by PurchaseOrderNew/Detail. */}
       {!hidePoFields && (
       <div className={PO_LINE_PRICING_GRID}>
         <PoLineField label="Supplier Date 2" className="lg:col-span-2">
@@ -733,9 +574,6 @@ export const PoLineCard = ({
       </div>
       )}
 
-      {/* PHOTOS — last, because it is reference material rather than a field
-          the operator tabs through, and because a rail above the dates would
-          push the thing they came here to edit below the fold. */}
       {photos}
       </PoLineCardBody>
       )}

@@ -68,8 +68,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
     const note = String(b?.note ?? '').trim();
     if (action === 'settle' && (!note || note.length > 300)) return fail('VALIDATION', 'Say where it was settled, in up to 300 characters.', 422, { note: 'Say where it was settled.' });
     if (action === 'settle' && cur.state === 'held') {
-      // Writing off a held debt forgoes money owed to the company; with approvals on a second person approves it
-      // (functions/_lib/approvals.ts). Either way the approval executor settles it.
       const row = await one<{ amount: number; description: string; display_name: string }>(env,
         'SELECT a.amount, a.description, o.display_name FROM owner_adjustments a JOIN owners o ON o.id = a.owner_id WHERE a.id = ?', id);
       if (await approvalsEnabled(env) && await one(env, `SELECT 1 AS x FROM approval_requests WHERE kind = 'debt_write_off' AND status = 'pending' AND payload->>'adjustmentId' = ?`, id)) {
@@ -138,7 +136,6 @@ async function releaseMonthly(env: Env, session: Session, ownerId: string, id: s
       INSERT INTO owner_adjustments (id, owner_id, unit_id, kind, amount, description, occurred_on, reference, state, source, created_by, created_at, updated_at)
       SELECT x->>'id', ?, ?, 'charge', (x->>'amount')::int, x->>'description', x->>'occurredOn', NULL, 'open', 'manual', ?, ?, ?
       FROM jsonb_array_elements(?::text::jsonb) x`, ownerId, cur.unit_id, session.userId, at, at, JSON.stringify(rows));
-    // Each part's history starts here (what audit() writes, one row per part in one statement).
     await run(tx, `
       INSERT INTO audit_log (actor_id, actor_label, action, entity_table, entity_id, before_state, after_state, source, occurred_at)
       SELECT ?, ?, 'owner_adjustment.create', 'owner_adjustments', x->>'id', NULL, x::text, 'web', ?

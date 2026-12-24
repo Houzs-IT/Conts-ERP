@@ -80,13 +80,8 @@
  * being squeezed into 14mm.
  */
 
-/** The two shapes a live token may have: 10-char base32, or the legacy 64 hex. */
 export const DO_SCAN_TOKEN_RE = /^(?:[0-9a-hjkmnp-tv-z]{10}|[0-9a-f]{64})$/i;
 
-/* CROCKFORD'S ALPHABET, minus nothing it does not already exclude: no i, l, o
-   or u. Not decoration — a warehouse reads these off paper when a code will not
-   scan and types them into the office, and `1/l/I` and `0/O` are the pairs that
-   get read back wrong. `u` is dropped for the reason Crockford drops it. */
 const TOKEN_ALPHABET = '0123456789abcdefghjkmnpqrstvwxyz';
 const TOKEN_LEN = 10;
 
@@ -101,8 +96,6 @@ const TOKEN_LEN = 10;
  */
 export function newDoScanToken(): string {
   if (TOKEN_ALPHABET.length !== 32) {
-    /* Unreachable today; here so an edit to the alphabet fails loudly instead
-       of quietly skewing the distribution. */
     throw new Error('newDoScanToken: the alphabet must be exactly 32 symbols');
   }
   const bytes = new Uint8Array(TOKEN_LEN);
@@ -131,7 +124,6 @@ export type ResolvedDoScan = {
   onHold: boolean | null;
 };
 
-/** The columns the resolve reads. No money, no address line, no contact. */
 const RESOLVE_COLS =
   'id, company_id, do_number, debtor_name, city, state, status, on_hold, qr_revoked_at';
 
@@ -180,7 +172,6 @@ export async function resolveDoScanToken(
     debtor_name?: string | null; city?: string | null; state?: string | null;
     status?: string | null; on_hold?: boolean | null; qr_revoked_at?: string | null;
   };
-  /* Killed. Same answer as never-existed, deliberately — see above. */
   if (row.qr_revoked_at) return { status: 'unknown' };
   const companyId = Number(row.company_id);
   /* NO USABLE COMPANY = UNKNOWN, never "serve it unscoped". company_id is NOT
@@ -204,16 +195,8 @@ export async function resolveDoScanToken(
   };
 }
 
-/* ── THE PACKING-LIST (TRIP) HALF ─────────────────────────────────────────── */
-
-/** The columns the trip resolve reads. No money, no address, no contact. */
 const TRIP_RESOLVE_COLS = 'id, company_id, trip_no, trip_date, status, qr_revoked_at';
 
-/**
- * One packing list, resolved from its token. `companyId` is the run's own, off
- * the row — the entire tenant scope for everything that follows, exactly as on
- * the delivery-order side.
- */
 export type ResolvedTripScan = {
   id: string;
   companyId: number;
@@ -240,21 +223,12 @@ export type ResolvedTripScan = {
 export type TripScanMember = {
   stopNo: number;
   doId: string;
-  /** Null for a foreign member — deliberately withheld, see above. */
   doNumber: string | null;
   status: string | null;
   onHold: boolean | null;
   foreign: boolean;
 };
 
-/**
- * THREE ANSWERS, NEVER TWO. `not_found` and `read_failed` are different facts
- * and the caller must be able to tell them apart: supabase-js does not throw, so
- * a five-second database blip destructured as `const { data }` is
- * indistinguishable from "that delivery order is not in your books" — and the
- * honest answer to a blip is "try again", not a 404 that sends the operator
- * looking for a document that is right there.
- */
 export type MintedDoScanToken =
   | { status: 'ok'; token: string }
   | { status: 'not_found' }
@@ -281,11 +255,6 @@ export async function getOrCreateDoScanToken(
   return getOrCreateScanToken(sb, 'delivery_orders', id, companyId);
 }
 
-/**
- * The same mint, for either table. `table` is a CLOSED UNION LITERAL and never
- * caller input — that is what makes inlining it into `.from(...)` safe, and it
- * is the same reason Hookka's version gives for the identical pattern.
- */
 export type ScanTokenTable = 'delivery_orders' | 'trips';
 
 export async function getOrCreateScanToken(
@@ -307,7 +276,7 @@ export async function getOrCreateScanToken(
       .eq('company_id', companyId)
       .maybeSingle();
     if (error) return { status: 'read_failed' };
-    if (!data) return { status: 'not_found' }; // no such row IN THIS COMPANY
+    if (!data) return { status: 'not_found' };
     return { status: 'ok', token: (data as { qr_token: string | null }).qr_token ?? null };
   };
 
@@ -331,32 +300,14 @@ export async function getOrCreateScanToken(
     .is('qr_token', null)
     .select('qr_token')
     .maybeSingle();
-  /* A FAILED CLAIM IS NOT A LOST RACE. Both come back with no row, and reading
-     them alike would send the caller to the re-read below, where a second blip
-     answers not_found — a printable delivery order reported as somebody else's.
-     Say the write failed. */
   if (claimErr) return { status: 'read_failed' };
   if (claimed) return { status: 'ok', token: (claimed as { qr_token: string }).qr_token };
 
-  // Lost the race (or the row moved): the winner's value is the truth.
   const after = await read();
   if (after.status !== 'ok') return after;
   return after.token ? { status: 'ok', token: after.token } : { status: 'not_found' };
 }
 
-/**
- * Resolve a token to EITHER one delivery order or one packing list.
- *
- * The delivery-order table is asked first and the trip table second. Both
- * lookups are unique (migs 0328 / 0329), so a token that resolves at all
- * resolves to exactly one row of exactly one kind; the caller branches on the
- * reported `kind` and never infers it from the token's shape, which is
- * identical for both on purpose.
- *
- * A failed read on EITHER lookup is `read_failed`, never `unknown`: the two are
- * indistinguishable unless the error is bound, and answering "unknown code" to a
- * database blip tells a driver standing at a lorry that his paper is dead.
- */
 export type ResolvedScanResult =
   | { status: 'ok'; kind: 'do'; row: ResolvedDoScan }
   | { status: 'ok'; kind: 'trip'; row: ResolvedTripScan }
@@ -461,16 +412,10 @@ export async function loadTripScanMembers(
   const seen = new Set<string>();
   for (const s of stops) {
     const doId = s.do_id as string;
-    /* A delivery order can legitimately appear at more than one stop; it is ONE
-       document and must be advanced once, or the second pass reports a spurious
-       "already done" and the count on the sheet stops matching the load. */
     if (seen.has(doId)) continue;
     seen.add(doId);
     const row = byId.get(doId);
     if (!row) {
-      /* The stop names a delivery order the read did not return. Not silently
-         dropped: it is a member the driver can see on his sheet, so it is
-         reported as one he cannot move. */
       members.push({ stopNo: Number(s.stop_no ?? 0), doId, doNumber: null, status: null, onHold: null, foreign: true });
       continue;
     }

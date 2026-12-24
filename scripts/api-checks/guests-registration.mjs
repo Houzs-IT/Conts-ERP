@@ -1,7 +1,3 @@
-// Guests: stays that count upcoming ones, tags, registration details (masked ID, reveal, audit), Missing ID filter,
-// Add guest creating no booking, merging duplicates, and the one-off split of the collapsed "Airbnb guest".
-// Writes rows (two test guests it merges), so run it against a local copy, never production:
-//   API_BASE=http://127.0.0.1:8821 API_EMAIL=dev@local.test API_PASSWORD=LocalTest1 node scripts/api-checks/guests-registration.mjs
 import { check, done } from './harness.mjs';
 
 const BASE = process.env.API_BASE ?? 'http://127.0.0.1:8821';
@@ -26,7 +22,6 @@ r = await call('GET', '/api/guests?filter=missing_id&size=25');
 check('Missing ID: every guest listed is flagged and has a stay coming', r.json.data.every(g => g.missingId), String(r.json.total));
 console.log(`  guests missing ID details with a stay coming: ${r.json.total}`);
 
-/* ---------- Add guest creates no booking ---------- */
 const allBefore = (await call('GET', '/api/reservations?view=all&size=25')).json.total;
 const stamp = Date.now();
 r = await call('POST', '/api/guests', { fullName: 'Check Merge Keep', email: `keep-${stamp}@example.test`, countryCode: 'SG', language: 'English' });
@@ -37,7 +32,6 @@ check('Add guest with an email on file says so and creates nothing', r.status ==
 const allAfter = (await call('GET', '/api/reservations?view=all&size=25')).json.total;
 check('no booking was made by adding a guest', allAfter === allBefore, `${allBefore} -> ${allAfter}`);
 
-/* ---------- registration, mask, reveal ---------- */
 r = await call('PATCH', `/api/guests/${keep}`, { idType: 'passport', idNumber: 'K1234567X89', dateOfBirth: '1990-05-17', notes: 'High floor please', tags: ['vip'] });
 check('registration details, notes and tag saved', r.status === 200 && r.json.changed, r.text.slice(0, 200));
 r = await call('GET', `/api/guests/${keep}`);
@@ -51,7 +45,6 @@ check('a future birth date and an unknown tag are refused', r.status === 422 && 
 r = await call('GET', '/api/guests?filter=vip&size=100');
 check('VIP filter finds the guest', r.json.data.some(x => x.id === keep), String(r.json.total));
 
-/* ---------- merge ---------- */
 r = await call('POST', '/api/guests', { fullName: 'Check Merge Duplicate', phone: `+60 1${stamp % 100000000}`, countryCode: 'MY' });
 const dup = r.json.id;
 r = await call('POST', `/api/guests/${dup}/merge`, { intoId: keep });
@@ -65,7 +58,6 @@ check('the duplicate is hidden from the list', !r.json.data.some(x => x.id === d
 r = await call('POST', `/api/guests/${dup}/merge`, { intoId: keep });
 check('merging it again is refused', r.status === 409, r.text.slice(0, 200));
 
-/* ---------- one-off split of the collapsed "Airbnb guest" ---------- */
 r = await call('GET', '/api/guests?q=Airbnb%20guest&size=100');
 const collapsed = r.json.data.find(x => x.fullName === 'Airbnb guest');
 console.log(`  before the split: "Airbnb guest" ${collapsed ? `holds ${collapsed.stays} stays` : 'is not there'}`);

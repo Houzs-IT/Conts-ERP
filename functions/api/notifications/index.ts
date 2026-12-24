@@ -11,7 +11,6 @@ export const toNotice = (r: NoticeRow) => ({
   entityTable: r.entity_table, entityId: r.entity_id, readAt: r.read_at, createdAt: r.created_at,
 });
 
-/** Before migration 0095 the table is missing; the bell then shows nothing instead of an error on every page. */
 const missing = (e: unknown) => /user_notifications/.test(e instanceof Error ? e.message : String(e));
 
 /** GET /api/notifications?unread=1&page=1&pageSize=20 — the signed-in person's own notices, newest first,
@@ -42,7 +41,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   }
 };
 
-/** PATCH /api/notifications { ids } marks those of the person's own notices read; { all: true } marks every one. */
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -54,7 +52,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env }) => {
   return markRead(env, session.userId, b?.ids);
 };
 
-/** Reading a notice is the person's own view state, not a change to a business record, so it is not audited. */
 async function markRead(env: Env, userId: string, ids: unknown) {
   if (!Array.isArray(ids) || !ids.every(i => typeof i === 'string')) return fail('VALIDATION', 'Say which notices to mark read.', 422);
   if (!ids.length) return json({ ok: true, read: 0 });

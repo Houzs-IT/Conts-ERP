@@ -1,20 +1,3 @@
-// Builds migrations-pg/0129_engine_houzs_product_maintenance.sql: Houzs Century's furniture product maintenance
-// (bedframe / sofa variant pools, special add-ons, fabric library, colours and the fabric converter), copied into
-// the engine's scm tables for The Conts. Owner decision 20 Oct 2026 (CLAUDE.md, engine section). Sofa combo
-// pricing and brandings are deliberately NOT copied.
-//
-//   node scripts/houzs-product-maintenance.mjs <houzs.json> <conts-master-config.json>
-//
-// <houzs.json>: the read-only extract of Houzs company 1 (Houzs Century) taken from the local masked snapshot of
-//   Houzs production (database houzs_local on this machine, restored 16 Oct 2026, newest edit 9 Oct 2026). Never
-//   Houzs's live database. Shape: { config, special_addons, fabric_library, fabric_colours, fabric_trackings,
-//   fabric_tier_addon_config, compartment_library }.
-// <conts-master-config.json>: the Conts production master maintenance config as read on 20 Oct 2026 (the 2990
-//   baseline). Pool entries Conts has and Houzs does not are kept; entries both have take Houzs's price, and every
-//   such difference is printed so the PR can list it, and written into the new version's note.
-// <conts-seed-trackings.json>: the Conts production converter rows ({id, supplier_code}) as read on 20 Oct 2026 (the 2990
-//   seed CG- / EZ- / BF-). A seed row whose supplier code IS a Houzs fabric code (zero-padding aside) is the same fabric
-//   twice; the lead decided (20 Oct 2026) to keep the Houzs row and deactivate, never delete, the seed row.
 import { readFileSync, writeFileSync } from 'node:fs';
 
 const [houzsPath, contsPath, seedPath] = process.argv.slice(2);
@@ -28,7 +11,6 @@ const lit = (v) => (v === null || v === undefined ? 'null' : typeof v === 'numbe
 const arr = (a) => `array[${a.map(lit).join(', ')}]::text[]`;
 const json = (v) => `'${JSON.stringify(v).replace(/'/g, "''")}'::jsonb`;
 
-// ---- master config: Houzs pools, minus brandings (owner: skip) and minus compartment photos (Houzs's bucket).
 const houzs = structuredClone(H.config.config);
 delete houzs.brandings;
 for (const m of Object.values(houzs.sofaCompartmentMeta ?? {})) delete m.imageKey;
@@ -48,8 +30,6 @@ for (const [k, contsPool] of Object.entries(contsConfig)) {
   houzs[k] = pool;
 }
 
-// ---- fabrics: active rows only. Inactive Houzs rows are renamed or merged spellings kept so Houzs's old orders still
-// resolve; Conts has none of those orders.
 const lib = H.fabric_library.filter((r) => r.active);
 const libIds = new Set(lib.map((r) => r.id));
 const colours = H.fabric_colours.filter((r) => r.active && libIds.has(r.fabric_id));
@@ -58,7 +38,7 @@ const addons = H.special_addons;
 const unpad = (c) => String(c ?? '').trim().toUpperCase().replace(/-0*(\d+)$/, '-$1');
 const houzsByCode = new Map(trackings.map((r) => [unpad(r.fabric_code), r.fabric_code]));
 const duplicateSeed = contsSeed.filter((r) => houzsByCode.has(unpad(r.supplier_code))).map((r) => ({ ...r, houzs: houzsByCode.get(unpad(r.supplier_code)) }));
-const newCompartments = H.compartment_library; // existing Conts ids are kept by on conflict do nothing
+const newCompartments = H.compartment_library;
 
 const CO = `(select id from public.companies where code = 'HOUZS')`;
 const chunk = (rows, n = 200) => Array.from({ length: Math.ceil(rows.length / n) }, (_, i) => rows.slice(i * n, i * n + n));

@@ -1,20 +1,3 @@
-// ----------------------------------------------------------------------------
-// The shared State / City / Postcode cascade — both directions.
-//
-// localities-reverse-resolve.test.ts pins the RESOLVERS. This pins the WIRING
-// the forms now share: which options each select offers given what is already
-// picked, and what the next triple is after each pick. The properties that
-// matter most, and that the hand-copied wiring got wrong:
-//   - top-down keeps narrowing: a picked State narrows Postcode too, not only
-//     City (the copies fell back to the nationwide pool whenever City was blank)
-//   - bottom-up never destroys the pick: the postcode the resolvers back-fill
-//     from survives the State they set
-//   - all three fields are valid starting points (owner 2026-09-18: "从 postcode
-//     或者从 state 开始都行"): with no State, postcodeOptionsFor offers the
-//     cross-state pool so a bare Postcode can start the cascade and back-fill
-//     State + City. A Postcode-first gate shipped 2026-09-12 and was reversed on
-//     2026-09-18; postcode-first is pinned ON here so it cannot silently regress.
-// ----------------------------------------------------------------------------
 import { describe, it, expect } from 'vitest';
 import {
   cityOptionsFor,
@@ -31,8 +14,6 @@ const row = (postcode: string, city: string, state: string): LocalityRow => ({
   postcode, city, state, stateCode: '', country: 'Malaysia',
 });
 
-// "Taman Melati" deliberately sits under TWO states — the ambiguity the
-// resolvers refuse to guess at, and that the cascade still has to behave under.
 const ROWS: LocalityRow[] = [
   row('43300', 'Seri Kembangan', 'Selangor'),
   row('47810', 'Petaling Jaya', 'Selangor'),
@@ -61,25 +42,17 @@ describe('postcodeOptionsFor', () => {
     expect(postcodeOptionsFor(ROWS, 'Selangor', 'Petaling Jaya')).toEqual(['47810', '47820']);
   });
 
-  /* The regression the hand-copied wiring carried: with a State picked and City
-     still blank every copy showed the NATIONWIDE list, so top-down narrowed
-     City but not Postcode. */
   it('still narrows to the STATE when only the state is picked', () => {
     expect(postcodeOptionsFor(ROWS, 'Selangor', '')).toEqual(['43300', '47810', '47820']);
     expect(postcodeOptionsFor(ROWS, 'Selangor', '')).not.toContain('50000');
   });
 
-  /* Postcode-first (owner 2026-09-18, reversing the 2026-09-12 gate): with no
-     State the field offers the cross-state pool, so a bare Postcode can start
-     the cascade. Pinned ON so the old State-first block cannot silently return. */
   it('offers the cross-state pool when nothing is picked, so Postcode can start the cascade', () => {
     expect(postcodeOptionsFor(ROWS, '', '')).toEqual(
       ['10000', '43300', '47810', '47820', '50000', '53100', '81100'],
     );
   });
 
-  /* An ambiguous city that could not resolve a State still narrows Postcode to
-     the states that share the name, rather than the whole country. */
   it('narrows to the city name when a city is picked but no state resolved', () => {
     expect(postcodeOptionsFor(ROWS, '', 'Taman Melati')).toEqual(['53100', '81100']);
   });
@@ -132,9 +105,6 @@ describe('pickPostcode — bottom-up', () => {
     });
   });
 
-  /* The trap PR #2117 called out: routing the back-filled State through the
-     State picker's own handler would clear City and Postcode, so the operator
-     watches the value they just chose disappear. */
   it('does not wipe itself when the resolved state differs from the current one', () => {
     const cur = { state: 'Johor', city: 'Taman Melati', postcode: '81100' };
     expect(pickPostcode(ROWS, cur, '10000')).toEqual({
@@ -171,8 +141,6 @@ describe('placeholders advertise the field as a starting point', () => {
 });
 
 describe('a round trip through both directions agrees with itself', () => {
-  /* The two directions read the SAME my_localities rows, so a postcode picked
-     bottom-up must land on a state/city pair the top-down lists would offer. */
   it('bottom-up lands on a triple top-down would have produced', () => {
     const viaPostcode = pickPostcode(ROWS, empty, '47810');
     expect(cityOptionsFor(ROWS, viaPostcode.state)).toContain(viaPostcode.city);

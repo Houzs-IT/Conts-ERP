@@ -16,10 +16,7 @@ export type GoesTo = "po" | "client" | "works";
 export interface LinePo {
   poId: string; poNumber: string; poStatus: string; poLineId: string;
   poDate: string | null;
-  /** The PO line's effective delivery date (backend betaLines.ts: the latest of the line's date and its supplier
-      revisions, else the PO header's), the date GR and the PO itself plan on. */
   deliveryDate: string | null;
-  /** A supplier revision sets deliveryDate; the line's own date can no longer move it from here. */
   supplierRevised: boolean;
   qty: number; received: number;
   photoKeys: string[];
@@ -53,25 +50,17 @@ export interface ManagedLine {
   amountSen: number | null;
   area: string | null;
   remark: string | null;
-  /** The supplier the line is to be bought from: the one picked here, else the contract line's, else the SKU's main supplier. */
   supplierName: string | null;
   supplierId?: string | null;
-  /** The renovation contract line behind it, where a supplier picked here is kept (null: not a contract line). */
   contractLineId?: string | null;
-  /** The suppliers the SKU can be ordered from (its bindings), main first. LinesAnswer.suppliers has the rest. */
   supplierChoices?: SupplierChoice[];
-  /** Where the goods are received: the SO line's warehouse, which MRP and the PO follow (owner, 17 Nov 2026). */
   warehouseId?: string | null;
   warehouseName?: string | null;
-  /** Its raw materials: the list saved on the line, else the SKU's composition times the line's qty. */
   materials?: LineMaterial[];
-  /** The completed production order that closes its raw materials (null: they can still change). */
   materialsClosedBy?: string | null;
   goesTo: GoesTo;
-  /** The catalog group and sub-category codes (null: the product has none). */
   categoryCode: string | null;
   subCode: string | null;
-  /** The category that picks the line's variant fields, as the SO line reads it (sofa / bedframe / ...). */
   variantCategory: string | null;
   categoryLabel: string;
   categorySort: number;
@@ -90,9 +79,7 @@ export interface LinesAnswer {
   plansReady: boolean;
   sos: Array<{ docNo: string; status: string; voLocked: boolean; renovation: boolean }>;
   lines: ManagedLine[];
-  /** Every active supplier: picking one the SKU has no binding to binds it. */
   suppliers?: Array<{ id: string; name: string }>;
-  /** The company's active warehouses, for where a line is received. */
   warehouses?: Array<{ id: string; code: string; name: string }>;
   pendingPoChanges: PendingPoChange[];
   /** The caller's role sees only some product categories: lines of the others are left out by the server. */
@@ -108,43 +95,28 @@ export const linesApi = {
   lines: (projectId: number): Promise<LinesAnswer> => api.get<LinesAnswer>(`${B}/projects/${projectId}/lines`),
   savePlan: (projectId: number, itemId: string, b: Partial<LinePlan>): Promise<{ ok: true; plan: LinePlan }> =>
     api.put<{ ok: true; plan: LinePlan }>(`${B}/projects/${projectId}/lines/${encodeURIComponent(itemId)}/plan`, b),
-  /** One date on many lines in one request: a band's date, which each line's own request made slow (owner, 4 Nov 2026). */
   savePlans: (projectId: number, itemIds: readonly string[], b: Partial<LinePlan>): Promise<{ ok: true; saved: string[]; refused: { itemCode: string; reason: string }[] }> =>
     api.put<{ ok: true; saved: string[]; refused: { itemCode: string; reason: string }[] }>(`${B}/projects/${projectId}/line-plans`, { itemIds, ...b }),
-  /** The supplier of a line with no PO yet (backend renovationBeta.ts PUT .../supplier); MRP starts from it. */
   saveSupplier: (projectId: number, itemId: string, supplierId: string): Promise<{ ok: true; supplierId: string; supplierName: string }> =>
     api.put<{ ok: true; supplierId: string; supplierName: string }>(`${B}/projects/${projectId}/lines/${encodeURIComponent(itemId)}/supplier`, { supplierId }),
-  /** Where a line with no PO yet is received (PUT .../warehouse): the SO line's warehouse, which MRP and the PO follow. */
   saveWarehouse: (projectId: number, itemId: string, warehouseId: string): Promise<{ ok: true; warehouseId: string; warehouseName: string }> =>
     api.put<{ ok: true; warehouseId: string; warehouseName: string }>(`${B}/projects/${projectId}/lines/${encodeURIComponent(itemId)}/warehouse`, { warehouseId }),
-  /** A PO line's delivery date, through the PO's own line update (PATCH /:id/items/:itemId). */
   setPoLineDelivery: (poId: string, poLineId: string, deliveryDate: string | null): Promise<unknown> =>
     authedFetch(`/mfg-purchase-orders/${encodeURIComponent(poId)}/items/${encodeURIComponent(poLineId)}`, { method: "PATCH", body: JSON.stringify({ deliveryDate }) }),
-  /** Confirms a PO change a VO raised (scm po-amendments PATCH /:id/approve; needs scm.po_amendment.approve). */
   confirmPoChange: (amendmentId: string): Promise<unknown> =>
     authedFetch(`/po-amendments/${encodeURIComponent(amendmentId)}/approve`, { method: "PATCH" }),
 };
 
-/* ---------- edits ---------- */
-
-/** What the screen lets you change on a line. Absent = unchanged. */
 export interface LineEdit {
   itemCode?: string;
-  /** The picked SKU's name and sell price, for the amount shown before saving. */
   pickedName?: string;
   pickedPriceSen?: number;
   colour?: string;
-  /** Variant keys picked on the PO tab with the SO line's pickers (renovationVariantPicker.tsx), over the line's own.
-      Only the keys a pick wrote. */
   variants?: Record<string, unknown>;
   qty?: number;
   remark?: string;
 }
 
-/* ---------- variants (owner, 2 Nov 2026: picked on the PO tab with the SO line's own pickers) ---------- */
-
-/* The variant keys a person reads, with the SO line's field names; a fabric pick also writes colourId, fabricId and
-   labels, which follow the fabric code and are not listed on their own. */
 const VARIANT_WORDS: ReadonlyArray<readonly [string, string]> = [
   ["fabricCode", "Fabric"], ["seatHeight", "Seat size"], ["divanHeight", "Divan height"], ["legHeight", "Leg height"],
   ["gap", "Gap"], ["totalHeight", "Total height"],
@@ -152,20 +124,17 @@ const VARIANT_WORDS: ReadonlyArray<readonly [string, string]> = [
 
 const asText = (v: unknown): string => (v === undefined || v === null ? "" : String(v).trim());
 
-/** The line's variants after the picks (the remark key is never part of the variants sent). */
 export function variantsAfter(l: Pick<ManagedLine, "variants">, picked: Readonly<Record<string, unknown>> | undefined): Record<string, unknown> {
   const out: Record<string, unknown> = { ...l.variants, ...(picked ?? {}) };
   delete out.remark;
   return out;
 }
 
-/** The colour as a line holds it: the variant key the order's summary prints (variant-summary.ts colorCode). */
 export function colourOf(l: Pick<ManagedLine, "variants">): string {
   const v = l.variants.colorCode;
   return typeof v === "string" ? v : "";
 }
 
-/** The edit with every field equal to the line dropped; null when nothing moved. */
 export function effectiveEdit(l: ManagedLine, e: LineEdit | undefined): LineEdit | null {
   if (!e) return null;
   const out: LineEdit = {};
@@ -189,7 +158,6 @@ export function unitAfter(l: ManagedLine): number | null {
   return l.unitPriceSen;
 }
 
-/** The line amount after the edit: qty x unit less the line's discount (never below zero). */
 export function amountAfter(l: ManagedLine, e: LineEdit | null): number | null {
   const unit = unitAfter(l);
   if (unit === null || l.amountSen === null) return null;
@@ -204,7 +172,6 @@ export function editProblem(e: LineEdit | null): string | null {
   return null;
 }
 
-/** The change in words, for the confirm list. */
 export function editWords(l: ManagedLine, e: LineEdit): string[] {
   const out: string[] = [];
   if (e.itemCode) out.push(`SKU ${l.itemCode} -> ${e.itemCode}${e.pickedName ? ` (${e.pickedName})` : ""}`);
@@ -217,9 +184,6 @@ export function editWords(l: ManagedLine, e: LineEdit): string[] {
   return out;
 }
 
-/** One VO line for an edited SO line, in the shape the SO screen's Record VO sends (SalesOrderDetail
-    buildAmendmentLines): QTY when only the qty moved, else SPEC with the whole variants blob; the remark only when it
-    moved; the old values as the snapshot. */
 export function amendmentLine(l: ManagedLine, e: LineEdit): CreateAmendmentLine {
   const variants = variantsAfter(l, e.variants);
   if (e.colour !== undefined) {
@@ -235,7 +199,6 @@ export function amendmentLine(l: ManagedLine, e: LineEdit): CreateAmendmentLine 
     newVariants: variants,
     newQty: e.qty ?? l.qty,
     ...(unit !== null ? { newUnitPriceSen: unit } : {}),
-    // A SKU swap replaces the line on the server, so the remark is sent to carry over.
     ...(e.remark !== undefined || e.itemCode !== undefined ? { newRemark: e.remark ?? l.remark ?? "" } : {}),
     oldSnapshot: { itemCode: l.itemCode, variants: l.variants, qty: l.qty, unitPriceSen: l.unitPriceSen, description2: l.variantText },
   };
@@ -243,11 +206,9 @@ export function amendmentLine(l: ManagedLine, e: LineEdit): CreateAmendmentLine 
 
 export interface VoBatch {
   docNo: string; reason: string; lines: CreateAmendmentLine[]; words: string[];
-  /** The SO lines whose variants were typed, and of those the ones a live PO buys (a contract raises a VO for them). */
   optionIds: string[]; poOptionIds: string[];
 }
 
-/** One VO per sales order for everything edited on it. */
 export function voBatches(lines: readonly ManagedLine[], edits: Readonly<Record<string, LineEdit>>): VoBatch[] {
   const by = new Map<string, VoBatch>();
   for (const l of lines) {
@@ -268,9 +229,6 @@ export function voBatches(lines: readonly ManagedLine[], edits: Readonly<Record<
   }));
 }
 
-/* ---------- posting ---------- */
-
-/** The server's own sentence from a refused call (authedFetch keeps the raw body on the error). */
 export function refusalText(e: unknown): string {
   const err = e as { body?: string; message?: string } | null;
   if (err?.body) {
@@ -286,9 +244,7 @@ export interface PostedVo {
   docNo: string;
   amendmentNo: string | null;
   applied: boolean;
-  /** PO lines a contract VO flagged for purchasing (the line was replaced with its new options or qty). */
   poFlags?: number;
-  /** Set when the order refused the change; the VO was withdrawn so the next one is not blocked. */
   refusal: string | null;
   followUps: Array<{ poNumber: string; amendmentNo: string }>;
 }
@@ -298,7 +254,6 @@ interface AppliedVo { poFollowUps?: Array<{ poNumber: string; amendmentNo: strin
 
 export interface ContractLineEdit { soItemId: string; qty?: number; itemCode?: string; unitPriceSen?: number; variants?: Record<string, unknown>; remark?: string }
 
-/** The qty and SKU changes of a contract batch, in the shape the contract's line-edits route takes. */
 export function contractLineEdits(b: VoBatch): ContractLineEdit[] {
   return b.lines.flatMap((l) => {
     const old = (l.oldSnapshot ?? {}) as { itemCode?: string; qty?: number };
@@ -309,8 +264,6 @@ export function contractLineEdits(b: VoBatch): ContractLineEdit[] {
   });
 }
 
-/** Change contract lines' qty, SKU or price: the server raises one contract VO and approves it
-    (scm/lib/renovation-vo.ts quickVo). */
 export async function postContractLineEdits(docNo: string, edits: ContractLineEdit[], title: string): Promise<{ voNo: string; flags: number }> {
   return authedFetch<{ voNo: string; flags: number }>(`/renovation/sales-orders/${encodeURIComponent(docNo)}/line-edits`, {
     method: "POST", body: JSON.stringify({ edits, title: title.slice(0, 200) }),
@@ -351,9 +304,6 @@ export async function postContractLines(b: VoBatch): Promise<PostedVo> {
   return { docNo: b.docNo, amendmentNo: vos.join(", ") || null, applied: true, refusal: null, followUps: [], poFlags: flags };
 }
 
-/** Raise the VO and apply it. A VO the order refuses to apply (a received or delivered line, say) is withdrawn with
-    the reason, so it does not sit open and block the next save. */
-
 export async function postVo(b: VoBatch, idempotencyKey: string): Promise<PostedVo> {
   let created: CreatedVo;
   try {
@@ -385,8 +335,6 @@ export async function postVo(b: VoBatch, idempotencyKey: string): Promise<Posted
   return out;
 }
 
-/* ---------- grouping ---------- */
-
 export interface CategoryBlock { key: string; label: string; count: number; subs: Array<{ key: string; label: string; items: ManagedLine[] }> }
 
 export function byCategory(items: readonly ManagedLine[]): CategoryBlock[] {
@@ -407,17 +355,14 @@ export function byCategory(items: readonly ManagedLine[]): CategoryBlock[] {
     });
 }
 
-/** Whether the line still waits for a PO, so its supplier and warehouse can be picked here. */
 export function picksSupplier(l: ManagedLine): boolean {
   return !l.plan.noPo && !livePo(l);
 }
 
-/** Who the line is bought from: the live PO's supplier once a PO holds it, else the one picked or defaulted. */
 export function supplierOf(l: ManagedLine): string | null {
   return livePo(l)?.supplierName ?? l.supplierName;
 }
 
-/** The live PO holding the line, if any. */
 export function livePo(l: Pick<ManagedLine, "pos">): LinePo | null {
   return l.pos.find((p) => p.poStatus !== "CANCELLED") ?? null;
 }
@@ -428,15 +373,11 @@ export function specLocked(l: Pick<ManagedLine, "pos">): boolean {
 }
 export const SPEC_LOCKED_NOTE = "Goods received: the SKU, options and price are locked.";
 
-/** A line's dates. Processing (when to order) is always the line's own plan. Delivery is the PO line's once a PO
-    holds it (changed on the PO), else the plan. */
 export function lineDates(l: ManagedLine): { orderOn: string | null; deliverOn: string | null; fromPo: LinePo | null } {
   const po = livePo(l);
   return { orderOn: l.plan.orderOn, deliverOn: po ? po.deliveryDate : l.plan.deliverOn, fromPo: po };
 }
 
-/** Whether the line's date can be set from here: processing is the line's plan; delivery is the PO line's once a PO
-    holds it (unless a supplier revision governs it), else the plan. */
 export function dateSettable(l: ManagedLine, which: "orderOn" | "deliverOn", plansReady: boolean): boolean {
   if (!l.voLocked) return false;
   const po = livePo(l);
@@ -444,7 +385,6 @@ export function dateSettable(l: ManagedLine, which: "orderOn" | "deliverOn", pla
   return plansReady;
 }
 
-/** Why a line's date cannot be set from here (null: it can). Said on the line and in a band's result. */
 export function dateFixedReason(l: ManagedLine, which: "orderOn" | "deliverOn", plansReady: boolean): string | null {
   if (dateSettable(l, which, plansReady)) return null;
   if (!l.voLocked) return "draft order: change it on the order";
@@ -453,7 +393,6 @@ export function dateFixedReason(l: ManagedLine, which: "orderOn" | "deliverOn", 
   return "planned dates are not switched on yet";
 }
 
-/** A line after a date saved from here: the PO line's delivery date once a PO holds it, else the plan. */
 export function withDate(l: ManagedLine, which: "orderOn" | "deliverOn", value: string | null): ManagedLine {
   const po = livePo(l);
   if (which === "deliverOn" && po) {
@@ -462,8 +401,6 @@ export function withDate(l: ManagedLine, which: "orderOn" | "deliverOn", value: 
   return { ...l, plan: { ...l.plan, [which]: value } };
 }
 
-/** A category's or sub-category's date: the one date every line shares, "mixed" when they differ (a line with no
-    date counts as different from one with a date), null when none has one. */
 export function groupDate(lines: readonly ManagedLine[], which: "orderOn" | "deliverOn"): string | "mixed" | null {
   if (lines.length === 0) return null;
   const vals = new Set(lines.map((l) => lineDates(l)[which] ?? ""));
@@ -471,18 +408,15 @@ export function groupDate(lines: readonly ManagedLine[], which: "orderOn" | "del
   return [...vals][0] || null;
 }
 
-/** The earliest and latest of a group's dates and how many lines have none, for a band whose lines differ. */
 export function groupRange(lines: readonly ManagedLine[], which: "orderOn" | "deliverOn"): { from: string | null; to: string | null; unset: number } {
   const days = lines.map((l) => lineDates(l)[which]).filter((x): x is string => !!x).sort();
   return { from: days[0] ?? null, to: days[days.length - 1] ?? null, unset: lines.length - days.length };
 }
 
-/** The lines a group date sets: those whose date can be set here and differs from the new one. */
 export function groupDateTargets(lines: readonly ManagedLine[], which: "orderOn" | "deliverOn", value: string | null, plansReady: boolean): ManagedLine[] {
   return lines.filter((l) => dateSettable(l, which, plansReady) && (lineDates(l)[which] ?? null) !== value);
 }
 
-/** Late: the order date has passed with no PO, or the delivery date has passed with nothing delivered. */
 export function lineLate(l: ManagedLine, today: string): "order" | "deliver" | null {
   const d = lineDates(l);
   if (!d.fromPo && !l.plan.noPo && l.goesTo === "po" && d.orderOn && d.orderOn < today) return "order";
@@ -490,11 +424,8 @@ export function lineLate(l: ManagedLine, today: string): "order" | "deliver" | n
   return null;
 }
 
-/* ---------- by area ---------- */
-
 export const NO_AREA = "No area";
 
-/** Lines by the SO line's area (room), in first-seen order; lines with no area last. */
 export function byAreaBlocks(items: readonly ManagedLine[]): CategoryBlock[] {
   const m = new Map<string, ManagedLine[]>();
   for (const i of items) {

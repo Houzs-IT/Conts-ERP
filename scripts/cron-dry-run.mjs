@@ -33,7 +33,6 @@ if (hub && !['127.0.0.1', 'localhost', '::1', '[::1]'].includes(new URL(hub).hos
 const at = arg('at') ? new Date(arg('at')) : new Date();
 if (Number.isNaN(at.getTime())) { console.error('--at must be an ISO time, e.g. 2026-10-11T00:00:00Z'); process.exit(2); }
 
-// The Worker code imports without file extensions; bundle it once so Node can load it.
 const out = join(mkdtempSync(join(tmpdir(), 'cron-dry-')), 'jobs.mjs');
 await build({ entryPoints: [join(root, 'functions/_lib/cronJobs.ts')], bundle: true, format: 'esm', platform: 'node', outfile: out, logLevel: 'error' });
 const J = await import(pathToFileURL(out).href);

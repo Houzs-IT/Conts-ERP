@@ -22,7 +22,6 @@ import { check, done, cookieFor } from './harness.mjs';
 const DB_URL = process.env.DB_URL;
 if (!DB_URL || !/@(127\.0\.0\.1|localhost)[:/]/.test(DB_URL)) { console.error('Set DB_URL to a local database.'); process.exit(2); }
 const sql = postgres(DB_URL, { max: 1, onnotice: () => {}, connection: { search_path: 'pos' } });
-// Each refused write on its own connection: a PGlite stand-in can hand an error to the next query on a shared one.
 const refused = async (text, ...values) => {
   const c = postgres(DB_URL, { max: 1, onnotice: () => {}, connection: { search_path: 'pos' } });
   try { await c.unsafe(text, values); return ''; } catch (e) { return e.message; } finally { await c.end({ timeout: 5 }); }
@@ -47,7 +46,6 @@ check('a demo reservation shows in demo.v_reservations', await count('demo.v_res
 check('...marked demo', (await sql`select demo_source from demo.v_reservations where id = 'demo-r-check'`)[0]?.demo_source === 'demo');
 check('...and is not in pos.reservations', (await sql`select count(*)::int n from reservations where id like 'demo-%'`)[0].n === 0);
 
-// A real row arriving while demo has rows shows at once (read live, never copied).
 const before = await count('demo.v_reservations');
 await sql`insert into reservations (id, unit_id, channel, check_in, check_out, created_at, updated_at)
   values ('check-live-1', ${unit.id}, 'direct', '2027-01-10', '2027-01-11', ${stamp}, ${stamp})`;
@@ -81,8 +79,6 @@ e = await refused(`update statement_lines set reservation_id = 'demo-r-check' wh
 check('statement lines refuse a demo reservation', RULE.test(e) || !(await sql`select 1 from statement_lines limit 1`).length, e);
 e = await refused(`update payouts set owner_id = 'demo-o-x' where id = (select id from payouts limit 1)`);
 check('payouts refuse a demo owner', RULE.test(e) || !(await sql`select 1 from payouts limit 1`).length, e);
-// The whole-system overlay (migration 0203): demo_pos has every pos table, with every pos column, so a Demo mode
-// request's unqualified SQL lands there. A migration that forgot `select demo.sync()` fails here.
 const missing = await sql`select t.tablename from pg_tables t where t.schemaname = 'pos'
   and not exists (select 1 from pg_views v where v.schemaname = 'demo_pos' and v.viewname = t.tablename)`;
 check('demo_pos has a view for every pos table', missing.length === 0, missing.map(x => x.tablename).join(', '));
@@ -91,7 +87,6 @@ const stale = await sql`select c.table_name, c.column_name from information_sche
   and not exists (select 1 from information_schema.columns d where d.table_schema = 'demo_pos' and d.table_name = c.table_name and d.column_name = c.column_name)`;
 check('every demo_pos view has every column of its pos table (demo.sync ran after the last migration)', stale.length === 0, stale.slice(0, 5).map(x => `${x.table_name}.${x.column_name}`).join(', '));
 
-// Writing through demo_pos: insert, update and delete land in the store; pos stays as it was.
 const [task] = await sql`select id, title from tasks order by id limit 1`;
 const [own] = await sql`select id, display_name from owners order by id limit 1`;
 const overlay = await sql.begin(async (tx) => {
@@ -136,7 +131,6 @@ async function wholeSystem(send, strip, unitId, realOwnerId) {
   const exportBefore = await send('management', 'GET', '/api/units/export', undefined, false);
   const before = await posCounts();
 
-  // Actions on the normal screens, Demo on.
   let r = await send('management', 'POST', '/api/owners', { displayName: 'Whole System Demo Owner', email: 'whole.demo@example.com', phone: '+60123450001' });
   const ownerId = r.json?.id;
   check('Demo: Owners > Add owner works and makes a demo- id', r.status === 201 && ownerId?.startsWith('demo-'), `${r.status} ${r.text.slice(0, 200)}`);
@@ -146,7 +140,6 @@ async function wholeSystem(send, strip, unitId, realOwnerId) {
   check('Demo: Units > Add unit for the demo owner works', r.status === 201 && String(newUnit).startsWith('demo-'), `${r.status} ${r.text.slice(0, 200)}`);
   r = await send('management', 'PATCH', `/api/units/${unitId}`, { listingName: 'Whole system demo listing' });
   check('Demo: editing a real unit works', r.status === 200, `${r.status} ${r.text.slice(0, 200)}`);
-  // A stay that has started (yesterday to tomorrow), so this month's KPIs and charts count it.
   const day = (n) => new Date(Date.now() + 8 * 3600e3 + n * 864e5).toISOString().slice(0, 10);
   let resId = null;
   for (const [ci, co] of [[day(-1), day(1)], [day(-3), day(-1)], [day(1), day(3)]]) {
@@ -167,7 +160,6 @@ async function wholeSystem(send, strip, unitId, realOwnerId) {
     check('...and the real reservation is still confirmed', (await sql`select state from reservations where id = ${realRes.id}`)[0].state === 'confirmed');
   }
 
-  // Every covered screen: Demo shows the demo rows, live does not.
   const both = async (path) => [await send('management', 'GET', path), await send('management', 'GET', path, undefined, false)];
   const shows = async (label, path, needle) => {
     const [on, off] = await both(path);
@@ -190,7 +182,6 @@ async function wholeSystem(send, strip, unitId, realOwnerId) {
   await differs('Performance', '/api/portfolio/performance');
   await shows('Units list', '/api/units', 'WS-DEMO-1');
 
-  // Real-only actions are refused in Demo; the guarded paths never see demo data.
   for (const [m, path] of [['POST', '/api/statements/finalise'], ['POST', '/api/statements/unlock-final'], ['POST', '/api/statements/send'], ['POST', '/api/payouts/run'], ['POST', '/api/integrations/channex/full-sync'], ['POST', '/api/users']]) {
     r = await send('management', m, path, {});
     check(`Demo: ${path} is refused (real-only)`, r.status === 409 && r.json?.error?.code === 'DEMO_MODE', `${r.status} ${r.text.slice(0, 120)}`);
@@ -220,7 +211,6 @@ async function apiChecks(BASE) {
     r = await send(role, 'POST', '/api/demo', { on: true }, false);
     check(`API: ${role} may not turn Demo mode on`, r.status === 403, `${r.status} ${r.text}`);
   }
-  // Sales staff may (owner, 2 Nov 2026): the same operations account, moved into the Sales department for a moment.
   const opsId = '11111111-1111-4111-8111-000000000004';
   const [placed] = await sql`select department_id, position_id, department, position, side from users where id = ${opsId}`;
   const [sales] = await sql`select d.id, d.name, d.side, p.id as position_id, p.name as position from departments d join positions p on p.department_id = d.id where d.name = 'Sales' order by p.name limit 1`;
@@ -231,7 +221,6 @@ async function apiChecks(BASE) {
     await sql`update users set department_id = ${placed.department_id}, position_id = ${placed.position_id}, department = ${placed.department}, position = ${placed.position}, side = ${placed.side} where id = ${opsId}`;
   }
 
-  // An owner with a final statement, one of their units, and a free night in that statement's month.
   const [st] = await sql`select s.id, s.owner_id, substr(s.period_start, 1, 7) as period from owner_statements s
     where s.state in ('finalised','sent','paid') and exists (select 1 from units u where u.owner_id = s.owner_id) order by s.period_start desc limit 1`;
   const [u] = await sql`select id from units where owner_id = ${st.owner_id} order by id limit 1`;
@@ -263,7 +252,6 @@ async function apiChecks(BASE) {
   check('API: the owner statement is the same in Demo mode', stAfter.status === stBefore.status && strip(stAfter.json) === strip(stBefore.json), `${stAfter.status}`);
   check('API: the reservations export never carries a sample reservation', exportAfter.status === 200 && !exportAfter.text.includes('Demo Check Guest') && exportAfter.text.length === exportBefore.text.length, `${exportAfter.status}`);
 
-  // Editing a real reservation in Demo mode: a shadow, pos unchanged.
   const [realRes] = await sql`select id, guests_count, notes from reservations where state not in ('cancelled','no_show') and channel not in ('maintenance_block','owner_stay') order by id limit 1`;
   r = await send('management', 'PATCH', `/api/demo/reservations/${realRes.id}`, { notes: 'Edited in demo check', guestsCount: 9 });
   check('API: editing a real reservation in Demo mode saves', r.status === 200 && r.json?.shadow === true, `${r.status} ${r.text}`);
@@ -282,7 +270,6 @@ async function apiChecks(BASE) {
   const reviewsLive = await send('management', 'GET', '/api/reviews', undefined, false);
   check('API: live mode does not', !reviewsLive.json?.data?.some(x => x.comment === 'Demo check review'));
 
-  // The sample owner portal: sample owners only, every answer marked sample, nothing reaching the real portal.
   const unitsBefore = Number((await sql`select count(*)::int n from units`)[0].n);
   r = await send('management', 'POST', '/api/demo/owners', { name: 'Check Sample Owner', unitIds: [u.id], fill: true }, false);
   check('API: a sample owner is made with sample reservations', r.status === 201 && r.json?.id?.startsWith('demo-o-') && r.json.reservations > 0, `${r.status} ${r.text}`);

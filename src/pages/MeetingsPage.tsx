@@ -1,9 +1,6 @@
 import PageHeader from '../components/PageHeader';
 import { Meetings } from './meetings';
 
-/** System > Meetings (and the same screen under the supply chain's System, so that sidebar stays put): the meeting
- *  rooms The Conts shares with Houzs and Hookka, kept in the Houzs IT Hub (functions/_lib/meetingsHub.ts). The page
- *  fills the screen below its header, so the calendar scrolls inside itself like Google Calendar. */
 export default function MeetingsPage() {
   return (
     <div className="flex flex-col min-h-0 gap-3" style={{ height: 'calc(100dvh - 140px)', minHeight: 560 }}>

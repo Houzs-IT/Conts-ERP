@@ -29,7 +29,6 @@ const KIND: Record<Kind, { label: string; tone: StatusTone }> = {
   cleaning: { label: 'Cleaning', tone: 'info' }, maintenance: { label: 'Maintenance', tone: 'warning' }, contract: { label: 'Contract', tone: 'accent' },
 };
 const nameOf = (r: ScheduledRow) => CLEAN_KINDS.find(([k]) => k === r.cleanKind)?.[1] ?? r.what;
-// Empty today means no price at all; empty on a change means the list price from that date.
 const amounts = (f: Figures | null | undefined, empty: string) => {
   const one = (sen: number | null) => (sen == null ? empty : rm(sen));
   return f ? `Owner ${one(f.owner)} · Cost ${one(f.cost)}` : null;
@@ -39,9 +38,6 @@ const textNext = (r: ScheduledRow) => (r.kind === 'contract' ? r.termsNext ?? nu
   ? (r.bedPricing === 'count' ? `New prices by number of beds (${plural(r.layouts, 'row')})` : `New prices for ${plural(r.layouts, r.byBed ? 'bed size' : 'layout')}`)
   : amounts(r.next, 'list price'));
 
-/** Scheduled changes (owner, 30 Oct 2026): one list of everything set to change on a later date, so the office can see
- *  what is coming. A price change is cancelled here, and a cleaning or maintenance % change is added from the same panel
- *  as under Cleaning and Maintenance (owner, 9 Nov 2026). A contract is started on the unit's Contract tab. */
 export default function ScheduledChangesPage() {
   const { data, loading, error, reload } = useApi<Payload>('/units/scheduled-changes');
   const navigate = useNavigate();

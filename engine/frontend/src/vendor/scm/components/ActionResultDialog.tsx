@@ -1,10 +1,3 @@
-// ----------------------------------------------------------------------------
-// ActionResultDialog — small in-app result/confirm modal (Commander 2026-05-29:
-// "我不要 window.alert，要在界面里面"). Replaces browser alert()/confirm() on the
-// batch create pages (GRN-from-PO, PO-from-SO). Same calm look as the MRP
-// page's in-app dialog. Presentational only — caller owns the open state.
-// ----------------------------------------------------------------------------
-
 import type { CSSProperties } from 'react';
 
 const backdrop: CSSProperties = {
@@ -36,14 +29,8 @@ const primaryBtn: CSSProperties = { ...btnBase, border: '1px solid var(--c-orang
 export type ActionResultDialogProps = {
   title: string;
   body: string;
-  /** When set, shows a primary action button (e.g. "Open Goods Receipts")
-   *  alongside a "Stay here"; otherwise a single OK button. */
   primaryLabel?: string;
   onPrimary?: () => void;
-  /** Optional middle action between "Stay here" and the primary (owner
-   *  2026-07-23: "Need a button to new purchase invoice" — the batch-entry
-   *  loop wants a one-click "start the next document" without detouring
-   *  through the list). Ghost-styled so the primary keeps the emphasis. */
   secondaryLabel?: string;
   onSecondary?: () => void;
   onClose: () => void;

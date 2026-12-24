@@ -1,16 +1,3 @@
-/* The layout editor (owner 2026-09-14, docs/bugs/0911: 我要能自己调动排版，然后能
-   自己加大 categories … 做公用然后选要不要，类似 chart of account). Pinned:
-     · the tree renders per block, a tick column per company, the block's
-       unplaced accounts under Unassigned;
-     · rename, add, delete (what it held moves up), ↑ ↓, tick and Place change
-       the DRAFT, and Save sends exactly that tree;
-     · Reset asks first, then calls the reset;
-     · nothing is sent until Save;
-     · the Cash Flow (owner 2026-09-18): a side per top category, a direction
-       per line, a category's own subtotal name, subtotal rows, spares per side.
-   The operations themselves: vendor/scm/lib/report-layout.test.ts; the
-   server: tests/reportLayouts.test.ts. */
-
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, test, vi } from 'vitest';
 import type { Layout, LayoutItem, ReportLayoutResponse } from '../../vendor/scm/lib/report-layout';
@@ -51,7 +38,6 @@ const RESPONSE: ReportLayoutResponse = {
 };
 
 const co = { 1: { active: true }, 2: { active: true } };
-/* The Cash Flow: RECEIPTS (In) and PAYMENTS (Out); 300-0000 sits on both sides; 910-0000 on neither. */
 const RP: ReportLayoutResponse = {
   report: 'rp',
   blocks: [{ key: 'accounts', title: 'Accounts', sections: ['CURRENT ASSETS', 'COST OF GOODS SOLD', 'EXPENSES'] }],
@@ -106,7 +92,6 @@ describe('the layout editor', () => {
     expect(screen.getByText(/Saved by Finance/)).toBeTruthy();
     expect(screen.getByText('Expenses')).toBeTruthy();
     expect(screen.getByText('Operating Expense')).toBeTruthy();
-    /* Account No. and Name are their own cells, the drag handle beside the number (owner 2026-09-18). */
     const fee = within(rowOf('900-A001')).getAllByRole('cell');
     expect(fee[0]!.textContent).toBe('900-A001');
     expect(fee[0]!.querySelector('svg')).not.toBeNull();
@@ -114,14 +99,11 @@ describe('the layout editor', () => {
     const opex = within(rowOf('Operating Expense')).getAllByRole('cell');
     expect(opex[0]!.textContent).toBe('900-0000');
     expect(opex[1]!.textContent).toBe('Operating Expense');
-    /* ADVERTISEMENT is unticked for HOUZS, ticked for 2990. */
     expect((screen.getByLabelText('ADVERTISEMENT for HOUZS') as HTMLInputElement).checked).toBe(false);
     expect((screen.getByLabelText('ADVERTISEMENT for 2990') as HTMLInputElement).checked).toBe(true);
-    /* 900-H010 is on the chart (HOUZS) but nowhere in the tree. */
     expect(screen.getByText(/Unassigned — printed at the foot of Expenses/)).toBeTruthy();
     expect(rowOf('900-H010').textContent).toContain('HOMESTAY EXPENSES');
     expect(screen.getByRole('button', { name: 'Place 900-H010' })).toBeTruthy();
-    /* Save waits for an edit. */
     expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
@@ -153,7 +135,6 @@ describe('the layout editor', () => {
       '900-H010',
     ]);
     expect((saved().blocks.expenses![0] as { hiddenFor?: number[] }).hiddenFor).toEqual([2]);
-    /* The tick under ADVERTISEMENT (HOUZS) rode along untouched. */
     expect(((saved().blocks.expenses![0] as { children: Array<{ hiddenFor?: number[] }> }).children[0]!).hiddenFor).toEqual([1]);
   });
 
@@ -163,12 +144,10 @@ describe('the layout editor', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add a category to Expenses' }));
     expect(screen.getByText('New category')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Delete ADVERTISEMENT' }));
-    /* The category row is gone (its header account 900-A002 now sits among the spares under its own name). */
     expect(screen.queryByLabelText('ADVERTISEMENT for HOUZS')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Rename ADVERTISEMENT' })).toBeNull();
     expect(rowOf('900-A014').textContent).toContain('ADVERTISEMENT - SHOWROOM');
     fireEvent.click(screen.getByRole('button', { name: 'Unplace 900-A001' }));
-    /* Back among the spares — and 900-A002, the deleted header, is a spare too. */
     const spares = screen.getAllByRole('button', { name: /^Place / }).map((b) => b.getAttribute('aria-label'));
     expect(spares).toEqual(['Place 900-A001', 'Place 900-A002', 'Place 900-H010']);
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -220,12 +199,10 @@ describe('the Cash Flow layout (owner 2026-09-18)', () => {
     expect(screen.getByText('Direction', { selector: 'th' })).toBeTruthy();
     expect((screen.getByLabelText('Side of RECEIPTS') as HTMLSelectElement).value).toBe('in');
     expect((screen.getByLabelText('Side of PAYMENTS') as HTMLSelectElement).value).toBe('out');
-    /* A category deeper down follows its parent: no side of its own. */
     expect(screen.queryByLabelText('Side of CURRENT ASSETS')).toBeNull();
     expect(screen.getAllByLabelText('Direction of 300-0000').map((e) => (e as HTMLSelectElement).value)).toEqual(['in', 'out']);
     expect((screen.getByLabelText('Subtotal name of RECEIPTS') as HTMLInputElement).value).toBe('Total receipts');
     expect(screen.queryByLabelText('Subtotal name of CURRENT ASSETS')).toBeNull();
-    /* 601-0003 reads Out only, 910-0000 nowhere: the In side lacks both, the Out side lacks 910-0000. */
     expect(screen.getByText(/Unassigned receipts/)).toBeTruthy();
     expect(screen.getByText(/Unassigned payments/)).toBeTruthy();
     expect(placeButtons()).toEqual(['Place 601-0003 as In', 'Place 910-0000 as In', 'Place 910-0000 as Out']);
@@ -259,7 +236,6 @@ describe('the Cash Flow layout (owner 2026-09-18)', () => {
     drawRp();
     fireEvent.click(screen.getByRole('button', { name: 'Place 910-0000 as In' }));
     expect(placeButtons()).toEqual(['Place 601-0003 as In', 'Place 910-0000 as Out']);
-    /* The second 300-0000 line is the Out one; unplacing it frees its money out, its money in stays placed. */
     fireEvent.click(screen.getAllByRole('button', { name: 'Unplace 300-0000' })[1]!);
     expect(placeButtons()).toEqual(['Place 601-0003 as In', 'Place 300-0000 as Out', 'Place 910-0000 as Out']);
     fireEvent.click(screen.getByRole('button', { name: 'Add a subtotal to Accounts' }));

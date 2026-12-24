@@ -1,12 +1,8 @@
-// PDF option (c) (owner, 13 Dec 2026): the screen's printed PDF is kept as the document's latest copy and the connector
-// returns it as the file, to a person who may open that document now, in their company, and who sees cost when the copy
-// may show it. Synthetic data only (ZZTEST).
 import { describe, expect, it } from "vitest";
 import { runGetPdf, type DocRead, type GetDocumentDeps, type StoredPdfAnswer } from "./documents";
 import { acceptPdfCopy, mentionsToken, pdfMentions, COPY_COMPANY_REFUSED, COPY_COST_REFUSED, mytTime, NO_COPY_YET, servePdfCopy, type Opened, type PdfCopyMeta, type PdfCopyStore } from "./pdf-copies";
 import { portalLink } from "./shape";
 
-/** A PDF-shaped byte string carrying `text` (jsPDF writes text uncompressed). */
 const PDF = (text = "") => new TextEncoder().encode(`%PDF-1.3\n1 0 obj << >> endobj\nBT (${text}) Tj ET\n%%EOF\n`);
 
 function memStore(): PdfCopyStore & { rows: Map<string, { meta: PdfCopyMeta; bytes: Uint8Array }> } {
@@ -19,7 +15,6 @@ function memStore(): PdfCopyStore & { rows: Map<string, { meta: PdfCopyMeta; byt
   };
 }
 
-/** The document routes as one person sees them: which numbers they may open, and each one's version now. */
 const opens = (docs: Record<string, { kind: string; version: string }>) => async (number: string): Promise<Opened> => {
   const d = docs[number] as { kind: string; version: string } | undefined;
   return d ? { ok: true, kind: d.kind, number, version: d.version } : { ok: false, status: 404, reason: `Nothing numbered "${number}" that you can open.` };
@@ -114,7 +109,6 @@ describe("fetch", () => {
   });
   it("stale: the document changed after the version the screen drew from -> still returned, and said plainly", async () => {
     const store = memStore();
-    // The screen drew from V1 even though the server had moved on: the notice follows the version actually drawn.
     await printed(store, SO, 1, { open: opens({ [SO]: { kind: "sales_order", version: V2 } }), renderedVersion: V1 });
     expect(store.rows.get(`sales_order/${SO}`)!.meta.docVersion).toBe(V1);
     const r = await servePdfCopy({ store, open: opens({ [SO]: { kind: "sales_order", version: V2 } }), number: SO, sight: plain, allowedCompanyIds: null });
@@ -177,7 +171,6 @@ describe("re-review of c86e7181: the number check", () => {
     expect(mentionsToken("BT (XTC-SO-2612-006) Tj", "TC-SO-2612-006")).toBe(false);
   });
   it("a decompression bomb stops at the budget: a tiny stream inflating far past it is not read to the end", async () => {
-    // 64 MB of zeros deflates to about 64 KB; the number sits after the zeros, so only a full inflate would find it.
     const zeros = new Uint8Array(64 * 1024 * 1024);
     const body = new Blob([zeros, new TextEncoder().encode(` (${SO}) `)]);
     const deflated = new Uint8Array(await new Response(body.stream().pipeThrough(new CompressionStream("deflate"))).arrayBuffer());
@@ -188,7 +181,6 @@ describe("re-review of c86e7181: the number check", () => {
     const t = Date.now();
     expect(await pdfMentions(bytes, SO, 1024 * 1024)).toBe(false);
     expect(Date.now() - t).toBeLessThan(5000);
-    // With room for all of it the same stream does carry the number: the budget is what stopped it.
     expect(await pdfMentions(bytes, SO, 80 * 1024 * 1024)).toBe(true);
   });
 });

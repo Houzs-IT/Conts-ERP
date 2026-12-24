@@ -11,9 +11,6 @@ import {
 } from './po-line-import-classify';
 import type { PoLineImportRow } from './po-line-import';
 
-/* Owner ruling 2026-09-15: a PO line export comes back in; only the six columns
-   move, qty / price / item never do, and every refusal says why. */
-
 const PO_A = 'aaaaaaaa-0000-4000-8000-000000000001';
 const PO_B = 'aaaaaaaa-0000-4000-8000-000000000002';
 const L1 = '11111111-0000-4000-8000-000000000001';
@@ -66,7 +63,7 @@ describe('classifyPoLineImport — one row, one verdict', () => {
   test('an untouched export row is unchanged, whatever format the date came back in', () => {
     const p = only([
       row(2, L1, 'PO-000100', { deliveryDate: '01/09/2026', description2: ' col:PC-151-03 ', remarks: '' }),
-      row(3, L2, 'PO-000100', { deliveryDate: 46266 }), // Excel serial for 2026-09-01
+      row(3, L2, 'PO-000100', { deliveryDate: 46266 }),
     ]);
     expect(p.rows.map((r) => r.status)).toEqual(['unchanged', 'unchanged']);
     expect(p.lineChanges).toEqual([]);

@@ -1,8 +1,3 @@
-// Business dates are Kuala Lumpur dates. The Worker, the database session and most browsers here run on UTC, so
-// "today" taken from a UTC clock is yesterday from midnight to 08:00 MYT: a form defaults to the wrong day, a report
-// opens on last month on the 1st, a number gets last year's prefix on 1 January (Houzs HZ-31, Hookka HK-13).
-// Use todayMyt() (src/lib/format.ts) in the app and mytToday() (functions/_lib/db.ts) on the server, and
-// now() AT TIME ZONE 'Asia/Kuala_Lumpur' in SQL.
 import { runCheck, runIfMain, walk, stripComments, lineHits } from './_lib.mjs';
 
 const PATTERNS = [

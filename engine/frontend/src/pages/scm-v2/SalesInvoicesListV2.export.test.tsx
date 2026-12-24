@@ -1,14 +1,3 @@
-/* The Sales Invoices list's ONE Export (owner 2026-09-15: "exactly like
- * AutoCount — one row per line, the columns I show").
- *
- * Mounts the real page with its data hooks faked; the network and the sheet
- * writer are the seams asserted:
- *   - the Export asks /sales-invoices/export/rows with the list's tab and search, no page;
- *   - the file holds one row per LINE of every invoice, not the page on screen;
- *   - a fresh grid exports the list's own columns (owner: 「默认跟我的data grid啊」); AutoCount's wait in the chooser;
- *   - money cells are ringgit numbers, never sen;
- *   - a stopped read writes no file.
- */
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -102,7 +91,6 @@ const all = [
 ];
 
 beforeEach(() => {
-  // The SCREEN holds one receipt; the filtered set holds two with three lines.
   h.rows = [all[0]!];
   h.aoa = [];
   h.written = [];

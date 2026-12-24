@@ -24,12 +24,9 @@ import { usePortalText, usePortalDates, wordFor, type PortalStrings } from '../l
 import { useFieldRefresh, useFreshIds } from '../lib/fieldLive';
 import { buildingName } from '../lib/format';
 
-/** Days a job is past its day, 0 when it is today's or later. */
 const daysLate = (day: string) => daysPast(day, Date.now());
-/** Google Maps search for an address, for the drive there. */
 const mapsLink = (address: string) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`;
 
-/* GET /api/field/tasks (functions/api/field/tasks.ts) */
 interface Job {
   id: string; unitId: string; kind: string; state: string; unit: { unitNumber: string; propertyName: string; size?: string | null; layout?: string | null }; team?: string[]; buildingId: string;
   addressLine: string; accessInstruction: string | null; work: string; instructions: string | null; day: string; startedAt: string | null; completedAt: string | null; readiness: string; done: boolean;
@@ -37,7 +34,6 @@ interface Job {
   external?: { address: string; clientName: string | null; clientPhone: string | null } | null;
   previous: { guestName: string; checkOutTime: string; lateCheckOut?: boolean; state: string } | null;
   next: { guestName: string; checkInTime: string; checkInAt: string } | null;
-  /** Nobody arrives on the job's day: the unit's next arrival on a later day. */
   nextLater?: { day: string; checkInTime: string } | null;
 }
 interface Detail { media: MediaItem[]; access: { id: string; label: string; instruction: string; code?: string | null }[]; parking?: string | null }
@@ -60,17 +56,13 @@ function byCleaner(jobs: Job[]): CleanerGroup[] {
   return [...groups.values()].sort((first, second) => first.name.localeCompare(second.name));
 }
 
-/** The cleaner's order (lib/cleanOrder), the same as the office's board: the arrival on the job's day, else the next one. */
 const jobOrder = (j: Job): CleanOrderInput => ({
   checkIn: j.next?.checkInTime ?? j.nextLater?.checkInTime ?? null, checkInDay: j.next ? j.day : j.nextLater?.day ?? null, day: j.day,
   guestIn: !!j.previous && !j.guestOut && !j.done && j.state !== 'in_progress', checkOut: j.previous?.checkOutTime ?? null,
   done: j.done, building: buildingName(j.unit.propertyName), unit: j.unit.unitNumber,
 });
-/** Overdue by the one rule (lib/cleanOverdue): not done at the next guest's check-in, or by the end of its day. */
 const jobOverdue = (j: Job, now: number) => isCleanOverdue({ day: j.day, checkIn: j.next?.checkInTime ?? null, done: j.done }, now);
 interface Group { id: string; name: string; jobs: Job[] }
-/** One group per building, always A to Z (external jobs last) so the cleaner learns where each building is, each in the
- *  cleaner's order (owner, 2 Nov 2026). Recomputed from every answer, so a changed time re-sorts on the next refresh. */
 function byBuilding(jobs: Job[]): Group[] {
   const m = new Map<string, Group>();
   for (const j of jobs) { const g = m.get(j.buildingId) ?? { id: j.buildingId, name: buildingName(j.unit.propertyName), jobs: [] }; g.jobs.push(j); m.set(j.buildingId, g); }
@@ -78,10 +70,6 @@ function byBuilding(jobs: Job[]): Group[] {
   return sortBuildings([...m.values()], g => g.name, g => g.id === 'external');
 }
 
-/** The cleaner's phone: the same list as the Cleaning page on a phone (components/ops/PhoneJobCard). Tabs as on the
- *  repairs page: On-going, All (their jobs plus the day's cleans nobody has, to take), Done, Team (read-only). Their jobs
- *  in the cleaner's order (lib/cleanOrder), jobs left over from earlier days in an Overdue section above them. Tapping a job opens TaskDetail: access, the office's notes, guest left,
- *  start, Before and After photos, complete. One column, 44px targets. */
 export default function FieldTodayPage({ linkTask, onLinked }: { linkTask?: string | null; onLinked?: () => void }) {
   const now = useNow(30000);
   const toast = useToast();
@@ -90,10 +78,7 @@ export default function FieldTodayPage({ linkTask, onLinked }: { linkTask?: stri
   const [pick, setPick] = useState<'today' | 'tomorrow'>('today');
   const date = pick === 'today' ? mytDay(0) : mytDay(1);
   const { data, loading, error, reload, poll } = useApi<ListPayload>(`/field/tasks?date=${date}`);
-  // A new notice, or the phone coming back to the app, reloads the list now; a job that just arrived carries a New mark.
   useFieldRefresh(reload);
-  // The office ticks the guest out or changes a time on its board: the list catches up every 30 seconds, as the board does,
-  // and when the phone comes back to the app.
   useEffect(() => {
     const tick = () => { if (document.visibilityState === 'visible') poll(); };
     const t = window.setInterval(tick, 30_000);
@@ -111,7 +96,6 @@ export default function FieldTodayPage({ linkTask, onLinked }: { linkTask?: stri
   const openJob = [...jobs, ...(data?.open ?? [])].find(j => j.id === open) ?? null;
   const isOpenJobOffered = !!openJob && !jobs.some(j => j.id === openJob.id);
   useEffect(() => { if (open && data && !openJob) setOpen(null); }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
-  // A notice tapped in the bell: open that job on its own day.
   useEffect(() => {
     if (!linkTask) return;
     let live = true;
@@ -244,7 +228,6 @@ export default function FieldTodayPage({ linkTask, onLinked }: { linkTask?: stri
             </>
           )}
         </>}
-      {/* The list stays mounted under the sheet, so closing it lands back at the same scroll position. */}
       <Drawer open={!!openJob} onClose={() => setOpen(null)} labelledBy={openJob ? `task-title-${openJob.id}` : undefined}>
         {openJob && <TaskDetail key={openJob.id} job={openJob} now={now} offered={isOpenJobOffered} onClose={() => setOpen(null)} onChanged={reload} onTaken={() => setTab('ongoing')} />}
       </Drawer>
@@ -254,7 +237,6 @@ export default function FieldTodayPage({ linkTask, onLinked }: { linkTask?: stri
 
 const cleanName = (t: PortalStrings, j: Job) => (j.kind in t.jobs.clean ? wordFor(t.jobs.clean, j.kind) : j.work);
 
-/** Time left until the next guest: red under two hours, "guest due now" once past (OpsUi's TimeLeft in the portal's words). */
 interface GroupCardProps { name: string; icon: string; jobs: Job[]; now: number; hasFresh?: boolean; badges: ReactNode; footer?: ReactNode; children: ReactNode }
 
 function GroupCard({ name, icon, jobs, now, hasFresh = false, badges, footer, children }: GroupCardProps) {
@@ -310,13 +292,9 @@ function MapLink({ address, className }: { address: string; className?: string }
   );
 }
 
-/** When the departing guest really left (the tick's time), else the planned checkout. */
 const outTime = (j: Job) => (j.guestOut && j.guestLeftAt ? hm(j.guestLeftAt) : j.previous?.checkOutTime);
-/** What the board says when the system marked the guest out: "Auto at 11:00", "Auto at 13:00 (late checkout)". */
 const autoAt = (t: PortalStrings, j: Job) => t.jobs.autoAt(outTime(j) ?? '', !!j.previous?.lateCheckOut);
 
-/** The list card: the Cleaning page's phone card in the portal's words. Start job lives in TaskDetail, not here, so a
- *  tap while scrolling the list can never start a job by mistake. */
 function TaskCard({ job: j, now, fresh, active, offer, showBuilding, onOpen }: { job: Job; now: number; fresh: boolean; active: boolean; offer?: boolean; showBuilding?: boolean; onOpen?: () => void }) {
   const t = usePortalText();
   const { short } = usePortalDates();
@@ -342,8 +320,6 @@ function TaskCard({ job: j, now, fresh, active, offer, showBuilding, onOpen }: {
   );
 }
 
-/** One job in full, in a sheet over the list, laid out like the Cleaning page's job sheet: a black header, the type, the
- *  guests, the Before and After photos, door access and the office's notes, with the next step pinned at the bottom. */
 function TaskDetail({ job: j, now, offered, onClose, onChanged, onTaken }: { job: Job; now: number; offered: boolean; onClose: () => void; onChanged: () => void; onTaken: () => void }) {
   const toast = useToast();
   const t = usePortalText();
@@ -353,9 +329,7 @@ function TaskDetail({ job: j, now, offered, onClose, onChanged, onTaken }: { job
   // The server shows a clean's photos and access only to the cleaners on it (housekeeping/tasks/[id].ts), so a preview skips it.
   const detail = useApi<Detail>(offered ? null : `/housekeeping/tasks/${j.id}`);
   const [confirm, ask] = useConfirm();
-  // Only After files are proof of work; a Before photo never unlocks Mark complete (owner, 2 Nov 2026).
   const files = detail.data ? stageCounts(detail.data.media).after : j.afterCount ?? j.photoCount;
-  // Not started, started without proof, started with proof, finished. The server's state and photo count decide it.
   const phase = j.done ? 'done' : j.state !== 'in_progress' ? 'todo' : files > 0 ? 'proof' : 'started';
   // The server refuses a start while the departing guest is in (housekeeping/tasks/[id]/start.ts): Guest left comes first.
   const guestIn = !j.done && !!j.previous && !j.guestOut;
@@ -383,7 +357,6 @@ function TaskDetail({ job: j, now, offered, onClose, onChanged, onTaken }: { job
 
   return (
     <>
-      {/* Header and action bar sit outside the scrolling middle, so nothing scrolled into view can hide under them. */}
       <div className="flex-none bg-black text-white pl-2 pr-4 py-3 flex items-start gap-2">
         <button type="button" onClick={onClose} aria-label={t.jobs.back}
           className="w-11 h-11 flex-none grid place-items-center rounded-control bg-transparent border-none text-white cursor-pointer"><Icon name="ArrowLeft" size="nav" /></button>
@@ -403,7 +376,6 @@ function TaskDetail({ job: j, now, offered, onClose, onChanged, onTaken }: { job
         {(j.team?.length || canChangeKind || j.external) && (
           <section className="flex flex-col gap-1">
             {j.team && j.team.length > 0 && <span>{t.jobs.with(j.team.join(', '))}</span>}
-            {/* Basic clean unless the cleaner sees it needs a deep one (26 Oct 2026). */}
             {canChangeKind && (
               <Segmented label={t.jobs.cleaningType} className="self-start [&>button]:h-11" value={j.kind}
                 onChange={v => { if (busy !== 'kind' && v !== j.kind) void act('kind', () => api.patch(`/field/tasks/${j.id}/kind`, { kind: v }), t.jobs.changedTo(wordFor(t.jobs.clean, v))); }}
@@ -447,8 +419,6 @@ function TaskDetail({ job: j, now, offered, onClose, onChanged, onTaken }: { job
           </div>
         )}
 
-        {/* Photos only once the job is started: photos taken before the start would not prove the finished work. Uploading
-            never completes the job; Mark complete in the bar below is its own tap (owner, 2 Nov 2026). */}
         {!offered && phase !== 'todo' && (detail.data
           ? <CleanProof taskId={j.id} unitLabel={`${buildingName(j.unit.propertyName)} ${j.unit.unitNumber}`} media={detail.data.media} done={j.done} onUploaded={() => { detail.reload(); onChanged(); }}
               onRemove={m => void remove(m)}
@@ -479,7 +449,6 @@ function TaskDetail({ job: j, now, offered, onClose, onChanged, onTaken }: { job
         {address && <MapLink address={address} className="self-start" />}
       </div>
 
-      {/* Pinned above the phone's home bar. data-action-bar lifts the staging View as switch above it (ViewAs.tsx). */}
       {(phase !== 'done' || !j.external) && (
         <div data-action-bar className="flex-none bg-card [border-top:1px_solid_var(--color-line)] px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] flex flex-col gap-2">
           {offered ? (

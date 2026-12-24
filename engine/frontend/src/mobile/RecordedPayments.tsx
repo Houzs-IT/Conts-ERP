@@ -1,30 +1,3 @@
-// ----------------------------------------------------------------------------
-// RecordedPayments — the ONE mobile presentation of a PERSISTED payment ledger.
-//
-// Owner 2026-07-16 ("為什麼那麼奇怪 我還沒有點 edit draft 可以 edit payment,
-// 反而點了 edit draft 不給 edit"): editability was INVERTED. The scan-draft
-// review screen (MobileSODetail) rendered each recorded payment WITH a pencil +
-// trash, but entering "Edit Draft" (MobileNewSO edit mode) re-rendered the SAME
-// rows through a hardcoded read-only box with NO affordances — so the edit view
-// could do LESS than the view it was launched from.
-//
-// The cause was two renderers, not a gate: MobileSODetail owned the editable
-// row (pencil/trash/slip/amount) inline, and MobileNewSO owned a second,
-// read-only copy. PaymentInfoBlock had already converged the *info* half for the
-// same reason (2026-07-13); this module extends that seam to the WHOLE row —
-// info + slip + amount + edit + delete + the edit sheet — so the two surfaces
-// cannot drift again. Both screens now render <RecordedPaymentsList>; neither
-// owns payment-row markup. Standing owner rule: ONE logic layer, desktop=mobile.
-//
-// Desktop equivalent = vendor/scm/components/PaymentsTable (SalesOrderDetail
-// renders it with locked={!isDraftSo && (isLocked || !isEditing)} +
-// draftUnlocked={isDraftSo}). Desktop was never inverted — it has ONE page for
-// view+edit — so the gates here mirror it exactly:
-//   canEdit       = isDraftSo || !isLocked   (a DRAFT is never confirmed ⇒ always
-//                   adjustable; owner: "payment draft著的時候為什麼還是不能edit")
-//   draftUnlocked = isDraftSo                (lifts the per-row same-day lock)
-// ----------------------------------------------------------------------------
-
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { useConfirm, usePrompt } from "../vendor/scm/components/ConfirmDialog";
 import { useNotify } from "../vendor/scm/components/NotifyDialog";
@@ -54,15 +27,10 @@ import { paymentSlipDateWindow } from "../vendor/scm/lib/payment-slip-date";
 import { fmtSen } from "../lib/scm";
 import { useIdempotencyKey } from "../lib/idempotency";
 import { PaymentInfoBlock, type RecordedPaymentLike } from "./PaymentInfoBlock";
-/* Money moved from a cancelled order (docs/bugs/0933): the method option, its
-   pick, and the body it posts — the phone's pieces of the desktop's rule. */
 import { ConvertSourceField, convertedBody, rmInput, useMobileConvertSources, withConvertOption } from "./MobileOrderMoney";
 import { CONVERT_LABEL, CONVERTED_METHOD } from "../vendor/scm/lib/so-money-queries";
 import { DateField } from "../vendor/scm/components/DateField";
 
-/* A persisted payment as either mobile surface holds it. Superset of
-   RecordedPaymentLike; the casing pairs cover the postgres.js / PostgREST drift
-   (dual-read camelCase ?? snake_case — the historical #1 bug on this stack). */
 export type RecordedPayment = RecordedPaymentLike & {
   id: string;
   version: number;
@@ -81,25 +49,16 @@ const slipKeyOf = (p: RecordedPayment) => p.slipKey ?? p.slip_key ?? null;
 const createdAtOf = (p: RecordedPayment) => p.createdAt ?? p.created_at ?? null;
 
 
-/* Offline fallback + parsing seed only; the rendered dropdowns read the LIVE
-   maintenance catalog via useSoDropdownOptions. Single-sourced from
-   FALLBACK_OPTIONS so it can't drift ("Maybank" -> "MBB", "One Shot" -> "One-off"). */
 const PLAN_OPTS = FALLBACK_OPTIONS.installment_plan.map((o) => o.value);
 
-/* 'One Shot' → null (no installment term); 'N months' → N. */
 const planToMonths = (label: string): number | null => {
   const m = /^(\d+)\s*month/i.exec(String(label).trim());
   return m ? Number(m[1]) : null;
 };
-/* installment_months (int|null) → the Plan option label to rehydrate the select
-   when editing. null / unmatched → the first plan ("One-off"). */
 const monthsToPlan = (months: number | null | undefined): string => {
   if (!months) return PLAN_OPTS[0];
   return PLAN_OPTS.find((p) => planToMonths(p) === months) ?? `${months} months`;
 };
-/* Reverse of the shared method map (backend enum → sheet label). Imported, not
-   retyped: this file carried its own byte-identical copy, which is the same
-   hand-copied-list bug the Method picker below had. */
 const CODE_TO_PAY_METHOD = PAYMENT_METHOD_CODE_TO_VALUE as Record<string, string>;
 const toSen = (s: string) => Math.round((parseFloat(String(s).replace(/,/g, "")) || 0) * 100);
 
@@ -118,32 +77,12 @@ const withStoredOption = (opts: readonly SoDropdownOption[], value: string): Opt
   return !value || base.some((o) => o.value === value) ? base : [...base, { value, label: value }];
 };
 
-/* Slip on a persisted payment row — blob-fetches the slip (GET
-   /:docNo/payments/:id/slip-url, Worker-proxied) and shows it as an actual
-   THUMBNAIL the operator taps to open full-size.
-
-   Owner 2026-07-19: the slip must be legible. This row previously rendered a
-   14px camera GLYPH and nothing else — strictly worse than desktop, which at
-   least had a (too small) 34px crop. You could not tell from the row whether a
-   slip was even readable, or which of two payments it belonged to, without
-   tapping through one at a time.
-
-   The thumbnail is 56px square with object-fit:contain, sized to the mobile
-   row's existing control rhythm (the pencil/trash buttons beside it are 14px
-   glyphs in ~22px hit areas, so 56 reads as a deliberate content tile rather
-   than an oversized icon) and matching the 120px-tall preview the Edit sheet
-   already uses. Non-image slips (PDF) keep the glyph — there is nothing to
-   thumbnail. The fetch stays lazy and per-row, exactly as before. */
 function SlipLink({ docNo, paymentId }: { docNo: string; paymentId: string }) {
   const [busy, setBusy] = useState(false);
   const [url, setUrl] = useState<string | null>(null);
   const [isImage, setIsImage] = useState(false);
   const notify = useNotify();
 
-  /* Resolve the slip once per row so the thumbnail can render inline. A failure
-     here is NOT surfaced as a dialog — an unreachable thumbnail on a list row
-     is not something the operator asked for. It falls back to the glyph, and
-     the tap path below still reports a real failure loudly. */
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -196,11 +135,6 @@ function SlipLink({ docNo, paymentId }: { docNo: string; paymentId: string }) {
   );
 }
 
-/* Existing-slip preview for the Edit Payment sheet — blob-fetches the persisted
-   payment's slip (same GET /:docNo/payments/:id/slip-url the read-view SlipLink
-   uses) and shows it as a thumbnail the operator taps to open full-size, so they
-   SEE which slip is attached while editing. PDFs (no <img> render) fall back to a
-   "View slip" link. The slip itself is never changed by an edit. */
 function PaymentSlipPreview({ docNo, paymentId }: { docNo: string; paymentId: string }) {
   const [url, setUrl] = useState<string | null>(null);
   const [contentType, setContentType] = useState<string>("");
@@ -252,13 +186,6 @@ function PaymentSlipPreview({ docNo, paymentId }: { docNo: string; paymentId: st
   );
 }
 
-/* ── Add / Edit Payment sheet ────────────────────────────────────────────────
-   Records ONE payment through POST /:docNo/payments — the SAME endpoint + body
-   shape MobileNewSO.recordNewPayments uses — or PATCHes an existing row
-   (edit mode). Slip is OPTIONAL (owner 2026-07-13, and since 2026-08-13 on the
-   new-SO path too, which is what renamed that function). No pricing logic here;
-   the backend recomputes the balance and derives the Account Sheet. Design = the
-   shared .hz-m bottom sheet + fld / fld-i / fld-l classes. */
 export function AddPaymentSheet({
   docNo,
   staff,
@@ -276,17 +203,12 @@ export function AddPaymentSheet({
      docs/bugs/0888). Null asks nothing. The sheet cannot decide this itself:
      the permission and the draft flag live with the list. */
   reasonWhy?: ReasonWhy | null;
-  /* Collected By default for a NEW payment = logged-in user's staff id. */
   defaultCollectedBy?: string;
-  /* When set, the sheet EDITS this persisted payment (PATCH) instead of adding
-     a new one (POST). Same fields, seeded from the row. */
   editPayment?: RecordedPayment | null;
   onClose: () => void;
   onSaved: () => void | Promise<void>;
 }) {
   const notify = useNotify();
-  /* The backdate exception, read the way the server reads it (flat key or the
-     wildcard) — same call as the desktop panel's `mayBackdateSlip`. */
   const { can: canSheet } = useHouzsAuth();
   const addPaymentMut = useAddSalesOrderPayment();
   const editPaymentMut = useEditSalesOrderPayment();
@@ -301,9 +223,6 @@ export function AddPaymentSheet({
   const [method, setMethod] = useState<string>(
     () => (editPayment ? CODE_TO_PAY_METHOD[editPayment.method ?? "cash"] ?? "Cash" : "Cash"),
   );
-  /* The cancelled orders this order's customer still has money on — the
-     method is offered only while there is one, and never on an edit (a
-     converted row is not edited; it is deleted to move the money back). */
   const convertSources = useMobileConvertSources({ docNo: isEdit ? null : docNo });
   const [convertFrom, setConvertFrom] = useState("");
   const [date, setDate] = useState<string>(
@@ -336,18 +255,9 @@ export function AddPaymentSheet({
      desktop's PaymentsTable does — the server owns the re-derive when the Bank
      changes (2026-07-16), so the rule lives in ONE place and both platforms get
      the same answer. Do NOT add a client-side derive here. */
-  /* Live payment dropdowns from the maintenance catalog (same API as desktop) —
-     each keeps the row's stored value selectable even when the catalog dropped
-     it (withStoredOption), so the select can never display a different bank
-     than the one on the row. */
   const bankOpts = withStoredOption(optionsOrFallback("payment_merchant", useSoDropdownOptions("payment_merchant").data), bank);
   const planOpts = withStoredOption(optionsOrFallback("installment_plan", useSoDropdownOptions("installment_plan").data), plan);
   const onlineOpts = withStoredOption(optionsOrFallback("online_type", useSoDropdownOptions("online_type").data), online);
-  /* Method was the ONE picker on this sheet still rendering a hardcoded list,
-     while its three sub-pickers above already read the live catalog. It offered
-     'Installment', which mig 0037 retired as an L1 method, and it could not
-     offer anything maintenance added. withStoredOption keeps a grandfathered
-     stored value selectable for the same reason the Bank picker needs it. */
   const methodOpts = withConvertOption(withStoredOption(optionsOrFallback("payment_method", useSoDropdownOptions("payment_method").data), method), !isEdit && convertSources.length > 0);
   const [slipName, setSlipName] = useState("");
   const [slipSession, setSlipSession] = useState("");
@@ -374,11 +284,6 @@ export function AddPaymentSheet({
   const maySheetBackdate = canSheet("scm.payment.backdate");
   const slipWindow = paymentSlipDateWindow(todayMyt());
   const slipProblem = slipDateProblem({ paidAt: date, methodLabel: method }, todayMyt(), maySheetBackdate);
-  /* Method ⇒ sub-field cascade, via the SHARED desktop rule (missingMethodSubField,
-     PaymentsTable) rather than a mobile re-implementation: Merchant needs a Bank
-     + Plan, Online needs a Sub-Type. The server enforces the same on write
-     (payment_method_field_required, 2026-07-16) — this surfaces it before the
-     round-trip instead of as a 400. */
   const missingSubField = amtOk
     ? missingMethodSubField({
         methodLabel: method,
@@ -388,9 +293,6 @@ export function AddPaymentSheet({
         convertedFromDocNo: convertFrom,
       })
     : null;
-  /* Owner 2026-07-13 — the slip is OPTIONAL now; recording needs only an
-     amount > 0 (+ method/date + the method's own sub-fields). The slip upload
-     stays available for when one IS on hand. */
   const canSave = amtOk && !missingSubField && !slipProblem && !busy && slipPhase !== "uploading";
 
   const save = async () => {
@@ -409,7 +311,6 @@ export function AddPaymentSheet({
       approvalCode: approval.trim() || null,
       collectedBy: collectedBy || null,
     };
-    // Slip is optional — only send the session when one was actually uploaded.
     if (!isEdit && slipSession && code !== CONVERTED_METHOD) body.uploadSessionId = slipSession;
     if (code === "merchant") { body.merchantProvider = bank || null; body.installmentMonths = planToMonths(plan); }
     else if (code === "installment") { body.merchantProvider = bank || null; body.installmentMonths = planToMonths(plan); }
@@ -417,12 +318,7 @@ export function AddPaymentSheet({
     const reason = reasonWhy ? await askReason(paymentReasonAsk(isEdit ? "edit" : "add", reasonWhy)) : "";
     if (reason === null) return;
     try {
-      /* The shared vendored mutations — mobile shares the desktop payment write
-         path (they invalidate the payments ledger key useSalesOrderPayments reads). */
       if (isEdit && editPayment) {
-        /* No key on the EDIT path, deliberately: a PATCH sets named fields on ONE
-           row addressed by id, so firing it twice writes the same row the same
-           way. It cannot duplicate money; only the POST below creates a row. */
         await editPaymentMut.mutateAsync({ docNo, id: editPayment.id, version: editPayment.version, ...body, ...(reason ? { reason } : {}) });
       } else {
         await addPaymentMut.mutateAsync({ docNo, ...body, ...(reason ? { reason } : {}), idempotencyKey: idemKey });
@@ -461,8 +357,6 @@ export function AddPaymentSheet({
                   fullWidth
                   className="fld-i"
                   value={date}
-                  /* Bounded for everyone but a backdater, so the picker cannot
-                     offer a day the save would bounce. */
                   min={maySheetBackdate ? undefined : slipWindow.min}
                   max={maySheetBackdate ? undefined : slipWindow.max}
                   invalid={slipProblem !== null}
@@ -495,9 +389,6 @@ export function AddPaymentSheet({
                 </div>
               </div>
             )}
-            {/* Installment — Bank + Plan (owner 2026-07-19 "Installment 要能选银行的").
-                Bank drives the EPP fee; same picker/source as Merchant. Optional
-                (no save gate), matching desktop + the server. */}
             {method === "Installment" && (
               <div style={{ display: "flex", gap: 9 }}>
                 <div className="fld" style={{ flex: 1 }}>
@@ -516,8 +407,6 @@ export function AddPaymentSheet({
                 </div>
               </div>
             )}
-            {/* Money moved from a cancelled order: which one. Picking it fills an
-                empty amount with what is left there (desktop parity). */}
             {method === CONVERT_LABEL && (
               <ConvertSourceField sources={convertSources} value={convertFrom}
                 onChange={(d, left) => { setConvertFrom(d); if (toSen(amount) <= 0) setAmount(rmInput(left)); }} />
@@ -553,15 +442,9 @@ export function AddPaymentSheet({
                 {staff.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
               </select>
             </div>
-            {/* Edit mode — show the EXISTING attached slip so the operator can
-                see what's on the row while editing (owner request). The slip is
-                not changed by an edit; this is view-only. */}
             {isEdit && editPayment && slipKeyOf(editPayment) && (
               <PaymentSlipPreview docNo={docNo} paymentId={editPayment.id} />
             )}
-            {/* Owner 2026-07-13 — slip is OPTIONAL. Uploader stays available for
-                when a receipt IS on hand; no "required" gate. Hidden in edit
-                mode (the slip isn't changed by an edit). */}
             {!isEdit && (
               <div className="fld">
                 <span className="fld-l" style={{ color: "#9aa093" }}>Slip (optional)</span>
@@ -586,8 +469,6 @@ export function AddPaymentSheet({
                 </button>
               </div>
             )}
-            {/* Plain-language block reason (owner standing rule) — say what is
-                missing instead of only greying Save out. */}
             {missingSubField && (
               <div style={{ fontSize: 11.5, color: "#a16a2e", textAlign: "center" }}>
                 {method === CONVERT_LABEL ? "Pick the order the money comes from." : `Choose the ${missingSubField} for this ${method.toLowerCase()} payment.`}
@@ -605,12 +486,6 @@ export function AddPaymentSheet({
   );
 }
 
-/* ── RecordedPaymentsList — the shared persisted-payment ledger ───────────────
-   Renders every recorded payment as info (PaymentInfoBlock) + slip + amount +
-   edit + delete, and owns the delete flow and the edit sheet. This is the ONE
-   payments card the owner asked for: the scan-draft review screen and the Edit
-   Sales Order sheet both mount it, so entering Edit can never offer LESS than
-   the screen it was opened from. */
 export function RecordedPaymentsList({
   docNo,
   payments,
@@ -627,18 +502,11 @@ export function RecordedPaymentsList({
   payments: RecordedPayment[];
   staff: Array<{ id: string; name: string }>;
   defaultCollectedBy?: string;
-  /** Payments are add/edit/delete-able. Desktop parity (SalesOrderDetail):
-   *  isDraftSo || !isLocked — i.e. a DRAFT is ALWAYS editable. */
   canEdit: boolean;
-  /** Parent SO is a DRAFT — lifts the per-row same-day EDIT lock. */
   draftUnlocked?: boolean;
-  /** Parent has an action in flight — dims the row affordances. */
   busy?: boolean;
-  /** Rows sit inside a padded card body (MobileNewSO) rather than directly in a
-   *  card (MobileSODetail). Layout only — no behaviour differs. */
   inset?: boolean;
   emptyText?: string;
-  /** Refresh the caller's payments + any derived KPI after a write. */
   onChanged: () => void | Promise<void>;
 }) {
   const confirm = useConfirm();
@@ -720,15 +588,12 @@ export function RecordedPaymentsList({
     if (day === null) return false;
     return paymentRowMutable(day, todayMyt(), draftUnlocked, { mayAmend }).mutable;
   };
-  /* WHY a row may change — 'amend' is the one that owes a reason. */
   const rowVia = (p: RecordedPayment): PaymentChangeVia => {
     const day = mytDayOf(createdAtOf(p));
     if (day === null) return null;
     return paymentRowMutable(day, todayMyt(), draftUnlocked, { mayAmend }).via;
   };
 
-  /* Delete a persisted payment — parity with the desktop PaymentsTable trash
-     action. In-app confirm (no-naked-edits), then the shared mutation. */
   const deletePayment = async (paymentId: string) => {
     if (disabled) return;
     if (!(await confirm({
@@ -754,9 +619,6 @@ export function RecordedPaymentsList({
     }
   };
 
-  /* Row chrome is the SO detail's verbatim (hairline between rows, none above
-     the first — the card header already separates it). `inset` only drops the
-     horizontal padding for a caller that already pads its card body. */
   const rowStyle = (i: number): CSSProperties => ({
     display: "flex",
     justifyContent: "space-between",
@@ -768,10 +630,6 @@ export function RecordedPaymentsList({
 
   return (
     <>
-      {/* One picker for every row — `attachTargetRef` says which. Accepts the
-          same mimes as the desktop SlipUploadField; `capture` is deliberately
-          omitted so the phone offers Camera / Photos / Files rather than forcing
-          a live shot (the slip is usually already in the camera roll). */}
       <input
         ref={attachInputRef}
         type="file"
@@ -803,11 +661,6 @@ export function RecordedPaymentsList({
                 )}
               </button>
             )}
-            {/* Same-day EDIT (owner 2026-07-13) — the pencil needs edit rights
-                AND, for a submitted SO, that the row was recorded today (after
-                MYT midnight it locks). A DRAFT's rows are never same-day-locked
-                (draftUnlocked), matching the server, which exempts DRAFT from the
-                same-day PATCH lock. */}
             {/* A converted row has no pencil (the server refuses the edit): the
                 money goes back by deleting it — the trash beside stays. */}
             {canEdit && rowMutable(p) && p.method !== CONVERTED_METHOD && (

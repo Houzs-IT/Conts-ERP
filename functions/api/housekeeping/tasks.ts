@@ -8,8 +8,6 @@ import { hasCleanPrices, cleanAmounts, layoutKey } from '../../_lib/cleaningPric
 import { hasServicePrices, serviceBook, layoutGrid } from '../../_lib/servicePrices';
 import { taskCleanersReady, mineSql, mineArgs, cleanerListSql, parseCleaners, writeTaskCleaners, rosterIdSql } from '../../_lib/taskCleaners';
 
-/** The three cleaning kinds a manual task may be. Inspection/maintenance/delivery
- *  are their own screens; this endpoint only creates cleaning work. */
 const CLEAN_KINDS = ['turnover', 'deep_clean', 'light_clean'] as const;
 type CleanKind = (typeof CLEAN_KINDS)[number];
 const KIND_TITLE: Record<CleanKind, string> = {
@@ -18,9 +16,6 @@ const KIND_TITLE: Record<CleanKind, string> = {
 const isHhmm = (v: unknown): v is string => typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
 const isDate = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
 
-/** GET /api/housekeeping/tasks?date=YYYY-MM-DD | from..to (at most 7 days) — the cleaning roster.
- *  When the range starts today, cleaning left over from earlier days is included until it is done.
- *  `checkouts` lists the stays leaving in the range that have no cleaning task yet. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -57,8 +52,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     ORDER BY COALESCE(t.scheduled_for, t.due_at, t.created_at)`,
     ...[from, to, from, today, from, ...(mine ? mineArgs(ready, session.userId) : [])]);
 
-  // Stays leaving in the range with no clean on that unit that day. Cancelled stays and
-  // maintenance blocks leave no guest mess behind.
   const lo = new Date(Date.parse(`${from}T00:00:00Z`) - 864e5).toISOString().slice(0, 10);
   const hi = new Date(Date.parse(`${to}T00:00:00Z`) + 2 * 864e5).toISOString().slice(0, 10);
   const checkouts = mine ? [] : await all<any>(env, `
@@ -85,9 +78,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       title: r.title, linenSet: linenSet(Number(r.bedrooms)), instructions: r.instructions,
       day: r.day, carriedOver: r.day < from,
       scheduledFor: hhmm(r.scheduled_for), dueAt: hhmm(r.due_at), nextGuestAt: hhmm(r.next_guest_at),
-      // This stay's checkout (source reservation) and the incoming guest's check-in bracket the SLA.
       checkoutTime: r.checkout_time ?? null, checkoutDate: r.checkout_date ?? null,
-      // Full ISO start/end so the client can show how long the clean took.
       startedAt: r.started_at ?? null, completedAt: r.completed_at ?? null,
       assigneeId: r.assignee_id, cleanerId: r.cleaner_id ?? null,
       cleaners: parseCleaners(r.cleaner_list, { cleanerId: r.roster_id ?? null, userId: r.assignee_id ?? null, name: r.assignee_name || null }),
@@ -105,12 +96,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   });
 };
 
-/** POST /api/housekeeping/tasks — create a cleaning task by hand, on one of our units ({ unitId }) or at an outside
- *  address ({ external: { address, clientName?, clientPhone? }, amount } — amount in sen, required). On a unit the
- *  amount defaults to the price table's and may be typed.
- *  The auto path (one clean per checkout) is the cron worker; this is the manual
- *  equivalent for ad-hoc turnovers, deep cleans and post-works refreshes. The
- *  task carries no reservation, so the roster shows its source as "Manual". */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -140,7 +125,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   checkDate(fields, 'date', b?.date, { label: 'Day' });
   const bad = invalid(fields); if (bad) return bad;
 
-  // A manual task lands on a day (default today, Malaysia) with an optional window.
   const today = (await one<{ d: string }>(env, `SELECT to_char(now() AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD') AS d`))!.d;
   const day = isDate(b?.date) ? b.date : today;
 
@@ -180,10 +164,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   if (isHhmm(b?.scheduledFor) && isHhmm(b?.dueAt) && b.dueAt <= b.scheduledFor) return fail('VALIDATION', 'The end must be after the start.', 422, { dueAt: 'Pick a later end time.' });
   if (b?.nextGuestAt != null && !isHhmm(b.nextGuestAt)) return fail('VALIDATION', 'Enter the next-guest time as HH:MM.', 422, { nextGuestAt: 'Use HH:MM.' });
 
-  // Assignment: prefer a roster cleanerId; assignee_id is set to the cleaner's login
-  // (internal staff) and left null for an outsourced crew. assigneeId stays accepted
-  // as the legacy users-based path.
-  // Several cleaners: cleanerIds (in order; the first is the job's main cleaner). cleanerId alone still works.
   let assigneeId: string | null = null;
   let cleanerId: string | null = null;
   const pickedIds = pickedCleanerIds(b);
@@ -209,7 +189,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
        scheduled_for, due_at, next_guest_at, requires_photo, created_at, updated_at${priced ? ', amount, cleaner_pay, external_address, external_client, external_phone' : ''}${service ? ', service_item_id' : ''})
     VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${priced ? ', ?, ?, ?, ?, ?' : ''}${service ? ', ?' : ''})`,
     id, unit ? unit.id : null, kind, cleanerId ? 'assigned' : 'open', title, instructions, assigneeId, cleanerId,
-    // With no window the job still lands on the day picked (it used to land on the day it was added): from 11:00, checkout time.
     isHhmm(b?.scheduledFor) ? at(b.scheduledFor) : at('11:00'),
     isHhmm(b?.dueAt) ? at(b.dueAt) : null,
     isHhmm(b?.nextGuestAt) ? at(b.nextGuestAt) : null,

@@ -14,15 +14,12 @@
 
 export type GrnSiteFlag = "site" | "warehouse" | "unknown";
 
-/** Postgres undefined_column / PostgREST unknown column: the database has not
-    applied 0079, so no site receipt can exist yet. */
 export function isMissingColumnError(e: unknown): boolean {
   const err = e as { code?: string; message?: string } | null;
   const msg = String(err?.message ?? e ?? "");
   return err?.code === "42703" || err?.code === "PGRST204" || /column .*received_at_site.* does not exist|received_at_site.*schema cache/i.test(msg);
 }
 
-/** True when this GRN's lines put stock on a shelf. */
 export function grnBooksStock(flag: GrnSiteFlag, migratedNoStock = false): boolean {
   return flag === "warehouse" && !migratedNoStock;
 }
@@ -46,7 +43,6 @@ export async function readGrnSiteFlag(sb: unknown, grnId: string): Promise<GrnSi
   }
 }
 
-/** The subset of these GRNs that are site receipts; null when it cannot be read. */
 export async function siteReceivedGrnIds(sb: unknown, grnIds: readonly string[]): Promise<Set<string> | null> {
   const ids = [...new Set(grnIds.filter(Boolean))];
   if (ids.length === 0) return new Set();

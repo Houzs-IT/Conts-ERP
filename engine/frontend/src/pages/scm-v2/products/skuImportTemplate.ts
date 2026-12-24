@@ -1,14 +1,3 @@
-// ----------------------------------------------------------------------------
-// skuImportTemplate — a blank sheet for creating SKUs through Import SKUs
-// (2990-0025, Sim: "need have import template for item master create").
-//
-// The import already creates a SKU for a code it does not hold; what a person
-// lacked was a file to start from. Export SKUs is a lean PRICE sheet with no
-// description / model / branding / status, so it was the wrong start for a
-// new item. Sheet 1 is the header row only — the importer reads the first
-// sheet and its first row as headers — so an example row can never be imported
-// by mistake. Sheet 2 says what goes in each column.
-// ----------------------------------------------------------------------------
 import type { SheetData } from 'write-excel-file';
 import { MFG_CATEGORY_LABELS, MFG_PRODUCT_CATEGORIES } from '../../../vendor/shared/product-categories';
 import type { BatchImportResult } from '../../../vendor/scm/lib/mfg-products-queries';
@@ -34,7 +23,6 @@ export function skuTemplateColumns(sofaSizes: string[]): TemplateCol[] {
   ];
 }
 
-/** Conts renovation SKU Master: the headings its importer reads (RenovationImportHint), same order as its Export. */
 export function renovationTemplateColumns(): TemplateCol[] {
   const groups = RENOVATION_GROUPS.map((g) => g.label).join(', ');
   const uoms = UOMS.map((u) => u.code).join(', ');
@@ -48,7 +36,6 @@ export function renovationTemplateColumns(): TemplateCol[] {
   ];
 }
 
-/** The sub-categories a person may write, by group, for the How to fill sheet. */
 function renovationSubRows(): SheetData {
   return RENOVATION_GROUPS.map((g) => [
     { value: g.label, type: String },
@@ -57,7 +44,6 @@ function renovationSubRows(): SheetData {
   ]);
 }
 
-/** Both sheets as write-excel-file matrices — pure, so a test reads them without a workbook. */
 export function skuTemplateSheets(cols: TemplateCol[]): [SheetData, SheetData] {
   const head = (value: string) => ({ value, type: String, fontWeight: 'bold' as const });
   const skus: SheetData = [cols.map((c) => head(c.key))];
@@ -74,7 +60,6 @@ export function skuTemplateSheets(cols: TemplateCol[]): [SheetData, SheetData] {
   return [skus, guide];
 }
 
-/** "2 new SKUs · 3 updated". An API from before the split sends only `upserted`, all of it once read as "updated". */
 export function savedSummary(r: Pick<BatchImportResult, 'upserted' | 'created' | 'unchanged'>): string {
   const created = r.created ?? 0;
   const updated = r.upserted - created;

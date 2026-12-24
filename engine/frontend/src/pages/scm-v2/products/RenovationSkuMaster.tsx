@@ -1,11 +1,3 @@
-/* Renovation SKU Master (Conts, spec 2026-10-09 section 3). Replaces the Houzs
-   furniture-factory grid on the SKU Master tab while CONTS_RENOVATION_CATALOG is
-   on (the Houzs grid stays in Products.tsx, unchanged).
-
-   Group and sub-category chips; every status, so a Built-in SKU waiting for its
-   photo is findable; a thumbnail; the main supplier (the SKU's default PO party).
-   Clicking a row opens the SKU: name, group / sub-category, unit, active, photos,
-   and the suppliers drawer the Houzs page already has. */
 import { useMemo, useState } from 'react';
 import { Plus, Ruler, Search, Settings2, Truck, Upload, X } from 'lucide-react';
 import { Button } from '../../../components/Button';
@@ -67,7 +59,6 @@ export function RenovationSkuMaster({
     onSuccess: () => void notify({ title: status === 'ACTIVE' ? `${r.code} is active.` : `${r.code} is inactive.` }),
     onError: (e) => void notify({ title: 'Status not changed', body: e instanceof Error ? e.message : 'Could not save.', tone: 'error' }),
   });
-  /* Edit and Deactivate on the row itself: behind the row click the owner could not find them (5 Nov 2026). */
   const columns = useMemo(() => [
     ...renovationSkuColumns({ showCost, subLabel, uomPrint }),
     {
@@ -104,9 +95,7 @@ export function RenovationSkuMaster({
             className="w-full rounded-md border border-border bg-surface py-1.5 pl-8 pr-2 text-[13px] outline-none focus:border-primary"
           />
         </label>
-        {/* The table below already counts the rows on a phone. */}
         <span className="text-[12px] text-ink-secondary max-sm:hidden" aria-live="polite">{count}</span>
-        {/* Phone: search, New SKU and a menu share one row, so the list starts higher. */}
         <div className="ml-auto flex flex-wrap items-center gap-2 whitespace-nowrap">
           <Button variant="secondary" className="max-sm:hidden" onClick={() => setSettingsOpen(true)}><Settings2 size={14} strokeWidth={1.75} /> Sub-categories</Button>
           <Button variant="secondary" className="max-sm:hidden" onClick={() => setUnitsOpen(true)}><Ruler size={14} strokeWidth={1.75} /> Units</Button>
@@ -189,7 +178,6 @@ export function RenovationSkuDrawer({ row, onClose, onOpenSuppliers }: { row: Mf
       {
         id: row.id,
         ...(name.trim() !== row.name ? { name: name.trim() } : {}),
-        // A legacy category moves to the group code only when the user changes the pick.
         ...(catChanged ? { category: group as MfgCategory, subCategory: sub } : {}),
         ...(uom !== (row.uom ?? 'UNIT') ? { uom } : {}),
       },

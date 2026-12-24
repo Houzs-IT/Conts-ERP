@@ -1,13 +1,3 @@
-/* One way to show photos and videos everywhere in Beta (owner, 24 Oct 2026): defect cards and tickets, Site & photos,
-   the site measure, the DO and GR tabs. A card shows a fixed 4:3 thumbnail:
-     1 item   one cover
-     2 items  side by side (a before / after pair)
-     3+       one on top, up to three equal tiles under it, "+N" on the last tile
-   A row (MediaStrip) shows equal square tiles in one line, as many as fit, "+N" on the last. A click opens the gallery: arrows, swipe on a
-   phone, Esc to close, videos play with controls, "2 / 5", and a download link. A video is a dark tile with a play
-   mark (its frames are not fetched for a thumbnail: a phone video can be 90 MB). A file that cannot be shown is a
-   plain tile, never a broken-image icon. Files stream through the signed-in API, so each is fetched as a blob. */
-
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactElement, type TouchEvent } from "react";
 import { createPortal } from "react-dom";
 import { ChevronLeft, ChevronRight, Download, FileText, ImageOff, Play, X } from "lucide-react";
@@ -19,17 +9,12 @@ export type MediaKind = "image" | "video" | "file";
 
 export interface MediaItem {
   id: string;
-  /** API path that streams the file. */
   path: string;
   kind: MediaKind;
   name: string;
-  /** "Before", "After", "POD" ... shown on the tile. */
   label?: string | null;
-  /** ISO time, shown in the gallery. */
   at?: string | null;
-  /** A line under the item in the gallery (area, note). */
   caption?: string | null;
-  /** Seconds, when known. */
   duration?: number | null;
 }
 
@@ -38,7 +23,6 @@ export const MEDIA_GAP = 4;
 const TILE_BG = BETA.chip;
 const VIDEO_BG = "#1E2A29";
 
-/* Blob URLs by path, so a photo shown on a card and again in the gallery is fetched once per page. */
 const blobs = new Map<string, Promise<string>>();
 function blobUrl(path: string): Promise<string> {
   let p = blobs.get(path);
@@ -84,7 +68,6 @@ function labelTone(label: string): string {
   return BETA.overlay;
 }
 
-/** One tile filling its box: a photo, a video's play tile, or a plain tile for anything else or a file that failed. */
 export function MediaTile({ item, onClick, overlay, showLabel = true }: { item: MediaItem; onClick?: () => void; overlay?: string | null; showLabel?: boolean }): ReactElement {
   const { url, failed } = useBlob(item.path, item.kind === "image");
   const [broken, setBroken] = useState(false);
@@ -105,7 +88,6 @@ export function MediaTile({ item, onClick, overlay, showLabel = true }: { item: 
       </span>
     );
   } else {
-    // A PDF, or a photo that could not be read: a quiet tile with an icon, never the file name spilling over.
     const Icon = item.kind === "file" ? FileText : ImageOff;
     inner = (
       <span style={{ display: "flex", flexDirection: "column", width: "100%", height: "100%", alignItems: "center", justifyContent: "center", gap: 4, color: BETA.muted, fontSize: 11, fontWeight: 600 }}>
@@ -133,9 +115,6 @@ export function MediaTile({ item, onClick, overlay, showLabel = true }: { item: 
   );
 }
 
-/** The card thumbnail, always the same box (4:3) whatever the count or the photos' shape, each tile cropped to fill:
-    one item covers it; two sit side by side (a before / after pair); three or more put the first on top and up to
-    three equal tiles in a row under it, "+N" on the last. Opens the gallery on a click. */
 export function MediaGrid({ items, label, ratio = "4 / 3", interactive = true }: { items: readonly MediaItem[]; label: string; ratio?: string; interactive?: boolean }): ReactElement | null {
   const [open, setOpen] = useState<number | null>(null);
   if (items.length === 0) return null;
@@ -167,7 +146,6 @@ export function MediaGrid({ items, label, ratio = "4 / 3", interactive = true }:
   );
 }
 
-/** How many tiles of `size` fit across the element, never more than `max`; `max` until it is measured. */
 function useFit(size: number, gap: number, max: number): [(el: HTMLElement | null) => void, number] {
   const [width, setWidth] = useState<number | null>(null);
   const obs = useRef<ResizeObserver | null>(null);
@@ -183,9 +161,6 @@ function useFit(size: number, gap: number, max: number): [(el: HTMLElement | nul
   return [ref, Math.min(max, fit)];
 }
 
-/** One row of equal square tiles, as many as fit (at most `max`), the last one "+N" when more are left: the DO and GR
-    rows and the Site & photos timeline. Every tile is the same size and cropped to fill, so a portrait POD and a
-    landscape room photo sit level. A click opens the gallery at that item. */
 export function MediaStrip({ items, label, size = 72, max = 8 }: { items: readonly MediaItem[]; label: string; size?: number; max?: number }): ReactElement | null {
   const [open, setOpen] = useState<number | null>(null);
   const [ref, fit] = useFit(size, 6, max);
@@ -211,7 +186,6 @@ function when(at: string | null | undefined): string | null {
   return Number.isNaN(Date.parse(at)) ? null : fmtDateTime(at);
 }
 
-/** The gallery: one item large, arrows and swipe between items, Esc closes. */
 export function MediaLightbox({ items, index, onIndex, onClose }: { items: readonly MediaItem[]; index: number; onIndex: (i: number) => void; onClose: () => void }): ReactElement | null {
   const item = items.at(index);
   const n = items.length;
@@ -293,14 +267,11 @@ export function MediaLightbox({ items, index, onIndex, onClose }: { items: reado
   );
 }
 
-/* ---------- Picking files to upload ---------- */
-
 export const MEDIA_ACCEPT = "image/*,video/mp4,video/quicktime,video/webm,.mov,.mp4,.webm,.heic,.heif";
 export const PHOTO_MAX_MB = 15;
 export const VIDEO_MAX_MB = 500;
 export const MEDIA_LIMIT_TEXT = `Photos or videos (MP4, MOV, WebM). Photos up to ${PHOTO_MAX_MB} MB, videos up to ${VIDEO_MAX_MB} MB.`;
 
-/** The type the server is told; some phones leave a video's type blank. */
 export function fileMime(f: File): string {
   const t = (f.type || "").toLowerCase();
   if (t) return t === "image/jpg" ? "image/jpeg" : t;
@@ -308,7 +279,6 @@ export function fileMime(f: File): string {
   return ({ jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", heic: "image/heic", heif: "image/heif", mp4: "video/mp4", mov: "video/quicktime", webm: "video/webm" } as Record<string, string>)[ext] ?? "";
 }
 
-/** Why a file cannot be added, or null. */
 export function mediaRefusal(f: File): string | null {
   const m = fileMime(f);
   const video = /^video\/(mp4|quicktime|webm|3gpp)$/.test(m);
@@ -318,7 +288,6 @@ export function mediaRefusal(f: File): string | null {
   return null;
 }
 
-/** Local previews of files picked but not uploaded yet. */
 export function usePickedPreviews(files: readonly File[]): MediaItem[] {
   const [items, setItems] = useState<MediaItem[]>([]);
   useEffect(() => {
@@ -329,7 +298,6 @@ export function usePickedPreviews(files: readonly File[]): MediaItem[] {
   return items;
 }
 
-/** A tile for a picked file (shown from the device, not the server). */
 export function PickedTile({ item, onRemove }: { item: MediaItem; onRemove?: () => void }): ReactElement {
   return (
     <span style={{ position: "relative", display: "block", width: "100%", height: "100%", borderRadius: MEDIA_RADIUS, overflow: "hidden", background: item.kind === "video" ? VIDEO_BG : TILE_BG }}>
@@ -345,7 +313,6 @@ export function PickedTile({ item, onRemove }: { item: MediaItem; onRemove?: () 
   );
 }
 
-/** "Add photos or videos": a drop box that takes several files at once, the picks as tiles, and the size limits. */
 export function MediaPicker({ files, onChange, label = "Photos or videos", required = false, onError }: {
   files: File[]; onChange: (files: File[]) => void; label?: string; required?: boolean; onError?: (text: string | null) => void;
 }): ReactElement {

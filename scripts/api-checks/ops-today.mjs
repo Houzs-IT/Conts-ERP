@@ -1,10 +1,3 @@
-// Operations > Today (GET /api/operations/day): check-ins and checkouts with the times guests were recorded in and out,
-// the maintenance to watch that day, and the units with nobody staying that night, for today and tomorrow; and who may
-// see it. Runs against a LOCAL app and its LOCAL database only, because it adds test stays, jobs and accounts:
-//
-//   BASE=http://127.0.0.1:8799 DB=postgres://pos_app:local@127.0.0.1:55449/postgres node scripts/api-checks/ops-today.mjs
-//
-// The app must run with the SESSION_SECRET in this folder's .dev.vars. PGlite serves one connection: run nothing else at once.
 import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -46,13 +39,11 @@ const day = (d = 0) => new Date(Date.now() + 8 * 3600e3 + d * 864e5).toISOString
 const T0 = day(0), T1 = day(1);
 const getDay = async (d, who = 'mgmt') => call(who, 'GET', `/api/operations/day?date=${d}`);
 
-/* ---------- setup ---------- */
 const now = new Date().toISOString();
 for (const [id, email, name, role] of Object.values(U)) {
   await sql(`insert into users (id, email, full_name, password_hash, role, must_change_password, created_at, updated_at) values ($1, $2, $3, 'x', $4, 0, $5, $5)
              on conflict (id) do update set is_active = 1, role = excluded.role`, id, email, name, role, now);
 }
-// Six new units of their own (the demo data has three, already booked), across two buildings.
 const homes = await sql(`select p.id as property_id, (select u.owner_id from units u limit 1) as owner_id from properties p order by p.name limit 2`);
 const stamp = Date.now().toString(36).toUpperCase();
 const free = [];
@@ -64,8 +55,6 @@ for (let i = 0; i < 6; i++) {
 }
 const [uA, uB, uC, uD, uE, uF] = free;
 
-// A: checks in today for two nights. B: checks in tomorrow. C: checked in yesterday, leaves today (written directly:
-// the booking form does not take a stay that started yesterday).
 let r = await call('mgmt', 'POST', '/api/reservations', { unitId: uA.id, channel: 'direct', guest: { fullName: 'OT Arrives Today' }, checkIn: T0, checkOut: day(2), guestsCount: 2, grossBookingValue: 40000 });
 check('stay A (in today) made', r.status === 201, r.text); const resA = r.json?.id;
 r = await call('mgmt', 'POST', '/api/reservations', { unitId: uB.id, channel: 'direct', guest: { fullName: 'OT Arrives Tomorrow' }, checkIn: T1, checkOut: day(3), guestsCount: 1, grossBookingValue: 30000 });
@@ -75,7 +64,6 @@ await sql(`insert into reservations (id, unit_id, channel, state, check_in, chec
            values ($1, $2, 'direct', 'checked_in', $3, $4, '15:00', '11:00', 1, 20000, $5, $5)`, resC, uC.id, day(-1), T0, now);
 await sql(`update units set readiness = 'occupied' where id = $1`, uC.id);
 
-// Maintenance: D urgent, E a visit today, F a visit yesterday that nobody finished (overdue).
 r = await call('mgmt', 'POST', '/api/maintenance/issues', { unitId: uD.id, title: 'OT urgent leak', category: 'plumbing', urgency: 'urgent', chargeTo: 'the_conts' });
 check('urgent job made', r.status === 201, r.text); const jobD = r.json?.id;
 r = await call('mgmt', 'POST', '/api/maintenance/issues', { unitId: uE.id, title: 'OT aircon service', category: 'aircon', chargeTo: 'the_conts', assigneeName: 'OT Contractor' });
@@ -87,7 +75,6 @@ check('missed-visit job made', r.status === 201, r.text); const jobF = r.json?.i
 await sql(`insert into maintenance_windows (id, issue_id, starts_at, ends_at, created_at) values ($1, $2, $3, $4, $5)`,
   `ot-w-${Date.now()}`, jobF, `${day(-1)}T10:00:00+08:00`, `${day(-1)}T12:00:00+08:00`, now);
 
-/* ---------- today ---------- */
 r = await getDay(T0);
 check('today loads (management)', r.status === 200, r.text);
 let d = r.json;
@@ -108,7 +95,6 @@ check('visit today listed with its times and assignee', mE?.why === 'visit' && !
 check('job whose visit passed unfinished is overdue', mF?.why === 'overdue', JSON.stringify(mF));
 check('overdue jobs come first', d.maintenance.findIndex(m => m.id === jobF) < d.maintenance.findIndex(m => m.id === jobD));
 
-/* ---------- recording ---------- */
 r = await call('mgmt', 'PATCH', `/api/reservations/${resA}/details`, { checkInTime: '13:30' });
 check('check-in time changed through the reservation', r.status === 200 && r.json?.changed, r.text);
 r = await call('ops', 'PATCH', `/api/reservations/${resA}`, { state: 'checked_in' });
@@ -128,7 +114,6 @@ d = (await getDay(T0)).json;
 const mD2 = d.maintenance.find(m => m.id === jobD);
 check('urgent job closed today shows as done, after the open ones', mD2?.progress === 'done' && d.maintenance.at(-1)?.progress === 'done', JSON.stringify(mD2));
 
-/* ---------- tomorrow ---------- */
 r = await getDay(T1);
 check('tomorrow loads', r.status === 200, r.text);
 d = r.json;
@@ -141,7 +126,6 @@ check('C is available tomorrow night', free1.has(uC.id));
 check("today's visit is not on tomorrow's list", !d.maintenance.some(m => m.id === jobE));
 check("tomorrow's view does not call the job done today a job to watch", !d.maintenance.some(m => m.id === jobD));
 
-/* ---------- who may see it ---------- */
 for (const who of ['hk', 'tech']) {
   r = await getDay(T0, who);
   check(`${U[who][3]} cannot open Today (403)`, r.status === 403, r.text);

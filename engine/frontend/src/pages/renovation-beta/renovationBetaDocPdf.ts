@@ -1,5 +1,3 @@
-/* The DO and GR PDFs on the project's tabs (owner, 7 Nov 2026): each the document its own page prints. */
-
 import { fetchPrintBundle, renderPrintBundle, renoInfoFor } from "../../lib/printDocumentPdf";
 import type { PrintTarget } from "../../lib/printChain";
 import type { SiteDelivery } from "./renovationBetaSiteApi";
@@ -13,7 +11,6 @@ export async function downloadDocPdf(d: ProjectDoc): Promise<void> {
   await renderPrintBundle(target, await fetchPrintBundle(target), "save");
 }
 
-/** What a combined PDF of these documents draws, each with its own renovation details. */
 export function docBundles(list: readonly ProjectDoc[]) {
   return Promise.all(list.map(async (d) => {
     const t = targetOf(d);

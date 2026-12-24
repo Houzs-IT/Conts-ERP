@@ -1,7 +1,3 @@
-// A save must refresh every screen that shows what it moved, and say so when part of it did not land
-// (docs/SAVE-BUG-CLASSES.md, classes "stale screen after a save" and "error swallowed as success").
-// authed-fetch and the notifier are mocked at the module seam; each test drives the real hook and reads which
-// query keys it invalidated.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, test, vi } from 'vitest';

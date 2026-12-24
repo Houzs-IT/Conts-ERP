@@ -1,16 +1,3 @@
-/* The Timeline of a renovation project (owner, 15 Oct 2026): the same card as a service case's timeline.
-   "System" entries are read from the history the project already keeps, nothing is copied:
-     project_activity        created, SO linked / unlinked, customer info, team, key edits, site tasks, handover ...
-     project_flow_log        manual step moves, back to following the data, hold set / cleared
-     project_key_moves       each key pass
-     project_design_records  each Onsite visit
-     project_design_files    each 3D / 2D submission (by version)
-     project_design_notes    3D notes and 2D amendment requests
-     the project's POs, GRs and DOs (the same sets as the Procurement details hub, services/renovation/documents.ts)
-     projects                created (when no activity row says so), handed over, completed (end_date / closed_at)
-   Notes people add by hand live in project_timeline_notes (migration 0118), typed Customer / Design / Supplier /
-   Site / Sales. Newest first. */
-
 import { SCM_SYSTEM_STAFF_ID } from "../../scm/lib/staffCompanyScope";
 import { FLOW_STEP_DEFAULT_LABEL, HOLD_FLAG_LABEL, INTERNAL_TASKS, TASK_CATEGORIES, isFlowStepKey } from "../../scm/shared/renovation-stages";
 import { mediaActivityText } from "./betaMedia";
@@ -23,20 +10,14 @@ export type TimelineCategory = "system" | "production" | "delivery" | TimelineNo
 export const TIMELINE_NOTE_MAX = 2000;
 
 export interface TimelineEntry {
-  /** unique across sources, e.g. "act:12", "note:3" */
   id: string;
-  /** ISO time the entry sorts by */
   at: string;
-  /** true when only the day is known (imported records, records dated another day than they were typed) */
   dateOnly: boolean;
   category: TimelineCategory;
-  /** what happened, short; null for a hand-written note (its text is the headline) */
   title: string | null;
   body: string | null;
   by: string | null;
-  /** the hand-written note's id, for archiving */
   noteId?: number;
-  /** the document it is about, for Beta's link to it */
   doc?: TimelineDoc;
 }
 
@@ -58,7 +39,6 @@ export function cleanTimelineNote(b: Record<string, unknown>): { ok: true; value
   return { ok: true, value: { type: type as TimelineNoteType, note } };
 }
 
-/** Postgres text timestamps come as "2026-10-15T03:04:05Z", "2026-10-15 03:04:05" (UTC) or with an offset. */
 export function isoOf(v: unknown): string | null {
   const s = str(v);
   if (!s) return null;
@@ -69,8 +49,6 @@ export function isoOf(v: unknown): string | null {
 
 const mytDay = (iso: string) => new Date(new Date(iso).getTime() + 8 * 3600e3).toISOString().slice(0, 10);
 
-/** A record with a business date (key moved on, visit done on, submitted on): it sorts at the moment it was
-    typed when that was the same day, otherwise at noon of its date and shows the date only. */
 export function datedAt(day: unknown, recordedAt: unknown): { at: string; dateOnly: boolean } | null {
   const rec = isoOf(recordedAt);
   const d = str(day)?.slice(0, 10) ?? null;
@@ -94,8 +72,6 @@ const sentence = (s: string) => {
   return t.charAt(0).toUpperCase() + t.slice(1);
 };
 
-/** A stored site task code as words: "INTERNAL:pre_reno_delivery" is "Pre-reno works & item delivery",
-    "CAT:CURTAIN" is "Curtain installation", a trade code "MASONRY_TILING" is "Masonry tiling". */
 export function taskCodeLabel(code: string): string {
   const c = code.trim();
   if (/^INTERNAL:/i.test(c)) {
@@ -110,25 +86,20 @@ export function taskCodeLabel(code: string): string {
   return sentence(c.replace(/_/g, " "));
 }
 
-/* A code is "INTERNAL:x" / "CAT:X", or a lower-case snake_case word (site_measure). Words that touch "@", "/" or "."
-   are left alone, so an e-mail address or a file key is never rewritten. */
 const TASK_CODE = /(?<![\w@./-])(?:INTERNAL|CAT):[A-Za-z0-9_]+(?![\w@/-])/g;
 const SNAKE = /(?<![\w@./-])[a-z][a-z0-9]*(?:_[a-z0-9]+)+(?![\w@/-])/g;
 
-/** Text as people read it: stored codes become words (owner, 24 Oct 2026: the Timeline showed "INTERNAL:pre_reno_delivery"). */
 export function plainWords(text: string | null): string | null {
   if (text == null) return null;
   return text.replace(TASK_CODE, (m) => taskCodeLabel(m)).replace(SNAKE, (m) => m.replace(/_/g, " "));
 }
 
-/** An entry with its title and text in words. */
 export function plainEntry<T extends { title: string | null; body: string | null }>(e: T): T {
   return { ...e, title: e.title == null ? null : plainWords(e.title), body: plainWords(e.body) };
 }
 const HOLD_LABEL: Readonly<Record<string, string | undefined>> = HOLD_FLAG_LABEL;
 const TEAM: Record<string, string> = { sales_changed: "Sales person", designer_changed: "Designer", reno_pic_changed: "Project PIC" };
 
-/** One project_activity row as words. */
 export function activityText(a: Row): { title: string; body: string | null } {
   const action = String(a.action ?? "");
   const from = str(a.from_value);
@@ -156,7 +127,6 @@ export function activityText(a: Row): { title: string; body: string | null } {
     case "archived": return { title: "Project archived", body: null };
     case "restored": return { title: "Project restored", body: null };
     case "note": return { title: "Note", body: note };
-    /* The importer writes from_value 'notion' as its source, not a value that changed ("notion to -" on screen). */
     case "notion_import": return { title: "Data import", body: note };
     case "beta_defect_reported": return { title: "Defect reported", body: [to, note].filter(Boolean).join(" · ") || null };
     case "beta_defect_fixed": return { title: "Defect fixed, waiting for check", body: to };
@@ -192,7 +162,6 @@ export function activityText(a: Row): { title: string; body: string | null } {
   return { title: humanize(action.replace(/^beta_/, "")), body: parts.length ? parts.join(" · ") : null };
 }
 
-/** One project_flow_log row as words. */
 export function flowLogText(l: Row, labels: Record<string, string>): { title: string; body: string | null } {
   const reason = str(l.reason);
   switch (String(l.kind)) {
@@ -204,7 +173,6 @@ export function flowLogText(l: Row, labels: Record<string, string>): { title: st
   }
 }
 
-/** Newest first; a tie keeps the later-made row first. */
 export function sortTimeline(entries: TimelineEntry[]): TimelineEntry[] {
   return [...entries].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
 }
@@ -216,7 +184,6 @@ async function all(db: Db, sql: string, ...args: unknown[]): Promise<Row[]> {
 }
 
 let notesTableKnown = false;
-/** The timeline notes table is in this database. A table never disappears once in, so a true answer is kept for the isolate's life. */
 export async function timelineNotesReady(db: Db): Promise<boolean> {
   if (notesTableKnown) return true;
   const r = await db.prepare(`SELECT to_regclass('public.project_timeline_notes') IS NOT NULL AS ready`).bind().first<{ ready: boolean }>();
@@ -224,7 +191,6 @@ export async function timelineNotesReady(db: Db): Promise<boolean> {
   return notesTableKnown;
 }
 
-/** Every entry of one project. `docsReady`: migration 0116 is applied (the project's POs / DOs carry project_id). */
 export async function readProjectTimeline(db: Db, projectId: number, companyId: number, opts: { docsReady: boolean; notesReady: boolean }): Promise<TimelineEntry[]> {
   const out: TimelineEntry[] = [];
   const push = (e: Omit<TimelineEntry, "at" | "dateOnly"> & { when: { at: string; dateOnly: boolean } | null }) => {
@@ -288,7 +254,6 @@ export async function readProjectTimeline(db: Db, projectId: number, companyId: 
     sys("project:created", when ? { at: when, dateOnly: false } : null, { title: "Project created", body: null }, null);
   }
   if (!handoverLogged && project?.handed_over_at) sys("project:handover", { at: String(project.handed_over_at), dateOnly: false }, { title: "Handed over", body: null }, null);
-  /* Completed = the project reached Closed: its end_date (filled by the engine since migration 0117), else closed_at. */
   if (project && (project.end_date || project.closed_at)) {
     sys("project:closed", datedAt(project.end_date, project.closed_at), { title: "Project completed", body: null }, null);
   }
@@ -328,10 +293,8 @@ export async function readProjectTimeline(db: Db, projectId: number, companyId: 
   return sortTimeline(out);
 }
 
-/* The shared SCM login stamps its one system staff row on every document: that is the app, not a person who did it. */
 const STAFF_NAME = `CASE WHEN st.id <> '${SCM_SYSTEM_STAFF_ID}' THEN st.name END`;
 
-/** The project's POs, GRs and DOs, one row each: kind, id, number, created_at, a short detail and who made it. */
 async function readDocEvents(db: Db, projectId: number, companyId: number): Promise<Row[]> {
   const q = projectDocSql(
     `SELECT 'po' AS kind, po.id::text AS id, po.po_number AS no, ${TS("po.created_at")} AS created_at,

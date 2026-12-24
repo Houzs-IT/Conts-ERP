@@ -1,14 +1,3 @@
-/* deriveHeaderBrandingFromLines — the brand a NEW sales order's header is
-   stamped with at create.
-
-   The defect this pins (measured on production 2026-09-14, backfill plan run
-   34829253673): HC-SO-2609-065, -071 and -072 were created in the ERP with a
-   NULL header while the SO list shows them as ZANOTTI. Their representative
-   line is a sofa whose SKU carries no branding, and the create stamp read ONLY
-   the SKU — while the list's label rule reads the company's house sofa brand
-   for every sofa (owner 2026-08-18,「houzs sofa=zanotti」). So each new such order
-   re-opened the gap the header backfill closes, and could not be found by the
-   Branding filter. */
 import { describe, expect, it } from 'vitest';
 import { deriveHeaderBrandingFromLines } from './derive-line-branding';
 

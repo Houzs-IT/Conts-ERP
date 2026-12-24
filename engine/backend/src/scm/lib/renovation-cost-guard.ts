@@ -12,7 +12,6 @@ function isLine(v: Record<string, unknown>): boolean {
   return typeof v.kind === 'string' && LINE_KINDS.has(v.kind) && 'unitCostSen' in v;
 }
 
-/** A copy with every document line's unitCostSen at 0 and supplierId at null, at any depth. */
 export function stripLineCosts<T>(value: T): T {
   if (Array.isArray(value)) return value.map((v: unknown) => stripLineCosts(v)) as T;
   if (value === null || typeof value !== 'object' || value instanceof Date) return value;
@@ -27,10 +26,8 @@ export function stripLineCosts<T>(value: T): T {
 
 interface Kept { unitCostSen: number; supplierId: string | null }
 
-/** A line of the document as it stood before this save, for matching lines the editor sent under new ids. */
 export interface PreviousLine { itemCode: string | null; unitCostSen: number; supplierId: string | null }
 
-/** The previous document's lines, in order, from any answer that carries sections (a quotation, VO or template read). */
 export function previousLines(doc: unknown): PreviousLine[] {
   const out: PreviousLine[] = [];
   const walk = (v: unknown): void => {

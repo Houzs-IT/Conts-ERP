@@ -1,10 +1,3 @@
-/* Sales order detail, the renovation payment schedule (owner, 1 Nov 2026: "payment 不是应该会直接有 4 个了吗？这样才会
-   对标到 project 那边"). The contract's instalments (GET /renovation/sales-orders/:docNo/billing) with what has been
-   received against each, filled the way the project's payments strip fills them (services/renovation/beta.ts
-   paymentsOf): money on a bill counts for that instalment, money recorded on the order fills the rest in order.
-   Only money finance has confirmed is paid (chew, 21 Nov 2026; SOP 4.2): what is recorded but not confirmed yet fills
-   the instalments the same way as "waiting for finance", so the salesperson still sees it.
-   Conts only: an order with no instalment schedule shows nothing and Add Payment keeps the balance default. */
 import { useState, type ReactElement } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -21,33 +14,24 @@ import { serviceNotify } from "../../vendor/scm/lib/dialog-service";
 interface BillingInstalment {
   id: string; seq: number; label: string; pctBp: number; amountSen: number; isNext?: boolean;
   description?: string; stageCode?: string | null; trigger?: Instalment["trigger"];
-  /** Invoiced by AutoCount before go-live: its share of that invoicing, and what was paid on it there (chew, 23 Nov 2026). */
   billedBeforeGoLive?: boolean; beforeGoLiveSen?: number; paidBeforeGoLiveSen?: number;
   bill: {
     kind: "INVOICE" | "CREDIT_NOTE" | "ZERO"; amountSen: number;
-    /** Confirmed money taken on the invoice itself; waitingSen: taken on it, not confirmed yet. */
     paidSen: number; waitingSen?: number;
     salesInvoiceId?: string | null; invoiceNumber?: string | null; noteNumber?: string | null;
   } | null;
 }
 export interface BillingView {
-  /** Confirmed money, on the order and its invoices. */
   receivedSen: number;
-  /** Confirmed / not yet confirmed money recorded on the order itself. */
   orderPaidSen?: number; orderWaitingSen?: number;
-  /** Paid in AutoCount before go-live (inside receivedSen); the order payments before go-live it already holds; and
-      the order money left to fill the instalments (orderPaidSen less those). */
   paidBeforeGoLiveSen?: number; orderPaidBeforeGoLiveSen?: number; orderPoolSen?: number;
-  /** Money recorded, order and invoices, finance has not confirmed yet. */
   waitingSen?: number;
   revisedContractSen: number; instalments: BillingInstalment[];
 }
 
 export interface SoInstalmentRow {
   seq: number; label: string; pctBp: number; amountSen: number; paidSen: number; slot?: boolean;
-  /** Recorded for this instalment, waiting for finance to confirm it (never in paidSen). */
   waitingSen?: number;
-  /** Invoiced by AutoCount before go-live (never billed here); paidBeforeGoLive: paid in full there. */
   beforeGoLive?: boolean; paidBeforeGoLive?: boolean;
   partBeforeGoLiveSen?: number;
   id?: string; billable?: boolean; document?: { number: string; invoiceId: string | null };
@@ -59,7 +43,6 @@ export function useSoInstalments(docNo: string | null, enabled: boolean) {
     queryFn: () => authedFetch<BillingView>(`/renovation/sales-orders/${encodeURIComponent(docNo ?? "")}/billing`),
     enabled: enabled && !!docNo,
     staleTime: 60_000,
-    /* One failed read left the payment cards and Bill missing until the page was reopened. */
     retry: 2,
   });
 }
@@ -72,8 +55,6 @@ export function useSoInstalments(docNo: string | null, enabled: boolean) {
     still read "waiting for finance"). */
 export function instalmentRows(view: BillingView | undefined, autocountReceivedSen = 0): SoInstalmentRow[] {
   if (!view || view.instalments.length === 0) return [];
-  /* What AutoCount collected beyond the instalments its invoicing covers (all of it on a contract AutoCount never
-     invoiced: chew, 30 Nov 2026, ASTRUM R-16-22) fills the instalments in order, as money on the order does. */
   /* Every instalment's own share of it is held there, the one AutoCount invoiced only part of too (its partPaidSen
      below): leaving that out counted it twice, once on its instalment and again from the pool on the next (finance,
      9 Dec 2026: TC-SO-2610-012's 3rd payment read "RM 1,575.00 paid" with nothing paid on it). */
@@ -116,8 +97,6 @@ export function instalmentRows(view: BillingView | undefined, autocountReceivedS
 
 const ORD = ["1st", "2nd", "3rd", "4th"];
 
-/** An order with no instalment schedule: four payments, each filled by one recorded payment, oldest first, more when
-    more are recorded. The same strip the project's payments card shows (services/renovation/beta.ts paymentsOf). */
 export function paymentSlots(payments: readonly { amount_sen: number; paid_at?: string | null; created_at?: string }[]): SoInstalmentRow[] {
   const paid = payments.filter((p) => (p.amount_sen || 0) > 0)
     .sort((a, b) => String(a.paid_at ?? a.created_at ?? "").localeCompare(String(b.paid_at ?? b.created_at ?? "")));
@@ -126,7 +105,6 @@ export function paymentSlots(payments: readonly { amount_sen: number; paid_at?: 
   }));
 }
 
-/** What the next payment should collect once `paidSen` is on the order: the first instalment's unpaid remainder. */
 export function nextInstalmentSen(rows: readonly SoInstalmentRow[], paidSen: number): number {
   let left = paidSen;
   for (const r of rows) {
@@ -137,12 +115,10 @@ export function nextInstalmentSen(rows: readonly SoInstalmentRow[], paidSen: num
   return 0;
 }
 
-/** What is left to collect on an instalment: money over on an earlier one has already come off (owner, 4 Nov 2026). */
 export const toCollectSen = (r: Pick<SoInstalmentRow, "amountSen" | "paidSen">): number => Math.max(0, r.amountSen - r.paidSen);
 
 export function SoInstalments({ rows, money, onBill, onPrintInvoice }: {
   rows: readonly SoInstalmentRow[]; money: (sen: number) => string; onBill?: (id: string) => void;
-  /** Print the instalment's invoice from here (a salesperson may not open the invoice page). */
   onPrintInvoice?: (invoiceId: string) => void;
 }): ReactElement | null {
   if (rows.length === 0) return null;
@@ -198,7 +174,6 @@ const CUSTOM_TERM_VALUE = "custom";
 
 export function PaymentTermPicker({ rows, onChange, canCustomise, totalSen, brandId, isDisabled }: {
   rows: Instalment[]; onChange: (rows: Instalment[]) => void; canCustomise: boolean; totalSen: number;
-  /** The project's brand: its terms are offered. Null while it is not known: every brand's are. */
   brandId: number | null; isDisabled?: boolean;
 }): ReactElement {
   const terms = useTerms();
@@ -237,7 +212,6 @@ export function SoInstalmentsEdit({ docNo, view, totalSen, brandId, canCustomise
       const saved = await saveSoInstalments(docNo, rows);
       await queryClient.invalidateQueries({ queryKey: ["renovation-so-billing", docNo] });
       onClose();
-      /* Its terms were what it still needed: the order is now its project's contract, or the page says why not. */
       refreshAfterContract(queryClient, saved.contract);
       const left = contractNotice(docNo, saved.contract);
       if (left) void serviceNotify(left);

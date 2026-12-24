@@ -7,8 +7,6 @@ import { cleanDeadline, nextCheckIn } from '../../../src/lib/cleanOverdue';
 
 const CLEAN_KINDS = ['turnover', 'deep_clean', 'light_clean'];
 
-/** GET /api/operations/today?date= — every open job for the day (cleaning, inspection, maintenance), riskiest first.
- *  Work that is already overdue from earlier days stays on the list until it is done. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -29,7 +27,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     LEFT JOIN users a ON a.id = t.assignee_id LEFT JOIN cleaners cl ON cl.id = t.cleaner_id
     WHERE t.state != 'resolved' AND ${day} <= ?`, date);
 
-  // Stays leaving that day with no clean planned: the turnover gap the roster cannot show.
   const gap = await one<{ n: number }>(env, `
     SELECT COUNT(*)::int AS n FROM reservations r
     WHERE r.check_out = ? AND r.state NOT IN ('cancelled','no_show','inquiry') AND r.channel != 'maintenance_block'
@@ -56,7 +53,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
 
   const rows = [
     ...tasks.map(t => {
-      // A cleaning job's deadline is the one overdue rule's (src/lib/cleanOverdue.ts), not its due time (the checkout) or a stored state.
       const sla = CLEAN_KINDS.includes(t.kind)
         ? slaFor(t.state === 'overdue' ? 'open' : t.state, new Date(cleanDeadline(t.day, nextCheckIn({ day: t.day, reservationTime: t.stay_time, taskNextGuestAt: t.next_guest_at, standard: stdIn }))).toISOString())
         : slaFor(t.state, t.due_at);

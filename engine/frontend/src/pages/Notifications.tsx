@@ -5,26 +5,9 @@ import { relativeTime } from "../lib/utils";
 import { useNotifications, type NotificationItem } from "../hooks/useNotifications";
 import { Avatar } from "../components/Avatar";
 
-/**
- * Notifications page. The mobile Inbox tab and the desktop bell's "view
- * all" both land here. Renders the shared NotificationsProvider feed (the
- * same activity rows the bell popover shows) as a full-screen list, so
- * tapping Inbox opens a real screen instead of a 404.
- *
- * Each row links to its project, mirroring the bell popover.
- *
- * NO LONGER DISPLAY-ONLY. "Mark all read" existed only on the phone
- * (MobileInbox), so the same feed could be cleared from a handset and not from
- * a desk — the desktop page carried Reload and no write at all. The action is
- * the SHARED `markAllRead` on the notifications provider, not a second copy of
- * the mobile loop.
- */
 export function Notifications() {
   const { feed, totalUnread, loadFailed, reload, markAllRead } = useNotifications();
   const [marking, setMarking] = useState(false);
-  /* The shared action reports how many projects refused instead of swallowing
-     them; this is the surface that renders it. Silence here would be the exact
-     bug the mobile version had. */
   const [markError, setMarkError] = useState<string | null>(null);
 
   const onMarkAll = async () => {
@@ -68,8 +51,6 @@ export function Notifications() {
           </div>
         </div>
         <div className="flex items-center gap-2">
-          {/* Desktop parity with the mobile Inbox pill. Disabled — never hidden
-              — at zero unread, so the capability stays discoverable. */}
           <button
             type="button"
             onClick={() => void onMarkAll()}
@@ -97,12 +78,6 @@ export function Notifications() {
       )}
 
       {feed.length === 0 && loadFailed ? (
-        /* An empty feed we FAILED to load is NOT an empty feed. Telling someone
-           they're caught up when we never got an answer is the most misleading
-           thing this screen can say — it's the one people read to decide whether
-           anything needs them. Mirror the mobile inbox, which already keeps
-           these two states apart (see MobileInbox.tsx + useNotifications
-           loadFailed). */
         <div className="rounded-lg border border-err/30 bg-err/5 px-4 py-12 text-center shadow-stone">
           <p className="text-[12.5px] font-semibold text-ink">
             We couldn't load your notifications.
@@ -168,7 +143,6 @@ export function Notifications() {
   );
 }
 
-/** One-line summary of an activity row. Mirrors the bell popover copy. */
 function renderActivityLine(a: NotificationItem): string {
   const who = a.user_name ? `${a.user_name}: ` : "";
   switch (a.action) {

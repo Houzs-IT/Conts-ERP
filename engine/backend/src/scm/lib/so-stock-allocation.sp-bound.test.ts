@@ -1,13 +1,3 @@
-/* SPECIAL-ORDER MATTRESSES FOLLOW HARD BINDING (owner, 2026-08-29):
- * "如果是specialorder的话 也是像bedframe这样指定的 hard binding的". The book
- * marks them with an (SP) suffix; a made-to-size mattress cannot be served
- * from the standard pool. Standard mattresses stay pooled — the 2026-08-10
- * ruling that mattresses walk the normal MRP path is unchanged for them.
- *
- * The first test FAILS pre-fix (an (SP) mattress with its own received PO and
- * no pooled stock stayed PENDING); the second pins that a STANDARD mattress
- * did not silently join bound mode.
- */
 import { describe, expect, test } from 'vitest';
 import { recomputeSoStockAllocation } from './so-stock-allocation';
 
@@ -99,9 +89,6 @@ describe('special-order mattresses under hard binding', () => {
   });
 
   test('a STANDARD mattress did not join bound mode — no stock means PENDING even with a received PO', async () => {
-    /* The 2026-08-10 ruling stands for standard sizes: mattresses pool. A
-       received dedication without pooled stock must NOT light a standard
-       mattress, or common stock stops being common. */
     const sb = world('AKEMI BULWARK MATT (K)', [{ qty: 1, received_qty: 1 }]);
     const res = await recomputeSoStockAllocation(sb);
     expect(res.ok).toBe(true);

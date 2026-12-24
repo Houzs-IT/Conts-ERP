@@ -1,15 +1,3 @@
-/** Fill rows into one sheet of an Excel 97-2003 (.xls, BIFF8) workbook stream, changing nothing else: every other
- *  sheet, the header rows, colours, fonts, column widths, merged cells, dropdowns and names stay byte for byte as the
- *  template has them (chew, 8 Dec 2026: the bank's bulk payment file must be exactly the bank's own file).
- *  Libraries that write .xls (SheetJS community) drop the formatting, so this edits the records instead:
- *  - the sheet's cell table is rebuilt: rows above `firstRow` kept as they were, the given rows written from `firstRow`
- *    on, each cell in the format of the template's first data row,
- *    and formatted empty cells below the data kept as formatted empty cells;
- *  - new text goes on the end of the shared string table (SST), in CONTINUE records;
- *  - the formats the written cells use lose Excel's quote-prefix flag (see step 6);
- *  - the sheet offsets in BOUNDSHEET, and the absolute offsets in each sheet's INDEX, follow the shifted bytes.
- *  No imports, so node --test can run it. The workbook stream goes in and out of the .xls container with SheetJS CFB. */
-
 type Rec = { type: number; data: Uint8Array };
 export type Cell = string | number | null | undefined;
 
@@ -43,7 +31,6 @@ function join(rs: Rec[]): Uint8Array {
 }
 const rec = (type: number, bytes: number[] | Uint8Array): Rec => ({ type, data: bytes instanceof Uint8Array ? bytes : Uint8Array.from(bytes) });
 
-/** A string as the SST keeps it: 16-bit length, a flag byte (0: one byte a character, 1: UTF-16), the characters. */
 function sstString(s: string): Uint8Array {
   const wide = [...s].some(ch => ch.charCodeAt(0) > 255);
   const out = new Uint8Array(3 + s.length * (wide ? 2 : 1));
@@ -52,7 +39,6 @@ function sstString(s: string): Uint8Array {
   return out;
 }
 
-/** The row a cell record is on, and the format (XF) of each of its columns. */
 function cellsOf(r: Rec): { row: number; cols: [number, number][] } {
   const d = r.data, row = u16(d, 0);
   if (r.type === MULBLANK) {
@@ -70,10 +56,8 @@ function cellsOf(r: Rec): { row: number; cols: [number, number][] } {
 
 export interface FillOptions { sheet: string; firstRow: number; rows: Cell[][] }
 
-/** The workbook stream with `rows` written into `sheet` from `firstRow` (0-based: 2 is Excel's row 3). */
 export function fillSheet(stream: Uint8Array, { sheet, firstRow, rows }: FillOptions): Uint8Array {
   const all = parse(stream);
-  // Substreams: the globals, then one per sheet, each from its BOF to its EOF.
   const subs: Rec[][] = [];
   let cur: Rec[] | null = null;
   for (const r of all) {
@@ -96,7 +80,6 @@ export function fillSheet(stream: Uint8Array, { sheet, firstRow, rows }: FillOpt
   const subOf = bounds.map(b => sheetsAt.indexOf(u32(b.data, 0)) + 1);
   const data = subs[subOf[target]];
 
-  // 1. New text on the end of the SST.
   const sstAt = globals.findIndex(r => r.type === SST);
   if (sstAt < 0) throw new Error('The template has no shared string table.');
   let sstEnd = sstAt + 1;
@@ -112,7 +95,6 @@ export function fillSheet(stream: Uint8Array, { sheet, firstRow, rows }: FillOpt
     return n;
   };
 
-  // 2. The sheet's cell table: what is there now.
   const isTable = (t: number) => t === ROW || t === DBCELL || CELLS.has(t) || t === STRING || t === SHRFMLA || t === ARRAY || t === TABLE;
   const start = data.findIndex(r => isTable(r.type));
   let end = data.length - 1;
@@ -133,7 +115,6 @@ export function fillSheet(stream: Uint8Array, { sheet, firstRow, rows }: FillOpt
       const { row, cols } = cellsOf(r);
       if (row < firstRow) {
         keptCells.push(r);
-        // A formula's cached text, and a shared formula or array it starts, go with it.
         while (i + 1 < table.length && [STRING, SHRFMLA, ARRAY, TABLE].includes(table[i + 1].type)) keptCells.push(table[++i]);
       } else {
         for (const [c, f] of cols) xf.set(`${row}:${c}`, f);
@@ -143,11 +124,8 @@ export function fillSheet(stream: Uint8Array, { sheet, firstRow, rows }: FillOpt
     }
   }
 
-  // 3. The new rows, in the template's format; the template's formatted rows below them stay formatted and empty.
   const width = Math.max(0, ...rows.map(r => r.length));
   const lastRow = Math.max(lastTemplateRow, firstRow + rows.length - 1);
-  // Every written row takes the first data row's format, so the lines look alike even where the template's rows
-  // differ (leftovers of pasting); a formatted empty row below the data keeps its own.
   const xfAt = (row: number, c: number, filled: boolean) => (filled ? xf.get(`${firstRow}:${c}`) : undefined) ?? xf.get(`${row}:${c}`) ?? xf.get(`${firstRow}:${c}`) ?? 15;
   const newRows: Rec[] = [], newCells: Rec[] = [], usedXf = new Set<number>();
   for (let row = firstRow; row <= lastRow; row++) {
@@ -170,19 +148,15 @@ export function fillSheet(stream: Uint8Array, { sheet, firstRow, rows }: FillOpt
         newCells.push(rec(BLANK, d));
       }
     }
-    // The row's own record: the template's for that row, else its first data row's, else a plain one.
     const like = rowRec.get(row) ?? rowRec.get(firstRow);
     const d = like ? like.data.slice() : Uint8Array.from([0, 0, 0, 0, 0, 0, 0xff, 0, 0, 0, 0, 0, 0, 1, 0x0f, 0]);
     put16(d, 0, row); put16(d, 2, cols[0]); put16(d, 4, cols[cols.length - 1] + 1);
     newRows.push(rec(ROW, d));
   }
 
-  // A template row formatted as a whole row (no cells of its own) keeps its row record, so it keeps its shading.
   const written = new Set(newRows.map(r => u16(r.data, 0)));
   for (const [row, r] of rowRec) if (row >= firstRow && !written.has(row)) newRows.push(r);
 
-  // 4. The sheet again: the cell table replaced (rows, then cells, row by row), DIMENSIONS covering it, no INDEX
-  //    (Excel rebuilds it; its offsets would be stale).
   const allRows = [...keptRows, ...newRows].sort((a, b) => u16(a.data, 0) - u16(b.data, 0));
   const allCells = [...keptCells, ...newCells];
   const before = start < 0 ? data.slice(0, -1) : data.slice(0, start);
@@ -196,8 +170,6 @@ export function fillSheet(stream: Uint8Array, { sheet, firstRow, rows }: FillOpt
     return rec(DIMENSIONS, d);
   });
 
-  // 5. The SST with its new strings in new CONTINUE records (whole strings only, so no string is split), and its
-  //    counts updated. EXTSST, Excel's lookup aid for the old strings, still points at them correctly.
   const head = sst.slice(); put32(head, 0, total); put32(head, 4, unique);
   const cont: Rec[] = [];
   let buf: number[] = [];
@@ -208,7 +180,6 @@ export function fillSheet(stream: Uint8Array, { sheet, firstRow, rows }: FillOpt
   if (buf.length) cont.push(rec(CONTINUE, buf));
   const globalsOut = [...globals.slice(0, sstAt), rec(SST, head), ...globals.slice(sstAt + 1, sstEnd), ...cont, ...globals.slice(sstEnd)];
 
-  // 6. Offsets: every sheet's BOF position in BOUNDSHEET, and each other sheet's INDEX moved by the same amount.
   const sheetsOut = subs.slice(1).map((s, i) => (i + 1 === subOf[target] ? sheetOut : s));
   const newAt: number[] = [];
   { let o = size(globalsOut); for (const s of sheetsOut) { newAt.push(o); o += size(s); } }
@@ -222,9 +193,6 @@ export function fillSheet(stream: Uint8Array, { sheet, firstRow, rows }: FillOpt
       return rec(INDEX, d);
     });
   }
-  /* The bank's template marks its account-number column with the quote prefix, so Excel showed every account as
-     'D7619496647 (finance, 9 Dec 2026: it may upset the bank's upload). The value is text either way: the prefix
-     only tells Excel to keep a number-looking entry as text, so it comes off the formats the written cells use. */
   let xfIndex = -1;
   const out = globalsOut.map(r => {
     if (r.type === XF) {

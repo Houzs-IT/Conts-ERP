@@ -4,10 +4,6 @@ import { filterDoList, type DoListParams } from './do-list-read';
 import { filterSiList, type SiListFilters } from './si-list-read';
 import { filterPoList, type PoListFilters } from './po-list-read';
 
-// Owner 2026-09-25: every search finds a record by its SO's reference number.
-// DO / SI copies of the ref are often empty and POs carry none, so the lists
-// match the SO link (so_doc_no / PO id) resolved from the SO's own ref.
-
 const ctx = { get: (k: string) => (k === 'companyId' ? 1 : undefined) } as { get(key: string): unknown };
 
 function recorder() {
@@ -66,7 +62,6 @@ describe('list searches match the SO link resolved from the SO reference', () =>
   });
 });
 
-/** A fake PostgREST client: each (table, filter column) answers from `rows`. */
 function fakeSb(rows: Record<string, Record<string, unknown>[]>) {
   const log: string[] = [];
   const sb = {

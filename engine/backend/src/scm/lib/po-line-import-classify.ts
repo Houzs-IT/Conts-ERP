@@ -1,8 +1,3 @@
-/* PO line import — the decisions, with no database in them.
- *
- * routes/po-line-import.ts reads the rows this needs and hands them over; every
- * rule about what a row MEANS lives here so it can be tested row by row. The
- * columns and the parsing are the shared module's (po-line-import.ts, mirrored in the frontend). */
 import {
   PO_LINE_IMPORT_FIELDS,
   PO_LINE_IMPORT_MAX_LINE_CHANGES,
@@ -28,9 +23,6 @@ import {
 import { poLineDescription2 } from './po-line-description2';
 import { UUID_RE } from './doc-ref';
 
-/** What the exported file showed for a LINE field: Item Description 2 is the
- *  variant summary, else the stored text (po-line-description2.ts); every other
- *  line field is its stored column. */
 const lineFieldNow = (field: PoLineImportField, line: ImportLineRow): string | null =>
   field === 'description2'
     ? storedImportValue(field, poLineDescription2(line.item_group as string | null, line.variants, line.description2 as string | null))
@@ -38,14 +30,12 @@ const lineFieldNow = (field: PoLineImportField, line: ImportLineRow): string | n
 
 export { UUID_RE };
 
-/** A purchase_order_items row as the importer reads it. */
 export type ImportLineRow = {
   id: string;
   purchase_order_id: string;
   item_code: string | null;
 } & Record<string, unknown>;
 
-/** A purchase_orders row as the importer reads it. */
 export type ImportPoRow = {
   id: string;
   po_number: string;
@@ -54,21 +44,13 @@ export type ImportPoRow = {
 } & Record<string, unknown>;
 
 export type ImportWorld = {
-  /** Lines found IN the active company, by id. */
   lines: Map<string, ImportLineRow>;
-  /** Line ids that exist but belong to another company. */
   otherCompanyLineIds: Set<string>;
   pos: Map<string, ImportPoRow>;
-  /** The downstream-lock refusal per PO (a live Goods Receipt), or null when open. */
   poLocks: Map<string, string | null>;
-  /** Every line of each touched PO: the cascade overwrites all of them. */
   poLines: Map<string, ImportLineRow[]>;
 };
 
-/* The number staff see. A revised PO prints as <po_number>_R<revision-1>
-   (vendor/scm/lib/po-status.ts poDisplayNumber), and the grid's Doc No column is
-   AutoCount's number when the PO is linked (owner 2026-09-15), so an export may
-   carry any of the three. */
 const docNoMatches = (fileDocNo: string, po: ImportPoRow): boolean => {
   const f = fileDocNo.trim().toUpperCase();
   const ac = String(po.linked_ac_docno ?? '').trim().toUpperCase();
@@ -79,7 +61,6 @@ const docNoMatches = (fileDocNo: string, po: ImportPoRow): boolean => {
   return rev > 1 && f === `${base}_R${rev - 1}`;
 };
 
-/** Why a PO refuses edits to its lines, in the same order the PO screen decides it. */
 export function poEditRefusal(po: ImportPoRow, lock: string | null): { code: PoLineImportRejectCode; reason: string } | null {
   const s = String(po.status ?? '').toUpperCase();
   if (s === 'CANCELLED') return { code: 'po_cancelled', reason: `${po.po_number} is cancelled.` };
@@ -99,7 +80,6 @@ export function classifyPoLineImport(rows: PoLineImportRow[], world: ImportWorld
   const results: PoLineImportRowResult[] = [];
   const lineChanges: PoLineImportLineChange[] = [];
   const seen = new Set<string>();
-  /* poId -> field -> what every row of that PO says */
   const agg = new Map<string, Map<PoLineImportField, PoEntry[]>>();
   const pushAgg = (poId: string, field: PoLineImportField, e: PoEntry) => {
     let byField = agg.get(poId);
@@ -147,9 +127,6 @@ export function classifyPoLineImport(rows: PoLineImportRow[], world: ImportWorld
       if (!isPoLineImportField(field)) continue;
       const spec = poLineImportSpec(field);
       const parsed = parseImportValue(field, row.values[field] as PoLineImportCell);
-      /* An estimate date's cell is exported as the LINE's value, else the PO
-         header's (po-line-export-columns.ts poEstimateDeliveryDates); read it back
-         the same way, or an untouched file would look edited. */
       const current = spec.level === 'po'
         ? storedImportValue(field, line[spec.column]) ?? storedImportValue(field, po[spec.column])
         : lineFieldNow(field, line);
@@ -164,8 +141,6 @@ export function classifyPoLineImport(rows: PoLineImportRow[], world: ImportWorld
         changes.push({ field, old: current, new: parsed.value });
       }
     }
-    /* A rejected row still speaks for its PO's estimate dates, so a bad date on
-       one row cannot let a different date on another row through unchallenged. */
     for (const [field, e] of poLevel) pushAgg(po.id, field, e);
 
     if (invalid.length > 0) { reject('invalid_value', invalid.join('; '), itemCode); continue; }
@@ -230,7 +205,6 @@ export function classifyPoLineImport(rows: PoLineImportRow[], world: ImportWorld
   };
 }
 
-/** Shape-check a preview request. The file is parsed in the browser; every value is re-parsed here. */
 export function parsePreviewBody(body: unknown): { ok: true; rows: PoLineImportRow[] } | { ok: false; error: string; message: string } {
   const b = (body ?? {}) as { rows?: unknown };
   if (!Array.isArray(b.rows) || b.rows.length === 0) return { ok: false, error: 'no_rows', message: 'The file has no rows to import.' };
@@ -256,7 +230,6 @@ export function parsePreviewBody(body: unknown): { ok: true; rows: PoLineImportR
   return { ok: true, rows };
 }
 
-/** Shape-check an apply request: only import fields, each at its own level, each value a valid stored shape. */
 export function parseApplyBody(body: unknown): { ok: true; req: PoLineImportApplyBody } | { ok: false; error: string; message: string } {
   const b = (body ?? {}) as { lineChanges?: unknown; poChanges?: unknown };
   const lineIn = Array.isArray(b.lineChanges) ? b.lineChanges : [];
@@ -269,7 +242,6 @@ export function parseApplyBody(body: unknown): { ok: true; req: PoLineImportAppl
     };
   }
   const bad = (message: string) => ({ ok: false as const, error: 'invalid_change', message });
-  /* The STORED shape only: null, an ISO day, or trimmed non-blank text. */
   const valueOk = (field: PoLineImportField, v: unknown): v is string | null => {
     if (v === null) return true;
     if (typeof v !== 'string') return false;
@@ -311,11 +283,6 @@ export function parseApplyBody(body: unknown): { ok: true; req: PoLineImportAppl
   return { ok: true, req: { lineChanges, poChanges } };
 }
 
-/**
- * Re-check a confirmed change set against the CURRENT rows (optimistic lock). Any
- * conflict refuses the whole import: the operator previews again and sees today's
- * values, rather than half a file landing.
- */
 export function recheckApply(req: PoLineImportApplyBody, world: ImportWorld): PoLineImportConflict[] {
   const conflicts: PoLineImportConflict[] = [];
   const refusedPos = new Set<string>();

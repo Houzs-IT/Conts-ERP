@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { dbWriteFailure, pgRuleRefusal } from './pg-rule-error';
 
-/* The browser drops a sentence with any of these (authed-fetch.ts isPlain), so none may appear. */
 const UNSAYABLE = /violates|constraint|null value|column|relation|syntax|PGRST|error_code|\b\d{5}\b/i;
 
 const fakeC = () => ({ json: (body: unknown, status: number) => ({ body, status }) as unknown as Response });

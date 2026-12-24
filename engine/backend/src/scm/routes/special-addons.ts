@@ -1,13 +1,3 @@
-// /special-addons — Special Add-ons CRUD (Chairman 2026-06-02). Read by any
-// staff (POS configurator + Modular need it); written by admin/super_admin/
-// coordinator/sales_director (server check + RLS, migration 0133).
-//
-// A special add-on = a per-Model product add-on priced on top of the product
-// (selling surcharge + 0..N follow-up choice groups), shown as an SO line
-// description — NOT a SKU. `code` is the stable key reused by the per-Model gate
-// (allowed_options.specials) + the SO line (variants.specials). Pricing itself is
-// enforced server-side in mfg-sales-orders (later PR); this route is just the
-// master editor backing the "Special Add-ons" tab.
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { supabaseAuth } from '../middleware/auth';
@@ -23,19 +13,12 @@ export const specialAddons = new Hono<{ Bindings: Env; Variables: Variables }>()
 
 specialAddons.use('*', supabaseAuth);
 
-// Houzs-flavoured: gate via canWriteScmConfig (flat `scm.config.write` OR the position policy canWriteConfig flag, see houzs-perms.ts) against
-// the REAL caller (the 2990 staff_role lookup is dead in Houzs — the SCM
-// bridge pins every caller to one super_admin row).
-
 const CATEGORY = z.enum(['SOFA', 'BEDFRAME', 'ACCESSORY', 'MATTRESS', 'SERVICE']);
 
-// A single pickable choice inside a follow-up question. extraSen may be negative
-// (a deduction) — matches the table's no-CHECK-on-sign design (Chairman C).
 const choiceSchema = z.object({
   label:    z.string().min(1),
   extraSen: z.number().int().default(0),
 });
-// One follow-up question (e.g. "Thickness" → 10" / 8"). 0..N per add-on.
 const groupSchema = z.object({
   label:    z.string().min(1),
   required: z.boolean().default(true),
@@ -47,8 +30,8 @@ const createSchema = z.object({
   label:           z.string().min(1),
   soDescription:   z.string().default(''),
   categories:      z.array(CATEGORY).default([]),
-  sellingPriceSen: z.number().int().default(0),   // may be negative
-  costPriceSen:    z.number().int().default(0),    // may be negative
+  sellingPriceSen: z.number().int().default(0),
+  costPriceSen:    z.number().int().default(0),
   optionGroups:    z.array(groupSchema).default([]),
   active:          z.boolean().default(true),
   sortOrder:       z.number().int().default(0),
@@ -90,7 +73,6 @@ const toApi = (r: AddonRow) => ({
 const SELECT =
   'id, code, label, so_description, categories, selling_price_sen, cost_price_sen, option_groups, active, sort_order, created_at, updated_at';
 
-// Editors-only guard — Houzs flat-key permission.
 async function requireWrite(c: AppCtx) {
   if (!canWriteScmConfig(c)) {
     return { ok: false as const, res: c.json({ error: 'forbidden', reason: 'missing_scm_config_write' }, 403) };
@@ -130,10 +112,6 @@ specialAddons.get('/', async (c) => {
     supabase.from('special_addons').select(SELECT),
     c,
   )
-    // sort_order is the MANUAL position and stays the higher rule (owner
-    // 2026-08-12). Alphabetical is the tie-break, not a replacement: rows the
-    // owner has not deliberately positioned share a sort_order and were
-    // previously left in insertion order, which is what made the list unreadable.
     .order('sort_order', { ascending: true })
     .order('label', { ascending: true })
     .order('created_at', { ascending: true });
@@ -141,7 +119,6 @@ specialAddons.get('/', async (c) => {
   return c.json({ addons: (data as AddonRow[]).map(toApi) });
 });
 
-// POST — create. Editors only. 23505 (unique code) → 409.
 specialAddons.post('/', async (c) => {
   const gate = await requireWrite(c);
   if (!gate.ok) return gate.res;
@@ -178,7 +155,6 @@ specialAddons.post('/', async (c) => {
   return c.json({ addon: toApi(data as AddonRow) }, 201);
 });
 
-// PATCH /:id — update. Editors only.
 specialAddons.patch('/:id', async (c) => {
   const gate = await requireWrite(c);
   if (!gate.ok) return gate.res;
@@ -216,14 +192,11 @@ specialAddons.patch('/:id', async (c) => {
   return c.json({ addon: toApi(data as AddonRow) });
 });
 
-// DELETE /:id — editors only.
 specialAddons.delete('/:id', async (c) => {
   const gate = await requireWrite(c);
   if (!gate.ok) return gate.res;
   const id = c.req.param('id');
   const supabase = c.get('supabase');
-  // Multi-company: scope the delete; select reports whether a row in THIS
-  // company was actually removed.
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
   const { data, error } = await scopeToCompanyId(supabase.from('special_addons').delete().eq('id', id), co.companyId).select('id').maybeSingle();
@@ -231,18 +204,6 @@ specialAddons.delete('/:id', async (c) => {
   if (!data) return c.json(NOT_THIS_COMPANY, 404);
   return c.json({ ok: true });
 });
-
-// ════════════════════════════════════════════════════════════════════════
-// Effective-dated history (owner 2026-06-22) — gives the Specials / Sofa
-// Specials Maintenance tabs TRUE Edit -> Save(effective-date) + History, the
-// same mechanism the other Maintenance pools get via maintenance_config_history.
-//
-// A Save snapshots the WHOLE add-on set into special_addons_history at an
-// effective_from date (audit + version log), then APPLIES that snapshot onto the
-// live special_addons table (upsert by code; codes omitted from the snapshot are
-// deactivated, never deleted, so existing orders keep resolving). SO costing is
-// UNCHANGED — it reads the live special_addons table via loadSpecialAddons.
-// ════════════════════════════════════════════════════════════════════════
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const todayIso = () => todayMyt();
@@ -252,9 +213,6 @@ function genHistId(): string {
   return `sah-${rnd}`;
 }
 
-// One snapshot entry = the full API shape of an add-on, so the history blob is a
-// self-contained record of the set at that effective date (mirrors the maintenance
-// config blob). soDescription/sortOrder default like the table columns.
 const snapshotEntrySchema = z.object({
   code:            z.string().min(1),
   label:           z.string().min(1),
@@ -282,8 +240,6 @@ type HistoryRow = {
   created_by: string | null;
 };
 
-// GET /history — full append-only version log. Each row carries isPending so the
-// UI can colour future-effective snapshots (same convention as maintenance-config).
 specialAddons.get('/history', async (c) => {
   const supabase = c.get('supabase');
   const { data, error } = await scopeToCompany(
@@ -309,8 +265,6 @@ specialAddons.get('/history', async (c) => {
   return c.json({ history });
 });
 
-// POST /save — append an effective-dated snapshot + apply it onto the live table.
-// Editors only.
 specialAddons.post('/save', async (c) => {
   const gate = await requireWrite(c);
   if (!gate.ok) return gate.res;
@@ -323,8 +277,6 @@ specialAddons.post('/save', async (c) => {
   }
   const { effectiveFrom, notes, addons } = parsed.data;
 
-  // Guard duplicate codes inside one save (the unique constraint would catch it
-  // on apply, but a clear 400 beats a half-applied upsert).
   const codes = addons.map((a) => a.code);
   if (new Set(codes).size !== codes.length) {
     return c.json({ error: 'duplicate_code', reason: 'the same add-on code appears twice in this save' }, 400);
@@ -340,7 +292,6 @@ specialAddons.post('/save', async (c) => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
 
-  // 1) Append the version-log snapshot (audit + apply-source).
   const histId = genHistId();
   const { data: hist, error: histErr } = await supabase
     .from('special_addons_history')
@@ -371,10 +322,6 @@ specialAddons.post('/save', async (c) => {
   if (upsertRows.length > 0) {
     const { error: upErr } = await supabase
       .from('special_addons')
-      // 0087 dropped special_addons_code_unique and added
-      // special_addons_company_code_unique UNIQUE (company_id, code). ON CONFLICT
-      // must name the constraint that EXISTS or Postgres raises 42P10, which is
-      // what made every Save return 500.
       .upsert(upsertRows, { onConflict: 'company_id,code' });
     if (upErr) {
       /* DEAD BRANCH -- here and at EVERY other 42501 site in this file. 42501 is
@@ -391,7 +338,6 @@ specialAddons.post('/save', async (c) => {
       return c.json({ error: 'apply_failed', reason: upErr.message }, 500);
     }
   }
-  // Deactivate any live code the snapshot dropped (retire, don't delete).
   {
     const { data: live, error: liveErr } = await scopeToCompany(supabase.from('special_addons').select('id, code'), c);
     if (liveErr) return c.json({ error: 'apply_failed', reason: liveErr.message }, 500);

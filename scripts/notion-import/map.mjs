@@ -1,13 +1,8 @@
-// Maps the three Notion exports (Project, Renovation Task, ID Task rows) onto the simplified renovation
-// project model (docs/superpowers/specs/2026-10-11-renovation-simplified-project.md). Pure: rows in,
-// entities + report out. The SQL is written by sql.mjs.
 import {
   col, normTitle, parseCreatedTime, parseDate, parseDateRange, parseMoneySen, parseRelation, parseTitle,
   splitFiles, splitList, stableHash, yesNo, yymmOf,
 } from "./parse.mjs";
 
-/* Same rows as TASK_CATEGORIES in engine/backend/src/scm/shared/renovation-stages.ts and migration 0084
-   (the parity test compares them). Only the fields the importer needs. */
 export const TASK_CATEGORIES = [
   ["PRE_RENO_WORKS", "PRE-RENO WORKS & ITEM DELIVERY", "hardware", null, "single", "pre_reno_delivery", 10],
   ["PROTECTION", "PROTECTION", "hardware", "PROTECTION", "single", null, 20],
@@ -47,7 +42,6 @@ export const TASK_CATEGORIES = [
   ["SERVICE", "SERVICE", "warranty", null, "single", null, 260],
 ].map(([code, label, stage, trade, fix, internalKey, sort]) => ({ code, label, stage, trade, fix, internalKey, sort }));
 
-/** Same as taskCodeOfCategory in renovation-stages.ts. */
 export function taskCodeOf(cat) {
   if (cat.internalKey) return `INTERNAL:${cat.internalKey}`;
   if (cat.trade) return cat.trade;
@@ -56,13 +50,10 @@ export function taskCodeOf(cat) {
 
 const CATEGORY_BY_LABEL = new Map(TASK_CATEGORIES.map((c) => [normTitle(c.label), c]));
 
-/* Notion categories that cover two app categories: one Notion task becomes one site task per category,
-   same dates, crew and state (owner, 20 Oct 2026). */
 export const SPLIT_CATEGORIES = new Map([
   [normTitle("PLASTER CEILING & PARTITION"), ["PLASTER CEILING", "PARTITION"]],
 ].map(([k, labels]) => [k, labels.map((l) => CATEGORY_BY_LABEL.get(normTitle(l)))]));
 
-/* The owner's people list (11 Oct 2026). `aliases` are the spellings seen in the Notion cells. */
 export const PEOPLE = [
   { key: "chai-mengkeat", name: "Chai Mengkeat", roles: ["sales", "boss"], aliases: ["Chai Mengkeat"] },
   { key: "michell-lo", name: "Michell Lo Siaw Maan", roles: ["sales"], aliases: ["Michell Lo Siaw Maan"] },
@@ -81,7 +72,6 @@ export const PEOPLE = [
   { key: "crew-atun", name: "ATUN TEAM", roles: ["site_crew"], aliases: ["INHOUSE ATUN TEAM", "INHOUSE - ATUN TEAM"], notes: "In-house crew (Notion: INHOUSE ATUN TEAM)" },
 ].map((p) => ({ ...p, ref: `notion:person:${p.key}` }));
 
-/* Subcontractor names in the Notion Contractor list: kept as text on the task, never made suppliers. */
 export const SUBCONTRACTORS = ["YILLON", "IDRESS", "KHALIQ", "LITTLE BUILDER", "SUNNY", "ELEGANZ- TIM", "ELEGANZ-TIM", "KIM SENG", "YJ", "BABU", "OUTSOURCE", "HOUZS"];
 
 const personKey = (s) => normTitle(s).replace(/\s*-\s*/g, " - ");
@@ -91,10 +81,8 @@ const isSub = (name) => SUBCONTRACTORS.some((s) => personKey(s) === personKey(na
 
 export const STEP_LABEL = { design: "Design", renovation: "Renovation", handover: "Handover", closed: "Closed" };
 
-/** Notion status -> step of the 6-step flow (owner rule 11 Oct 2026). */
 export function stepOf({ projectDone, handoverDate, reno }) {
   if (projectDone) return "closed";
-  // works finished in Notion but no handover date yet: waiting for handover, not back at design (20 Oct 2026)
   if (handoverDate || reno === "Done") return "handover";
   if (reno === "In Progress") return "renovation";
   return "design";
@@ -120,17 +108,11 @@ function linkLabel(url) {
 
 const notionUrl = (id) => (id ? `https://app.notion.com/p/${id}` : null);
 
-/** A key pass date from its Notion title ("BARON B30-05 MS MICHELL @August 10, 2026" or "... 10/08/2026"). */
 export function keyMoveDate(title) {
   const m = /(\d{1,2}\/\d{1,2}\/\d{4}|[A-Za-z]+\s+\d{1,2},\s*\d{4})\s*$/.exec(String(title ?? "").trim());
   return m ? parseDate(m[1]) : null;
 }
 
-/**
- * @param {{ projects: object[], renoTasks: object[], idTasks: object[], keyRecords?: object[], exportDate: string, zipFiles?: Map<string, number> }} input
- *   keyRecords: rows of the "Unit Key Record" export (optional: older exports have none).
- *   zipFiles: file name -> size in bytes of the PDFs inside the exports (for design file sizes).
- */
 export function mapExport({ projects, renoTasks, idTasks, keyRecords = [], exportDate, zipFiles = new Map() }) {
   const report = {
     exportDate,
@@ -151,8 +133,6 @@ export function mapExport({ projects, renoTasks, idTasks, keyRecords = [], expor
     report.unmappedNames[k] = (report.unmappedNames[k] ?? 0) + 1;
   };
 
-  /* Project page ids are not a column of their own row: they come from the relation cells of the task
-     exports, which link back to the project page. */
   const projectIdByTitle = new Map();
   for (const r of [...renoTasks, ...idTasks]) {
     for (const x of parseRelation(col(r, "Project 🔥"))) {
@@ -244,10 +224,9 @@ export function mapExport({ projects, renoTasks, idTasks, keyRecords = [], expor
     return (rel.id && projectByPageId.get(rel.id)) || projectByTitle.get(normTitle(rel.title)) || null;
   };
 
-  /* ---- Renovation tasks -> project_trade_tasks ---- */
   const tasks = [];
   renoTasks.forEach((r, i) => {
-    const rowNo = i + 2; // CSV line (header is line 1)
+    const rowNo = i + 2;
     const project = projectOfRow(col(r, "Project 🔥"));
     const catRaw = col(r, "Category").trim();
     const dateRaw = col(r, "Date");
@@ -284,11 +263,9 @@ export function mapExport({ projects, renoTasks, idTasks, keyRecords = [], expor
         state: done ? "done" : "open",
         plannedStart: range.start, plannedEnd: range.end,
         notes,
-        // the parts of notes, so the SQL can rebuild the same text from a short payload
         noteParts: { subs: subs.join(", ") || null, markedDone: done && !yesNo(col(r, "Done")), text: text || null },
         assigneeRefs: [...new Set(crew.map((p) => p.ref))],
         splitFrom: single ? null : normTitle(catRaw),
-        // the first part is the task an earlier export knew under that category alone: it keeps the plain page ref
         splitPart: single ? 0 : part,
         ref: null,
       });
@@ -296,8 +273,6 @@ export function mapExport({ projects, renoTasks, idTasks, keyRecords = [], expor
     if (range.start && (!project.firstTaskDate || range.start < project.firstTaskDate)) project.firstTaskDate = range.start;
   });
 
-  // Own page id of a task: its entry in the project's "Renovation Timeline" relation ("CATEGORY - @Project").
-  // A split task is keyed by its Notion category, so the plain tasks of the same category keep the refs they had.
   const byProjectCat = new Map();
   for (const t of tasks) {
     const k = t.splitFrom ? `${t.project.ref}|split|${t.splitFrom}|${t.cat.code}` : `${t.project.ref}|${t.cat.code}`;
@@ -311,7 +286,6 @@ export function mapExport({ projects, renoTasks, idTasks, keyRecords = [], expor
     const ids = project.renoRelation
       .filter((x) => x.id && (split ? headOf(x) === split : CATEGORY_BY_LABEL.get(headOf(x))?.code === list[0].cat.code))
       .map((x) => x.id);
-    // a split task's later parts are the Notion page plus the app category they became
     const suffix = split && list[0].splitPart > 0 ? `:${list[0].cat.code}` : "";
     if (list.length === 1 && ids.length === 1) list[0].ref = `notion:${ids[0]}${suffix}`;
     else {
@@ -325,9 +299,6 @@ export function mapExport({ projects, renoTasks, idTasks, keyRecords = [], expor
     void k;
   }
 
-  // Occurrence: per project and task code (trade + fix phase), the same rule as manualTaskRow in the app, so
-  // the unique index (project_id, trade_code, fix_phase, occurrence) holds; ordered by planned start, then CSV row.
-  // The later parts of split tasks count after the others, so tasks an earlier import wrote keep their occurrence numbers.
   const byCode = new Map();
   for (const t of tasks) {
     const k = `${t.project.ref}|${t.code}|${t.fix}`;
@@ -342,7 +313,6 @@ export function mapExport({ projects, renoTasks, idTasks, keyRecords = [], expor
     if (cats.size > 1) report.occurrenceSharedTrade.push({ project: list[0].project.name, taskCode: list[0].code, categories: [...cats] });
   }
 
-  /* ---- ID tasks -> site measures, design files, order-list notes ---- */
   const siteMeasures = [];
   const designFiles = [];
   const designerCount = new Map();
@@ -413,7 +383,6 @@ export function mapExport({ projects, renoTasks, idTasks, keyRecords = [], expor
     p.designerPersonRef = best?.ref ?? null;
   }
 
-  /* ---- Unit Key Record rows -> dated key passes (the history behind the "Unit Key" holder) ---- */
   const keyHistory = [];
   const keySeen = new Set();
   keyRecords.forEach((r, i) => {
@@ -423,8 +392,6 @@ export function mapExport({ projects, renoTasks, idTasks, keyRecords = [], expor
     const brief = { row: rowNo, name: name || "(untitled)" };
     if (!project) { report.skipped.keyRecords.push({ ...brief, reason: "no project linked in Notion" }); return; }
     const created = parseCreatedTime(col(r, "Created time"));
-    // every title in the Notion list carries the date of its template (10 Aug 2026), so a record created later
-    // is dated by when it was made
     const movedOn = [keyMoveDate(name), created?.slice(0, 10)].filter(Boolean).sort().pop() ?? null;
     if (!movedOn) { report.skipped.keyRecords.push({ ...brief, project: project.name, reason: "no date in the title or Created time" }); return; }
     const who = (cell, where) => {
@@ -436,27 +403,22 @@ export function mapExport({ projects, renoTasks, idTasks, keyRecords = [], expor
     };
     const from = who("Pass Person", "Key Pass Person");
     const to = who("Receive Person", "Key Receive Person");
-    // the app records one receiver; any others stay in the note
     const receivers = splitList(col(r, "Receive Person"));
     if (!from && !to) { report.skipped.keyRecords.push({ ...brief, project: project.name, reason: "neither person is in the people list" }); return; }
-    // Notion holds some passes twice (same day, giver and receivers): keep one
     const same = `${project.ref}|${movedOn}|${col(r, "Pass Person")}|${col(r, "Receive Person")}`;
     if (keySeen.has(same)) { report.skipped.keyRecords.push({ ...brief, project: project.name, reason: "same pass as an earlier row" }); return; }
     keySeen.add(same);
     keyHistory.push({
-      // keyed by the pass itself, not by page id: several passes share one title, so a title cannot tell their pages apart
       ref: `notion:h:${stableHash("key-record", project.ref, normTitle(name), col(r, "Created time"), col(r, "Pass Person"), col(r, "Receive Person"))}`,
       project, movedOn, fromRef: from?.ref ?? null, toRef: to?.ref ?? null,
       note: `Imported from Notion (Unit Key Record: ${name}).${receivers.length > 1 ? ` Received by: ${receivers.join(", ")}.` : ""}`,
     });
   });
 
-  /* ---- codes: RN-YYMM-NNN like create.ts; YYMM from the SO date (else first site task, else the export date) ---- */
   for (const p of outProjects) p.yymm = yymmOf(p.soDate ?? p.firstTaskDate ?? exportDate);
   outProjects.sort((a, b) => a.yymm.localeCompare(b.yymm) || (a.soDate ?? "").localeCompare(b.soDate ?? "") || a.nt.localeCompare(b.nt));
   outProjects.forEach((p, i) => { p.importOrder = i + 1; });
 
-  /* ---- key holder, flow log, activity notes ---- */
   const keyMoves = outProjects.filter((p) => p.keyHolderRef).map((p) => ({
     ref: `notion:key:${p.ref}`, project: p, movedOn: exportDate, toPersonRef: p.keyHolderRef,
     note: `Key holder per the Notion "Unit Key" column at the export of ${exportDate}; the actual hand-over date was not exported.`,
@@ -496,7 +458,6 @@ function countBy(list, f) {
   return m;
 }
 
-/** The "Imported from Notion" activity note: the facts the app has no field for (no SO is fabricated). */
 export function activityNote(p, exportDate) {
   const f = p.facts;
   const lines = [

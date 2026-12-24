@@ -8,10 +8,8 @@ import { leaveRequest, calendarDays, LEAVE_TYPE_LABEL } from '../../_lib/leaveRu
 import { day } from '../../_lib/notices';
 
 const NOT_ON_LIST = 'Leave is for the company\'s own staff. Ask the office to add you.';
-/** How far back a request may start: a medical certificate is often brought in after the days off. */
 const BACKDATE_DAYS = 30;
 
-/** GET /api/field/leave — the signed-in person's balances this year, their requests, and the year's public holidays. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -30,7 +28,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   });
 };
 
-/** POST /api/field/leave { type, startDate, endDate, reason? } — apply for leave. The office is told and decides. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

@@ -22,7 +22,6 @@ export interface EInvoiceDoc {
   date: string;
   description: string;
   amountSen: number;
-  /** A credit note: the invoice numbers it adjusts. */
   references: string[];
 }
 
@@ -47,7 +46,6 @@ const STATES: Array<[string, string[]]> = [
   ['16', ['PUTRAJAYA']],
 ];
 
-/** LHDN state code 01–16 for a state written by hand; null when it is not one (never a guess). */
 export function lhdnStateCode(state: string | null): string | null {
   let s = String(state ?? '').toUpperCase().replace(/[.,()]/g, ' ').replace(/\s+/g, ' ').trim();
   if (!s) return null;
@@ -64,7 +62,6 @@ const COUNTRIES: Record<string, string> = {
   BRUNEI: 'BRN', AUSTRALIA: 'AUS', AUS: 'AUS', 'UNITED KINGDOM': 'GBR', UK: 'GBR', GBR: 'GBR', 'UNITED STATES': 'USA', USA: 'USA', US: 'USA',
   JAPAN: 'JPN', JPN: 'JPN', 'SOUTH KOREA': 'KOR', KOREA: 'KOR', KOR: 'KOR', INDIA: 'IND', IND: 'IND',
 };
-/** Blank means Malaysia (every renovation customer so far). */
 const countryCode = (c: string | null): string | null => {
   const s = String(c ?? '').toUpperCase().trim();
   return s ? COUNTRIES[s] ?? null : 'MYS';
@@ -107,7 +104,7 @@ export function buildEInvoice(doc: EInvoiceDoc, buyer: EInvoiceBuyer, s: EInvoic
     issueDate: doc.date,
     currency: 'MYR',
     supplier: {
-      name: null, // the connector fills the registered name from the company
+      name: null,
       tin: x.tin, brn: x.brn, sstNo: x.sstNo || 'NA', msicCode: x.msicCode, activityDesc: x.activityDesc,
       address: { line1: x.address1, line2: x.address2 || null, city: x.city, postcode: x.postcode, stateCode: x.stateCode, country: 'MYS' },
       phone: x.phone, email: x.email || null,

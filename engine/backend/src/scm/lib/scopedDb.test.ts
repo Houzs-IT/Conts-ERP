@@ -34,8 +34,6 @@ import {
 
 type Vars = { companyId?: number; allowedCompanyIds?: number[] };
 
-/** One request context carrying the fake client AND the company vars — the same
- *  object the route passes to both `scmDb` and the scope constructors. */
 function mk(tables: Record<string, Row[]>, vars: Vars = {}) {
   const fake = fakeSb(tables);
   const ctx = {
@@ -99,7 +97,6 @@ describe('the other two constructors', () => {
     const res = await db.from('stock_transfers', CENTRALISED('every company shares this lookup')).select('*');
     expect(idsOf(res)).toEqual(['a', 'b', 'c']);
 
-    // An empty reason is the absence wearing a costume. Refused.
     expect(() => CENTRALISED('')).toThrow(/reason IS the mechanism/);
     expect(() => CENTRALISED('   ')).toThrow(/reason IS the mechanism/);
     // @ts-expect-error — a reason is not optional. TS2578 here if it becomes one.
@@ -158,10 +155,6 @@ describe('THE INSERT ARM STAMPS; EVERY OTHER ARM PREDICATES', () => {
   });
 
   test('update PREDICATES and never stamps — the seven-money-writes shape, inverted', async () => {
-    /* If update STAMPED instead of predicating, this statement would (a) match
-       every row, because a stamp carries no filter, and (b) rewrite company_id
-       on all of them. Both halves are asserted: company 1's row must be
-       untouched AND still belong to company 1. */
     const { db, tables } = mk(twoCompanies());
     await db.from('stock_transfers', companyIdScope(2)).update({ status: 'CANCELLED' });
     const rows = tables.stock_transfers;
@@ -170,8 +163,6 @@ describe('THE INSERT ARM STAMPS; EVERY OTHER ARM PREDICATES', () => {
   });
 
   test("update composes with the caller's own by-id predicate, and the company one still holds", async () => {
-    // The cross-company cancel this module already paid for: a caller in company
-    // 2 holding company 1's transfer id changes nothing.
     const { db, tables } = mk(twoCompanies());
     await db.from('stock_transfers', companyIdScope(2)).update({ status: 'CANCELLED' }).eq('id', 'a');
     expect(tables.stock_transfers.find((r) => r.id === 'a')).toMatchObject({ status: 'POSTED' });

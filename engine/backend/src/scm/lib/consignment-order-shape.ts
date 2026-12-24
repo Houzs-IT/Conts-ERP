@@ -1,19 +1,3 @@
-/* Consignment Order column lists, the finance gate, and the photo-upload
- * constants — the inert half of routes/consignment-orders.ts.
- *
- * WHY THEY MOVED. That router was 70 lines over its size ceiling. None of this
- * is logic anyone reasons about while reading a handler: it is the SELECT lists,
- * the finance-key set, and two upload constants. Moving them is provably
- * behaviour-preserving — the values are byte-identical and nothing here reads
- * request state.
- *
- * WHAT IS DELIBERATELY STILL LOCAL. The four helpers that DERIVE something —
- * deriveCountryFromState, deriveSalesLocationFromState, snapshotUnitCostSen and
- * normCategory — each have a twin in mfg-sales-orders.ts, and three of the four
- * pairs DIFFER. They are not consolidated here because unifying them changes
- * behaviour, and which version is right is a question for the owner, not a
- * refactor. The differences are written up in BUG-HISTORY.md (2026-08-15).
- */
 import { canViewScmFinance } from '../lib/houzs-perms';
 import { SO_ITEM_FINANCE_KEYS } from '../lib/finance-keys';
 export const HEADER =
@@ -22,7 +6,6 @@ export const HEADER =
   'mattress_sofa_sen, bedframe_sen, accessories_sen, others_sen, local_total_sen, balance_sen, ' +
   'mattress_sofa_cost_sen, bedframe_cost_sen, accessories_cost_sen, others_cost_sen, ' +
   'total_cost_sen, total_revenue_sen, total_margin_sen, margin_pct_basis, line_count, ' +
-  /* See "WHY A CONSTANT" in shared/so-processing-date.ts. */
   'currency, status, remark2, remark3, remark4, note, sales_exemption_expiry, ' +
   'customer_id, customer_po, customer_po_id, customer_po_date, customer_po_image_b64, customer_so_no, hub_id, hub_name, ' +
   'customer_state, customer_country, customer_delivery_date, processing_date, linked_do_doc_no, ' +
@@ -39,7 +22,7 @@ export const ITEM =
   'photo_urls, ' +
   'created_at';
 
-export const MAX_PHOTO_BYTES = 10 * 1024 * 1024; // 10 MB
+export const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
 
 export const extFromMime = (mime: string): string => {
   const m = mime.toLowerCase();
@@ -64,7 +47,6 @@ export const CO_IDENTITY_LOCK_COLS = new Set<string>([
   'emergency_contact_name', 'emergency_contact_phone', 'emergency_contact_relationship',
 ]);
 
-/* Loose equality for the lock diff — null / undefined / '' all collapse. */
 export function norm(v: unknown): string {
   return v === null || v === undefined ? '' : String(v);
 }
@@ -99,7 +81,6 @@ export const CO_FINANCE_KEYS = [
    per-LINE keys ARE shared: byte-identical across all seven sales documents, so
    they live in lib/finance-keys (SO_ITEM_FINANCE_KEYS) and are imported above. */
 
-/** Strip header + line cost/margin in place for a non-finance caller. */
 export function gateCoFinance(
   c: Parameters<typeof canViewScmFinance>[0],
   salesOrder: unknown,

@@ -3,12 +3,6 @@ import { resolve } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { fabricAllowedByPool } from './fabric-pool';
 
-/* THE PAIR, REFEREED — same shape as so-deliverable-states.canonical.test.ts.
- *
- * This rule exists in one place so that the save gate, the desktop colour
- * combobox and the phone fabric sheet cannot give three answers to one question
- * (docs/bugs/0889). A browser copy that drifted from the server's would be that
- * defect again, one layer down. */
 describe('the two copies of this module are the same file', () => {
   test('backend/src/scm/shared/fabric-pool.ts is byte-identical to this one', () => {
     const here = resolve(process.cwd(), 'src/vendor/shared/fabric-pool.ts');

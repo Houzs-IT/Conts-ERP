@@ -1,22 +1,3 @@
-// ----------------------------------------------------------------------------
-// ChartOfAccounts — the maintenance page at /scm/chart-of-accounts.
-//
-// The owner's selective sharing (2026-09-02): 我要做选择性公用是因为往后可能会
-// 在加公司，所以要可以公用，可能类似recon setup 我tick 后选择这个公司要不要用.
-// One tree of every account any company carries, a TICK COLUMN PER COMPANY —
-// tick = that company uses it (the row is instantiated from the master
-// definition, parent riding along), untick = it does not (children cascade
-// off, after a confirm). A future company is a new column, never a new
-// spreadsheet exercise.
-//
-// The Upload button takes the accountant's AutoCount export (xlsx) straight
-// from disk: codes (digit and letter series), two-tier indentation → parent,
-// section headings → account_type, Special Acc Type → acc_money (SBK/SCH).
-// Rows are pre-classified shared vs company-specific (banks, cash, related-
-// party loans, directors, HP/borrowings stay home); the tick columns are
-// where a person adjusts afterwards. The file itself never enters the repo.
-// ----------------------------------------------------------------------------
-
 import { Fragment, useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import { ChevronDown, ChevronRight, Pencil, Plus, Trash2, Upload } from 'lucide-react';
@@ -34,15 +15,7 @@ import { PageHeader } from '../../components/Layout';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
-/* ── The AutoCount export, parsed (the scan page's discipline) ───────────── */
-
-/* Four characters after the dash, or more for a customer or supplier whose running number grew (301-M1000). */
 const CODE_RE = /^(\s*)(\d{3}-[A-Za-z0-9]{4,})\s*$/;
-
-/* The section headings → type map is NOT written here: the server hands the
-   vocabulary down (GET /accounting/chart `sections`, one home in backend
-   lib/account-sections.ts) and the parser takes it as an argument, so the
-   import, the page headers and the Section pickers can never disagree. */
 
 /* Company-specific by nature: banks and cash are THIS company's accounts
    (SBK/SCH), and the related-party/director/HP/borrowing series name real
@@ -54,22 +27,17 @@ const isExclusive = (code: string, special: string): boolean =>
 /* Conts (finance, 22 Oct 2026): a customer (SDR) or supplier (SCR) sub-account of AutoCount is a party under its
    control, not an account — the ledger posts to the control and names the party on the line. */
 export type ParsedParty = { code: string; name: string; controlCode: string; kind: 'DEBTOR' | 'CREDITOR' };
-/** error: why the file is not read at all (nothing else is filled then). */
 export type ParsedChart = { rows: ChartImportRow[]; parties: ParsedParty[]; sections: string[]; unknownSections: string[]; error: string | null };
 
 const PARTY_KIND: Partial<Record<string, ParsedParty['kind']>> = { SDR: 'DEBTOR', SCR: 'CREDITOR' };
 
-/** Where the name and the special type sit. Houzs's export has them in columns 1 and 8; the Conts export in 3 and 16,
-    under a "Description" header and a "Special Acc Type" label (on the header row or the row above). */
 function columnsOf(grid: unknown[][]): { name: number; special: number; header: boolean } {
   const norm = (v: unknown) => String(v ?? '').trim().toLowerCase();
-  /* "Acc. No.", "Acc No", "Account No." — the spellings an export can carry. */
   const at = grid.findIndex((r) => /^acc(ount)?\.?\s*no\.?$/.test(norm(r[0])));
   if (at < 0) return { name: 1, special: 8, header: false };
   const name = grid[at]!.findIndex((v) => norm(v) === 'description');
   const label = [grid[at]!, grid[at - 1] ?? []].map((r) => r.findIndex((v) => norm(v) === 'special acc type')).find((i) => i >= 0);
   if (label === undefined) return { name: name >= 0 ? name : 1, special: 8, header: true };
-  /* The label is a merged cell: the codes sit under it or one column to its right. Take the column that holds them. */
   const codes = (i: number) => grid.filter((r) => CODE_RE.test(String(r[0] ?? '')) && /^[A-Z]{2,4}$/.test(String(r[i] ?? '').trim())).length;
   return { name: name >= 0 ? name : 1, special: codes(label + 1) > codes(label) ? label + 1 : label, header: true };
 }
@@ -78,8 +46,6 @@ export function parseChartXlsx(wb: XLSX.WorkBook, known: ReadonlyArray<AccountSe
   const sheet = wb.Sheets[wb.SheetNames[0]!];
   const grid = XLSX.utils.sheet_to_json<unknown[]>(sheet!, { header: 1, raw: false });
   const col = columnsOf(grid);
-  /* Without its header a Conts export (names in column 3) would read the old way: every name lost, every customer
-     a sub-account of its control. Refuse it rather than guess. */
   if (!col.header && grid.some((r) => CODE_RE.test(String(r[0] ?? '')) && !String(r[1] ?? '').trim() && String(r[3] ?? '').trim())) {
     return { rows: [], parties: [], sections: [], unknownSections: [], error: 'The "Acc. No." header row is missing, so the columns cannot be told apart. Export the chart from AutoCount again with its header.' };
   }
@@ -90,17 +56,12 @@ export function parseChartXlsx(wb: XLSX.WorkBook, known: ReadonlyArray<AccountSe
   const unknownSections: string[] = [];
   let section = '';
   const prevByDepth: Record<number, string> = {};
-  /* The level is the indent's rank among the widths the file uses, not its width / 4: AutoCount indents its three
-     levels by 0, 4 and 6 spaces, and width / 4 read the third as the second (chew, 17 Nov 2026: the chart came in two
-     levels deep). */
   const widths = [...new Set(grid.map((r) => String(r[0] ?? '').match(CODE_RE)?.[1]?.length).filter((w): w is number => w != null))].sort((x, y) => x - y);
   for (const r of grid) {
     const c0 = String(r[0] ?? '');
     const m = c0.match(CODE_RE);
     if (!m) {
       const label = c0.trim().toUpperCase();
-      /* Section headings are short single-cell lines. The company letterhead
-         and page furniture are not sections. */
       if (label && r.length <= 2 && !label.includes('ACC')
         && !label.includes('SDN') && !label.includes('BHD') && !label.includes('PAGE')) {
         section = label;
@@ -115,7 +76,6 @@ export function parseChartXlsx(wb: XLSX.WorkBook, known: ReadonlyArray<AccountSe
     const name = String(r[col.name] ?? '').trim() || code;
     const kind = PARTY_KIND[special];
     if (kind) {
-      /* Its control is the account above it in AutoCount's tree; one with none above takes its series' control. */
       const controlCode = depth > 0 ? (prevByDepth[depth - 1] ?? `${code.slice(0, 3)}-0000`) : `${code.slice(0, 3)}-0000`;
       parties.push({ code, name, controlCode, kind });
       continue;
@@ -135,7 +95,6 @@ export function parseChartXlsx(wb: XLSX.WorkBook, known: ReadonlyArray<AccountSe
   return { rows, parties, sections, unknownSections, error: null };
 }
 
-/* ── The tree order: parents first, children under them ──────────────────── */
 function treeOrder(accounts: ChartRow[]): ChartRow[] {
   const byParent = new Map<string | null, ChartRow[]>();
   for (const a of accounts) {
@@ -152,8 +111,6 @@ function treeOrder(accounts: ChartRow[]): ChartRow[] {
     }
   };
   walk(null);
-  /* Orphans (parent not in the union — should not happen, but a broken tree
-     must still RENDER) trail at the end rather than vanishing. */
   const seen = new Set(out.map((a) => a.code));
   for (const a of accounts) if (!seen.has(a.code)) out.push(a);
   return out;
@@ -161,10 +118,9 @@ function treeOrder(accounts: ChartRow[]): ChartRow[] {
 
 const TYPE_TONE: Record<string, string> = {
   ASSET: 'var(--coa-asset, #2F5D4F)', LIABILITY: 'var(--coa-liability, #B06000)', EQUITY: 'var(--coa-equity, #4A4A8A)',
-  INCOME: 'var(--coa-income, #16695f)', EXPENSE: 'var(--coa-expense, #8A3B3B)', // embed.css re-points these on night
+  INCOME: 'var(--coa-income, #16695f)', EXPENSE: 'var(--coa-expense, #8A3B3B)',
 };
 
-/* The shelf for a row the server has not sectioned (predates the migration). */
 const UNSECTIONED = 'UNSECTIONED';
 
 export const ChartOfAccounts = () => {
@@ -186,12 +142,6 @@ export const ChartOfAccounts = () => {
   const accounts = useMemo(() => treeOrder(unionQ.data?.accounts ?? []), [unionQ.data]);
   const sections = useMemo(() => unionQ.data?.sections ?? [], [unionQ.data]);
 
-  /* ── The AutoCount tree (owner 2026-09-06: 每个 account type 的 header):
-     one header row per SECTION in the server's order, the accounts of that
-     section as a tree beneath it. A row whose section the server does not
-     know (older than the migration) trails under UNSECTIONED rather than
-     vanishing — a chart that hides an account is worse than one with an
-     odd shelf. */
   const sectioned = useMemo(() => {
     const all = unionQ.data?.accounts ?? [];
     const groups = new Map<string, ChartRow[]>();
@@ -220,26 +170,18 @@ export const ChartOfAccounts = () => {
     });
   };
   const [parsed, setParsed] = useState<ParsedChart | null>(null);
-  /* Conts: the ERP's suppliers and which AutoCount creditor each one is (supplier id → creditor code; '' = keep it as
-     it is). Proposed by the server from the names, changed here by finance before the import. */
   const [erpSuppliers, setErpSuppliers] = useState<{ id: string; code: string; name: string }[]>([]);
   const [supplierPick, setSupplierPick] = useState<Record<string, string>>({});
   const doMatch = useChartImportMatch();
   const [busyKey, setBusyKey] = useState<string | null>(null);
-  /* 快速模式 — session-only, never persisted: every visit starts with the
-     confirms back on (see the toggle's comment in the header). */
   const [quickMode, setQuickMode] = useState(false);
 
-  /* ── 展开/收缩 (owner point 4): fold a header, its whole subtree hides. ── */
   const [folded, setFolded] = useState<Set<string>>(new Set());
   const parentOf = useMemo(() => {
     const m = new Map<string, string | null>();
     for (const a of accounts) m.set(a.code, a.parentCode);
     return m;
   }, [accounts]);
-  /* Depth per code — the indent must STEP with the level (owner 2026-09-04:
-     父子account 不清楚; the old indent was a has-parent boolean, so a
-     grandchild sat as shallow as its parent). Same 6-level cap as isHidden. */
   const depthOf = useMemo(() => {
     const m = new Map();
     for (const a of accounts) {
@@ -250,11 +192,6 @@ export const ChartOfAccounts = () => {
     }
     return m;
   }, [accounts, parentOf]);
-  /* Other income = anything hanging under 700-0000 — the owner's one-header
-     split (2026-09-04: other income 我想挂在 700-0000; 就做一个 header 分类).
-     DERIVED from the tree, never a second stored flag, so the badge can't
-     contradict where the account actually hangs. Not under it = 正常生意
-     income, deliberately unlabelled (别乱分类). */
   const OTHER_INCOME_HEADER = '700-0000';
   const isOtherIncome = (code: string): boolean => {
     let cursor: string | null = code;
@@ -305,11 +242,6 @@ export const ChartOfAccounts = () => {
     }
   };
 
-  /* ── 换节 (the owner, 2026-09-06: 你先帮我分类,然后我自己还能调动 — 用拖拉式).
-     Drop a HEADER-level account on a section row → confirm → it and its
-     subtree move there; the type follows the section (the server's rule),
-     and the reports follow the section. A child is refused with its header
-     named — 子户跟着 header 走. */
   const onDropIntoSection = async (section: string) => {
     const src = dragCode;
     setDragCode(null);
@@ -335,8 +267,6 @@ export const ChartOfAccounts = () => {
     }
   };
 
-  /* ── 改码/改名 (owner point 1): edit panel above the table. A changed code
-     goes through the rename RPC (改码全账跟); name/type ride the update. ── */
   const [editing, setEditing] = useState<ChartRow | null>(null);
   const [editCode, setEditCode] = useState('');
   const [editName, setEditName] = useState('');
@@ -385,9 +315,6 @@ export const ChartOfAccounts = () => {
     }
   };
 
-  /* ── 一个门开户 (owner 2026-09-03: 照理说应该维护 overall chart 罢了):
-     the definition is created once, lands in every ticked company, parent
-     chain riding along per company. ── */
   const [addingNew, setAddingNew] = useState(false);
   const [newCode, setNewCode] = useState('');
   const [newName, setNewName] = useState('');
@@ -405,8 +332,6 @@ export const ChartOfAccounts = () => {
     setNewSpecial(''); setDepOn(true); setDepCode(''); setDepName('');
     setNewCompanies(new Set(companies.map((co) => co.id)));
   };
-  /* His chart's own SFA/SAD convention: the twin is the asset's code with the
-     last digit +5 (201-1000 → 201-1005), named ACCUM. DEPRN. - <asset>. */
   const deriveDep = (assetCode: string, assetName: string) => {
     const m = /^(\d{3}-\d{3})(\d)$/.exec(assetCode.trim());
     setDepCode(m && Number(m[2]) < 5 ? `${m[1]}${Number(m[2]) + 5}` : '');
@@ -441,8 +366,6 @@ export const ChartOfAccounts = () => {
     }
   };
 
-  /* ── 删除 (owner point 2): only a never-used code dies; the server names
-     every holdout otherwise — that sentence goes straight to the dialog. ── */
   const onDelete = async (row: ChartRow) => {
     /* Quick mode goes straight through — safely: the SERVER's 11-probe guard
        still refuses any account with a record or reference anywhere, so the
@@ -466,9 +389,6 @@ export const ChartOfAccounts = () => {
   const onTick = async (companyId: number, row: ChartRow, next: boolean) => {
     if (!next) {
       const kids = accounts.filter((a) => a.parentCode === row.code && a.perCompany[companyId]?.active);
-      /* Quick mode silences the LEAF untick only — a header sweep still
-         asks, whatever the toggle says (its children do not come back by
-         re-ticking the header). */
       if (!quickMode || kids.length > 0) {
         const ok = await askConfirm({
           title: `Untick ${row.code} for ${companies.find((c) => c.id === companyId)?.code ?? companyId}?`,
@@ -503,7 +423,6 @@ export const ChartOfAccounts = () => {
         void notify({ title: 'Nothing to import', body: 'No account codes were found in the file — is this the AutoCount chart export?', tone: 'error' });
         return;
       }
-      /* The pairing comes first: shown before it, an import could add HOOKKA a second time under its AutoCount code. */
       let suppliersHere: { id: string; code: string; name: string }[] = [];
       let pick: Record<string, string> = {};
       if (p.parties.some((x) => x.kind === 'CREDITOR')) {
@@ -576,15 +495,6 @@ export const ChartOfAccounts = () => {
               <input ref={fileRef} type="file" accept=".xlsx,.xls" style={{ display: 'none' }}
                 onChange={(e) => { void onFile(e.target.files?.[0]); e.target.value = ''; }} />
             </label>
-            {/* 快速模式 (owner 2026-09-04, mid tidy-up: tick 和 untick 的可以
-                做到就不要 pop out notice 吗? delete 同理, 就 for 先阶段…过后
-                这个 function 还是要有). The toggle IS the "afterwards": it
-                resets to OFF on every visit (his 默认都是要弹的), so the
-                confirms return by themselves — no second change needed. ON
-                skips the confirm for LEAF unticks and deletes only; a HEADER
-                untick still asks (it sweeps the children, and re-ticking the
-                header does not bring them back), and the server's delete
-                guard still refuses any account with records. */}
             <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontSize: 'var(--fs-13)', color: quickMode ? 'var(--c-festive-b, #B8331F)' : 'var(--fg-muted)', fontWeight: 600 }}>
               <input type="checkbox" checked={quickMode}
                 aria-label="Quick mode — untick and delete without confirms"
@@ -767,12 +677,6 @@ export const ChartOfAccounts = () => {
         </section>
       )}
 
-      {/* Edit is a POP-OUT (owner 2026-09-04, third round on this panel:
-          edit 不能做成一个 pop out 出来 edit? — a dialog appears wherever you
-          are, the list never moves). Backdrop deliberately does NOT close:
-          a stray click must not eat a half-typed rename; Cancel is the way
-          out. Styling mirrors ConfirmDialog's backdrop/card so the two read
-          as one family. */}
       {editing && (
         <div role="presentation"
           style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.28)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: 'var(--space-4)' }}>
@@ -826,14 +730,6 @@ export const ChartOfAccounts = () => {
             tick = the company uses it · unticking a header takes its children · headers never book
           </span>
         </div>
-        {/* The LIST scrolls inside the card, not the page (owner 2026-09-04:
-            按 edit 时要跑回上去 / 往下滑时看不到 header). With the page short,
-            the Edit/Add panels above this card stay in sight wherever you are
-            in the list — press ✎ on row 400 and the panel is right there, and
-            saving leaves the list where you were. And a scroll container of
-            its OWN is what lets the header row stick: .card carries
-            overflow:hidden (its rounded corners), which would swallow a
-            page-scroll sticky. */}
         <div className={styles.cardBody} style={{ overflowX: 'auto', overflowY: 'auto', maxHeight: 'calc(100vh - 260px)', padding: 0 }}>
           {unionQ.isLoading && <div style={{ fontSize: 'var(--fs-13)' }}>Loading the chart…</div>}
           {unionQ.error != null && (
@@ -880,8 +776,6 @@ export const ChartOfAccounts = () => {
               <tbody>
                 {sectioned.map((grp) => (
                   <Fragment key={grp.section}>
-                    {/* The section row: AutoCount's header line. Fold it, or
-                        drop an account on it to re-shelve (换节). */}
                     <tr
                       onDragOver={(e) => { if (canManage && dragCode) e.preventDefault(); }}
                       onDrop={(e) => { e.preventDefault(); void onDropIntoSection(grp.section); }}
@@ -932,10 +826,6 @@ export const ChartOfAccounts = () => {
                         )}
                         {a.code}
                       </td>
-                      {/* The NAME steps with the level too — the eye scans
-                          this column, and an all-flush name column is what
-                          made the tree unreadable. └ marks a child; child
-                          names sit a shade quieter than their header. */}
                       <td style={{ padding: '4px 8px', paddingLeft: 8 + depth * 22, fontWeight: isParent ? 700 : 400, color: depth > 0 && !isParent ? 'var(--fg-strong, #3a3a3a)' : undefined }}>
                         {depth > 0 && <span style={{ color: 'var(--fg-muted)', fontFamily: 'var(--font-mono)', marginRight: 6 }}>└</span>}
                         {a.name}

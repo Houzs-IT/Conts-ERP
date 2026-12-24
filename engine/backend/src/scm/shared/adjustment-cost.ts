@@ -32,7 +32,6 @@ export interface LotCostRow {
   unit_cost_sen: number | null;
   qty_remaining: number | null;
   source_doc_type: string | null;
-  // ISO string; used only to pick the most-recent priced lot for last-known.
   received_at?: string | null;
 }
 
@@ -41,13 +40,6 @@ const isConsignmentLot = (src: string | null | undefined): boolean =>
 
 const isPriced = (r: LotCostRow): boolean => Number(r.unit_cost_sen ?? 0) > 0;
 
-/**
- * Weighted-average unit cost (sen) over the SKU's OTHER priced, OPEN,
- * non-consignment lots — the same Sigma(qty*cost)/Sigma(qty) basis
- * check-costless-stock.mjs computes as refAvgCost. Rounded to integer sen
- * (unit_cost_sen is an integer column). Returns null when no priced OPEN lot
- * exists to average (the genuine RM0 case the open-lot view can see).
- */
 export function weightedAvgOpenCostSen(rows: readonly LotCostRow[]): number | null {
   let qty = 0;
   let value = 0;
@@ -61,13 +53,6 @@ export function weightedAvgOpenCostSen(rows: readonly LotCostRow[]): number | nu
   return qty > 0 ? Math.round(value / qty) : null;
 }
 
-/**
- * Last-known unit cost (sen): the most-recently received priced, non-consignment
- * lot for the SKU bucket, REGARDLESS of remaining qty. Heals the "all prior lots
- * already consumed" case, which the open-lot average cannot see (those lots have
- * qty_remaining = 0 but their unit_cost_sen still records what the SKU last cost).
- * Returns null when the SKU has never carried a priced lot.
- */
 export function lastKnownCostSen(rows: readonly LotCostRow[]): number | null {
   let best: LotCostRow | null = null;
   for (const r of rows) {

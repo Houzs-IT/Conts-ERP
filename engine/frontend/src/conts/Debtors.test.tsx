@@ -2,9 +2,6 @@ import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
-// Debtors (finance phase 1.5, SOP 2.1): every customer under its control. Pinned: a new debtor goes in with its
-// control and a blank code (the server numbers it); a move to another control asks first, and a refusal is shown
-// in the server's words.
 const saveAsync = vi.fn();
 const confirmFn = vi.fn(async () => true);
 vi.mock("./debtorQueries", async (importOriginal) => ({

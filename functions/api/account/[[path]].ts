@@ -8,18 +8,6 @@ import {
   twoFactorAvailable, twoFactorTables,
 } from '../../_lib/twoFactor';
 
-/**
- * My account: the signed-in person's own sign-in security.
- *   GET  /api/account                      two-step state, the last 10 sign-ins, the browsers signed in now (0106)
- *   POST /api/account/password             { current, password } change their own password
- *   POST /api/account/2fa/setup            start setting up: a new secret, returned once with its otpauth:// address
- *   POST /api/account/2fa/confirm          { code } finish: turns it on and returns 10 backup codes, once
- *   POST /api/account/2fa/disable          { password } turn it off (refused when their role requires it)
- *   POST /api/account/2fa/backup-codes     { password } replace the backup codes, returned once
- *   POST /api/account/sign-out-others      end every other session; this one carries on
- *   POST /api/account/sessions/:id/end     end one of their other signed-in browsers (migration 0106)
- */
-
 const UNAVAILABLE = 'Two-step sign-in cannot be set up yet: the server key for it (TOTP_ENC_KEY) has not been added. Ask management. Signing in with your password still works.';
 const NOT_MIGRATED = 'Two-step sign-in needs a database update (migration 0098) that has not been applied yet. Ask management.';
 
@@ -36,7 +24,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
     ? await all<{ at: string; ip: string | null; user_agent: string | null; result: string; method: string }>(env,
       'SELECT at, ip, user_agent, result, method FROM login_events WHERE user_id = ? ORDER BY at DESC LIMIT 10', session.userId)
     : [];
-  // null (not []) without migration 0106, so the screen can leave the list out rather than claim nobody is signed in.
   const devices = await sessionTable(env)
     ? await all<{ id: string; created_at: string; ip: string | null; user_agent: string | null }>(env,
       'SELECT id, created_at, ip, user_agent FROM user_sessions WHERE user_id = ? AND expires_at > ? ORDER BY created_at DESC LIMIT 20', session.userId, nowIso())
@@ -76,7 +63,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
     }
     await run(env, 'UPDATE users SET password_hash = ?, must_change_password = 0, updated_at = ? WHERE id = ?', await hashPassword(password), nowIso(), session.userId);
     await audit(env, { ...me, action: 'account.password_changed' });
-    // A third-party send never fails the change itself.
     try {
       await notify(env, {
         template: 'account.password_changed', recipient: session.email, channel: 'email', subject: 'Your password was changed',
@@ -92,7 +78,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   if (path === 'sign-out-others') {
     if (!(await revokeSessions(env, session.userId, session.sid))) return fail('NOT_MIGRATED', 'Signing out other devices needs a database update (migration 0055) that has not been applied yet.', 503);
     await audit(env, { ...me, action: 'account.sign_out_others' });
-    // This browser gets a session signed after the stamp, so it is the one that carries on.
     await new Promise(r => setTimeout(r, 2));
     const { ttlHours, absoluteDays } = sessionLimits(await securitySettings(env), session.role);
     const token = await signSession(env.SESSION_SECRET, { userId: session.userId, email: session.email, role: session.role, fullName: session.fullName, sid: session.sid }, ttlHours, absoluteDays);

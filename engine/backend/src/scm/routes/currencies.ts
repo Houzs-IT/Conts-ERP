@@ -41,9 +41,6 @@ currencies.use('*', supabaseAuth);
 
 const COLS = 'code, name, symbol, rate_to_myr, is_active, sort_order, updated_at';
 
-/* A currency code: 2–8 chars, letters/digits only, upper-cased. MYR/RMB/USD/SGD
-   today; the owner can add e.g. EUR / GBP / IDR. We DON'T hardcode the list —
-   that's the whole point of the master. */
 const normCode = (raw: unknown): string => String(raw ?? '').trim().toUpperCase();
 const isValidCode = (code: string): boolean => /^[A-Z0-9]{2,8}$/.test(code);
 
@@ -105,11 +102,10 @@ currencies.post('/', async (c) => {
     is_active: parsed.data.isActive ?? true,
     sort_order: parsed.data.sortOrder ?? 0,
     updated_at: new Date().toISOString(),
-    company_id: activeCompanyId(c), // multi-company: stamp (no-op pre-activation)
+    company_id: activeCompanyId(c),
   }).select(COLS).maybeSingle();
 
   if (error) {
-    // 23505 = unique_violation on the PK (code already exists).
     if (error.code === '23505' || /duplicate key/i.test(error.message)) {
       return c.json({ error: 'duplicate_code' }, 409);
     }
@@ -136,7 +132,6 @@ currencies.patch('/:code', async (c) => {
   if (parsed.data.isActive !== undefined) updates.is_active = parsed.data.isActive;
   if (parsed.data.sortOrder !== undefined) updates.sort_order = parsed.data.sortOrder;
   if (parsed.data.rateToMyr !== undefined) {
-    // MYR is the base currency — never let its rate drift from 1.
     updates.rate_to_myr = code === 'MYR' ? 1 : normRate(parsed.data.rateToMyr);
   }
 

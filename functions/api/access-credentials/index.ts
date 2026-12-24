@@ -2,7 +2,6 @@ import { type Env, all, one, run, json, fail, audit, nowIso } from '../../_lib/d
 import { requireSession, isFieldRole } from '../../_lib/auth';
 import { invalidCredential, mayEditCredentials, usedByReady, CREDENTIAL_USERS, type CredentialInput } from '../../_lib/credentials';
 
-/** Bullets with the last three characters shown, e.g. "••••17#". Empty stays empty. */
 function maskOf(clear: string | null): string {
   if (!clear) return '';
   const tail = clear.slice(-3);

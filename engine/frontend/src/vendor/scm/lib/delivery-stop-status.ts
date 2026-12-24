@@ -1,18 +1,3 @@
-/* Where a stop is in its run, for the Last Mile map (owner, 2026-10-07: mark
-   what is delivered, what is on its way, and what has run past the time the
-   customer was promised). One rule for every screen that colours a stop.
-
-     done      the DO is delivered (DELIVERED / SIGNED / INVOICED, or a
-               customer-delivered date), or the job's POD is completed
-     active    On the way or Arrived has been tapped
-     overdue   not done, and its day has passed — or it is today and the
-               promised window's end has passed
-     scheduled anything else
-
-   The board's delivery_state is NOT used for "done": it reads DELIVERED once
-   every unit has SHIPPED, which is a stop still on the lorry. */
-
-/** DO statuses that mean the customer has the goods. */
 export const DO_DELIVERED_STATUSES: readonly string[] = ["DELIVERED", "SIGNED", "INVOICED"];
 
 export type StopStatus = "done" | "active" | "overdue" | "scheduled";
@@ -31,8 +16,6 @@ export const STOP_STATUS_LABEL: Record<StopStatus, string> = {
   scheduled: "Not started",
 };
 
-/** Minutes after midnight of the END of a free-text window ("9-12", "09:00–12:00",
- *  "2pm-5pm", "after 3pm" -> null when no end can be read). */
 export function windowEndMinutes(timeRange: string | null | undefined): number | null {
   if (!timeRange) return null;
   const parts = timeRange.toLowerCase().split(/\s*(?:-|–|—|to)\s*/);
@@ -62,7 +45,6 @@ export type StopProgress = { departed_at?: string | null; arrived_at?: string | 
 export function stopStatusOf(
   row: StopStatusRow,
   progress: StopProgress,
-  /** The day the stop is run (YYYY-MM-DD), today, and the clock now (minutes). */
   when: { day: string; today: string; nowMinutes: number },
 ): StopStatus {
   const dos = row.delivery_orders ?? [];
@@ -78,13 +60,11 @@ export function stopStatusOf(
   return "scheduled";
 }
 
-/** Malaysia's date and clock (UTC+8, no daylight saving) for a moment. */
 export function mytClock(now: Date): { today: string; nowMinutes: number } {
   const myt = new Date(now.getTime() + 8 * 3600_000);
   return { today: myt.toISOString().slice(0, 10), nowMinutes: myt.getUTCHours() * 60 + myt.getUTCMinutes() };
 }
 
-/** Every stop of a day's run, keyed by its board ref (so_doc_no). */
 export function stopStatusByRef<R extends StopStatusRow & { so_doc_no: string }>(
   rows: R[],
   progressOf: (row: R) => StopProgress,

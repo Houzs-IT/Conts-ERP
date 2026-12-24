@@ -3,13 +3,6 @@ import { REVIEW_COLUMNS, REVIEW_FROM, reviewOut } from './reviews';
 import { categoryAverages } from './reviewStats';
 import { BAD_REVIEW_MAX } from '../../src/lib/reviewRules';
 
-/**
- * One owner's reviews, for the owner portal (owner, 3 Nov 2026). The portal's own pages call GET /api/owner/reviews,
- * or this helper directly. Owner-safe: only the guest's public review, its score on the channel's own scale (Airbnb
- * 1-5 stars, Booking.com out of 10), category scores, Airbnb tags and the public reply. Never the cleaner, the clean
- * jobs, internal reply errors, Bad guest flags or our review of the guest. Hidden Airbnb reviews are left out: Airbnb
- * does not show them yet either.
- */
 export interface OwnerReviewsOptions { unitId?: string | null; page?: number; pageSize?: number }
 
 export async function ownerReviews(env: Env, ownerId: string, o: OwnerReviewsOptions = {}) {
@@ -31,7 +24,6 @@ export async function ownerReviews(env: Env, ownerId: string, o: OwnerReviewsOpt
   const cats = o.unitId && unitIds.has(o.unitId) ? await categoryAverages(env, 'all', { unitId: o.unitId }) : null;
   return {
     total: sum?.n ?? 0, page, pageSize,
-    // Out of 5 over both channels; byChannel gives each on its own scale.
     average: sum?.a == null ? null : Number(sum.a),
     byChannel: {
       airbnb: { reviews: sum?.air_n ?? 0, average: sum?.air == null ? null : Number(sum.air), max: 5 },

@@ -48,12 +48,10 @@
 import { OPEN_TOKENS, ALL_TOKENS } from './app-config-tokens';
 import type { SoReconcileVerdict } from './so-reconcile-verdict';
 
-/** Which companies have their migrated sales orders locked. */
 export type MigratedSoLockScope = 'off' | 'all' | number[];
 
 export interface MigratedSoLockValue {
   scope: MigratedSoLockScope;
-  /** The value was present but unintelligible; scope was forced to 'all'. */
   malformed: boolean;
   /**
    * `verdict:` mode — lock by CORRECTNESS rather than by ORIGIN.
@@ -72,7 +70,6 @@ export interface MigratedSoLockValue {
   byVerdict: boolean;
 }
 
-/** The `verdict:` prefix, once, so the parser and the tests cannot disagree. */
 export const VERDICT_PREFIX = 'verdict:';
 
 const dedupe = <T>(xs: T[]): T[] => [...new Set(xs)];
@@ -105,12 +102,6 @@ export function parseMigratedSoLock(raw: string | null | undefined): MigratedSoL
   const isVerdict = v.startsWith(VERDICT_PREFIX);
   const rest = isVerdict ? v.slice(VERDICT_PREFIX.length).trim() : v;
 
-  /* A `-` can only have come from the write-freeze row (§8 of the runbook).
-     Reading it as "on" would be right by accident; refusing to read it is right
-     on purpose, and the operator sees a malformed value instead of a lock they
-     did not mean to leave in place. Checked on the REMAINDER so that
-     `verdict:1 - scm.sales.orders` — the same paste, one mode along — is
-     refused exactly as `1 - scm.sales.orders` is. */
   if (rest.includes('-')) return { scope: 'all', malformed: true, byVerdict: false };
 
   if (isVerdict && ALL_TOKENS.has(rest)) {
@@ -155,12 +146,8 @@ export function migratedSoIsLocked(
   }
   if (isMigrated === false) return false;
 
-  /* ORIGIN MODE — every migrated order shut. Unchanged, and it is what every
-     value that shipped before 2026-09-08 still means. */
-  if (!v.byVerdict) return true; // true, or null (could not tell)
+  if (!v.byVerdict) return true;
 
-  /* CORRECTNESS MODE. `isMigrated === null` never reaches the verdict: we do
-     not know WHICH question to ask about this document, so it locks first. */
   if (isMigrated == null) return true;
 
   /* `null` is not a fourth answer with its own meaning — it is a call site that
@@ -173,10 +160,6 @@ export function migratedSoIsLocked(
   return verdict.kind !== 'clean';
 }
 
-/* Says the three things a salesperson needs and nothing else: this ONE order is
-   view-only, why, and that new orders are unaffected. Kept under
-   OPERATOR_MESSAGE_MAX so both clients render it instead of a generic 5xx line
-   (see write-freeze.ts for what happens when they do not). */
 const DEFAULT_LOCKED_MESSAGE =
   'This order came from AutoCount and is view-only for now: its payments are still being '
   + 'reconciled, so an edit could be overwritten. New orders save normally. '
@@ -184,31 +167,12 @@ const DEFAULT_LOCKED_MESSAGE =
 
 export const OPERATOR_MESSAGE_MAX = 200;
 
-/** The sentence a refused write returns. An operator-typed description wins. */
 export function migratedSoLockMessage(description: string | null | undefined): string {
   const v = String(description ?? '').trim();
   if (v.length > 0 && v.length < OPERATOR_MESSAGE_MAX) return v;
   return DEFAULT_LOCKED_MESSAGE;
 }
 
-/* ── THE PER-DOCUMENT SENTENCE ──────────────────────────────────────────────
-
-   In CORRECTNESS mode the refusal is about ONE document and it has to say so.
-   「这单为什么不能改」 has a different answer per order now, and the sentence
-   that says "migrated orders are locked" would be answering the old question.
-
-   THE OPERATOR DESCRIPTION IS DELIBERATELY NOT CONSULTED HERE. In origin mode
-   one sentence covered the whole population, so an operator could usefully
-   retype it; here the sentence must name the document and the axis, and an
-   operator override would erase precisely the part that makes the refusal
-   actionable. This repo shipped 35 write paths that refused correctly and told
-   nobody, and the owner reported it as "the button does nothing".
-
-   THE CAP IS ENFORCED BY DROPPING AXES, NOT BY TRUNCATING. Both clients discard
-   a sentence at or over OPERATOR_MESSAGE_MAX and fall back to a generic line,
-   and a half-written axis name is worse than an honest "and 2 more". */
-
-/** How many axes to name before summarising. */
 const MAX_NAMED_AXES = 3;
 
 function axisPhrase(axes: readonly string[]): string {
@@ -217,12 +181,6 @@ function axisPhrase(axes: readonly string[]): string {
   return named.join(', ') + (rest > 0 ? `, and ${rest} more` : '');
 }
 
-/**
- * Why THIS document is still shut, for a salesperson looking at it.
- *
- * `docNo` is the ERP document number — the one on their screen — not the
- * AutoCount number the reconcile keys on.
- */
 export function migratedSoVerdictMessage(
   docNo: string | null,
   verdict: SoReconcileVerdict | null,
@@ -233,7 +191,6 @@ export function migratedSoVerdictMessage(
     const full = `${doc} still differs from the AutoCount book on: ${axisPhrase(verdict.axes)}. `
       + 'It opens by itself once that is corrected. Ask IT if it must change today.';
     if (full.length < OPERATOR_MESSAGE_MAX) return full;
-    /* Too many axis names to fit. Say the count instead of half a list. */
     return `${doc} still differs from the AutoCount book on ${verdict.axes.length} points. `
       + 'It opens by itself once they are corrected. Ask IT.';
   }
@@ -243,9 +200,6 @@ export function migratedSoVerdictMessage(
       + 'It opens by itself once that is corrected. Ask IT if it must change today.';
   }
 
-  /* UNKNOWN, or a call site that did not look. Both mean the same thing to the
-     person: we cannot presently prove this order matches the book, so it stays
-     view-only. Saying "it differs" here would be a claim we have not measured. */
   return `${doc} cannot be confirmed against the AutoCount book right now, so it stays view-only. `
     + 'Ask IT — the AutoCount check needs to run again.';
 }

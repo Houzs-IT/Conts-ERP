@@ -25,10 +25,6 @@ export interface PlaceRow {
 }
 interface GuestCounts { counts: { due: number; notWritten: number; needsApproval: number; failed: number; closingSoon: number } }
 
-/** Overview tab, laid out like Airbnb's host Reviews page: the overall rating big with its star and how many reviews,
- *  the six categories each with an icon and a thin bar, and the 5-to-1 spread; each channel on its own scale beside
- *  it. Then the work waiting (replies, guests to review, bad and hidden reviews), and the same by building or unit
- *  with every category's average and the categories under the flag line. */
 export function ReviewsOverview() {
   const url = useUrlState();
   const by = url.get('by') === 'building' ? 'building' : 'unit';

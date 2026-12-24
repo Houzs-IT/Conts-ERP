@@ -1,11 +1,3 @@
-// ----------------------------------------------------------------------------
-// so-amendment-diff-card — one SO amendment line as WAS / REQUESTING, the card
-// the amendment job card (AmendmentDetailV2) renders per line. Its own module so
-// the queue's quick view (AmendmentQuickView) shows the SAME card rather than a
-// second rendering of the same diff, and without pulling the job card's PDF
-// generator into the list route.
-// ----------------------------------------------------------------------------
-
 import { fmtMoneySen } from "@2990s/shared";
 import type { AmendmentLine } from "../../vendor/scm/lib/so-amendment-queries";
 import {
@@ -18,47 +10,27 @@ import {
 import { RowRoutingChips } from "../../vendor/scm/components/AmendmentRouting";
 import { cn } from "../../lib/utils";
 
-/* Amendment prices are stored in sen (1/100 MYR). The amendment detail has no
-   currency of its own, so the SO's home currency (MYR) is the honest default. */
 const fmtSen = (sen: number | null | undefined): string => fmtMoneySen(sen);
 
-/* change_type -> plain label (parity with the desktop AmendmentDiffModal +
-   mobile AmendmentDiffSheet). */
 const changeTypeLabel = (t: string): string =>
   t === "SPEC" ? "Spec change" :
   t === "QTY" ? "Quantity change" :
   t === "ADD" ? "Added line" :
   t === "REMOVE" ? "Removed line" : t;
 
-/* old_snapshot reader — shared with the desktop modal + mobile sheet, so the
-   three surfaces can never drift on what "before" means. */
 const oldOf = amendmentOldSnapshot;
 
-/* Owner 2026-07-16 — WAS / REQUESTING used to be two plain columns you had to
-   diff character-by-character. The changed field is now emphasised on the
-   Requesting side and struck through on the Was side: the SAME idiom the header
-   diff rows above already use, so the card gains a signal, not a redesign.
-   Unchanged fields stay muted on both sides — they are context, not the ask. */
 const wasCls = (changed: boolean, base: string): string =>
   cn(base, changed && "line-through decoration-ink-muted/60");
-/* Owner 2026-07-27 — the changed value on the Requesting side is now RED (was
-   petrol) so the approver's eye lands on exactly what the customer is asking to
-   change. Unchanged fields stay muted context on both sides. */
 const nowCls = (changed: boolean, base: string): string =>
   cn(base, changed ? "font-semibold text-err" : "text-ink-muted");
 
-/* Conts (owner, 3 Nov 2026): `labels` names the change in words ("Qty changed 1 → 2", "Options changed ..."), from
-   the server's change rows; a renovation VO's omit and re-add of one line arrive as one MODIFY card. */
 export function SoAmendmentDiffCard({ line, labels }: { line: AmendmentLine; labels?: string[] }) {
   const old = oldOf(line);
   const { to: newSummary, from: oldSummary } = amendmentVariantSummaries(line);
   const changed = amendmentLineChangedFields(line);
   const isAdd = line.change_type === "ADD";
   const isRemove = line.change_type === "REMOVE";
-  /* An axis this line carries that the summary above cannot show. Normally
-     empty. When it is not, the spec strings are INCOMPLETE, and a short spec
-     string on the Requesting side is precisely what reads as "the amendment
-     deleted my divan height". Say it out loud instead. */
   const unrendered = amendmentUnrenderedAxes(line);
   const unrenderedAll = [...new Set([...unrendered.from, ...unrendered.to])];
 
@@ -79,7 +51,6 @@ export function SoAmendmentDiffCard({ line, labels }: { line: AmendmentLine; lab
         <RowRoutingChips kinds={amendmentLineFieldKinds(line)} />
       </div>
       <div className="grid grid-cols-2 divide-x divide-border-subtle">
-        {/* Before */}
         <div className="p-3">
           <div className="font-mono text-[9px] font-semibold uppercase tracking-brand text-ink-muted">
             Was
@@ -105,16 +76,11 @@ export function SoAmendmentDiffCard({ line, labels }: { line: AmendmentLine; lab
                   {oldSummary}
                 </div>
               )}
-              {/* mig 0280 — the line's REMARK before the request. Shown only when
-                  the request touches it, so an untouched instruction does not add
-                  noise to every card. */}
               {changed.remark && (old.remark ?? "").trim() && (
                 <div className={wasCls(true, "mt-1.5 text-[11px] italic text-ink-secondary")}>
                   “{old.remark}”
                 </div>
               )}
-              {/* mig 0317 — the discount before the request. Shown only when the
-                  request touches it, same rule as the remark above. */}
               {changed.discount && (
                 <div className={wasCls(true, "mt-1 font-money text-[11.5px]")}>
                   Discount {fmtSen(old.discountSen ?? 0)}
@@ -123,7 +89,6 @@ export function SoAmendmentDiffCard({ line, labels }: { line: AmendmentLine; lab
             </>
           )}
         </div>
-        {/* After */}
         <div className="p-3">
           <div className="font-mono text-[9px] font-semibold uppercase tracking-brand text-ink-muted">
             Requesting
@@ -153,11 +118,6 @@ export function SoAmendmentDiffCard({ line, labels }: { line: AmendmentLine; lab
                   {newSummary}
                 </div>
               )}
-              {/* mig 0280 — the REQUESTED remark. On a service line this text IS
-                  the request ("Please take back Cody Bedframe (King Size) 2
-                  units"), so an approver who cannot read it is approving a line
-                  with no visible purpose. Empty string = a request to CLEAR the
-                  remark, which must say so rather than render as nothing. */}
               {changed.remark && (
                 <div className={nowCls(true, "mt-1.5 text-[11px] italic")}>
                   {(line.new_remark ?? "").trim() ? `“${line.new_remark}”` : "Remark cleared"}

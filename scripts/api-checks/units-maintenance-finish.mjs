@@ -1,13 +1,9 @@
-// Owner requests of 11 Oct 2026, Units and Maintenance (U3, U4, M3, M6): the unit's Reservations tab by status and
-// dates, its Jobs tab (every job, by dates), Financials for any month, and a maintenance job created with its catalog
-// item, assignee and repair window in one request. Needs a local server (harness.mjs) on demo data.
 import { call, check, done } from './harness.mjs';
 
 const units = (await call('GET', '/api/units')).json.data;
 const unit = units[0];
 const uid = unit.id;
 
-// U3: reservations by the owner's status words, and by dates.
 let r = await call('GET', `/api/units/stays?unitId=${uid}`);
 check('stays default to All with a count per status', r.status === 200 && r.json.when === 'all'
   && ['all', 'upcoming', 'arriving', 'hosting', 'checking_out', 'past', 'cancelled'].every(k => typeof r.json.counts[k] === 'number'), r.text.slice(0, 300));
@@ -23,7 +19,6 @@ check('a range ending before it starts is refused (422)', r.status === 422, r.te
 r = await call('GET', `/api/units/stays?unitId=${uid}&when=someday`);
 check('an unknown status is refused (422)', r.status === 422, r.text);
 
-// U3: every cleaning and maintenance job, with a date on each clean.
 r = await call('GET', `/api/units/jobs?unitId=${uid}`);
 check('jobs: both lists, a day and a status on each', r.status === 200 && Array.isArray(r.json.cleaning) && Array.isArray(r.json.maintenance)
   && r.json.cleaning.every(t => /^\d{4}-\d{2}-\d{2}$/.test(t.day) && t.status) && r.json.maintenance.every(m => m.status), r.text.slice(0, 300));
@@ -32,7 +27,6 @@ check('jobs: a range with nothing is empty', r.status === 200 && r.json.cleaning
 r = await call('GET', `/api/units/jobs?unitId=${uid}`, undefined, 'finance_admin');
 check('jobs: finance sees amounts', r.status === 200, r.text.slice(0, 100));
 
-// U4: any month, every statement line.
 r = await call('GET', `/api/units/financials?unitId=${uid}&month=2026-09`);
 const labels = (r.json?.pnl ?? []).map(l => l.label);
 check('financials for a past month', r.status === 200 && r.json.month === '2026-09' && r.json.closed === true, r.text.slice(0, 200));
@@ -46,7 +40,6 @@ check('a bad month is refused (422)', r.status === 422, r.text);
 r = await call('GET', `/api/units/financials?unitId=${uid}`, undefined, 'housekeeper');
 check('a cleaner cannot read unit money (403)', r.status === 403, r.text);
 
-// M3 + M6: catalog item, assignee and repair window at creation; the item changes later, or goes back to Other.
 const tag = Date.now().toString().slice(-6);
 r = await call('POST', '/api/maintenance/skus', { code: `FIN-${tag}`, name: `Replace tap ${tag}`, category: 'plumbing', unitLabel: 'job', defaultPrice: 12000 });
 check('catalog item added', r.status === 201, r.text); const sku = r.json?.id;

@@ -1,6 +1,3 @@
-// Conts only (not part of Houzs's code): the Opening balances block of the Ledger setup page (finance phase 1,
-// spec 3.8). The check comes first — do the opening figures agree? — then the three AutoCount lists to import:
-// upload, look at the preview (a bad row is marked red and stops the import), import.
 import { useRef, useState } from "react";
 import { Button } from "@2990s/design-system";
 import { SetupCard } from "./SetupCard";
@@ -41,7 +38,6 @@ export function OpeningBalances({ canSave, ledgerStartDate }: { canSave: boolean
   );
 }
 
-/** One figure against what should explain it: green when they agree, red with the difference when not. */
 function Compare({ label, left, leftLabel, right, rightLabel }: { label: string; left: number; leftLabel: string; right: number; rightLabel: string }) {
   const diff = left - right;
   return (
@@ -166,7 +162,6 @@ function UploadPanel({ kind, title, hint, canSave }: { kind: OpeningKind; title:
   const total = kind === "journal" ? dr : rows.reduce((t, r) => t + Number(r.value.outstandingSen ?? 0), 0);
   const unbalanced = kind === "journal" && dr !== cr;
   const canImport = canSave && !!sheet && !sheet.error && rows.length > 0 && bad.length === 0 && !unbalanced && !imp.isPending;
-  // Bad rows first, so a long list shows what to fix without scrolling.
   const shown = [...bad, ...rows.filter((r) => !r.error)].slice(0, PREVIEW_ROWS);
 
   const onImport = async () => {
@@ -248,8 +243,6 @@ function UploadPanel({ kind, title, hint, canSave }: { kind: OpeningKind; title:
   );
 }
 
-/** AutoCount's books after the ledger start (chew, 17 Nov 2026): the ledger's lines in one sheet, a row each, booked as
-    one journal per document, a hundred at a time. Sending the same sheet again books nothing twice. */
 function AutocountPanel({ canSave }: { canSave: boolean }) {
   const refresh = useRefreshAfterOpening();
   const fileRef = useRef<HTMLInputElement>(null);

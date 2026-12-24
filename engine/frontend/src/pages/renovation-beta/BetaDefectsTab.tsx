@@ -1,9 +1,3 @@
-/* Beta workspace > Defects (BRIEF-beta-oct24 section 6, owner 24 Oct 2026): a repair pipeline like a support ticket or
-   the rental side's Maintenance. "Report a problem" on top, then three columns, To fix -> Check -> Done, each defect a
-   card (photo, area, what is wrong, who fixes it, fix-by date with overdue in red). A card opens the ticket: its
-   details and photos, who fixes it and by when, the after photo and "Mark complete" (to Check), then Close (to Done)
-   or Redo (back to To fix). On a phone the columns scroll sideways, one column per screen. */
-
 import { useState, type FormEvent, type ReactElement, type ReactNode } from "react";
 import { CalendarDays, ChevronRight, MapPin, MessageCircle, Plus, RotateCcw, User } from "lucide-react";
 import { useQuery } from "../../hooks/useQuery";
@@ -23,7 +17,6 @@ import { BetaLoading } from "./BetaLoading";
 import { BetaHandoverDialog } from "./BetaHandoverDialog";
 import { BetaHandoverChecklist } from "./BetaHandoverChecklist";
 
-/** Column header colours: amber for the contractor's turn, blue for the check, green for done. */
 const COLUMNS: ReadonlyArray<{ key: DefectColumn; title: string; caption: string; ink: string; bg: string; bar: string; empty: string }> = [
   { key: "to_fix", title: "To fix", caption: "Contractor's turn", ink: WS.amber, bg: TONES.amber.soft, bar: WS.amberDot, empty: "Nothing waiting to be fixed." },
   { key: "check", title: "Check", caption: "Fixed, your turn to check", ink: WS.blue, bg: TONES.grey.soft, bar: WS.blueDot, empty: "Nothing waiting for a check." },
@@ -41,7 +34,6 @@ const PIPE_CSS = `
 
 const plural = (n: number, w: string): string => `${n} ${w}${n === 1 ? "" : "s"}`;
 
-/** A defect's photos and videos, labelled Before / After; an older server sends only the two keys. */
 export function defectMediaItems(t: DefectTicket, projectId: number, which: "before" | "after" | "both"): MediaItem[] {
   const one = (f: DefectMediaFile, i: number, label: "Before" | "After"): MediaItem => ({ id: `${label}-${i}-${f.key}`, path: f.path, kind: f.kind, name: f.name, label, at: f.at, caption: t.location });
   const fallback = (key: string | null, label: "Before" | "After", at: string | null): DefectMediaFile[] =>
@@ -141,7 +133,6 @@ function whoFixes(t: DefectTicket): string | null {
 
 function TicketCard({ t, p, onOpen }: { t: DefectTicket; p: BetaTabProps; onOpen: () => void }): ReactElement {
   const col = defectColumn(t);
-  // To fix shows the problem; Check and Done show the problem and the fix together, labelled.
   const media = defectMediaItems(t, p.projectId, col === "to_fix" ? "before" : "both");
   const due = dueLine(t, p.today, dayMonth);
   const who = whoFixes(t);
@@ -160,7 +151,6 @@ function TicketCard({ t, p, onOpen }: { t: DefectTicket; p: BetaTabProps; onOpen
         </span>
         <ChevronRight size={20} aria-hidden="true" style={{ flex: "none", alignSelf: "center", color: BETA.muted }} />
       </button>
-      {/* Small labelled thumbnails, not full-width photos: a column of big photos filled the screen (owner, 24 Oct 2026). */}
       {media.length > 0 && <div style={{ padding: "0 14px 12px" }}><MediaStrip items={media} label={`Photos of ${t.description ?? "the defect"}`} size={56} max={4} /></div>}
     </div>
   );
@@ -176,7 +166,6 @@ function PeopleSelect({ p, value, onChange }: { p: BetaTabProps; value: number |
   );
 }
 
-/** A problem found on a handover check: the form opens filled from its item, and saving marks the item Fail. */
 export interface ReportFromCheck { checkItemId: number; location: string; description: string }
 
 export function ReportForm({ p, areas, onClose, fromCheck }: { p: BetaTabProps; areas: readonly string[]; onClose: () => void; fromCheck?: ReportFromCheck }): ReactElement {
@@ -198,7 +187,6 @@ export function ReportForm({ p, areas, onClose, fromCheck }: { p: BetaTabProps; 
     setError(null);
     try {
       const up = await uploadAll(p.projectId, "defect", files, (d, n) => setStep(`Uploading ${d} of ${n}...`));
-      // The first photo is the defect's own (the project page shows it); a video goes first only when there is no photo.
       const first = up.find((u) => u.mime.startsWith("image/")) ?? up[0];
       await betaSiteApi.report(p.projectId, {
         location: location.trim() || null, description: description.trim(), trade: trade || null, dueDate: dueDate || null, photoKey: first.key, assigneePersonId: assignee,
@@ -249,7 +237,6 @@ function Fact({ label, children }: { label: string; children: ReactNode }): Reac
   );
 }
 
-/** The ticket: details and photos, who fixes it and by when, and the next move for its column. */
 function TicketDialog({ t, p, areas, onClose }: { t: DefectTicket; p: BetaTabProps; areas: readonly string[]; onClose: () => void }): ReactElement {
   const [confirming, setConfirming] = useState(false);
   const { busy, run } = useGuarded();
@@ -289,7 +276,6 @@ function TicketDialog({ t, p, areas, onClose }: { t: DefectTicket; p: BetaTabPro
       await betaApi.defectFixed(t.id, first.key, up.filter((u) => u !== first));
     }, "Marked complete. It is now in Check.");
   }
-  // The confirm is asked inside the ticket: a second dialog would open behind this one.
   const closeIt = (): Promise<void> => act(() => betaApi.defectClose(t.id), "Defect closed. It is now in Done.");
   function remind(): void {
     const text = `Defect to fix at ${whereOf(t)} (${p.detail.project.name}): ${t.description ?? "see the project"}.${t.dueDate ? ` Fix by ${dayMonthYear(t.dueDate)}${late > 0 ? `, now ${plural(late, "day")} late` : ""}.` : ""} Please fix it and send a photo when it is done.`;

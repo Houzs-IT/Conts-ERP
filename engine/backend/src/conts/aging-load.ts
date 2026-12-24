@@ -62,22 +62,15 @@ export type AgingLoad =
       ok: true;
       entries: AgingEntry[];
       controls: ControlBalance[];
-      /** Open invoices brought over as migrated paperwork (migrated_no_stock): never booked here, so not aged. */
       outside: { count: number; sen: number };
-      /** The OPENING journal's lines on these controls: how much the opening documents explain, and how much stays
-          one unsplit line. */
       opening: { splitSen: number; unsplitSen: number };
     }
   | Fail;
 
-/** The source type of the one opening journal (acc/opening.ts). */
 export const OPENING_SOURCE = 'OPENING';
-/** The party of what the opening documents do not explain. */
 export const UNSPLIT_KEY = 'OPENING:UNSPLIT';
-/** The source type of AutoCount's books brought in after the start (acc/autocount-journals AUTOCOUNT_SOURCE). */
 export const AUTOCOUNT_SOURCE = 'ACJ';
 
-/** The documents' cut-over (acc_company_settings.documents_cutover_date), or null when none is set. */
 export async function documentsCutover(sb: Db, companyId: number): Promise<{ ok: true; day: string | null } | Fail> {
   const { data, error } = await sb.from('acc_company_settings').select('documents_cutover_date').eq('company_id', companyId).maybeSingle();
   if (error) return { ok: false, reason: `acc_company_settings: ${errText(error)}` };
@@ -85,8 +78,6 @@ export async function documentsCutover(sb: Db, companyId: number): Promise<{ ok:
   return { ok: true, day: /^\d{4}-\d{2}-\d{2}$/.test(cut) ? cut : null };
 }
 
-/** Whether a control line stands with the OPENING line: the opening journal itself, and, once the report reaches the
-    documents' cut-over, AutoCount's journals up to it (the opening documents are as at that day). */
 export function standsAsOpening(l: Pick<ControlLine, 'source_type' | 'entry_date'>, asOf: string, cutover: string | null): boolean {
   if (l.source_type === OPENING_SOURCE) return true;
   return cutover != null && asOf >= cutover && l.source_type === AUTOCOUNT_SOURCE && l.entry_date <= cutover;
@@ -97,7 +88,6 @@ const uniq = (xs: Array<string | null | undefined>): string[] => [...new Set(xs.
 const day = (v: unknown): string => String(v ?? '').slice(0, 10);
 const errText = (e: unknown): string => (e as { message?: string } | null)?.message ?? String(e);
 
-/** Rows of `table` whose `col` is one of `values`, in this company. */
 async function byValues(sb: Db, companyId: number, table: string, cols: string, col: string, values: string[]): Promise<{ ok: true; rows: Row[] } | Fail> {
   if (values.length === 0) return { ok: true, rows: [] };
   const { data, error } = await chunkIn<Row>(values, (batch, from, to) =>
@@ -106,14 +96,12 @@ async function byValues(sb: Db, companyId: number, table: string, cols: string, 
   return { ok: true, rows: data };
 }
 
-/** Every row of `table` in this company matching `filter`. */
 async function allRows(sb: Db, companyId: number, table: string, cols: string, filter: (q: any) => any = (q) => q): Promise<{ ok: true; rows: Row[] } | Fail> {
   const { data, error } = await paginateAll<Row>((f, t) => filter(sb.from(table).select(cols).eq('company_id', companyId)).order('id').range(f, t));
   if (error) return { ok: false, reason: `${table}: ${errText(error)}` };
   return { ok: true, rows: (data ?? []) as Row[] };
 }
 
-/** The controls of one side: every SDC (customers) or SCC (suppliers) account of the chart, and the role accounts. */
 export async function agingControls(sb: Db, companyId: number, side: AgingSide): Promise<{ ok: true; accounts: ControlAccount[]; roles: RoleCodes } | Fail> {
   const roles = await resolveRoles(sb, companyId);
   const { data, error } = await sb.from('accounts').select('account_code, account_name, special_type')
@@ -129,8 +117,6 @@ export async function agingControls(sb: Db, companyId: number, side: AgingSide):
   return { ok: true, accounts, roles };
 }
 
-/** Every counted line on these controls up to `asOf` (inclusive), one department's when asked. Fails closed: a read
-    that errors is reported, never read as "no lines". */
 export async function loadControlLines(sb: Db, companyId: number, codes: readonly string[], asOf: string, department: Department | null):
   Promise<{ ok: true; lines: ControlLine[] } | Fail> {
   const accounts = [...new Set(codes.filter(Boolean))];
@@ -161,18 +147,10 @@ function controlsOf(lines: readonly ControlLine[], codes: readonly string[], sid
   return codes.map((code) => ({ code, balanceSen: lines.filter((l) => l.account_code === code).reduce((n, l) => n + sideOf(l), 0) }));
 }
 
-/** What a line or a document names its party by, for when its paper does not. */
 type Named = Pick<ControlLine, 'party_code' | 'party_name'>;
 const nameKey = (name: string | null | undefined): string => `name:${String(name ?? '').trim().toUpperCase() || '—'}`;
-/** The pool of a party's lines no paper names. */
 const poolOf = (p: AgingParty): string => `PARTY:${p.key}`;
 
-/**
- * The OPENING lines, replaced by the documents they stand for. `docs` are the opening documents with the control
- * each one sits on; a control's OPENING figure less its documents stays one unsplit piece. Documents on a control
- * with no OPENING line here (another department, an as-at day before the opening) are left out: the line they
- * explain is not in this report.
- */
 export function openingEntries(
   openingLines: ReadonlyArray<{ line: ControlLine; amountSen: number }>,
   docs: ReadonlyArray<{ control: string; entries: AgingEntry[] }>,
@@ -205,14 +183,11 @@ export function openingEntries(
   return { entries, splitSen, unsplitSen };
 }
 
-/* ── AR ─────────────────────────────────────────────────────────────────── */
-
 export async function loadArAging(sb: Db, companyId: number, codes: readonly string[], asOf: string, department: Department | null, roles: RoleCodes): Promise<AgingLoad> {
   const got = await loadControlLines(sb, companyId, codes, asOf, department);
   if (!got.ok) return got;
   const lines = got.lines;
   const docsOf = (...types: string[]) => uniq(lines.filter((l) => types.includes(l.source_type)).map((l) => l.source_doc_no));
-  /* A contract's change is numbered after its order (SO-…-2): the order is the number, or the number less its tail. */
   const contractDocs = docsOf('RCON', 'RVO', 'RCAN');
   const contractCandidates = uniq(contractDocs.flatMap((d) => [d, d.replace(/-\d+$/, '')]));
   const hasOpening = lines.some((l) => l.source_type === OPENING_SOURCE);
@@ -240,7 +215,6 @@ export async function loadArAging(sb: Db, companyId: number, codes: readonly str
   if (!debtors.ok) return debtors;
   if (!merged.ok) return merged;
 
-  /* Invoices named by id (a payment's or a note's) or by number (a refund's) that the SI lines did not bring. */
   const siById = new Map<string, Row>(sisByNo.rows.map((s) => [String(s.id), s]));
   const siByNo = new Map<string, Row>(sisByNo.rows.map((s) => [String(s.invoice_number), s]));
   const wantIds = uniq([...siPays.rows.map((p) => p.sales_invoice_id), ...notes.rows.map((n) => n.sales_invoice_id)].map((x) => (x == null ? null : String(x)))).filter((id) => !siById.has(id));
@@ -275,7 +249,6 @@ export async function loadArAging(sb: Db, companyId: number, codes: readonly str
   const debtorByCode = new Map(debtors.rows.map((d) => [String(d.code), d]));
   const debtorByCustomer = new Map(debtors.rows.filter((d) => d.customer_id).map((d) => [String(d.customer_id), d]));
 
-  /* The orders every line points at, and the Other Debtors of the other-debtor paper. */
   const soNos = uniq([
     ...pays.rows.flatMap((p) => [p.so_doc_no, p.converted_from_so_doc_no]),
     ...[...siById.values()].map((s) => s.so_doc_no),
@@ -294,8 +267,6 @@ export async function loadArAging(sb: Db, companyId: number, codes: readonly str
   const orderByNo = new Map(orders.rows.map((o) => [String(o.doc_no), o]));
   const otherDebtorById = new Map(otherDebtors.rows.map((d) => [String(d.id), d]));
 
-  /** A customer by the code its paper carries: a debtor code, or an order's customer id that a debtor carries. One finance
-      merged into another is the one kept, so its own lines stand beside the papers that moved there. */
   const customer = (code: string | null | undefined, name: string | null | undefined): AgingParty => {
     const paper = String(code ?? '').trim();
     const own = paper ? debtorByCode.get(paper) ?? debtorByCustomer.get(paper) : undefined;
@@ -348,7 +319,6 @@ export async function loadArAging(sb: Db, companyId: number, codes: readonly str
       }
       case 'SOCONV': {
         const p = payById.get(doc);
-        /* Dr the order the money left, Cr the order it went to (acc/payments.ts). */
         const so = amountSen > 0 ? p?.converted_from_so_doc_no : p?.so_doc_no;
         base.kind = amountSen > 0 ? 'Moved to another order' : 'Moved from another order';
         if (so) { at = orderGroup(String(so), l); base.docNo = String(so); }
@@ -397,9 +367,6 @@ export async function loadArAging(sb: Db, companyId: number, codes: readonly str
         break;
       }
       case MERGE_SOURCE:
-        /* A merge's journal moves what the papers already carry to the kept code. Both its sides are the kept customer
-           here, and on each control they cancel out: counted as well, the kept code read as overpaid by it and the old
-           one as owing it (chew, 21 Dec 2026). */
         base.kind = 'Customer merged';
         at = { group: `MERGE:${l.je_no}:${l.account_code}`, party: lineParty(l) };
         break;
@@ -429,8 +396,6 @@ export async function loadArAging(sb: Db, companyId: number, codes: readonly str
     entries.push({ ...base, group: poolOf(party), party });
   }
 
-  /* The OPENING line, by the documents it stands for: each opening invoice on its customer's control, each opening
-     credit (paid ahead) in its customer's pool. */
   const controlOfDebtor = (code: string | null | undefined): string => {
     const d = code ? debtorByCode.get(String(code)) : undefined;
     return String(d?.control_account || roles.AR);
@@ -464,8 +429,6 @@ export async function loadArAging(sb: Db, companyId: number, codes: readonly str
     opening: { splitSen: opening.splitSen, unsplitSen: opening.unsplitSen },
   };
 }
-
-/* ── AP ─────────────────────────────────────────────────────────────────── */
 
 export async function loadApAging(sb: Db, companyId: number, codes: readonly string[], asOf: string, department: Department | null, roles: RoleCodes): Promise<AgingLoad> {
   const got = await loadControlLines(sb, companyId, codes, asOf, department);
@@ -501,8 +464,6 @@ export async function loadApAging(sb: Db, companyId: number, codes: readonly str
     uniq([...pvs.rows, ...openingPvs.rows].map((v) => String(v.id))));
   if (!pvAllocs.ok) return pvAllocs;
 
-  /* The bills a tick or a note names that no bill line brought (one paid in an earlier month, an opening bill) — for
-     their number and rate. */
   const piById = new Map(pisByNo.rows.map((p) => [String(p.id), p]));
   const apiById = new Map(apisByNo.rows.map((a) => [String(a.id), a]));
   for (const p of openingPis.rows) piById.set(String(p.id), p);
@@ -528,7 +489,6 @@ export async function loadApAging(sb: Db, companyId: number, codes: readonly str
     return { key: nameKey(l?.party_name), code: null, name: l?.party_name ?? '(no party)' };
   };
   const lineSupplier = (l: ControlLine): AgingParty => supplierOf(l.party_code ? supByCode.get(l.party_code) : undefined, l);
-  /** The group a tick lands in, and what it is worth in ringgit. */
   const target = (piId: unknown, apiId: unknown, sen: number): { group: string; sen: number } | null => {
     if (piId != null) {
       const p = piById.get(String(piId));
@@ -540,8 +500,6 @@ export async function loadApAging(sb: Db, companyId: number, codes: readonly str
     }
     return null;
   };
-  /** A voucher's ticks as parts: an advance applied later is a tick of its own day, the voucher's own ticks its day.
-      Conts writes amount_sen on a tick and applied_sen on an advance applied; either is what it moved. */
   const ticksOf = (pvId: string, ownDate: string) => pvAllocs.rows.filter((a) => String(a.pv_id) === pvId)
     .map((a) => {
       const sen = Number(a.applied_sen ?? 0) > 0 ? Number(a.applied_sen) : Number(a.amount_sen ?? 0);
@@ -572,7 +530,6 @@ export async function loadApAging(sb: Db, companyId: number, codes: readonly str
     }
     if (l.source_type === 'PV' && pvByNo.has(doc)) {
       const parts = ticksOf(String(pvByNo.get(doc)!.id), l.entry_date);
-      /* A voucher with no ticks (a claim, a payment request, an accrual paid) pays its party's unnamed lines. */
       entries.push(...splitLine({ ...base, group: parts.length ? `PV:${doc}` : poolOf(party), kind: 'Payment' }, parts));
       continue;
     }
@@ -585,8 +542,6 @@ export async function loadApAging(sb: Db, companyId: number, codes: readonly str
     entries.push({ ...base, group: poolOf(party), kind: l.source_type });
   }
 
-  /* The OPENING line, by the documents it stands for: each opening bill, each opening voucher (paid ahead) split by
-     what it has knocked off since. */
   const controlOfSupplier = (s: Row | undefined): string => apControlOf(roles, { code: s?.code ?? null, control_account: s?.control_account ?? null });
   const docs: Array<{ control: string; entries: AgingEntry[] }> = [];
   for (const p of openingPis.rows) {
@@ -616,8 +571,6 @@ export async function loadApAging(sb: Db, companyId: number, codes: readonly str
   };
 }
 
-/** Open invoices brought over as migrated paperwork (migrated_no_stock): never booked in this ledger, so they are not
-    in the aging — the footer says how many. */
 async function outsideTheBooks(sb: Db, companyId: number, table: 'sales_invoices' | 'purchase_invoices', withRate: boolean):
   Promise<{ ok: true; outside: { count: number; sen: number } } | Fail> {
   const got = await allRows(sb, companyId, table, withRate ? 'id, total_sen, paid_sen, status, exchange_rate' : 'id, total_sen, paid_sen, status',

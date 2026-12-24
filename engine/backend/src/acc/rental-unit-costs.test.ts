@@ -1,6 +1,3 @@
-/* Rental costs by unit (chew 2 Nov 2026, answer A: finance only, never charged to the owner; plan 2026-11-02-voucher-
-   purpose Task 4). Pinned: Rental expense lines in the range, by unit and account; a reversal pair counts as nothing;
-   other departments and non-expense accounts are left out; Rental expense with no unit is its own figure. */
 import { Hono } from 'hono';
 import { describe, expect, test } from 'vitest';
 import { fakeSb, publicTablesOnly } from '../scm/lib/fake-postgrest';

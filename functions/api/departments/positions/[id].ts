@@ -3,8 +3,6 @@ import { requireSession } from '../../../_lib/auth';
 import { forgetRules } from '../../../_lib/access';
 import { cleanName, isRecord, isSort, isUniqueViolation, loadPosition, parsePositionMove } from '../../../_lib/accessRules';
 
-/** PATCH /api/departments/positions/:id { name?, sort? } -> { position }. Management only. A new name is carried to
- *  the text position of everyone in it. */
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response;
@@ -41,9 +39,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   return json({ position: (await loadPosition(env, id))?.position ?? null });
 };
 
-/** DELETE /api/departments/positions/:id { moveTo?: { positionId } } -> { ok, moved }. Management only. People in it
- *  go to `moveTo` (another position of the same department, or null for none), then the position goes with its rules.
- *  Without `moveTo` a position with people is refused with 409 HAS_PEOPLE. */
 export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response;

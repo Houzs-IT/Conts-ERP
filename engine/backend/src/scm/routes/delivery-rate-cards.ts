@@ -1,34 +1,3 @@
-// ----------------------------------------------------------------------------
-// /delivery-rate-cards — Fleet Module C: 3PL / own-fleet delivery RATE CARDS,
-// the pure cost CALCULATOR, and the 3PL charge RECONCILIATION view.
-//
-// FOUR surfaces, one router:
-//   1. CRUD over scm.delivery_rate_cards + scm.delivery_rate_rules (mig 0207) —
-//      the owner builds a card per carrier: charging basis (item/set), aggregation
-//      (drop/customer), positional tiers, cap+overage, sofa compartment brackets,
-//      outstation zone surcharges, dispose/setup/dismantle, and the service /
-//      pickup / inspection / transfer order-type charges. Own-fleet gets a card
-//      too (is_own_fleet) so a 3PL drop and an own-fleet drop compare per drop.
-//   2. POST /:id/compute — run the PURE computeDeliveryCost (delivery-rate-card.ts)
-//      against a card for a set of delivery facts. Returns the itemised breakdown.
-//      Writes nothing — the admin "cost calculator" test panel and the
-//      reconciliation both use it.
-//   3. GET /reconcile — the 3PL charge reconciliation. Lists OUTSOURCE trips that
-//      carry a captured billed cost (scm.trips.three_pl_cost_sen, set in A3),
-//      matches each to its carrier's rate card, derives the drop's facts from the
-//      trip's stops (set count + destination zone), computes the EXPECTED cost,
-//      and flags the delta (billed - expected). COST verification, not billing.
-//   4. GET /meta — the carriers (lorries) + known zones the editor selects from.
-//
-// COGS ATTRIBUTION SEAM. The computed/reconciled delivery cost is an ATTACHED
-// cost surfaced read-only here (and available to the DO/trip margin surface); it
-// does NOT touch the FIFO lot / consumption money-path triggers. See the module
-// doc for the documented COGS-rollup seam left for owner review.
-//
-// Mounted at '/delivery-rate-cards' in scm/index.ts behind
-// scmAreaGuard('scm.transportation.drivers') — same area as the rest of TMS.
-// ----------------------------------------------------------------------------
-
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { supabaseAuth } from '../middleware/auth';
@@ -126,7 +95,6 @@ function ruleOut(r: Row) {
   };
 }
 
-/** A card's stored rules -> the pure calculator's RateRuleSpec[]. */
 function toRuleSpecs(rules: ReturnType<typeof ruleOut>[]): RateRuleSpec[] {
   return rules.map((r) => ({
     ruleType: r.ruleType,
@@ -149,7 +117,6 @@ function toCardSpec(card: ReturnType<typeof cardOut>, rules: ReturnType<typeof r
   };
 }
 
-// ── GET /meta — carriers (lorries) + known zones for the editor selects. ─────
 deliveryRateCards.get('/meta', async (c) => {
   const sb = c.get('supabase');
   const { data } = await paginateAll<Row>((lo, hi) =>
@@ -161,7 +128,6 @@ deliveryRateCards.get('/meta', async (c) => {
     type: s(r.type),
     isInternal: r.is_internal !== false,
   }));
-  // WS4b: 3PL companies — a card is now priced per company (its lorries inherit).
   const { data: coData } = await paginateAll<Row>((lo, hi) =>
     scopeToCompany(sb.from('threepl_companies').select('id, name, is_active'), c)
       .eq('is_active', true).order('name', { ascending: true }).range(lo, hi),
@@ -170,7 +136,6 @@ deliveryRateCards.get('/meta', async (c) => {
   return c.json({ carriers, companies, ruleTypes: RULE_TYPES, zones: [...ZONE_SET] });
 });
 
-// ── GET / — list the company's rate cards (each with its rule count). ────────
 deliveryRateCards.get('/', async (c) => {
   const sb = c.get('supabase');
   const { data, error } = await paginateAll<Row>((lo, hi) =>
@@ -179,7 +144,6 @@ deliveryRateCards.get('/', async (c) => {
   );
   if (error) return c.json({ error: 'fetch_failed', reason: error.message }, 500);
   const cards = (data ?? []).map(cardOut);
-  // Rule counts per card (one query).
   const ids = cards.map((x) => x.id);
   const countById = new Map<string, number>();
   if (ids.length > 0) {
@@ -191,18 +155,11 @@ deliveryRateCards.get('/', async (c) => {
   return c.json({ cards: cards.map((x) => ({ ...x, ruleCount: countById.get(x.id) ?? 0 })) });
 });
 
-/* Owner, 2026-08-01: a carrier's card IS that company's price list, so the New
-   Rate Card form no longer asks for a name — it asks which 3PL. The name is then
-   the company name, resolved server-side so the two can never disagree. A card
-   with no carrier company (own-fleet / cost-structure) still needs one typed. */
 const cardCreateSchema = z.object({
   name: z.string().trim().min(1).max(120).optional(),
   carrierLorryId: z.string().uuid().nullable().optional(),
   carrierCompanyId: z.string().uuid().nullable().optional(),
   carrierLabel: z.string().trim().max(120).nullable().optional(),
-  /* NO isOwnFleet. It is DERIVED from carrierCompanyId — see below. A card that
-     names a carrier is that carrier's price list; a card that names none is our
-     own cost structure. Accepting the two independently let them contradict. */
   basis: z.enum(['ITEM', 'SET']).optional(),
   aggregation: z.enum(['UNIT', 'DROP', 'CUSTOMER', 'TRIP']).optional(),
   minChargeSen: z.number().int().min(0).nullable().optional(),
@@ -212,7 +169,6 @@ const cardCreateSchema = z.object({
   notes: z.string().trim().max(1000).nullable().optional(),
 });
 
-// ── POST / — create a card. ──────────────────────────────────────────────────
 deliveryRateCards.post('/', async (c) => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
@@ -274,7 +230,6 @@ deliveryRateCards.post('/', async (c) => {
 
 const cardPatchSchema = cardCreateSchema.partial();
 
-// ── PATCH /:id — edit a card. STRICT company scope. ──────────────────────────
 deliveryRateCards.patch('/:id', async (c) => {
   const id = c.req.param('id');
   const co = requireActiveCompanyId(c);
@@ -289,8 +244,6 @@ deliveryRateCards.patch('/:id', async (c) => {
   if (p.carrierLorryId !== undefined) updates.carrier_lorry_id = p.carrierLorryId;
   if (p.carrierCompanyId !== undefined) {
     updates.carrier_company_id = p.carrierCompanyId;
-    // Moved together, always. Writing the carrier without the flag is what let a
-    // card read "MSJ TRANSPORT" and "Own-fleet card" at the same time.
     updates.is_own_fleet = p.carrierCompanyId === null;
   }
   if (p.carrierLabel !== undefined) updates.carrier_label = p.carrierLabel;
@@ -316,7 +269,6 @@ deliveryRateCards.patch('/:id', async (c) => {
   return c.json({ card: cardOut(data as Row) });
 });
 
-// ── DELETE /:id — remove a card (its rules cascade). ─────────────────────────
 deliveryRateCards.delete('/:id', async (c) => {
   const id = c.req.param('id');
   const co = requireActiveCompanyId(c);
@@ -331,7 +283,6 @@ deliveryRateCards.delete('/:id', async (c) => {
   return c.json({ ok: true });
 });
 
-// ── Rule CRUD ────────────────────────────────────────────────────────────────
 const ruleCreateSchema = z.object({
   ruleType: z.enum(RULE_TYPES as [RateRuleType, ...RateRuleType[]]),
   tierPosition: z.number().int().min(1).nullable().optional(),
@@ -349,7 +300,6 @@ async function loadCardForWrite(c: any, id: string, companyId: number) {
   return !!data;
 }
 
-// POST /:id/rules — add a rule to a card.
 deliveryRateCards.post('/:id/rules', async (c) => {
   const id = c.req.param('id');
   const co = requireActiveCompanyId(c);
@@ -385,7 +335,6 @@ deliveryRateCards.post('/:id/rules', async (c) => {
 
 const rulePatchSchema = ruleCreateSchema.partial();
 
-// PATCH /:id/rules/:ruleId — edit a rule.
 deliveryRateCards.patch('/:id/rules/:ruleId', async (c) => {
   const id = c.req.param('id');
   const ruleId = c.req.param('ruleId');
@@ -419,7 +368,6 @@ deliveryRateCards.patch('/:id/rules/:ruleId', async (c) => {
   return c.json({ rule: ruleOut(data as Row) });
 });
 
-// DELETE /:id/rules/:ruleId — remove a rule.
 deliveryRateCards.delete('/:id/rules/:ruleId', async (c) => {
   const id = c.req.param('id');
   const ruleId = c.req.param('ruleId');
@@ -437,7 +385,6 @@ deliveryRateCards.delete('/:id/rules/:ruleId', async (c) => {
   return c.json({ ok: true });
 });
 
-// ── POST /:id/compute — run the pure calculator against a card for given facts.
 const factsSchema = z.object({
   setCount: z.number().int().min(0).nullable().optional(),
   itemCount: z.number().int().min(0).nullable().optional(),
@@ -467,27 +414,10 @@ deliveryRateCards.post('/:id/compute', async (c) => {
   );
   const cardO = cardOut(card as Row);
   const spec = toCardSpec(cardO, (rules ?? []).map(ruleOut));
-  /* perTrip: the calculator on the Rate Cards page could NEVER show an
-     OUTSTATION_TRIP line — the rules editor let you create one and this
-     endpoint never applied it, so the figure on screen silently disagreed
-     with what the reconciliation would bill. It prices a trip, like the
-     reconcile does. */
   const breakdown = computeDeliveryCost(spec, parsed.data as DeliveryFacts, { perTrip: true });
   return c.json({ card: cardO, facts: parsed.data, breakdown });
 });
 
-// ── GET /reconcile — 3PL charge reconciliation. ──────────────────────────────
-// Lists OUTSOURCE trips that carry a captured billed cost and, where a carrier
-// rate card exists, computes the EXPECTED cost from the trip's derived facts and
-// flags the delta. COST verification only — writes nothing, touches no money-path.
-//
-// Facts derived from the trip's stops: the charging-unit count (sets from the
-// stops' SO lines) and the destination zone (the stops' SO postcodes -> the A1
-// classifier). Occurrence charges (setup/dismantle/dispose/service...) and sofa
-// compartments are NOT reliably in the trip data model, so they default to 0 and
-// the response flags factsComplete=false — the dispatcher refines them in the
-// calculator. The set-tier + outstation portion (the bulk of a 3PL charge) is
-// derived and compared automatically.
 const SET_CATEGORIES = (raw: string): SetLine['category'] => {
   const g = (raw ?? '').trim().toUpperCase();
   if (g.includes('BEDFRAME')) return 'BEDFRAME';
@@ -502,7 +432,6 @@ deliveryRateCards.get('/reconcile', async (c) => {
   const to = c.req.query('to');
   const zoneMapRules: ZonePrefixRule[] = [...DEFAULT_ZONE_PREFIX_MAP];
 
-  // 1) OUTSOURCE trips carrying a captured billed cost, in the date window.
   const { data: tripData, error: tripErr } = await paginateAll<Row>((lo, hi) => {
     let q = sb.from('trips')
       .select('company_id, id, trip_no, trip_date, lorry_id, warehouse_id, is_outsourced, three_pl_cost_sen, status')
@@ -517,16 +446,12 @@ deliveryRateCards.get('/reconcile', async (c) => {
   const trips = (tripData ?? []);
   if (trips.length === 0) return c.json({ rows: [] });
 
-  // 2) Rate cards for carrier match (by carrier_lorry_id).
   const { data: cardRows } = await paginateAll<Row>((lo, hi) =>
     scopeToCompany(rc(sb).from('delivery_rate_cards').select(CARD_COLS), c).eq('is_active', true).range(lo, hi),
   );
   const cards = (cardRows ?? []).map(cardOut);
   const cardByLorry = new Map<string, ReturnType<typeof cardOut>>();
   for (const cd of cards) if (cd.carrierLorryId) cardByLorry.set(cd.carrierLorryId, cd);
-  // WS4b: a card priced per 3PL COMPANY applies to every lorry under it. Resolve
-  // each trip's lorry -> its threepl_company_id, and match company cards first
-  // (fall back to a per-lorry card for own-fleet / legacy cards).
   const cardByCompany = new Map<string, ReturnType<typeof cardOut>>();
   for (const cd of cards) if (cd.carrierCompanyId) cardByCompany.set(cd.carrierCompanyId, cd);
   const lorryIds = [...new Set(trips.map((t) => s(t.lorry_id)).filter((x): x is string => !!x))];
@@ -549,7 +474,6 @@ deliveryRateCards.get('/reconcile', async (c) => {
     rulesByCard.set(ro.cardId, arr);
   }
 
-  // 3) Stops -> SO doc numbers per trip, then SO lines for set/zone derivation.
   const tripIds = trips.map((t) => String(t.id));
   const { data: stopData } = await sb.from('trip_stops')
     .select('trip_id, stop_type, do_id, so_id').in('trip_id', tripIds);
@@ -565,7 +489,6 @@ deliveryRateCards.get('/reconcile', async (c) => {
     arr.push(doId);
     doIdsByTrip.set(tripId, arr);
   }
-  // DO -> SO doc no.
   const soDocByDoId = new Map<string, string>();
   if (allDoIds.size > 0) {
     const { data: doRows } = await sb.from('delivery_orders').select('id, so_doc_no').in('id', [...allDoIds]);
@@ -575,7 +498,6 @@ deliveryRateCards.get('/reconcile', async (c) => {
     }
   }
   const allSoDocs = new Set<string>([...soDocByDoId.values()]);
-  // SO lines (for set count) + SO header (for postcode -> zone).
   const linesBySo = new Map<string, SetLine[]>();
   const zoneBySo = new Map<string, string | null>();
   const customerKeyBySo = new Map<string, string>();
@@ -607,7 +529,6 @@ deliveryRateCards.get('/reconcile', async (c) => {
     }
   }
 
-  // 4) Per-trip: match card, derive facts, compute expected, flag delta.
   const codes = companyCodeMap(c);
   const rows = trips.map((t) => {
     const tripId = String(t.id);
@@ -631,8 +552,6 @@ deliveryRateCards.get('/reconcile', async (c) => {
       if (z && !zones.includes(z)) zones.push(z);
     }
     const destinationZone: string | null = zones[0] ?? null;
-    /* Distinct doorsteps on this trip — what a per-CUSTOMER card charges once
-       for. Two drops to the same buyer at the same address collapse to one. */
     const customerCount = new Set(soDocs.map((d) => customerKeyBySo.get(d) ?? d)).size;
     const dropCount = soDocs.length;
     let expectedSen: number | null = null;
@@ -662,7 +581,6 @@ deliveryRateCards.get('/reconcile', async (c) => {
       expectedSen,
       deltaSen,
       flagged: deltaSen != null && deltaSen !== 0,
-      // Occurrence charges + sofa compartments are not derivable from trip data.
       factsComplete: false,
       breakdown,
     };
@@ -672,9 +590,6 @@ deliveryRateCards.get('/reconcile', async (c) => {
   return c.json({ rows });
 });
 
-// ── GET /:id — a card + its rules. ───────────────────────────────────────────
-// Registered LAST: '/:id' is a single segment that would otherwise swallow the
-// static '/meta' and '/reconcile' routes (repo convention, mirrors trips '/day').
 deliveryRateCards.get('/:id', async (c) => {
   const id = c.req.param('id');
   const sb = c.get('supabase');

@@ -1,8 +1,3 @@
-// Conts only (not part of Houzs's code): Renovation projects — /scm/reno-projects (finance, chew 23 Oct 2026; SOP
-// 4.2.3; plan 2026-10-31-renovation-completion-dashboard.md Task 7). One row per live renovation contract as at a
-// date: the work (completion %, earned), the money, the cost and the margins, with the alerts in words. The money
-// stands under three merged headers, Invoice, Cost and Margin (owner, 21 Dec 2026). Management only: the books follow
-// the invoices; completion revenue is never posted.
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { PageHeader } from "../components/Layout";
@@ -33,12 +28,10 @@ const pct = (bp: number | null): string => (bp == null ? "—" : `${(bp / 100).t
 const days = (d: number | null): string => (d == null ? "—" : `${d}`);
 const num: React.CSSProperties = { fontVariantNumeric: "tabular-nums" };
 
-/** An amount that can go below zero: in brackets and red there, "—" when there is none. */
 function Amount({ sen }: { sen: number | null }) {
   return <span style={{ ...num, color: (sen ?? 0) < 0 ? BAD : undefined }}>{sen == null ? "—" : rm(sen)}</span>;
 }
 
-/** The project's limit left, read per row from the project limit route (SOP 3.4). */
 function LimitLeft({ projectId }: { projectId: number | null }) {
   const q = useProjectLimit(projectId);
   if (projectId == null) return <>—</>;
@@ -52,7 +45,6 @@ const money = (key: keyof RenoProjectRow, label: string, defaultHidden = false):
   render: (r) => <span style={num}>{rm(Number(r[key]))}</span>, getValue: (r) => Number(r[key]),
   exportValue: (r) => Number(r[key]) / 100, exportFormat: "money",
 });
-/** An amount worked out from two others on the row. "—" when there is none, sorted below every amount as the percentages are. */
 const workedOut = (key: string, label: string, description: string, sen: (r: RenoProjectRow) => number | null): Column<RenoProjectRow> => ({
   key, label, description, align: "right",
   render: (r) => <Amount sen={sen(r)} />, getValue: sen, sortValue: (r) => sen(r) ?? -1e15,
@@ -69,14 +61,11 @@ const gap = (which: "gapsByInvoiceDays" | "gapsByPaymentDays", i: number, label:
   exportValue: (r) => r[which][i] ?? null, exportFormat: "number",
 });
 
-/* The limit rule is the server's (backend conts/project-limit.ts); this says it in words. */
 const LIMIT_LEFT = "Limit left = 70% of what the customer paid in this system and finance confirmed (Ledger setup, or the project itself, can have another share), "
   + "plus extra limit approved, less what is paid or asked for on the project. What AutoCount collected before go-live is not counted, so an old contract "
   + "can show 0.00 or a minus. While the limit check in Ledger setup is off, it is for reference only.";
 
-/** Columns under one merged header. */
 const under = (headerGroup: string, columns: Column<RenoProjectRow>[]) => columns.map((c) => ({ ...c, headerGroup }));
-/** Columns outside the merged headers: what the project is and how far it has come. One category in the Columns drawer. */
 const about = (columns: Column<RenoProjectRow>[]) => columns.map((c) => ({ ...c, group: "Project" }));
 
 const COLUMNS: Column<RenoProjectRow>[] = [
@@ -121,7 +110,6 @@ const COLUMNS: Column<RenoProjectRow>[] = [
     workedOut("costLeftSen", "Cost left", "Expected cost less cost spent. Red: more is spent than expected.", costLeftSen),
     money("orderedNotBilledSen", "Ordered, not billed", true),
     money("owedToSuppliersSen", "Owed to suppliers", true),
-    /* Read per row on screen from the project limit route: not sorted or exported from this table. */
     { key: "limit", label: "Limit left", align: "right", defaultHidden: true, description: LIMIT_LEFT, render: (r) => <LimitLeft projectId={r.projectId} /> },
   ]),
   ...under("Margin", [
@@ -163,7 +151,6 @@ export function RenoProjects() {
   const { can } = useAuth();
   const canChange = can(CHANGE_KEY);
   const q = useRenoProjects(asOf);
-  /* The review acts on today's figures, whatever date the table shows. */
   const now = useRenoProjects(today());
   const alerts = useCostAlerts();
   const rows = useMemo(() => q.data?.rows ?? [], [q.data]);
@@ -174,7 +161,6 @@ export function RenoProjects() {
     )),
   }])] : COLUMNS), [canChange, now.data]);
   const k = useMemo(() => kpisOf(rows), [rows]);
-  /* Earned against what the books invoiced: ▲ earned is ahead (work not yet invoiced), ▼ behind (invoiced ahead of the work). */
   const diff = k.earnedSen - k.invoicedSen;
 
   return (

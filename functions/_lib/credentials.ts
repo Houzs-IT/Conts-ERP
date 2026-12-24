@@ -2,7 +2,6 @@ import { mayRun } from './access';
 import { hasColumn, type Session } from './auth';
 import type { Env } from './db';
 
-/** Offered for new items. The old kinds (smart_lock, key_box, guard_desk) stay valid below for rows saved before. */
 export const CREDENTIAL_KINDS = [
   'smartlock_key', 'main_door_key', 'room_key', 'mailbox_key', 'yard_key', 'balcony_key',
   'smartlock_pin', 'mailbox_pin', 'lockbox_pin', 'wifi',
@@ -10,26 +9,22 @@ export const CREDENTIAL_KINDS = [
   'smart_lock', 'key_box', 'guard_desk',
 ];
 
-/** Who an access item may be handed to. Every item starts with all five (migration 0161). */
 export const CREDENTIAL_USERS = ['maintenance', 'cleaner', 'guest', 'sales', 'management'] as const;
 export type CredentialUser = typeof CREDENTIAL_USERS[number];
 
 export const usedByReady = (env: Env): Promise<boolean> => hasColumn(env, 'access_credentials', 'used_by');
 
-/** ` AND <alias>.used_by @> '["who"]'::jsonb` once migration 0161 is in, else ''. No `?` here: the db helpers turn every `?` into a parameter. */
 export async function usedBySql(env: Env, alias: string, who: CredentialUser): Promise<string> {
   return (await usedByReady(env)) ? ` AND ${alias}.used_by @> '["${who}"]'::jsonb` : '';
 }
 
-/** Who may see a code in the clear, and so who may set one: the same people. */
-export const CREDENTIAL_ROLES = ['management']; // everyone else follows the area's level (mayWork / maySee / mayRun)
+export const CREDENTIAL_ROLES = ['management'];
 export const mayEditCredentials = (s: Session) => mayRun(s, CREDENTIAL_ROLES);
 
 export interface CredentialInput {
   unitId?: string; kind?: string; label?: string; secret?: string | null; instruction?: string; rotatesAfterStay?: boolean; usedBy?: string[];
 }
 
-/** The first problem with the input, or null. `partial` is a PATCH: only what is present is checked. */
 export function invalidCredential(b: CredentialInput, partial: boolean): { field: string; message: string } | null {
   if (!partial && !b.unitId) return { field: 'unitId', message: 'Say which unit.' };
   if ((!partial || b.kind !== undefined) && !CREDENTIAL_KINDS.includes(String(b.kind))) return { field: 'kind', message: 'Pick the type of access.' };

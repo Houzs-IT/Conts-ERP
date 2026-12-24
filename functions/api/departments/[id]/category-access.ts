@@ -10,8 +10,6 @@ const loadRows = (env: Env, id: string) =>
   all<{ group_code: string; sub_code: string | null }>(env,
     'SELECT group_code, sub_code FROM department_category_access WHERE department_id = ? ORDER BY group_code, sub_code', id);
 
-/** GET /api/departments/:id/category-access -> which product categories everyone in this department is limited to
- *  (unless a person has their own setting). `restricted` false means no limit (no rows). Management only. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response;
@@ -26,9 +24,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
   return json(body);
 };
 
-/** PUT /api/departments/:id/category-access { restricted, groups, subs, other }. Management only. Replaces this
- *  department's rows in one transaction. `restricted: false` deletes them. A limited save needs at least one tick, and
- *  every code must be in the catalog (functions/_lib/categoryCatalog.ts). */
 export const onRequestPut: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response;

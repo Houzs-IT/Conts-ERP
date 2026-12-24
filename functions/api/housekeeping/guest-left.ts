@@ -7,11 +7,6 @@ import { LIVE_STAY_SQL, mytToday } from '../../_lib/cleaning';
 import { markGuestLeft } from '../../_lib/guestLeft';
 
 
-/** POST /api/housekeeping/guest-left { taskId } | { reservationId } | { taskId, undo: true }
- *  The departing guest has gone: the clean shows "Guest out, ready to clean" at once. A booking still Checked in
- *  moves to Checked out (as the booking screen's Check out does; its clean already exists, so none is added).
- *  Given a departing booking with no clean yet, the turnover clean is created here. Undo clears the mark and, when
- *  this tap is what checked the booking out, puts it back to Checked in. Field staff may do this on their own jobs. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -32,7 +27,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     if (!reservation) return fail('NOT_FOUND', 'That reservation does not exist or was cancelled.', 404);
   }
   if (!task && !reservation) return fail('VALIDATION', 'Say which cleaning job or reservation.', 422);
-  // Nobody can have left a stay that ends on a later day: that would check the booking out early and dirty the unit.
   const leaves = reservation?.check_out ?? task?.day;
   if (b?.undo !== true && leaves && leaves > mytToday()) {
     return fail('NOT_YET', `This guest checks out on ${numericDay(leaves)}. Mark them out on the day, or change the reservation's dates if they left early.`, 409);
@@ -42,7 +36,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   if (b?.undo === true) {
     if (!task) return fail('VALIDATION', 'Say which cleaning job.', 422);
     if (field) return fail('FORBIDDEN', 'Ask the office to undo this.', 403);
-    // The board counts a Checked out booking as out, so clearing the mark alone would not take it back.
     const booking = task.reservation_id
       ? await one<any>(env, 'SELECT id, state FROM reservations WHERE id = ?', task.reservation_id)
       : await one<any>(env, `SELECT r.id, r.state FROM reservations r WHERE r.unit_id = ? AND r.check_out = ? AND ${LIVE_STAY_SQL('r')} ORDER BY r.check_out_time DESC LIMIT 1`, task.unit_id, task.day);
@@ -66,8 +59,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     return json({ ok: true, taskId: task.id, guestLeftAt: null, bookingReopened });
   }
 
-  // The clean for a booking: its own, else the clean on that unit that day, else a new turnover (lib/guestLeft, the same
-  // action the automatic mark at the checkout time takes).
   if (task?.state === 'resolved') return fail('CONFLICT', 'That cleaning job is already finished.', 409);
   const done = await markGuestLeft(env, { task, reservation, actor: { id: session.userId, label: session.fullName, source: field ? 'field_app' : 'web' } });
   if (!done) return fail('CONFLICT', 'That cleaning job is already finished.', 409);

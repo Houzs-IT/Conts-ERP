@@ -1,5 +1,3 @@
-// D21 (save-integrity, 22 Nov 2026): while a VO saves, its fields are shut, so nothing typed during the save is
-// replaced by the server's copy when it lands.
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';

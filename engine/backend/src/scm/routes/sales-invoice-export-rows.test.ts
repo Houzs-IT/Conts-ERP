@@ -1,6 +1,3 @@
-// GET /sales-invoices/export/rows — every Sales Invoice the list's filter and
-// the caller's sales scope match, each carrying its lines, for the grid-driven
-// export (owner 2026-09-15). Harness as sales-invoice-exports.test.ts.
 import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
 import type { Env, Variables } from '../env';

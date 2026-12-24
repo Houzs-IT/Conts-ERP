@@ -6,8 +6,6 @@ import { categoryAccessReady, notMigrated } from '../../_lib/categoryAccessReady
 
 interface LimitedPerson extends CategoryChoice { userId: string }
 
-/** GET /api/users/category-access -> the product category catalog and everyone who is limited to some of it. A person
- *  with no rows sees everything and is not listed. Management only. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response;

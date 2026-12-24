@@ -1,8 +1,3 @@
-/* The rules behind cancelling a Sales Order / Purchase Order / Delivery Order.
- * Each takes a reason and NOTHING else (owner 2026-09-09:「PO cancelled 不需要审批，只需要 remark 原因取消」)
- * — so every rule below that counts signatures has to say ZERO for it, and no
- * key may sign one. These are the pure rules the routes and the guard read; the
- * routes suite proves they are wired, this one proves what they say. */
 import { describe, expect, it } from 'vitest';
 import {
   CANCEL_APPROVE_KEY,
@@ -76,8 +71,6 @@ describe('the ladder', () => {
     expect(approvalRefusal(req({ doc_type: 'PO' }), signer(2, ['*']))).toMatchObject({ refusal: { error: 'not_pending', httpStatus: 409 } });
     expect(holdsAnyApproveKey('PO', signer(1, ['*']))).toBe(false);
   });
-  /* Owner 2026-09-14:「DO cancel need pop out window for reason」— a reason, and
-     no approver, exactly the Purchase Order's shape. */
   it('the Delivery Order signs nothing either: it is reason-only', () => {
     expect(levelsFor('DO')).toBe(0);
     expect(isReasonOnly('DO')).toBe(true);
@@ -135,9 +128,6 @@ describe('approving, rejecting and withdrawing', () => {
 });
 
 describe('what counts as a cancel on a status route', () => {
-  /* Both status handlers normalise with String(body.status).trim().toUpperCase().
-     The guard must agree, or a spelling the handler accepts walks past the
-     guard (docs/bugs/0893-a-sales-order-cancel-with-a-space-after-cancelled-skipped-bo.md). */
   it('reads the status exactly the way the handlers do', () => {
     for (const s of ['CANCELLED', 'cancelled', ' Cancelled ', 'CANCELLED\n', ['CANCELLED'], [' cancelled ']]) {
       expect(asksToCancel(s)).toBe(true);

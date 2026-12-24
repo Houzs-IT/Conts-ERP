@@ -1,18 +1,3 @@
-/**
- * The AI action switches on System > AI Connector, one look for every system (owner, 14 Dec 2026; the IT Hub's
- * houzs-hub docs/ai-connector-page-spec.md). Every switch the page shows: the main "Allow AI actions", the two named
- * write actions (round 4b), one per write catalog module and the high-risk one. Each row carries the words the page
- * shows (name, what it changes, the permission it needs), so the page never writes module text itself.
- *
- * Changing switches (one, or "Turn all on" / "Turn all off") is ONE database transaction: the switches that differ are
- * written and each writes its audit row in that same transaction, so a failed audit row leaves every switch as it was.
- * Turn all sends `expected`, the switches its dialog listed: when the switches it would change are not exactly those,
- * nothing changes and the page gets a 409. Only management (the single switch's own gate), only from the ERP's own
- * page (same origin), and never through the AI Connector.
- *
- * Pure apart from the store it is given (functions/_lib/mcpSwitchStore.ts is the Postgres one): unit-tested in
- * src/lib/mcpSwitches.test.mjs.
- */
 import { AREAS } from './access';
 import { ACTIONS_SETTING_KEY, ACTION_TTL_MS } from './mcpActions';
 import { CATALOG, DAILY_LIMITS, HIGH_SWITCH_KEY, MODULE_LABELS, WRITE_MODULES, moduleSwitchKey, type WriteModule } from './mcpCatalog';
@@ -25,12 +10,9 @@ export const HIGH_SWITCH_NAME = 'High-risk actions';
 export const STALE_MESSAGE = 'The switches changed since you opened this. Check the list again.';
 export const HISTORY_PAGE_SIZE = 25;
 export const HISTORY_MAX_PAGE = 400;
-/** The audit row of one switch change (before and after { enabled }, after's `note` says "Turn all on" / "Turn all off"). */
 export const SWITCH_AUDIT_ACTION = 'ai_connector.switch';
-/** The rows the single switches wrote before this page (still shown in Change history). */
 export const OLD_SWITCH_AUDIT_ACTIONS = ['ai_connector.actions', 'ai_connector.write_action', 'ai_connector.write_switch'] as const;
 
-/** What each module's switch lets the AI change, in the ERP's own words (from the catalog's entries). */
 export const MODULE_CHANGES: Record<WriteModule, string> = {
   reservations: 'Reservations and guests: status, times, staff notes, dates and amounts, late checkouts, payments, invoices and receipts.',
   cleaning: 'Cleaning jobs: day, time, type, checklist, start and done, assigning cleaners, and the cleaner roster.',
@@ -57,7 +39,6 @@ const NAMED_NEEDS: Record<WriteAction, string> = {
 const AREA_LABEL = new Map(AREAS.map(a => [a.key, a.label]));
 const LEVEL_WORD: Record<string, string> = { view: 'View', edit: 'Edit', full: 'Full' };
 
-/** One catalog `need` in words: "area:hr:edit" -> "Employees (Edit)", "manage" -> "management", "ownGrant:x" -> "X (given person by person)". */
 export function needWords(need: readonly string[]): string {
   if (!need.length) return "signed in only (the record's own rules still apply)";
   return need.map(n => {
@@ -69,7 +50,6 @@ export function needWords(need: readonly string[]): string {
   }).join(' + ');
 }
 
-/** The permission most of the module's actions need first, then any others some actions need. */
 export function moduleNeedsText(module: WriteModule): string {
   const counts = new Map<string, number>();
   for (const e of CATALOG) {
@@ -86,7 +66,6 @@ export interface SwitchDef { key: string; label: string; name: string; changes: 
 
 const moduleName = (m: WriteModule) => MODULE_LABELS[m].replace(/\s*\(.*\)$/, '');
 
-/** Every switch, main first, then the rows of "AI write actions" in page order (the high-risk one last). */
 export const SWITCHES: readonly SwitchDef[] = [
   { key: MAIN_SWITCH_KEY, label: MAIN_SWITCH_NAME, name: MAIN_SWITCH_NAME, changes: '', needs: '', isHighRisk: false, group: 'main' },
   ...WRITE_ACTIONS.map((a): SwitchDef => ({ key: writeSettingKey(a), label: WRITE_ACTION_LABELS[a], name: WRITE_ACTION_LABELS[a], changes: NAMED_CHANGES[a], needs: NAMED_NEEDS[a], isHighRisk: false, group: 'named' })),
@@ -101,13 +80,10 @@ const BY_KEY = new Map(SWITCHES.map(s => [s.key, s]));
 export const switchName = (key: string): string => BY_KEY.get(key)?.name ?? key;
 export const isSwitchKey = (key: unknown): key is string => typeof key === 'string' && BY_KEY.has(key);
 
-/** Which migrations are in: 0380 (the main switch), 0396 (the named write actions), 0475 (the write catalog). */
 export interface Readiness { actions: boolean; named: boolean; catalog: boolean }
-/** The switches this system can change now: a group whose database update is missing is not on the page. */
 export const availableSwitches = (r: Readiness): SwitchDef[] =>
   !r.actions ? [] : SWITCHES.filter(s => s.group === 'main' || (s.group === 'named' ? r.named : r.catalog));
 
-/** The overview's `actions`: the main switch, the daily limits and one row per write switch. */
 export function actionsState(r: Readiness, on: ReadonlySet<string>) {
   const list = availableSwitches(r).filter(s => s.group !== 'main');
   return {
@@ -120,17 +96,12 @@ export function actionsState(r: Readiness, on: ReadonlySet<string>) {
   };
 }
 
-/* ---------- changing switches: one transaction ---------- */
-
 export interface SwitchAuditRow { key: string; before: boolean; after: boolean; note: string | null }
-/** One open transaction. Everything a transaction does is undone when `fn` throws. */
 export interface SwitchTx {
   /** Serialises switch changes: two admins at once cannot both see "off" and both write it. */
   lock(): Promise<void>;
-  /** The keys of these that are on now. */
   readOn(keys: readonly string[]): Promise<Set<string>>;
   write(key: string, on: boolean): Promise<void>;
-  /** Throws when the row is not written, which undoes the whole transaction. */
   audit(row: SwitchAuditRow): Promise<void>;
 }
 export interface SwitchStore { transaction<T>(fn: (tx: SwitchTx) => Promise<T>): Promise<T> }
@@ -165,8 +136,6 @@ export async function setSwitches(store: SwitchStore, req: SwitchRequest): Promi
   });
 }
 
-/* ---------- who may change them ---------- */
-
 /** Admin changes only from the ERP's own page: Sec-Fetch-Site when the browser sends it (it survives the dev proxy),
  *  else an Origin that is this host. A request with neither is refused. */
 export function refuseOtherOrigin(request: Request): Response | null {
@@ -193,19 +162,15 @@ export function failJson(code: string, message: string, status: number, extra: R
 const okJson = (data: unknown) => new Response(JSON.stringify(data), { headers: { 'content-type': 'application/json; charset=utf-8' } });
 
 export interface RouteDeps {
-  /** Signed in and management (the single switch's own gate): null, or the refusal to return. */
   gate(): Promise<Response | null>;
-  /** Whether this request came through the AI Connector (functions/api/_middleware.ts marks it via 'ai_connector'). */
   viaConnector: boolean;
   readiness(): Promise<Readiness>;
   store(): SwitchStore;
-  /** The overview's `actions`, read after the change. */
   state(): Promise<unknown>;
 }
 
 const asKeyList = (v: unknown): string[] | null => (Array.isArray(v) && v.every(k => typeof k === 'string') ? v as string[] : null);
 
-/** POST /api/ai-connector/admin/settings/all { enabled, expected }: every switch on the page, all or none. */
 export async function switchesAllRoute(request: Request, deps: RouteDeps): Promise<Response> {
   const refused = refuseConnector(request, deps.viaConnector) ?? refuseOtherOrigin(request) ?? await deps.gate();
   if (refused) return refused;
@@ -220,18 +185,14 @@ export async function switchesAllRoute(request: Request, deps: RouteDeps): Promi
   return okJson({ ok: true, changed: outcome.changed.map(c => c.key), actions: await deps.state() });
 }
 
-/* ---------- Change history ---------- */
-
 export interface HistoryRow { id: string | number; occurred_at: string | Date; actor_label: string | null; entity_id: string; before_state: unknown; after_state: unknown }
 
-/** The page asked for, a whole number from 1 to HISTORY_MAX_PAGE (anything else is page 1, or the last allowed). */
 export const historyPage = (raw: string | null): number => Math.min(HISTORY_MAX_PAGE, Math.max(1, Math.floor(Number(raw ?? 1)) || 1));
 
 const stateObj = (v: unknown): Record<string, unknown> => {
   if (typeof v === 'string') { try { return stateObj(JSON.parse(v)); } catch { return {}; } }
   return v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {};
 };
-/** { enabled } on the rows written here; { <key>: bool } or { actionsEnabled: bool } on the older single-switch rows. */
 const enabledOf = (v: unknown): boolean => {
   const o = stateObj(v);
   if (typeof o.enabled === 'boolean') return o.enabled;

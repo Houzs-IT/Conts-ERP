@@ -15,7 +15,6 @@ export const OWNER = {
   } as Record<string, string>,
 };
 export const MANAGER = { name: 'Aina Rahman', initials: 'AR' };
-/** Guaranteed return per month across the three units, in sen. */
 export const GUARANTEE = 840000;
 
 export interface SampleUnit { id: string; name: string; unit: string; base: number; rating: number; reviews: number; specs: string; roomId: string }
@@ -41,18 +40,15 @@ export interface SampleStatement { month: string; nights: number; gross: number;
 export interface SampleReview { guest: string; from: string; to: string; unitId: string; text: string }
 export interface ChatMessage { me: boolean; text: string; at: string }
 
-/** YYYY-MM of the month `n` months from today's. */
 export const monthShift = (today: string, n: number) => {
   const [y, m] = today.slice(0, 7).split('-').map(Number);
   const d = new Date(Date.UTC(y, m - 1 + n, 1));
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
 };
 
-/** A local timestamp (YYYY-MM-DDTHH:MM) a number of days from today. */
 const stamp = (today: string, offset: number, hm: string) => `${addDays(today, offset)}T${hm}`;
 
 export function sampleOwner(today: string) {
-  // Stays from the start of last month to the end of next month, so both calendar months are full.
   const start = `${monthShift(today, -1)}-01`, end = `${monthShift(today, 2)}-01`;
   const stays: SampleStay[] = [];
   UNITS.forEach((u, i) => {
@@ -119,7 +115,6 @@ export function sampleOwner(today: string) {
       { title: 'Closed', at: stamp(today, -16, '13:40'), note: 'Inspection passed.', by: 'Ops supervisor' }] },
   ];
 
-  // Twelve monthly statements ending with this month (still processing).
   const statements: SampleStatement[] = [];
   let acc = 0;
   for (let k = 0; k < 12; k++) {
@@ -144,7 +139,6 @@ export function sampleOwner(today: string) {
 }
 export type Sample = ReturnType<typeof sampleOwner>;
 
-/** Share of a unit's nights booked in [from, to). */
 export function occupancy(stays: SampleStay[], unitIds: string[], from: string, to: string): number {
   const days = Math.max(1, daysBetween(from, to));
   let booked = 0;

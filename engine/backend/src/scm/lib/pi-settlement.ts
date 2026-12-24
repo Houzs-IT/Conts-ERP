@@ -21,12 +21,9 @@ import { isMissingRpc } from './rpc-missing';
 export type PiSettleReason = 'no_delta' | 'not_found' | 'not_live' | 'update_failed' | 'contention';
 
 export type PiSettleComputation = {
-  /** The PI is not a live liability (DRAFT/CANCELLED) — nothing moves. */
   skipped: boolean;
   newPaidSen: number;
-  /** What actually moved. Signed, and never larger in magnitude than the delta. */
   appliedSen: number;
-  /** requested − applied. Non-zero means the clamp bit and money was refused. */
   clampedSen: number;
   newStatus: string;
 };
@@ -73,15 +70,11 @@ export function computePiSettlement(input: {
 
 export type PiSettleResult = {
   ok: boolean;
-  /** What was actually applied. The caller MUST record this, not what it asked
-   *  for — a later cancel reverses exactly this figure. */
   appliedSen: number;
   /** Non-zero when the database refused part of the request. Surfaced by the
    *  caller, never swallowed: it means somebody tried to over-pay an invoice. */
   clampedSen: number;
   reason?: PiSettleReason | string;
-  /** True when the legacy (non-atomic) path ran because the RPC is not applied
-   *  to this database yet. */
   legacy?: boolean;
 };
 
@@ -112,7 +105,6 @@ export async function settlePiPaidSen(sb: any, piId: string, delta: number): Pro
   });
 
   if (!error) {
-    // RETURNS TABLE(...) → PostgREST hands back an array of one row.
     const row = (Array.isArray(data) ? data[0] : data) as
       { applied_sen?: number; new_paid_sen?: number; new_status?: string; reason?: string } | undefined;
     const applied = Number(row?.applied_sen ?? 0);
@@ -172,7 +164,7 @@ async function settlePiPaidSenLegacy(sb: any, piId: string, delta: number): Prom
       paid_sen: calc.newPaidSen, status: calc.newStatus, updated_at: new Date().toISOString(),
     })
       .eq('id', piId)
-      .eq('paid_sen', c0.paid_sen) // only if nobody else moved it since the read
+      .eq('paid_sen', c0.paid_sen)
       .select('id');
 
     /* Still best-effort — a settle hiccup must never un-post an already-posted
@@ -190,7 +182,6 @@ async function settlePiPaidSenLegacy(sb: any, piId: string, delta: number): Prom
     if (data && data.length > 0) {
       return { ok: true, appliedSen: calc.appliedSen, clampedSen: calc.clampedSen, legacy: true };
     }
-    // 0 rows back = somebody else moved paid_sen since the read; re-read and retry.
   }
 
   /* Six losses in a row against the same invoice. Reporting applied 0 is the

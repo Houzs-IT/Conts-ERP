@@ -1,38 +1,11 @@
-// SearchableSelect — a drop-in, type-to-filter replacement for a native
-// <select> (owner 2026-07-27, "全部下拉的 option 都要加上搜索功能"). Built for the
-// PO editor's long option lists (Fabrics has dozens of rows) but generic: it
-// takes the SAME { value, label } options the <select> rendered and filters
-// them client-side, so no server plumbing and identical write semantics
-// (onChange(value) === the old onChange(e.target.value)).
-//
-// Behaviour, matching this codebase's proven pickers (SoLineCard's fabric
-// combobox): the menu is body-portalled so it escapes a card's overflow clip
-// and is pinned under the input on scroll/resize; the SELECTED label always
-// shows when closed (a saved value never blanks); an empty search shows every
-// option, so a short list still just opens-and-picks.
-
 import { useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useAnchoredPanel, anchoredPanelStyle } from "../../../lib/anchoredPanel";
 
 export type SearchableSelectOption = { value: string; label: string };
 
-/**
- * How many options reach the DOM at once. The menu is 280px tall — about ten
- * visible rows — so rendering the whole list builds thousands of pixels of <li>
- * inside it and rebuilds them on every keystroke. One page, extended on scroll.
- *
- * HOOKKA measured the identical component on their prod (2026-08-01): opening a
- * 360-option product picker cost a 1,383ms main-thread task and took the DOM
- * from 906 to 2,354 nodes, with another 1,024ms on the next keystroke.
- */
 const OPTION_PAGE = 60;
 
-/** Extend the window by one page, never past the end. Pure, so it is testable
- *  without a DOM. (Our menu has no keyboard navigation, so unlike HOOKKA's
- *  version this does not need to lead a highlight index — if arrow keys are
- *  ever added here, the slice must also stay ahead of the highlight or Enter
- *  will commit an option that was never rendered.) */
 export function nextOptionWindow(current: number, total: number, step = OPTION_PAGE): number {
   if (total <= 0) return 0;
   const safeCurrent = Math.max(0, Math.floor(current));
@@ -59,39 +32,25 @@ export function SearchableSelect({
   options: SearchableSelectOption[];
   disabled?: boolean;
   placeholder?: string;
-  /** Applied to the input so it matches the surrounding form controls. */
   className?: string;
   invalid?: boolean;
   ariaLabel?: string;
-  /** Hover tooltip (e.g. why a field is locked). Falls back to the selected label. */
   title?: string;
-  /** Emptying the box and leaving it clears the value (onChange("")) instead of restoring it. Not with server search. */
   clearable?: boolean;
-  /** SERVER SEARCH: the caller searches with the typed term and passes back the matches as `options`, which are then
-      shown as they are (no second filter here: the server matches fields the label does not show). */
   onSearchChange?: (term: string) => void;
-  /** Server search in flight: the menu says so instead of "No match". */
   searching?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [hasTypedSearch, setHasTypedSearch] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
-  // Pin the portalled menu to the input, tracking scroll/resize, and FLIP it
-  // above when the room below cannot hold it. Portalling alone only escapes the
-  // card's clip — measured on prod's New Sales Order, the City menu still ran
-  // 111px past the bottom of the window, where `position: fixed` puts it out of
-  // reach of any scroll.
   const menuPos = useAnchoredPanel(wrapRef, open && !disabled, 280);
 
-  // The label to show when closed — the selected option's, verbatim.
   const selectedLabel = useMemo(
     () => options.find((o) => o.value === value)?.label ?? "",
     [options, value],
   );
 
-  // Client-side filter: empty search → every option (short lists still work).
-  // FILTERING stays over the full list; only what reaches the DOM is capped.
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q || !hasTypedSearch || onSearchChange) return options;
@@ -100,9 +59,6 @@ export function SearchableSelect({
     );
   }, [options, search, hasTypedSearch, onSearchChange]);
 
-  // How many of `filtered` are rendered. Rewound whenever the term or the open
-  // state changes — DURING RENDER, not in an effect, so no frame ever shows the
-  // previous term's scroll depth against the new term's results.
   const [shown, setShown] = useState(OPTION_PAGE);
   const windowKey = `${open ? "o" : "c"}:${search}`;
   const [lastWindowKey, setLastWindowKey] = useState(windowKey);
@@ -118,17 +74,11 @@ export function SearchableSelect({
       <input
         className={className}
         aria-label={ariaLabel}
-        // Closed → the selected label; open → the live search term.
         value={open ? search : selectedLabel}
         placeholder={open && onSearchChange && selectedLabel ? selectedLabel : selectedLabel ? undefined : placeholder}
         disabled={disabled}
-        /* House rule (owner 2026-08-09): opening a picker must KEEP the
-           current value in view — seed the search with it, select-all so
-           typing replaces. Blur without a pick restores via the value
-           binding. Same non-lossy pattern as Divan/Gap native selects. */
         onFocus={(e) => {
           setOpen(true);
-          /* A server search starts from the newest rows: the selected label as a search term would match only itself. */
           setSearch(onSearchChange ? "" : (selectedLabel ?? ""));
           setHasTypedSearch(false);
           onSearchChange?.("");
@@ -164,8 +114,6 @@ export function SearchableSelect({
             onScroll={(e) => {
               if (hiddenCount === 0) return;
               const el = e.currentTarget;
-              // One page ahead of the viewport, so the extension lands before
-              // the operator reaches the bottom.
               if (el.scrollHeight - el.scrollTop - el.clientHeight < 160) {
                 setShown((s) => nextOptionWindow(s, filtered.length));
               }
@@ -177,8 +125,6 @@ export function SearchableSelect({
                 return (
                   <li
                     key={o.value}
-                    // onMouseDown + preventDefault so the input doesn't blur-close
-                    // before the pick lands.
                     onMouseDown={(e) => {
                       e.preventDefault();
                       onChange(o.value);
@@ -215,8 +161,6 @@ export function SearchableSelect({
               </li>
             )}
             {hiddenCount > 0 && (
-              // Without this the list looks complete at 60 and the operator
-              // types a term they could have scrolled to.
               <li
                 aria-live="polite"
                 style={{

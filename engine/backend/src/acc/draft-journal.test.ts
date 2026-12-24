@@ -1,4 +1,3 @@
-/* A manual draft is thrown away; nothing else is (chew, 17 Nov 2026). */
 import { describe, expect, test } from 'vitest';
 import { fakeSb } from '../scm/lib/fake-postgrest';
 import { discardDraftJournal } from './draft-journal';

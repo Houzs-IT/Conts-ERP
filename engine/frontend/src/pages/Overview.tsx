@@ -10,7 +10,6 @@ import { AckTrendCard, AnnouncementBannerStack, TeamPendingCard } from "../compo
 import { cn } from "../lib/utils";
 import { fmtDate } from "../vendor/shared/format";
 
-// ── Types for the data this page aggregates ──────────────────
 interface InboxItem {
   type: string;
   id: number;
@@ -27,7 +26,6 @@ interface InboxResp {
   counts: { my_tasks: number; review_queue: number; blockers: number; this_week: number };
 }
 
-// ── Helpers ──────────────────────────────────────────────────
 function greeting(h: number): string {
   if (h < 12) return "Good morning";
   if (h < 18) return "Good afternoon";
@@ -68,12 +66,9 @@ export function Overview() {
   );
 
   const now = new Date();
-  /* The WEEKDAY is a word by design; the date beside it is the one rule. */
   const dateLabel = `${now.toLocaleDateString("en-GB", { weekday: "long" })} ${fmtDate(now)}`.toUpperCase();
   const name = user?.name || user?.email?.split("@")[0] || "";
 
-  // Merge the inbox sections into one prioritised "needs me" feed, tagging
-  // each row with its kind so we can colour the dot + badge.
   const feed = useMemo(() => {
     const d = inbox.data;
     if (!d) return [] as (InboxItem & { kind: string })[];
@@ -86,11 +81,6 @@ export function Overview() {
   }, [inbox.data]);
 
   const c = inbox.data?.counts;
-  /* `?? 0` on every one of these turned "we could not read it" into a confident
-     "zero" on the first screen everyone sees each morning — "0 items need you
-     today", "0 SLA risks". A zero is a claim; absence of an answer is not. Each
-     figure now renders as an em dash when its read failed, so a broken endpoint
-     looks broken instead of looking like a quiet day. */
   const inboxUnknown = !!inbox.error || !c;
   const assrUnknown = !!assr.error || !assr.data;
   const projectsUnknown = !!projects.error || !projects.data;
@@ -111,7 +101,6 @@ export function Overview() {
 
   return (
     <div className="space-y-4">
-      {/* ── Focus hero — dark slab with a petrol glow ───────────── */}
       <div className="relative overflow-hidden rounded-2xl bg-sidebar px-6 py-7 text-sidebar-ink shadow-slab sm:px-8">
         <div
           className="pointer-events-none absolute -right-20 -top-24 h-72 w-72 rounded-full opacity-60 blur-2xl"
@@ -133,9 +122,6 @@ export function Overview() {
               <b className="font-semibold text-sidebar-ink">{review}</b> pending review
             </p>
           </div>
-          {/* "Sync AutoCount" placeholder removed (owner 2026-07-23) — it sat
-              disabled/"coming soon" since launch; if a manual sync control
-              returns it belongs next to a real endpoint, not here. */}
           <div className="flex shrink-0 items-center gap-2">
             <Button variant="primary" icon={<ArrowRight size={14} />} onClick={() => navigate("/assr?view=cases")}>
               View tasks
@@ -144,19 +130,12 @@ export function Overview() {
         </div>
       </div>
 
-      {/* ── Unacknowledged notices (design handoff 2026-09-04): up to three
-          cards, no modal wall; the supervisor card below it renders only for
-          a user with direct reports. Both read the announcements feed the
-          modal reads, so an acknowledgement here settles everywhere. */}
       <AnnouncementBannerStack />
-      {/* Two-up panel row (handoff screen 5): the supervisor card and the
-          announcer's ack-rate chart; each renders only for its audience. */}
       <div className="grid gap-3.5 lg:grid-cols-2">
         <TeamPendingCard />
         <AckTrendCard />
       </div>
 
-      {/* ── KPI ribbon ──────────────────────────────────────────── */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         {kpis.map((k) => (
           <div key={k.label} className="relative overflow-hidden rounded-xl border border-border bg-surface px-4 py-4 shadow-stone">
@@ -173,9 +152,7 @@ export function Overview() {
         ))}
       </div>
 
-      {/* ── Two columns: needs-me feed + pipeline/P&L ───────────── */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1.3fr_1fr]">
-        {/* Needs me */}
         <div className="rounded-xl border border-border bg-surface p-4 shadow-stone sm:p-5">
           <div className="mb-3 flex items-center justify-between">
             <h2 className="text-[15px] font-bold text-ink">Needs you</h2>
@@ -184,11 +161,6 @@ export function Overview() {
           {inbox.loading && !inbox.data ? (
             <div className="py-8 text-center text-[12px] text-ink-muted">Loading…</div>
           ) : inbox.error ? (
-            /* Was: "Inbox zero — nothing needs you". On a failed read that told
-               someone their work queue was empty and congratulated them for it.
-               A failure must never be indistinguishable from an empty result,
-               least of all on the screen people check to decide what to do
-               first. (The emoji also broke the repo's no-emoji rule.) */
             <div className="py-8 text-center text-[12px] text-err">
               We couldn't load what needs you. This is not the same as having nothing to do — please refresh.
             </div>
@@ -218,7 +190,6 @@ export function Overview() {
           )}
         </div>
 
-        {/* Pipeline + P&L (data sources pending — shown honestly) */}
         <div className="space-y-4">
           <div className="rounded-xl border border-border bg-surface p-4 shadow-stone sm:p-5">
             <h2 className="mb-3 text-[15px] font-bold text-ink">Sales pipeline</h2>

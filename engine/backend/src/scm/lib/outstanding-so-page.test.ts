@@ -1,5 +1,3 @@
-// One page of the PO-from-SO picker (lib/outstanding-so-page.ts): the light list, the column funnels, the sort and
-// the funnel counts. Walking every page must give back every matching line exactly once, in the chosen order.
 import { describe, expect, test } from 'vitest';
 
 import {
@@ -10,7 +8,7 @@ import poRouterSrc from '../routes/mfg-purchase-orders.ts?raw';
 
 const line = (i: number, over: Partial<PickerLine> = {}): PickerLine => ({
   id: `00000000-0000-0000-0000-${String(i).padStart(12, '0')}`,
-  docNo: `SO-${String(Math.floor(i / 3)).padStart(4, '0')}`,      // three lines per document: ties on doc_no
+  docNo: `SO-${String(Math.floor(i / 3)).padStart(4, '0')}`,
   itemCode: `CODE-${i}`, description: i === 7 ? 'Oak table' : null, itemGroup: i % 2 === 0 ? 'FURNITURE' : 'CURTAIN',
   qty: (i % 4) + 1, poQtyPicked: 0,
   soDate: '2026-11-01', processingDate: null, deliveryDate: i % 4 === 0 ? '2026-12-01' : '2026-11-20',
@@ -31,7 +29,6 @@ function walk(all: PickerLine[], over: Partial<OutstandingSoPageQuery>) {
   let cursor: OutstandingSoPageQuery['cursor'] = null;
   let first: ReturnType<typeof buildPickerPage> | null = null;
   for (let n = 0; n < 100; n++) {
-    // Through the wire format, as the screen sends it back.
     const res = buildPickerPage(all, pageOf({ ...over, cursor: cursor ? decodeCursor(encodeCursor(cursor)) : null }));
     first ??= res;
     if (n > 0) expect(res.facets).toBeNull();
@@ -149,7 +146,7 @@ describe('project groups', () => {
 describe('column funnels run over every line, not the loaded page', () => {
   test('a project that sits on the last page is offered and filtered from the first request', () => {
     const all = lines(300);
-    const last = { ...line(999), docNo: 'SO-0000', projectName: 'Far Away' };   // sorts last
+    const last = { ...line(999), docNo: 'SO-0000', projectName: 'Far Away' };
     const res = buildPickerPage([...all, last], pageOf({ colFilters: { project: ['Far Away'] } }));
     expect(res.ids).toEqual([last.id]);
     expect(res.total).toBe(1);
@@ -160,9 +157,7 @@ describe('column funnels run over every line, not the loaded page', () => {
   test("each funnel counts under the others' filters, never its own", () => {
     const all = lines(60);
     const res = buildPickerPage(all, pageOf({ colFilters: { project: ['Project 0'] } }));
-    // Project's own funnel still lists every project, so a second one can be ticked.
     expect(res.facets?.project.map(([v]) => v)).toEqual(['P5', 'Project 0', 'Project 1', 'Project 2', 'Project 3', 'Project 4']);
-    // Supplier's funnel only counts Project 0's lines (i % 6 === 0: all even, all Supplier A).
     expect(res.facets?.mainSupplier).toEqual([['Supplier A', 10]]);
     expect(res.total).toBe(10);
   });
@@ -209,8 +204,8 @@ describe('top bar', () => {
   });
   test('the date filter reads the field the screen picked', () => {
     const l = line(0);
-    expect(passesTopBar(l, pageOf({ dateField: 'delivery', dateTo: '2026-11-30' }))).toBe(false);   // line date 12-01
-    expect(passesTopBar(l, pageOf({ dateField: 'processing', dateFrom: '2026-01-01' }))).toBe(false); // no processing date
+    expect(passesTopBar(l, pageOf({ dateField: 'delivery', dateTo: '2026-11-30' }))).toBe(false);
+    expect(passesTopBar(l, pageOf({ dateField: 'processing', dateFrom: '2026-01-01' }))).toBe(false);
     expect(passesTopBar(l, pageOf({ dateField: 'soDate', dateFrom: '2026-11-01', dateTo: '2026-11-01' }))).toBe(true);
   });
 });

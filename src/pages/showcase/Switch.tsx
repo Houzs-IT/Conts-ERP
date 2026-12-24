@@ -4,9 +4,6 @@ import Icon from '../../components/Icon';
 
 export interface Curtain { from: string; to: string; sub: string }
 
-/** The hand-off between the Owner Showcase (Portfolio) and the sample owner portal (Owner): the icon turns and the
- *  word rolls (420 ms), a dark curtain rises (from 460 ms), the other view opens (1220 ms) and lifts its own curtain
- *  on arrival. The curtain travels in the navigation state, so the address stays clean. */
 export function useSwitch(target: string, curtain: Curtain) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -19,7 +16,6 @@ export function useSwitch(target: string, curtain: Curtain) {
   useEffect(() => {
     if (!arrived) return;
     const t = window.setTimeout(() => setOpening(null), 900);
-    // Forget the curtain, so a reload or Back does not play it again.
     navigate(location.pathname + location.search, { replace: true, state: null });
     return () => window.clearTimeout(t);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -30,14 +26,11 @@ export function useSwitch(target: string, curtain: Curtain) {
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     setRolled(true);
     timers.current.push(window.setTimeout(() => setClosing(curtain), reduced ? 0 : 460));
-    // Replace, not push: the two views are one place, so Exit (one step back) always returns to the ERP page.
     timers.current.push(window.setTimeout(() => navigate(target, { replace: true, state: { switched: curtain } }), reduced ? 300 : 1220));
   };
   return { go, rolled, curtain: closing ? { c: closing, dir: 'in' as const } : opening ? { c: opening, dir: 'out' as const } : null };
 }
 
-/** Leaves the showcase (either view) for the ERP page it was opened from, else the page that opens it. Inside a frame
- *  it asks the page around it instead. */
 export function useExit() {
   const navigate = useNavigate();
   return () => {

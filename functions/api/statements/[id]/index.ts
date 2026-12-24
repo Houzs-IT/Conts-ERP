@@ -3,10 +3,6 @@ import { requireSession } from '../../../_lib/auth';
 import { unitCode } from '../../../_lib/ownerReport';
 import { incomeKindOf } from '../../../../src/lib/statementTerms';
 
-/** GET /api/statements/:id — one statement with everything behind it: its units (nights, income, deductions,
- *  split, guarantee, adjustments, payout), every line with the booking, expense or adjustment it came from,
- *  the payout once sent, and what finance should check before finalising. */
-/** A statement unit's stored checks: the warnings, and the stays counted at RM 0 that staff can enter income for. */
 function unitNotes(notes: string | null): { warnings: string[]; unpaidStays: Array<{ id: string; checkIn: string; checkOut: string; nights: number; guestName: string | null }> } {
   if (!notes) return { warnings: [], unpaidStays: [] };
   try {
@@ -56,7 +52,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
         basis: u.basis, termsSource: u.terms_source, incomeKind: incomeKindOf(u.revenue_model, lines.filter(l => l.unit_id === u.unit_id)), nights: u.nights, days: u.days, grossIncome: u.gross_income, deductions: u.deductions, netIncome: u.net_income,
         ownerPct: u.owner_pct === null ? null : Number(u.owner_pct), operatorShare: u.operator_share, guarantee: u.guarantee, topUp: u.top_up, fixedRent: u.fixed_rent,
         payoutBeforeAdjustments: u.payout_before_adjustments, adjustments: u.adjustments_total, netPayout: u.net_payout,
-        /* notes: a plain list of warnings (before 24 Nov 2026), or { warnings, unpaidStays }. */
         ...unitNotes(u.notes),
       })),
       lines: lines.map(l => ({

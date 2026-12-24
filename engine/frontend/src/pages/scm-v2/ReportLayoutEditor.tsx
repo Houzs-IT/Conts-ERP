@@ -1,20 +1,3 @@
-// ----------------------------------------------------------------------------
-// ReportLayoutEditor — where the owner arranges a Finance report (2026-09-14,
-// docs/bugs/0911: 我要能自己调动排版，然后能自己加大 categories … 做公用然后选要不要，
-// 类似 chart of account). One tree per report, shared by every company: a
-// category is renamed in place, added at the top of a block or under another,
-// deleted (what it held moves up a level — an account is never lost), moved
-// by drag or by the ↑ ↓ buttons, and ticked per company like the chart of
-// accounts. Accounts are the leaves; the block's accounts the tree does not
-// place sit under Unassigned, where the report prints them, until dragged in.
-// Nothing reaches the server until Save; Reset puts the chart's own tree back.
-// The block itself is never editable — the chart's section decides it.
-// The Cash Flow (owner 2026-09-18) adds a Direction column: a top category is
-// In or Out, a line is In / Out / Net so one account may sit on both sides, a
-// category names its own subtotal line, a subtotal row sums everything above
-// it, and the spares are offered per side.
-// ----------------------------------------------------------------------------
-
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, GripVertical, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { Button } from '@2990s/design-system';
@@ -33,8 +16,6 @@ const iconBtn: React.CSSProperties = {
   background: 'transparent', border: 0, padding: '2px 4px', cursor: 'pointer', color: 'inherit', display: 'inline-flex', alignItems: 'center',
 };
 const cell: React.CSSProperties = { padding: '3px 8px', verticalAlign: 'middle' };
-/* Account No. and Name are their own columns, the drag handle beside the number
-   (owner 2026-09-18: 拖动应该在 account number 旁边; number 和 name 各自一个 column). */
 const codeCell: React.CSSProperties = { ...cell, whiteSpace: 'nowrap', fontFamily: 'var(--font-mono)' };
 const grip: React.CSSProperties = { ...soft, marginRight: 6, cursor: 'grab', display: 'inline-flex', verticalAlign: 'middle' };
 const select: React.CSSProperties = { fontSize: 'var(--fs-13)', padding: '1px 4px' };
@@ -59,13 +40,10 @@ export const ReportLayoutEditor = ({ report, onClose }: Props) => {
   const [drag, setDrag] = useState<Drag | null>(null);
 
   const data = q.data;
-  /* The server's tree is the draft until the first edit; after a save or a
-     reset the fresh read replaces it again. */
   useEffect(() => { if (data && !dirty) setDraft(data.layout); }, [data, dirty]);
 
   const names = useMemo(() => new Map((data?.accounts ?? []).map((a) => [a.code, a])), [data]);
   const companies: LayoutCompany[] = data?.companies ?? [];
-  /* The Cash Flow carries directions — one more column, spares per side. */
   const cashFlow = report === 'rp';
   const span = 3 + companies.length + (cashFlow ? 1 : 0);
 
@@ -125,8 +103,6 @@ export const ReportLayoutEditor = ({ report, onClose }: Props) => {
     if (next.has(id)) next.delete(id); else next.add(id);
     return next;
   });
-  /* A whole chart on one tree (Receipts & Payments) is long — fold it to
-     its top categories in one press, open it in one press. */
   const foldAll = () => { if (draft) setFolded(new Set(categoryIds(draft))); };
   const unfoldAll = () => setFolded(new Set());
 
@@ -280,9 +256,6 @@ export const ReportLayoutEditor = ({ report, onClose }: Props) => {
   const renderBlock = (block: LayoutBlockDef) => {
     if (!draft || !data) return null;
     const items = draft.blocks[block.key] ?? [];
-    /* The Cash Flow offers its spares per side: the accounts whose money in
-       (or out) no line reads yet; Place puts one inside the first category
-       of that side. */
     const spares: Array<{ side: Side | null; rows: LayoutAccountRow[] }> = cashFlow
       ? [{ side: 'in', rows: unplacedAccounts(draft, block, data.accounts, 'in') }, { side: 'out', rows: unplacedAccounts(draft, block, data.accounts, 'out') }]
       : [{ side: null, rows: unplacedAccounts(draft, block, data.accounts) }];

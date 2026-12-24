@@ -1,7 +1,3 @@
-/* The Sales Invoices list's Bills for column (owner, 6 Nov 2026): a renovation invoice bills an instalment, not a DO, so
-   the list says which one ("Instalment 2 of 4 · 30%"). One batched read per table for the page, rows mutated in place
-   like the other list stamps. An invoice not billed by instalment gets null. */
-
 import { chunkIn } from './paginate-all';
 
 interface BillRow { sales_invoice_id: string; so_doc_no: string; instalment_id: string; seq: number }
@@ -19,7 +15,6 @@ export async function stampBillsFor(sb: any, rows: unknown): Promise<void> {
   const ids = list.map((r) => r.id as string).filter(Boolean);
   const bills = await chunkIn<BillRow>(ids, (b, from, to) =>
     sb.from('reno_instalment_bills').select('sales_invoice_id, so_doc_no, instalment_id, seq').in('sales_invoice_id', b).range(from, to));
-  /* A display-only column: a failed read shows a dash, never fails the invoice list. */
   if (bills.error) {
     console.error('[renovation-si-bills-for] bill read failed:', bills.error.message);
     return;

@@ -1,21 +1,3 @@
-/* PATCH /so-amendments/:id/flag-lane — the APPROVER saying "this is not mine to
- * approve", which PASSES the request to the other desk (owner 2026-09-17,
- * option B).
- *
- * The flag first shipped in the requester's submit dialog, where nobody can
- * judge it; then as a note for an administrator to act on. The owner's ruling:
- * the approver's word moves it. Pinned here:
- *
- *  · only someone who could SIGN the row may pass it on — a requester, or the
- *    other desk, cannot;
- *  · the row moves lane, stays REQUESTED, and carries the note;
- *  · a change the Purchase Order has to follow never leaves the Purchaser —
- *    only the LINES lane's approval raises the PO amendment;
- *  · ONCE: a row that was already passed over cannot be passed back, so two
- *    desks cannot bounce it;
- *  · a desk that already has an open request on the order cannot receive a
- *    second one.
- */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import type { User } from '@supabase/supabase-js';
@@ -52,13 +34,13 @@ const ROWS = (): Row[] => [
   am('d1', 'HC-SO-1', 'DELIVERY', { header_changes: { address2: 'Unit 9' } }),
   am('d2', 'HC-SO-2', 'DELIVERY', { status: 'SO_APPROVED', version: 2 }),
   am('g3', 'HC-SO-3', null),
-  am('l4', 'HC-SO-4', 'LINES'),                                   // a goods QTY change
-  am('l5', 'HC-SO-5', 'LINES'),                                   // a service line the rule sent to LINES
+  am('l4', 'HC-SO-4', 'LINES'),
+  am('l5', 'HC-SO-5', 'LINES'),
   am('l6', 'HC-SO-6', 'LINES', { header_changes: { processingDate: '2026-10-01' } }),
   am('d7', 'HC-SO-7', 'DELIVERY'),
-  am('l7', 'HC-SO-7', 'LINES', { amendment_no: 'HC-SO-7/A2' }),   // the target desk is already busy on this order
+  am('l7', 'HC-SO-7', 'LINES', { amendment_no: 'HC-SO-7/A2' }),
   am('l8', 'HC-SO-8', 'LINES', { lane_flag_note: 'came from Logistic' }),
-  am('p9', 'HC-SO-9', 'PRICE'),                                   // a 2990 price-only lane — never handed over
+  am('p9', 'HC-SO-9', 'PRICE'),
 ];
 
 function appFor(permissions: string[]) {
@@ -142,7 +124,6 @@ describe('PATCH /so-amendments/:id/flag-lane', () => {
     const body = (await goods.json()) as { error: string; reason: string };
     expect(body.error).toBe('po_must_follow');
     expect(body.reason).toContain('1 product line change');
-    // humanApiError drops a server sentence of 200+ characters for a generic one.
     expect(body.reason.length).toBeLessThan(200);
     expect(row('l4').lane).toBe('LINES');
 

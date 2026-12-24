@@ -1,20 +1,3 @@
-/* Payment corrections — the Finance report of every payment action made on
-   the correction right (owner 2026-09-10, docs/bugs/0785; widened 2026-09-14,
-   docs/bugs/0888: 只要是有关 collection payment 的，我或有权限的用户做的动作都要
-   记录写 reason).
-
-   A filtered read of the SO audit log, one row per action: who, when, which
-   order, what was done — a payment recorded, changed, removed, or its proof
-   attached — who FIRST recorded that payment and on which day (owner: 我就是要
-   看原本是谁记录这一笔的), the reason typed at the time, and the JE numbers. A
-   row from before the rule — a holder's own action, made when nothing asked
-   why — is listed and marked (规则之前). A same-day fix by a role without the
-   key is not here on purpose (owner: 靠权限改的来决定); the SO's own audit
-   history still shows those.
-
-   Prints the way the bank reconciliation does: the document is built by
-   `correctionsDocument` from exactly what is on the screen. */
-
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Printer } from 'lucide-react';
@@ -30,7 +13,6 @@ const cardStyle = {
   borderRadius: 10, padding: 'var(--space-4, 16px)',
 } as const;
 
-/** The last twelve months, this one first, as YYYY-MM. */
 export const recentMonths = (today: Date = new Date(), count = 12): string[] => {
   const out: string[] = [];
   let y = today.getFullYear();
@@ -156,8 +138,6 @@ export const PaymentCorrectionsTab = () => {
   );
 };
 
-/* The pill each kind wears: green for money that came in, red for money that
-   went, the house secondary for an edit, plain ink for a proof. */
 const PILL: Record<PaymentCorrectionRow['kind'], { text: string; bg: string; color: string }> = {
   added: { text: 'Added', bg: 'rgba(47, 93, 79, 0.12)', color: 'var(--c-secondary-a, #2F5D4F)' },
   edited: { text: 'Edited', bg: 'rgba(34, 31, 32, 0.08)', color: 'var(--c-ink, #221F20)' },

@@ -1,5 +1,3 @@
-/* Complete on an order whose line was already delivered raises no second DO, yet the DO is still the order's: without the
-   link its photos and POD never reached that delivery. */
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('./delivery-orders-mfg', async (original) => ({

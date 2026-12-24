@@ -15,12 +15,6 @@ type Pending = {
   requestedDepartment: { id: number; name: string } | null;
 };
 
-/* DEV-03 R2: a personal address the ERP gave a new member receives mail only
- * once it is added as a custom address in Cloudflare Email Routing, sent to the worker Mail Center
- * already syncs. Each row leaves the list when an admin marks it, or by itself
- * when the first mail to it arrives. A member who claimed their own address
- * with no department yet (HC-0157 A) asked for one; putting them in it goes
- * through the member screen's own route, as a department opens its mailboxes. */
 export function MailHostPending() {
   const toast = useToast();
   const [busy, setBusy] = useState<string | null>(null);
@@ -44,8 +38,6 @@ export function MailHostPending() {
     }
   }
 
-  /* Owner 2026-11-24: an address nobody needs leaves the list without going to Email Routing. It was never added
-   * there, so it frees no slot and does not join the "still in Email Routing" list; it can be turned on again. */
   async function turnOff(row: Pending) {
     setBusy(row.id);
     try {

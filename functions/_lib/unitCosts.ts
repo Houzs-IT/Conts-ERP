@@ -24,15 +24,12 @@ import { TASK_DAY_SQL } from './reviews';
  *  saved before that as an 'other' expense ("Building maintenance fee ...") is deducted before the split; it is left
  *  as it is (no money moves on its own) and flagged so finance can check it. */
 
-/** The statement's deduction rows (ownerStatement.ts DEDUCTIONS, printed on the Owner Income Report as the workbook
- *  names them) in the words the screens use. */
 export const DEDUCTION_WORDS: Record<string, string> = {
   cleaning_basic: 'Cleaning fees', cleaning_deep: 'Cleaning fees (deep clean)', electricity: 'Utilities: electricity', water: 'Utilities: water',
   internet: 'Utilities: Wi-Fi', sewerage: 'Utilities: IndahWater', additional: 'Maintenance repair and other fees',
   misc: 'Other fees',
 };
 
-/** The owner's names for the groups (11 Oct 2026). */
 export type CostGroup = 'cleaning' | 'maintenance' | 'utilities' | 'maintenance_fee' | 'other';
 export const KINDS: { key: string; label: string; group: CostGroup }[] = [
   { key: 'cleaning', label: 'Cleaning fees', group: 'cleaning' },
@@ -50,10 +47,7 @@ const KIND = new Map(KINDS.map(k => [k.key, k]));
 /** A maintenance fee saved as an expense before it became an owner charge: category 'other' with a description
  *  starting "Building maintenance fee". The statement deducts these before the split (Additional Deduction). */
 export const BUILDING_FEE = /^building maintenance fee\b/i;
-/** A maintenance-fee owner charge: "MAINTENANCE FEE SEPT 26", from the workbook ("O2: ...") or added here. */
 export const MAINTENANCE_FEE_CHARGE = /^(o2:\s*)?maintenance fee\b/i;
-/** A pass key fee: 'other' "Pass key", charged when the unit's Pass key job is done (passKeyJobs.ts chargePassKey). It is
- *  linked to that job but is no repair: Other fees, as the workbook's "PASS KEY 6 TIMES". */
 export const PASS_KEY_FEE = /^pass key\b/i;
 
 export function kindOf(e: { category: string; description: string | null; maintenance_id: string | null }): string {
@@ -63,14 +57,10 @@ export function kindOf(e: { category: string; description: string | null; mainte
   if (c === 'maintenance' || e.maintenance_id) return 'maintenance';
   if (c === 'water' || c === 'electricity' || c === 'internet' || c === 'sewerage') return c;
   if (c === 'other' && BUILDING_FEE.test(e.description ?? '')) return 'building_fee';
-  // Indah Water entered as a utility before 'sewerage' existed (the statement reads it the same way).
   if (c === 'utilities' && /indah|sewer|iwk/i.test(e.description ?? '')) return 'sewerage';
   return 'other';
 }
 
-/** How a cost reached the unit (owner, 11 Oct 2026): a finished cleaning job, a maintenance job's billing date, a bill
- *  paid (utilities and the condo fee, from Add a bill or the monthly utility bills), anything else entered by hand,
- *  or the owner workbook import (ids 'wb-...'). Read from what the row is linked to; nothing extra is stored. */
 export type CostSource = 'cleaning_job' | 'maintenance_job' | 'bill' | 'manual' | 'import';
 const BILL_KINDS = new Set(['water', 'electricity', 'internet', 'sewerage', 'building_fee']);
 export function sourceOf(e: { id: string; task_id: string | null; maintenance_id: string | null }, kind: string): CostSource {
@@ -80,7 +70,6 @@ export function sourceOf(e: { id: string; task_id: string | null; maintenance_id
   return BILL_KINDS.has(kind) ? 'bill' : 'manual';
 }
 
-/** maintenanceFee: the month's condo fee, after the split as an owner charge plus any still saved as an expense. */
 interface Totals { cleaning: number; maintenance: number; utilities: number; maintenanceFee: number; other: number; deducted: number; notCharged: number; credits: number; charges: number }
 const zero = (): Totals => ({ cleaning: 0, maintenance: 0, utilities: 0, maintenanceFee: 0, other: 0, deducted: 0, notCharged: 0, credits: 0, charges: 0 });
 
@@ -88,7 +77,6 @@ export interface CostItem {
   id: string; unitId: string; unitLabel: string; kind: string; kindLabel: string; group: CostGroup; category: string; description: string;
   amount: number; chargeTo: string; incurredOn: string; reference: string | null; receiptDocumentId: string | null; locked: boolean;
   source: CostSource; taskId: string | null; maintenanceId: string | null;
-  /** The statement month that deducts it (later than its date for a late utility bill); record-only bills are on none. */
   deductMonth: string; rolled: boolean; recordOnly: boolean;
 }
 export interface AdjustmentItem {
@@ -114,7 +102,6 @@ export async function unitCosts(env: Env, month: string, scope: { unitId?: strin
       WHERE e.unit_id IN (SELECT jsonb_array_elements_text(?::text::jsonb))
         AND CASE WHEN e.charge_to = 'owner' AND NOT e.record_only THEN e.deduct_month = substr(?, 1, 7) ELSE e.incurred_on >= ? AND e.incurred_on < ? END
       ORDER BY e.incurred_on, e.created_at`, ids, from, from, toEx),
-    // Dated in the month, plus any still waiting for a statement: held ones, and open ones no statement carries yet.
     all<any>(env, `
       SELECT a.id, a.owner_id, a.unit_id, a.kind, a.amount, a.description, a.occurred_on, a.reference, a.state, a.source,
              s.id AS statement_id, s.period_start, s.state AS statement_state
@@ -156,9 +143,6 @@ export async function unitCosts(env: Env, month: string, scope: { unitId?: strin
       source: sourceOf(e, k.key), taskId: e.task_id ?? null, maintenanceId: e.maintenance_id ?? null,
     };
   });
-  // A finished clean with no cost: imported as done without a price, or finished on a day the unit already had a
-  // cleaning cost from another job, or before its month's statement was final. Listed so it can be charged (POST
-  // /api/expenses/clean-charges). One the owner workbook charged is not listed (the cleans query above).
   const cleaningDays = new Set(items.filter(i => i.kind === 'cleaning').map(i => `${i.unitId}|${i.incurredOn}`));
   const unchargedCleans = cleans.flatMap(t => {
     const day = mytDay(t.done_at);
@@ -203,7 +187,6 @@ export async function unitCosts(env: Env, month: string, scope: { unitId?: strin
       for (const b of [bucket(a.unitId), all_]) b.totals.maintenanceFee += -a.amount;
     }
   }
-  // afterSplit: the maintenance-fee charges (building_fee only); amount stays what is deducted before the split.
   const shape = (b: typeof all_, key: string) => ({
     totals: b.totals,
     kinds: KINDS.map(k => ({ key: k.key, label: k.label, group: k.group, amount: b.kinds.get(k.key)?.owner ?? 0, others: b.kinds.get(k.key)?.others ?? 0,
@@ -214,7 +197,6 @@ export async function unitCosts(env: Env, month: string, scope: { unitId?: strin
     month,
     units: units.map(u => ({
       unitId: u.id, unitLabel: label(u), revenueModel: model(u),
-      // A fixed rent or a master lease pays the owner the same whatever the costs: they are the company's.
       deductsFromOwner: model(u) !== 'grr' && model(u) !== 'master_lease',
       ...shape(bucket(u.id), u.id),
     })),
@@ -224,7 +206,6 @@ export async function unitCosts(env: Env, month: string, scope: { unitId?: strin
 }
 
 const shiftDay = (d: string, by: number) => new Date(Date.parse(`${d}T00:00:00Z`) + by * 864e5).toISOString().slice(0, 10);
-/** The Malaysian calendar day of a stored instant ('2026-10-03T04:00:00.000Z', '2026-10-03T12:00:00+08:00'). */
 export function mytDay(at: string | null): string | null {
   const t = Date.parse(String(at ?? ''));
   return Number.isFinite(t) ? new Date(t + 8 * 3600e3).toISOString().slice(0, 10) : null;

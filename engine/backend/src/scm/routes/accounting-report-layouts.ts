@@ -1,18 +1,3 @@
-// ----------------------------------------------------------------------------
-// accounting-report-layouts — the layout a Finance report is drawn on
-// (owner 2026-09-14: 我要能自己调动排版，然后能自己加大 categories … 做公用然后选要不要，
-// 类似 chart of account; docs/bugs/0911). One tree per report, shared by every
-// company, each category with a per-company tick; the tree itself is
-// acc/report-layout.ts. Editors are whoever may read the statements — the
-// owner's Finance and himself (scm.payment_voucher.post, the statements' key).
-//
-//   GET    /accounting/reports/layout?report=pnl — the stored tree, or the
-//          chart's own when nobody has saved one, with the chart union the
-//          editor arranges and the companies the ticks name
-//   PUT    /accounting/reports/layout?report=pnl  {layout}
-//   DELETE /accounting/reports/layout?report=pnl — back to the chart's tree
-// ----------------------------------------------------------------------------
-
 import type { Context } from 'hono';
 import type { Env, Variables } from '../env';
 import { canReadBooks, hasHouzsPerm } from '../lib/houzs-perms';
@@ -23,7 +8,6 @@ import {
 import { defaultSectionFor } from '../lib/account-sections';
 
 type Ctx = Context<{ Bindings: Env; Variables: Variables }>;
-/* The scm client the middleware attaches — typed off the request variables, never a loose any. */
 type Sb = Variables['supabase'];
 const requirePerm = (c: Ctx): boolean => hasHouzsPerm(c, 'scm.payment_voucher.post');
 const NO_PERM = { error: "You don't have permission to arrange the financial statements." };
@@ -31,7 +15,6 @@ const failed = (e: unknown): string => (e instanceof Error ? e.message : String(
 const who = (c: Ctx): string | null =>
   (c.get('houzsUser') as { name?: string } | undefined)?.name ?? (c.get('user') as { id?: string } | undefined)?.id ?? null;
 
-/** The caller's company allow-list, fail-CLOSED like every scoping helper. */
 export const allowedIds = (c: Ctx): number[] => {
   const ids = c.get('allowedCompanyIds');
   if (Array.isArray(ids)) return ids;
@@ -41,9 +24,6 @@ export const allowedIds = (c: Ctx): number[] => {
 
 export type UnionAccount = ChartAccount & { perCompany: Record<number, { active: boolean }> };
 
-/** One definition per code across the caller's companies — the chart page's
-    own union (fields prefer the lowest company id, where the accountant's
-    import lands), with each company's tick beside it. */
 export async function loadChartUnion(sb: Sb, ids: number[]): Promise<{ ok: true; accounts: UnionAccount[] } | { ok: false; reason: string }> {
   if (ids.length === 0) return { ok: true, accounts: [] };
   const { data, error } = await sb
@@ -63,9 +43,6 @@ export async function loadChartUnion(sb: Sb, ids: number[]): Promise<{ ok: true;
         name: String(raw.account_name ?? code),
         type: String(raw.account_type ?? ''),
         parentCode: raw.parent_code == null ? null : String(raw.parent_code),
-        /* The default shelf for an unsectioned row — the same rule the
-           statements file it by, so the editor's Unassigned list agrees with
-           the report's. */
         section: raw.section == null ? defaultSectionFor(String(raw.account_type ?? ''), code) : String(raw.section),
         definedBy: companyId,
         perCompany: { ...(cur?.perCompany ?? {}), [companyId]: { active: raw.is_active === true } },
@@ -87,8 +64,6 @@ export type ResolvedLayout = {
   updatedBy: string | null;
 };
 
-/** The tree a report draws on: the stored one when it still validates, else
-    the chart's own. Needs the union only when nothing is stored. */
 export async function resolveLayout(sb: Sb, ids: number[], report: ReportKey): Promise<({ ok: true } & ResolvedLayout) | { ok: false; reason: string }> {
   const { data, error } = await sb
     .from('acc_report_layouts')
@@ -117,7 +92,6 @@ const BAD_REPORT = { error: 'bad_report', message: `report must be one of: ${Obj
 const companiesOf = (c: Ctx, ids: number[]): Array<{ id: number; code: string }> =>
   (c.get('companies') ?? []).filter((co) => ids.includes(co.id)).map((co) => ({ id: co.id, code: co.code }));
 
-/* ── GET /accounting/reports/layout?report=pnl ──────────────────────────── */
 export const reportLayoutGet = async (c: Ctx): Promise<Response> => {
   if (!canReadBooks(c)) return c.json(NO_PERM, 403);
   const report = reportOf(c);
@@ -140,7 +114,6 @@ export const reportLayoutGet = async (c: Ctx): Promise<Response> => {
   });
 };
 
-/** Every category of a tree, by id — for carrying ticks across a save. */
 const categoriesOf = (items: LayoutItem[], into = new Map<string, number[]>()): Map<string, number[]> => {
   for (const it of items) {
     if (it.kind !== 'category') continue;
@@ -150,7 +123,6 @@ const categoriesOf = (items: LayoutItem[], into = new Map<string, number[]>()): 
   return into;
 };
 
-/* ── PUT /accounting/reports/layout?report=pnl  {layout} ────────────────── */
 export const reportLayoutPut = async (c: Ctx): Promise<Response> => {
   if (!requirePerm(c)) return c.json(NO_PERM, 403);
   const report = reportOf(c);
@@ -163,9 +135,6 @@ export const reportLayoutPut = async (c: Ctx): Promise<Response> => {
   if (!checked.ok) return c.json({ error: 'bad_layout', message: checked.reason }, 400);
   const sb = c.get('supabase');
 
-  /* A tick belongs to its company: the caller sets the ticks of the
-     companies in their grants, and the ticks of any other company ride
-     through the save untouched. */
   const before = await resolveLayout(sb, ids, report);
   if (!before.ok) return c.json({ error: 'load_failed', reason: before.reason }, 500);
   const kept = before.stored ? categoriesOf(Object.values(before.layout.blocks).flat()) : new Map<string, number[]>();
@@ -189,7 +158,6 @@ export const reportLayoutPut = async (c: Ctx): Promise<Response> => {
   return c.json({ ok: true, report, stored: true, layout: checked.layout, updatedAt: now, updatedBy: who(c) });
 };
 
-/* ── DELETE /accounting/reports/layout?report=pnl — back to the chart ───── */
 export const reportLayoutReset = async (c: Ctx): Promise<Response> => {
   if (!requirePerm(c)) return c.json(NO_PERM, 403);
   const report = reportOf(c);

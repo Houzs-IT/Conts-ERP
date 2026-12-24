@@ -31,18 +31,14 @@ export type ReceiptsCheck = {
   payments: { count: number; totalSen: number };
   receipts: { count: number; totalSen: number };
   diffSen: number;
-  /** Payments of the month with no receipt. */
   missing: CheckPayment[];
-  /** Receipts whose amount is not their payment's. */
   mismatched: Array<{ orNumber: string; source: string; paymentId: string; docNo: string | null; paidAt: string; receiptSen: number; paymentSen: number }>;
-  /** Receipts whose payment no longer exists in the month (deleted, or re-dated out of it). */
   orphans: Array<{ orNumber: string; docNo: string | null; paidAt: string; amountSen: number }>;
 };
 
 const dayOf = (v: unknown): string => String(v ?? '').slice(0, 10);
 const keyOf = (source: string, paymentId: string): string => `${source}:${paymentId}`;
 
-/** The month's verdict, from the rows — pure, so a test reads it without a client. */
 export function receiptsCheckOf(month: string, payments: CheckPayment[], receipts: CheckReceipt[]): ReceiptsCheck {
   const byKey = new Map(payments.map((p) => [keyOf(p.source, p.paymentId), p]));
   const receipted = new Set(receipts.map((r) => keyOf(r.source, r.paymentId)));
@@ -74,7 +70,6 @@ export const monthRange = (month: string): { from: string; to: string } | null =
   return { from: `${month}-01`, to: `${month}-${String(last).padStart(2, '0')}` };
 };
 
-/** The month's payments that ought to carry a receipt: money that arrived. */
 async function loadPayments(sb: Db, companyId: number, r: { from: string; to: string }): Promise<{ ok: true; rows: CheckPayment[] } | { ok: false; reason: string }> {
   const so = await paginateAll<Row>((from, to) => sb.from('mfg_sales_order_payments')
     .select('id, so_doc_no, paid_at, method, amount_sen')
@@ -122,7 +117,6 @@ async function loadReceipts(sb: Db, companyId: number, r: { from: string; to: st
 const requirePerm = (c: any): boolean =>
   canReadBooks(c) || hasHouzsPerm(c, 'scm.sales_order.write');
 
-/* ── GET /accounting/receipts/check?month=YYYY-MM ────────────────────────── */
 export const receiptsCheck = async (c: any): Promise<Response> => {
   if (!requirePerm(c)) return c.json({ error: "You don't have permission to see receipts." }, 403);
   const co = requireActiveCompanyId(c);

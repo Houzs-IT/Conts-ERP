@@ -1,13 +1,3 @@
-/* Which accessory lines are bound to their own sales-order line: the SOFA ACCESSORY
-   category, and nothing typed per SKU (owner 2026-09-14, on the Products page
-   filtered to Sofa Accessory — SB02, BC05-MF, BC05, BC04-MF, BC04, AR02, AR01,
-   SQUARE PILLOW, LONG PILLOW: 「这些sku全部都要处理」).
-
-   A line's `item_group` is stamped from the SKU's product-master category when it
-   is written ("SKU wins", docs/bugs/0514), so the group IS the category. The
-   two-code list that bound the pillows by name before they were re-categorised is
-   gone: it kept binding a pillow the owner moved back to Accessory, and it bound
-   company 2's pillows too. */
 import { describe, expect, test } from 'vitest';
 import * as allocation from './so-stock-allocation';
 

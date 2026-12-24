@@ -2,11 +2,6 @@ import { type Env, one, json, fail } from '../../../../_lib/db';
 import { channexPropertyGroupId, channexAirbnbConnectionLink } from '../../../../_lib/channex';
 import { linkedUnitFor, channexRefused } from '../../../../_lib/channexChannels';
 
-/** POST /api/units/:id/channels/airbnb-link { reconnect? } — starts connecting Airbnb for this unit.
- *  One Airbnb account is one Channex channel shared by every unit on it, so once any unit is connected
- *  the answer is that channel (pick another listing, no sign-in). Otherwise it returns Airbnb's sign-in
- *  link; after approval Airbnb sends the browser back to Conts (/channex/airbnb-return) with the new
- *  channel id and this unit's id as the token. `reconnect` re-authorises the existing channel. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }) => {
   const gate = await linkedUnitFor(request, env, String(params.id));
   if ('response' in gate) return gate.response;

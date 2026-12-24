@@ -1,20 +1,3 @@
-// Vendored SLICE — the stock-movements wave (Stock Adjustments / Transfers /
-// Takes). Consolidates the hooks those 8 pages read that were NOT already in
-// the vendored inventory-queries slice:
-//   • Inventory MOVEMENTS / BALANCES / ADJUSTMENT / BREAKDOWN / BUCKETS
-//     (from apps/backend/src/lib/inventory-queries.ts — the slice only pulled
-//     in useWarehouses + warehouse CRUD; the movement-ledger + adjustment side
-//     lives here so the slice stays minimal and this wave is self-contained).
-//   • Stock TRANSFERS (from apps/backend/src/lib/stock-transfers-queries.ts).
-//   • Stock TAKES (from apps/backend/src/lib/stock-takes-queries.ts).
-//
-// HOUZS VENDOR NOTE: the source modules each `import { supabase } from
-// './supabase'` but NEVER reference it (all reads/writes go through
-// authedFetch) — DROPPED here exactly as in the other vendored slices. Every
-// hook is copied verbatim, routed through the vendored authedFetch (→ /api/scm).
-// `useWarehouses` is NOT re-declared — the pages import it from the existing
-// vendored inventory-queries slice.
-
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { authedFetch } from './authed-fetch';
 import { idempotentInit } from '../../../lib/idempotency';
@@ -22,21 +5,13 @@ import { writeFailed, writeFailedAs, reportInBandFailure } from './mutation-erro
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
 import { useDocByRef, type DocRefSpec } from '../../../lib/docRef';
 
-/* ═══════════════════════════════════════════════════════════════════════════
-   INVENTORY — movements / balances / adjustment / breakdown / buckets
-   (verbatim from apps/backend/src/lib/inventory-queries.ts, supabase dropped)
-   ═══════════════════════════════════════════════════════════════════════════ */
-
 export type InventoryBalance = {
   warehouse_id: string;
   item_code: string;
-  /* Migration 0095 — attribute-composition bucket; '' = unclassified.
-     Present on the default (non-showAll) balances rows. */
   variant_key?: string;
   product_name: string | null;
   qty: number;
   last_movement_at: string | null;
-  /* showAll=true rows include these */
   warehouse_code?: string;
   warehouse_name?: string;
   category?: string;
@@ -64,7 +39,6 @@ export type InventoryMovement = {
   created_at: string;
 };
 
-// Re-declared locally so the breakdown hook can type its response.
 type InventoryBalancesResponse = { balances: InventoryBalance[] };
 
 export function useInventoryBalances(opts?: {
@@ -85,20 +59,15 @@ export function useInventoryBalances(opts?: {
         `/inventory${params.toString() ? `?${params.toString()}` : ''}`,
       );
     },
-    // Keep the current balances on screen while a search / category / warehouse
-    // filter change loads, instead of flashing an empty table (keepPreviousData).
     placeholderData: (prev) => prev,
     staleTime: 30_000,
     retry: retryUnlessClientError,
   });
 }
 
-/* PR #38 — Per-warehouse breakdown for a single product (drilldown drawer) */
 export function useInventoryProductBreakdown(itemCode: string | null) {
   return useQuery({
     queryKey: ['inventory', 'breakdown', itemCode],
-    // Migration 0095 — per (warehouse × attribute-composition) rows so the
-    // drawer can show a SKU broken into its variant buckets, each with qty.
     queryFn: () =>
       authedFetch<InventoryBalancesResponse>(
         `/inventory/breakdown/${encodeURIComponent(itemCode ?? '')}`,
@@ -133,9 +102,6 @@ export function useInventoryMovements(opts?: {
   });
 }
 
-/* ── Stock Adjustment DOCUMENT (BUG-66) ──────────────────────────────────
-   A numbered header (`TC-SA-YYMM-NNN`) with its current lines. qty is SIGNED:
-   + found / recount up, - write-off. */
 export type StockAdjustmentLine = {
   id: string;
   line_no: number;
@@ -162,10 +128,6 @@ export type StockAdjustmentDoc = {
   lines: StockAdjustmentLine[];
 };
 
-/** One line as the create / edit body carries it. On an INCREASE the backend
-    derives variant_key from `variants` unless `variantKey` is sent (an edited
-    line that kept its variants sends the key it is stored under); on a
-    DECREASE `variantKey` + `batchNo` name the bucket the stock comes out of. */
 export type StockAdjustmentLineInput = {
   itemCode: string;
   productName?: string;
@@ -176,7 +138,6 @@ export type StockAdjustmentLineInput = {
   variants?: Record<string, unknown> | null;
   batchNo?: string | null;
   variantKey?: string | null;
-  // INCREASE only: the server opens the lot at this cost (stock-adjustment-doc.ts parseAdjustmentLines).
   unitCostSen?: number;
 };
 
@@ -224,9 +185,6 @@ export function useStockAdjustment() {
 export function useUpdateStockAdjustment(id: string) {
   const qc = useQueryClient();
   return useMutation({
-    /* `expectedUpdatedAt` = the header's updated_at when the editor opened. The
-       server claims the document on it before moving stock and answers 409
-       stale_document when someone saved in between (isStaleAdjustmentError). */
     mutationFn: (body: { notes?: string | null; lines?: StockAdjustmentLineInput[]; expectedUpdatedAt: string }) =>
       authedFetch<{ adjustment: Omit<StockAdjustmentDoc, 'lines'>; movedBuckets: number }>(`/inventory/adjustments/${id}`, {
         method: 'PATCH', body: JSON.stringify(body),
@@ -237,14 +195,11 @@ export function useUpdateStockAdjustment(id: string) {
   });
 }
 
-/** The edit lost the race: someone saved this document after the editor opened it. */
 export function isStaleAdjustmentError(err: unknown): boolean {
   const e = err as { status?: number; body?: string } | null;
   return e?.status === 409 && typeof e.body === 'string' && e.body.includes('"stale_document"');
 }
 
-// Open stock buckets for one SKU, grouped by (variant_key, batch_no) — powers
-// the DECREASE-adjustment picker so the operator takes stock from a real lot.
 export type InventoryBucket = {
   warehouse_id: string;
   variant_key: string;
@@ -269,12 +224,6 @@ export function useInventoryBuckets(itemCode: string | null, warehouseId: string
   });
 }
 
-/* ═══════════════════════════════════════════════════════════════════════════
-   STOCK TRANSFERS
-   (verbatim from apps/backend/src/lib/stock-transfers-queries.ts, supabase dropped)
-   ═══════════════════════════════════════════════════════════════════════════ */
-
-// PR-DRAFT-removal — DRAFT dropped (migration 0078). Transfers post on create.
 export type StockTransferStatus = 'POSTED' | 'CANCELLED';
 
 export type StockTransferWarehouse = {
@@ -314,7 +263,6 @@ export type StockTransferLine = {
 export type StockTransferDetail = {
   transfer: StockTransferRow;
   lines: StockTransferLine[];
-  /** A cancelled transfer whose stock did not all come back; Finish cancel re-runs the reversal (PR #1126 D24). */
   stockNotBack?: boolean;
 };
 
@@ -358,9 +306,6 @@ export const useStockTransferDetail = (ref: string | null) => useDocByRef(STOCK_
 export type StockTransferItemInput = {
   itemCode: string;
   productName?: string;
-  // Variant bucket at the source warehouse this line moves. Keeps stock + MRP
-  // accurate (the OUT/IN movements consume + re-open the matching FIFO bucket,
-  // which is keyed on variant_key). '' = unclassified (legacy). Owner 2026-07-20.
   variantKey?: string;
   qty: number;
   notes?: string;
@@ -395,17 +340,11 @@ export function useCreateStockTransfer() {
         })),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['stock-transfers'] });
-      // DRAFT was dropped (mig 0078): the row is inserted POSTED and the paired
-      // OUT@from / IN@to movements are written by the create itself, so a create
-      // moves stock and inventory views must refetch.
       qc.invalidateQueries({ queryKey: ['inventory'] });
     },
   });
 }
 
-// Header notes (any status) and/or, POSTED only, a FULL replace of the line
-// list (SKU/variant/qty/notes) — matching what PATCH /stock-transfers/:id
-// accepts. The warehouse pair is never sent; it is not editable.
 export type UpdateStockTransferNotesInput = {
   id: string;
   notes?: string | null;
@@ -437,7 +376,6 @@ export function usePostStockTransfer() {
     onSuccess: (_data, id) => {
       qc.invalidateQueries({ queryKey: ['stock-transfers'] });
       qc.invalidateQueries({ queryKey: ['stock-transfers', id] });
-      // Posting moves stock — invalidate inventory views too.
       qc.invalidateQueries({ queryKey: ['inventory'] });
     },
     onError: writeFailedAs('Stock transfer not posted'),
@@ -452,17 +390,9 @@ export function useCancelStockTransfer() {
         method: 'PATCH', body: '{}',
       }),
     onSuccess: (data, id) => {
-      /* IN-BAND FAILURE. The cancel reverses the inter-warehouse movement, and
-         that write is best-effort: its result comes back as `reversalErrors`,
-         not as a rejection, so no `onError` can catch it. Unread until
-         check-inband-failures.mjs counted producers against readers — the field
-         had ZERO on the whole frontend. Without this the transfer shows as
-         cancelled while the stock sits in the destination warehouse. */
       reportInBandFailure('Transfer cancelled, but the stock was not moved back', data);
       qc.invalidateQueries({ queryKey: ['stock-transfers'] });
       qc.invalidateQueries({ queryKey: ['stock-transfers', id] });
-      // Cancel REVERSES the inter-warehouse movement (opposite-direction rows
-      // per original line), so it moves stock just as the create did.
       qc.invalidateQueries({ queryKey: ['inventory'] });
     },
   });
@@ -478,16 +408,7 @@ export function useDeleteStockTransfer() {
   });
 }
 
-/* ═══════════════════════════════════════════════════════════════════════════
-   STOCK TAKES
-   (verbatim from apps/backend/src/lib/stock-takes-queries.ts, supabase dropped)
-   ═══════════════════════════════════════════════════════════════════════════ */
-
-// PR-DRAFT-removal — DRAFT renamed to OPEN (migration 0078). Stock takes
-// keep an editable working state because the commander enters counted_qty
-// per line BEFORE posting; "OPEN" makes the intent explicit.
 export type StockTakeStatus = 'OPEN' | 'POSTED' | 'CANCELLED';
-/* NONZERO (phase 1, mig 0270) — only buckets whose system qty ≠ 0. */
 export type StockTakeScopeType = 'ALL' | 'CATEGORY' | 'CODE_PREFIX' | 'NONZERO';
 
 export type StockTakeWarehouse = {
@@ -509,16 +430,11 @@ export type StockTakeRow = {
   cancelled_at: string | null;
   created_at: string;
   created_by: string | null;
-  /* Phase 1 (mig 0270): the person responsible for the count + blind flag. */
   assignee_staff_id?: string | null;
-  /* Round 1 (mig 20261006T1500): EVERY counter — a record, not a post gate. */
   assignee_staff_ids?: string[] | null;
-  /* Built with "only SKUs with stock" (zero buckets left off the sheet). */
   nonzero_only?: boolean;
   blind?: boolean;
   line_count?: number;
-  /* null on a BLIND take that is still OPEN when the viewer is not a
-     supervisor — the server strips it (variance would un-blind the count). */
   variance_total?: number | null;
   warehouse?: StockTakeWarehouse | null;
 };
@@ -530,21 +446,15 @@ export type StockTakeLine = {
   product_name: string | null;
   variant_key: string;
   variant_label: string | null;
-  /* null while blind is active for this viewer (server-stripped). */
   system_qty: number | null;
   counted_qty: number | null;
   variance: number | null;
   notes: string | null;
   created_at: string;
-  /* Phase 1 (mig 0270): WHO entered the counted qty (scm.staff uuid) and WHEN. */
   counted_by?: string | null;
   counted_at?: string | null;
-  /* Round 1: added with Add line during the count (not in the snapshot). */
   added_on_count?: boolean;
-  /* Round 2: the rack the counter found the goods on (moved there at post). */
   rack_id?: string | null;
-  /* Best-known unit cost (sen) the post would value this variance at; null =
-     no cost basis, or withheld on a blind take. */
   est_unit_cost_sen?: number | null;
 };
 
@@ -600,15 +510,12 @@ export const useStockTakeDetail = (ref: string | null) => useDocByRef(STOCK_TAKE
 
 export type CreateStockTakeInput = {
   warehouseId: string;
-  /* Who is counting (scm.staff uuids, at least one) — a record of the counters. */
   assigneeStaffIds: string[];
-  /* Leave zero-qty buckets off the sheet; combines with Category / Prefix. */
   nonzeroOnly?: boolean;
   takeDate?: string;
   scopeType: StockTakeScopeType;
   scopeValue?: string | null;
   notes?: string;
-  /* Blind count: hide system qty / variance from the counter until posted. */
   blind?: boolean;
 };
 
@@ -635,7 +542,6 @@ export type StockTakeLineUpdate = {
   id: string;
   countedQty?: number | null;
   notes?: string | null;
-  /* Round 2: a rack of the take's warehouse; null clears. */
   rackId?: string | null;
 };
 
@@ -669,15 +575,11 @@ export function usePostStockTake() {
     onSuccess: (_data, id) => {
       qc.invalidateQueries({ queryKey: ['stock-takes'] });
       qc.invalidateQueries({ queryKey: ['stock-takes', id] });
-      // Posting writes ADJUSTMENT movements — invalidate inventory views.
       qc.invalidateQueries({ queryKey: ['inventory'] });
     },
   });
 }
 
-// Undo a POSTED take: reverses every ADJUSTMENT it wrote (stock returns to
-// pre-post) and marks the take CANCELLED + locked. Mirrors usePostStockTake's
-// inventory invalidation since stock levels change back.
 export function useReverseStockTake() {
   const qc = useQueryClient();
   return useMutation({
@@ -718,14 +620,11 @@ export function useDeleteStockTake() {
   });
 }
 
-/* Every counter on a take — the list, else the single legacy column. Mirrors
-   assigneesOf in backend/src/scm/routes/stock-takes.ts. */
 export const stockTakeAssignees = (t: Pick<StockTakeRow, 'assignee_staff_id' | 'assignee_staff_ids'>): string[] =>
   t.assignee_staff_ids && t.assignee_staff_ids.length > 0
     ? t.assignee_staff_ids
     : t.assignee_staff_id ? [t.assignee_staff_id] : [];
 
-/* Edit an OPEN take's header (round 1): assignees and notes. */
 export function useUpdateStockTakeHeader() {
   const qc = useQueryClient();
   return useMutation({
@@ -740,7 +639,6 @@ export function useUpdateStockTakeHeader() {
 
 export type StockTakeBucketOption = { variantKey: string; variantLabel: string | null; qtyHere: number };
 
-/* The variant buckets a SKU is known in, for Add line (on-hand at this take's warehouse). */
 export function useStockTakeBucketOptions(takeId: string | null, itemCode: string) {
   const code = itemCode.trim();
   return useQuery({
@@ -754,7 +652,6 @@ export function useStockTakeBucketOptions(takeId: string | null, itemCode: strin
   });
 }
 
-/* Add a line found during the count (round 1). */
 export function useAddStockTakeLine() {
   const qc = useQueryClient();
   return useMutation({
@@ -766,7 +663,6 @@ export function useAddStockTakeLine() {
   });
 }
 
-/* Round 2: the racks the Rack column can name (this company's racks of the take's warehouse). */
 export function useStockTakeRacks(takeId: string | null) {
   return useQuery({
     queryKey: ['stock-takes', takeId, 'racks'],
@@ -792,7 +688,6 @@ export type SheetRead = {
   proposals: SheetProposal[]; unmatched: SheetUnmatched[];
 };
 
-/* Round 2: read ONE photographed page of the counted paper sheet. Writes nothing. */
 export const readStockTakeSheet = (takeId: string, file: { name: string; mime: string; dataBase64: string }) =>
   authedFetch<SheetRead>(`/stock-takes/${encodeURIComponent(takeId)}/read-sheet`, {
     method: 'POST', body: JSON.stringify({ files: [file] }),

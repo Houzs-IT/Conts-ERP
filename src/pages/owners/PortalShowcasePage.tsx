@@ -25,12 +25,6 @@ type Access = '' | 'active' | 'invited' | 'none';
 const unitsText = (o: Owner) => o.units.length === 0 ? 'No units' : o.units.length === 1 ? o.units[0].unitLabel : plural(o.units.length, 'unit');
 const stateOf = (o: Owner): Access => { const s = portalOf(o).state; return s === 'active' ? 'active' : s === 'invited' ? 'invited' : 'none'; };
 
-/**
- * Owners > Owner portal and showcase (`/owners/portal`; owner, 12 Nov 2026). Owner B folded into Owners: the company
- * showcase is the sales demo (sample owners were removed), and this tab says where every owner's portal login stands.
- * View as owner moved to the owner profile and this list, for Management and Finance only. The tab keeps Owner B's
- * permission area (Performance), which sales staff open; the owner list needs Owners as well.
- */
 export default function PortalShowcasePage() {
   const { user } = useSession();
   const owners = !!user && areaOpen(user.role, 'owners', user.access);
@@ -49,7 +43,6 @@ export default function PortalShowcasePage() {
 
 const SHOWCASE = '/performance/showcase';
 const SHOWCASE_PHONE = '/performance/showcase/owner?device=mobile';
-/** A plain click stays in the app; Ctrl or Cmd + click and middle click open a new tab, as a link does. */
 const inApp = (to: string) => (e: MouseEvent<HTMLAnchorElement>) => { if (!opensInPlace(e)) return; e.preventDefault(); go(to); };
 
 function ShowcaseCard() {
@@ -104,7 +97,6 @@ function PortalList() {
   const n = (s: Access) => all.filter(o => stateOf(o) === s).length;
   const open = (o: Owner) => navigate(`/owners/${encodeURIComponent(o.id)}`);
   const openPortal = (o: Owner) => navigate(`/owners/${encodeURIComponent(o.id)}/portal`);
-  // Read through a ref: the memoised columns would otherwise hold a stale toast/dialog closure.
   const actionsRef = useRef<(o: Owner) => RowAction[]>(() => []);
   actionsRef.current = o => {
     const portal = inviter ? portalAction(o, { toast, confirm: setDialog, onDone: () => reload() }) : null;

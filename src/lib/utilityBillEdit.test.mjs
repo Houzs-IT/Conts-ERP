@@ -1,5 +1,3 @@
-// A utility bill's amount is changed from Utility bills until its voucher is processed, record-only bills included
-// (chew, 20 Nov 2026).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 

@@ -1,37 +1,3 @@
-// ----------------------------------------------------------------------------
-// performance-pnl — the Performance P&L (owner 2026-09-12: 我还要多一份
-// performance P&L，就是 sales 和 COGS 的数额是根据 sales order 的，expense 其他
-// remain，但是 expense 的 operating 要根据 sales 的 16% 来算 … 按 SO 日期 … 未送货
-// 也算，因为我是看当月的表现 … 分成 bedframe, mattress, sofa, dining, accessory,
-// service/Transport income … 根据 SO 明显的成本 … operating expense 根据 total
-// sales exclude transport 的 amount，16% 要设计成可调 … 只取代 900-O001，然后在
-// performance P&L 要注明; docs/bugs/0835).
-//
-// TWO SOURCES, deliberately, and the report says so on its face:
-//   • the SALES side is the sales orders dated in the period — every status
-//     except DRAFT and CANCELLED, delivered or not (当月的表现) — sales and
-//     cost of sales per line as the order records them (total_sen; unit cost
-//     × quantity, which is line_cost_sen), grouped BEDFRAME / MATTRESS / SOFA /
-//     DINING / ACCESSORY / SERVICE (transport income); a line outside the six
-//     lands under OTHERS so the total still ties to the orders;
-//   • the EXPENSE side is the ledger by journal date — every EXPENSES-section
-//     account as booked — except ONE: the operating-expense account the
-//     company names (900-O001 by default), which is REPLACED by a rate (16%
-//     by default, adjustable) of sales excluding service, because the owner
-//     budgets operating cost as a share of goods sold;
-//   • OTHER INCOME is the ledger's too (OTHER INCOMES + EXTRA-ORDINARY INCOME
-//     sections, as booked, by journal date) — owner 2026-09-12: performance
-//     GL 要放 other income — so net = gross profit + other income − operating
-//     expense − other expenses.
-//   • RENOVATION (Conts, chew 30 Oct 2026; SOP 4.2.1) is shown by completion, never by order date or invoice:
-//     renovation orders leave the sales-order side; the block's revenue is what the work earned in the period
-//     (acc/reno-completion) and its cost is the period's booked cost on the contracts' projects, taken out of the
-//     expenses as booked. What was invoiced (the books) and the difference are memo lines. Never posted.
-// The rate and the account live on scm.acc_company_settings; the figures are
-// computed live on every read and stored nowhere. The building is pure
-// (buildPerformanceReport) so the contract test feeds it worlds directly.
-// ----------------------------------------------------------------------------
-
 import { isDeliveryFeeServiceCode, isServiceLine } from '../scm/shared/service-sku';
 import { SO_DELIVERED_OR_BEYOND, SO_NOT_AN_ORDER } from '../scm/shared/so-deliverable-states';
 import { layOutBlock, type LaidLine, type LaidNode, type Layout, type LayoutItem } from './report-layout';
@@ -39,11 +5,8 @@ import { layOutBlock, type LaidLine, type LaidNode, type Layout, type LayoutItem
 type Db = any;
 
 export type PerformanceSettings = { rateBp: number; account: string };
-/** 16% of sales excluding service, in place of 900-O001 — the owner's numbers (2026-09-12). */
 export const DEFAULT_PERFORMANCE_SETTINGS: PerformanceSettings = { rateBp: 1600, account: '900-O001' };
 
-/** The company's rate and account, else the owner's defaults (a company with
-    no settings row yet reads the same numbers the migration defaulted). */
 export async function loadPerformanceSettings(sb: Db, companyId: number): Promise<{ ok: true; settings: PerformanceSettings } | { ok: false; reason: string }> {
   const { data, error } = await sb.from('acc_company_settings')
     .select('performance_opex_rate_bp, performance_opex_account')
@@ -53,7 +16,6 @@ export async function loadPerformanceSettings(sb: Db, companyId: number): Promis
   return { ok: true, settings: performanceSettingsOf((data ?? null) as PerformanceSettingsRow | null) };
 }
 
-/** The company's settings row, as the performance P&L reads it (a caller holding the row already parses it here). */
 export type PerformanceSettingsRow = { performance_opex_rate_bp?: number | null; performance_opex_account?: string | null };
 export function performanceSettingsOf(row: PerformanceSettingsRow | null): PerformanceSettings {
   const rate = Number(row?.performance_opex_rate_bp);
@@ -63,8 +25,6 @@ export function performanceSettingsOf(row: PerformanceSettingsRow | null): Perfo
   };
 }
 
-/** Save the pair on the company's row — the deposit-invoice switch beside it
-    is left as it is (the upsert names only these columns). */
 export async function savePerformanceSettings(sb: Db, companyId: number, s: PerformanceSettings, actor: string | null): Promise<{ ok: true } | { ok: false; reason: string }> {
   const { error } = await sb.from('acc_company_settings').upsert({
     company_id: companyId,
@@ -77,8 +37,6 @@ export async function savePerformanceSettings(sb: Db, companyId: number, s: Perf
   return { ok: true };
 }
 
-/* ── The owner's groups ──────────────────────────────────────────────────── */
-
 export const PERFORMANCE_GROUPS = [
   { key: 'bedframe', label: 'Bedframe' },
   { key: 'mattress', label: 'Mattress' },
@@ -90,9 +48,6 @@ export const PERFORMANCE_GROUPS = [
 ] as const;
 export type PerformanceGroupKey = (typeof PERFORMANCE_GROUPS)[number]['key'];
 
-/** Which of the owner's six a line belongs to: SERVICE by any signal (the
-    group, the SVC- code), then the group word the SKU's category wrote on
-    the line; a line outside the six is OTHERS, never dropped. */
 export function performanceGroupOf(line: { item_group: string | null; item_code: string | null }): PerformanceGroupKey {
   if (isServiceLine({ itemGroup: line.item_group, itemCode: line.item_code })) return 'service';
   const g = String(line.item_group ?? '').toLowerCase();
@@ -104,49 +59,36 @@ export function performanceGroupOf(line: { item_group: string | null; item_code:
   return 'others';
 }
 
-/* ── The report ──────────────────────────────────────────────────────────── */
-
 export type PerfOrder = { doc_no: string; so_date: string; status: string; delivery_fee_sen: number | null; so_kind?: string | null };
-/** Renovation for the period (acc/reno-completion renovationForPeriod). */
 export const RENOVATION_GROUP_LABEL = 'Renovation (by completion — not in the books)';
 export type PerfRenovationInput = { earnedSen: number; invoicedSen: number; contracts: number; costByAccount: Record<string, number> };
 export type PerfRenovation = {
   earnedSen: number; costSen: number; gpSen: number; gpPct: number | null;
-  /** Memo: what the books show for the same contracts, and invoiced − earned. */
   invoicedSen: number; differenceSen: number; contracts: number;
 };
 export type PerfLine = {
   doc_no: string; item_group: string | null; item_code: string | null; qty: number | null;
   total_sen: number | null; unit_cost_sen: number | null; line_cost_sen: number | null; cancelled: boolean | null;
 };
-/** A ledger account's live figure for the period, as booked: an EXPENSES-section
-    account's debit, or an other-income section's credit. */
 export type PerfExpense = { code: string; name: string; amountSen: number };
 
-/** 'renovation' (Conts): the renovation block as a row, so every view of the report (screen, PDF, Excel, by month)
-    adds up from the same groups; `lines` is its contract count. */
 export type PerformanceGroup = { key: PerformanceGroupKey | 'renovation'; label: string; lines: number; salesSen: number; cogsSen: number; gpSen: number; gpPct: number | null };
 export type PerformanceReport = {
   from: string; to: string;
   orders: { counted: number; notDelivered: number; excludedDraft: number; excludedCancelled: number };
-  /** The six, in the owner's order, then OTHERS only when a line landed there. */
   groups: PerformanceGroup[];
   totals: { salesSen: number; cogsSen: number; gpSen: number; gpPct: number | null; salesExServiceSen: number };
   operatingExpense: {
     rateBp: number; baseSen: number; amountSen: number;
     account: string; accountName: string | null; accountFound: boolean;
-    /** What the ledger booked on that account in the period — shown, left out of the expenses. */
     bookedSen: number;
   };
-  /** The ledger's OTHER INCOMES + EXTRA-ORDINARY INCOME accounts as booked, by code. */
   otherIncome: PerfExpense[];
   otherIncomeSen: number;
-  /** Every other EXPENSES-section account as booked, by code. */
   otherExpenses: PerfExpense[];
   otherExpensesSen: number;
   netSen: number; netPct: number | null;
   settings: PerformanceSettings;
-  /** Null when the company has no renovation figures for the period's report (no source). */
   renovation: PerfRenovation | null;
 };
 
@@ -155,10 +97,8 @@ const pct = (part: number, whole: number): number | null => (whole > 0 ? Math.ro
 export function buildPerformanceReport(p: {
   from: string; to: string;
   orders: PerfOrder[]; lines: PerfLine[]; expenses: PerfExpense[];
-  /** Other income as the ledger booked it (credit-positive). */
   otherIncome?: PerfExpense[];
   settings: PerformanceSettings;
-  /** The named account as the chart has it, or null when the chart does not. */
   account: { code: string; name: string } | null;
   renovation?: PerfRenovationInput | null;
 }): PerformanceReport {
@@ -183,9 +123,6 @@ export function buildPerformanceReport(p: {
     a.cogsSen += cost;
     if (isDeliveryFeeServiceCode(l.item_code)) hasFeeLine.add(l.doc_no);
   }
-  /* A legacy order whose delivery fee sits only on its header (no
-     SVC-DELIVERY line): the fee is service income the lines do not carry —
-     the same rule the order's own totals follow. */
   for (const o of live) {
     if (!hasFeeLine.has(o.doc_no) && Number(o.delivery_fee_sen ?? 0) > 0) at.get('service')!.salesSen += Number(o.delivery_fee_sen);
   }
@@ -197,7 +134,6 @@ export function buildPerformanceReport(p: {
     })
     .filter((g) => g.key !== 'others' || g.lines > 0 || g.salesSen !== 0 || g.cogsSen !== 0);
 
-  /* No renovation contract and no renovation cost: no block (a company without renovation reads as before). */
   const ren = p.renovation && (p.renovation.contracts > 0 || Object.values(p.renovation.costByAccount).some((v) => v !== 0)) ? p.renovation : null;
   const renCostSen = ren ? Object.values(ren.costByAccount).reduce((s, v) => s + v, 0) : 0;
   const renovation: PerfRenovation | null = ren ? {
@@ -214,7 +150,6 @@ export function buildPerformanceReport(p: {
   const cogsSen = groups.reduce((s, g) => s + g.cogsSen, 0);
   const gpSen = salesSen - cogsSen;
   const serviceSalesSen = at.get('service')!.salesSen;
-  /* The operating-expense rate is a share of goods sold: renovation earned revenue is not in its base. */
   const salesExServiceSen = salesSen - serviceSalesSen - (renovation?.earnedSen ?? 0);
 
   const opexSen = Math.round((salesExServiceSen * p.settings.rateBp) / 10000);
@@ -224,7 +159,6 @@ export function buildPerformanceReport(p: {
   /* Only the named account is replaced — and only when the chart carries
      it; a code the chart does not know replaces nothing, and the report
      says so rather than quietly dropping a booked expense. */
-  /* The renovation projects' booked cost is the block's cost: it leaves the expenses as booked. */
   const asBooked = ren ? p.expenses.map((e) => ({ ...e, amountSen: e.amountSen - (ren.costByAccount[e.code] ?? 0) })) : p.expenses;
   const otherExpenses = (accountFound ? asBooked.filter((e) => e.code !== code) : asBooked)
     .filter((e) => e.amountSen !== 0)
@@ -256,11 +190,8 @@ export function buildPerformanceReport(p: {
   };
 }
 
-/* ── The account part on the report's layout (docs/bugs/0912) ──────────── */
-
 export type PerformanceLayout = {
   stored: boolean;
-  /** Sales of the period — what every % is of; null when nothing sold. */
   baseSen: number | null;
   otherIncome: LaidNode[];
   expenses: LaidNode[];
@@ -270,9 +201,6 @@ const fmtRm2 = (sen: number): string =>
   new Intl.NumberFormat('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Math.abs(sen) / 100);
 const ratePct = (bp: number): string => `${(bp / 100).toFixed(2)}%`;
 
-/** The sentence the computed operating expense line prints under — what it
-    is, what it stands in for (owner: 在 performance P&L 要注明). ONE home: the
-    screen, the CSV and the PDF all read the laid line's label. */
 export const operatingExpenseLabel = (o: PerformanceReport['operatingExpense']): string => {
   const standsFor = o.accountFound
     ? `in place of ${o.account}${o.accountName ? ` ${o.accountName}` : ''}`
@@ -280,14 +208,6 @@ export const operatingExpenseLabel = (o: PerformanceReport['operatingExpense']):
   return `Operating expense — ${ratePct(o.rateBp)} of sales excluding service (${fmtRm2(o.baseSen)}), ${standsFor}`;
 };
 
-/**
- * The lower part of the Performance P&L — the other income as booked, the
- * computed operating expense, every other expense as booked — on the
- * report's tree. The computed line carries the CODE of the account it
- * replaces, so it prints exactly where the owner placed that account (and
- * under Unassigned when the chart does not carry the code — the report then
- * says so in the line's own label). % of sales on every line.
- */
 export function performanceLayout(r: PerformanceReport, layout: Layout, companyId: number, stored: boolean): PerformanceLayout {
   const baseSen = r.totals.salesSen > 0 ? r.totals.salesSen : null;
   const o = r.operatingExpense;

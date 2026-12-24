@@ -1,13 +1,3 @@
-/* A hard-bound sales-order line may be ordered once — per LINE, whichever screen
-   raises the purchase order (owner 2026-09-14, the custom pillow ruling).
-
-   The convert let an MRP-origin line through with NO cap at all ("reference-only,
-   infinitely convertible — the pooled picker decides"), and the ordinary cap
-   (`qty - po_qty_picked`) does not count MRP-origin lines. For a pooled SKU that
-   is the design. For a bound line it is how production got five custom pillow
-   lines ordered twice: HC-SO-013236 line 5 on HC-PO-009945 AND HC-PO-2609-058,
-   HC-SO-013322 line 2 on HC-PO-010161 AND HC-PO-2609-060, and HC-SO-013503 line 2
-   on HC-PO-2609-091 then HC-PO-2609-101 (since cancelled). */
 import { NO_UNIT_BOUND_CODES } from './unit-bound-sku';
 import { describe, expect, test } from 'vitest';
 import { loadBoundOrderedQty, boundAwarePicked } from './bound-line-ordered';

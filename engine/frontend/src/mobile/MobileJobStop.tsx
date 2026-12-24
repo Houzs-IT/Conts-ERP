@@ -12,12 +12,6 @@ import {
 export { useJobProgressMap } from "../vendor/scm/lib/job-progress-queries";
 export { jobRefOf, jobKey, jobLabelOf, type JobRef, type JobProgress } from "../vendor/scm/lib/delivery-job";
 
-/* A run-sheet stop that is NOT a delivery order: Setup / Dismantle (a project),
-   a Service Case leg, or a manual DP job (Supplier pickup, Transfer, Lorry
-   service). Same chain as a DO — On the way -> Arrived -> photos -> Complete —
-   through /delivery-jobs (backend scm/routes/delivery-job-progress.ts), which
-   also files the photos on the job's own document. */
-
 export function MobileJobStop({ jobRef, seq, onBack, onDone }: {
   jobRef: JobRef; seq: number | null; onBack: () => void; onDone: () => void;
 }) {

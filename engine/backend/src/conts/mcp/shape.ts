@@ -1,15 +1,9 @@
-// Conts only (Dream Crafter AI Connector, ported from the Carres engine's carres/mcp/shape.ts): how the connector names
-// and opens records. Pure functions over the JSON the engine's own routes return. The record kinds are the ones
-// Property OS's search box finds (services/renovation/renovationSearch.ts), read through ./search-route.ts.
-
 type Obj = Record<string, unknown>;
 
 export const obj = (v: unknown): Obj => (v && typeof v === "object" && !Array.isArray(v) ? (v as Obj) : {});
 export const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 export const str = (v: unknown): string => (v == null ? "" : String(v).trim());
 
-/** Engine screen -> the Property OS menu address that shows it in its frame (src/lib/scmEngine.ts ENGINE_PATH, the
- *  part the connector links to). Longest prefix first. */
 const MENU_FOR: ReadonlyArray<readonly [string, string]> = [
   ["/scm/renovation/quotations", "/sales/quotations"],
   ["/scm/sales-orders", "/sales/orders"],
@@ -35,15 +29,12 @@ const MENU_FOR: ReadonlyArray<readonly [string, string]> = [
   ["/assr", "/service/cases"],
 ];
 
-/** The address a person opens a record at: Property OS, which signs them in and shows the engine screen in its frame
- *  (`<menu>?engine=<engine screen>`, src/lib/scmEngine.ts engineAddress). A screen with no menu opens Property OS. */
 export function portalLink(portalSite: string, enginePage: string): string {
   const site = portalSite.replace(/\/+$/, "");
   const hit = MENU_FOR.find(([prefix]) => enginePage === prefix || enginePage.startsWith(`${prefix}/`) || enginePage.startsWith(`${prefix}?`));
   return hit ? `${site}${hit[1]}?engine=${encodeURIComponent(enginePage)}` : `${site}/`;
 }
 
-/** Keep only the named keys at every object level (rows stay rows). Empty list = unchanged. */
 export function pickFields(v: unknown, fields: readonly string[]): unknown {
   if (!fields.length) return v;
   const keep = new Set(fields);
@@ -66,8 +57,6 @@ export function pickFields(v: unknown, fields: readonly string[]): unknown {
   return walk(v, 0);
 }
 
-/** The requested fields that appear nowhere in the reply (at any depth): named in the answer, never dropped silently
- *  (live test item 13, 13 Dec 2026). */
 export function fieldsNotFound(v: unknown, fields: readonly string[]): string[] {
   if (!fields.length) return [];
   const seen = new Set<string>();
@@ -88,8 +77,6 @@ export function fieldsNotFound(v: unknown, fields: readonly string[]): string[] 
 
 const enc = encodeURIComponent;
 
-/** A record kind: its detail endpoint, its engine screen, and, for a transaction document, the prefix its
- *  photos-and-documents list hangs off (`<files>/attachments`, scm/routes/doc-attachments.ts). */
 export type FetchKind = { api: (id: string) => string; page: (id: string) => string; files: ((id: string) => string) | null };
 
 const scm = (prefix: string, page: string, withFiles: boolean): FetchKind => ({
@@ -98,7 +85,6 @@ const scm = (prefix: string, page: string, withFiles: boolean): FetchKind => ({
   files: withFiles ? (id) => `/api/scm/${prefix}/${enc(id)}` : null,
 });
 
-/** Search kind -> how to open it (the same screens the search box opens). */
 export const FETCH_KINDS: Record<string, FetchKind> = {
   project: { api: (id) => `/api/renovation/${enc(id)}`, page: (id) => `/renovation/projects/${enc(id)}`, files: null },
   quotation: scm("renovation/quotations", "renovation/quotations", true),
@@ -122,14 +108,12 @@ export const FETCH_KINDS: Record<string, FetchKind> = {
   stock_take: scm("stock-takes", "stock-takes", false),
 };
 
-/** The fetch spec for a kind; own keys only, so "__proto__" / "constructor" are not kinds. */
 export function fetchKind(kind: string): FetchKind | null {
   return Object.prototype.hasOwnProperty.call(FETCH_KINDS, kind) ? FETCH_KINDS[kind] : null;
 }
 
 const WORDS: Record<string, string> = { vo: "Variation order", grn: "Goods received note", service_case: "Service case" };
 
-/** "sales_order" -> "Sales order". */
 export const typeWord = (type: string): string => {
   if (Object.prototype.hasOwnProperty.call(WORDS, type)) return WORDS[type];
   const w = type.replace(/_/g, " ").trim();
@@ -138,7 +122,6 @@ export const typeWord = (type: string): string => {
 
 export type SearchHit = { kind: string; id: string; label: string; sub: string; date: string; path: string };
 
-/** The record search's `{hits:[{kind,id,label,sub,date,path}]}` (./search-route.ts) as clean hits. */
 export function searchHits(body: unknown): SearchHit[] {
   return arr(obj(body).hits)
     .map(obj)
@@ -148,7 +131,6 @@ export function searchHits(body: unknown): SearchHit[] {
 
 export type SearchResult = { id: string; title: string; url: string; text: string };
 
-/** Hits as ChatGPT-style results; id = "<kind>:<id>". */
 export function searchResults(body: unknown, link: (enginePage: string) => string, home: string, max = 20): SearchResult[] {
   return searchHits(body)
     .slice(0, max)
@@ -160,7 +142,6 @@ export function searchResults(body: unknown, link: (enginePage: string) => strin
     }));
 }
 
-/** "sales_order:SO-2612-011" -> { kind, rowId }; null for anything else. */
 export function parseFetchId(raw: unknown): { kind: string; rowId: string } | null {
   const m = /^([a-z_]{2,40}):([A-Za-z0-9._-]{1,80})$/.exec(String(raw ?? "").trim());
   return m ? { kind: m[1], rowId: m[2] } : null;
@@ -168,7 +149,6 @@ export function parseFetchId(raw: unknown): { kind: string; rowId: string } | nu
 
 const NUMBER_KEYS = ["doc_no", "docNo", "quote_no", "quoteNo", "amendment_no", "po_number", "do_number", "grn_number", "invoice_number", "return_number", "transfer_no", "take_no", "pc_number", "receive_number", "assr_no", "code", "name"];
 
-/** A readable title for a fetched record: its kind and document number (one level of nesting searched). */
 export function docTitle(kind: string, rowId: string, doc: unknown): string {
   const top = obj(doc);
   const levels = [top, ...Object.values(top).filter((v) => v && typeof v === "object" && !Array.isArray(v)).map(obj)];
@@ -184,7 +164,6 @@ export function docTitle(kind: string, rowId: string, doc: unknown): string {
 const DATE_KEYS = ["doc_date", "quote_date", "so_date", "do_date", "invoice_date", "po_date", "grn_date", "received_at", "return_date", "docDate", "soDate", "doDate", "invoiceDate", "poDate", "receivedAt", "returnDate", "date", "created_at", "createdAt"];
 const AMOUNT_KEYS = ["grand_total_sen", "grandTotalSen", "total_sen", "totalSen", "net_total_sen", "netTotalSen", "total_amount_sen", "totalAmountSen", "amount_sen", "amountSen"];
 
-/** A document's date and amount (RM) from its detail reply: top level, then one level down. */
 export function pickDateAmount(detail: unknown): { date: string | null; amountRM: number | null } {
   const top = obj(detail);
   const levels = [top, ...Object.values(top).filter((v) => v && typeof v === "object" && !Array.isArray(v)).map(obj)];

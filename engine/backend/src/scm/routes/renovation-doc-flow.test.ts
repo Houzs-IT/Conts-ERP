@@ -1,8 +1,3 @@
-// What a PO or a goods receipt says it is for (chew, 16 Dec 2026: "per item line 可能多个project呢？"; migration 0491). Pinned:
-//   1. each line carries the project it is for;
-//   2. the document is for the project all its lines are for; its own only speaks when they differ or it has none;
-//   3. a document whose lines carry no project (a delivery order) answers as before.
-// Which project a line is for is the view's rule: tests-pg/poLineProjects.pg.test.ts.
 import { describe, expect, it } from 'vitest';
 import type { Db } from '../../services/renovation/load';
 import { readRenoDocInfo, type RenoDocKind } from './renovation-doc-flow';

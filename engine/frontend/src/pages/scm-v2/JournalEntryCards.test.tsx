@@ -1,15 +1,3 @@
-/* A journal entry opened, and a manual journal drafted (owner 2026-09-15,
-   docs/bugs/0920: manual journal 数字，account name 都没有，然后没有办法 copy … code
-   一行，name 一行 … 无法快速打关键字眼找 account). Pinned:
-     · every line names its account — the code on one line, the name on the
-       next — and the header prints the date once;
-     · Copy, on a manual journal, hands the form the lines, the notes and the
-       narration (never the date), and Save draft sends them again;
-     · the account is typed to, every word matching the code or the name;
-     · Edit (owner 2026-09-15: 我无法 edit) opens the form on the entry's own
-       date, number and lines — the parties kept — and Save goes to the edit,
-       "Save & post" on a posted entry, never to a create. */
-
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, test, vi } from 'vitest';
 import type { JournalEntry, JournalEntryLine } from '../../vendor/scm/lib/accounting-queries';
@@ -33,7 +21,6 @@ const reverseMutate = vi.fn();
 const editMutate = vi.fn();
 let detail: { journalEntry: JournalEntry; lines: JournalEntryLine[] } = { journalEntry: JE, lines: LINES };
 
-/* The sub-departments a line names (SOP 1.1; chew 4 Nov 2026): one built-in row per department. */
 vi.mock('../../conts/subDepartmentQueries', () => ({
   useSubDepartments: () => ({ data: { subDepartments: [
     { id: 's-gen', department: 'rental', name: 'Rental (general)', fixedKey: 'rental_general', staffDepartmentId: null, active: true, sort: 10 },
@@ -85,7 +72,6 @@ describe('an entry opened', () => {
     expect(seedFromEntry(JE, LINES)).toEqual(seed);
     expect(senToRm(0)).toBe('');
     expect(senToRm(143_65)).toBe('143.65');
-    /* A system entry has no Copy. */
     detail = { journalEntry: { ...JE, id: 'je-9', source_type: 'SOPAY' }, lines: LINES };
     render(<JeDetailCard id="je-9" onClose={() => {}} onCopy={onCopy} />);
     expect(screen.getAllByText('Copy')).toHaveLength(1);
@@ -113,7 +99,6 @@ describe('an entry edited', () => {
       ],
     });
     expect(editSeedFromEntry(JE, PARTY_LINES)).toEqual(seed);
-    /* Copy still drops the party — a new month's salary line names a new person. */
     expect(seedFromEntry(JE, PARTY_LINES).lines[0]).toEqual({ accountCode: '900-S100', debit: '19206.98', credit: '', notes: "Gross Salary - Jun'26", department: 'supply' });
 
     detail = { journalEntry: { ...JE, id: 'je-9', source_type: 'SOPAY' }, lines: LINES };
@@ -165,7 +150,6 @@ describe('a manual journal drafted', () => {
     expect(screen.getByText(/copied — check the date/)).toBeTruthy();
     expect((screen.getByPlaceholderText('Narration (what is this entry?)') as HTMLInputElement).value).toBe("Salary - Jun'26");
     expect((screen.getByLabelText('Line 1 account') as HTMLInputElement).value).toBe('900-S100 — GROSS SALARY');
-    /* The box fills its column and names the account in full on hover (owner 2026-09-18: the name was clipped). */
     expect((screen.getByLabelText('Line 1 account') as HTMLInputElement).style.width).toBe('100%');
     expect((screen.getByLabelText('Line 1 account') as HTMLInputElement).title).toBe('900-S100 — GROSS SALARY');
     expect((screen.getByLabelText('Line 1 debit') as HTMLInputElement).value).toBe('19206.98');
@@ -196,8 +180,6 @@ describe('a manual journal drafted', () => {
   });
 });
 
-/* The department on each line (Conts, finance phase 1, spec 3.5): required on a manual journal, and a line added
-   starts with the department of the line above it. */
 describe('departments on a manual journal', () => {
   test('a new journal waits for a department on every line; Add line copies the one above; Save sends them', () => {
     createMutate.mockClear();

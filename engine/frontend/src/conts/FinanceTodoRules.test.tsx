@@ -1,6 +1,3 @@
-// To do rules (Conts; ported from Houzs FinanceTodoRules.test.tsx, the switches only): switching a rule off sends the
-// whole list of rules that are off; without Ledger full the switches are read only.
-
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -20,7 +17,6 @@ const renderPage = () => render(
 );
 
 const bodyOf = (path: string) => {
-  /* The write, not the read of the same path. */
   const call = mockedFetch.mock.calls.find(([p, init]) => p === path && init?.body !== undefined);
   return call ? JSON.parse(String(call[1]?.body)) as unknown : undefined;
 };

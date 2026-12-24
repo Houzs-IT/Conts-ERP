@@ -17,13 +17,6 @@ import {
   LEAVE_TYPES, calendarDays, type Balance, type LeaveType, type PublicHoliday,
 } from '../../functions/_lib/leaveRules';
 
-/* ------------------------------------------------------------------ *
- * Portal > Me: the portal's language, leave balances, applying for
- * leave, and the person's own requests (HR phases 3 and 4b, ported from
- * Hookka's worker "Me" screen). The office decides on HR > Leave; the
- * bell says when it has.
- * ------------------------------------------------------------------ */
-
 interface MePayload {
   name: string; employeeId: string | null; year: number; today: string;
   balances: Balance[]; leaves: LeaveView[]; holidays: PublicHoliday[];
@@ -31,7 +24,6 @@ interface MePayload {
 
 const isType = (v: string): v is LeaveType => LEAVE_TYPES.some(t => t === v);
 
-/** "26 Oct 2026" or "26 – 28 Oct 2026" style, in the portal's language. */
 function useSpan(): (l: { startDate: string; endDate: string }) => string {
   const { day } = usePortalDates();
   return l => (l.startDate === l.endDate ? day(l.startDate) : `${day(l.startDate)} – ${day(l.endDate)}`);
@@ -65,7 +57,6 @@ export default function FieldMePage() {
         <div className="text-copy text-muted-ink">{data ? `${data.name}${data.employeeId ? ` · ${data.employeeId}` : ''}` : t.common.loading}</div>
       </div>
 
-      {/* Hookka's language switch: each language named in its own script. Kept on this phone. */}
       <section className="flex flex-col gap-2" aria-label={t.me.language}>
         <h2 className="m-0 text-[16px] font-semibold tracking-[-0.01em] flex items-center gap-2"><Icon name="Languages" size="sm" />{t.me.language}</h2>
         <div className="grid grid-cols-2 gap-2">

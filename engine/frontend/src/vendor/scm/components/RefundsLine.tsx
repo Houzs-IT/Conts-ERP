@@ -1,10 +1,3 @@
-/* RefundsLine — the SO side of a Customer Refund (payment-voucher.md §14,
-   owner 2026-09-07: 主要是要有办法链接相关的订单资料). Under the payments
-   table of a saved Sales Order: every refund voucher raised on it, with its
-   number linking to the voucher, and the total refunded. Renders NOTHING
-   when there is none — the line is a fact, not a feature to notice. Errors
-   read as nothing too: the payments above are the money truth, a failed
-   side-read must not stain them. */
 import { useRefundSource } from '../lib/payment-voucher-queries';
 
 const fmtRm = (sen: number): string =>

@@ -21,9 +21,7 @@ import { type Db, importReservations, notOnSource } from '../../_lib/hostplatfor
 const allowed = (s: Session) => can(s, 'integrations', 'full');
 const ACTION = 'import.hostplatform.api_reservations';
 const COOLDOWN_MS = 60_000;
-/** 40 pages of 50: far more than one building has had since August; a property past it is reported, not cut silently. */
 const MAX_PAGES = 40;
-// Every write of an import is recorded with source 'import' (runAsImport, db.ts).
 const dbFor = (env: Env): Db => ({
   all: (sql, ...args) => runAsImport(() => all(env, sql, ...args)) as never,
   run: (sql, ...args) => runAsImport(() => run(env, sql, ...args)),
@@ -48,13 +46,10 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const b = await request.json<{ propertyId?: unknown; from?: unknown; updatedAfter?: unknown; preview?: unknown }>().catch(() => null);
   const propertyId = typeof b?.propertyId === 'string' && /^[a-z0-9]{2,20}$/i.test(b.propertyId) ? b.propertyId : null;
   const from = typeof b?.from === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(b.from) ? b.from : null;
-  // Optional: only reservations HostPlatform changed since this instant (a catch-up after missed webhooks).
   const updatedAfter = typeof b?.updatedAfter === 'string' && !Number.isNaN(Date.parse(b.updatedAfter)) ? new Date(b.updatedAfter).toISOString() : null;
-  // Preview: the same import inside a transaction that is rolled back, so the counts are exactly what a pull would do.
   const preview = b?.preview === true;
   if (!propertyId || !from) return fail('VALIDATION', 'Pick a HostPlatform building and a start date.', 422);
 
-  // Previews and pulls have their own minute, so a pull right after its preview is not refused.
   const action = preview ? `${ACTION}.preview` : ACTION;
   const since = new Date(Date.now() - COOLDOWN_MS).toISOString();
   if (await one(env, 'SELECT 1 AS x FROM audit_log WHERE action IN (?, ?) AND entity_id = ? AND occurred_at > ?', action, `${action}.started`, propertyId, since)) {
@@ -90,8 +85,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       result = await importReservations(dbFor(env), plan, nowIso(), { source: 'api' });
     }
     const { effects } = result;
-    // Cleaning follows the stays, as for a booking made here: a turnover for each live stay, none for a cancelled one,
-    // and a new time when the checkout moved. All three only touch jobs nobody has started.
     if (effects && !preview) {
       for (const id of effects.cancelled) await replanTurnover(env, id, false);
       for (const id of effects.checkoutMoved) await replanTurnover(env, id, true);
@@ -99,8 +92,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     }
     result.skipped = result.errors.length + result.skippedRows.length;
     if (malformed) result.notes.push(`${malformed} reservation(s) from HostPlatform were missing their code, dates or unit and were left out.`);
-    // Reservations this building's units still have that HostPlatform no longer sent: listed for staff, never removed.
-    // Only for a full window (an updatedAfter pull sends just the changes) and only when nothing came back malformed.
     let missing: RowError[] = [];
     if (!updatedAfter && !malformed) {
       const props = await hostplatformProperties(env);
@@ -123,7 +114,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 };
 
 type ImportOutcome = Awaited<ReturnType<typeof importReservations>>;
-/** Thrown out of the preview's transaction so it rolls back, carrying what the import would have done. */
 class RolledBack extends Error {
   constructor(readonly result: ImportOutcome) { super('preview rolled back'); }
 }

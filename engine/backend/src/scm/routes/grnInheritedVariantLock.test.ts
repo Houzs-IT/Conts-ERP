@@ -1,17 +1,3 @@
-// Owner 2026-08-20: "如果 PO 开成 GR，那我不可以在 GR 里改那个 variant — 我应该
-// 把 GR cancel 掉，然后再去 PO 里改." A GRN line that was received FROM a PO
-// inherits its item / category / variant from that PO; those are read-only on
-// the receipt. Only the line's own receipt data (qty / cost / batch / delivery)
-// is editable there. This drives the REAL PATCH /:id/items/:itemId handler and
-// asserts the inherited-field lock:
-//   1. changing the VARIANT of a PO-linked line is refused (409) and nothing is
-//      written;
-//   2. editing that same line's QTY still works;
-//   3. a MANUAL line (no purchase_order_item_id) can still change its variant.
-//
-// The refusal compares the rendered variant SUMMARY, not raw JSON, so an
-// unchanged-but-re-serialised payload does not false-trip (case 2 sends the same
-// variants back alongside a qty change and must succeed).
 import { describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import type { User } from '@supabase/supabase-js';
@@ -21,9 +7,6 @@ import type { Env, Variables } from '../env';
 
 const SOFA_A = { seatHeight: '20', fabricCode: 'F-101' };
 
-// The fake has no rpc(); the audit pre-flight probe (assertAuditWritable) calls
-// sb.rpc('entity_audit_writable') and fails CLOSED without it. Stub it writable,
-// same as pvBlankVoucherDate.test.ts, so the line edit reaches the rule under test.
 const sb = Object.assign(
   fakeSb({
     grns: [{ id: 'grn-1', grn_number: 'GRN-2608-001', status: 'DRAFT', company_id: 1, purchase_order_id: 'po-1', warehouse_id: 'wh-1' }],
@@ -68,7 +51,6 @@ describe('PATCH grn line — inherited-variant lock', () => {
     const res = await patchLine('li-po', { variants: { seatHeight: '24', fabricCode: 'F-999' } });
     expect(res.status).toBe(409);
     expect(await res.json()).toMatchObject({ error: 'grn_inherited_field_locked' });
-    // nothing written — the stored variant is untouched
     expect(line('li-po').variants).toEqual(SOFA_A);
   });
 
@@ -85,7 +67,6 @@ describe('PATCH grn line — inherited-variant lock', () => {
   });
 });
 
-/* PR #1126 deferred D7. Fails on the code before the fix: the second save wrote over the first. */
 describe('PATCH grn line — two editors', () => {
   it('a save whose line changed after it was read is refused and writes nothing', async () => {
     const realFrom = sb.from;
@@ -101,8 +82,6 @@ describe('PATCH grn line — two editors', () => {
           const r = await read();
           if (!isPrevRead) return r;
           fired = true;
-          /* The other editor's save commits between this read and this write. */
-          /* A copy, as PostgREST hands it (the fake hands back its live row). */
           const copy = { ...r, data: JSON.parse(JSON.stringify(r.data)) };
           Object.assign(line('li-manual'), { qty_received: 1, qty_accepted: 1, line_total_sen: 10000 });
           return copy;

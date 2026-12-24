@@ -1,32 +1,25 @@
 import { type Env, one, all, run, nowIso } from './db';
 import { hasColumn } from './auth';
 
-/** Several cleaners on one cleaning job (migration 0122, task_cleaners). tasks.cleaner_id / tasks.assignee_id stay the
- *  FIRST cleaner, so code that reads only them keeps working; everything that asks "is this my job" or "who is on it"
- *  goes through here. Before the migration is applied, a job has the one cleaner of the old columns. */
 export const taskCleanersReady = (env: Env) => hasColumn(env, 'task_cleaners', 'task_id');
 
-/** SQL true when the signed-in person is on job `a` (as its first cleaner or any listed one). Bind mineArgs after it. */
 export const mineSql = (ready: boolean, a = 't') => (ready
   ? `(${a}.assignee_id = ? OR EXISTS (SELECT 1 FROM task_cleaners tc_m WHERE tc_m.task_id = ${a}.id AND tc_m.user_id = ?))`
   : `${a}.assignee_id = ?`);
 export const mineArgs = (ready: boolean, userId: string) => (ready ? [userId, userId] : [userId]);
 
-/** Whether the person is one of the job's cleaners: the field app's "own task" rule. */
 export async function isOnTask(env: Env, taskId: string, userId: string): Promise<boolean> {
   const ready = await taskCleanersReady(env);
   const r = await one<{ x: number }>(env, `SELECT 1 AS x FROM tasks t WHERE t.id = ? AND ${mineSql(ready)}`, taskId, ...mineArgs(ready, userId));
   return !!r;
 }
 
-/** SQL for job `a`'s cleaner names, in order, comma separated (NULL when it has none listed). */
 export const cleanerNamesSql = (ready: boolean, a = 't') => (ready
   ? `(SELECT string_agg(COALESCE(c_n.full_name, u_n.full_name), ', ' ORDER BY tc_n.position, tc_n.assigned_at)
        FROM task_cleaners tc_n LEFT JOIN cleaners c_n ON c_n.id = tc_n.cleaner_id LEFT JOIN users u_n ON u_n.id = tc_n.user_id
       WHERE tc_n.task_id = ${a}.id)`
   : 'NULL');
 
-/** SQL for job `a`'s cleaners as JSON text: [{ cleanerId, userId, name, outsourced }]. */
 export const cleanerListSql = (ready: boolean, a = 't') => (ready
   ? `(SELECT json_agg(json_build_object('cleanerId', tc_l.cleaner_id, 'userId', tc_l.user_id, 'name', COALESCE(c_l.full_name, u_l.full_name),
                                         'outsourced', c_l.employment_type = 'outsourced') ORDER BY tc_l.position, tc_l.assigned_at)::text
@@ -34,14 +27,10 @@ export const cleanerListSql = (ready: boolean, a = 't') => (ready
       WHERE tc_l.task_id = ${a}.id)`
   : 'NULL');
 
-/** SQL for job `a`'s roster cleaner in the old columns: cleaner_id, or the roster entry of the login in assignee_id
- *  (jobs assigned by login before the roster existed), so a screen can show and keep that person. */
 export const rosterIdSql = (a = 't') => `COALESCE(${a}.cleaner_id, (SELECT rc.id FROM cleaners rc WHERE rc.user_id = ${a}.assignee_id LIMIT 1))`;
 
 export interface TaskCleaner { cleanerId: string | null; userId: string | null; name: string; outsourced: boolean }
 
-/** Parses cleanerListSql's text; when nothing is listed (table missing, or a job only the old columns name),
- *  the old single cleaner stands in so no screen shows a job with a cleaner as unassigned. */
 export function parseCleaners(text: string | null | undefined, legacy?: { cleanerId: string | null; userId: string | null; name: string | null }): TaskCleaner[] {
   let list: TaskCleaner[] = [];
   try { list = text ? (JSON.parse(text) as TaskCleaner[]).map(c => ({ ...c, outsourced: !!c.outsourced, name: c.name ?? '' })) : []; } catch { list = []; }
@@ -49,8 +38,6 @@ export function parseCleaners(text: string | null | undefined, legacy?: { cleane
   return list;
 }
 
-/** Writes the job's cleaner list (order = position; the first one is mirrored into tasks.cleaner_id / assignee_id by
- *  the caller). People already on the job keep when and by whom they were added. A no-op before migration 0122. */
 export async function writeTaskCleaners(env: Env, taskId: string, people: { cleanerId: string | null; userId: string | null }[], by: string | null) {
   if (!(await taskCleanersReady(env))) return;
   const before = await all<{ cleaner_id: string | null; user_id: string | null; assigned_at: string; assigned_by: string | null }>(env,
@@ -77,7 +64,6 @@ export async function writeTaskCleaners(env: Env, taskId: string, people: { clea
   }
 }
 
-/** The cleaners on a job now: the listed ones, or the old single cleaner. */
 export async function currentCleaners(env: Env, taskId: string): Promise<TaskCleaner[]> {
   const ready = await taskCleanersReady(env);
   const r = await one<{ list: string | null; cleaner_id: string | null; assignee_id: string | null; name: string | null }>(env, `

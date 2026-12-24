@@ -1,13 +1,3 @@
-/* Design, the project's main task (owner, 14 Oct 2026), in its order:
-   1 Onsite: entries with a date, several PICs, a remark and photos / files;
-   2 3D: link submissions with the submit date, several 3D PICs and the 2D PIC, plus a notes log;
-   3 2D: versions V1, V2... (link or file, date, PIC). A 2D amendment request puts 2D in Amending; the next
-     version answers every open request.
-   The whole step row opens or closes it (several may be open); the current step opens by default. Each list
-   shows its history first; its add form opens from a "+" button (open from the start only while the list is
-   empty), prefills the PICs of the latest entry, and closes after saving or Cancel. Every row can be edited.
-   Reads /design-records (site measures, design files, design notes). */
-
 import { useRef, useState, type ReactNode } from "react";
 import { Check, ChevronDown, ChevronRight, ExternalLink, Paperclip, Pencil, Plus, Ruler, Upload } from "lucide-react";
 import { Button } from "../../../components/Button";
@@ -131,13 +121,11 @@ function Step({ n, label, state, last, open, count, onToggle, summary, muted, ba
   );
 }
 
-/** A list's title with its "+" button; the form below shows while adding (or while the list is still empty). */
 function Section({ title, addLabel, canWrite, empty, form, children }: {
   title: string; addLabel: string; canWrite: boolean; empty: boolean; form: (close: () => void, first: boolean) => ReactNode; children: ReactNode;
 }) {
   const [adding, setAdding] = useState(false);
   const showForm = canWrite && (adding || empty);
-  // On a phone a form opened from "+" is a bottom sheet; the first-time form (empty list) stays inline.
   const sheet = adding;
   return (
     <div>
@@ -188,8 +176,6 @@ function EditButton({ label, onClick, disabled }: { label: string; onClick: () =
     </button>
   );
 }
-
-// ── Onsite ───────────────────────────────────────────────────────────────
 
 function OnsiteForm({ init, busy, onSave, onCancel, first, withFiles, saveLabel }: {
   init: { on: string; pics: number[]; remark: string }; busy: boolean; first: boolean; withFiles: boolean; saveLabel: string;
@@ -262,8 +248,6 @@ function OnsiteHistory({ projectId, canWrite, busy, run, onOpen, measures }: Sha
   );
 }
 
-// ── 3D ───────────────────────────────────────────────────────────────────
-
 function ThreeDForm({ init, busy, first, needsLink, saveLabel, onSave, onCancel }: {
   init: { url: string; on: string; pics: number[]; next: number | null }; busy: boolean; first: boolean; needsLink: boolean; saveLabel: string;
   onSave: (v: { url: string; on: string; pics: number[]; next: number | null }) => void; onCancel: () => void;
@@ -319,8 +303,6 @@ function ThreeDHistory({ projectId, canWrite, busy, run, onOpen, files }: Shared
   );
 }
 
-// ── 2D ───────────────────────────────────────────────────────────────────
-
 function TwoDForm({ init, busy, first, mode, saveLabel, onLink, onFile, onCancel }: {
   init: { url: string; on: string; pic: number | null }; busy: boolean; first: boolean; mode: "new" | "edit-link" | "edit-file"; saveLabel: string;
   onLink: (v: { url: string; on: string; pic: number | null }) => void; onFile?: (v: { file: File; on: string; pic: number | null }) => void; onCancel: () => void;
@@ -358,7 +340,6 @@ function TwoDFlow({ projectId, canWrite, busy, run, onOpen, timeline, others }: 
   const nextNumber = timeline.versions.length + 1;
   const lastVersion = timeline.versions.at(0);
   const last = lastVersion?.file;
-  // V1 is the first submission, never an answer to a request (owner, 15 Oct 2026).
   const answers = timeline.openCount && nextNumber > 1 ? ` It answers ${timeline.openCount} open amendment request${timeline.openCount === 1 ? "" : "s"}.` : "";
   const byId = new Map(timeline.versions.map((v) => [v.file.id, v]));
   const reqNo = new Map(timeline.requests.map((r) => [r.note.id, r.number]));
@@ -412,8 +393,6 @@ function TwoDFlow({ projectId, canWrite, busy, run, onOpen, timeline, others }: 
     </div>
   );
 }
-
-// ── Notes / amendment requests ───────────────────────────────────────────
 
 function NotesLog({ projectId, canWrite, busy, run, kind, title, notes, status, numberOf }: Shared & {
   kind: "3d" | "2d"; title: string; notes: DesignNote[]; status?: (n: DesignNote) => ReactNode; numberOf?: Map<number, number>;

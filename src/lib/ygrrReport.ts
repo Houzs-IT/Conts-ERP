@@ -1,7 +1,6 @@
 export interface YgrrMonthShare { month: string; ownerShare: number }
 
 export interface YgrrRow {
-  /** The unit code staff see on Monthly and Yearly (SKYLINE-A1303). */
   unitId: string; code: string; building: string; number: string; owner: string; ownerPct: number;
   annual: number; due: number; yearFrom: string; yearTo: string;
   shares: YgrrMonthShare[];

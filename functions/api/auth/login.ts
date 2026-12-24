@@ -5,11 +5,6 @@ import { addressRefusal, logLogin, signChallenge, twoFactorAvailable, twoFactorT
 import { completeSignIn, countFailure, lockedMessage, type SignInUser } from '../../_lib/signIn';
 import { PIN_ROLES } from '../../_lib/fieldPin';
 
-/**
- * POST /api/auth/login { email, password }
- * Someone with two-step sign-in on gets { twoStep: true, challenge } instead of a session, and finishes at
- * POST /api/auth/login-2fa with a code. Every attempt is recorded in login_events.
- */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const busy = await addressRefusal(env, request);
   if (busy) return fail('TOO_MANY_ATTEMPTS', busy, 429);
@@ -24,7 +19,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     `SELECT id, email, full_name, password_hash, role, must_change_password, failed_attempts, locked_until, is_active${totp ? ', totp_enabled_at' : ''}
      FROM users WHERE email = ? LIMIT 1`, address);
 
-  // Same response shape and timing whether or not the account exists.
   const ok = user ? await verifyPassword(password, user.password_hash) : false;
 
   if (user?.locked_until && new Date(user.locked_until) > new Date()) {
@@ -59,7 +53,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     return json({
       twoStep: true,
       challenge: await signChallenge(env, user.id),
-      // Without the server key only backup codes can be checked (they are hashed, not encrypted).
       backupOnly: !twoFactorAvailable(env),
     }, 200, { 'cache-control': 'no-store' });
   }

@@ -4,19 +4,12 @@ import { Skeleton } from '../../components/States';
 import { cx } from '../../lib/design-tokens';
 import { amount, plural } from '../../lib/format';
 
-/** The unit's cleaning prices, on its Details tab: for each clean type the old price (the unit's own cleaning price
- *  from before the price table) and what applies now, what the owner is charged, what a guest is charged and what the
- *  cleaner is paid, and where that comes from (GET /api/housekeeping/unit-prices?unitId=). Read only (chew, 10 Nov
- *  2026: prices are entered under Cleaning, Prices, not here). Amounts are sen. */
-
 export interface UnitPrice {
   internalCost: number | null; externalCharge: number | null; guestCharge?: number | null;
-  /** The unit's old cleaning price (unit costs); a clean still falls back to it when nothing else is set. */
   oldCharge?: number | null;
   source: 'unit' | 'table' | null;
   override: { internalCost: number | null; externalCharge: number | null; guestCharge?: number | null } | null;
 }
-/** A unit's own price in force or still to come (management only). Both figures empty: the list price from that day. */
 export interface UnitPriceChange { itemId: string; name: string; domain: string; cleanKind: string | null; effectiveFrom: string; ownerPrice: number | null; internalCost: number | null; scheduled: boolean }
 export interface UnitPriceData {
   ready: boolean; rows: Array<{ unitId: string; bedCount?: number; prices: Record<string, UnitPrice> }>; mayEdit: boolean; dated?: boolean;
@@ -25,10 +18,8 @@ export interface UnitPriceData {
 
 export const CLEAN_KINDS = [['turnover', 'Basic clean'], ['deep_clean', 'Deep clean']] as const;
 
-/** What the owner is charged for one clean now: the unit's own or the table's price, else the old price it falls back to. */
 const ownerNow = (p: UnitPrice | undefined): number | null => p?.externalCharge ?? p?.oldCharge ?? null;
 
-/** Basic or deep clean with no owner price at all (own, table or old): cleaning jobs on this unit show "Price not set". */
 export const missingCleanPrice = (d: UnitPriceData | null): boolean => {
   const prices = d?.ready ? d.rows[0]?.prices : undefined;
   return !!prices && ['turnover', 'deep_clean'].some(k => ownerNow(prices[k]) == null);

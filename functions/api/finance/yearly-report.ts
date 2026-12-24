@@ -13,11 +13,6 @@ import { CLEAN_KINDS_SQL } from '../../_lib/cleaning';
 import type { YearlyRow } from '../../../src/lib/yearlyReport';
 import { foldYearlyRows } from '../../../src/lib/listingFold';
 
-/** GET /api/finance/yearly-report?year=2026 — the yearly unit report (PLAN-yearly-report.md): every unit the Monthly view
- *  lists, under the same kind (functions/_lib/unitReport.ts), each month's figures from the statement engine as GET
- *  /api/portfolio/owner-report works them out, so the two agree
- *  plus what The Conts paid cleaners for the cleans finished on the unit that month (as GET /api/housekeeping/pay).
- *  Only inputs are sent; every block, total and difference is worked out by src/lib/yearlyReport.ts. */
 const YEAR = /^\d{4}$/;
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
@@ -34,18 +29,14 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const [computed, types, nonRental, rentOf] = await Promise.all([
     computeMonthsWithYearToDate(q, inputs, months, settings), contractTypes(env), nonRentalUnits(env), tenantRent(env, months),
   ]);
-  // Long term and rent to rent are read as the company's trading against the owner's fixed rent, as on Monthly.
   const tradedUnits = inputs.units.filter(u => months.some(month => (computed.get(month) ?? []).some(m => m.unitId === u.id && isTraded(m.terms.model))));
   const trading = new Map<string, ReturnType<typeof computeMonth>[number]>();
   if (tradedUnits.length) for (const month of months)
     for (const t of computeMonth(month, { ...inputs, units: tradedUnits.map(asTrading), adjustments: [] }, settings, 'dated')) trading.set(`${t.unitId}|${month}`, t);
-  // The company's share of late changes to an earlier, locked month, by the month it counts in (part 2b, choice A).
   const late = await companyLateFor(env, null, months[0], months[months.length - 1]);
   const unitOf = new Map(inputs.units.map(u => [u.id, u]));
-  // A unit's second listing (A-47-12 (2)) is the same unit: its months go into its main listing's (src/lib/listingFold.ts).
   const parentOf = await secondListings(env, inputs.units);
 
-  // Cleans finished on our units, in Malaysian time, that a cleaner did: the pay screen's own set and price rule.
   const cost = new Map<string, number>();
   let unpricedCleans = 0;
   if (await hasCleanPrices(env)) {
@@ -74,7 +65,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     for (const m of computed.get(month) ?? []) {
       const lateHere = late.get(`${m.unitId}|${month}`)?.amount ?? 0;
       const f = isTraded(m.terms.model) ? trading.get(`${m.unitId}|${month}`) ?? m : m;
-      // The rent from its tenants, as on Monthly: a rent to rent's from its contract, a long-term let's as received.
       const rentIn = rentOf(m.unitId, m.terms.model, month).amount;
       if (!hasActivity(f) && !rentIn && !m.adjustmentIds.length && !lateHere) continue;
       const u = unitOf.get(m.unitId)!;
@@ -104,7 +94,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     const main = units.get(parent) ?? entry(unitOf.get(parent)!);
     units.set(parent, { ...main, listings: [main.code, second.code] });
   }
-  // Cleaner pay on a unit and month the grid does not list (a lease, or a month with no statement figures): shown beside it.
   let notInGrid = 0;
   for (const [k, v] of cost) if (!used.has(k)) notInGrid += v;
   return json({

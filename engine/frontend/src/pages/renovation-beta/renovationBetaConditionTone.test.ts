@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { TONES, betaConditionTone } from "./renovationBetaTheme";
 
-/** The condition pill colours of the designs (v10 / v13 condC): red amendment, amber new or waiting, teal booked or
- *  done, grey for a pending site measure, blue for everything else. */
 describe("betaConditionTone", () => {
   const family = (text: string): string => {
     const [ink] = betaConditionTone(text);

@@ -1,6 +1,3 @@
-/* The raw materials of one SO line (owner, 5 Nov 2026): preset from the SKU's composition times the line's qty, changed
-   here for this line. A change also reaches the line's production order (owner, 7 Nov 2026). Read-only once it is completed. */
-
 import { useEffect, useState, type ReactElement } from "react";
 import { Trash2 } from "lucide-react";
 import { WS, WsDialog, btnStyle, inputStyle } from "./BetaWsUi";

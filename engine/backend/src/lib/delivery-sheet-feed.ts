@@ -1,25 +1,8 @@
-/**
- * The HC Delivery sheet's ERP feed — the SQL and the row shape.
- *
- * The "HC Delivery Updated" Google Sheet used to pull its Sales Order rows from
- * AutoCount (`reference/GetAutoCountData.gs`: `GET /SalesOrder/getSince/{ts}`)
- * and push the dispatch team's edits back (`PUT /SalesOrder/updateFromSheet`).
- * The owner ruled on 2026-09-15 that the sheet reads from the ERP instead. The
- * sheet's writer (`Helper.gs` writeDataToTargetSheet) is keyed on the AutoCount
- * field NAMES, so this module emits exactly those names and the Apps Script
- * only changes its URL.
- *
- * Kept free of Hono so the SQL runs in tests-pg against real Postgres and the
- * mapper runs in a plain unit test.
- */
 import { LOCATION_MAP } from "../services/autocount-master-maps";
 import { bookSpellingOrOwn, resolveAcAgent } from "../services/autocount-writeback";
 import { summariseReadiness } from "../scm/lib/so-readiness";
 import { SO_DELIVERED_OR_BEYOND } from "../scm/shared/so-deliverable-states";
 
-/** One head row, as the feed SQL below returns it. Every date is `::text`
- *  because postgres.js leaves `date` columns as strings but turns
- *  `timestamptz` into Date objects, and the sheet wants strings for both. */
 export type FeedHeadRow = {
   doc_no: string;
   linked_ac_docno: string | null;
@@ -62,7 +45,6 @@ export type FeedLineRow = {
   cancelled: boolean | null;
 };
 
-/** The record the sheet's writer reads — AutoCount's field names, on purpose. */
 export type DeliverySheetRecord = {
   DocNo: string;
   ErpDocNo: string;
@@ -90,8 +72,6 @@ export type DeliverySheetRecord = {
   Attention: string | null;
   SOUDF_VENUE: string | null;
   Status: string;
-  /** Remarks 2 says READY / READY (PARTIAL) — the owner's gate for a NEW row
-   *  on the sheet (2026-09-17). Decided here so the Apps Script has no copy. */
   Ready: boolean;
   Region: "WEST" | "EAST" | "SG" | null;
   LastModified: string;
@@ -99,7 +79,6 @@ export type DeliverySheetRecord = {
 
 export const FEED_DEFAULT_LIMIT = 300;
 export const FEED_MAX_LIMIT = 1000;
-/** The old script's default when ScriptProperties held no checkpoint. */
 export const FEED_EPOCH = "2000-01-01 00:00:00";
 export const UPDATES_MAX = 300;
 
@@ -124,20 +103,6 @@ export function parseLimit(raw: string | undefined | null): number {
   return Math.min(n, FEED_MAX_LIMIT);
 }
 
-/**
- * Binds, in order: ?1 company_id, ?2 since (timestamptz text), ?3 limit.
- *
- * `LastModified` is the LATEST of the header's own `updated_at`, the newest
- * payment and the newest delivery order — measured 2026-09-15, 116 of 2,958
- * Houzs orders had a payment newer than `updated_at` (POST /:docNo/payments
- * never touches the header), so a feed keyed on `updated_at` alone would never
- * tell the sheet a balance was collected.
- *
- * DRAFT and CANCELLED orders are not sent, as on the delivery board. A row the
- * sheet already carries keeps its last state when its order is cancelled.
- */
-/** The head rows every feed reads, for ONE company (`?1`), live orders only.
- *  Each feed wraps this and adds its own outer predicate and order. */
 const FEED_BASE_SQL = `
   SELECT so.doc_no, so.linked_ac_docno,
          so.so_date::text AS so_date, so.ref, so.customer_so_no, so.branding, so.debtor_name, so.phone,
@@ -177,20 +142,8 @@ WHERE t.last_modified > ?2::timestamptz
 ORDER BY t.last_modified, t.doc_no
 LIMIT ?3`;
 
-/* "The goods have left" is SO_DELIVERED_OR_BEYOND (so-deliverable-states.ts,
-   the one home) and "undelivered" is deliberately NOT a second list: the base
-   SELECT already drops DRAFT and CANCELLED (SO_NOT_AN_ORDER), so an undelivered
-   order is simply one not in that set — held orders included, which is why
-   so-delivery-sync.ts's DELIVERABLE_FROM (the auto-advance rule) is not reused. */
 const inList = (xs: Iterable<string>) => [...xs].sort().map((s) => `'${s}'`).join(", ");
 
-/**
- * The Overdue History feed (replaces AutoCount `/SalesOrder/getOverdue`,
- * owner rulings 2026-09-16): an undelivered order (held ones included) whose
- * customer delivery date has passed, Malaysian calendar day. Bind: ?1
- * company_id. Oldest date first. No age cap (the >90-day ones are included on
- * purpose).
- */
 export const FEED_OVERDUE_SQL = `
 SELECT t.*, t.last_modified::text AS last_modified_text
 FROM (${FEED_BASE_SQL}
@@ -199,13 +152,6 @@ WHERE t.status NOT IN (${inList(SO_DELIVERED_OR_BEYOND)})
   AND t.customer_delivery_date::date < (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date
 ORDER BY t.customer_delivery_date, t.doc_no`;
 
-/**
- * The Balance Collection feed (replaces AutoCount `/SalesOrder/getBalanceCollection`):
- * the goods have left but money is still owed — what the book called "fully
- * transferred with UDF_BALANCE > 0" (every order on the old tab was absent
- * from the ERP's outstanding import for exactly that reason). Bind: ?1
- * company_id. Oldest delivery date first, undated last.
- */
 export const FEED_BALANCE_COLLECTION_SQL = `
 SELECT t.*, t.last_modified::text AS last_modified_text
 FROM (${FEED_BASE_SQL}
@@ -214,31 +160,6 @@ WHERE t.status IN (${inList(SO_DELIVERED_OR_BEYOND)})
   AND t.balance_sen_live > 0
 ORDER BY t.customer_delivery_date NULLS LAST, t.doc_no`;
 
-/**
- * Orders that may be ABSENT from the sheet and are now allowed onto it (owner
- * 2026-09-17: 「我只要 Ready / ready partial 才同步进去」). An order that was not
- * ready when it was last modified is not appended by the since-feed, and the
- * allocator flipping its lines to READY later does not touch the header — so
- * nothing would ever re-send it. This list is the sweep: the route narrows it
- * to the READY ones once the lines are read.
- *
- * Two ways onto the sweep, both bounded by the script's ERP_APPEND_FROM day:
- *   · dated on/after it (`?2`) — a genuinely new order; OR
- *   · it ENTERED READY_TO_SHIP on/after it (`?3`, Malaysian calendar day) — an
- *     order dated BEFORE the cutover that only became ready afterwards. Its
- *     so_date never reaches `?2`, and stock arriving flips its LINES, not its
- *     header, so without this arm neither the since-feed nor the so_date arm
- *     would ever offer it (3 real orders on 2026-09-21: HC-SO-013389 / 013504 /
- *     013391, dated 08-28 / 09-07 but READY only after the 09-15 cutover).
- *     mfg_so_status_changes is the readiness clock the header lacks; keyed on
- *     the transition, NOT `updated_at`, which a bulk touch had moved on 229 of
- *     232 pre-cutover open orders — useless as a "became ready" signal. The
- *     go-live orders imported READY in 2024 have no such recent transition, so
- *     they stay off the sheet (the whole reason ERP_APPEND_FROM exists).
- *
- * Binds: ?1 company_id, ?2 from-date (order date), ?3 from-date (became-ready
- * day). Bounded by the open order book since the cutover.
- */
 export const FEED_READY_OPEN_SQL = `
 SELECT t.*, t.last_modified::text AS last_modified_text
 FROM (${FEED_BASE_SQL}
@@ -261,18 +182,12 @@ export function parseFromDate(raw: string | undefined | null): string | null {
   return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null;
 }
 
-/** The lines behind a page of heads, for the Remarks-2 readiness wording.
- *  Bare `?` per doc number; bind the doc numbers in the same order. */
 export function feedLinesSql(docCount: number): string {
   const marks = Array.from({ length: docCount }, () => "?").join(", ");
   return `SELECT doc_no, item_group, item_code, stock_status, cancelled
             FROM scm.mfg_sales_order_items WHERE doc_no IN (${marks})`;
 }
 
-/** Heads for an explicit list of sheet DocNos (matching linked_ac_docno OR
- *  doc_no), this company, live orders only — the reconcile prune-check reads
- *  each on-sheet row's live readiness. Bare `?`: bind company_id, then the doc
- *  numbers TWICE (once per IN list). */
 export type FeedReadinessHead = { doc_no: string; linked_ac_docno: string | null; remark2: string | null; status: string };
 export function feedByDocNosSql(docCount: number): string {
   const marks = Array.from({ length: docCount }, () => "?").join(", ");
@@ -283,13 +198,6 @@ export function feedByDocNosSql(docCount: number): string {
              AND (so.doc_no IN (${marks}) OR so.linked_ac_docno IN (${marks}))`;
 }
 
-/** FULL sheet records for an explicit list of sheet DocNos (matching
- *  linked_ac_docno OR doc_no), this company, live orders only. Unlike the
- *  since/ready-open feeds this applies NO readiness gate — it is the manual
- *  "put these specific orders back on the tab" restore, so the caller decides
- *  which DocNos to append. Wraps FEED_BASE_SQL (which reads company_id as ?1),
- *  so the DocNo list is bound ONCE at ?2.. and reused for both IN lists (`?N`
- *  reuse survives toPgPlaceholders). Bind: company_id, then the doc numbers. */
 export function feedFullByDocNosSql(docCount: number): string {
   const marks = Array.from({ length: docCount }, (_, i) => `?${i + 2}`).join(", ");
   return `SELECT t.*, t.last_modified::text AS last_modified_text
@@ -338,8 +246,6 @@ const blankToNull = (v: string | null | undefined): string | null => {
   return s ? s : null;
 };
 
-/** Same rule as the Apps Script and services/autocount.ts routeRegion, plus
- *  HQ (the 2023-era Balakong code) on the West side. */
 export function sheetRegion(salesLocation: string | null, addr3: string | null): DeliverySheetRecord["Region"] {
   if ((addr3 ?? "").toUpperCase().includes("SINGAPORE")) return "SG";
   const loc = (salesLocation ?? "").toUpperCase();
@@ -348,29 +254,16 @@ export function sheetRegion(salesLocation: string | null, addr3: string | null):
   return null;
 }
 
-/** The derived readiness label in the SHEET's vocabulary. The SO list says
- *  "PARTIAL" (every main item in, an accessory short); the dispatch team's word
- *  for that, and the one 70 migrated orders already carry, is "READY (PARTIAL)". */
 export function sheetReadinessWording(stockRemark: string): string | null {
   const s = stockRemark.trim();
   if (!s) return null;
   return s === "PARTIAL" ? "READY (PARTIAL)" : s;
 }
 
-/** READY or READY (PARTIAL), typed or derived. "ACC", "BEDFRAME", "MATTRESS/ACC"
- *  name the groups that ARE in while the rest is not — not ready to deliver. */
 export function isSheetReady(remark2: string | null): boolean {
   return /^READY\b/i.test((remark2 ?? "").trim());
 }
 
-/** The sheet's Remarks 2 from the header snapshot + the live lines. The live
- *  line state is the truth: a migrated order's header remark2 is a one-time
- *  AutoCount import snapshot the ERP never updates, so when stock arrives the
- *  lines flip to READY (and the SO to READY_TO_SHIP) while the header keeps its
- *  old "BEDFRAME"/"ACC/BEDFRAME" wording. When the lines prove READY / READY
- *  (PARTIAL), that wins over a frozen partial-groups word; otherwise the header
- *  snapshot, then the derived word, then blank. Shared by toSheetRecord and the
- *  reconcile prune-check so they never drift. */
 export function resolveSheetRemark2(remark2Header: string | null, lines: ReadonlyArray<FeedLineRow>): string | null {
   const derived = lines.length ? sheetReadinessWording(summariseReadiness([...lines]).stockRemark) : null;
   const header = blankToNull(remark2Header);
@@ -387,9 +280,6 @@ export function toSheetRecord(row: FeedHeadRow, lines: ReadonlyArray<FeedLineRow
     ErpDocNo: row.doc_no,
     TransferTo: blankToNull(row.do_numbers),
     DocDate: row.so_date,
-    // The sheet's Ref = the ERP's "Reference", which frontend customerRefOf reads
-    // as ref || customer_so_no: a native ERP order has ref NULL and carries its
-    // reference in customer_so_no, so ref alone left every native order blank.
     Ref: blankToNull(row.ref) ?? blankToNull(row.customer_so_no),
     SOUDF_BRANDING: blankToNull(row.branding),
     DebtorName: blankToNull(row.debtor_name),
@@ -418,8 +308,6 @@ export function toSheetRecord(row: FeedHeadRow, lines: ReadonlyArray<FeedLineRow
   };
 }
 
-/** The sheet sends `yyyy-MM-dd` (normalised by the script) or `yyyy/MM/dd`
- *  (the column's own format); a blank means "leave the date alone". */
 export function normSheetDate(raw: unknown): string | null {
   const s = String(raw ?? "").trim();
   if (!s) return null;

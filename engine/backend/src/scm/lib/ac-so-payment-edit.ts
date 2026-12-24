@@ -1,28 +1,3 @@
-// ----------------------------------------------------------------------------
-// ac-so-payment-edit — what a PAYMENT tells AutoCount: the two header fields a
-// payment moves, and nothing else (docs/bugs/0896).
-//
-// WHY NOT enqueueEdit. A payment used to queue the WHOLE sales order: header,
-// every line, every line photograph. A payment changes no line, but composing
-// the lines is where an edit is refused — a line with no AutoCount key
-// (KeylessLineError), a sofa build the book's one line cannot spell
-// (SofaCollapseError) — and where the body outgrows the host's 2 MB limit,
-// because the drain attaches every photograph of every line to an edit. So the
-// money followed the lines: measured on production 2026-09-14, 4 of the 137
-// payments staff recorded since go-live were stranded that way (HC-SO-012025,
-// HC-SO-012736 on a sofa; HC-SO-2609-063 "body too large"), while AutoCount's
-// balance equalled the value sent on all 124 orders whose edit did land.
-//
-// WHY HEADER-ONLY IS SAFE IN THE BOOK. AcSyncService's Edit() applies the Header
-// keys it is given, then loops over `Lines`; an empty list skips the pre-flight
-// and the line loop, and only `Rebuild: true` clears details — which this body
-// never sends. The lines, their keys and their photographs stay as they are.
-//
-// WHAT IT DOES NOT CHANGE. An order not in the book yet (no linked_ac_docno)
-// still goes through enqueueEdit, which folds the payment into a pending create
-// or correctly says nothing. Anything else an operator edits on the order still
-// sends the whole document.
-// ----------------------------------------------------------------------------
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { enqueueAcOp, enqueueEdit } from './autocount-outbox';
@@ -34,16 +9,12 @@ import { acUdfMoney, composePaymentUdf, type ErpPaymentRef } from '../../service
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the SCM PostgREST client is untyped at every call site in this tree, the same alias autocount-outbox.ts and autocount-read.ts use.
 type Sb = SupabaseClient<any, any, any>;
 
-/** The header columns the balance reader needs, and the link that says the
- *  order is in the book. `readSoOutstandingSen` reads the two totals, the
- *  legacy deposit and the number. */
 const SO_PAYMENT_HEADER_COLS = 'doc_no, company_id, total_revenue_sen, local_total_sen, deposit_sen, linked_ac_docno';
 
 export interface SoPaymentEditBody {
   DocType: 'SO';
   DocNo: string;
   Header: { UDF: { BALANCE?: string; PAYEMENT?: string } };
-  /** Always empty: the host's line loop does nothing, so no line is touched. */
   Lines: [];
 }
 
@@ -98,16 +69,12 @@ export async function enqueueSoPaymentEdit(
     if (error) return await fallback();
     const h = data as Record<string, unknown> | null;
     if (!h) return false;
-    /* Not in the book yet: a pending create takes the payment into its own
-       payload, and an order the write-back never sent has nothing to edit.
-       enqueueEdit already decides both. */
     if (!h.linked_ac_docno) return await fallback();
 
     const [outstandingSen, paymentRefs] = await Promise.all([
       readSoOutstandingSen(sb, h),
       readSoPaymentRefs(sb, opts.docNo),
     ]);
-    /* A carried-over order's payment text is the office's; BALANCE alone goes (docs/bugs/0934). */
     const body = composeSoPaymentEdit(String(h.linked_ac_docno), outstandingSen, erpOwnsPaymentText(h.linked_ac_docno) ? paymentRefs : []);
     if (!body) return false;
 
@@ -120,7 +87,6 @@ export async function enqueueSoPaymentEdit(
         body: body as unknown as Record<string, unknown>,
         selfDoc: { table: 'mfg_sales_orders', keyCol: 'doc_no', key: opts.docNo },
       },
-      /* NULL, as every edit: two payments are two intents, applied in order. */
       dedupeKey: null,
       createdBy: opts.createdBy,
     });

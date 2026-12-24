@@ -1,20 +1,3 @@
-// ---------------------------------------------------------------------------
-// fleet-day-view.ts — the PURE assembler behind GET /trips/day (Fleet Module A4).
-//
-// A4 is a READ / RENDER layer over trips that are ALREADY scheduled: pick a date
-// (+ optional depot warehouse) and see every trip that day, each lorry's route on
-// one map, and a printable per-lorry run-sheet. Nothing here schedules or writes
-// — the trip + its stops came from scm.trips / scm.trip_stops (mig 0053), the
-// customer / phone / house-type / revenue from the SO/DO the stop points at, and
-// the delivery time window from scm.delivery_residence_rules (mig 0196).
-//
-// The DB reads (trips, stops, do->so resolution, residence rules, geocode cache,
-// the driver/helper/lorry/warehouse masters) happen in the route handler; this
-// file is the pure, deterministic SHAPING of those rows into the day-view model,
-// so the grouping, ordering, totals and enrichment merge are unit-testable
-// without a database or a Google key.
-// ---------------------------------------------------------------------------
-
 export interface MasterName {
   id: string;
   name: string;
@@ -36,7 +19,6 @@ export interface LatLng {
   lng: number;
 }
 
-/** A trip row, dual-read already resolved to plain snake_case fields. */
 export interface RawTripRow {
   id: string;
   trip_no: string | null;
@@ -51,7 +33,6 @@ export interface RawTripRow {
   total_distance_km: number | string | null;
 }
 
-/** A trip_stop row, dual-read already resolved. */
 export interface RawStopRow {
   id: string;
   trip_id: string;
@@ -66,9 +47,6 @@ export interface RawStopRow {
   leg_distance_m: number | null;
 }
 
-/** Per-stop enrichment resolved from the stop's source SO (via its DO) + the
- *  residence-rule window for its building/house type. All optional — a stop with
- *  no resolvable source keeps its snapshot fields and shows blanks for the rest. */
 export interface StopEnrichment {
   phone: string | null;
   houseType: string | null;
@@ -110,8 +88,6 @@ export interface DayTrip {
   depot: LatLng | null;
   total_revenue_sen: number;
   total_drops: number;
-  /** Of the DELIVERY drops: how many are DELIVERED, and how many of those carry
-   *  real POD evidence (signature/photo/GPS). total_with_pod <= total_delivered. */
   total_delivered: number;
   total_with_pod: number;
   stops: DayStop[];
@@ -124,14 +100,9 @@ export interface AssembleInput {
   helpersById: Map<string, MasterName>;
   lorriesById: Map<string, MasterLorry>;
   warehousesById: Map<string, MasterWarehouse>;
-  /** stopId -> enrichment (phone / house type / window). Missing = no source. */
   enrichByStopId: Map<string, StopEnrichment>;
-  /** stopId -> geocoded point. Missing = could not geocode / no key. */
   geoByStopId: Map<string, LatLng>;
-  /** warehouseId -> geocoded depot point. Missing = no depot geocode. */
   depotByWarehouseId: Map<string, LatLng>;
-  /** stopId -> the stop's DO delivery/POD state. Missing = no DO / not delivered /
-   *  no POD — all count as not-done in the per-trip rollup. */
   podByStopId: Map<string, { delivered: boolean; hasPod: boolean }>;
 }
 
@@ -144,18 +115,6 @@ function num(v: unknown): number {
   return Number.isFinite(n) ? n : 0;
 }
 
-/**
- * Shape the day's trips into the render model. PURE.
- *
- * - Stops are grouped to their trip and ordered by stop_no (a null stop_no sorts
- *   last, keeping an un-numbered stop visible rather than dropping it).
- * - total_drops counts DELIVERY stops only (a supplier pickup is not a drop); the
- *   full ordered stop list is still returned so the map + run-sheet show every leg.
- * - total_revenue_sen sums revenue_sen over ALL stops (the trip's delivery
- *   value, the same figure lorry-capacity aggregates).
- * - A stop is `geocoded` only when a real point resolved; otherwise lat/lng are
- *   null and the map omits its pin — honest "not located", never a fabricated 0,0.
- */
 export function assembleDayView(input: AssembleInput): { trips: DayTrip[] } {
   const {
     trips, stops, driversById, helpersById, lorriesById, warehousesById,
@@ -241,8 +200,6 @@ export function assembleDayView(input: AssembleInput): { trips: DayTrip[] } {
     };
   });
 
-  // Stable display order: by trip_no so the side panel + colour assignment are
-  // deterministic across reloads (colour is assigned by the frontend off this).
   dayTrips.sort((a, b) => String(a.trip_no ?? '').localeCompare(String(b.trip_no ?? '')));
   return { trips: dayTrips };
 }

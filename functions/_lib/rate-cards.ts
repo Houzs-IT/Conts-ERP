@@ -1,5 +1,3 @@
-/** Delivery Rate Cards, ported from 2990's SCM. Card header + priced rules. Money integer sen.
- *  The pricing math lives in rate-card-compute.ts. */
 import type { RateRuleType, RateRuleSpec } from './rate-card-compute';
 import { RATE_RULE_TYPES } from './rate-card-compute';
 
@@ -38,7 +36,6 @@ export function toRulePayload(r: RuleRow) {
   };
 }
 
-/** Row -> the pure engine's RateRuleSpec. */
 export function ruleToSpec(r: RuleRow): RateRuleSpec {
   return { ruleType: r.rule_type as RateRuleType, tierPosition: r.tier_position, bracketMin: r.bracket_min, bracketMax: r.bracket_max, zone: r.zone, amountSen: r.amount_sen };
 }

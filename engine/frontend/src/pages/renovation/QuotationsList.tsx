@@ -1,8 +1,3 @@
-// Renovation quotations: every quotation (newest first) with its current
-// revision, customer, building / unit, total and status; filter by status or
-// search; "New Quotation" opens the New Sales Order page saving as a quotation.
-// ?newFor=<projectId> opens it for that project (the project page's "Create quotation").
-
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Edit3, ExternalLink, FileText, LayoutGrid, Plus, Table as TableIcon, Wrench, X } from 'lucide-react';
@@ -26,15 +21,12 @@ const FILTERS = [
   { value: 'ACCEPTED', label: 'Accepted' }, { value: 'REJECTED', label: 'Rejected' }, { value: 'EXPIRED', label: 'Expired' },
 ];
 
-/* The same columns, names and order as the Sales Orders list (owner, 5 Nov 2026: "它就是 sales order 来的"). */
-/* Table or Cards, as on the sales order list (owner, 6 Nov 2026); remembered per browser. */
 type ListView = 'table' | 'cards';
 const VIEW_KEY = 'renovation-quotations-view';
 const readView = (): ListView => {
   try { return localStorage.getItem(VIEW_KEY) === 'cards' ? 'cards' : 'table'; } catch { return 'table'; }
 };
 
-/** A row's lines under it, as on the sales order list. */
 function QuotationLinesExpansion({ id }: { id: string }) {
   const q = useQuotation(id);
   if (!q.data) return <div className="px-4 py-3 text-[12px] text-ink-muted">{q.error ? refusalOf(q.error).message : 'Loading lines…'}</div>;
@@ -134,7 +126,6 @@ function Heading({ children }: { children: ReactNode }) {
   return <div className="mb-2.5 mt-6 font-mono text-[10px] font-semibold uppercase tracking-brand text-ink-muted">{children}</div>;
 }
 
-// Quick view from the list, the same shape as the sales order list's drawer; the editor stays the full page.
 function QuotationDrawer({ row, onClose }: { row: QuotationListRow | null; onClose: () => void }) {
   const navigate = useNavigate();
   const view = useQuotation(row?.id);
@@ -239,8 +230,6 @@ export function QuotationsList() {
   const newFor = Number(params.get('newFor')) || null;
   useEffect(() => { if (newFor) navigate(`/scm/renovation/quotations/new?projectId=${newFor}`, { replace: true }); }, [newFor, navigate]);
   const [selected, setSelected] = useState<QuotationListRow | null>(null);
-  // Every status is loaded at once so the cards and pill counts stay whole; the pills filter on screen.
-  // ponytail: the server returns the newest 200, move status to the server when a company outgrows that.
   const list = useQuotations({ q: q || null });
   const { can } = useAuth();
   const canQuote = can('scm.renovation.quote');
@@ -255,7 +244,6 @@ export function QuotationsList() {
   const pending = list.isLoading;
   const failed = { failed: Boolean(list.error), onRetry: () => void list.refetch() };
   return (
-    // The list makes room for the drawer on desktop, as on the sales order list.
     <div className={cn('transition-[padding] duration-200', selected && 'md:pr-[540px]')}>
       <PageHeader
         eyebrow="Renovation"

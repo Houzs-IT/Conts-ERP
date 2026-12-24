@@ -1,9 +1,3 @@
-/* The date mask (owner 2026-09-06: 日期我输入是我希望不用自己打 "/"; day-first
-   DD/MM/YYYY since YH, 11 Nov 2026). Pinned: digits typed straight through wear
-   the mask as they land and reach the parent as ISO once complete; focus selects
-   the pre-filled date so typing replaces it; the operator's own separators around
-   an unpadded day/month survive (they are not the mask's slots). */
-
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, test, vi } from 'vitest';
 import { DateField, maskDmy, parseDmy } from './DateField';
@@ -73,7 +67,6 @@ describe('DateField typing', () => {
     ['03/04/2026', '03/04/2026', '2026-04-03'],
     ['3/4/2026', '3/4/2026', '2026-04-03'],
     ['03-04-2026', '03-04-2026', '2026-04-03'],
-    // An older year-first paste is unambiguous with the year in front.
     ['2026/04/03', '2026/04/03', '2026-04-03'],
     ['2026-04-03', '2026-04-03', '2026-04-03'],
   ])('a pasted %s reaches the parent as ISO', (pasted, shown, iso) => {
@@ -87,10 +80,6 @@ describe('DateField typing', () => {
   });
 });
 
-/* ONE CHARACTER AT A TIME — the shape whole-string tests could not see.
-   Every case here fires a change event per keystroke, the way a keyboard does,
-   so an unpadded day/month whose separators are the operator's own (`7/9/2026`)
-   is exercised rather than the padded form that re-lands on the mask's slots. */
 describe('DateField typed one keystroke at a time', () => {
   const typeOut = (box: HTMLInputElement, text: string) => {
     for (const ch of text) fireEvent.change(box, { target: { value: box.value + ch } });

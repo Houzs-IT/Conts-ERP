@@ -3,12 +3,6 @@ import { securitySettings } from '../../_lib/auth';
 import { addressRefusal, decryptSecret, logLogin, matchTotp, readChallenge, twoFactorTables, useBackupCode } from '../../_lib/twoFactor';
 import { completeSignIn, countFailure, lockedMessage, type SignInUser } from '../../_lib/signIn';
 
-/**
- * POST /api/auth/login-2fa { challenge, code }
- * The second step of signing in: the challenge from /api/auth/login (proof the password was right, five
- * minutes) plus a six-digit authenticator code or one of the backup codes. A wrong code counts towards the
- * same lock as a wrong password.
- */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const busy = await addressRefusal(env, request);
   if (busy) return fail('TOO_MANY_ATTEMPTS', busy, 429);
@@ -38,7 +32,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       return completeSignIn(env, request, user, settings, 'totp');
     }
     if (!secret) {
-      // The server key is missing or changed: no authenticator code can be checked, only backup codes.
       await logLogin(env, request, { userId: user.id, email: user.email, result: '2fa_failed', method: 'totp' });
       return fail('TOTP_UNAVAILABLE', 'Authenticator codes cannot be checked right now. Use one of your backup codes, or ask management to reset your two-step sign-in.', 503);
     }

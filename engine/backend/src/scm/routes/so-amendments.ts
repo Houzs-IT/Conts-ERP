@@ -1,22 +1,3 @@
-// /so-amendments — SO amendment / revision workflow (port of 2990 so-amendments.ts).
-//
-// An amendment lets a salesperson change a PROCESSING-LOCKED Sales Order through a
-// supplier-confirmed, two-gate state machine (REQUESTED → SUPPLIER_PENDING →
-// SO_APPROVED → PO_APPROVED → SENT / REJECTED). The pure state machine + transition
-// guards live in ../shared (so-amendment.ts) — this router imports canTransition /
-// nextStatus, it does NOT redefine them.
-//
-// The CREATE endpoint (POST /mfg-sales-orders/:docNo/amendments) is NOT here: it
-// lives on the mfgSalesOrders router so its URL nests under the SO mount and it can
-// reuse that file's private SO guards (soProcessingLocked / soHasDownstream). This
-// module carries list + detail + supplier-confirm + approve-so / approve-po / send
-// / reject.
-//
-// Houzs gate adaptation: 2990's scm.staff.role gates are DEAD here (the SCM bridge
-// pins every caller to one super_admin row — see scm/middleware/auth.ts), so every
-// gate is `hasHouzsPerm(c, '<flat key>')` against the REAL Houzs caller. Audit rows
-// route through recordSoAudit (resolves the NOT-NULL mfg_so_audit_log.company_id).
-
 import { Hono } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
@@ -61,18 +42,10 @@ import { scheduleStockAllocationAfterCommand } from '../lib/stock-allocation-job
 export const soAmendments = new Hono<{ Bindings: Env; Variables: Variables }>();
 soAmendments.use('*', supabaseAuth);
 
-/* Real-caller display name for audit attribution (the scm.staff `user.id` is the
-   pinned system row; user_metadata.name is the real Houzs caller). */
 function actorName(user: { user_metadata?: { name?: string } } | undefined): string | null {
   return user?.user_metadata?.name ?? null;
 }
 
-/* The gate columns (supplier_confirmed_by / so_approved_by / po_approved_by)
-   are scm.staff FKs the UI renders as "who did this". `user.id` is the bridge's
-   pinned system row shared by EVERY caller, so stamping it made all three read
-   as one system identity — the same defect the salesperson_id / requested_by
-   stamps carried. Resolve the caller's real mig-0066 staff row; fall back to
-   the pinned row when the sync row is missing so the FK stays valid. */
 async function gateActorStaffId(
   sb: any,
   houzsUserId: number | null | undefined,
@@ -87,33 +60,18 @@ type AmendmentForWrite = {
   amendment_no?: string | null;
   status: AmendStatus;
   version: number;
-  /* Two-lane rework (2026-07-27): 'LINES' | 'DELIVERY' on post-rework rows,
-     NULL on legacy rows — which keep the original supplier-confirmed two-gate
-     chain and its original keys. */
   lane?: string | null;
   reason?: string | null;
   apply_lease_token?: string | null;
   apply_lease_expires_at?: string | null;
-  /* Needed by the approve-time date-pair re-check (owner 2026-07-28). */
   header_changes?: Record<string, unknown> | null;
-  /* scm.staff uuid of whoever raised it — the audience of the approved /
-     rejected notice (services/amendmentNotify.ts). */
   requested_by?: string | null;
   lane_flag_note?: string | null;
 };
 
-/** Lane of a loaded row — narrowed to the known lane values, else legacy. */
 const laneOf = (a: AmendmentForWrite): AmendmentLane | null =>
   a.lane === 'LINES' || a.lane === 'DELIVERY' || a.lane === 'PRICE' ? a.lane : null;
 
-/* People a RESOLVED amendment is news to (owner 2026-09-02): the person who
-   raised it, and the salesperson whose Sales Order it changes. Both are
-   scm.staff uuids on the documents; the announcements machinery addresses
-   integer public.users ids, so they are translated here — inside the command
-   transaction, because the deferred notice runs after `sb` is gone.
-
-   Fail-soft by construction: an unlinked staff row (AutoCount-imported, no
-   user_id) simply drops out and the notice goes to whoever is left. */
 async function resolvedAmendmentAudience(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the SCM client and Hono context are untyped across this router (dispatchMirroredCommand, approveSoCommandHandler); one typed signature here would not make the rest true.
   sb: any, c: Context<any>,
@@ -123,11 +81,6 @@ async function resolvedAmendmentAudience(
     sb.from('mfg_sales_orders').select('salesperson_id').eq('doc_no', amendment.so_doc_no),
     c,
   ).maybeSingle();
-  /* A FAILED read is not "this order has no salesperson" — supabase-js does not
-     throw, so an unbound error would silently narrow the audience to one person
-     and look exactly like an order sold by nobody. Say so, and still tell the
-     REQUESTER: their id comes off the amendment row we already hold, so the
-     half of the audience this read cannot reach is the only half we lose. */
   if (soErr) {
     console.error(
       `[amendment-notify] salesperson lookup failed for ${amendment.so_doc_no}: ${soErr.message}`,
@@ -144,21 +97,16 @@ async function resolvedAmendmentAudience(
   };
 }
 
-/* The refusal every legacy-only gate answers when pointed at a lane row. */
 const NOT_IN_LANE_FLOW = (what: string) => ({
   error: 'not_in_lane_flow',
   reason: `This VO uses the two-lane flow — ${what}`,
 });
-/* The refusal the lane-only flag answers when pointed at a legacy row. */
 const LEGACY_HAS_NO_DESK = {
   error: 'legacy_amendment',
   reason: 'This VO predates the two-desk flow, so there is no other desk to pass it to.',
 };
 type AmendmentWriteLoad =
-  // A Houzs-NATIVE amendment: apply locally, exactly as before.
   | { ok: true; mirrored: false; amendment: AmendmentForWrite }
-  // A MIRRORED (2990-) amendment: the intent is dispatched as a command to
-  // 2990's own API, never applied here (see dispatchMirroredCommand).
   | { ok: true; mirrored: true; amendment: AmendmentForWrite }
   | { ok: false; reason: 'not_found' };
 
@@ -195,24 +143,9 @@ async function loadAmendmentForWrite(
   ).maybeSingle();
   if (!data) return { ok: false, reason: 'not_found' };
   const amendment = data as AmendmentForWrite;
-  // Flip-gated (task #15): post-flip (HOUZS_OWNS_2990) a 2990- SO is native to
-  // Houzs, so it is no longer "mirrored" — every downstream `loaded.mirrored`
-  // gate lets the amendment apply LOCALLY instead of refusing / dispatching to
-  // the (retired) 2990.
   return { ok: true, mirrored: isMirroredDocNo(amendment.so_doc_no) && !houzsOwns2990(c.env), amendment };
 }
 
-/* ── dispatchMirroredCommand — turn an approve/reject INTENT on a 2990
-   amendment into a command, instead of a local write (design §3.2/D2).
-
-   Enqueue-then-drain, so the user is never blocked on a cross-system call: we
-   write the durable sync_command row, fire ONE inline attempt on waitUntil, and
-   return 202. The state change appears when the existing mirror delivers 2990's
-   new status back down. A failed dispatch stays retryable and the every-5-min cron drain
-   finishes it — nothing is fire-and-forget.
-
-   Ships dark: with the flag off OR the bridge unconfigured, the mirrored
-   amendment is refused read-only exactly as it was before this build. */
 async function dispatchMirroredCommand(
   c: Context<any>,
   sb: any,
@@ -221,13 +154,10 @@ async function dispatchMirroredCommand(
   payload: Record<string, unknown>,
 ) {
   if (!(await commandsEnabled(sb))) {
-    // Feature dark — mirrored amendments remain read-only in Houzs.
     return c.json(MIRRORED_SO_READONLY, 409);
   }
   const cfg = readBridgeCommandConfig(c.env);
   if (!cfg.ok) {
-    // The bridge is not set up, so this could never be delivered. Refuse rather
-    // than queue a command that can only ever fail — and say so plainly.
     return c.json({
       error: 'bridge_not_configured',
       message: 'The connection to 2990 is not set up yet, so this change cannot be sent to 2990. Nothing was queued.',
@@ -238,8 +168,6 @@ async function dispatchMirroredCommand(
   let enq;
   try {
     enq = await enqueueAmendmentCommand(sb, {
-      // The mirrored row's id IS 2990's uuid (D4, verbatim) — it addresses the
-      // right 2990 row with no translation.
       entityKey: amendment.id,
       action,
       payload,
@@ -255,13 +183,8 @@ async function dispatchMirroredCommand(
     }, 500);
   }
 
-  // One inline, non-blocking attempt for the happy path (sub-second). Only when
-  // still PENDING — a duplicate decision that is already in-flight or resolved
-  // (idempotency key) must not be re-fired.
   if (enq.row.status === 'PENDING') {
     const dispatch = () => {
-      // The command adapter is valid only until commit. Use the request's
-      // normal service client after the durable enqueue and audit commit.
       const p = dispatchOne(c.get('supabase'), cfg.config, enq.row);
       try { c.executionCtx.waitUntil(p); } catch { void p; }
       return Promise.resolve();
@@ -270,9 +193,6 @@ async function dispatchMirroredCommand(
     else dispatch();
   }
 
-  // Houzs-side audit of WHO dispatched — the real caller by name (requirement 3).
-  // The authoritative id is sync_command.requested_by; the name is snapshotted
-  // here. actorId is left null so nothing implies the pinned system row acted.
   await recordSoAudit(sb, {
     docNo: amendment.so_doc_no,
     action: `AMENDMENT_CMD_${action.toUpperCase().replace(/-/g, '_')}`,
@@ -303,8 +223,6 @@ async function dispatchMirroredCommand(
    office / `*`) are unrestricted (resolveSalesScopeIds → null). */
 soAmendments.get('/', async (c) => {
   const sb = c.get('supabase');
-  // scopeToCompany: isolate the list to the active company (mig 0080 company_id);
-  // no-op pre-activation so single-company Houzs is unchanged.
   const soDocNoFilter = c.req.query('soDocNo')?.trim();
   const amendmentQuery = scopeToCompany(sb.from('so_amendments')
     .select('id, so_doc_no, amendment_no, status, lane, reason, lane_flag_note, requested_by, resolution, created_at, updated_at'), c);
@@ -316,9 +234,6 @@ soAmendments.get('/', async (c) => {
   let rows = (data ?? []) as Array<{ so_doc_no?: string | null }>;
   const scopeIds = await resolveSalesScopeIds(sb, c.env, c.get('houzsUser')?.id, canViewAllSales(c));
   if (scopeIds && rows.length > 0) {
-    // Resolve which of the listed amendments' SOs the caller may see — a single
-    // bounded query over the ≤500 doc_nos on the page (access_staff_ids ∩ scope,
-    // so an order SHARED with the caller lists its amendments too).
     const docNos = [...new Set(rows.map((r) => r.so_doc_no).filter((x): x is string => !!x))];
     const { data: soRows } = await scopeToCompany(applySoScope(sb.from('mfg_sales_orders')
       .select('doc_no')
@@ -327,20 +242,6 @@ soAmendments.get('/', async (c) => {
     rows = rows.filter((r) => r.so_doc_no != null && allowed.has(r.so_doc_no));
   }
 
-  /* Bound-PO enrichment (owner 2026-07-27 — "这个应该出现在 PO Amendment"): each
-     row carries the PO(s) its SO's lines were purchased on, the SAME linkage the
-     detail's light bound-PO summary resolves (purchase_order_items.so_item_id →
-     mfg_sales_order_items.id). The PO Amendments inbox merges the SO amendments
-     that revise a bound PO alongside the direct po_amendments, so the purchasing
-     team sees the whole revision queue in one place. Three reads over the
-     ≤500-row page, never per-row, each batched by URL budget and paged
-     (chunkIn), because the id lists ride in the request line: on 2026-09-15
-     HOUZS's PO-line read already sent 10.6KB against the tree's 4KB budget,
-     with ~19.5KB known to be refused. A failed read fails the list: both PO
-     Amendments queues list an SO amendment only when bound_pos is non-empty, so
-     an empty field from a failed read looked exactly like "never purchased" and
-     the row left purchasing's queue with nothing to say why
-     (docs/bugs/0930-an-so-amendment-left-the-po-amendments-queue-when-a-bound-po.md). */
   const boundBySo = new Map<string, Array<{ id: string; po_number: string; status: string }>>();
   const allDocNos = [...new Set(rows.map((r) => r.so_doc_no).filter((x): x is string => !!x))];
   if (allDocNos.length > 0) {
@@ -377,14 +278,6 @@ soAmendments.get('/', async (c) => {
       }
     }
   }
-  /* The queue's Reference column (owner 2026-09-14: 「要加上reference number」) —
-     the SO header's own customer reference. Sent RAW (`ref`, `customer_so_no`):
-     the frontend resolves the cell with customerRefOf, the one display rule the
-     Sales Order list already uses, so the two screens cannot show different
-     references for one order. One read over the page's doc_nos, batched like
-     the three above. A failed read fails the list like the main read does: a
-     blank column would say "this order has no reference", which a failed read
-     does not know. */
   const refBySo = new Map<string, { ref: string | null; customer_so_no: string | null }>();
   if (allDocNos.length > 0) {
     const { data: soRefRows, error: soRefErr } = await chunkIn(allDocNos, (batch, from, to) =>
@@ -395,14 +288,12 @@ soAmendments.get('/', async (c) => {
       refBySo.set(so.doc_no, so);
     }
   }
-  /* The order's project, for the list search (owner, 24 Nov 2026). Search help only, so a failed read leaves it blank. */
   let projectBySo = new Map<string, string>();
   try {
     projectBySo = await projectTextBySoDocNo(sb, c, allDocNos);
   } catch (e) {
     console.warn('[so-amendments] project names skipped', e instanceof Error ? e.message : e);
   }
-  /* What each renovation VO changed (owner, 6 Nov 2026). Never blocks the queue: a row with no `vo` shows dashes. */
   let voById = new Map<string, VoListDetail>();
   try {
     voById = await voListDetails(sb, (rows as Array<{ id: string; resolution?: string | null }>).filter((r) => r.resolution === 'RENOVATION_VO').map((r) => r.id), canViewScmFinance(c));
@@ -423,42 +314,12 @@ soAmendments.get('/', async (c) => {
   return c.json({ amendments });
 });
 
-/* ── GET /pending-count — how many amendments are waiting for THIS caller ───
-   Feeds the red count on the "Sales Order Amendment" sidebar entry (owner
-   2026-09-09: "根据目前还有多少单需要被审批 — 在需要审批人员账号显示, 审批后就
-   根据目前需要的单号改变").
-
-   THE COUNT IS PER-SIGNER, NOT A GLOBAL BACKLOG. It counts only the lanes this
-   caller can actually sign, so the badge answers "how much is waiting for ME".
-   Someone who holds neither lane key gets 0 and the badge never renders — which
-   is the whole "在需要审批人员账号显示" half of the ask: a number on a menu the
-   reader cannot act on is worse than no number, because it never goes down for
-   them no matter what they do.
-
-   REQUESTED only — that is the one open state a lane row has (amendment-lane.ts
-   state machine); everything else is terminal. Legacy (lane IS NULL) rows are
-   counted for the legacy key holder for the same reason the gates still honour
-   it: a finite backlog that still needs clearing.
-
-   Registered BEFORE `/:id` — Hono matches in order, and a param route above
-   this one would swallow "pending-count" as an amendment id.
-
-   Fails SOFT with 0. A badge is decoration on someone else's screen; a count
-   query that errors must not turn the sidebar into an error state. */
 soAmendments.get('/pending-count', async (c) => {
-  /* holdsHouzsPermLiterally, NOT hasHouzsPerm: the `*` wildcard must not put a
-     count on the Owner account's menu (owner 2026-09-09). Same rule the notice
-     audience already applied — a badge that carries every desk's backlog is a
-     badge its reader learns to ignore, and the wildcard holder can still
-     approve anything and still sees every row inside the module. */
   const lanes: string[] = [];
   if (holdsHouzsPermLiterally(c, LANE_APPROVE_KEY.LINES)) lanes.push('LINES');
   if (holdsHouzsPermLiterally(c, LANE_APPROVE_KEY.DELIVERY)) lanes.push('DELIVERY');
   if (holdsHouzsPermLiterally(c, LANE_APPROVE_KEY.PRICE)) lanes.push('PRICE');
   const legacy = holdsHouzsPermLiterally(c, 'scm.amendment.approve_so');
-  /* Cancellations sit in this queue too since owner 2026-09-24 (「当有 SO request
-     cancel bill - 需要在 SO amendment 出现」), so the badge over it counts them
-     as well — a number that stops at the amendments under-states the desk. */
   const cancelKeys = approveKeysFor('SO').filter((k) => holdsHouzsPermLiterally(c, k));
   if (lanes.length === 0 && !legacy && cancelKeys.length === 0) return c.json({ count: 0 });
 
@@ -467,14 +328,6 @@ soAmendments.get('/pending-count', async (c) => {
   let cancellations = 0;
   if (lanes.length > 0 || legacy) {
     try {
-      /* Every OPEN amendment for the company, then split by lane in JS.
-         Deliberately not an `.or('lane.in.(…),lane.is.null')`: `lane` is nullable,
-         so the legacy half cannot ride the same `.in()`, and the two-predicate OR
-         is PostgREST filter-grammar that reads as a string and fails as a string.
-         The set it walks is BOUNDED and small by construction — the partial unique
-         indexes (uq_so_amendment_open_legacy / uq_so_amendment_open_lane, mig 0215)
-         allow at most one open row per SO per lane, and prod carries a handful.
-         A count that is easy to read beats a filter that is clever to write. */
       const { data, error } = await scopeToCompany(
         sb.from('so_amendments').select('id, lane').eq('status', 'REQUESTED'),
         c,
@@ -491,9 +344,6 @@ soAmendments.get('/pending-count', async (c) => {
   }
   if (cancelKeys.length > 0) {
     try {
-      /* Only the two statuses that are still waiting for a signature — an
-         APPROVED request waits for the cancel to be RUN, not signed, and would
-         make the badge a number its reader cannot clear by approving. */
       const { data, error } = await scopeToCompany(
         sb.from(CANCEL_REQUESTS_TABLE)
           .select('doc_type, status, requested_by, l1_by')
@@ -547,35 +397,20 @@ soAmendments.get('/command-diag', async (c) => {
   return c.json({ ...base, probe });
 });
 
-/* ── GET /:id — amendment detail ───────────────────────────────────────────
-   Returns: the amendment row + its so_amendment_lines + the SO header summary
-   (doc_no, status, revision) + a light bound-PO summary (po_number, status). */
 soAmendments.get('/:id', async (c) => {
   const sb = c.get('supabase'); const id = c.req.param('id');
 
   const [amdRes, lineRes] = await Promise.all([
-    // scopeToCompany: detail read isolated to the active company (mig 0080); no-op pre-activation.
     scopeToCompany(sb.from('so_amendments')
       .select('id, so_doc_no, amendment_no, status, lane, reason, lane_flag_note, requested_by, ' +
         'supplier_confirmed_by, supplier_confirmation_ref, supplier_confirmation_note, ' +
         'supplier_confirmation_attachment_key, so_approved_by, so_approved_at, ' +
         'po_approved_by, po_approved_at, sent_at, created_at, updated_at, ' +
-      // mig 0149 — how the amendment was CLOSED (rejected by an approver vs
-      // withdrawn by its requester) and WHY, plus the in-place-edit counter.
-      // Without rejection_reason the requester could not see why their request
-      // was refused without someone opening the SO's history drawer for them.
       'rejected_by, rejected_at, rejection_reason, resolution, edited_at, edit_count, ' +
-        // mig 0119 — the HEADER half of the request (Delivery Date / Processing
-        // Date / State / Postcode) + its before-snapshot. NULL on a line-only
-        // amendment. Without these the approver could not SEE a requested date
-        // change, only line diffs.
         'header_changes, old_header_snapshot')
       .eq('id', id), c).maybeSingle(),
     sb.from('so_amendment_lines')
       .select('id, amendment_id, sales_order_item_id, change_type, new_item_code, ' +
-        // mig 0280 — new_remark is the free-text instruction the requester typed
-        // onto the line. Omitting it here would leave the approver signing off a
-        // line whose whole point (a service line's job description) is invisible.
         /* mig 0317 — new_discount_sen. The write path shipped WITHOUT this read:
            the card computed every stored line as delta-free and told the
            approver "No line changes recorded" about a money change it was
@@ -588,8 +423,6 @@ soAmendments.get('/:id', async (c) => {
   const amendment = amdRes.data as unknown as { so_doc_no: string } & Record<string, unknown>;
   const lines = (lineRes.data ?? []) as unknown as Array<Record<string, unknown>>;
 
-  // SO header summary — doc_no, status, revision (+ salesperson_id for the scope
-  // check below).
   const { data: soRow } = await sb.from('mfg_sales_orders')
     .select('doc_no, status, revision, salesperson_id, access_staff_ids, open_to_all')
     .eq('doc_no', amendment.so_doc_no).maybeSingle();
@@ -604,8 +437,6 @@ soAmendments.get('/:id', async (c) => {
     return c.json({ error: 'not_found' }, 404);
   }
 
-  /* Light bound-PO summary — the PO(s) whose lines were derived from this SO's
-     lines (purchase_order_items.so_item_id → mfg_sales_order_items.id). */
   let purchaseOrders: Array<{ id: string; po_number: string; status: string }> = [];
   const { data: soItemRows } = await sb.from('mfg_sales_order_items')
     .select('id').eq('doc_no', amendment.so_doc_no);
@@ -622,10 +453,6 @@ soAmendments.get('/:id', async (c) => {
     }
   }
 
-  /* Two-lane rework — the follow-up PO Amendments this amendment auto-raised
-     when its LINES lane applied. A REJECTED follow-up is the "PO not followed
-     up" flag the SO/amendment detail surfaces; an APPROVED one is the
-     purchaser's second signature done. Empty for DELIVERY-lane + legacy rows. */
   let poFollowUps: Array<Record<string, unknown>> = [];
   {
     const { data: fuRows } = await sb.from('po_amendments')
@@ -635,8 +462,6 @@ soAmendments.get('/:id', async (c) => {
     poFollowUps = (fuRows ?? []) as Array<Record<string, unknown>>;
   }
 
-  /* Conts (owner, 3 Nov 2026): what kind of change each line is, a VO's omit and re-add of one line joined into one
-     change, and the VO's one-line topic. Never blocks the page. */
   let changes: Awaited<ReturnType<typeof renovationAmendmentChanges>> = null;
   try {
     changes = await renovationAmendmentChanges(sb, amendment as never, lines as never);
@@ -644,11 +469,6 @@ soAmendments.get('/:id', async (c) => {
     console.warn('[so-amendments] change labels skipped', e instanceof Error ? e.message : e);
   }
 
-  /* Whether the caller raised this amendment, decided here because only the
-     server can: requested_by is a scm.staff uuid and the browser's scm-auth
-     bridge has no staff id, so the page's own compare was always false and the
-     requester never saw Withdraw (ported from Houzs #4454). Same identity rule
-     PATCH /:id/withdraw enforces. */
   const callerStaffId = await resolveCallerStaffId(sb, c.get('houzsUser')?.id);
   const viewerIsRequester = callerStaffId != null && amendment.requested_by != null
     && callerStaffId === amendment.requested_by;
@@ -656,10 +476,6 @@ soAmendments.get('/:id', async (c) => {
   return c.json({ amendment, lines, salesOrder, purchaseOrders, poFollowUps, changes, viewerIsRequester });
 });
 
-/* ── PATCH /:id/supplier-confirm ───────────────────────────────────────────
-   Record the supplier's acknowledgement of the requested change. Body:
-   { ref, note?, attachmentKey? }. Gated to scm.amendment.supplier_confirm.
-   Transition REQUESTED → SUPPLIER_PENDING via the shared state machine. */
 soAmendments.patch('/:id/supplier-confirm', async (c) => {
   // WRITE: the company must RESOLVE. companyScope.ts's strict rule - an
   // unresolvable company is a condition to surface, never one to guess past.
@@ -688,9 +504,6 @@ soAmendments.patch('/:id/supplier-confirm', async (c) => {
   }
   const { amendment } = loaded;
 
-  /* Two-lane rework: there is NO supplier-confirmation gate on a lane row —
-     the purchaser checks with the supplier BEFORE signing (their signature is
-     the confirmation). Only legacy (lane NULL) rows keep this step. */
   if (laneOf(amendment)) {
     return c.json(NOT_IN_LANE_FLOW('there is no supplier-confirmation step. Approve or reject it directly.'), 409);
   }
@@ -749,10 +562,6 @@ soAmendments.patch('/:id/supplier-confirm', async (c) => {
 export async function approveSoCommandHandler(c: any, sb: any): Promise<Response> {
   const id = c.req.param('id'); const user = c.get('user');
 
-  /* Two-lane rework: the gate key depends on WHICH row this is, so load first.
-     LINES → scm.amendment.approve_lines (purchasing), DELIVERY →
-     scm.amendment.approve_delivery (logistics), legacy NULL-lane rows keep the
-     original scm.amendment.approve_so. */
   const loaded = await loadAmendmentForWrite(sb, id, c);
   if (!loaded.ok) return c.json({ error: 'not_found' }, 404);
   const lane = laneOf(loaded.amendment);
@@ -779,16 +588,6 @@ export async function approveSoCommandHandler(c: any, sb: any): Promise<Response
   const to = lane ? ('SO_APPROVED' as AmendStatus) : nextStatus(amendment.status, action);
   if (!to) return c.json({ error: 'bad_transition' }, 409);
 
-  /* ── Approve-time date-pair re-check (owner 2026-07-28) ────────────────────
-     The submit-time pair guard (mfg-sales-orders.ts, amendment_dates_order)
-     validates proc ≤ delivery on the COMBINED request, but the two-lane split
-     then turns a both-dates reschedule into two one-signature documents with
-     independent lives. If the sibling lane was rejected — or the SO's other
-     date moved by any other route — between submit and approve, applying this
-     half alone would invert the pair, and nothing downstream re-checks it.
-     Re-validate against the SO's CURRENT other date at the moment of
-     approval: the last write that can still say no. Fail-open on a missing SO
-     row — the apply path right below owns that refusal. */
   /* CANONICALISE FIRST. `canonicaliseSoHeaderChanges` was imported into this
      file and never called: every `'processingDate' in headerChanges` test below
      read the RAW stored jsonb, so a Processing-Date amendment submitted under
@@ -803,12 +602,6 @@ export async function approveSoCommandHandler(c: any, sb: any): Promise<Response
       .eq('doc_no', amendment.so_doc_no)
       .maybeSingle();
     const cur = (soDates ?? {}) as { processing_date?: string | Date | null; customer_delivery_date?: string | Date | null };
-    /* soDateDay, NOT `String(v).slice(0, 10)`. This handler runs inside
-       runScmPgCommand, whose postgres.js shim returns a DATE column as a JS
-       Date object; `String(date).slice(0, 10)` is 'Fri Aug 28', which sorts
-       after every '2026-…' string, so the order re-check below refused a legal
-       Delivery Date amendment on 2990-SO-2606-011 (2026-09-04) with a message
-       the frontend then dropped as too long. See docs/bugs/0636. */
     const ymd = soDateDay;
     const nextProc = 'processingDate' in headerChanges
       ? ymd(headerChanges['processingDate'])
@@ -816,27 +609,12 @@ export async function approveSoCommandHandler(c: any, sb: any): Promise<Response
     const nextDeliv = 'customerDeliveryDate' in headerChanges
       ? ymd(headerChanges['customerDeliveryDate'])
       : ymd(cur.customer_delivery_date);
-    /* THE PAIR RE-CHECK, which this path did not have. The submit-time XOR
-       (mfg-sales-orders.ts, amendment_dates_xor) validates the COMBINED request,
-       and the two-lane split then turns a both-dates reschedule into two
-       one-signature documents — so by the time this half is approved the SO's
-       other date may have been cleared, or the sibling lane rejected, and
-       applying this one alone leaves the order holding exactly one date. Nothing
-       downstream re-checks it: applySoAmendment writes what it is given. Same
-       predicate as every other write path; the CURRENT stored pair is the
-       original, so approving an amendment that changes neither date on a legacy
-       unpaired order is still allowed. */
     const stalePair = soDatePairRefusal({
       nextProc, nextDeliv,
       origProc: ymd(cur.processing_date),
       origDeliv: ymd(cur.customer_delivery_date),
     });
     if (stalePair) {
-      /* `message` is the sentence the operator SEES: authed-fetch's hygiene
-         filter only renders a candidate under 200 characters, and `reason`
-         below is longer than that — so until 2026-09-04 this refusal rendered
-         as the generic "clashes with something already in the system". Keep
-         `message` short; `reason` carries the full explanation for logs. */
       return c.json({
         error: 'amendment_dates_pair_stale',
         message:
@@ -895,10 +673,6 @@ export async function approveSoCommandHandler(c: any, sb: any): Promise<Response
         procDate: nextProc,
         delivDate: nextDeliv || null,
         todayMY: new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10),
-        /* The date already exists on the order or in this amendment; the
-           past-date rules are the submit path's business, not the approver's —
-           passing the effective values as their own originals grandfathers them
-           so approving a legitimately-old reschedule cannot be blocked here. */
         origProcDate: nextProc,
         origDelivDate: nextDeliv || null,
         completeness: {
@@ -917,10 +691,6 @@ export async function approveSoCommandHandler(c: any, sb: any): Promise<Response
     }
   }
 
-  /* Claim BOTH the amendment and its SO before the first apply write. The
-     version predicates detect conflicts while runScmPgCommand keeps the claim,
-     snapshot, line mutations, totals, audit, and final status in one database
-     transaction. */
   const applyToken = crypto.randomUUID();
   const applyVersion = Number(amendment.version ?? 1);
   const claimNow = new Date().toISOString();
@@ -972,9 +742,6 @@ export async function approveSoCommandHandler(c: any, sb: any): Promise<Response
     return c.json({ error: 'so_edit_lease_conflict' }, 409);
   }
 
-  /* Apply the revision. A hard failure leaves the amendment status unchanged (we
-     only advance status AFTER a clean apply) so the operator can retry — the
-     snapshot upsert is idempotent on (so_doc_no, revision). */
   let applied: { soDocNo: string; revision: number; addedLineIds: string[] };
   try {
     /* The sixth argument is this gate's RECEIPT, and it is what lets the apply
@@ -1000,8 +767,6 @@ export async function approveSoCommandHandler(c: any, sb: any): Promise<Response
     }).eq('id', id).eq('version', applyVersion + 1).eq('apply_lease_token', applyToken);
     // eslint-disable-next-line no-console
     console.error('[so-amendment] approve-so apply failed:', e);
-    /* HC-0004: the DB floor (migration 0274) refused a qty cut below what
-       live delivery orders already ship — one raced in after the freeze read. */
     if (e instanceof Error && e.message.includes('so_line_over_delivered')) {
       return c.json({
         error: 'qty_below_delivered',
@@ -1032,12 +797,6 @@ export async function approveSoCommandHandler(c: any, sb: any): Promise<Response
   if (updErr) return c.json({ error: 'update_failed', reason: updErr.message }, 500);
   if (!updated) return c.json({ error: 'amendment_version_conflict' }, 409);
 
-  /* Two-lane rework — the LINES lane's PO leg: raise the follow-up PO
-     Amendment(s) INSIDE this same transaction (runScmPgCommand), so the SO
-     revision and the purchaser's to-do commit or roll back together. The
-     purchaser confirms them in PO Amendments (their second signature), where
-     the apply is reviseBoundPo scoped to that one PO. DELIVERY lane and legacy
-     rows never reach this: DELIVERY never touches a PO, legacy uses approve-po. */
   let poFollowUps: Awaited<ReturnType<typeof raisePoFollowUps>> = { followUps: [], warnings: [] };
   let unconfirmedFollowUps: PoFollowUpResult['followUps'] = [];
   if (lane === 'LINES') {
@@ -1056,7 +815,6 @@ export async function approveSoCommandHandler(c: any, sb: any): Promise<Response
           appliedFollowUpIds.add(followUp.amendmentId);
           continue;
         }
-        // A 5xx may fail after partial PO writes; returning it rolls back the whole SO transaction.
         if (applied.status >= 500) return applied;
         const failure = await applied.json().catch(() => ({})) as { reason?: string; message?: string; error?: string };
         poFollowUps.warnings.push(
@@ -1080,34 +838,14 @@ export async function approveSoCommandHandler(c: any, sb: any): Promise<Response
     });
   }
 
-  /* ERP -> AutoCount edit. THE SANCTIONED WAY TO CHANGE A CONFIRMED SO, and
-     until now the one that told AutoCount nothing. applySoAmendment rewrites the
-     header and the lines of an SO that is already PROCESSING-locked — which is
-     precisely the SO most likely to exist in the account book — so the amendment
-     path is where the two sides drifted furthest, fastest, and most officially.
-
-     Queued AFTER the amendment's own status flip won its optimistic-lock race
-     (`updated` is null on a loser, and that branch returned above), so exactly
-     one edit is queued per applied amendment. Queued outside runScmPgCommand for
-     the same reason queueAcSoEditAfter is: a write-back must never be able to
-     roll back a revision the operator has already been told succeeded. */
   await enqueueEdit(sb, {
     companyId: activeCompanyId(c),
     docType: 'SO',
     docNo: amendment.so_doc_no,
     createdBy: c.get('houzsUser')?.id ?? null,
-    /* Lines this amendment ADDED carry no AutoCount key yet; declare them NEW so
-       composeEdit appends them instead of refusing the whole document as keyless
-       (docs/bugs/0942). Existing lines already carry keys, which is the condition
-       composeEdit requires before it honours a new line. */
     newLineIds: applied.addedLineIds,
   });
 
-  /* Notices (owner 2026-09-02). AFTER COMMIT — an approval that rolls back
-     must not leave people told their amendment went through. The audience is
-     resolved HERE, inside the transaction, because `sb` does not outlive it;
-     the deferred half only touches env.DB via the announcements helper, which
-     never throws. */
   {
     const audience = await resolvedAmendmentAudience(sb, c, amendment);
     const actorUserId = c.get('houzsUser')?.id ?? null;
@@ -1126,9 +864,6 @@ export async function approveSoCommandHandler(c: any, sb: any): Promise<Response
         requesterUserId: audience.requesterUserId,
         salespersonUserId: audience.salespersonUserId,
       });
-      /* The LINES lane's second signature: each follow-up is a fresh to-do on
-         the purchaser's desk that nobody asked for by hand, so it is exactly
-         the kind of row that used to sit unseen. */
       for (const f of followUps) {
         await notifyPoAmendmentRaised(c.env, {
           amendmentNo: f.amendmentNo,
@@ -1178,7 +913,6 @@ export async function approvePoCommandHandler(c: any, sb: any) {
   if (loaded.mirrored) return dispatchMirroredCommand(c, sb, loaded.amendment, 'approve-po', {});
   const { amendment } = loaded;
 
-  /* Two-lane rework: a lane row's PO leg lives in PO Amendments. */
   if (laneOf(amendment)) {
     return c.json(NOT_IN_LANE_FLOW('the PO side is confirmed in PO Amendments, not here.'), 409);
   }
@@ -1258,9 +992,6 @@ export async function approvePoCommandHandler(c: any, sb: any) {
     fieldChanges: [
       { field: 'amendment_status', from: amendment.status, to },
       { field: 'pos_revised', to: revised.perPo.map((p) => p.poNumber).join(', ') || 'none' },
-      /* Anything that needed a human hand (an already-received removed line left
-         in place, an added item with no open PO, an emptied PO) is recorded on
-         the SO's own audit trail so it is visible later, not just in the toast. */
       ...(revised.warnings.length ? [{ field: 'needs_attention', to: revised.warnings.join(' | ') }] : []),
     ],
     note: revised.perPo.length
@@ -1276,12 +1007,6 @@ soAmendments.patch('/:id/approve-po', (c) => {
   return runScmPgCommand(c, (sb) => approvePoCommandHandler(c, sb));
 });
 
-/* ── PATCH /:id/send ───────────────────────────────────────────────────────
-   The terminal happy-path step. Guard the transition (PO_APPROVED → SENT), then
-   stamp sent_at. Houzs has NO server-side PO-PDF / doc-email path (the PO PDF is
-   produced client-side in the SPA), so the actual Revised-PO delivery is
-   performed by the frontend once this gate flips to SENT. Gated to
-   scm.amendment.approve_po (same purchasing gate as approve-po). */
 soAmendments.patch('/:id/send', async (c) => {
   // WRITE: the company must RESOLVE. companyScope.ts's strict rule - an
   // unresolvable company is a condition to surface, never one to guess past.
@@ -1301,8 +1026,6 @@ soAmendments.patch('/:id/send', async (c) => {
   if (loaded.mirrored) return dispatchMirroredCommand(c, sb, loaded.amendment, 'send', {});
   const { amendment } = loaded;
 
-  /* Two-lane rework: a lane row never reaches PO_APPROVED — sending the
-     revised PO happens off the PO itself once its follow-up is confirmed. */
   if (laneOf(amendment)) {
     return c.json(NOT_IN_LANE_FLOW('print and send the revised PO from the Purchase Order after confirming its follow-up amendment.'), 409);
   }
@@ -1346,24 +1069,6 @@ soAmendments.patch('/:id/send', async (c) => {
   return c.json({ amendment: updated });
 });
 
-/* ── PATCH /:id/reject ─────────────────────────────────────────────────────
-   Reject an in-flight amendment from ANY pre-approved gate (REQUESTED /
-   SUPPLIER_PENDING / SO_APPROVED / PO_APPROVED). NO document changes: the SO/PO
-   are untouched, the amendment simply closes as REJECTED (freeing the one-open
-   partial unique index so a fresh amendment can be raised). Gated to
-   scm.amendment.approve_po.
-
-   Owner 2026-07-19, from the SO-2607-015/A1 screenshot: there was no Reject
-   control anywhere in the UI and nowhere to type a reason. This gate existed but
-   the frontend never called it (useRejectAmendment was defined and imported by
-   nothing), and `reason` was OPTIONAL and written only into the audit NOTE —
-   so_amendments had no column for it, so the requester could not see WHY their
-   request had been refused.
-
-   The reason is now REQUIRED and persisted. A refusal that does not say why is
-   not actionable: the requester's only recourse is to guess and resubmit, which
-   is precisely the competing-documents problem the edit/withdraw work exists to
-   end. */
 soAmendments.patch('/:id/reject', async (c) => {
   // WRITE: the company must RESOLVE. companyScope.ts's strict rule - an
   // unresolvable company is a condition to surface, never one to guess past.
@@ -1423,7 +1128,7 @@ soAmendments.patch('/:id/reject', async (c) => {
     rejected_at:      new Date().toISOString(),
     updated_at:       new Date().toISOString(),
   }).eq('id', id)
-    .eq('company_id', co.companyId) // see the note on the supplier-confirm write
+    .eq('company_id', co.companyId)
     .eq('status', amendment.status)
     .eq('version', Number(amendment.version ?? 1))
     .select('id, so_doc_no, amendment_no, status, resolution, rejection_reason, version')
@@ -1443,11 +1148,6 @@ soAmendments.patch('/:id/reject', async (c) => {
     note: reason,
   });
 
-  /* Tell the requester WHY (owner 2026-09-02). The reject gate already insists
-     on a reason "because the person who raised it needs to know what to
-     change" — until now that reason lived only on a screen they had no cause
-     to reopen. This route writes outside runScmPgCommand, so the notice fires
-     inline; it never throws. */
   {
     const audience = await resolvedAmendmentAudience(sb, c, amendment);
     await notifySoAmendmentResolved(c.env, {
@@ -1683,17 +1383,11 @@ soAmendments.patch('/:id/withdraw', async (c) => {
   }
   const { amendment } = loaded;
 
-  /* Only the person who raised it, or someone who could have rejected it
-     anyway. Checked against the caller's REAL scm.staff uuid — the bridge pins
-     user.id to one shared system row, so comparing that would let ANY caller
-     withdraw ANY amendment. */
   const callerStaffId = await resolveCallerStaffId(sb, c.get('houzsUser')?.id);
   const { data: ownerRow } = await sb.from('so_amendments')
     .select('requested_by').eq('id', id).maybeSingle();
   const requestedBy = (ownerRow as { requested_by?: string | null } | null)?.requested_by ?? null;
   const isRequester = callerStaffId != null && requestedBy != null && callerStaffId === requestedBy;
-  /* Two-lane rework: the "someone who could reject it anyway" fallback follows
-     the row's lane key; legacy rows keep the original purchasing gate. */
   const withdrawLane = laneOf(amendment);
   const withdrawFallbackKey = withdrawLane ? LANE_APPROVE_KEY[withdrawLane] : 'scm.amendment.approve_po';
   if (!isRequester && !hasHouzsPerm(c, withdrawFallbackKey)) {
@@ -1724,7 +1418,7 @@ soAmendments.patch('/:id/withdraw', async (c) => {
     rejected_at:      new Date().toISOString(),
     updated_at:       new Date().toISOString(),
   }).eq('id', id)
-    .eq('company_id', co.companyId) // see the note on the supplier-confirm write
+    .eq('company_id', co.companyId)
     .eq('status', amendment.status)
     .eq('version', Number(amendment.version ?? 1))
     .select('id, so_doc_no, amendment_no, status, resolution, rejection_reason, version')

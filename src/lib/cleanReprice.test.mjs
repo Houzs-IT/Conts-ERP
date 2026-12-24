@@ -1,6 +1,3 @@
-// node --test src/lib/cleanReprice.test.mjs. A unit's cleaning price from a day that has begun (chew, 8 Dec 2026: an
-// "Effective from" that may be in the past): which charged cleans change, which stay, and what the preview says.
-// VINCE set D-15-05's Basic clean to RM 100.00 on 8 Dec 2026, but its November charges stayed at RM 110.00.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
@@ -13,7 +10,6 @@ const R = await import('./cleanReprice.ts');
 const clean = (day, deductMonth, amount, price, more = {}) => ({
   expenseId: `e-${day}`, taskId: `t-${day}`, day, deductMonth, amount, taskAmount: amount, price, ...more,
 });
-// D-15-05 from 1 Nov 2026: seven November cleans and one in December at RM 110.00, now RM 100.00.
 const d1505 = [
   ...['2026-11-02', '2026-11-05', '2026-11-16', '2026-11-20', '2026-11-23', '2026-11-27', '2026-11-30'].map(d => clean(d, '2026-11', 11000, 10000)),
   clean('2026-12-06', '2026-12', 11000, 10000),
@@ -46,11 +42,9 @@ test('a locked Cleaning month that would change stops the whole change; one with
   assert.deepEqual(plan.locked, ['2026-11']);
   assert.equal(R.repriceSummary({ ...plan, effectiveFrom: '2026-11-01', replaces: [] }).blocked,
     'November 2026 has Cleaning locked for this unit on the Unit report. Unlock it first, then save again.');
-  // Already at the new price: nothing in November changes, so its lock is no obstacle.
   const same = R.planReprice([clean('2026-11-02', '2026-11', 10000, 10000), clean('2026-12-06', '2026-12', 11000, 10000)], new Set(), new Set(['2026-11']));
   assert.deepEqual(same.locked, []);
   assert.equal(same.change.length, 1);
-  // A final month is never written, locked or not.
   assert.deepEqual(R.planReprice([clean('2026-10-30', '2026-10', 11000, 10000)], new Set(['2026-10']), new Set(['2026-10'])).locked, []);
 });
 

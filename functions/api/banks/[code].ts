@@ -3,8 +3,6 @@ import { requireSession } from '../../_lib/auth';
 import { banksReady, mayEditBanks } from '../../_lib/banks';
 import { bankCodeOf } from '../../_lib/bankList';
 
-/** PATCH /api/banks/:code { name?, isActive? } — rename a bank, or hide / show it. A hidden bank is not offered for
- *  owners any more, but the owners and accounts that have it keep it. The code never changes. */
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

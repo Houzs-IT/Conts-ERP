@@ -1,23 +1,3 @@
-// ----------------------------------------------------------------------------
-// ConfirmDialog / ConfirmProvider / useConfirm — app-wide in-app confirm modal
-// for destructive or important actions (Commander 2026-06-15: edits & deletes
-// must not be "裸奔" — ask first, in-app, never window.confirm). Same calm look
-// as ActionResultDialog, but a Cancel + Confirm pair (optional danger-red).
-//
-// Mounted ONCE at the app root (main.tsx). Any component then gates an action:
-//
-//   const confirm = useConfirm();
-//   ...
-//   onClick={async () => {
-//     if (await confirm({ title: 'Remove this line?', confirmLabel: 'Remove', danger: true })) {
-//       deleteItem.mutate(...);
-//     }
-//   }}
-//
-// confirm() resolves true only when the user clicks Confirm; Cancel / backdrop /
-// a superseding prompt all resolve false, so a dismissed prompt never acts.
-// ----------------------------------------------------------------------------
-
 import { useEscapeLayer } from '../../../lib/escapeStack';
 import {
   createContext, useCallback, useContext, useState,
@@ -27,10 +7,6 @@ import {
 const backdrop: CSSProperties = {
   position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.28)',
   display: 'flex', alignItems: 'center', justifyContent: 'center',
-  // 3000 — ABOVE every page modal (which top out ~1000). The confirm is
-  // routinely raised FROM inside a modal (e.g. "Create N SKUs" in the bulk
-  // New-Models dialog); at the old z-index 90 it rendered BEHIND that modal so
-  // the button looked dead ("没反应"). Wei Siang 2026-06-20.
   zIndex: 3000, padding: 'var(--space-4)',
 };
 const card: CSSProperties = {
@@ -60,19 +36,13 @@ export type ConfirmOpts = {
   body?: ReactNode;
   confirmLabel?: string;
   cancelLabel?: string;
-  /** Red Confirm button for destructive actions (delete / void). */
   danger?: boolean;
-  /** Ask for a line of text with the confirm (owner 2026-09-10: a payment
-      correction made on the amend right owes a reason). When `required`,
-      Confirm stays disabled until something is typed — the dialog does not
-      let an empty reason through and make the server refuse it instead. */
   input?: { label: string; placeholder?: string; required?: boolean };
 };
 
 export type ConfirmDialogProps = ConfirmOpts & {
   onConfirm: () => void;
   onCancel: () => void;
-  /** The typed text, when `input` is set. Controlled by the provider. */
   value?: string;
   onValueChange?: (v: string) => void;
 };
@@ -93,7 +63,6 @@ export const ConfirmDialog = ({
   value = '', onValueChange, onConfirm, onCancel,
 }: ConfirmDialogProps) => {
   const blocked = Boolean(input?.required) && value.trim() === '';
-  // Esc cancels this box alone, not the form under it.
   useEscapeLayer(onCancel);
   return (
     <div style={backdrop} onClick={onCancel} role="presentation">
@@ -130,9 +99,6 @@ export const ConfirmDialog = ({
   );
 };
 
-/* One provider, two hooks. `confirm` answers yes/no; `prompt` answers with the
-   text typed, or null when dismissed. Both go through the same dialog so a
-   prompt supersedes an open confirm the way two confirms already do. */
 type Settled = { ok: boolean; text: string };
 type AskFn = (opts: ConfirmOpts) => Promise<Settled>;
 type ConfirmFn = (opts: ConfirmOpts) => Promise<boolean>;
@@ -140,13 +106,10 @@ type PromptFn = (opts: ConfirmOpts & { input: NonNullable<ConfirmOpts['input']> 
 
 const AskContext = createContext<AskFn | null>(null);
 
-/* Mount once at the app root. Holds the live prompt state, renders the modal,
-   and hands every descendant a confirm() / prompt() through context. */
 export function ConfirmProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<(ConfirmOpts & { resolve: (v: Settled) => void; text: string }) | null>(null);
   const ask = useCallback<AskFn>(
     (opts) => new Promise<Settled>((resolve) => {
-      // A new prompt supersedes any open one (resolve the old as cancelled).
       setState((prev) => { prev?.resolve({ ok: false, text: '' }); return { ...opts, resolve, text: '' }; });
     }),
     [],
@@ -173,17 +136,12 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
   );
 }
 
-/* Gate an action behind an in-app confirm: `if (await confirm({…})) doIt()`. */
 export function useConfirm(): ConfirmFn {
   const ask = useContext(AskContext);
   if (!ask) throw new Error('useConfirm must be used within <ConfirmProvider>');
   return useCallback<ConfirmFn>(async (opts) => (await ask(opts)).ok, [ask]);
 }
 
-/* Ask for a line of text: `const reason = await prompt({…, input: {…}})` —
-   the trimmed text on Confirm, null on Cancel / backdrop / supersession. A
-   required input that is blank cannot be confirmed, so a non-null answer is
-   never empty when `required` was set. */
 export function usePrompt(): PromptFn {
   const ask = useContext(AskContext);
   if (!ask) throw new Error('usePrompt must be used within <ConfirmProvider>');

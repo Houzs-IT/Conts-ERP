@@ -1,14 +1,8 @@
-/* From template (owner, 19 Nov 2026): a sales order takes a package template's sections, products, quantities, prices
-   and SLA days in one press. Lines added to a contract go through a variation order, so the button opens a new VO with
-   the template already in its Add part (?template=<id>); the VO is checked and approved as any other. When the project
-   is started, the lines' SLA days become their processing and delivery dates (backend scm/lib/renovation-sla.ts). */
-
 import { useState, type CSSProperties, type ReactElement } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { LayoutTemplate } from 'lucide-react';
 import { refusalOf, renoGet, renoSend, useTemplates, type DocSection, type TemplateView } from '../../lib/renovation/api';
 
-/** The template's sections as new variation order lines: no ids, every line an addition. */
 export function templateAsVoSections(t: Pick<TemplateView, 'sections'>): DocSection[] {
   return t.sections.map((s) => ({
     ...s,
@@ -25,7 +19,6 @@ export async function loadTemplateSections(id: string): Promise<{ name: string; 
   return { name: t.name, sections: templateAsVoSections(t) };
 }
 
-/** A template picker that opens a new VO on the contract with the picked template in it. */
 export function FromTemplateButton({ docNo, onError, className, style }: {
   docNo: string; onError: (text: string) => void; className?: string; style?: CSSProperties;
 }): ReactElement | null {

@@ -1,17 +1,3 @@
-/* Sales order <-> project, in either order (owner decisions 11 Oct 2026).
-
-   A renovation SO may be made before its project (quotation with no project ->
-   convert) and linked later, or a project may pick an existing SO. Linking sets
-   the project id on the SO, its contract header and its source quotation, then
-   runs the same after-change work a conversion runs (site tasks from the
-   contract's WORKS lines, cached stage). One live renovation SO per project
-   stays (uq_mfg_so_reno_project).
-
-   Unlinking is allowed only while nothing downstream depends on the link: no
-   signed handover, no received PO line on the SO's lines, no site task on its
-   lines started or done. It removes the task links of the SO's lines and the
-   auto-made tasks left with no line that nobody touched. */
-
 import type { Db } from "./load";
 import { loadProjectRows, loadRenovationFacts } from "./load";
 import { onContractLinesChanged, writeCachedStage } from "./contractSync";
@@ -43,13 +29,10 @@ export function linkRefusal(
   p: { projectCompanyId: number; projectProjectSo: string | null; projectId: number },
 ): LinkRefusal | null {
   if (!so || Number(so.company_id) !== Number(p.projectCompanyId)) return "so_not_found";
-  /* Owner 14 Oct 2026: an SO raised on the sales order form (STANDARD) links the same way as a
-     renovation contract, from either side. Only a contract is one-per-project. */
   if (so.so_kind !== "RENOVATION" && so.so_kind !== "STANDARD" && so.so_kind !== null) return "not_renovation_so";
   if (so.status === "CANCELLED") return "so_cancelled";
   if (so.project_id != null && Number(so.project_id) !== p.projectId) return "so_has_other_project";
   if (so.project_id != null && Number(so.project_id) === p.projectId) return "already_linked";
-  /* A project may hold more than one sales order (owner, 26 Nov 2026), so a project that already has one takes another. */
   return null;
 }
 
@@ -79,7 +62,6 @@ async function liveSoOfProject(db: Db, projectId: number): Promise<string | null
   return r?.doc_no ?? null;
 }
 
-/** Link an existing renovation SO to a project. `companySql` scopes the project read (activeCompanySql on p.company_id). */
 export async function linkSoToProject(db: Db, projectId: number, docNo: string, actorId: number, companySql: string): Promise<LinkResult> {
   const p = await projectHead(db, projectId, companySql);
   if (!p) return { ok: false, status: 404, error: "not_found", message: "Project not found." };
@@ -102,7 +84,6 @@ export async function linkSoToProject(db: Db, projectId: number, docNo: string, 
   else for (const s of stmts) await s.run();
   await onContractLinesChanged(db, docNo);
   await shareBrandWithProject(db, docNo, projectId);
-  /* The link is made; copying the SO's customer and property into the project must not undo or fail it. */
   try {
     await copySoIntoProject(db, docNo, projectId, actorId, p.company_id, { fillOnly: true });
   } catch (e) {
@@ -111,14 +92,12 @@ export async function linkSoToProject(db: Db, projectId: number, docNo: string, 
   return { ok: true, docNo };
 }
 
-/** Take the SO off its project when nothing downstream depends on the link. */
 export async function unlinkSoFromProject(db: Db, projectId: number, actorId: number, companySql: string): Promise<LinkResult> {
   const rows = await loadProjectRows(db, companySql, { projectId, includeArchived: true });
   if (rows.length === 0) return { ok: false, status: 404, error: "not_found", message: "Project not found." };
   const f = (await loadRenovationFacts(db, rows)).get(projectId)!;
   if (!f.so) return { ok: false, status: 409, error: "no_so", message: "This project has no sales order to unlink." };
   const soItems = new Set((f.allLines ?? []).map((l) => l.soItemId));
-  /* a PO line can sit on an SO item the contract-lines read missed (phase 2 tables lagging): count those too */
   for (const pl of f.poLines) soItems.add(pl.so_item_id);
   const taskIdsOnSo = new Set(f.taskLines.filter((tl) => soItems.has(tl.so_item_id)).map((tl) => Number(tl.task_id)));
   const started = f.tasks.filter((t) => taskIdsOnSo.has(Number(t.id)) && (t.state === "in_progress" || t.state === "done" || !!t.actual_start));
@@ -135,7 +114,6 @@ export async function unlinkSoFromProject(db: Db, projectId: number, actorId: nu
       `DELETE FROM project_trade_task_lines l USING project_trade_tasks t
         WHERE t.id = l.task_id AND t.project_id = ? AND l.so_item_id::text IN (SELECT jsonb_array_elements_text(?::text::jsonb))`,
     ).bind(projectId, items),
-    /* auto-made PO tasks of this contract that are now lineless and untouched: no dates, no crew, no notes */
     db.prepare(
       `DELETE FROM project_trade_tasks t
         WHERE t.project_id = ? AND t.id IN (SELECT (jsonb_array_elements_text(?::text::jsonb))::bigint)
@@ -163,9 +141,6 @@ export async function unlinkSoFromProject(db: Db, projectId: number, actorId: nu
   return { ok: true, docNo };
 }
 
-/** Open a project from an SO that has none: name, customer, building and unit come from the contract header (on an order
-    that is not a contract yet, from the order itself), and the brand from the SO, with its finance type (owner, 10 Nov
-    2026). */
 export async function createProjectFromSo(
   db: Db,
   docNo: string,

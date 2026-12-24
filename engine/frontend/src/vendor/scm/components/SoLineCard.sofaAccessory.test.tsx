@@ -1,14 +1,3 @@
-/* A Sofa Accessory line on the Sales Order edit screen, rendered.
- *
- * HC-SO-2609-071 (owner 2026-09-15): five pillow / cushion lines in
- * `fabric_accessory` carried their special order in `variants.extraAddonNote`
- * ("Special Fabric-GD526-16 (BEETEX Chenille)"). The PDF printed it; the edit
- * screen showed no Special Order section at all, and the line's pill read
- * OTHERS. 160 of 268 live Sofa Accessory lines carry such a note (read
- * 2026-09-15), so the text was invisible on most of them.
- *
- * Only the data hooks are faked. The card's own decisions — which category the
- * line resolves to, which panels open, which pill it wears — run for real. */
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 
@@ -19,7 +8,6 @@ vi.mock('../lib/mfg-products-queries', async (orig) => ({
   useMaintenanceConfig: () => ({ data: undefined }),
   useSpecialAddons: () => ({ data: [] }),
   useModelAllowedOptionsByCode: () => ({ data: null }),
-  // What GET /mfg-products/by-code answers for AR01 on production.
   useSkuCategoryByCode: () => ({ data: 'FABRIC_ACCESSORY' }),
   useSkuPhotoThumbByCode: () => ({ data: null }),
 }));
@@ -78,10 +66,8 @@ describe('SO line card — a Sofa Accessory line', () => {
 
   it('shows the note itself, open, where it can be read and changed', () => {
     renderArmRest(true);
-    // A line that carries a note opens with it (posRemarkSpecialOf), so no click.
     const input = screen.getByDisplayValue(NOTE) as HTMLInputElement;
     expect(input.disabled).toBe(false);
-    // And it still folds away like every other Special Orders section.
     fireEvent.click(screen.getByText('Special Orders'));
     expect(screen.queryByDisplayValue(NOTE)).toBeNull();
   });

@@ -4,11 +4,6 @@ import { todayMyt } from '../../_lib/ops';
 import { unitCosts } from '../../_lib/unitCosts';
 import { mayChangeAdjustments } from '../../_lib/ownerScope';
 
-/** GET /api/expenses/breakdown?month=YYYY-MM&unitId= | &ownerId= — the month's costs on one unit, or on every unit of
- *  an owner: Cleaning, Maintenance and each kind of bill paid on the owner's behalf, what the owner pays (deducted
- *  before the operator's share) and what others paid, every expense behind them, and the owner's credits and charges
- *  for the month or still waiting for a statement (functions/_lib/unitCosts.ts). The unit's Financials tab and the
- *  owner page read it. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

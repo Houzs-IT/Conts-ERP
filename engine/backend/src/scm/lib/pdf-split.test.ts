@@ -1,5 +1,3 @@
-/* HC-0204: a PDF of several invoices, cut into one PDF per page — each piece
-   the original page, copied, so the AP invoice attaches what the supplier sent. */
 import { PDFDocument, PDFName } from 'pdf-lib';
 import { describe, expect, test } from 'vitest';
 import { MAX_SPLIT_PAGES, splitPdfPages } from './pdf-split';
@@ -27,7 +25,6 @@ describe('splitPdfPages', () => {
     expect(await splitPdfPages(new TextEncoder().encode('not a pdf'))).toEqual({ ok: false, reason: 'unreadable' });
   });
 
-  /* Review of #860: a page that re-carries the whole file's shared resources must not multiply the Worker's memory. */
   test('pages that together pass 3x the input stop with output_too_big', async () => {
     const doc = await PDFDocument.create();
     const big = doc.context.register(doc.context.stream(new Uint8Array(200_000).fill(65)));

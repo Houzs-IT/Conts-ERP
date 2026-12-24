@@ -1,26 +1,3 @@
-// ---------------------------------------------------------------------------
-// Announcement attachments — the policy and the log (owner 2026-09-06,
-// "标准化编号与文档管理": 强制附件 + 操作日志; mig 20260907T0715).
-//
-//   · POLICY — document_types.attachment_required for the ANN type (mig
-//     20260906T1417, edited under Settings → Documents) says whether a notice
-//     may be SUBMITTED without an attachment. The gate sits on the two doors
-//     into the approval queue (POST without `draft`, POST /:id/submit); a
-//     draft may always be saved.
-//   · LOG — announcement_files is who attached / removed which file and when.
-//     announcements.attachments (the JSON manifest the readers render) stays
-//     the source of WHAT is attached; this table is kept in step with it on
-//     every create / edit: a key that appears becomes a row with the actor as
-//     uploader, a key that disappears keeps its row with removed_by /
-//     removed_at, a key that comes back is re-opened.
-//
-// Both readers tolerate the table (or document_types) being absent — the D1
-// test mirrors and the merge-to-migrate window — the same way the reminder
-// readers in lib/announcementAudience.ts do: absent policy = not required,
-// absent log = nothing logged.
-//
-// Prepared SQL only (d1-compat): no `--` comments inside a statement.
-// ---------------------------------------------------------------------------
 import type { Env } from "../types";
 import type { AnnouncementAttachment } from "../lib/announcementAudience";
 import { getDocumentType, normaliseCode } from "./documentRefs";
@@ -34,9 +11,6 @@ function isMissingTable(e: unknown): boolean {
   return /no such table|does not exist|relation .* does not exist/i.test(msg);
 }
 
-/** Does this document type currently demand an attachment before submit?
- *  Unknown type / absent table → false (nothing is blocked by a policy that
- *  has not been set up). */
 export async function attachmentRequiredForType(env: Env, typeCode: string): Promise<boolean> {
   try {
     const t = await getDocumentType(env, typeCode);
@@ -47,11 +21,6 @@ export async function attachmentRequiredForType(env: Env, typeCode: string): Pro
   }
 }
 
-/** The document type a notice is created as (mig 20260908T0300). Absent →
- *  ANN. Anything else must be an ACTIVE row of document_types (Settings →
- *  Documents); an unknown or inactive code is refused with the message to
- *  show. When the registry table is absent (a D1 mirror) the shape alone is
- *  checked. */
 export async function resolveDocType(env: Env, raw: unknown): Promise<{ code: string } | { error: string }> {
   if (raw == null || String(raw).trim() === "") return { code: ANNOUNCEMENT_DOC_TYPE };
   const code = normaliseCode(raw);
@@ -76,10 +45,6 @@ type FileRow = {
   removedAt?: string | null;
 };
 
-/**
- * Bring the log in step with the manifest the caller just saved. Idempotent:
- * saving the same manifest twice changes nothing. Returns what moved.
- */
 export async function syncAttachmentLog(
   env: Env,
   announcementId: string,
@@ -173,8 +138,6 @@ type LogRow = {
   removed_at?: string | null; removedAt?: string | null;
 };
 
-/** The full log for one notice — live and removed rows, oldest first, with
- *  the people resolved to names. Absent table → []. */
 export async function listAttachmentLog(env: Env, announcementId: string): Promise<AnnouncementFileLog[]> {
   try {
     // company-scope: keyed by the announcement's primary key; the route resolved the row within its company scope.

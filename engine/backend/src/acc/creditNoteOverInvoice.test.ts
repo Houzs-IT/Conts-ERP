@@ -1,8 +1,3 @@
-// Owner decision C3 (Conts, 11 Oct 2026): a credit note MAY exceed what its
-// invoice still owes. There is no cap to remove — neither the raise
-// (insertCreditNote, routes/credit-notes.ts POST) nor the post reads the
-// invoice's balance — and this pins that it stays that way: the customer simply
-// ends up in credit.
 import { describe, expect, it } from 'vitest';
 import { fakeSb } from '../scm/lib/fake-postgrest';
 import { insertCreditNote } from './credit-notes';
@@ -10,7 +5,6 @@ import { insertCreditNote } from './credit-notes';
 describe('a credit note larger than the invoice balance (C3)', () => {
   it('is raised in full against an invoice that owes less than the note', async () => {
     const sb = fakeSb({
-      // RM 100 invoice, RM 90 already received: it owes RM 10.
       sales_invoices: [{ id: 'si-1', company_id: 1, invoice_number: 'TC-SI-2610-001', total_sen: 10000, paid_sen: 9000 }],
       acc_credit_notes: [],
       acc_credit_note_lines: [],

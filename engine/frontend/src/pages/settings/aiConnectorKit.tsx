@@ -1,8 +1,5 @@
 import type { ReactNode } from "react";
 
-/* Conts: the pieces every card on Settings > AI Connector shares (one page layout for every system, owner 14 Dec 2026). */
-
-/** One switch row from GET /api/settings/ai-connector -> actions.list. */
 export interface ActionSwitch {
   key: string;
   label: string;
@@ -23,7 +20,6 @@ export interface ActionsState {
 export const MAIN_SWITCH = "mcp.write.enabled";
 export const SETTINGS_PATH = "/api/settings/ai-connector";
 
-/** A card: title and one-line sub in a header with a bottom border, an optional right slot, then its body. */
 export function Section({ title, sub, right, children, id }: { title: ReactNode; sub?: string; right?: ReactNode; children?: ReactNode; id?: string }) {
   return (
     <section id={id} className="overflow-hidden rounded-md border border-border bg-surface shadow-stone">
@@ -41,7 +37,6 @@ export function Section({ title, sub, right, children, id }: { title: ReactNode;
 
 export const Empty = ({ children }: { children: ReactNode }) => <p className="px-4 py-3 text-[12px] text-ink-muted sm:px-5">{children}</p>;
 
-/** role="switch" so screen readers say on / off; the 40px tall button keeps the tap target big enough on phones. */
 export function Switch({ label, checked, disabled, onChange }: { label: string; checked: boolean; disabled: boolean; onChange: (checked: boolean) => void }) {
   return (
     <button

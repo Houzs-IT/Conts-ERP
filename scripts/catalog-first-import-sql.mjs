@@ -1,14 +1,3 @@
-// The writes of scripts/catalog-first-import.mjs as plain SQL, so the same import can be applied by anyone who can
-// run SQL against the database (e.g. the Supabase SQL editor or connector) and by the script itself: the script's real
-// run executes exactly these parts, so the two ways cannot drift apart.
-//
-// Each part is one transaction (begin ... commit), safe to run alone, in order, and again:
-//   - every part repeats the small setup (units, sub-category, suppliers) with ON CONFLICT DO NOTHING / WHERE NOT EXISTS
-//   - each part carries its own SKUs; a SKU, its model, its supplier link and its cost row are keyed on the SKU code
-//     (and the supplier code), so a second run finds them and adds nothing
-//   - mfg_products.id is derived from the SKU code (sha256), the same on every database and every run
-//   - the import note is one scm.app_config row per part (key note:catalog-first-import-2026-10:part-N), kept on re-run
-//   - the last statement returns the counts for the whole catalog
 import { createHash } from 'node:crypto';
 
 export const RUN_TAG = 'catalog-first-import 2026-10';
@@ -25,7 +14,6 @@ const json = (v) => {
   return `${TAG}${s}${TAG}::jsonb`;
 };
 
-/** The rows a part writes for one SKU (product + link), from catalog-data.json. */
 function skuRows(data, k) {
   const s = data.suppliers[k.supplier];
   const priced = k.cost_rm != null;
@@ -136,7 +124,6 @@ function countsSql(allCodes) {
 `;
 }
 
-/** The import as SQL parts, each under maxBytes where it can be. Returns [{ name, sql, skus }]. */
 export function buildSqlParts(data, { maxBytes = 380_000 } = {}) {
   const all = data.skus.map((k) => skuRows(data, k));
   const codes = all.map((r) => r.code);

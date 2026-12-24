@@ -56,17 +56,11 @@
 // company.
 
 export const ACTIVE_COMPANY_KEY = "houzs.activeCompanyId";
-// Concatenation, not a template literal: the browser-storage registry test
-// resolves `const X = "a" + "b"` when it inventories literal keys, and a
-// template expression would make these two keys invisible to that audit.
-/** Durable per-user record. */
 export const ACTIVE_COMPANY_BY_USER_KEY = ACTIVE_COMPANY_KEY + ".v2";
-/** This tab's resolved pick. */
 export const ACTIVE_COMPANY_TAB_KEY = ACTIVE_COMPANY_KEY + ".tab";
 
 type TabPick = { user: number | null; company: number };
 
-/** Who this tab is signed in as, once /auth/me has said so. */
 let boundUserId: number | null = null;
 
 const validId = (value: unknown): value is number =>
@@ -158,22 +152,15 @@ function emit(): void {
 // header). Another USER's tab writing its own `u<id>` entry never concerned
 // this tab either way.
 
-/** Current active company id, or null when unset (→ no X-Company-Id header). */
 export function getActiveCompanyId(): number | null {
   return read();
 }
 
-/** Header object to spread into a fetch init — `{}` when unset, so a plain
- *  `{ ...headers, ...companyHeader() }` is a no-op on single-company installs. */
 export function companyHeader(): Record<string, string> {
   const id = read();
   return id !== null ? { "X-Company-Id": String(id) } : {};
 }
 
-/** Set (or clear, with null) the active company and notify subscribers.
- *  An EXPLICIT switcher pick is the one thing that also updates the durable
- *  per-user record — so it survives the next login and becomes the default
- *  for the next new window, without reloads or URL seeds ever moving it. */
 export function setActiveCompanyId(id: number | null): void {
   const user = readTabPick()?.user ?? boundUserId;
   if (id === null) writeTabPick(null);
@@ -193,10 +180,6 @@ export function adoptActiveCompanyForUser(userId: number): number | null {
   const pick = readTabPick();
   const durable = readByUser()[`u${userId}`] ?? null;
 
-  // This tab already made a pick as this user (e.g. a reload) — keep it. The
-  // durable record is deliberately NOT rewritten to match: it is the default
-  // for the NEXT window, not a mirror of this one, and a Houzs window merely
-  // reloading must not steal that default back from a later 2990 switch.
   if (pick && pick.user === userId) return pick.company;
 
   // A pick with no owner can only have come from this same tab before the id
@@ -215,8 +198,6 @@ export function adoptActiveCompanyForUser(userId: number): number | null {
   return claimed;
 }
 
-/** Forget who this tab is. The durable per-user record is deliberately kept —
- *  it is the thing that makes a selection survive the next login. */
 export function releaseActiveCompanyBinding(): void {
   boundUserId = null;
 }
@@ -226,28 +207,14 @@ export function subscribeActiveCompany(fn: ActiveCompanyListener): () => void {
   return () => listeners.delete(fn);
 }
 
-/** True when SOMEBODY on this browser has ever picked a company. Lets a caller
- *  tell "single-company install, nothing to pick" apart from "multi-company
- *  install, this tab has not resolved its tenant yet" — two states that both
- *  read as `getActiveCompanyId() === null`. */
 export function hasStoredCompanySelection(): boolean {
   return Object.keys(readByUser()).length > 0;
 }
 
-/** Stable snapshot for useSyncExternalStore. */
 export function getActiveCompanySnapshot(): number | null {
   return read();
 }
 
-/** Consume a `?company=<id>` boot parameter — the hand-off behind the company
- *  switcher's "Open in new window". Writes THIS TAB's pick only (ownerless
- *  until /auth/me claims it in adoptActiveCompanyForUser) so the very first
- *  authed request already carries the right X-Company-Id header, then scrubs
- *  the parameter from the URL — sessionStorage owns the answer from here, and
- *  a copied/bookmarked URL must not pin a company forever. The id is only
- *  format-checked; whether this USER may act in that company stays the
- *  backend companyContext middleware's call, exactly as for a stored pick.
- *  Called pre-React from main.tsx. */
 export function consumeCompanyUrlSeed(): void {
   try {
     const url = new URL(window.location.href);

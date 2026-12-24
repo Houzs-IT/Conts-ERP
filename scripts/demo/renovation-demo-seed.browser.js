@@ -1,48 +1,10 @@
-/* Renovation demo data: SEED (browser snippet, also run by renovation-demo-seed.mjs).
- *
- * Creates about 20 renovation projects named "DEMO - ..." through the engine's own HTTP API, the same
- * endpoints the screens call, so every real rule applies: numbering (RN-, QT-, SO, PO, GRN, invoice),
- * totals, stage gates, PO split, progress billing, variation orders, site receipts. Nothing is written
- * with SQL.
- *
- * What it creates (all names start with "DEMO"):
- *   - 12 suppliers / subcontractors      "DEMO ..."           (code DEMO-...)
- *   - 26 catalog SKUs                    "DEMO ..."           (code DEMO-...), furniture / appliance /
- *     soft / built-in / lighting, each with a generated placeholder photo (photo groups need one to be
- *     ACTIVE) and a main-supplier binding to a DEMO supplier. Works lines use the generic RN-<TRADE> SKUs
- *     with the DEMO subcontractor picked on the line; the generic SKUs themselves are not changed.
- *   - 1 package template                 "DEMO Skyline Embassy Type A Classic"
- *   - 20 projects across the stages: 3 design (one with R2), 3 accepted not converted, 4 signed
- *     (instalment 1 billed), 4 hardware works in progress (POs, trades received on site with placeholder
- *     photos), 3 furniture / appliances (VO add, VO omission, VO waiting for signature), 1 at handover,
- *     1 handed over, 1 Airbnb package with skipped stages. Task dates sit around today so the calendar
- *     shows them.
- * Every id and document number goes into a manifest: printed at the end, saved to localStorage key
- * 'renovation-demo-manifest' (browser) and offered as a JSON download. renovation-demo-cleanup.browser.js
- * reads that manifest to undo what can be undone.
- *
- * HOW TO RUN IT ON THE LIVE SITE (browser mode)
- *   1. Sign in to Property OS and open any supply chain screen (for example Projects).
- *   2. Open the browser's developer tools (F12) -> Console.
- *   3. The supply chain screens run in a frame from the engine's own site. In the Console's context
- *      drop-down (top left, says "top"), pick the frame whose name is the engine site (theconts-scm...).
- *      If you skip this step the snippet notices, opens the engine in a new tab already signed in, and
- *      asks you to paste it again there.
- *   4. Paste this whole file and press Enter. It asks for confirmation before writing anything and logs
- *      its progress. It takes a few minutes.
- *   Options (set before pasting): window.RENO_DEMO_OPTIONS = { again: true } to seed a second batch even
- *   though DEMO projects already exist.
- *
- * It uses the session already in the page; no password, key or token is written anywhere.
- */
 (async () => {
   'use strict';
-  const HOST = globalThis.RENO_DEMO_HOST || null; // set only by the Node runner
+  const HOST = globalThis.RENO_DEMO_HOST || null;
   const OPT = Object.assign({ again: false }, globalThis.RENO_DEMO_OPTIONS || {});
   const MANIFEST_KEY = 'renovation-demo-manifest';
   const log = (...a) => (HOST?.log ?? console.log)(...a);
 
-  /* ---------------- where and as whom ---------------- */
   function pageSession() {
     try {
       const ss = sessionStorage, ls = localStorage;
@@ -57,7 +19,6 @@
   } else {
     const s = pageSession();
     if (!s) {
-      // Not inside the engine: on Property OS, ask it for an engine session and open the engine in a new tab.
       const r = await fetch('/api/supply-chain/engine-session', { method: 'POST', credentials: 'include' }).catch(() => null);
       const j = r ? await r.json().catch(() => null) : null;
       if (r && r.ok && j?.site && j?.token) {
@@ -93,13 +54,11 @@
   class Step extends Error { constructor(what, r) { super(`${what}: ${r ? `${r.status} ${typeof r.json === 'string' ? r.json.slice(0, 300) : JSON.stringify(r.json).slice(0, 400)}` : 'failed'}`); this.r = r; } }
   const ok = (r, what, codes = [200, 201]) => { if (!codes.includes(r.status)) throw new Step(what, r); return r.json; };
 
-  /* ---------------- dates (Malaysia time) ---------------- */
   const dayMs = 86400000;
   const today = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
   const addDays = (iso, n) => new Date(Date.parse(iso + 'T00:00:00Z') + n * dayMs).toISOString().slice(0, 10);
   const TODAY = today();
 
-  /* ---------------- placeholder image ---------------- */
   const FALLBACK_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAW0lEQVR42u3XQQ0AIAwAsQlDABqmdgp4ogcZZFmTM9DnxT3VugAAAAAAAAAAAAAAAAAAAAAAmAlYO1sHAAAAAAAAAAAA8BFgaAAAAAAAAAAAAAAAAAAAAABGAh5p5Yth67K5lwAAAABJRU5ErkJggg==';
   async function placeholderPng(label, colour = '#3c4858') {
     try {
@@ -117,7 +76,6 @@
     return new Blob([Uint8Array.from(atob(FALLBACK_PNG), (ch) => ch.charCodeAt(0))], { type: 'image/png' });
   }
 
-  /* ---------------- manifest ---------------- */
   const M = {
     kind: 'renovation-demo-manifest', version: 1, engine: BASE, startedAt: new Date().toISOString(), finishedAt: null,
     suppliers: [], products: [], bindings: [], templates: [], projects: [], warnings: [],
@@ -129,7 +87,6 @@
   }
   const warn = (where, e) => { const msg = `${where}: ${e?.message ?? e}`; M.warnings.push(msg); log(`  ! ${msg}`); };
 
-  /* ---------------- refuse a second batch unless asked ---------------- */
   const board = ok(await api('GET', '/api/renovation'), 'read the project board');
   const existing = (board.data ?? []).filter((p) => String(p.name ?? '').startsWith('DEMO - '));
   if (existing.length && !OPT.again) {
@@ -142,7 +99,6 @@
   if (!yes) { log('Cancelled. Nothing was written.'); return { stopped: 'cancelled' }; }
   save();
 
-  /* ---------------- reference data ---------------- */
   const types = ok(await api('GET', '/api/renovation/types'), 'read project types').data ?? [];
   const typeId = (slug) => { const t = types.find((x) => x.slug === slug); if (!t) throw new Error(`project type ${slug} is missing`); return t.id; };
   const brands = ok(await api('GET', '/api/scm/renovation/brands'), 'read brands').brands ?? [];
@@ -153,7 +109,6 @@
     return terms.find((t) => (t.lines ?? []).map((l) => l.pctBp).join('/') === want)?.id ?? null;
   };
 
-  /* ---------------- suppliers ---------------- */
   const SUPPLIERS = [
     ['DEMO-CARP', 'DEMO Carpentry Factory'], ['DEMO-STONE', 'DEMO Stone Top Works'], ['DEMO-ELEC', 'DEMO Wiring & Lighting Works'],
     ['DEMO-MASON', 'DEMO Masonry & Tiling Contractor'], ['DEMO-PLUMB', 'DEMO Plumbing & Waterproofing'], ['DEMO-PAINT', 'DEMO Paint & Plaster Ceiling'],
@@ -178,8 +133,6 @@
   }
   save();
 
-  /* ---------------- catalog ---------------- */
-  // code, name, category (group), sub-category, uom, sell RM, cost RM, main supplier
   const CATALOG = [
     ['DEMO-KITCHEN-BTM', 'DEMO Kitchen Bottom Cabinet (per ft)', 'BUILTIN', 'KITCHEN_CABINET', 'FT', 450, 260, 'DEMO-CARP'],
     ['DEMO-KITCHEN-TOP', 'DEMO Kitchen Top Cabinet (per ft)', 'BUILTIN', 'KITCHEN_CABINET', 'FT', 380, 220, 'DEMO-CARP'],
@@ -245,7 +198,6 @@
     save();
   }
 
-  /* ---------------- document lines ---------------- */
   const sup = (code) => (code ? SUP[code] ?? null : null);
   function line(itemCode, description, o = {}) {
     return {
@@ -262,7 +214,6 @@
   const T = (description) => ({ kind: 'TEXT', description });
   const sec = (heading, lines, extra = {}) => ({ heading, lines: lines.filter(Boolean), ...extra });
 
-  // AVA Residence style: carpentry + M&E + wiring (Dream Crafter). clean = every line purchasable, so all stages can complete.
   function avaFull(v, clean) {
     return [
       sec('HACKING & MASONRY WORK @ KITCHEN', [
@@ -304,7 +255,6 @@
     ].filter(Boolean);
   }
 
-  // D'Clover style: full renovation with 40% carpentry / 20% M&E discounts and a showroom discount.
   function dcloverFull(v, clean) {
     return [
       sec('CARPENTRY WORK @ KITCHEN AREA (40% PROMOTION)', [
@@ -347,7 +297,6 @@
     ].filter(Boolean);
   }
 
-  // Carpentry only (Dream Crafter).
   function carpentryOnly(v) {
     return [
       sec('CARPENTRY WORK @ KITCHEN AREA', [
@@ -368,7 +317,6 @@
     ];
   }
 
-  // Skyline Embassy / KL 48 style Airbnb package (The Conts). promo: standard price beside the promotion price.
   function airbnbPackage(v, { promo = false, appliances = true, builtin = true } = {}) {
     const P = (code, desc, o = {}) => {
       const k = CAT[code];
@@ -395,7 +343,6 @@
     ].filter(Boolean);
   }
 
-  /* ---------------- package template ---------------- */
   let skylineTemplateId = null;
   try {
     const name = 'DEMO Skyline Embassy Type A Classic';
@@ -418,8 +365,6 @@
   } catch (e) { warn('package template', e); }
   save();
 
-  /* ---------------- the 20 projects ---------------- */
-  // stage: design | accepted | signed | hardware | furniture | appliances | handover | handed_over | airbnb_skip
   const PROJECTS = [
     { name: 'DEMO - AVA KIARA BAY B31-09 MR FOO', building: 'AVA KIARA BAY', unit: 'B31-09', type: 'full_renovation', brand: 'Dream Crafter', terms: '30', content: (v) => avaFull(v, false), stage: 'design', quote: 'r2', base: 40, docDiscount: [690, 'SHOWROOM DISCOUNT'] },
     { name: "DEMO - D'CLOVER C-12-03 MS TAN", building: "D'CLOVER", unit: 'C-12-03', type: 'full_renovation', brand: 'Dream Crafter', terms: '30', content: (v) => dcloverFull(v, false), stage: 'design', quote: 'draft', base: 45, docDiscount: [1500, 'SHOWROOM DISCOUNT'], format: 'DISCOUNT' },
@@ -459,7 +404,6 @@
     return entry.files;
   }
 
-  /** Receive on site every open PO line whose SO item is in `soItemIds` (all open lines when null). */
   async function receive(entry, soItemIds, label) {
     const open = ok(await api('GET', `/api/scm/site-receipts/projects/${entry.id}/open-lines`), 'read open PO lines').data ?? [];
     const pick = open.filter((l) => l.remaining > 0 && (!soItemIds || soItemIds.includes(l.so_item_id)));
@@ -499,7 +443,6 @@
     ok(await api('POST', `/api/projects/checklist/${item.id}/status`, { status: 'done' }), `tick ${item.item_key ?? item.title}`);
   }
 
-  /** Make a stage complete the way a person would: tick its checklist, finish its internal tasks, receive its lines, mark it done. */
   async function completeStage(entry, key, opts = {}) {
     let p = await project(entry.id);
     const st = p.stages.find((s) => s.key === key);
@@ -569,7 +512,6 @@
       }), 'create project');
       entry.id = created.id; entry.code = created.code; save();
 
-      /* quotation */
       const header = {
         customerName: customerOf(spec.name), attention: customerOf(spec.name).replace(/^DEMO - /, ''), building: spec.building, unitNo: spec.unit,
         preparedBy: SALES[v % SALES.length], docDate: addDays(TODAY, Math.min(-3, spec.base - 30)), termTemplateId: termId(spec.terms),
@@ -593,7 +535,6 @@
         const r2 = ok(await api('POST', `/api/scm/renovation/quotations/${q.id}/revisions`, { version }), 'new revision R2');
         version = r2.version; qEntry.docNos.push(r2.docNo); qEntry.status = 'DRAFT';
         qv = ok(await api('GET', `/api/scm/renovation/quotations/${q.id}`), 'read R2');
-        // R2: the customer dropped the waived/FOC add-ons and asked for a TV cabinet; last amended today.
         const sections = avaFull(v, true);
         sections.push(sec('CARPENTRY WORK @ LIVING (ADDED IN R2)', [K('DEMO-TV-CAB', 'TV FEATURE CABINET WITH LED CASING', { room: 'LIVING' })], { bandColor: '#7c4a1e' }));
         const s = ok(await api('PUT', `/api/scm/renovation/quotations/${q.id}`, { version, header: { ...header, lastAmended: TODAY }, sections }), 'save R2');
@@ -603,7 +544,6 @@
       await setQ('ACCEPTED');
       if (spec.stage === 'accepted') { await planDates(entry, spec.base); save(); continue; }
 
-      /* contract */
       const conv = ok(await api('POST', `/api/scm/renovation/quotations/${q.id}/convert`, { version, soDate: addDays(TODAY, Math.min(-1, spec.base - 20)) }), 'convert to sales order');
       entry.soDocNo = conv.docNo; entry.contractSen = conv.contractSen; qEntry.status = 'CONVERTED'; save();
       const so = encodeURIComponent(conv.docNo);
@@ -630,7 +570,6 @@
         continue;
       }
 
-      /* through the gate: design, keys & permit, defect check, shop drawings */
       for (const key of ['design', 'key_permit', 'defect_check', 'shop_drawings']) await completeStage(entry, key, { permit: spec.permit ?? 'tick' });
       ok(await api('POST', `/api/scm/renovation/sales-orders/${so}/status`, { status: 'RENO_IN_PROGRESS', note: 'Works started (DEMO)' }), 'contract in progress');
       entry.soStatus = 'RENO_IN_PROGRESS';
@@ -653,7 +592,6 @@
         continue;
       }
 
-      /* furniture and later: hardware complete */
       if (typeHasHardware) await completeStage(entry, 'hardware');
       await startStage(entry, 'furniture');
       save();
@@ -721,7 +659,6 @@
         continue;
       }
 
-      /* handed over */
       const snag = ok(await api('POST', `/api/renovation/${entry.id}/snags`, { location: 'KITCHEN', description: 'Cabinet door hinge loose, adjusted (DEMO)', phase: 'snag' }), 'add snag');
       entry.snags.push({ id: snag.id, closed: true });
       ok(await api('POST', `/api/renovation/snags/${snag.id}/close`), 'close snag');
@@ -736,7 +673,6 @@
     }
   }
 
-  /* ---------------- summary ---------------- */
   M.finishedAt = new Date().toISOString();
   save();
   const count = (f) => M.projects.reduce((s, p) => s + f(p), 0);

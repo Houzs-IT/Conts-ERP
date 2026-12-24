@@ -8,7 +8,6 @@ const owners = (await call('GET', '/api/owners')).json.data; const oid = owners[
 r = await call('POST', '/api/units', { buildingId: bid, listingName: '', unitCode: '' }); check('a unit needs an owner (422)', r.status === 422 && r.json?.error?.fields?.ownerId, r.text);
 r = await call('POST', '/api/units', { buildingId: bid, ownerName: 'Someone New' }); check('create refuses owner identity fields (422)', r.status === 422 && r.json?.error?.fields?.ownerName, r.text);
 r = await call('POST', '/api/units', { buildingId: bid, listingName: '', unitCode: '', ownerId: oid, pkg: 'Package C', term: 'Long term', split: 'Not set', splitValue: null, expenses: [{ category: 'Internet', amount: 12900 }], contract: { feePct: 25, startedOn: '2026-09-01', renewsOn: '2028-09-01' } }); check('create blank unit', r.status === 201, r.text); const uid = r.json?.id;
-// The owner's identity and bank belong to the owner profile: a unit save carrying any of them is refused and changes nothing.
 const identity = async () => { const o = (await call('GET', '/api/owners')).json.data.find(x => x.id === oid); return JSON.stringify([o.displayName, o.icLast4, o.bankName, o.bankAccountLast4, o.accountHolder]); };
 const ownerBefore = await identity();
 for (const [k, v] of [['ownerName', 'Renamed Owner'], ['ic', `9${tag}-01-5555`], ['bankName', 'MBBE'], ['bankAccount', '1234567890'], ['accountHolder', 'TEST OWNER']]) {
@@ -33,14 +32,12 @@ r = await call('GET', '/api/properties', undefined, 'housekeeper'); check('field
 r = await call('PATCH', `/api/units/${uid}`, { pkg: 'Package B' }, 'finance_admin'); check('finance may edit master data', r.status === 200, r.text);
 r = await call('GET', '/api/units'); check('roster has area + data', r.json.data.every(x => 'area' in x && x.id), '');
 r = await call('GET', `/api/units/detail?unitId=${uid}`); check('detail for new unit', r.status === 200, r.text.slice(0, 200));
-// inventory
 r = await call('GET', '/api/inventory'); check('inventory shape', r.status === 200 && r.json.data.every(x => 'category' in x && 'replaceBy' in x && 'notes' in x), r.text.slice(0, 250));
 r = await call('POST', '/api/inventory', { unitNumber: `TT-${tag}`, propertyName: `Test Tower ${tag}`, name: 'Test sofa', category: 'furniture', quantity: '1', condition: 'good', purchaseCost: 150000, installedOn: '2026-09-01', replaceBy: '2030-01-01', notes: 'new' }); check('inventory create', r.status === 201, r.text); const iid = r.json?.id;
 r = await call('POST', '/api/inventory', { unitNumber: 'NOPE', name: 'x' }); check('inventory unknown unit 404', r.status === 404, r.text);
 r = await call('PATCH', '/api/inventory', { id: iid, condition: 'damaged', notes: 'torn' }); check('inventory patch', r.status === 200, r.text);
 r = await call('GET', '/api/inventory'); const it = r.json.data.find(x => x.id === iid); check('inventory persisted', it && it.condition === 'damaged' && it.notes === 'torn' && it.purchaseCost === 150000, JSON.stringify(it));
 r = await call('GET', '/api/inventory', undefined, 'operations_manager'); check('ops manager: cost hidden? (ops manager is not finance)', r.status === 200, r.text.slice(0, 100));
-// access
 r = await call('GET', '/api/access-credentials'); const a = r.json.data[0]; check('access list masked', r.status === 200 && a && /•/.test(a.secret) && !JSON.stringify(r.json).includes('reveal'), r.text.slice(0, 250));
 r = await call('GET', `/api/access-credentials/${a.id}?reveal=true`); check('reveal as management', r.status === 200 && typeof r.json.secret === 'string' && !/•/.test(r.json.secret), r.text);
 r = await call('GET', `/api/access-credentials/${a.id}?reveal=true`, undefined, 'finance_admin'); check('reveal as finance 403', r.status === 403, r.text);
@@ -48,7 +45,6 @@ r = await call('GET', `/api/access-credentials/${a.id}`); check('reveal needs ex
 r = await call('GET', '/api/access-credentials'); check('last revealed recorded', r.json.data.find(x => x.id === a.id).lastRevealedBy === 'Test Bot (management)', JSON.stringify(r.json.data.find(x => x.id === a.id)));
 r = await call('GET', '/api/access-credentials', undefined, 'housekeeper'); check('field role gets no secret', r.json.data.every(x => x.secret === ''), '');
 r = await call('POST', '/api/documents', {}); check('document upload with no file refused (422)', r.status === 422, r.text);
-// Building rename and delete: a typo can be corrected, a duplicate name is refused, only an empty building can go.
 {
   const tag2 = Date.now().toString().slice(-6);
   let b = await call('POST', '/api/properties', { name: `Typo Tower ${tag2}`, state: 'Kuala Lumpur', city: 'KL' }); const bid = b.json?.id;

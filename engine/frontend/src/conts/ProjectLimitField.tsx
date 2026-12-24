@@ -1,6 +1,3 @@
-// Conts only (not part of Houzs's code): on a payment voucher, the project it pays and that project's limit (finance
-// phase 1.5; SOP 3.4). Pick the project (left blank, the server takes the one its bills belong to); the limit left
-// shows beside it, and when the voucher is more than is left, a request for extra limit can be sent from here.
 import { useState } from "react";
 import { fmtSenPlain } from "../vendor/shared/format";
 import { useAskLimit, useProjectLimit } from "./projectLimitQueries";
@@ -22,7 +19,6 @@ export function ProjectLimitField({ projectId, onChange, amountSen, disabled, ex
   const [reason, setReason] = useState("");
   const [sent, setSent] = useState<string | null>(null);
   const l = limit.data;
-  /* Limit check switched off (Ledger setup): the figures show, nothing is over. */
   const over = l && l.checked !== false ? Math.max(0, amountSen - l.leftSen) : 0;
 
   const send = async () => {

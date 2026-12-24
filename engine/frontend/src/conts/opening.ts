@@ -1,8 +1,3 @@
-// Conts only (not part of Houzs's code): the opening balances (finance phase 1, spec 3.8) — reading AutoCount's
-// three Excel lists and talking to /accounting/opening/* (backend/src/acc/opening.ts).
-//   · the trial balance on the day before the books start: Account / Debit / Credit (RM);
-//   · the invoices customers still owe: Invoice no / Customer code / Customer / Invoice date / Due date / Outstanding;
-//   · the bills the company still owes: Bill no / Supplier code / Bill date / Due date / Outstanding.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as XLSX from "xlsx";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
@@ -18,11 +13,9 @@ export const OPENING_COLUMNS: Record<OpeningKind, readonly string[]> = {
 export type JournalRow = { accountCode: string; debitSen: number; creditSen: number };
 export type ArRow = { docNo: string; debtorCode: string; debtorName: string; invoiceDate: string; dueDate: string; outstandingSen: number };
 export type ApRow = { docNo: string; supplierCode: string; invoiceDate: string; dueDate: string; outstandingSen: number };
-/** One sheet row as read: what it says, and what is wrong with it (null when nothing). */
 export type Parsed<T> = { line: number; value: T; error: string | null };
 export type ParsedSheet<T> = { rows: Parsed<T>[]; error: string | null };
 
-/** RM in a cell → sen. Blank is 0; "1,234.56" and 1234.56 are 123456; anything else (a minus, brackets, text) is null. */
 export function toSen(v: unknown): number | null {
   if (v == null || v === "") return 0;
   if (typeof v === "number") return Number.isFinite(v) && v >= 0 ? Math.round(v * 100) : null;
@@ -42,7 +35,6 @@ export function toSignedSen(v: unknown): number | null {
   return sen == null ? null : neg ? -sen : sen;
 }
 
-/** A date cell → YYYY-MM-DD. Takes a real date, 2026-10-05, or 05/10/2026 (day first, as AutoCount prints it). */
 export function toDay(v: unknown): string | null {
   const pad = (n: number) => String(n).padStart(2, "0");
   if (v instanceof Date && !Number.isNaN(v.getTime())) return `${v.getFullYear()}-${pad(v.getMonth() + 1)}-${pad(v.getDate())}`;
@@ -59,8 +51,6 @@ export function toDay(v: unknown): string | null {
 
 const norm = (s: unknown) => String(s ?? "").trim().toLowerCase();
 
-/** The sheet's rows keyed by the template's column names, from the row that carries them all. */
-/** `optional` columns are read when the sheet has them and left undefined when it does not. */
 export function readGrid(grid: unknown[][], columns: readonly string[], optional: readonly string[] = []): { rows: { line: number; cells: Record<string, unknown> }[]; error: string | null } {
   const want = columns.map(norm);
   const headerAt = grid.findIndex((r) => want.every((c) => r.some((x) => norm(x) === c)));
@@ -86,7 +76,6 @@ export function parseJournalGrid(grid: unknown[][]): ParsedSheet<JournalRow> {
     const dr = toSen(cells.Debit);
     const cr = toSen(cells.Credit);
     const value = { accountCode, debitSen: dr ?? 0, creditSen: cr ?? 0 };
-    // A zero line of the trial balance carries nothing into the books.
     if (accountCode && dr === 0 && cr === 0) continue;
     const error = !accountCode ? "No account."
       : dr == null || cr == null ? "The amount is not a plain RM figure."
@@ -129,26 +118,21 @@ export function parsePayablesGrid(grid: unknown[][]): ParsedSheet<ApRow> {
   });
 }
 
-/** The first sheet of an uploaded workbook as a grid: dates as dates, numbers as numbers. */
 export async function readWorkbookGrid(file: File): Promise<unknown[][]> {
   const wb = XLSX.read(await file.arrayBuffer(), { type: "array", cellDates: true });
   const sheet = wb.Sheets[wb.SheetNames[0]] as XLSX.WorkSheet | undefined;
   return sheet ? XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, raw: true, defval: "" }) : [];
 }
 
-/** An empty workbook with the template's columns, to fill from AutoCount. */
 export function downloadTemplate(kind: OpeningKind): void {
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([[...OPENING_COLUMNS[kind]]]), "Opening");
   XLSX.writeFile(wb, `opening-${kind}.xlsx`);
 }
 
-/* ── The server ─────────────────────────────────────────────────────────────────────────────────────────────── */
-/** One control account against the documents that should explain it (backend/src/acc/opening.ts ControlLine). */
 export type ControlLine = { role: "AR" | "AP" | "AP_OTHER"; accountCode: string; controlSen: number; documentsSen: number; erpDocuments: number; unbilledContractsSen?: number };
 export type OpeningCheck = {
   ok: true; openingDay: string; openingJeNo: string | null; openingJeDate: string | null;
-  /** The day the controls and the open documents are compared on: the documents' cut-over when set (migration 0333). */
   documentsDay?: string;
   trialDebitSen: number; trialCreditSen: number;
   controls: ControlLine[];
@@ -166,7 +150,6 @@ export const useOpeningCheck = (enabled: boolean) => useQuery({
   staleTime: 30_000,
 });
 
-/** Import one list. Every import moves the balances, so the check and the reports read again. */
 export const useImportOpening = () => {
   const qc = useQueryClient();
   return useMutation({
@@ -186,7 +169,6 @@ export const useReverseOpening = () => {
   });
 };
 
-/** What reads the balances again after an import (the AutoCount ledger books outside a mutation hook). */
 export const useRefreshAfterOpening = (): (() => void) => {
   const qc = useQueryClient();
   return () => invalidateOpening(qc);
@@ -199,7 +181,6 @@ export function invalidateOpening(qc: ReturnType<typeof useQueryClient>): void {
   }
 }
 
-/* ── AutoCount's books after the ledger start, as journals (backend/src/acc/autocount-journals.ts; chew, 17 Nov 2026) ── */
 export const AUTOCOUNT_COLUMNS = ["Doc no", "Date", "Account", "Debit", "Credit"] as const;
 export const AUTOCOUNT_OPTIONAL = ["Kind", "Description", "Department", "Unit", "Project"] as const;
 export type AutocountLine = { accountCode: string; debitSen: number; creditSen: number; notes?: string; department?: string; unitId?: string; projectId?: number };
@@ -208,7 +189,6 @@ export type AutocountSheet = { docs: AutocountDoc[]; lines: number; debitSen: nu
 export type AutocountImport = { posted: number; already: number; errors: { docNo: string; error: string }[] };
 const DEPTS = new Set(["rental", "supply", "shared"]);
 
-/** The ledger's lines, one row each, grouped into documents by Doc no; what is wrong with a row or a document, by name. */
 export function parseAutocountGrid(grid: unknown[][]): AutocountSheet {
   const g = readGrid(grid, AUTOCOUNT_COLUMNS, AUTOCOUNT_OPTIONAL);
   const out: AutocountSheet = { docs: [], lines: 0, debitSen: 0, creditSen: 0, problems: [], error: g.error };
@@ -240,7 +220,6 @@ export function parseAutocountGrid(grid: unknown[][]): AutocountSheet {
   return out;
 }
 
-/** Books the documents a hundred at a time, telling how far it got; what each batch refused is kept, the rest go on. */
 export async function importAutocount(docs: AutocountDoc[], onBatch: (done: number, total: number) => void): Promise<AutocountImport> {
   const out: AutocountImport = { posted: 0, already: 0, errors: [] };
   for (let i = 0; i < docs.length; i += 100) {

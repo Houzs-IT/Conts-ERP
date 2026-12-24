@@ -5,7 +5,6 @@ import { date as fmtDate, dateTime as fmtDateTime } from '../../lib/format';
 import { InputShell, PHONE_SIZING } from './InputShell';
 
 interface BaseProps {
-  /** yyyy-mm-dd for dates, HH:mm for times, yyyy-mm-ddTHH:mm for date and time. '' when empty. */
   value: string;
   onChange: (value: string) => void;
   label?: string;
@@ -28,9 +27,6 @@ type Kind = 'date' | 'time' | 'datetime-local';
 const describe = (kind: Kind, v: string) =>
   kind === 'date' ? fmtDate(v) : kind === 'time' ? v : fmtDateTime(`${v}:00+08:00`);
 
-/** The browser's own picker (calendar on a phone, typeable segments on a desktop), wrapped so every date in the
- *  app has the same height, label, range check and plain-English message. Values compare as strings, which is
- *  exact for these fixed-width formats. */
 function NativeField({ kind, value, onChange, label, help, error, min, max, className, style, display, ...rest }: BaseProps & { kind: Kind; display?: (value: string) => string }) {
   const id = useId();
   const [touched, setTouched] = useState(false);

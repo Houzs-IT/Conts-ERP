@@ -1,11 +1,3 @@
-/* Cancelling a SALES ORDER, a PURCHASE ORDER or a DELIVERY ORDER needs a
- * reason and nothing else (owner 2026-09-09 for the PO, 2026-09-14 for the DO,
- * and now the SO) - each carries the reason on the cancel call itself. This
- * suite drives the request routes and the guard in front of the existing cancel
- * endpoints over the in-memory PostgREST fake, with the audit + notify +
- * downstream-lock collaborators stubbed: what is under test is the wiring - that
- * no request can be raised, and that every cancel is refused until somebody has
- * said why. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import type { SupabaseClient, User } from '@supabase/supabase-js';
@@ -45,8 +37,6 @@ const L2: Who = { id: 31, name: 'MD Cara', perms: ['*'] };
 const BOTH: Who = { id: 41, name: 'IT Dan', perms: ['*'] };
 const NOBODY: Who = { id: 51, name: 'Eve', perms: ['scm.access', 'scm.so.view_all'] };
 
-/** A handler standing in for the real cancel routes: it answers 200 when
- *  reached, so the test can tell "the guard let it through" from "refused". */
 const reached = vi.fn();
 
 function app(who: Who) {
@@ -63,12 +53,8 @@ function app(who: Who) {
   a.use('/delivery-orders-mfg/:id/status', cancelApprovalGuard('DO'));
   a.route('/mfg-sales-orders', soCancelRequests);
   a.route('/mfg-purchase-orders', poCancelRequests);
-  /* The stand-ins echo the flag the real area guard's writeBypass reads, so a
-     test can see whether the guard admitted THIS write for an approver. */
   a.patch('/mfg-sales-orders/:docNo/status', async (c) => { reached((await c.req.json()).status); return c.json({ ok: true, admitted: c.get('cancelExecutionAdmitted') === true }); });
   a.patch('/mfg-purchase-orders/:id/cancel', (c) => { reached('po'); return c.json({ ok: true, admitted: c.get('cancelExecutionAdmitted') === true }); });
-  /* Like the real DO status handler, this answers 200 for an already-cancelled
-     delivery order too ("Already cancelled → echo back"). */
   a.patch('/delivery-orders-mfg/:id/status', async (c) => { reached(`do:${(await c.req.json()).status}`); return c.json({ ok: true }); });
   a.route('/cancel-requests', cancelRequestsInbox);
   return a;
@@ -157,9 +143,6 @@ describe('a request left open from when the sales order needed signatures', () =
     expect(detail.open).toMatchObject({ status: 'REQUESTED' });
     expect(detail.history).toHaveLength(1);
     expect(detail.needsApproval).toBe(false);
-    /* A cancelled PO lands in the same inbox as an EXECUTED row - that is
-       where "why was this purchase order cancelled" is answered - but it is
-       never OPEN, so the default scope does not carry it. */
     await patch(NOBODY, '/mfg-purchase-orders/po-1/cancel', { reason: 'Supplier cannot deliver' });
     const inbox = await body(await get(NOBODY, '/cancel-requests'));
     expect(inbox.requests.map((r: { doc_number: string }) => r.doc_number)).toEqual(['SO-1']);
@@ -169,21 +152,14 @@ describe('a request left open from when the sales order needed signatures', () =
     expect((await body(await get(NOBODY, '/cancel-requests?scope=all'))).requests).toHaveLength(2);
   });
 
-  /* Owner 2026-09-24, on the SO Amendment queue: 「为什么 ref 不会出现?每个 SO 都
-     会有的」 - the queue lists cancellation requests beside the amendments, so the
-     inbox has to send the Sales Order's reference the way GET /so-amendments
-     does. RAW, both columns: the frontend picks between them with one rule. */
   it('carries the Sales Order reference - raw, and only for SO rows', async () => {
     await patch(NOBODY, '/mfg-purchase-orders/po-1/cancel', { reason: 'Supplier cannot deliver' });
     const { requests } = await body(await get(NOBODY, '/cancel-requests?scope=all'));
     const byDoc = Object.fromEntries(requests.map((r: { doc_number: string }) => [r.doc_number, r]));
     expect(byDoc['SO-1']).toMatchObject({ doc_ref: 'MR TAN / SUNWAY', doc_customer_so_no: null });
-    // A purchase order has no such field - null, never another document's ref.
     expect(byDoc['PO-1']).toMatchObject({ doc_ref: null, doc_customer_so_no: null });
   });
 
-  /* Owner 2026-09-25: every search finds a record by its SO's reference - a
-     Delivery Order's cancellation carries its ORDER's pair, via so_doc_no. */
   it("carries a Delivery Order's Sales Order reference", async () => {
     tables.delivery_orders[0].so_doc_no = 'SO-DONE';
     await patch(NOBODY, '/delivery-orders-mfg/do-1/status', { status: 'CANCELLED', reason: 'Customer postponed the delivery' });
@@ -216,8 +192,6 @@ describe('the guard in front of the cancel', () => {
     expect(reached).toHaveBeenCalledWith('IN_PRODUCTION');
   });
 
-  /* THE SALES ORDER RULE. No approval, no request, no second person - and no
-     silent cancel either: without a reason the SO is never reached. */
   it('a sales order cancels on its reason alone, and not without one', async () => {
     const bare = await patch(NOBODY, '/mfg-sales-orders/SO-1/status', { status: 'CANCELLED' });
     expect(bare.status).toBe(400);
@@ -266,9 +240,6 @@ describe('the guard in front of the cancel', () => {
     expect(rows()[0]).toMatchObject({ status: 'REQUESTED' });
   });
 
-  /* patchMfgSalesOrderStatusHandler reads `String(body.status).trim().toUpperCase()`,
-     so "CANCELLED " IS a cancel there. The guard must agree, or a spelling the
-     handler accepts walks past the reason check. */
   it('reads the status the way the handler does - whitespace does not dodge the reason', async () => {
     for (const status of ['CANCELLED ', ' cancelled', '\tCancelled\n', ['CANCELLED']]) {
       const res = await patch(NOBODY, '/mfg-sales-orders/SO-1/status', { status });
@@ -285,8 +256,6 @@ describe('the guard in front of the cancel', () => {
     expect(soAudit).not.toHaveBeenCalled();
   });
 
-  /* THE 2026-09-09 RULE. No approval, no request, no second person — and no
-     silent cancel either: without a reason the PO is never reached. */
   it('a purchase order cancels on its reason alone, and not without one', async () => {
     const bare = await patch(NOBODY, '/mfg-purchase-orders/po-1/cancel');
     expect(bare.status).toBe(400);
@@ -294,15 +263,12 @@ describe('the guard in front of the cancel', () => {
     expect(reached).not.toHaveBeenCalled();
     expect(rows()).toHaveLength(0);
 
-    /* Too short is the same refusal — 'no' is not a remark. */
     expect((await patch(NOBODY, '/mfg-purchase-orders/po-1/cancel', { reason: 'no' })).status).toBe(400);
     expect(reached).not.toHaveBeenCalled();
 
     const ok = await patch(NOBODY, '/mfg-purchase-orders/po-1/cancel', { reason: '  Supplier   cannot deliver  ' });
     expect(ok.status).toBe(200);
     expect(reached).toHaveBeenCalledWith('po');
-    /* The ledger row is written by the guard, already EXECUTED: whitespace
-       collapsed, the real caller on both the request and the execution. */
     expect(rows()).toHaveLength(1);
     expect(rows()[0]).toMatchObject({
       doc_type: 'PO', doc_key: 'po-1', doc_number: 'PO-1', status: 'EXECUTED',
@@ -311,10 +277,7 @@ describe('the guard in front of the cancel', () => {
     });
     expect(rows()[0]?.l1_by ?? null).toBeNull();
     expect(rows()[0]?.l2_by ?? null).toBeNull();
-    /* Nobody was asked to approve anything. */
     expect(notify).not.toHaveBeenCalled();
-    /* The history row carries the reason and NOT the status change: the PO's
-       own cancel handler writes that row itself. */
     expect(poAudit).toHaveBeenCalledTimes(1);
     const hist = poAudit.mock.calls[0]![1] as Record<string, unknown>;
     expect(hist).toMatchObject({ entityType: 'PURCHASE_ORDER', entityId: 'po-1', action: 'CANCEL', note: 'Cancellation: Supplier cannot deliver', statusSnapshot: 'SUBMITTED' });
@@ -327,10 +290,6 @@ describe('the guard in front of the cancel', () => {
     expect(rows()[0]).toMatchObject({ doc_key: 'po-draft', status: 'EXECUTED', doc_status_at_request: 'DRAFT' });
   });
 
-  /* The real PO cancel handler does not refuse an already-cancelled PO — it
-     answers 200 and echoes the cancelled state (cancelPurchaseOrderHandler,
-     `if (curStatus === 'CANCELLED') return c.json(...)`), which is what the
-     stand-in answers too. Nothing was cancelled by that call. */
   it('a purchase order that is ALREADY cancelled records no second cancellation', async () => {
     tables.purchase_orders[0]!.status = 'CANCELLED';
     const res = await patch(NOBODY, '/mfg-purchase-orders/po-1/cancel', { reason: 'Second tab, same click' });
@@ -341,8 +300,6 @@ describe('the guard in front of the cancel', () => {
 
   it('a cancel the handler REFUSED writes no ledger row claiming it happened', async () => {
     const a = app(NOBODY);
-    /* Stand in for the real handler refusing (a GRN on the PO, a drop-ship DO,
-       an already-received order): the guard must not record a cancellation. */
     const refusing = new Hono<{ Bindings: Env; Variables: Variables }>();
     refusing.use('*', async (c, next) => {
       c.set('user', CALLER); c.set('companyId', CO);
@@ -380,9 +337,6 @@ describe('the guard in front of the cancel', () => {
   });
 });
 
-/* THE 2026-09-14 RULE — 「DO cancel need pop out window for reason」. The
- * Purchase Order's shape on the delivery order's STATUS route: every other
- * transition rides the same PATCH and must not be asked anything. */
 describe('the guard in front of a delivery order cancel', () => {
   it('cancels on its reason alone, and not without one', async () => {
     const bare = await patch(NOBODY, '/delivery-orders-mfg/do-1/status', { status: 'CANCELLED' });
@@ -405,8 +359,6 @@ describe('the guard in front of a delivery order cancel', () => {
     expect(notify).not.toHaveBeenCalled();
   });
 
-  /* The DO status handler writes NO history of its own, so the guard's row is
-     the whole record of the cancel: who, why, and the status it left. */
   it('writes the delivery order\'s history row with the reason AND the status change', async () => {
     await patch(NOBODY, '/delivery-orders-mfg/do-1/status', { status: 'CANCELLED', reason: 'Customer postponed the delivery' });
     expect(poAudit).toHaveBeenCalledTimes(1);
@@ -489,31 +441,7 @@ describe('the guard in front of a delivery order cancel', () => {
   });
 });
 
-/* THE MOUNT-ORDER TRAP — the guard runs BEFORE the sub-router's supabaseAuth.
- *
- * Owner, 2026-09-10, after purchasing tried to cancel a purchase order:
- * "Could not identify who is cancelling this document." Not her session (she
- * had written successfully hours earlier) and not her permissions (that 403
- * fires before any permission is read).
- *
- * `cancelApprovalGuard` is mounted at the SCM level — `scm.use("/mfg-purchase-
- * orders/:id/cancel", …)` in scm/index.ts, ahead of `scm.route(…)`. `houzsUser`
- * is set by each SUB-ROUTER's own `supabaseAuth`, so at this mount point it does
- * not exist yet and the REAL Houzs user is still sitting in `user` — which is
- * exactly what write-freeze.ts's `callerBypasses` comment records, from the same
- * bug on 2026-08-11.
- *
- * EVERY TEST ABOVE SETS BOTH, so the suite never saw production's shape. This
- * one sets only what the request actually carries at that point.
- *
- * The identity rule the module header states is NOT relaxed: after the bridge
- * `user` is the pinned scm.staff uuid and must never be used as an actor id
- * (it would name one actor on every row). Accepting `user` is gated on it still
- * being the Houzs shape — a numeric public.users.id — which is only true BEFORE
- * the bridge runs. The last test pins that. */
 describe('the guard runs before supabaseAuth: identify the caller from `user` too', () => {
-  /** Production's shape at the guard's mount point: the Houzs session user is in
-   *  `user` (numeric public.users.id) and `houzsUser` does not exist yet. */
   function appPreBridge(who: Who) {
     const a = new Hono<{ Bindings: Env; Variables: Variables }>();
     a.use('*', async (c, next) => {
@@ -537,12 +465,9 @@ describe('the guard runs before supabaseAuth: identify the caller from `user` to
   });
 
   it('the pinned scm.staff identity is still refused — it names nobody', async () => {
-    /* AFTER the bridge `user.id` is the system staff uuid. Reading it as the
-       actor is the bug the module header forbids (one actor on every row), so a
-       context carrying ONLY that must still be caller_unknown. */
     const a = new Hono<{ Bindings: Env; Variables: Variables }>();
     a.use('*', async (c, next) => {
-      c.set('user', CALLER);                    // id: 'staff-uuid'
+      c.set('user', CALLER);
       c.set('companyId', CO);
       c.set('supabase', sb as unknown as SupabaseClient);
       await next();

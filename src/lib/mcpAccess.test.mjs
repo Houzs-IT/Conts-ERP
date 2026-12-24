@@ -1,11 +1,7 @@
-// node --test src/lib/mcpAccess.test.mjs. The AI Connector's pure rules: which paths it may read, credential fields
-// stripped from replies, PKCE, the redirect URI rule, the in-process secret, and Pages-style route matching
-// (functions/_lib/mcpAccess.ts, mcpInner.ts, mcpRoutes.ts).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
 
-// The functions code imports its siblings without an extension (the bundler adds it); let Node try `.ts`.
 register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, next) {
   try { return await next(s, c); } catch (e) { if (s.startsWith('.') && !/\\.[a-z]+$/.test(s)) return next(s + '.ts', c); throw e; }
 }`));
@@ -30,7 +26,6 @@ test('paths: sign-in, security, credentials, webhooks, public pages and the conn
     '/api/supply-chain/engine-session', '/api/owners/1/reveal', '/api/owners/1/accounts/2/reveal', '/API/AUTH/session']) {
     assert.equal(classifyPath(p).ok, false, p);
   }
-  // Prefix match is by whole segment: /api/authority would not be /api/auth.
   assert.equal(classifyPath('/api/authors').ok, true);
 });
 
@@ -42,21 +37,15 @@ test('paths: traversal, encoding tricks and non-API paths are refused', () => {
 
 test('paths (security review, 14 Dec 2026): any "%", dot segments, ";", whitespace and control characters are refused', () => {
   for (const p of [
-    // any percent-encoding, not only %2e / %2f / %5c: encoded letters reach a blocked prefix once something decodes them
     '/api/%75sers', '/api/%61uth/session', '/api/%41UTH/session', '/api/owners/1/%72eveal', '/api/owners/1/%52EVEAL', '/api/units/%6d', '/api/units/%', '/api/units/%zz',
     '/api/units%3f', '/api/units%23x', '/api/units%00',
-    // dot segments, wherever they are
     '/api/./auth/session', '/api/units/./x', '/api/units/.', '/api/units/..', '/api/units/x/./', '/api/./', '/api/units/.?x=1',
-    // mixed case of a blocked prefix and of /reveal
     '/api/Auth/session', '/api/ACCOUNT', '/api/owners/1/Reveal', '/api/owners/1/accounts/2/REVEAL',
-    // ; (matrix parameters), whitespace and control characters
     '/api/units;x', '/api/auth;/session', '/api/units x', '/api/units\tx', '/api/units\nx', '/api/units\u0000', '/api/units\u007f', '/api/units\u2028x', '/api/units\u00a0x',
-    // what new URL would change
     '/api/units/é', '/api/units/<x>', '/api/units/`x`',
   ]) {
     assert.equal(classifyPath(p).ok, false, JSON.stringify(p));
   }
-  // The query is not the path: an encoded value in the query is fine.
   assert.deepEqual(classifyPath('/api/units?q=a%20b'), { ok: true, path: '/api/units' });
   assert.equal(classifyPath('/api/units/demo-1_a~b').ok, true);
   assert.equal(pathIsCanonical('/api/units/x.pdf'), true);
@@ -130,7 +119,6 @@ test('redirect URIs: loopback on this computer, RFC 8252 (owner decision, 14 Dec
     assert.equal(isLoopbackRedirect(bad), false, bad);
   }
   assert.match(LOCAL_APP_LABEL, /Local app on your computer \(e\.g\. Claude Code\), unverified/);
-  // /register and /authorize both apply validRedirectUri; the consent screen names a loopback app LOCAL_APP_LABEL, unverified.
   const fs = await import('node:fs');
   const src = f => fs.readFileSync(new URL(`../../functions/api/${f}`, import.meta.url), 'utf8');
   assert.match(src('mcp/oauth/register.ts'), /!validRedirectUri\(u\)/);
@@ -223,25 +211,18 @@ test('consent screen: says what the app may do in both switch states, never "rea
   assert.match(api, /actions: await mcpActionsReady\(env\)/);
 });
 
-/* ---------- independent review of #1714 (14 Dec 2026) ---------- */
-
 const { scrubText, scrubValue, withholdLinksInText, unescapeLinkText, isSecretKeyName, isSignInQueryKey } = await import('../../functions/_lib/mcpAccess.ts');
 const { readFileSync, readdirSync } = await import('node:fs');
 
 test('S1: door, mailbox, lockbox, smart-lock and Wi-Fi codes never leave in any reply shape', () => {
   const CODE = '7319';
-  // The reply shapes of every route that carries a code (grep: access_credentials.secret).
   const shapes = {
-    // GET /api/units/export (functions/api/units/export.ts), also refused outright by the path gate
     unitsExport: { data: { u1: { mainDoorPasscode: CODE, mailboxPasscode: CODE, mailboxPasscode2: CODE, mailboxNo: '12', wifiUsername: 'w', wifiPassword: CODE } } },
-    // GET /api/housekeeping/tasks/:id (field and office views)
     housekeeping: { id: 't1', access: [
       { id: 'c1', kind: 'smartlock_pin', label: 'Main door', instruction: 'Press # after', masked: `••${CODE.slice(-2)}`, hasCode: true, code: CODE },
       { id: 'c2', kind: 'wifi', label: 'Wi-Fi', instruction: null, masked: '', hasCode: false, code: null },
     ] },
-    // GET /api/field/repairs/:id
     fieldRepair: { job: { id: 'j1' }, access: [{ id: 'c3', label: 'Lockbox', instruction: 'Behind the meter box', code: CODE }] },
-    // other names a code may come under
     named: { doorCode: CODE, gate_code: CODE, lockPin: CODE, door_pin: CODE, pin: CODE, PIN: CODE, keypadCode: CODE, lockboxCode: CODE, smartLockPin: CODE, wifiPass: CODE, accessCode: CODE, passcode: CODE },
   };
   for (const [name, shape] of Object.entries(shapes)) {
@@ -249,7 +230,6 @@ test('S1: door, mailbox, lockbox, smart-lock and Wi-Fi codes never leave in any 
     assert.ok(!out.includes(CODE), `${name}: ${out}`);
     assert.ok(!out.includes(CODE.slice(-2) + '"') || name === 'named', `${name} masked tail: ${out}`);
   }
-  // What stays: labels, instructions, and fields that only look alike.
   const kept = scrubValue({ access: [{ id: 'c3', label: 'Lockbox', instruction: 'Behind the meter box', code: CODE }], banks: [{ code: 'MBB', name: 'Maybank' }],
     contractType: { code: 'PS GRR', label: 'x' }, shipping: 1, spin: 2, pinned: true, postcode: '47300', unitCode: 'A-1' });
   assert.equal(kept.access[0].label, 'Lockbox');
@@ -273,27 +253,21 @@ test('S2: every tool text is scrubbed: plain text, notes before JSON, and JSON',
 
 test('S3: the link matcher is not bypassed', () => {
   const hidden = (t) => withholdLinksInText(t).text;
-  // bare host.tld/path links
   assert.equal(hidden('go to os.theconts.com/reset-password?id=1 now'), `go to ${LINK_WITHHELD} now`);
   assert.equal(hidden('accounts.example.co/login/abc'), LINK_WITHHELD);
   assert.equal(hidden('email me at a@b.com/'), 'email me at a@b.com/');
-  // tracking wrappers: query values decoded up to 3 rounds and checked again
   assert.equal(hidden('https://track.example.com/c?u=https%3A%2F%2Fos.theconts.com%2Freset-password%3Ftoken%3Dabc'), LINK_WITHHELD);
   assert.equal(hidden('https://t.example.com/r?u=https%253A%252F%252Fx.com%252Finvite%252Fabc'), LINK_WITHHELD);
   assert.equal(hidden('https://t.example.com/r?u=x.com%2Fmagic%3Fid%3D1'), LINK_WITHHELD);
-  // key substrings, not only exact keys
   for (const k of ['access_token', 'oobCode', 'apiKey', 'auth_code', 'authToken', 'x-api-key', 'x_sig', 'signature', 'sessionid', 'invitationId', 'magic_id', 'resetKey', 'ticketNo', 'otpValue', 'code', 'key', 'auth', 'reset_code', 'verify_code'])
     assert.equal(hidden(`https://x.com/a?${k}=1`), LINK_WITHHELD, k);
-  // HTML entities and JSON's \/
   assert.equal(hidden('https:&#x2F;&#x2F;x.com&#x2F;a?token=1'), LINK_WITHHELD);
   assert.equal(hidden('https:&#47;&#47;x.com&#47;reset'), LINK_WITHHELD);
   assert.equal(hidden('https:&sol;&sol;x.com&sol;a?x=1&amp;token=1'), LINK_WITHHELD);
   assert.equal(hidden('https:\\/\\/x.com\\/invite\\/abc'), LINK_WITHHELD);
   assert.equal(unescapeLinkText('a&amp;b &#x2F; \\/'), 'a&b / /');
-  // ordinary links stay as they were, escapes included
   assert.equal(hidden('https:\\/\\/x.com\\/finance\\/statements\\/1'), 'https:\\/\\/x.com\\/finance\\/statements\\/1');
   assert.equal(hidden('/reservations/bookings?view=all&open=R1'), '/reservations/bookings?view=all&open=R1');
-  // /reveal under any ending
   for (const p of ['/api/guests/1/reveal', '/api/guests/1/reveal.json', '/api/guests/1/reveal/x', '/api/owners/1/accounts/2/Reveal.csv'])
     assert.equal(classifyPath(p).ok, false, p);
   assert.equal(classifyPath('/api/guests/1/revealed').ok, true);
@@ -305,8 +279,6 @@ test('meeting video links lose their password keys, the link stays', () => {
   assert.deepEqual(scrubValue({ videoUrl: 'https://zoom.us/j/9?pwd=x&uname=a' }), { videoUrl: 'https://zoom.us/j/9?uname=a' });
   assert.equal(withholdLinksInText('https://meet.google.com/abc-defg-hij').text, 'https://meet.google.com/abc-defg-hij');
 });
-
-/* ---------- re-review of #1714 (14 Dec 2026) ---------- */
 
 test('S5: field names are matched by words, so ordinary fields that only contain "sso", "pin", "token" or "lock" stay', () => {
   for (const k of ['nightsSold', 'accessories', 'accessories_cost_sen', 'isSofa', 'businessOutcome', 'ACCESSORY', 'accessOnTake', 'sharesSoFar', 'termsSource',
@@ -336,7 +308,6 @@ test("the connector's own links and paths are never withheld", () => {
     for (const m of src.matchAll(/(['`])((?:\$\{[^}]*\}|[^'`\s\\])*?\/(?:[A-Za-z0-9._~:%\-/?=&]|\$\{[^}]*\})+)\1/g)) if (/^(\/|\$\{)/.test(m[2])) found.add(m[2]);
   }
   assert.ok(found.size > 300, `found ${found.size}`);
-  // Sent only in the morning brief email, never in a tool reply: an unsubscribe link carries its token.
   const emailOnly = new Set(['${origin}/api/mcp/proactive/unsubscribe?t=${encodeURIComponent(token)}']);
   for (const raw of found) {
     if (emailOnly.has(raw)) continue;
@@ -369,11 +340,8 @@ test('meeting text: a passcode, password or PIN written beside a meeting link is
   assert.ok(!/987654|4321|s3cr3t|pwd=abc/.test(out), out);
   assert.ok(out.includes('Meeting ID: 123 456'), out);
   assert.ok(out.includes('https://zoom.us/j/123'), out);
-  // Without a meeting host nothing like it is touched.
   assert.equal(withholdLinksInText('PIN: 4321 for the printer').text, 'PIN: 4321 for the printer');
 });
-
-/* ---------- re-review of #1714 @3c50c464 ---------- */
 
 const { MAX_SCRUB_CHARS, TOO_LONG_WITHHELD, isOwnHost } = await import('../../functions/_lib/mcpAccess.ts');
 
@@ -438,8 +406,6 @@ test('meeting text: passcodes without a colon, on the next line, PIN and 密码,
   assert.ok(out.includes('Password: required'), out);
   assert.equal(withholdLinksInText('Passcode 998877 for the gym').text, 'Passcode 998877 for the gym');
 });
-
-/* ---------- scrub limits (after #1714) ---------- */
 
 const { MAX_LINK_CHARS, MAX_JSON_PARSE_CHARS, scrubJsonText, OWN_PAGES_PROJECTS } = await import('../../functions/_lib/mcpAccess.ts');
 
@@ -535,13 +501,10 @@ test('scrub limits (re-review S1): text mode over 1 MB withholds what the parsed
     assert.ok(!secrets.test(text), `text mode: ${text.slice(0, 300)}`);
     assert.doesNotThrow(() => JSON.parse(text), JSON.stringify(c));
   }
-  // Escaped names are read as JSON reads them.
   const esc = `{"\\u0070assword":"S3cr3tH","reset\\u004cink":"https://x.com/r","rows":${JSON.stringify(filler)}}`;
   const out = scrubText(esc);
   assert.ok(!out.includes('S3cr3tH') && !out.includes('https://x.com/r'), out.slice(0, 200));
-  // A credential whose value never closes: the whole text is withheld.
   assert.equal(scrubText(`{"rows":${JSON.stringify(filler)},"password":{"a":"S3cr3tI"`), JSON_TEXT_WITHHELD);
-  // A card's "code" in a file with no access items stays.
   const cards = scrubText(JSON.stringify({ cards: [{ kind: 'visa', code: 'VS' }], rows: filler }));
   assert.ok(cards.includes('"code":"VS"'));
 });
@@ -552,13 +515,9 @@ test('scrub limits (re-review 2): text mode looks inside code/masked/pin values 
   const out = scrubText(`{"pad":"${pad}","error":{"code":{"status":401,"token":"TOK1","password":"PW1"}},"masked":[{"apiKey":"K1"}]}`);
   assert.ok(!/TOK1|PW1|K1/.test(out), out.slice(-200));
   assert.ok(out.includes('"status":401'));
-  // A credential string that never closes, like an object that never closes: withheld.
   assert.equal(scrubText(`{"pad":"${pad}","password":"P1 and more`), JSON_TEXT_WITHHELD);
-  // An invalid escape in a name: withheld.
   assert.equal(scrubText(`{"pad":"${pad}","pass\\word":"P4"}`), JSON_TEXT_WITHHELD);
-  // A long name is still judged.
   assert.ok(!scrubText(`{"pad":"${pad}","${'a'.repeat(130)}password":"P3"}`).includes('P3'));
-  // Too many edits: withheld rather than holding them all.
   const many = '["' + pad + '",' + Array(MAX_JSON_TEXT_EDITS + 10).fill('{"pw":1}').join(',') + ']';
   assert.equal(scrubText(many), JSON_TEXT_WITHHELD);
 });
@@ -606,7 +565,6 @@ test('scrub limits (re-review 3): crafted nesting and long names stay linear', (
     ['text mode', () => scrubText(`{"pad":"${pad}","${camel}":1}`)],
     ['parsed path', () => scrubValue({ [camel]: 1 })],
   ]) { const [ms] = time(f); assert.ok(ms < 1000, `${label}: ${ms} ms`); }
-  // Still caught: a long run of letters ending in a credential word, and joined shapes at the end of a long name.
   assert.equal(isSecretKeyName('a'.repeat(1_000_000) + 'password'), true);
   assert.equal(isSecretKeyName('aB'.repeat(10_000) + 'Door_Pin'), true);
   assert.equal(isSecretKeyName('aB'.repeat(10_000) + 'SmartLockPasswords'), true);
@@ -614,18 +572,15 @@ test('scrub limits (re-review 3): crafted nesting and long names stay linear', (
 
 test('scrub limits (re-review 4): names are looked for between values only, in linear time', () => {
   const time = (f) => { const t0 = performance.now(); const r = f(); return [performance.now() - t0, r]; };
-  // An HTML email body (escaped quotes) in a JSON file over 1 MB.
   const html = '<p class="x">Hello <a href="https://e.x/page">link</a></p>\n'.repeat(Math.ceil(1_000_000 / 60)).slice(0, 1_000_000);
   const mail = JSON.stringify({ id: 1, subject: 'Re: hi', body: html, password: 'PW7', other: 'pad'.repeat(400_000) });
   const [ms1, out1] = time(() => scrubText(mail));
   assert.ok(ms1 < 1000, `html in json: ${ms1} ms`);
   assert.ok(!out1.includes('PW7') && out1.includes('<a href=\\"https://e.x/page\\">'));
-  // Crafted: \"a\": over and over, inside a value and as bare text.
   for (const s of [`{"pad":"${'p'.repeat(MAX_JSON_PARSE_CHARS + 50)}","v":"${'\\"a\\":'.repeat(160_000)}"}`, '\\"a\\":'.repeat(160_000)]) {
     const [ms] = time(() => scrubText(s));
     assert.ok(ms < 1000, `crafted ${s.length}: ${ms} ms`);
   }
-  // A name over any fixed bound is still read and judged.
   const long = `{"pad":"${'p'.repeat(MAX_JSON_PARSE_CHARS + 50)}","${'a'.repeat(300_000)}password":"PW8"}`;
   assert.ok(!scrubText(long).includes('PW8'));
 });
@@ -647,13 +602,10 @@ test('scrub limits (re-review 5): a JSON lexer, strings in lists skipped; embedd
     assert.ok(!scrubText(c).includes('SECRET1'), `small: ${c}`);
     assert.ok(!scrubText(big(c)).includes('SECRET1'), `over 1 MB: ${c}`);
   }
-  // Under 1 MB but not strict JSON: NDJSON, a trailing comma, a comment.
   for (const c of ['{"a":1}\n{"password":"SECRET1"}', '{"a":1,"password":"SECRET1",}', '{"a":1, // note\n"password":"SECRET1"}'])
     assert.ok(!scrubText(c).includes('SECRET1'), c);
-  // Prose and the embedded JSON's other fields stay.
   assert.equal(scrubText('He said "hello" and "bye": done'), 'He said "hello" and "bye": done');
   assert.deepEqual(JSON.parse(JSON.parse(scrubText('{"data":"{\\"password\\":\\"S\\",\\"n\\":1}"}')).data), { n: 1 });
-  // keyWords: linear on capitals, same words as before.
   const t0 = performance.now(); keyWords('A'.repeat(1_000_000)); assert.ok(performance.now() - t0 < 1000);
   assert.deepEqual(keyWords('SSOToken'), ['sso', 'token']);
   assert.deepEqual(keyWords('XMLHttpRequest'), ['xml', 'http', 'request']);
@@ -676,7 +628,6 @@ test('scrub limits (re-review 6): first NDJSON line, broken embedded JSON, lone 
     assert.ok(!scrubText(c).includes('SECRET1'), `small: ${c}`);
     assert.ok(!scrubText(`${c}\n${pad}`).includes('SECRET1'), `over 1 MB: ${c}`);
   }
-  // Names about a credential are not credentials; formatting is kept when nothing is removed.
   assert.deepEqual(scrubValue({ passwordPolicy: 3, tokenCount: 2, tokenExpiresAt: '2026-12-01T10:00:00Z', passwordUpdatedAt: null, hasPassword: true }),
     { passwordPolicy: 3, tokenCount: 2, tokenExpiresAt: '2026-12-01T10:00:00Z', passwordUpdatedAt: null, hasPassword: true });
   for (const c of ['{"a": 1,\n  "b": 2}\n', 'notes\n{"a":1}\n', '{"a":1}\n{"b":2}\n', 'Size 5" monitor, 3" legs, {"name":"x"}']) assert.equal(scrubText(c), c);
@@ -697,18 +648,15 @@ test('scrub limits (re-review 7): duplicate keys, JSON in prose strings, about-n
     assert.ok(!scrubText(c).includes('SECRET1'), `small: ${c}`);
     assert.ok(!scrubText(`${c}\n${pad}`).includes('SECRET1'), `over 1 MB: ${c}`);
   }
-  // Prose that only mentions a credential name is kept whole, at both sizes.
   for (const c of ['TV 55" mount. API "token": rotated by IT']) {
     assert.equal(scrubText(c), c);
     assert.equal(scrubText(`${c}\n${pad}`), `${c}\n${pad}`);
   }
   const list = JSON.stringify(Array.from({ length: 30000 }, (_, i) => i === 7 ? { error: 'field "password": required' } : { id: i, n: 'row of the list' }));
   assert.ok(list.length > MAX_JSON_PARSE_CHARS);
-  // Not withheld whole: the list comes back, only the word after the quoted name goes (a non-JSON value).
   const listOut = JSON.parse(scrubText(list));
   assert.equal(listOut.length, 30000);
   assert.equal(listOut[7].error, 'field "password": null');
-  // A key=value line keeps its name; only the value goes.
   assert.equal(scrubText('host: db\npassword: SECRET1\nport: 5432'), 'host: db\npassword: (withheld)\nport: 5432');
 });
 
@@ -785,7 +733,6 @@ test('scrub labels (follow-up to #1719): escaped line breaks, a tighter prose ru
 
 const PAD_1755 = 'p'.repeat(MAX_JSON_PARSE_CHARS + 100);
 test('#1755 review 1: label separators are not word characters, so a failed label try is linear', () => {
-  // Separators are not word characters: a failed label try is linear (a&a&... doubled per extra &).
   for (const sep of ['&', '/', ' & ', ',', '.']) {
     const x = ('a' + sep).repeat(Math.ceil(10_000 / (sep.length + 1))) + ' ' + 'zz '.repeat(20) + '\nb: x';
     const t0 = performance.now();
@@ -796,7 +743,6 @@ test('#1755 review 1: label separators are not word characters, so a failed labe
 
 test('#1755 review 2: a label inside a JSON string withholds up to its closing quote, not the rest of the line', () => {
   const pad = PAD_1755;
-  // A label inside a JSON string withholds up to the string's closing quote, not to the end of the line.
   const row = '{"note":"Guest, PIN: 1234 at door","unit":"A-1","amount":20}';
   for (const out of [scrubText(`${row}\n${pad}`), scrubText(`${row} ${pad}`)]) {
     assert.ok(out.startsWith('{"note":"Guest, PIN: (withheld)","unit":"A-1","amount":20}'), out.slice(0, 80));
@@ -806,8 +752,6 @@ test('#1755 review 2: a label inside a JSON string withholds up to its closing q
   const big = scrubText(JSON.stringify(rows));
   assert.ok(big.length > MAX_JSON_PARSE_CHARS && !big.includes('zk91q'));
   assert.deepEqual(JSON.parse(big).map((r) => r.id), rows.map((r) => r.id));
-  // In prose a quote does not end a value (see the re-review test below): only a string opened after { [ , : and
-  // closed before } ] , : or the end of the line does.
   for (const c of ['x "Note: C:\\x\\nPassword: hunter2" y', `x "Note: C:\\x\\nPassword: hunter2" y\n${pad}`]) assert.ok(!scrubText(c).includes('hunter2'));
   assert.equal(scrubText('["Note: C:\\\\x\\nPassword: hunter2", "y"]'), '["Note: C:\\\\x\\nPassword: (withheld)","y"]');
   assert.equal(scrubText('Password: (withheld) by policy\nPIN: (withheld)'), 'Password: (withheld) by policy\nPIN: (withheld)');
@@ -815,14 +759,12 @@ test('#1755 review 2: a label inside a JSON string withholds up to its closing q
 
 test('#1755 review 3-4: a value ends before the next label, nouns after a credential word, codes right after a no-colon label', () => {
   const pad = PAD_1755;
-  // A withheld value ends at , ; | / before another label; a credential word before another noun is not a label.
   const kept = [
     ['Check-in: 3pm, Door code: 4455, Checkout: 11am, Parking: B2', 'Check-in: 3pm, Door code: (withheld), Checkout: 11am, Parking: B2'],
     ['Wifi: Villa / Password: hunter2 | Parking: B2', 'Wifi: Villa / Password: (withheld) | Parking: B2'],
     ['Password: abc,def', 'Password: (withheld)'], ['Password: abc, def; ghi', 'Password: (withheld)'],
     ['Item: Door lock, PIN pad, qty: 2, price: RM120', null], ['Password policy: must be at least twelve characters', null],
     ['Password reset: RM50', null], ['Password reset: hunter2', 'Password reset: (withheld)'],
-    // A no-colon code comes right after the label and looks like one.
     ['Kata laluan 2024 baharu', null], ['pass 1st floor gate', null], ['Passcode 4455 for the door', 'Passcode (withheld) for the door'], ['Password is abc123', 'Password is (withheld)'],
   ];
   for (const [c, want] of kept) {
@@ -863,7 +805,6 @@ test('#1755 follow-up: a date keeps no code, written dates, " | " ends a value, 
     assert.ok(!V.test(scrubText(`${c}\n${pad}`).slice(0, 200)), `over 1 MB: ${c}`);
     assert.ok(!V.test(JSON.stringify(scrubValue({ v: c }))), `in a field: ${c}`);
   }
-  // A date-like value of an about-name (a JSON key) is the same rule.
   assert.deepEqual(scrubValue({ pin_changed: '2024-12-15 4455' }), {});
   assert.deepEqual(scrubValue({ pin_changed: '2024-12-15 14:55' }), { pin_changed: '2024-12-15 14:55' });
   for (const c of ['Door code changed: 2024-12-15', 'Door code changed: 2024-12-15 14:55', 'Door code changed: 2024-12-15T14:55:01.123Z', 'Door code changed: 12 Dec',

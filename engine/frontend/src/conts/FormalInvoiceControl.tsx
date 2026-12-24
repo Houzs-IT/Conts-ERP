@@ -1,9 +1,3 @@
-// Conts only (not part of Houzs's code): a formal invoice owed on a payment request, a claim or a petty cash receipt
-// (chew, 18 Dec 2026: "如果任何人submit 上来没有正单（invoice），我finance mark 了后submit 的人要可以看到"). Finance marks it
-// here, saying what is wanted; the person sees it on My claims (Invoice owed) and sends it there; finance then accepts it
-// (Formal invoice OK) or asks again. A request paid in full through an AP invoice that is still a quotation owes it with
-// no mark: replacing the quotation with the formal invoice on the AP invoice page accepts it as well. Engine:
-// conts/formal-invoice.ts and formal-invoice-routes.ts.
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "../components/Button";
@@ -11,11 +5,9 @@ import { usePrompt } from "../vendor/scm/components/PromptDialog";
 import { useAuth } from "../auth/AuthContext";
 import { pettyPath, requestsPath, useFinanceAction, type FormalInvoice } from "./claimsQueries";
 
-/** A day in Malaysia, as "18 Dec 2026". */
 export const fiDay = (v: string | null): string =>
   (v ? new Date(v).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kuala_Lumpur" }) : "");
 
-/** The line a list shows under the status while one is open; none once accepted, or when none was asked for. */
 export function formalInvoiceLine(f: FormalInvoice | null | undefined): string | null {
   if (!f) return null;
   if (f.state === "OWED") return f.auto ? "Formal invoice owed (paid on a quotation)" : "Formal invoice owed";
@@ -23,7 +15,6 @@ export function formalInvoiceLine(f: FormalInvoice | null | undefined): string |
   return null;
 }
 
-/** Where it stands, in words: who did the last thing, and when. */
 export function formalInvoiceText(f: FormalInvoice, quotationNo?: string | null): string {
   if (f.state === "OWED") {
     if (f.auto) return `Owed: ${quotationNo ?? "its AP invoice"} is still a quotation, paid in full.`;
@@ -35,16 +26,12 @@ export function formalInvoiceText(f: FormalInvoice, quotationNo?: string | null)
 
 type Props = {
   kind: "request" | "receipt"; id: string; no: string;
-  /** Nothing is owed on a withdrawn or rejected request, nor a rejected or replaced receipt. */
   closed: boolean;
   formalInvoice: FormalInvoice | null | undefined;
-  /** A request's AP invoice while it is still a quotation: the formal invoice replaces it there. */
   quotation?: { id: string; invoiceNumber: string } | null;
-  /** In a list row: the buttons alone, beside the row's others; the list says where it stands. */
   compact?: boolean;
 };
 
-/** The formal invoice of one request or receipt: where it stands, and finance's buttons (Ledger edit). */
 export function FormalInvoiceControl({ kind, id, no, closed, formalInvoice: f, quotation, compact = false }: Props) {
   const { can } = useAuth();
   const edit = can("scm.payment_voucher.write") && !closed;

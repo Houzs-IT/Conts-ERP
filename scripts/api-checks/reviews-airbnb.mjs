@@ -1,16 +1,3 @@
-// Reviews, Airbnb's way (migration 0203), against a pretend Channex served by this script (no real Channex, no
-// network): native scales (Airbnb out of 5, Booking.com out of 10), Airbnb's category scores and tags, reviews Airbnb
-// hides until the guest is reviewed, new-review notices, the host's review of the guest (send, fail, retry, waiting for
-// Airbnb), the 14-day countdown and window, auto rules, the Bad guest hold to day 13, tag figures, unit health,
-// the link from low cleanliness to the clean before the stay and its cleaner, the owner's reviews and AI drafting
-// switched off.
-//
-// Needs, on this machine only:
-//   1. PORT=55487 node scripts/dev-pglite.mjs  (or any local Postgres with the migrations and demo data)
-//   2. a local server on it with the pretend Channex, e.g.
-//        npx wrangler pages dev dist --port 8847 --binding CHANNEX_API_KEY=mock --binding CHANNEX_BASE_URL=http://127.0.0.1:8848
-//   3. API_BASE=http://localhost:8847 MOCK_PORT=8848 DB_URL=postgres://pos_app:local@127.0.0.1:55487/postgres node scripts/api-checks/reviews-airbnb.mjs
-// It adds its own unit, reservations, reviews, cleaners and jobs (ids start ra-). Safe to run again on the same database.
 import { createServer } from 'node:http';
 import postgres from 'postgres';
 import { call, callAsUser, check, done } from './harness.mjs';
@@ -22,7 +9,6 @@ const db = async (text, ...values) => {
   try { return await c.unsafe(text, values); } finally { await c.end({ timeout: 5 }); }
 };
 
-/* ---------------------------------------------------------------- the pretend Channex ---------------------------- */
 const MOCK_PORT = Number(process.env.MOCK_PORT ?? 8848);
 const mock = { reviews: [], guestReviews: [], guestFails: 0, hits: [] };
 const send = (res, status, body) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
@@ -50,7 +36,6 @@ const server = createServer((req, res) => {
 await new Promise(r => server.listen(MOCK_PORT, '127.0.0.1', r));
 const sync = async () => { const r = await call('POST', '/api/integrations/sync', {}); if (r.status !== 200) console.log('sync answered', r.status, r.text.slice(0, 200)); return r; };
 
-/* ---------------------------------------------------------------- setup -------------------------------------------- */
 const tag = Date.now().toString().slice(-6);
 const day = n => { const d = new Date(Date.now() + 8 * 3600e3 + n * 864e5); return d.toISOString().slice(0, 10); };
 const owner = (await db(`SELECT id, user_id FROM owners WHERE user_id IS NOT NULL ORDER BY id LIMIT 1`))[0];
@@ -67,19 +52,15 @@ const res = async (key, channel, ciAgo, coAgo, guest = G) => {
     VALUES ($1, $2, $3, $4, $5, 'checked_out', $6, $7, 2, 30000, 3000, 27000, $8, now()::text, now()::text)`, id, UID, guest, channel, `RA${key}`, day(-ciAgo), day(-coAgo), `cx-b-${key}-${tag}`);
   return id;
 };
-// Airbnb stays checked out 2, 5, 9, 12 and 20 days ago; a Booking.com one; one by a guest on the Blacklist.
 const R2 = await res('a2', 'airbnb', 4, 2), R5 = await res('a5', 'airbnb', 8, 5), R9 = await res('a9', 'airbnb', 11, 9);
 const R12 = await res('a12', 'airbnb', 14, 12), R20 = await res('a20', 'airbnb', 23, 20), RB = await res('b7', 'booking_com', 10, 7);
 const RBL = await res('bl3', 'airbnb', 6, 3, `${G}-b`);
-// A cleaner and the clean before stay a9 (on its check-in day).
-// Rules from the demo data stay off while this runs, so only this test's rule writes reviews.
 await db(`UPDATE guest_review_rules SET is_active = 0`);
 await db(`INSERT INTO cleaners (id, full_name, employment_type, is_active, created_at, updated_at) VALUES ($1, 'Ra Cleaner', 'internal', 1, now()::text, now()::text)`, `ra-cl-${tag}`);
 await db(`INSERT INTO tasks (id, unit_id, kind, state, title, scheduled_for, cleaner_id, requires_photo, created_at, updated_at)
   VALUES ($1, $2, 'turnover', 'resolved', 'Turnover', $3, $4, 1, now()::text, now()::text)`, `ra-task-${tag}`, UID, `${day(-11)}T11:00:00+08:00`, `ra-cl-${tag}`);
 await db(`INSERT INTO task_cleaners (id, task_id, cleaner_id, position, assigned_at) VALUES ($1, $2, $3, 0, now()::text)`, `ra-tc-${tag}`, `ra-task-${tag}`, `ra-cl-${tag}`);
 
-/* 1. The pull: native scales, Airbnb categories (clean -> cleanliness), tags, hidden, notices. */
 const rv = (id, booking, o) => ({ id, type: 'review', attributes: { guest_name: 'Rina Aziz', inserted_at: new Date().toISOString(), received_at: new Date().toISOString(), updated_at: new Date().toISOString(), reply: null, ...o }, relationships: { booking: { data: { id: booking } } } });
 mock.reviews = [
   rv(`cx-rv-a9-${tag}`, `cx-b-a9-${tag}`, { ota: 'AirBNB', overall_score: 6, content: `Dusty shelves ${tag}`, is_hidden: false,
@@ -108,7 +89,6 @@ check('a clean review is not flagged low', a2?.lowCleanliness === false);
 const hiddenOnly = await call('GET', `/api/reviews?hidden=1&q=${encodeURIComponent(`RA-${tag}`)}`);
 check('hidden filter', hiddenOnly.json?.data?.length === 1 && hiddenOnly.json.data[0].reservationId === R2, hiddenOnly.text.slice(0, 200));
 const lowOnly = await call('GET', `/api/reviews?lowClean=1&q=${encodeURIComponent(`RA-${tag}`)}`);
-// Booking.com 9/10 is 4.5 out of 5, also under 4.7.
 check('low cleanliness filter (Airbnb 3/5 and Booking.com 9/10)', lowOnly.json?.data?.length === 2 && lowOnly.json.data.every(x => [R9, RB].includes(x.reservationId)), lowOnly.text.slice(0, 200));
 const tagged = await call('GET', `/api/reviews?tag=guest_review_host_negative_dirty_or_dusty&q=${encodeURIComponent(`RA-${tag}`)}`);
 check('tag filter', tagged.json?.data?.length === 1, tagged.text.slice(0, 200));
@@ -121,7 +101,6 @@ const notes2 = await db(`SELECT count(*)::int AS n FROM user_notifications WHERE
 const notes1 = notes.filter(n => n.dedupe_key === `review.new:${a9?.id}`).length;
 check('a pull again does not notify again', notes2[0].n === notes1, `${notes2[0].n} vs ${notes1}`);
 
-/* 2. Figures: categories by unit, health, tags, cleaners. */
 const units = await call('GET', '/api/reviews/units');
 const row = units.json?.data?.find(x => x.unitId === UID);
 check('unit row has category averages out of 5', row?.categories?.cleanliness?.reviews === 3 && Math.abs(row.categories.cleanliness.average - (3 + 5 + 4.5) / 3) < 0.01, JSON.stringify(row?.categories));
@@ -134,12 +113,10 @@ const allHealth = await call('GET', '/api/reviews/health');
 check('health over everything lists buildings with top complaints', Array.isArray(allHealth.json?.places) && allHealth.json.places.some(p => p.id === building), allHealth.text.slice(0, 200));
 const cleaners = await call('GET', '/api/reviews/cleaners?months=3');
 const cl = cleaners.json?.data?.find(c => c.cleanerId === `ra-cl-${tag}`);
-// The same clean readied stay b7 too (between the previous checkout and its check-in): 3 and 4.5.
 check('cleanliness by cleaner: two reviews averaging 3.75, both low', cl?.reviews === 2 && cl?.average === 3.75 && cl?.low === 2, JSON.stringify(cl));
 const byCleaner = await call('GET', `/api/reviews?cleaner=ra-cl-${tag}`);
 check('reviews of one cleaner', byCleaner.json?.data?.length === 2 && byCleaner.json.data.every(x => [R9, RB].includes(x.reservationId)), byCleaner.text.slice(0, 200));
 
-/* 3. Review guests: the list, the countdown, the window. */
 const due = await call('GET', '/api/reviews/guest-reviews?view=due');
 const mine = (due.json?.data ?? []).filter(s => s.reservationId.endsWith(tag));
 const ids = mine.map(s => s.reservationId);
@@ -155,7 +132,6 @@ check('form checks stars, text, recommend and tags', bad.status === 422 && ['cle
 const notAirbnb = await call('POST', '/api/reviews/guest-reviews', { reservationId: RB, cleanliness: 5, communication: 5, respect_house_rules: 5, publicReview: 'x', recommend: true });
 check('Booking.com stays cannot be reviewed', notAirbnb.status === 422 && notAirbnb.json?.error?.code === 'NOT_AIRBNB', notAirbnb.text);
 
-/* 4. Send, fail, retry. */
 mock.guestFails = 1;
 const sent1 = await call('POST', '/api/reviews/guest-reviews', { reservationId: R2, cleanliness: 5, communication: 4, respect_house_rules: 5, publicReview: `Great guest ${tag}`, privateNote: 'Thanks', recommend: true, tags: ['host_review_guest_positive_neat_and_tidy'] });
 check('a refused send is saved and says not sent', sent1.status === 200 && sent1.json?.send?.state === 'failed' && sent1.json?.stay?.review?.state === 'failed', sent1.text.slice(0, 300));
@@ -168,7 +144,6 @@ const again = await call('POST', '/api/reviews/guest-reviews', { reservationId: 
 check('a sent review cannot be sent twice', again.status === 409, again.text);
 const audits = await db(`SELECT action FROM audit_log WHERE entity_id = $1 AND action LIKE 'guest_review.%'`, sent1.json?.stay?.review?.id);
 check('send recorded in the audit log', audits.some(a => a.action === 'guest_review.sent'), JSON.stringify(audits));
-// No guest review in Channex yet (stay a12 has none): waits as scheduled, goes once it appears.
 const wait = await call('POST', '/api/reviews/guest-reviews', { reservationId: R12, cleanliness: 4, communication: 4, respect_house_rules: 4, publicReview: 'Fine guest', recommend: true });
 check('with no Airbnb review to answer yet, it waits for Airbnb', wait.json?.send?.state === 'scheduled' && /Waiting for Airbnb/.test(wait.json?.stay?.review?.lastError ?? ''), wait.text.slice(0, 300));
 mock.reviews.push(rv(`cx-rv-a12-${tag}`, `cx-b-a12-${tag}`, { ota: 'AirBNB', overall_score: 10, content: 'ok', is_hidden: true }));
@@ -176,7 +151,6 @@ await sync();
 await call('POST', '/api/reviews/guest-reviews/run', {});
 check('the run sends it once Airbnb opened the review', (await db(`SELECT state FROM guest_reviews WHERE reservation_id = $1`, R12))[0]?.state === 'sent');
 
-/* 5. Bad guest: held to day 13, never reviewed by a rule. */
 const flag = await call('POST', '/api/reviews/guest-reviews/bad-guest', { reservationId: R5, badGuest: true, note: 'Party' });
 check('Bad guest marked', flag.json?.stay?.badGuest === true, flag.text.slice(0, 200));
 mock.reviews.push(rv(`cx-rv-a5-${tag}`, `cx-b-a5-${tag}`, { ota: 'AirBNB', overall_score: 4, content: 'meh', is_hidden: true }));
@@ -189,13 +163,11 @@ check('Bad guest review is held, not sent', held.json?.send?.state === 'schedule
 check('held to day 13 after checkout', Date.parse(sendAfter) === expected, `${sendAfter} vs ${new Date(expected).toISOString()}`);
 await call('POST', '/api/reviews/guest-reviews/run', {});
 check('the run does not send it before day 13', (await db(`SELECT state FROM guest_reviews WHERE reservation_id = $1`, R5))[0]?.state === 'scheduled' && mock.guestReviews.length === before);
-// Day 13 arrives (moved back in time here).
 await db(`UPDATE reservations SET check_out = $1, check_in = $2 WHERE id = $3`, day(-13), day(-15), R5);
 await db(`UPDATE guest_reviews SET send_after = $1 WHERE reservation_id = $2`, new Date(Date.now() - 60e3).toISOString(), R5);
 await call('POST', '/api/reviews/guest-reviews/run', {});
 check('on day 13 the run sends it', (await db(`SELECT state FROM guest_reviews WHERE reservation_id = $1`, R5))[0]?.state === 'sent');
 
-/* 6. Auto rules and templates. */
 const t1 = await call('POST', '/api/reviews/guest-templates', { title: `RA one ${tag}`, body: '{guest} was great at {unit}.' });
 const t2 = await call('POST', '/api/reviews/guest-templates', { title: `RA two ${tag}`, body: 'Lovely guest, {guest}!' });
 check('templates saved', t1.status === 201 && t2.status === 201, t1.text);
@@ -230,7 +202,6 @@ const usesAfter = (await db(`SELECT COALESCE(sum(use_count), 0)::int AS n FROM g
 check('templates are counted as used (two rule reviews)', usesAfter - usesBefore >= 2, `${usesBefore} -> ${usesAfter}`);
 await call('DELETE', `/api/reviews/guest-rules/${rule.json?.rule?.id}`);
 
-/* 7. Badge, owner portal, AI drafting off, permissions. */
 const badges = await call('GET', '/api/nav/badges');
 check('Reviews badge counts replies and guests to review', typeof badges.json?.reviews === 'number' && badges.json.reviews > 0, JSON.stringify(badges.json?.reviews));
 const ownerUser = (await db(`SELECT id, email, full_name FROM users WHERE id = $1`, owner?.user_id))[0];

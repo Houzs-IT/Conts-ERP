@@ -1,26 +1,8 @@
 import { Hono } from "hono";
 import type { Env } from "../types";
 
-// Companies list for the top-bar company switcher — Phase 0c of the
-// multi-company merge. Reads what companyContext (mounted on /api/*) already
-// resolved and stashed on the Hono context; NO DB read of its own. Any
-// authenticated user may call it — the switcher is a UI affordance, not a
-// gated admin surface, so no new permission verb is introduced.
-//
-// NO-OP property: pre-activation (companies master absent), companyContext
-// leaves the context vars undefined, so this returns { companies: [] } and the
-// front-end switcher stays hidden. Single-company Houzs is unchanged.
-//
-// DELIBERATELY UNCACHED (perf/hot-config-cache): the response is PER-USER
-// (filtered by the caller's user_companies grants) AND per-request (the
-// active company follows the X-Company-Id header) — so it may never enter a
-// shared cache — and the handler performs NO DB read of its own; its entire
-// latency is the auth + companyContext middleware, which a route-level cache
-// cannot skip. Nothing to win, a grant-leak class to lose.
-
 const app = new Hono<{ Bindings: Env }>();
 
-/** GET /api/companies — active companies + which one is active for this request. */
 app.get("/", (c) => {
   // Filter the switcher list to the companies this user is actually granted
   // (companyContext computes allowedCompanyIds; it fails OPEN to all companies

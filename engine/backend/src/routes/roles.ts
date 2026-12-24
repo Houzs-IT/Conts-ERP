@@ -9,11 +9,6 @@ import { eq, sql } from "drizzle-orm";
 
 const app = new Hono<{ Bindings: Env }>();
 
-/**
- * GET /api/roles/permissions
- * Returns the permission catalog so the frontend can render the
- * permission picker. Anyone with roles.read can see this.
- */
 app.get("/permissions", requirePermission("roles.read"), async (c) => {
   return c.json({ permissions: PERMISSIONS });
 });
@@ -41,7 +36,6 @@ app.get("/", requirePermissionOrSalesDirector("roles.read"), async (c) => {
       is_system: roles.is_system,
       scope_to_pic: roles.scope_to_pic,
       created_at: roles.created_at,
-      // Subquery for the member count keeps this single-round-trip.
       member_count: sql<number>`(SELECT COUNT(*) FROM ${users} WHERE ${users.role_id} = ${roles.id})`,
     })
     .from(roles)
@@ -53,10 +47,6 @@ app.get("/", requirePermissionOrSalesDirector("roles.read"), async (c) => {
       name: r.name,
       description: r.description,
       permissions: parsePermissions(r.permissions),
-      // The other half of the same answer. parsePermissions DISCARDS any stored
-      // key this build does not declare, so a role row can carry keys that
-      // decide nothing and the list looked identical to a clean one. Surfaced
-      // here because Team > Roles is the one place a human looks at a role.
       unknown_permissions: droppedPermissions(r.permissions),
       is_system: !!r.is_system,
       scope_to_pic: !!r.scope_to_pic,
@@ -66,11 +56,6 @@ app.get("/", requirePermissionOrSalesDirector("roles.read"), async (c) => {
   });
 });
 
-/**
- * POST /api/roles
- * Body: { name, description?, permissions: string[] }
- * Create a custom role.
- */
 app.post("/", requirePermission("roles.manage"), async (c) => {
   const body = await c.req.json<{
     name: string;
@@ -123,11 +108,6 @@ app.post("/", requirePermission("roles.manage"), async (c) => {
   });
 });
 
-/**
- * PATCH /api/roles/:id
- * Body: { name?, description?, permissions? }
- * Update a custom role. System roles' permissions are locked.
- */
 app.patch("/:id", requirePermission("roles.manage"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
   if (!id) return c.json({ error: "Invalid ID." }, 400);
@@ -183,10 +163,6 @@ app.patch("/:id", requirePermission("roles.manage"), async (c) => {
   return c.json({ ok: true });
 });
 
-/**
- * DELETE /api/roles/:id
- * Delete a custom role. Refuses if any user still holds it.
- */
 app.delete("/:id", requirePermission("roles.manage"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
   if (!id) return c.json({ error: "Invalid ID." }, 400);

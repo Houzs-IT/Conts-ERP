@@ -4,7 +4,7 @@ import { type Env, one, run, json, fail, audit, nowIso } from '../../../_lib/db'
 import { requireSession } from '../../../_lib/auth';
 import { hasPayroll, NOT_MIGRATED } from '../../../_lib/payroll';
 
-const MANAGE = ['management']; // everyone else needs Full on HR (functions/_lib/access.ts)
+const MANAGE = ['management'];
 const edit = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Pick a date.'),
   amountSen: z.int().min(1, 'Enter an amount.').max(10_000_000),
@@ -15,8 +15,6 @@ interface AdvanceRow { id: string; employee_id: string; advance_date: string; am
 const readAdvance = (env: Env, id: string): Promise<AdvanceRow | null> =>
   one<AdvanceRow>(env, 'SELECT id, employee_id, advance_date, amount_sen, note, status FROM employee_advances WHERE id = ?', id);
 
-/** GET /api/payroll/advances/:id — one advance as it stands (the AI Connector's "before" for a fix). The same access as
- *  fixing it. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

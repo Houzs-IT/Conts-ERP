@@ -30,12 +30,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   return json({ month, jobs, invoices });
 };
 
-/** POST /api/housekeeping/cleaning-invoices { taskIds, mode: combine | each, invoiceDate?, customerName?, phone?, address?, totalSen? }
- *  combine: the jobs picked on one invoice to the bill-to typed (chew, 27 Nov 2026: free to combine, the office decides);
- *    a total typed over what the jobs add up to (a package: jobs at RM 0) makes it one lump-sum line.
- *  each: every job on an invoice of its own, to its own client at its own amount.
- *  The engine issues and books each invoice at once; each job then keeps its invoice. The same jobs sent again answer
- *  with the invoice already made. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

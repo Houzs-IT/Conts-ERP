@@ -3,8 +3,6 @@ import { requireSession } from '../../_lib/auth';
 import { type Setting, forgetRules } from '../../_lib/access';
 import { loadDepartments, loadRuleBook, parseRuleChanges, permissionBody, ruleKeyLabel } from '../../_lib/accessRules';
 
-/** GET /api/users/access -> the department and position rules: every area and category, every department with its
- *  positions, and the stored rules. A key missing from `rules` means inherit (area) or not set (category). */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response;
@@ -26,7 +24,6 @@ export const onRequestPut: PagesFunction<Env> = async ({ request, env }) => {
   const changes = parsed.value;
 
   const [departments, book] = await Promise.all([loadDepartments(env), loadRuleBook(env)]);
-  // scopeId -> what to call it in the audit trail, and whether it is a management department (or one of its positions).
   const scopes = new Map<string, { name: string; fixed: boolean }>();
   for (const d of departments) {
     scopes.set(`department:${d.id}`, { name: d.name, fixed: d.kind === 'management' });

@@ -15,26 +15,22 @@ if (!url || !/127\.0\.0\.1|localhost/.test(url)) { console.error('DATABASE_URL m
 const env = { HYPERDRIVE: { connectionString: url }, DB_SEARCH_PATH: 'pos,public' };
 const { generateDrafts, missingSlips, onPayroll } = await import('../../functions/_lib/payroll.ts');
 const { listEmployees } = await import('../../functions/_lib/hr.ts');
-const USER = '11111111-1111-4111-8111-000000000002'; // the seeded management user
+const USER = '11111111-1111-4111-8111-000000000002';
 const sql = postgres(url, { max: 1, connection: { options: '-c search_path=pos,public' } });
 
 let fails = 0;
 const check = (name, ok, extra = '') => { if (!ok) fails++; console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${ok ? '' : ` :: ${extra}`}`); };
 
-// The month just ended, so generation covers a whole month.
 const now = new Date(Date.now() + 8 * 3600e3);
 const prev = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1)).toISOString().slice(0, 7);
-// Two extra in-house cleaners, so a cut-off run has people before the failing one whose slips must not be kept.
 const extra = ['Atomic Check One', 'Atomic Check Two'];
 for (const name of extra) await sql`insert into pos.cleaners (id, full_name, employment_type, is_active, created_at, updated_at) values (${crypto.randomUUID()}, ${name}, 'internal', 1, now()::text, now()::text)`;
-// A first clean run gives everyone an HR record (ensureEmployeeId), so the failing row can be picked by id.
 await sql`delete from pos.payslips where period = ${prev}`;
 await generateDrafts(env, prev, USER);
 const people = (await listEmployees(env)).filter((e) => onPayroll(e, prev));
 check(`there are people on ${prev}'s payroll to test with`, people.length >= 3, `${people.length}`);
 await sql`delete from pos.payslips where period = ${prev}`;
 
-// A slip write that fails part-way: the last person's row is refused. Before the fix, everyone before them kept a slip.
 const victim = people[people.length - 1];
 await sql.unsafe(`create or replace function pos.test_fail_victim() returns trigger language plpgsql as $$
   begin if new.employee_id = '${victim.id}' then raise exception 'test: payslip write cut off'; end if; return new; end $$`);

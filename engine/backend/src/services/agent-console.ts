@@ -1,23 +1,3 @@
-// ---------------------------------------------------------------------------
-// agent-console.ts — Agent Console runtime: run logging, family controls,
-// LLM budget guard, config-proposal framework, owner-feedback notebook.
-// Ported from HOOKKA (src/api/lib/agent-console.ts + agent-learning.ts
-// config_proposals parts + agent-feedback.ts; owner OK 2026-07-13).
-//
-// HOUZS ADAPTATIONS:
-//   * Tables come from migration 0091 (migrate-before-deploy) — HOOKKA's
-//     runtime self-apply ensure* pattern is intentionally NOT ported.
-//   * DB handle = env.DB (the d1-compat shim over postgres.js the whole
-//     public tree uses). Row reads stay dual-keyed (r.camelCase ??
-//     r.snake_case) exactly like HOOKKA / routes/announcements.ts.
-//   * kv_config → app_settings (Houzs's key/value JSON store). Schedule +
-//     budget live under app_settings['agents.schedule']; approved config
-//     proposals write into the rule's own app_settings key.
-//   * Families = DELIVERY / DOCUMENT / CS (the Houzs fleet), not HOOKKA's
-//     PRODUCTION-centric set.
-// ---------------------------------------------------------------------------
-
-/** Agent family ids used by agent_controls (plus the 'ALL' kill-switch row). */
 export type AgentFamily =
   | "DELIVERY"
   | "DOCUMENT"
@@ -39,35 +19,12 @@ export const AGENT_FAMILIES: AgentFamily[] = [
   "SI",
 ];
 
-// ── MYT calendar buckets ─────────────────────────────────────────────────────
-//
-// agent_runs.started_at is UTC ISO text, but every window the owner reasons
-// about is a MALAYSIAN calendar bucket: the daily run cap, the monthly LLM
-// budget. Slicing the stored string (substr(started_at, 1, 10)) buckets by UTC,
-// which disagrees with MYT for the 8 hours from 16:00 UTC — and the fleet's own
-// first-run hours sit inside that gap (PMS 07:00, DELIVERY 07:30 MYT = 23:00 /
-// 23:30 UTC the day before). A UTC-sliced bucket compared against a MYT date
-// therefore misses those runs entirely.
-//
-// So a bucket is expressed as the UTC instant RANGE it covers, computed here
-// and bound as ISO text: `started_at >= start AND started_at < end`. That is a
-// plain lexicographic compare over fixed-width ISO-8601 UTC (what the reaper
-// cutoff relies on), needs no ::timestamptz cast, and still rides
-// idx_agent_runs_agent (agent, started_at DESC). Half-open so the rollover
-// instant belongs to exactly one bucket — never both, never neither.
-//
-// Never datetime('now', ...) for any of this: d1-compat rewrites it to
-// to_char(..., 'YYYY-MM-DD HH24:MI:SS'), whose space where the 'T' belongs
-// cannot be compared against an ISO string.
+export const MYT_OFFSET_MS = 8 * 60 * 60 * 1000;
 
-export const MYT_OFFSET_MS = 8 * 60 * 60 * 1000; // MYT = UTC+8, no DST
-
-/** The MYT calendar date (YYYY-MM-DD) at an instant. */
 export function mytDate(now: Date = new Date()): string {
   return new Date(now.getTime() + MYT_OFFSET_MS).toISOString().slice(0, 10);
 }
 
-/** The MYT calendar month (YYYY-MM) at an instant. */
 export function mytMonth(now: Date = new Date()): string {
   return new Date(now.getTime() + MYT_OFFSET_MS).toISOString().slice(0, 7);
 }
@@ -77,10 +34,8 @@ export interface UtcRange {
   endIso: string;
 }
 
-/** The UTC instant range [start, end) covering one MYT day ('YYYY-MM-DD'). */
 export function mytDayRangeUtc(dateMyt: string): UtcRange {
   const [y, m, d] = dateMyt.split("-").map(Number);
-  // Date.UTC rolls day/month/year over for us, so d + 1 is safe on any date.
   const startMs = Date.UTC(y, m - 1, d) - MYT_OFFSET_MS;
   const endMs = Date.UTC(y, m - 1, d + 1) - MYT_OFFSET_MS;
   return {
@@ -89,33 +44,21 @@ export function mytDayRangeUtc(dateMyt: string): UtcRange {
   };
 }
 
-/** The UTC instant range [start, end) covering one MYT month ('YYYY-MM'). */
 export function mytMonthRangeUtc(monthMyt: string): UtcRange {
   const [y, m] = monthMyt.split("-").map(Number);
   const startMs = Date.UTC(y, m - 1, 1) - MYT_OFFSET_MS;
-  const endMs = Date.UTC(y, m, 1) - MYT_OFFSET_MS; // month index m = the next month
+  const endMs = Date.UTC(y, m, 1) - MYT_OFFSET_MS;
   return {
     startIso: new Date(startMs).toISOString(),
     endIso: new Date(endMs).toISOString(),
   };
 }
 
-// ── Run logging ──────────────────────────────────────────────────────────────
-
 export interface AgentRunHandle {
-  /** Accumulate Anthropic token usage (call once per API response). */
   addTokens(tokensIn: number, tokensOut: number): void;
-  /** Human-readable one-liner shown on the console ("sent 2 · failed 0"). */
   setSummary(summary: string): void;
 }
 
-/**
- * Wrap ONE agent execution: inserts a 'running' agent_runs row, runs `fn`,
- * then finalises the row as ok/error. The wrapped function's result (or
- * throw) passes straight through — logging never changes behaviour. Token
- * usage is whatever the fn reported via the handle (0 when the run made no
- * LLM call — a pure engine run).
- */
 export async function recordAgentRun<T>(
   db: D1Database,
   agent: string,
@@ -143,7 +86,6 @@ export async function recordAgentRun<T>(
       .bind(id, agent, startedAt)
       .run();
   } catch (e) {
-    // Logging must never block the actual work — run the fn unlogged.
     console.warn(`[agent-runs] failed to open run for ${agent}:`, e);
     return fn(handle);
   }
@@ -151,8 +93,6 @@ export async function recordAgentRun<T>(
     const result = await fn(handle);
     await db
       .prepare(
-        // error = NULL: a run the reaper called stale can still finish (see
-        // reapStaleAgentRuns) — its own verdict wins, message and all.
         `UPDATE agent_runs
             SET finished_at = ?, status = 'ok', summary = ?, tokens_in = ?, tokens_out = ?,
                 error = NULL
@@ -181,53 +121,11 @@ export async function recordAgentRun<T>(
   }
 }
 
-// ── Stale-run reaper ─────────────────────────────────────────────────────────
-//
-// recordAgentRun closes its row from a catch — so anything that kills the
-// isolate outright (the platform's CPU/subrequest ceiling, an eviction, a
-// deploy landing mid-beat) never reaches it and strands the row at 'running'.
-// That row then lies twice: the console shows a run that never ends, and
-// taskStats counts every non-'error' row toward runsToday, so ONE killed run
-// silently burns a daily slot until MYT midnight rolls the date. PMS runs
-// once a day — one killed run means PMS does not run again that day.
-
-/**
- * How long a run may sit 'running' before it is presumed killed.
- *
- * 15 min, and the margin is deliberate. Nothing in the fleet bounds a run in
- * code — there is no AbortSignal anywhere in the agents or in agent-brain, so
- * the real ceiling is the platform's own scheduled-invocation limit, far below
- * this. A live run is DB reads plus at most three brain calls capped at 700
- * tokens: seconds, not minutes. The window also sits under both scheduling
- * clocks that matter — HARD_MIN_GAP_HOURS (1h), so a freed slot is usable on
- * the very next beat, and the 30-min heartbeat, so any row a later beat still
- * finds 'running' belongs to an invocation that ended long ago.
- */
 const STALE_RUN_MINUTES = 15;
 
 const STALE_RUN_ERROR =
   "This run stopped before it finished, so it was marked failed and the agent can run again.";
 
-/**
- * Close runs abandoned mid-flight, freeing the daily slot they were holding.
- * Returns how many rows were reaped. Fail-soft — a reaper error must never
- * stop the beat.
- *
- * The cutoff is computed here and bound as text, NEVER datetime('now', ...):
- * started_at is a TEXT column holding new Date().toISOString()
- * ('2026-07-16T03:12:45.123Z'), while d1-compat rewrites datetime('now') to
- * to_char(..., 'YYYY-MM-DD HH24:MI:SS'). The space where the 'T' belongs sorts
- * above every same-day row and below every older one, which would reap nothing
- * today and everything from yesterday. Bound ISO text compares
- * lexicographically, same as the MYT bucket ranges above.
- *
- * This is an ELAPSED-TIME cutoff, not a calendar bucket — an instant minus 15
- * minutes — so MYT never enters into it.
- *
- * The UPDATE is guarded by status = 'running' rather than read-then-write, so
- * overlapping heartbeats cannot double-reap, and a run that finishes mid-reap
- * keeps its own verdict.
- */
 export async function reapStaleAgentRuns(
   db: D1Database,
   now: Date = new Date(),
@@ -257,8 +155,6 @@ export async function reapStaleAgentRuns(
   }
 }
 
-// ── Pause / kill-switch checks ───────────────────────────────────────────────
-
 interface ControlRow {
   agent: string;
   paused: number | string | null;
@@ -266,25 +162,15 @@ interface ControlRow {
   stage?: number | string | null;
   max_stage?: number | string | null;
   updated_at?: string | null;
-  // Defensive dual-key (HOOKKA read-gotcha; harmless when the driver returns
-  // snake_case as-is, which Houzs's pg.ts does).
   autoApprove?: number | string | null;
   maxStage?: number | string | null;
   updatedAt?: string | null;
 }
 
-/** The stored autonomy dial position (mig 0199): 1 propose-only / 2 auto-tune +
- *  self-approve reversible actions within policy / 3 full-auto. Same values as
- *  governance's AutonomyStage. */
 type Stage = 1 | 2 | 3;
 const clampStage = (n: number, dflt: Stage): Stage =>
   Number.isFinite(n) && n >= 1 && n <= 3 ? (Math.round(n) as Stage) : dflt;
 
-/**
- * True when the agent family OR the global 'ALL' row is paused. Fails OPEN
- * (returns false) on any DB error so a broken controls table can never
- * silence the agents.
- */
 export async function isAgentPaused(
   db: D1Database,
   family: AgentFamily,
@@ -313,18 +199,10 @@ export async function isAutoApproveOn(
   db: D1Database,
   family: AgentFamily,
 ): Promise<boolean> {
-  // Back-compat shim over the stored stage: auto-approve == stage >= 2, after the
-  // pause short-circuit. Callers (agent-scheduler, agents/index) are unchanged.
   if (await isAgentPaused(db, family)) return false;
   return (await effectiveStage(db, family)) >= 2;
 }
 
-/**
- * The stored autonomy stage for a family, clamped to its per-family ceiling
- * (max_stage). Fails CLOSED to Stage 1 (propose-only) on any error or missing
- * row — autonomy must never rise by accident (same posture as isAutoApproveOn).
- * The ceiling is written only by migration, so the dial can never exceed it.
- */
 export async function effectiveStage(db: D1Database, family: AgentFamily): Promise<Stage> {
   try {
     const r = await db
@@ -340,7 +218,6 @@ export async function effectiveStage(db: D1Database, family: AgentFamily): Promi
   }
 }
 
-/** True when the global kill switch (agent='ALL') is on. */
 export async function isKillSwitchOn(db: D1Database): Promise<boolean> {
   try {
     const r = await db
@@ -356,9 +233,7 @@ export interface AgentControlState {
   agent: string;
   paused: boolean;
   autoApprove: boolean;
-  /** Stored autonomy dial 1/2/3 (mig 0199). */
   stage: number;
-  /** Per-family ceiling — the dial cannot exceed it (migration-set only). */
   maxStage: number;
   updatedAt: string | null;
 }
@@ -377,10 +252,6 @@ export async function listAgentControls(
   }));
 }
 
-/** Upsert one control row (only the provided flags change). The autonomy dial is
- *  `stage` (1/2/3); `autoApprove` is the legacy flag, kept in lockstep with
- *  stage>=2. The per-family ceiling (max_stage) is migration-set only and is
- *  never raised here — a requested stage above it is clamped down. */
 export async function setAgentControl(
   db: D1Database,
   agent: AgentFamily | "ALL",
@@ -394,8 +265,6 @@ export async function setAgentControl(
   const paused =
     patch.paused ?? (existing ? Number(existing.paused) === 1 : false);
   const ceil = clampStage(Number(existing?.max_stage ?? existing?.maxStage), 2);
-  // Resolve the target stage: an explicit stage wins; else legacy autoApprove
-  // maps (on->2, off->1); else keep the stored stage. Then clamp to the ceiling.
   const prevStage = existing ? clampStage(Number(existing.stage), 1) : 1;
   let stage: number;
   if (patch.stage != null) stage = patch.stage;
@@ -417,24 +286,14 @@ export async function setAgentControl(
     .run();
 }
 
-// ── LLM spend monitor + per-agent monthly budget limit ───────────────────────
-//
-// Each agent FAMILY gets a hard monthly LLM budget of RM 150
-// (app_settings['agents.schedule'].llmMonthlyBudgetMyr, bounded 10..10000)
-// and talks freely until it's spent. At the limit only that family's AI
-// paragraphs stop; every deterministic engine keeps running untouched.
-// Token usage comes from agent_runs (recordAgentRun writes it on every run).
-
-/** Claude Sonnet list prices — for the console's ESTIMATE only. */
 const USD_PER_MTOK_IN = 3;
 const USD_PER_MTOK_OUT = 15;
 export const USD_TO_MYR_EST = 4.7;
 
-const DEFAULT_LLM_MONTHLY_BUDGET_MYR = 150; // per agent family, per month
+const DEFAULT_LLM_MONTHLY_BUDGET_MYR = 150;
 const MIN_LLM_BUDGET_MYR = 10;
 const MAX_LLM_BUDGET_MYR = 10_000;
 
-/** app_settings key holding the agent schedule + budget overrides (JSON). */
 export const AGENT_SCHEDULE_SETTING_KEY = "agents.schedule";
 
 function estMyr(tokensIn: number, tokensOut: number): number {
@@ -443,7 +302,6 @@ function estMyr(tokensIn: number, tokensOut: number): number {
   return Math.round(usd * USD_TO_MYR_EST * 100) / 100;
 }
 
-/** agent_runs task id → agent family (budget is per FAMILY). */
 export function taskFamily(task: string): AgentFamily | "OTHER" {
   const t = task.toLowerCase();
   if (t.startsWith("delivery")) return "DELIVERY";
@@ -457,7 +315,6 @@ export function taskFamily(task: string): AgentFamily | "OTHER" {
   return "OTHER";
 }
 
-/** Read + JSON-parse one app_settings value; null on any failure. */
 export async function readAgentSetting<T>(
   db: D1Database,
   key: string,
@@ -482,7 +339,6 @@ export interface LlmFamilyUsage {
   estCostMyr: number;
   budgetMyr: number;
   pctOfBudget: number;
-  /** False once this family has spent its month budget. */
   allowed: boolean;
 }
 
@@ -492,17 +348,11 @@ export interface LlmMonthUsage {
   tokensOut: number;
   estCostUsd: number;
   estCostMyr: number;
-  /** The per-agent monthly limit (RM). */
   budgetMyrPerAgent: number;
   byFamily: LlmFamilyUsage[];
 }
 
 export async function monthLlmUsage(db: D1Database): Promise<LlmMonthUsage> {
-  // MYT month, not UTC. Both sides of the old comparison were UTC, so it never
-  // misfired — but a UTC month ends at 08:00 MYT on the 1st, and the only runs
-  // that spend tokens (firstOfDay) fire at 07:00-07:30 MYT. That charged the
-  // 1st's briefs to the month just gone: if it was spent, the family opened the
-  // new month with no AI at all.
   const month = mytMonth();
   const { startIso, endIso } = mytMonthRangeUtc(month);
 
@@ -620,14 +470,10 @@ export async function llmKeyIfBudgetAllows(
 // autonomy can never write a value a human approve couldn't.
 
 export interface ConfigParamRule {
-  /** param_key matcher, e.g. /^delivery\.transitDays\.([A-Z]{2,3})$/ */
   pattern: RegExp;
-  /** Numeric bounds (inclusive). Out-of-bounds values are REJECTED, never clamped. */
   min: number;
   max: number;
-  /** app_settings key the approved value lands in (JSON object). */
   settingKey: string;
-  /** JSON path inside that setting's object; regex capture groups available. */
   path: (m: RegExpExecArray) => string[];
 }
 
@@ -640,7 +486,6 @@ export interface ConfigParamRule {
  *     settingKey: "agents.delivery", path: (m) => ["transitDaysByState", m[1]] },
  */
 export const CONFIG_PROPOSAL_RULES: ConfigParamRule[] = [
-  // Empty until the Delivery / Document engines register their tunables.
 ];
 
 function matchConfigRule(
@@ -653,11 +498,6 @@ function matchConfigRule(
   return null;
 }
 
-/**
- * Validate + write ONE config-proposal value into app_settings. Shared by the
- * manual console approve route AND the full-auto path. Returns true when a
- * value was written, false when the key/value is not approvable.
- */
 export async function applyConfigProposalValue(
   db: D1Database,
   paramKey: string,
@@ -738,11 +578,6 @@ export function projectConfigProposal(r: ConfigProposalRawRow): ConfigProposal {
   };
 }
 
-/**
- * Write ONE PENDING config proposal, skipping when the same param already has
- * a PENDING row (learners run daily — they must never stack duplicates).
- * Returns true when a row was created.
- */
 export async function createConfigProposal(
   db: D1Database,
   p: {
@@ -811,18 +646,10 @@ export async function countPendingConfigProposals(
   }
 }
 
-/** Each family owns its param namespace (prefix of param_key). */
 export function familyParamPrefix(family: AgentFamily): string {
   return `${family.toLowerCase()}.`;
 }
 
-/**
- * FULL-AUTO path: with an agent's auto-approve gate ON, it applies its OWN
- * parameter proposals (decided_by='AGENT_AUTO') — bounded by the SAME
- * whitelist/limits as a manual approval, every change stamped in
- * config_proposals so it stays fully visible and reversible. Returns the
- * number of parameters applied.
- */
 export async function autoApplyConfigProposals(
   db: D1Database,
   family: AgentFamily,
@@ -852,17 +679,6 @@ export async function autoApplyConfigProposals(
   }
   return applied;
 }
-
-// ── Agent feedback (owner teachings notebook) ────────────────────────────────
-//
-// One row per standing instruction the owner gave an agent. ACTIVE rows are
-// injected into that agent's LLM brain calls as owner instructions the model
-// must respect, and surfaced on the console. Retiring an instruction stops
-// the injection — nothing is hard-deleted.
-//
-// Scope note: this teaches the agent's JUDGMENT layer (what to emphasise,
-// what to avoid, house rules). Corrections to the MATH go through config
-// proposals so the deterministic engines stay deterministic.
 
 export interface AgentFeedbackRow {
   id: string;
@@ -937,11 +753,6 @@ export async function listAgentFeedback(
   }));
 }
 
-/**
- * The ACTIVE instructions for one agent as plain strings — best-effort
- * (a broken notebook must never sink a brief), newest first, capped so the
- * prompt stays lean.
- */
 export async function activeInstructions(
   db: D1Database,
   agent: string,

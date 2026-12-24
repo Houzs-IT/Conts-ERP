@@ -1,25 +1,3 @@
-// Delivery Order — A4 on the shared Conts letterhead (owner, 24 Oct 2026; before
-// that the Houzs dot-matrix template of 2026-09-08, and Theme C before that).
-//
-// The DO is drawn by jsPDF, so "does it match the design" is not something a
-// test can assert. What IS worth pinning are the properties that make the sheet
-// USABLE, each of which has already broken once in this file's history:
-//
-//   · the letterhead's two columns must not overlap (2990's long address ran
-//     under the date on a real prod DO);
-//   · the sheet is black on white on an A4 page, the letterhead is the one every
-//     Conts document prints (lib/renovation/renovation-doc-theme.ts), and the
-//     body below it stays one face at 9pt or more;
-//   · the TOTAL label must not wrap ("TOT / AL" — caught in review, because the
-//     row-number column is 5% wide and the label was dropped into it);
-//   · a DO that spills onto a second page must repeat the column header, close
-//     with exactly one signature block, and number its own pages — the combined
-//     batch export puts several DOs in one file, so "page 1 of 1" is per
-//     document, not per file.
-//
-// Everything is measured off the DRAWN output (doc.text / doc.rect /
-// doc.roundedRect), never off the options object: a style rename would keep an
-// options-level test green while the sheet changed.
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import {
@@ -31,8 +9,6 @@ import {
 
 type JsPdf = import('jspdf').jsPDF;
 
-/* The real 2990 letterhead — long enough that its address reaches the right
-   margin, which is what made the two header columns collide. */
 const BRANDING_2990 = {
   ...DEFAULT_BRANDING,
   companyName: '2990 HOME SDN. BHD.',
@@ -44,9 +20,6 @@ const BRANDING_2990 = {
   logoR2Key: '',
 };
 
-/* A logo is not incidental to the collision — it is the cause: the letterhead
-   text starts ~33mm in when one is present. 1x1 PNG; only the declared
-   dimensions feed the layout. */
 const LOGO: BrandingLogo = {
   key: 'test-logo',
   dataUrl:
@@ -60,8 +33,6 @@ const LOGO: BrandingLogo = {
 const HEADER = {
   do_number: '2990-DO-2608-006',
   status: 'dispatched',
-  // Null by default; the one-page test sets it so the "SCAN AT EACH STEP" QR is
-  // part of the letterhead height, as it is on a real DO.
   scanToken: null as string | null,
   do_date: '2026-08-06',
   so_doc_no: '2990-SO-2606-015',
@@ -71,9 +42,6 @@ const HEADER = {
   dispatched_at: null,
   signed_at: null,
   delivered_at: null,
-  // Annotated rather than inferred: the tests below build variants that DO
-  // carry a driver / note / customer reference, and an inferred `null` would
-  // make every one of those a type error rather than a case.
   driver_name: null as string | null,
   vehicle: null as string | null,
   address1: '50, Jalan Elitis Suria, Valencia',
@@ -103,8 +71,6 @@ type Span = { text: string; left: number; right: number; y: number; page: number
 type Fill = { rgb: [number, number, number]; y: number };
 type Rgb = [number, number, number];
 
-/** jsPDF's colour setters take (grey), (r, g, b) or ('#rrggbb'); autoTable
- *  applies styles through the same setters. Normalised so a test can compare. */
 function rgbOf(args: unknown[]): Rgb {
   if (args.length >= 3) return [Number(args[0]), Number(args[1]), Number(args[2])];
   const a = args[0];
@@ -115,11 +81,6 @@ function rgbOf(args: unknown[]): Rgb {
   throw new Error(`unrecognised colour ${JSON.stringify(args)}`);
 }
 
-/** Text spans with the horizontal extent they occupied, plus every filled
- *  rectangle and the colour it was painted with, plus every ink, face and size
- *  the document was ever set to. Widths and colours are read INSIDE the spies,
- *  while the font / fill state that produced them is still in effect — reading
- *  afterwards would report whatever was set last. */
 function capture(doc: JsPdf): {
   spans: Span[];
   fills: Fill[];
@@ -158,8 +119,6 @@ function capture(doc: JsPdf): {
   }) as typeof doc.setFontSize);
 
   const record = (style: unknown, y: unknown) => {
-    // jsPDF paints on 'F' / 'FD' / 'DF'; 'S' (or nothing) only strokes, so the
-    // rules and the signature lines are correctly ignored.
     if (typeof style === 'string' && /f/i.test(style) && typeof y === 'number') {
       fills.push({ rgb: [...fill] as [number, number, number], y });
     }
@@ -215,7 +174,6 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/* The letterhead's contact line ("PHONE : ... // EMAIL : ..."): the customer-service desk, else the headline contacts. */
 const isContact = (s: { text: string }) => /^(PHONE|EMAIL) : /.test(s.text);
 
 describe('Delivery Order template', () => {
@@ -223,7 +181,6 @@ describe('Delivery Order template', () => {
     setBrandingCache({ ...BRANDING_2990 }, '2990');
     const { spans } = await renderDo([itemAt(1)], { ...HEADER, scanToken: 'a'.repeat(64) });
 
-    // The title top right; the number and issue date under it, the scan code beside them.
     const title = spans.find((s) => s.text === 'DELIVERY ORDER');
     expect(title).toBeDefined();
     const meta = spans.filter((s) => [`No. : ${HEADER.do_number}`, 'Issued: 06/08/2026'].includes(s.text));
@@ -233,40 +190,23 @@ describe('Delivery Order template', () => {
     for (const m of meta) expect(m.y).toBeGreaterThan(title!.y);
     expect(qr!.y).toBeGreaterThan(Math.max(...meta.map((s) => s.y)));
 
-    // The company block: on the left, under the logo, clear of the scan code.
     const company = spans.filter((s) => s.left < 20 && s.y > 20 && s.y < qr!.y + 8 && s.text.trim() !== '');
     expect(company.length).toBeGreaterThan(2);
     expect(Math.max(...company.map((s) => s.right))).toBeLessThan(qr!.left);
   });
 
   test('the customer account code is not printed on the customer copy', async () => {
-    /* Owner 2026-09-21: debtor_code is an internal account number and no longer
-       rides beside the customer name on the copy the customer receives. The
-       field is still carried on the header for search / dedup, so a value is
-       supplied here to prove it is DROPPED, not merely missing from the fixture. */
     const { spans } = await renderDo([itemAt(1)], { ...HEADER, debtor_code: 'C-01427' });
     expect(spans.some((s) => s.text.startsWith('Customer :'))).toBe(true);
     expect(spans.some((s) => s.text === 'C-01427')).toBe(false);
     expect(spans.some((s) => s.text === HEADER.debtor_code)).toBe(false);
   });
 
-  /* Black ink only, kept from the dot-matrix build (owner 2026-09-08, when the
-     sheet went through an Epson LQ-310 onto 2-ply continuous paper): it reads
-     the same on any printer and photocopies cleanly. Every one of these
-     is measured off the DRAWN output: autoTable applies its cell styles through
-     the same setters, so its cells are in the population too. */
   test('the sheet is black on white: no fill of any colour, every ink pure black', async () => {
-    /* A pale fill — the old paper panel, the brass doc-number pill, the teal
-       status pill, the rounded header band — has no grey ribbon to print with:
-       the driver dithers it into a field of dots UNDER the text. Grey text
-       dithers the same way, and the second carbonless ply gets a fainter copy.
-       So: NO fills at all (the QR's white backing and black modules are the
-       only exception, and this fixture carries no scan token), and every
-       setTextColor call is [0, 0, 0]. */
     setBrandingCache({ ...BRANDING_2990 }, '2990');
     const { fills, inks, spans } = await renderDo([itemAt(1), itemAt(2), itemAt(3)]);
 
-    expect(spans.length).toBeGreaterThan(20); // the spies are live
+    expect(spans.length).toBeGreaterThan(20);
     expect(fills).toEqual([]);
     expect(inks.length).toBeGreaterThan(0);
     const notBlack = inks.filter((rgb) => rgb.some((c) => c !== 0));
@@ -274,9 +214,6 @@ describe('Delivery Order template', () => {
   });
 
   test('below the letterhead, one face and nothing under the 9pt floor', async () => {
-    /* The letterhead is the shared one: a serif title and its small company block. Everything else on the sheet keeps
-       the DO's own scale, one sans face (the one ensurePdfCjkFont redirects onto the CJK subset), nothing under
-       DO_SIZE.min. */
     const { DO_SIZE, SANS } = await import('./delivery-order-theme');
     const { DOC_THEME } = await import('../../../lib/renovation/renovation-doc-theme');
     setBrandingCache({ ...BRANDING_2990, csPhone: '+60 11-1110 8855', csEmail: 'ops@2990shome.com' }, '2990');
@@ -291,8 +228,6 @@ describe('Delivery Order template', () => {
   });
 
   test('the page is A4', async () => {
-    /* Conts prints DOs on a normal A4 printer (owner, 24 Oct 2026). The footer sits inside the bottom padding of
-       THIS page. */
     const { doc, spans } = await renderDo([itemAt(1)]);
     const size = doc.internal.pageSize;
     expect(size.getWidth()).toBeCloseTo(210, 0);
@@ -307,7 +242,6 @@ describe('Delivery Order template', () => {
     setBrandingCache({ ...BRANDING_2990 }, '2990');
     const { spans } = await renderDo([itemAt(1), itemAt(2)]);
     expect(spans.some((s) => s.text === 'TOTAL')).toBe(true);
-    // The wrap this replaced.
     expect(spans.some((s) => s.text === 'TOT' || s.text === 'AL')).toBe(false);
   });
 
@@ -317,8 +251,6 @@ describe('Delivery Order template', () => {
     expect(spans.some((s) => s.text === '01')).toBe(true);
     expect(spans.some((s) => s.text === '09')).toBe(true);
     expect(spans.some((s) => s.text === '11')).toBe(true);
-    // The unpadded forms never appear in the rail. (They DO appear as Qty
-    // values, so this checks the rail's own column, not the whole page.)
     const railX = spans.find((s) => s.text === '01')!.left;
     expect(spans.some((s) => Math.abs(s.left - railX) < 0.5 && /^\d$/.test(s.text))).toBe(false);
   });
@@ -328,17 +260,11 @@ describe('Delivery Order template', () => {
     const { doc, spans } = await renderDo(Array.from({ length: 30 }, (_, i) => itemAt(i + 1)));
     expect(doc.getNumberOfPages()).toBeGreaterThan(1);
 
-    // The header band is redrawn on every page the table reaches — a second
-    // sheet of unlabelled numbers is not a delivery note. (The closing block
-    // can take a page of its own when the rows run to the bottom of the last
-    // sheet; that page carries no rows, so it needs no header.)
-    /* Conts prints no Item Code column (owner, 17 Nov 2026): the header is found by DESCRIPTION, a row by its description. */
     const headerPages = new Set(spans.filter((s) => s.text === 'DESCRIPTION').map((s) => s.page));
     const rowPages = new Set(spans.filter((s) => s.text.startsWith('SOFA XAMMAR ')).map((s) => s.page));
     expect(rowPages.size).toBeGreaterThan(1);
     for (const page of rowPages) expect(headerPages.has(page)).toBe(true);
 
-    // Exactly one signature block, on the last page.
     const signatures = spans.filter((s) => s.text === 'Customer Acknowledged Receipt');
     expect(signatures).toHaveLength(1);
     expect(signatures[0]!.page).toBe(doc.getNumberOfPages());
@@ -351,9 +277,6 @@ describe('Delivery Order template', () => {
   });
 
   test('a combined export numbers each DO from 1, not from the file', async () => {
-    /* The batch "Export PDF" puts several DOs in one file. The page counter is
-       scoped to the DO, so the customer reading sheet 2 of a 2-page DO is not
-       told it is "page 4 of 6" of someone else's bundle. */
     setBrandingCache({ ...BRANDING_2990 }, '2990');
     const [{ jsPDF }, { default: autoTable }, { renderDeliveryOrderInto }] = await Promise.all([
       import('jspdf'),
@@ -378,9 +301,6 @@ describe('Delivery Order template', () => {
   });
 
   test('Houzs splits SO No from the customer Ref No.; 2990 keeps one SO Ref', async () => {
-    /* Owner 2026-08-07. The customer reference resolves po_doc_no →
-       customer_so_no → ref, the same order the DO detail page uses, so the sheet
-       and the screen never name a different one. */
     const withRefs = {
       ...HEADER,
       po_doc_no: 'CUST-PO-8891',
@@ -399,7 +319,6 @@ describe('Delivery Order template', () => {
     const two990 = await renderDo([itemAt(1)], withRefs as typeof HEADER);
     expect(two990.spans.some((s) => s.text === 'SO Ref')).toBe(true);
     expect(two990.spans.some((s) => s.text === 'Ref No.')).toBe(false);
-    // 2990's sheet must not leak the customer reference into the details block.
     expect(two990.spans.some((s) => s.text === 'CUST-PO-8891')).toBe(false);
   });
 
@@ -419,11 +338,6 @@ describe('Delivery Order template', () => {
   });
 
   test('driver, vehicle and the delivery note print when the record has them', async () => {
-    /* Driver, vehicle and the note were dropped by the handoff's block and put
-       back on the owner's call (2026-08-07): the driver's sheet is exactly where
-       they are needed. The customer code was on that list too until the owner had
-       it removed (2026-09-21) — an internal account number off the customer copy
-       — so it is asserted ABSENT below. */
     setBrandingCache({ ...BRANDING_2990 }, '2990');
     const { spans } = await renderDo(
       [itemAt(1)],
@@ -444,8 +358,6 @@ describe('Delivery Order template', () => {
   });
 
   test('an unassigned run prints no dashed Driver / Vehicle rows', async () => {
-    // A dash against "Driver" tells the reader nothing and costs a line on a
-    // sheet whose whole job is to be scanned in a warehouse doorway.
     setBrandingCache({ ...BRANDING_2990 }, '2990');
     const { spans } = await renderDo([itemAt(1)]);
     expect(spans.some((s) => s.text === 'Driver')).toBe(false);
@@ -454,9 +366,6 @@ describe('Delivery Order template', () => {
   });
 
   test('the Salesperson row prints in DELIVERY DETAILS only when the record carries one', async () => {
-    /* Owner 2026-09-21: the delivery-details block gains "who sold it". The PDF
-       cannot run the staff lookup, so the caller passes the resolved name; the
-       row is omitted (not dashed) when absent, the Driver / Vehicle rule. */
     setBrandingCache({ ...BRANDING_2990 }, '2990');
     const withRep = await renderDo([itemAt(1)], { ...HEADER, salesperson: 'Wei Siang' } as typeof HEADER);
     expect(withRep.spans.some((s) => s.text === 'Salesperson')).toBe(true);
@@ -467,9 +376,6 @@ describe('Delivery Order template', () => {
   });
 
   test('the DELIVERY DETAILS block does not print a Status row', async () => {
-    /* Owner 2026-09-21: the customer's copy states what is delivered, not the
-       order's workflow state. HEADER.status is 'dispatched', so a value exists
-       to prove the row is dropped, not merely blank. */
     setBrandingCache({ ...BRANDING_2990 }, '2990');
     const { spans } = await renderDo([itemAt(1)]);
     expect(spans.some((s) => s.text === 'Status')).toBe(false);
@@ -477,14 +383,6 @@ describe('Delivery Order template', () => {
   });
 
   test('a DO whose table runs into the lower third closes on ONE page', async () => {
-    /* Owner 2026-09-21: real Houzs DOs (e.g. HC-DO-2609-167) spilled a near-empty
-       second sheet because the closing block reserved ~26mm of blank above
-       the signature rule. The reserve is now ~12mm (the rule is still struck at a
-       fixed baseline, so a short DO's signing space is unchanged), plus a little
-       vertical tightening, so a DO whose table runs into the lower third keeps
-       its signature on the SAME page. This mix ends well past the OLD threshold.
-       Uses Houzs branding (a normal-length letterhead) so the case mirrors the
-       real HC-DO-2609-167; 2990's very long address is its own taller letterhead. */
     setBrandingCache(
       {
         ...DEFAULT_BRANDING,
@@ -509,16 +407,11 @@ describe('Delivery Order template', () => {
       tall(4, '5FT', '152X190CM'),
       short(5, 'NTYR-MEMORY FOAM CONTOUR PILLOW'),
       short(6, 'MATTRESS PROTECTOR TENCEL (KING)'),
-      /* Without the Item Code column (Conts, 17 Nov 2026) rows are shorter: three more lines reach the same band. */
       short(7, 'BOLSTER TENCEL (KING)'),
       short(8, 'FITTED SHEET TENCEL (KING)'),
       short(9, 'PILLOW CASE TENCEL (PAIR) WITH ENVELOPE CLOSURE AND PIPED EDGE, IVORY WHITE, SET OF TWO'),
     ];
-    // A real DO carries a scan token, so the "SCAN AT EACH STEP" QR is part of
-    // the letterhead height — the case only reproduces HC-DO-2609-167 with it.
     const { doc, spans } = await renderDo(items, { ...HEADER, scanToken: 'a'.repeat(64) });
-    // The table must genuinely run into the band the old ~26mm reserve rejected
-    // (content past ~207mm spilled before), or this proves nothing.
     const finalY = (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? 0;
     expect(finalY).toBeGreaterThan(206.8);
     expect(doc.getNumberOfPages()).toBe(1);
@@ -528,8 +421,6 @@ describe('Delivery Order template', () => {
   });
 
   test('a logo of any shape fits the shared letterhead box undistorted', async () => {
-    /* The shared letterhead's box is 62 x 24mm (renovation-doc-theme.ts DOC_THEME): a wide mark and a stacked,
-       near-square one both scale into it whole, at their own proportions. */
     const { DOC_THEME } = await import('../../../lib/renovation/renovation-doc-theme');
     const drawn: Array<{ w: number; h: number }> = [];
     const [{ jsPDF }, { default: autoTable }, { renderDeliveryOrderInto, DO_PAGE_FORMAT }] = await Promise.all([
@@ -563,8 +454,6 @@ describe('Delivery Order template', () => {
   });
 
   test('the customer-service contact prints when the company has set one', async () => {
-    /* Owner 2026-08-07. Editable per company in Settings → Branding, and kept
-       apart from the headline phone/email on purpose. */
     setBrandingCache(
       { ...BRANDING_2990, csPhone: '+60 11-1110 8855', csEmail: 'operation@houzscentury.com' },
       '2990',
@@ -576,9 +465,6 @@ describe('Delivery Order template', () => {
   });
 
   test('an unset contact falls back to that same company phone and email', async () => {
-    /* The dedicated fields are an override, not a requirement (owner
-       2026-08-07). The fallback reads THIS company's row — which is what keeps
-       a 2990 sheet from ever printing a Houzs desk. */
     setBrandingCache(
       { ...BRANDING_2990, csPhone: '', csEmail: '', phone: '+60 3-1234 5678', email: 'hello@2990shome.com' },
       '2990',
@@ -586,7 +472,6 @@ describe('Delivery Order template', () => {
     const { spans } = await renderDo([itemAt(1)]);
     expect(spans.some(isContact)).toBe(true);
     expect(spans.some((s) => s.text.includes('hello@2990shome.com'))).toBe(true);
-    // The load-bearing half: never the other company's.
     expect(spans.some((s) => s.text.includes('houzscentury.com'))).toBe(false);
   });
 
@@ -617,7 +502,6 @@ describe('Delivery Order template', () => {
     const { spans } = await renderDo([itemAt(1)]);
     expect(spans.some(isContact)).toBe(true);
     expect(spans.some((s) => s.text.includes('ops@2990shome.com'))).toBe(true);
-    // No orphaned separator when only one side is set.
     expect(spans.some((s) => isContact(s) && (s.text.trim().startsWith('//') || s.text.trim().endsWith('//')))).toBe(false);
   });
 
@@ -643,11 +527,6 @@ describe('Delivery Order template', () => {
     expect(spans.some((s) => s.text === 'QTY')).toBe(true);
   });
 
-  /* Photos follow the line (owner spec 2026-08). The block's grouping, layout
-     and page-fit are unit-tested in pdf-item-photos.test.ts; what belongs to
-     THIS file is the DO wiring: the marker on the row, and best-effort — a
-     photo that cannot be fetched must cost the sheet nothing. The fetch is
-     mocked to fail, so the marker prints while the block (empty) does not. */
   test('a photo-carrying line is marked, and a failed fetch never breaks the sheet', async () => {
     const queries = await import('./sales-order-queries');
     vi.spyOn(queries, 'fetchDoItemPhotoBlob').mockRejectedValue(new Error('offline'));
@@ -658,8 +537,6 @@ describe('Delivery Order template', () => {
     ] as unknown as ReturnType<typeof itemAt>[];
     const { spans } = await renderDo(withPhoto, { ...HEADER, id: 'do-row-1' } as typeof HEADER);
 
-    /* autoTable wraps the long description, so "(photo)" can start a wrapped
-       line rather than end the first one — assert presence, not position. */
     expect(spans.some((s) => s.text.includes('(photo)'))).toBe(true);
     expect(spans.some((s) => s.text === 'ITEM PHOTOS')).toBe(false);
   });

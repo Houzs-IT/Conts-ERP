@@ -3,7 +3,6 @@ import { attachPoLines } from './production-line-export';
 
 const line = { id: 'l1', production_order_id: 'o1', line_no: 1, created_at: null, item_code: 'RN-PLASTER_CEILING', qty: 120, received_qty: 0, warehouse_id: null, so_item_id: null, variants: null, item_group: 'works' };
 
-/* Answers every read with the one line: the only read that has rows is the line read. */
 function fake() {
   const q = {
     select: () => q, order: () => q, in: () => q, eq: () => q,

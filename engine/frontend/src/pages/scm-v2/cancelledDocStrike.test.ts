@@ -4,18 +4,8 @@ import { describe, expect, it } from "vitest";
 
 import { cancelledDocNoClass, cancelledRowClass, isCancelledDocStatus } from "../../lib/scm";
 
-// Owner 2026-10-06: 「全系统 - Cancelled bill 我要有横线的」. A cancelled document's
-// NUMBER is struck through on every list, the way the Purchase Orders list
-// already did it, and the row is faded. Six lists had it, seventeen did not,
-// and the mobile card only faded. One predicate (isCancelledDocStatus), two
-// class helpers (lib/scm), two CSS rules (index.css dt-row-cancelled /
-// dt-cancel-strike). This enumerates every document list so a new one, or a
-// rewrite of an old one, cannot quietly drop the treatment.
-
 const SRC = resolve(__dirname, "../..");
 
-/* Every desktop list that shows document rows with a cancelled state. Adding a
-   document list means adding it here. */
 const DOCUMENT_LISTS = [
   "pages/scm-v2/MfgSalesOrdersListV2.tsx",
   "pages/scm-v2/MfgDeliveryOrdersListV2.tsx",

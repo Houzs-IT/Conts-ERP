@@ -10,8 +10,6 @@ import { hasPenalties, PENALTY_SUM_SQL } from './penalties';
 import type { PcbStatus } from './pcb';
 import { computePay, parsePayRules, type PayFigures, type PayInput, type PayRules, type PunchDay, type ApprovedLeave } from './payrollCalc';
 
-/** Payroll on the database (migration 0168, PLAN-hr-employees.md phase 4). The arithmetic is in payrollCalc.ts. */
-
 export const hasPayroll = (env: Env): Promise<boolean> => hasColumn(env, 'payslips', 'id');
 export const NOT_MIGRATED = 'Payroll needs a database update (migration 0168) that has not been applied yet.';
 export const RULES_KEY = 'hr.pay_rules';
@@ -22,12 +20,10 @@ export async function readPayRules(env: Env): Promise<PayRules> {
   return parsePayRules(row?.value);
 }
 
-/** Minutes since midnight, Malaysia time (UTC+8 all year), for the shift rules. */
 const mytMinute = (iso: string): number => Math.floor(Date.parse(iso) / 60_000 + 8 * 60) % (24 * 60);
 
 const lastDay = (period: string): string =>
   `${period}-${String(new Date(Date.UTC(Number(period.slice(0, 4)), Number(period.slice(5, 7)), 0)).getUTCDate()).padStart(2, '0')}`;
-/** The day a period is counted to: its last day, or today while it is running. Null for a month not started. */
 export function throughDay(period: string, today = mytToday()): string | null {
   if (`${period}-01` > today) return null;
   const end = lastDay(period);
@@ -35,15 +31,9 @@ export function throughDay(period: string, today = mytToday()): string | null {
 }
 export const periodEnded = (period: string, today = mytToday()): boolean => lastDay(period) < today;
 
-/** Who is on a month's payroll: active people, and anyone who resigned during or after it. */
 export const onPayroll = (e: Employee, period: string): boolean =>
   e.isActive && e.status === 'active' ? true : e.status === 'resigned' && !!e.resignedAt && e.resignedAt >= `${period}-01`;
 
-/**
- * Everything one month's pay needs, for every person at once (one query per kind, whatever the head count): punches,
- * approved leave, the month's advances, the salary in force on the last day, and the year so far from approved and paid
- * slips (PCB's X, Y and K).
- */
 export async function monthInputs(env: Env, people: Employee[], period: string, through: string): Promise<Map<string, PayInput>> {
   const ids = people.map(p => p.id).filter((x): x is string => !!x);
   const out = new Map<string, PayInput>();
@@ -87,14 +77,12 @@ export async function monthInputs(env: Env, people: Employee[], period: string, 
   for (const e of people) {
     if (!e.id) continue;
     const days: PunchDay[] = (punchesBy.get(e.id) ?? []).map(r => {
-      // An earlier day still open has no end: it counts as the standard day, like a forgotten clock-out.
       const forgotOut = !!r.forgot_out || (!r.clock_out_at && r.work_date < today);
       return {
         date: r.work_date, minutes: forgotOut ? 0 : workedMinutes(r.clock_in_at, r.clock_out_at), forgotOut,
         inMin: mytMinute(r.clock_in_at), outMin: r.clock_out_at ? mytMinute(r.clock_out_at) : null,
       };
     });
-    // The Working Hours grid wins over the punch for the days it has; a logged day with no punch is a day too.
     const loggedOn = new Map((loggedBy.get(e.id) ?? []).map(l => [l.work_date, Number(l.minutes)]));
     for (const day of days) if (loggedOn.has(day.date)) day.loggedMin = loggedOn.get(day.date) ?? null;
     for (const [date, minutes] of loggedOn) {
@@ -103,7 +91,6 @@ export async function monthInputs(env: Env, people: Employee[], period: string, 
     const approved: ApprovedLeave[] = (leavesBy.get(e.id) ?? []).map(l => ({ type: l.type, startDate: l.start_date, endDate: l.end_date }));
     out.set(e.id, {
       period, throughDay: through, employee: e,
-      // Before any history row exists (a record saved before 0168 with no salary), the record's own salary.
       basicSalarySen: salaryBy.get(e.id) ?? e.basicSalarySen,
       days, leaves: approved, holidays, advanceSen: advanceBy.get(e.id) ?? 0, penaltySen: penaltyBy.get(e.id) ?? 0,
       ytd: ytdBy.get(e.id) ?? { remunerationSen: 0, epfSen: 0, pcbSen: 0 }, rules,
@@ -118,14 +105,12 @@ export interface PayslipRow extends Record<string, unknown> {
   pay_basis: 'monthly' | 'daily'; payment_method: 'transfer' | 'cash'; bank_name: string | null; bank_account: string | null;
   generated_at: string; approved_at: string | null; paid_at: string | null;
 }
-/** A stored slip, in the same shape the engine returns, plus who it is for and where it stands. */
 export interface PayslipView extends PayFigures {
   id: string; employeeId: string; period: string; status: 'draft' | 'approved' | 'paid'; employeeName: string; employeeNo: string | null;
   payBasis: 'monthly' | 'daily'; paymentMethod: 'transfer' | 'cash'; bankName: string | null; bankAccount: string | null;
   generatedAt: string; approvedAt: string | null; paidAt: string | null;
 }
 
-/** Column per figure, so the insert, the update and the read never drift apart. */
 const FIGURE_COLS: [keyof PayFigures, string][] = [
   ['basicSalarySen', 'basic_salary_sen'], ['dayRateSen', 'day_rate_sen'], ['hourRateSen', 'hour_rate_sen'],
   ['workingDays', 'working_days'], ['daysWorked', 'days_worked'], ['paidLeaveDays', 'paid_leave_days'], ['absentDays', 'absent_days'],
@@ -164,14 +149,12 @@ export async function payslipsFor(env: Env, period: string, employeeId?: string)
   return rows.map(toPayslip);
 }
 
-/** Who is on a month's payroll and has no slip for it: the people Approve All would leave unpaid. */
 export async function missingSlips(env: Env, period: string): Promise<{ id: string | null; name: string }[]> {
   const people = (await listEmployees(env)).filter(e => onPayroll(e, period));
   const have = new Set((await all<{ employee_id: string }>(env, 'SELECT employee_id FROM payslips WHERE period = ?', period)).map(r => r.employee_id));
   return people.filter(e => !e.id || !have.has(e.id)).map(e => ({ id: e.id, name: e.name }));
 }
 
-/** Rows per INSERT: ~40 parameters a row keeps a statement far under Postgres's 65,535-parameter limit. */
 const SLIPS_PER_INSERT = 200;
 
 /**
@@ -186,7 +169,6 @@ export async function generateDrafts(env: Env, period: string, userId: string): 
   const through = throughDay(period);
   if (!through) throw new Error(`${period} has not started.`);
   const people = (await listEmployees(env)).filter(e => onPayroll(e, period));
-  // Everyone gets an HR record now, so the run has an id to hang each slip on.
   for (const e of people) if (!e.id) e.id = await ensureEmployeeId(env, e);
   const inputs = await monthInputs(env, people, period, through);
   const locked = new Set((await all<{ employee_id: string }>(env, `SELECT employee_id FROM payslips WHERE period = ? AND status <> 'draft'`, period)).map(r => r.employee_id));
@@ -214,7 +196,6 @@ export async function generateDrafts(env: Env, period: string, userId: string): 
         ON CONFLICT (employee_id, period) DO UPDATE SET ${colNames.map(c => `${c} = excluded.${c}`).join(', ')}
         WHERE payslips.status = 'draft'`, ...chunk.flat());
     }
-    // Read back inside the transaction: everyone on payroll must now have a slip, or none of this run is kept.
     const missing = await missingSlips(tx, period);
     if (missing.length) throw new Error(`Payroll was not saved: no payslip for ${missing.map(m => m.name).join(', ')}.`);
   });

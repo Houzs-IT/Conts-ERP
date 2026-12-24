@@ -46,9 +46,7 @@ import { allocatePaidBeforeGoLive } from '../../acc/reno-paid-before-golive';
 export interface BillRow {
   instalmentId: string; seq: number; kind: 'INVOICE' | 'CREDIT_NOTE' | 'ZERO'; amountSen: number; invoiceDate: string;
   invoiceNumber: string | null; salesInvoiceId: string | null; noteNumber: string | null; creditNoteId: string | null;
-  /** Confirmed money taken on the invoice itself. */
   paidSen: number;
-  /** Money taken on the invoice itself that finance has not confirmed yet. */
   waitingSen: number;
   invoiceStatus: string | null; noteStatus: string | null;
 }
@@ -56,52 +54,36 @@ export interface BillRow {
 export interface BillingInstalment {
   id: string; seq: number; label: string; pctBp: number; cumBp: number; description: string; stageCode: string | null;
   trigger: string; bill: BillRow | null; isNext: boolean;
-  /** Covered by what AutoCount invoiced before go-live: shown as billed before go-live, never billed here. */
   billedBeforeGoLive: boolean;
-  // Share of the AutoCount invoice: whole step when covered; on the instalment it ends inside (billedBeforeGoLive false) only the part reached, the rest still to bill.
   beforeGoLiveSen: number;
-  /** What was paid on it in AutoCount before go-live, filled oldest first (at most beforeGoLiveSen); 0 otherwise. */
   paidBeforeGoLiveSen: number;
   /** Paid in full before go-live: shown as "Paid before go-live", never as to collect. */
   paidBeforeGoLive: boolean;
-  /** Amount if billed now (next instalment) or projected from today's contract sum (later ones). */
   amountSen: number;
 }
 
-/** A credit note that lowered the contract (creditContract). */
 export interface ContractCredit {
   creditNoteId: string | null; noteNumber: string | null; amountSen: number; noteDate: string | null; reason: string | null; noteStatus: string | null;
 }
 
 export interface BillingView {
   soDocNo: string; status: string; originalContractSen: number; revisedContractSen: number; voTotalSen: number;
-  /** Net of contract credits, what AutoCount invoiced before go-live included. */
   billedSen: number; billedBeforeGoLiveSen: number; creditedSen: number; credits: ContractCredit[];
   /** Confirmed money: on the order and on its invoices, and what AutoCount was paid before go-live. */
   receivedSen: number;
-  /** What the contract was paid in AutoCount before go-live (invoiced before go-live less what its customer still
-      owed at go-live; acc/reno-paid-before-golive). Inside receivedSen. */
   paidBeforeGoLiveSen: number;
   /** The confirmed order payments dated before go-live on a contract AutoCount invoiced, up to paidBeforeGoLiveSen:
       AutoCount's money, so they are that figure, not money on top of it. */
   orderPaidBeforeGoLiveSen: number;
-  /** The confirmed order money that fills the instalments after what each invoice holds and what was paid before
-      go-live: orderPaidSen less orderPaidBeforeGoLiveSen. */
   orderPoolSen: number;
-  /** Confirmed money recorded on the order itself (the part of receivedSen no invoice holds). */
   orderPaidSen: number;
-  /** Money recorded but not confirmed by finance yet: on the order and on its invoices. */
   waitingSen: number;
-  /** The part of waitingSen recorded on the order itself. */
   orderWaitingSen: number;
   nextSeq: number | null; instalments: BillingInstalment[];
 }
 
-// acc/reno-paid-before-golive billedBeforeGoLiveOf as SQL: the figure given wins, 0 included; blank, the whole contract.
 const INVOICED_BEFORE_GOLIVE_SQL = 'coalesce(c.billed_before_golive_sen, c.golive_contract_sen, 0)';
 
-/* Is the payment row `p` (of `source`) money finance has confirmed? acc/receipts confirmedPaymentIds and
-   awaitsConfirmation, as one SQL condition. */
 const confirmedSql = (p: string, source: 'SOPAY' | 'SIPAY'): string =>
   `(coalesce(${p}.method::text, '') in ('converted', 'imported', 'credit') or ${p}.amount_sen <= 0
      or exists (select 1 from scm.acc_official_receipts r where r.payment_source = '${source}' and r.payment_id = ${p}.id::text and r.status = 'FORMAL')
@@ -113,15 +95,12 @@ export async function billingView(runner: RenoDb | UnsafeRunner, soDocNo: string
   return view;
 }
 
-/** billingView for many contracts in five queries sent together (the project board reads every
-    project's contract at once). SOs that do not exist are absent from the map. */
 export async function billingViews(runner: RenoDb | UnsafeRunner, soDocNos: readonly string[], companyId?: number): Promise<Map<string, BillingView>> {
   const db = renoDbOf(runner);
   const out = new Map<string, BillingView>();
   const docs = [...new Set(soDocNos)];
   if (docs.length === 0) return out;
   const docsJson = JSON.stringify(docs);
-  /* The five reads are independent: sent together, one round trip instead of five. */
   const [sos, instRows, bills, creditRows, orderPaid, preGoLive] = await Promise.all([
     db.q<{ doc_no: string; status: string; original_contract_sen: number | null; revised_sen: number; billed_before_golive_sen: number | string | null }>(
       `select o.doc_no, o.status::text as status, c.original_contract_sen, ${INVOICED_BEFORE_GOLIVE_SQL} as billed_before_golive_sen,
@@ -141,7 +120,6 @@ export async function billingViews(runner: RenoDb | UnsafeRunner, soDocNos: read
       sales_invoice_id: string | null; note_number: string | null; credit_note_id: string | null; paid_sen: number | null; waiting_sen: number | string | null;
       si_status: string | null; cn_status: string | null;
     }>(
-      /* paid_sen is every payment taken on the invoice; what finance has not confirmed comes off it into waiting_sen. */
       `select b.so_doc_no, b.instalment_id, b.seq, b.kind, b.amount_sen, b.invoice_date::text as invoice_date, b.invoice_number, b.sales_invoice_id,
               b.note_number, b.credit_note_id, si.paid_sen, si.status::text as si_status, cn.status as cn_status,
               (select coalesce(sum(sp.amount_sen), 0) from scm.sales_invoice_payments sp
@@ -161,8 +139,6 @@ export async function billingViews(runner: RenoDb | UnsafeRunner, soDocNos: read
       [docsJson],
     ),
     db.q<{ so_doc_no: string; paid_sen: number | string; waiting_sen: number | string; before_golive_sen?: number | string | null }>(
-      /* before_golive_sen: confirmed and dated before go-live (acc/go-live goLiveOf: the day after the documents'
-         cut-over when later than the ledger start) on a contract AutoCount invoiced. */
       `select p.so_doc_no,
               coalesce(sum(p.amount_sen) filter (where c.confirmed), 0)::bigint as paid_sen,
               coalesce(sum(p.amount_sen) filter (where not c.confirmed), 0)::bigint as waiting_sen,
@@ -176,8 +152,6 @@ export async function billingViews(runner: RenoDb | UnsafeRunner, soDocNos: read
       [docsJson],
     ),
     db.q<PreGoLiveRow>(
-      /* Paid before go-live (acc/reno-paid-before-golive): these orders' customers, every contract AutoCount invoiced of
-         those customers (C), and what each customer still owed at go-live, opening invoices less opening credits (O). */
       `with mine as (
          select distinct o.company_id, o.debtor_code from scm.mfg_sales_orders o
           where o.doc_no in (select jsonb_array_elements_text($1::text::jsonb)) and ($2::bigint is null or o.company_id = $2)
@@ -225,11 +199,9 @@ export async function billingViews(runner: RenoDb | UnsafeRunner, soDocNos: read
   return out;
 }
 
-/** One row of billingViews' pre-go-live read: a contract AutoCount invoiced (C) or what a customer still owed at go-live (O). */
 export interface PreGoLiveRow {
   kind: 'C' | 'O'; company_id: number | string; debtor_code: string; doc_no: string | null; so_date: string | null; sen: number | string | null;
   contract_sen?: number | string | null;
-  /** What AutoCount collected on the contract before go-live, from its AR collection list (acc/reno-paid-before-golive). */
   received_sen?: number | string | null;
 }
 
@@ -256,27 +228,16 @@ export function assembleView(
   bills: Array<{
     instalment_id: string; seq: number; kind: BillRow['kind']; amount_sen: number; invoice_date: string; invoice_number: string | null;
     sales_invoice_id: string | null; note_number: string | null; credit_note_id: string | null; paid_sen: number | null; si_status: string | null; cn_status: string | null;
-    /** The part of paid_sen finance has not confirmed yet. */
     waiting_sen?: number | string | null;
   }>,
   creditedSen = 0,
   credits: ContractCredit[] = [],
   billedBeforeGoLiveSen = 0,
-  /** Confirmed money recorded on the order. */
   orderPaidSen = 0,
-  /** Unconfirmed money recorded on the order. */
   orderWaitingSen = 0,
-  /** What the contract was paid in AutoCount before go-live (acc/reno-paid-before-golive); held to the contract, and to 0 on one
-      AutoCount never had. */
   paidBeforeGoLiveSen = 0,
-  /** The confirmed order payments dated before go-live (inside orderPaidSen). */
   orderPaidBeforeGoLiveSen = 0,
-  /** paidBeforeGoLiveSen is AutoCount's own AR collection (reno_so_contracts.autocount_received_sen): money received,
-      counted whole even past the contract (chew, 25 Nov 2026: "我现在看的是收钱哦"; FORESTA 19-05 RM 103,768 on a
-      RM 96,399 contract), as the SO list counts it. */
   autocountCollected = false,
-  /** AutoCount booked this contract: what was paid there counts though AutoCount had taken none of it to income yet, so
-      none of it counts as billed (chew, 21 Dec 2026). */
   autocountBooked = billedBeforeGoLiveSen > 0,
 ): BillingView {
   const waitingOf = (b: { waiting_sen?: number | string | null }) => Math.max(0, Number(b.waiting_sen ?? 0));
@@ -292,8 +253,6 @@ export function assembleView(
   const preview = instalmentPreview(instalments.map((i) => ({ seq: i.seq, pctBp: i.pctBp })), revised, billedMap, creditedSen, billedBeforeGoLiveSen);
   const covered = new Set(preview.filter((p) => p.beforeGoLive).map((p) => p.seq));
   const nextSeq = [...instalments].sort((a, b) => a.seq - b.seq).find((i) => !billByInst.has(i.id) && !covered.has(i.seq))?.seq ?? null;
-  /* A covered instalment's share of what AutoCount invoiced: its cumulative target (the one instalmentPreview tested
-     against it) less the previous instalment's; what was paid before go-live fills those shares oldest first. */
   /* Never past the contract: what AutoCount invoiced, or the contract sum when money was paid ahead of its invoicing
      (acc/reno-paid-before-golive; chew, 25 Nov 2026). A contract AutoCount never had has none. */
   const paidBeforeRaw = Math.max(0, Math.trunc(Number(paidBeforeGoLiveSen) || 0));
@@ -347,7 +306,6 @@ export function assembleView(
   const billedSen = live.reduce((s, b) => s + Number(b.amount_sen), 0) - creditedSen + billedBeforeGoLiveSen;
   /* Paid on the invoices, and paid on the order itself: a deposit is taken on the SO. Confirmed money only. What
      AutoCount was paid before go-live counts too, less the order payments before go-live it already holds. */
-  /* No longer taken out of what was paid before go-live (see the header); kept on the view, as 0. */
   void orderPaidBeforeGoLiveSen;
   const onOrderBefore = 0;
   const receivedSen = orderPaidSen + (paidBefore - onOrderBefore) + live.reduce((s, b) => s + (b.kind === 'INVOICE' ? paidOf(b) : 0), 0);
@@ -360,9 +318,6 @@ export function assembleView(
   };
 }
 
-/** An instalment invoice's due date: the invoice date plus the days the order's term names ("30 Days", "Net 14",
-    "C30"); a term naming none (C.O.D., cash, blank) is due on the invoice date, a progress claim being payable on
-    issue. A normal sales invoice takes its due date as keyed and has no default term to follow. */
 export function dueDateOf(invoiceDate: string, term: string | null): string {
   const m = /(\d{1,3})/.exec(String(term ?? ''));
   const days = m ? Number(m[1]) : 0;
@@ -426,15 +381,12 @@ export async function billInstalment(
     n.amountSen = want;
   }
   const invoiceDate = body.invoiceDate || todayKl();
-  /* The one line the invoice (and its e-invoice) carries, from finance's template (acc/einvoice-settings.ts). */
-  /* A The Conts-branded invoice has its own wording (finance, 14 Dec 2026); Dream Crafter's keeps the main one. */
   const tplRows = await db.q<{ reno_invoice_description: string | null; reno_invoice_description_conts: string | null }>(
     'select reno_invoice_description, reno_invoice_description_conts from scm.acc_company_settings where company_id = $1', [actor.companyId]);
   const tpl = tplRows.length > 0 ? tplRows[0] : null;
   const template = isContsBranding(head.branding)
     ? (tpl?.reno_invoice_description_conts ?? DEFAULT_RENO_DESCRIPTION_CONTS)
     : (tpl?.reno_invoice_description ?? null);
-  /* A raised amount prints the share of the contract it is, e.g. 20% where the schedule said 15%. */
   const scheduled = nextInstalmentAmount({ instalments: view.instalments.map((i) => ({ seq: i.seq, pctBp: i.pctBp })), seq: inst.seq, revisedContractSen: view.revisedContractSen, billedSen: billedBefore }).amountSen;
   const pctBp = n.amountSen !== scheduled && view.revisedContractSen > 0 ? Math.round((n.amountSen * BP_SCALE) / view.revisedContractSen) : inst.pctBp;
   const label = renderRenoDescription(template, { seq: inst.seq, pctBp, label: inst.label, soDocNo });
@@ -444,11 +396,6 @@ export async function billInstalment(
     const invoiceNumber = await mintDocNo(db, 'sales_invoices', 'invoice_number', `${actor.docPrefix}SI-${yymmOf(invoiceDate)}`);
     const term = (await db.q<{ display_term: string | null }>('select display_term from scm.mfg_sales_orders where doc_no = $1', [soDocNo]))[0] as { display_term: string | null } | undefined;
     const [si] = await db.q<{ id: string }>(
-      /* The customer header a sales invoice prints (Code, Tel, Email, address, Due; chew, 21 Nov 2026), as the DO -> SI path
-         stamps it (lib/si-from-do.ts): phone, email and the address from the SO as it holds them (owner, 14 Oct 2026), the
-         customer's debtor account where the SO names none, and the due date from the order's term (dueDateOf). On a
-         database with migration 0116 its trigger also stamps the project, building and unit. The order's salesperson too,
-         so they can open and print their own customer's invoice (the invoice reads are scoped to salesperson_id). */
       `insert into scm.sales_invoices (invoice_number, so_doc_no, debtor_code, debtor_name, invoice_date, subtotal_sen, total_sen, others_sen,
           local_total_sen, line_count, status, sent_at, confirmed_at, notes, branding, created_by, company_id, phone, email, address1, address2,
           city, postcode, state, customer_state, customer_country, salesperson_id, due_date)
@@ -475,8 +422,6 @@ export async function billInstalment(
       throw refuse(409, 'credit_note_needs_confirm', `This instalment comes to ${fmtSen(n.amountSen)}: the contract is over-billed. Confirm to raise a credit note.`,
         { amountSen: n.amountSen });
     }
-    /* The note's line names the advance account for now; posting spreads it over revenue by the waterfall and
-       rewrites the line to the accounts it went to (acc/reno-ledger postRenovationCredit). */
     const advance = await advanceAccountOf(db, soDocNo);
     const noteNumber = await mintDocNo(db, 'acc_credit_notes', 'note_number', `${actor.docPrefix}CN-${yymmOf(invoiceDate)}`);
     const [cn] = await db.q<{ id: string }>(
@@ -493,7 +438,6 @@ export async function billInstalment(
   } else {
     result = { kind: 'ZERO', amountSen: 0 };
   }
-  /* One bill per instalment: a cancelled one is replaced. Its document keeps its own record. */
   await db.q(`delete from scm.reno_instalment_bills where instalment_id = $1`, [instalmentId]);
   await db.q(
     `insert into scm.reno_instalment_bills (company_id, so_doc_no, instalment_id, seq, kind, amount_sen, cum_bp, revised_contract_sen, billed_before_sen,
@@ -516,8 +460,6 @@ async function advanceAccountOf(db: RenoDb, soDocNo: string): Promise<string> {
   return code;
 }
 
-/** What the contract has invoiced, net: issued invoices + what AutoCount invoiced before go-live − contract credits −
-    negative instalments (cancelled documents left out). */
 export async function netBilledSql(db: RenoDb, soDocNo: string): Promise<number> {
   const [r] = await db.q<{ net_billed_sen: number | string | null }>(
     `select (
@@ -538,7 +480,6 @@ export async function netBilledSql(db: RenoDb, soDocNo: string): Promise<number>
 
 export interface CreditResult { noteNumber: string; creditNoteId: string; amountSen: number }
 
-/** A credit note that lowers the contract (see the header): a special discount, less work, a refund. */
 export async function creditContract(
   db: RenoDb,
   actor: RenoActor,
@@ -571,8 +512,6 @@ export async function creditContract(
     `insert into scm.acc_credit_note_lines (company_id, note_id, line_no, description, account_code, amount_sen) values ($1, $2, 1, $3, $4, $5)`,
     [actor.companyId, cn.id, reason, advance, amountSen],
   );
-  /* The contract comes down by the credit: one RENO-CREDIT row of minus its amount, sharing its id with the credit
-     record so a cancelled note can find and cancel it. */
   const creditId = crypto.randomUUID();
   const [max] = await db.q<{ n: number | null }>(`select max(line_no) as n from scm.mfg_sales_order_items where doc_no = $1`, [soDocNo]);
   await db.q(

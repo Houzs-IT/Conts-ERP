@@ -1,5 +1,3 @@
-/* Pay is one press: no voucher asked for, the journal made behind it. A refused post leaves a draft and the payment
-   stands; a voucher that cannot be made, or tied, leaves tied false and the route takes the payment back. */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { poVoucherDeps, voucherBody, voucherForPoPayment, withVoucherKeys, type PoPaymentFacts } from './renovation-po-voucher';
 

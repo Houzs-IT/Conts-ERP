@@ -3,13 +3,6 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 
-// Maintenance spend (chew, 4 Dec 2026: "我想要一个list 可以看到maintenance task 时spend的价钱"): a month's receipt
-// lines for maintenance jobs or on Maintenance, each with its unit, job, what the owner pays, what, shop, receipt,
-// status, who and amount, in Finance's table ("你可以套用finance 的table"). The job opens in Property OS ("从这里我也要可以
-// 点开task"); a line with no job can be put on one of its unit's jobs ("就放在到时让他们选job"). Below, what finance paid
-// itself on 650-0120, where finance charges the owners ("2. 我这边直接做付款的", "或者说直接fully cover by owner",
-// "每笔让财务自己选": O2 or Add. ded., O2 first). A payment opens with a double-click, its row one tidy line
-// ("做好看整齐，要可以双击点开"), with the whole payment filled in ("那个amount 可以让他自动填吗，就是我点开时").
 const FINANCE = {
   account: "650-0120", listedFrom: "2026-11", listed: true, ready: true,
   rows: [
@@ -76,7 +69,6 @@ const asked: Array<{ title: string; options: Array<{ value: string; label: strin
 vi.mock("../vendor/scm/components/ChoiceDialog", () => ({
   useChoice: () => async (o: { title: string; options: Array<{ value: string; label: string; detail?: string }> }) => { asked.push(o); return picked; },
 }));
-/* The unit picker, drawn as a plain list. */
 vi.mock("./Pickers", () => ({
   UnitPicker: ({ value, onChange, ariaLabel }: { value: string | null; onChange: (v: string | null) => void; ariaLabel?: string }) => (
     <select aria-label={ariaLabel} value={value ?? ""} onChange={(e) => onChange(e.target.value || null)}>
@@ -85,7 +77,6 @@ vi.mock("./Pickers", () => ({
     </select>
   ),
 }));
-/* Finance's table, drawn plainly: each column's cell, and its footer total; a row's double-click as the table has it. */
 vi.mock("../components/DataTable", () => ({
   DataTable: ({ rows, columns, caption, emptyLabel, onRowDoubleClick }: {
     rows: Array<{ lineId: string }> | null; caption?: string; emptyLabel?: string; onRowDoubleClick?: (r: unknown) => void;
@@ -130,13 +121,11 @@ describe("maintenance spend", () => {
     expect(ownerPays(lock!)).toEqual({ sen: 3500, why: "Charged, billed 2026-11-21" });
     expect(ownerPays(basin!)).toEqual({ sen: null, why: "Not yet: repair finished, not Done · quote 45.00" });
     expect(ownerPays(socket!, 2)).toEqual({ sen: null, why: "Choose the job first" });
-    /* No job on the unit to choose (C-17-10): nothing to choose first. */
     expect(ownerPays(socket!, 0)).toEqual({ sen: null, why: "No job" });
     expect(ownerPays(socket!)).toEqual({ sen: null, why: "No job" });
     expect(ownerPays(paint!)).toEqual({ sen: 1000, why: "Paid back on the claim (charged)" });
     expect(ownerPays({ ...basin!, jobCharge: { stage: "done", chargeTo: "the_conts", quoteSen: null, finalSen: 2000, ownerChargedSen: null, billingDate: null } }).why).toBe("Done · company pays");
     expect(ownerPays({ ...basin!, jobCharge: { stage: "open", chargeTo: null, quoteSen: null, finalSen: null, ownerChargedSen: null, billingDate: null } }).why).toBe("Not yet: job open");
-    /* Before the jobs carry their billing: the job says. */
     expect(ownerPays({ ...basin!, jobCharge: null })).toEqual({ sen: null, why: "Set in the job" });
   });
 
@@ -157,14 +146,12 @@ describe("maintenance spend", () => {
     const socket = await rowOf("CLM-2611-076");
     expect(cell(socket, "job").textContent).toContain("No job named");
     expect(cell(socket, "owner").textContent).toContain("Choose the job first");
-    /* A unit with no repair job: no Choose job, and the owner column does not ask for one. */
     const noJobs = await rowOf("CLM-2611-077");
     expect(cell(noJobs, "job").textContent).toContain("No repair job on this unit");
     expect(within(noJobs).queryByRole("button", { name: "Choose job" })).toBeNull();
     expect(cell(noJobs, "owner").textContent).toContain("No job");
     expect(cell(noJobs, "owner").textContent).not.toContain("Choose the job first");
     expect(socket.textContent).toContain("Topped up");
-    /* The claim's owner recovery stands instead of a job, so its job is not chosen here. */
     const paint = await rowOf("CLM-2611-080");
     expect(cell(paint, "owner").textContent).toContain("10.00");
     expect(within(paint).queryByRole("button", { name: "Choose job" })).toBeNull();
@@ -232,13 +219,11 @@ describe("maintenance spend", () => {
 });
 
 describe("paid by finance, and Charge owner", () => {
-  /* Finance's payments are on a tab of their own ("在这边做tab， 别做在claim 表下面"). */
   const openFinance = async () => {
     const tab = await screen.findByRole("tab", { name: /^Paid by finance/ });
     if (tab.getAttribute("aria-selected") !== "true") fireEvent.click(tab);
   };
   const financeRow = async (docNo: string) => { await openFinance(); return (await screen.findByText(docNo)).closest("tr")!; };
-  /* A payment opens with a double-click on its row. */
   const openPayment = async (docNo: string, name = "Charge owner") => {
     fireEvent.doubleClick(await financeRow(docNo));
     return screen.findByRole("dialog", { name });
@@ -257,7 +242,6 @@ describe("paid by finance, and Charge owner", () => {
     expect(senOf("abc")).toBeNull();
     const ok = checkCharges([{ unitId: "u-1", amount: "400", placement: "o2" }, { unitId: "u-2", amount: "200.00", placement: "deduction" }]);
     expect(ok).toEqual({ charges: [{ unitId: "u-1", amountSen: 40000, placement: "o2" }, { unitId: "u-2", amountSen: 20000, placement: "deduction" }], totalSen: 60000, problem: null });
-    /* More than the payment is a markup, allowed ("这个我要可以markup"). */
     expect(checkCharges([{ unitId: "u-1", amount: "240", placement: "deduction" }]))
       .toEqual({ charges: [{ unitId: "u-1", amountSen: 24000, placement: "deduction" }], totalSen: 24000, problem: null });
     expect(markupPercent(8000, 16000)).toBe("+50%");
@@ -300,7 +284,6 @@ describe("paid by finance, and Charge owner", () => {
     expect(cell(service, "status").textContent).toBe("Charged");
     expect(cell(service, "owner").textContent).toBe("389.85O2 · Nov 2026");
     expect(cell(service, "owner").querySelector("[title]")!.getAttribute("title")).toBe("SKYLINE KL A-40-05 · 389.85 · O2 · November 2026");
-    /* No button on a row: the payment opens with a double-click. */
     expect(within(service).queryByRole("button")).toBeNull();
     const sinking = await financeRow("HPV-2611-083");
     expect(cell(sinking, "status").textContent).toBe("Not charged");
@@ -312,7 +295,6 @@ describe("paid by finance, and Charge owner", () => {
     expect(cell(reversed, "status").textContent).toBe("Reversed");
     expect(within(reversed).queryByRole("button")).toBeNull();
     const table = screen.getByRole("table", { name: "Finance's payments" });
-    /* The total leaves out the reversed payment; what owners are charged counts every charge still there. */
     expect(table.querySelector('[data-row="total"]')!.textContent).toContain("1,148.84");
     expect(table.querySelector('[data-row="total"]')!.textContent).toContain("509.85");
     const paid = screen.getByRole("group", { name: "Paid by finance" });
@@ -321,7 +303,6 @@ describe("paid by finance, and Charge owner", () => {
     const charged = screen.getByRole("group", { name: "Charged to owners" });
     expect(within(charged).getByText("509.85")).toBeTruthy();
     expect(charged.textContent).toContain("2 payments");
-    /* Not charged: neither charged here nor paid back on its payment request, and not reversed. */
     const notCharged = screen.getByRole("group", { name: "Not charged" });
     expect(within(notCharged).getByText("638.99")).toBeTruthy();
     expect(notCharged.textContent).toContain("2 payments");
@@ -339,7 +320,6 @@ describe("paid by finance, and Charge owner", () => {
     expect(payment.textContent).toContain("2026-11-04");
     expect(payment.textContent).toContain("LAW HUI SHAN");
     expect(payment.textContent).toContain("SKYLINE KL A-40-05");
-    /* The whole payment filled in on its unit, as O2, the amount picked so a figure typed replaces it; ready to save. */
     expect((within(dialog).getByLabelText("Unit 1") as HTMLSelectElement).value).toBe("u-a4005");
     const amount = within(dialog).getByLabelText("Owner pays (RM), line 1") as HTMLInputElement;
     expect(amount.value).toBe("38.99");
@@ -353,7 +333,6 @@ describe("paid by finance, and Charge owner", () => {
     expect(figure(dialog, "Owners pay")).toBe("RM 38.99");
     expect(figure(dialog, "Company bears")).toBe("RM 0.00");
     expect(dialog.textContent).toContain("statement for November 2026");
-    /* What the owner reads: O2 with what was paid for, Add. ded. without ("O2可以list， deduction 不要detail"). */
     expect(dialog.textContent).toContain("the statement lists what was paid for");
     expect(dialog.textContent).toContain('the statement shows only "Additional Deduction"');
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
@@ -365,7 +344,6 @@ describe("paid by finance, and Charge owner", () => {
     fetched.length = 0;
     draw();
     const dialog = await openPayment("HPV-2611-083");
-    /* What it opens with is the whole payment, so the button that put it in is gone (chew: "拿掉"). */
     expect(within(dialog).queryByRole("button", { name: /Owner pays all/ })).toBeNull();
     expect(within(dialog).getByRole("button", { name: "Add a unit" })).toBeTruthy();
     expect(figure(dialog, "Owners pay")).toBe("RM 38.99");
@@ -434,7 +412,6 @@ describe("paid by finance, and Charge owner", () => {
     let dialog = await openPayment("TC-API-2611-111");
     expect(dialog.textContent).toContain("already has M VERTICA B-22-03A (RM 120.00) pay it back");
     expect(within(dialog).getByRole("region", { name: "Payment" }).textContent).toContain("On the request");
-    /* Its unit's owner pays the request back, so the first line starts with no unit and no amount. */
     expect((within(dialog).getByLabelText("Unit 1") as HTMLSelectElement).value).toBe("");
     expect((within(dialog).getByLabelText("Owner pays (RM), line 1") as HTMLInputElement).value).toBe("");
     fireEvent.change(within(dialog).getByLabelText("Unit 1"), { target: { value: "u-b2203" } });
@@ -482,7 +459,6 @@ describe("paid by finance, and Charge owner", () => {
     expect(within(dialog).queryByRole("textbox")).toBeNull();
     expect(within(dialog).queryByRole("button", { name: "Save" })).toBeNull();
     expect(dialog.textContent).toContain("Charging owners needs the right to write payment vouchers.");
-    /* The cross in its head, and Close at its foot. */
     fireEvent.click(within(dialog).getAllByRole("button", { name: "Close" }).at(-1)!);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     unmount();
@@ -506,7 +482,6 @@ describe("paid by finance, and Charge owner", () => {
 });
 
 describe("a staff claim's line, opened with a double-click", () => {
-  /* A line opens with a double-click on its row ("这个staffclaim 也要可以双击点开"). */
   const openLine = async (receiptNo: string) => {
     fireEvent.doubleClick(await rowOf(receiptNo));
     return screen.findByRole("dialog", { name: "Receipt line" });
@@ -537,7 +512,6 @@ describe("a staff claim's line, opened with a double-click", () => {
       "Not yet: the job is still open, and the owner is charged through the job only once it is marked Done. Set Who pays and the amount in the job, then mark it Done.");
     expect(ownerPaysInFull(onJob({ ownerChargedSen: 8000 }))).toBe(
       "The owner is charged RM 80.00 through the job. This receipt is part of the job's cost, so it is not charged on its own.");
-    /* Before the jobs carry their billing: the job says. */
     expect(ownerPaysInFull({ ...basin!, jobCharge: null })).toBe("What the owner pays is set in the job, in Maintenance.");
   });
 
@@ -563,7 +537,6 @@ describe("a staff claim's line, opened with a double-click", () => {
       + "The job's quote is RM 45.00. Set Who pays and the amount in the job, then mark it Done.");
     fireEvent.click(within(job).getByRole("button", { name: "Open the job in Maintenance" }));
     expect(opened.at(-1)).toBe("/operations/maintenance?id=job-basin");
-    /* The cross in its head, and Close at its foot. */
     fireEvent.click(within(dialog).getAllByRole("button", { name: "Close" }).at(-1)!);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
@@ -597,7 +570,6 @@ describe("a staff claim's line, opened with a double-click", () => {
     const job = part(dialog, "Job");
     expect(job.textContent).toContain("No job named. Choose one of ASTRUM AMPANG A-31-05's jobs");
     expect(part(dialog, "What the owner pays").textContent).toContain("Not yet: choose the job first");
-    /* Once chosen, the list has the line on its job. */
     answer = { ...SPEND, rows: SPEND.rows.map((r) => (r.lineId !== "l2" ? r : {
       ...r, jobId: "job-socket", jobTitle: "No power at the bedroom socket", canChooseJob: false,
       jobCharge: { stage: "open", chargeTo: null, quoteSen: null, finalSen: null, ownerChargedSen: null, billingDate: null },
@@ -646,7 +618,6 @@ describe("a staff claim's line, opened with a double-click", () => {
     const owner = part(dialog, "What the owner pays");
     expect(owner.textContent).toContain("RM 10.00");
     expect(owner.textContent).toContain("The owner pays RM 10.00 back on the claim, as finance set it in Petty cash, and it is charged.");
-    /* Esc closes it. */
     fireEvent.keyDown(window, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     dialog = await openLine("CLM-2611-077");

@@ -46,9 +46,6 @@ describe("security-upgraded document dependencies", () => {
   });
 
   test("the production facade still reads legacy BIFF8 .xls workbooks", async () => {
-    // Generate a real OLE/BIFF8 workbook in memory. Keeping the producer here is
-    // reviewable and avoids committing an opaque binary fixture; production
-    // remains limited to the four exports in xlsx-runtime.
     const fullSheetJs = await import("xlsx");
     const sheet = fullSheetJs.utils.aoa_to_sheet([
       ["Code", "Quantity"],
@@ -61,8 +58,6 @@ describe("security-upgraded document dependencies", () => {
       type: "array",
     }) as ArrayBuffer);
 
-    // BIFF8 .xls is wrapped in an OLE Compound File, whose fixed signature
-    // proves this is exercising the legacy binary parser rather than XLSX.
     expect(Array.from(legacyBytes.slice(0, 8))).toEqual([
       0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1,
     ]);
@@ -169,12 +164,7 @@ describe("security-upgraded document dependencies", () => {
     const flattenedText = drawnText.flatMap((value) =>
       Array.isArray(value) ? value.map(String) : [String(value)]
     );
-    // The shared letterhead prints the name in capitals beside the registration number.
     expect(flattenedText.some((line) => line.includes(testBranding.companyName.toUpperCase()))).toBe(true);
-    // The Theme C DO (2026-08-07) labels the name inside the Deliver To panel
-    // ("Customer :  中文客户"), so it reaches the page within a line rather than
-    // as one. What this guards is that it reaches the page at all, through the
-    // CJK font — not how it is labelled.
     expect(flattenedText.some((line) => line.includes("中文客户"))).toBe(true);
     expect(requestedFonts.sort()).toEqual([
       "/fonts/noto-sans-sc-hanzi-400.ttf",

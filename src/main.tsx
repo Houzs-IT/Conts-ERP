@@ -17,43 +17,25 @@ import { signInToEngineAtLoad } from './lib/engineSignIn';
 signInToEngineAtLoad(window.location.pathname);
 initTheme();
 installNumberWheelGuard();
-// The main screens' saved answers (lib/snapshots.ts), read now so they are ready when the session arrives; and the
-// guard that keeps actions disabled while one is on screen (lib/snapshotView.ts).
 setSnapshotBackend(indexedDbBackend());
 installActionGuard();
 
-// Self-heal after a deploy. Pages are lazy-loaded, so a browser holding a stale
-// index.html asks for an old chunk hash that no longer exists; Cloudflare Pages
-// serves index.html for it and the import fails with a MIME/"failed to fetch
-// dynamically imported module" error. Reload once to pick up the fresh
-// index.html + chunk names. The sessionStorage guard prevents a reload loop if
-// the failure is real (e.g. truly offline). Covers both Vite's preloadError and
-// the raw rejected dynamic import.
-// Only a failed chunk load counts: a plain "Failed to fetch" is any request that did not reach the server (an API call
-// on a weak connection), and reloading for it threw typed work away (Houzs c9ad7527a, Hookka 44b86b3c4).
 const CHUNK_ERROR = /Failed to fetch dynamically imported module|error loading dynamically imported module|Importing a module script failed|ChunkLoadError|Loading (?:CSS )?chunk \S+ failed|Unable to preload CSS/i;
 function healChunkError(reason: unknown): boolean {
   const msg = String((reason as { message?: string })?.message ?? reason ?? '');
   if (!CHUNK_ERROR.test(msg)) return false;
-  // A form holds unsaved typing: reloading would throw it away. Ask for it to be saved, then reloaded (UpdateNotice).
   if (hasUnsavedWork()) { window.dispatchEvent(new Event(NEW_VERSION_EVENT)); return false; }
   try {
-    // Loop-safe: reload at most once per 10s. A genuine offline failure then
-    // stops reloading; a stale-chunk failure heals on the first reload.
     const last = Number(sessionStorage.getItem('chunk-reload-at') ?? 0);
     if (Date.now() - last < 10000) return false;
     sessionStorage.setItem('chunk-reload-at', String(Date.now()));
     window.location.reload();
     return true;
-  } catch { return false; /* storage blocked: skip the reload rather than risk a loop */ }
+  } catch { return false; }
 }
-// Swallow the error only when a reload is on its way. Swallowed without one, the lazy import resolves to nothing
-// and the page crashed blank; left alone it reaches CrashScreen, which offers Reload.
 window.addEventListener('vite:preloadError', e => { if (healChunkError((e as unknown as { payload?: unknown }).payload)) e.preventDefault(); });
 window.addEventListener('unhandledrejection', e => healChunkError(e.reason));
 
-// Addresses used to carry the screen after a '#' (/#/owners/5). Links already sent by email, WhatsApp or saved as
-// bookmarks still do, so they are moved to the plain address before the app reads it.
 if (window.location.hash.startsWith('#/')) window.history.replaceState(null, '', window.location.hash.slice(1));
 
 createRoot(document.getElementById('root')!).render(

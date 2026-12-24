@@ -1,11 +1,3 @@
-/* A sales order line's photo follows to the PO lines already raised from it (owner, 7 Nov 2026): raising a PO copies the
-   line's photos once, so a Built-in line's photo added afterwards never reached the carpenter's PO. Photos only, so no
-   amendment: a photo changes no amount and no line. The same key is listed, nothing is copied, and a CANCELLED PO is left
-   alone. Never fails the save on the sales order: a miss is logged and the Beta line still shows the photo.
-
-   The PO line's own trigger (migration 0211) rewrites its production line's photos from the PO line, which would drop what
-   was added on the production order (pro-items/), so those are put back. */
-
 export const addedKeys = (have: readonly string[] | null | undefined, key: string): string[] =>
   (have ?? []).includes(key) ? [...(have ?? [])] : [...(have ?? []), key];
 

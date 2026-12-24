@@ -1,9 +1,3 @@
-// Renovation demo data: cleanup from a terminal. The logic lives in renovation-demo-cleanup.browser.js
-// (the snippet used on the live site); this runs that same file against an engine over HTTP. Its header
-// lists exactly what cleanup removes, what it only cancels or archives, and what stays.
-//
-//   node scripts/demo/renovation-demo-cleanup.mjs --manifest=scripts/demo/manifests/<file>.json [--engine=URL] [--yes]
-//   (with no --manifest it takes the newest file in scripts/demo/manifests/)
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';

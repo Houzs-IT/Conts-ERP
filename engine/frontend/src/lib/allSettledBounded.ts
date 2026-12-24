@@ -1,4 +1,3 @@
-/** Run promise factories with a fixed concurrency ceiling, preserving order. */
 export async function allSettledBounded<T>(
   tasks: readonly (() => Promise<T>)[],
   concurrency = 6,

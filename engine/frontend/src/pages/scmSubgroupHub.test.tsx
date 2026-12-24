@@ -4,20 +4,6 @@ import { MemoryRouter } from "react-router-dom";
 import { hasAnyScmPageAccess } from "../auth/salesAccess";
 import type { AuthUser, AccessLevel } from "../types";
 
-/**
- * Owner 2026-07-20 — a Sales Director may OPEN the /scm/sales-order sub-group hub
- * but must see ONLY their own modules there. Two halves are pinned:
- *   1. the GATE (App.tsx ScmGuard area="scm") admits them via hasAnyScmPageAccess,
- *      mirroring the backend requireScmAccess umbrella (any scm.* page !== "none")
- *      — without needing the broad `scm.access` permission a Sales Director lacks.
- *   2. the hub TILES are filtered to the sections their position grants: a Sales
- *      Director sees Sales Orders / Delivery Orders / Sales Invoices, never
- *      Delivery Returns (scm.sales.returns = none for them).
- */
-
-// A Sales Director's resolved SCM page access (prod position_page_access[5] plus
-// the SALES_JD leaf caps): scm.sales=full cascades to orders; delivery/invoices
-// are view-capped; returns is denied. No procurement / warehouse / finance grant.
 const SD_ACCESS: Record<string, AccessLevel> = {
   "scm.sales": "full",
   "scm.sales.orders": "full",
@@ -26,8 +12,6 @@ const SD_ACCESS: Record<string, AccessLevel> = {
   "scm.sales.returns": "none",
 };
 
-// The Sales Director carries RBAC role "Member" (permissions []), so `can()` holds
-// nothing — admittance + tiles must come from the position page-access alone.
 vi.mock("../auth/AuthContext", () => ({
   useAuth: () => ({
     user: {
@@ -73,11 +57,9 @@ describe("ScmSubgroupHub — a Sales Director sees only their own sales modules"
         <ScmSubgroupHub groupId="scm-sales" description="Pick a section." />
       </MemoryRouter>,
     );
-    // Granted tiles (scm.sales.orders=full, delivery/invoices=view) render.
     expect(screen.getByText("Sales orders")).toBeTruthy();
     expect(screen.getByText("Delivery orders")).toBeTruthy();
     expect(screen.getByText("Sales invoices")).toBeTruthy();
-    // scm.sales.returns = none → the tile is filtered out (own-modules-only).
     expect(screen.queryByText("Delivery Returns")).toBeNull();
   });
 });

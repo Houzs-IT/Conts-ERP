@@ -1,25 +1,3 @@
-// ---------------------------------------------------------------------------
-// connect.ts — ERP -> Houzs Connect (chat.houzscentury.com) sender.
-//
-// The Delivery Planning board's "Send Now" posts an order event here; Connect
-// upserts the customer's contact + attributes and fires the named automation,
-// which sends the Meta-approved WhatsApp template (with Confirm / Amend
-// buttons). The customer's tap comes back to the ERP at /api/chat-callback.
-//
-// ONE call per CUSTOMER PHONE, bundling that customer's selected orders as
-// ref_1..N / delivery_date_1..N / brand_1..N (+ order_total). Connect's flow
-// picks the N-order template from order_total, so a 2/3/4-order bundle needs the
-// matching Meta-approved template AND a flow that branches on the count; until
-// those exist only a single-order (N=1) bundle renders correctly.
-//
-// Auth: the X-Connect-Key header carries CONNECT_WEBHOOK_KEY, the shared secret
-// Connect's /api/webhooks/erp checks. Gated on CONNECT_WEBHOOK_URL +
-// CONNECT_WEBHOOK_KEY — while either is unset isConnectConfigured() is false and
-// the board's Send Now answers 503, exactly as the retired Seampify path did.
-// ---------------------------------------------------------------------------
-
-/** The Connect automation the delivery follow-up triggers, matched BY NAME.
- *  Must equal the automation's name in chat.houzscentury.com exactly. */
 export const CONNECT_DELIVERY_AUTOMATION = 'New Delivery Follow-up';
 
 export interface ConnectConfig {
@@ -28,10 +6,8 @@ export interface ConnectConfig {
 }
 
 export interface ConnectOrder {
-  /** COALESCE(linked_ac_docno, doc_no) — the number the customer knows. */
   ref: string;
   branding: string;
-  /** dd/mm/yyyy, already the effective (amended ?? original) date. */
   deliveryDate: string;
 }
 
@@ -52,9 +28,6 @@ export function isConnectConfigured(env: ConnectConfig): boolean {
   return Boolean(env.CONNECT_WEBHOOK_URL && env.CONNECT_WEBHOOK_KEY);
 }
 
-/** Build the /api/webhooks/erp body for ONE customer phone. ref_N / brand_N /
- *  delivery_date_N are 1-indexed to match the WhatsApp templates' numbered
- *  variables; order_total lets Connect's flow pick the N-order template. */
 export function buildDeliveryFollowUp(
   phone: string,
   name: string,
@@ -73,10 +46,6 @@ export function buildDeliveryFollowUp(
   return { phone, name, automation: CONNECT_DELIVERY_AUTOMATION, attributes };
 }
 
-/** POST one contact event to Connect. Never throws — a network / non-2xx
- *  failure comes back as { ok:false } so the caller logs it per doc the same way
- *  the Seampify path logged a failed send. Caller must check isConnectConfigured
- *  first; a missing URL/key here would just resolve to a failed fetch. */
 export async function postConnectContact(
   env: ConnectConfig,
   contact: ConnectContact,

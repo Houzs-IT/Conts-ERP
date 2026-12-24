@@ -26,14 +26,6 @@ import { PayRulesPanel } from './PayRules';
 import { pcbHasFigure } from '../../../functions/_lib/pcb';
 import type { PayslipDoc } from '../../lib/payslipPdf';
 
-/* ------------------------------------------------------------------ *
- * HR > Employees > Payroll: Hookka's Payroll Processing. The month's pay
- * for every in-house cleaner and technician in Hookka's columns, its four
- * summary cards and its Export CSV. Generate the month to make draft
- * payslips, check them, approve once the month has ended, then mark them
- * paid. The pay rules are kept here too.
- * ------------------------------------------------------------------ */
-
 const MON = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 export const monthName = (p: string): string => `${MON[Number(p.slice(5, 7)) - 1]} ${p.slice(0, 4)}`;
 export const shiftMonth = (p: string, by: number): string => {
@@ -44,7 +36,6 @@ const figuresOf = (l: PayrollLine): PayFigures | null => l.payslip ?? l.estimate
 const statusOf = (l: PayrollLine): string => l.payslip?.status ?? 'none';
 const pcbCell = (f: PayFigures): string => (pcbHasFigure(f.pcbStatus) ? rm(f.pcbSen) : f.pcbStatus === 'DISABLED' ? 'Off' : 'Not worked out');
 
-/** Month picker for the payroll tabs (Hookka's month and year selects as one): the last two years, newest first. */
 export function MonthSelect({ value, latest, onChange }: { value: string; latest: string; onChange: (m: string) => void }) {
   const months = Array.from({ length: 24 }, (_, i) => shiftMonth(latest, -i));
   if (!months.includes(value)) months.push(value);
@@ -72,7 +63,6 @@ async function downloadPdf(line: PayrollLine, month: PayrollPayload): Promise<vo
   catch (e) { notifyFailure(e); }
 }
 
-/** Hookka's Export CSV: one row per person with every figure and how the docks were worked out, for the accountant. */
 function exportCsv(data: PayrollPayload): void {
   const cols: ExportColumn[] = [
     { label: 'Employee No', kind: 'text' }, { label: 'Employee Name', kind: 'text' }, { label: 'Department', kind: 'text' },
@@ -86,7 +76,6 @@ function exportCsv(data: PayrollPayload): void {
     { label: 'Gross Pay', kind: 'money' }, { label: 'EPF EE', kind: 'money' }, { label: 'EPF ER', kind: 'money' },
     { label: 'SOCSO EE', kind: 'money' }, { label: 'SOCSO ER', kind: 'money' }, { label: 'EIS EE', kind: 'money' }, { label: 'EIS ER', kind: 'money' },
     { label: 'PCB', kind: 'money' }, { label: 'Total Deductions', kind: 'money' },
-    // After the statutory total, where they sit in the sum: Gross - Total Deductions - Advance - Penalty = Net Pay.
     { label: 'Advance Taken', kind: 'money' }, { label: 'Advance Dates', kind: 'text' }, { label: 'Worker Penalty', kind: 'money' },
     { label: 'Net Pay', kind: 'money' }, { label: 'Bank Account', kind: 'text' }, { label: 'Status', kind: 'text' },
   ];
@@ -102,7 +91,6 @@ function exportCsv(data: PayrollPayload): void {
       f.lateShortHours > 0 ? `${f.lateShortHours}h x ${rm2(Math.round(f.lateShortSen / f.lateShortHours))}/h = ${rm2(f.lateShortSen)}` : '',
       basicEarned(l, f), f.otHours, f.sundayHours, f.holidayHours, f.hourRateSen, f.otSen, f.sundaySen, f.holidaySen, otTotal(f), f.allowanceSen,
       f.grossSen, f.epfEmployeeSen, f.epfEmployerSen, f.socsoEmployeeSen, f.socsoEmployerSen, f.eisEmployeeSen, f.eisEmployerSen,
-      // A blank, not 0.00, where no PCB was worked out (as on screen).
       pcbHasFigure(f.pcbStatus) ? f.pcbSen : null, f.totalDeductionsSen,
       f.advanceSen || null, advanceDates, f.penaltySen || null, f.netSen, l.payslip?.bankAccount ?? '', l.payslip?.status ?? 'not run',
     ]];
@@ -114,7 +102,6 @@ const money = (key: string, label: string, pick: (f: PayFigures) => number, widt
   ({ key, label, type: 'money', value: l => { const f = figuresOf(l); return f ? pick(f) : null; }, width, title, align: 'right' });
 const hours = (key: string, label: string, pick: (f: PayFigures) => number): Column<PayrollLine> =>
   ({ key, label, type: 'number', value: l => { const f = figuresOf(l); return f ? pick(f) : null; }, width: 80, align: 'right' });
-/** A deduction column: shown as a red minus, blank when nothing was taken. */
 const dock = (key: string, label: string, pick: (f: PayFigures) => number, title: string): Column<PayrollLine> =>
   ({ ...money(key, label, pick, 110, title), render: l => { const f = figuresOf(l); return f ? minus(pick(f)) : ''; } });
 
@@ -152,7 +139,6 @@ export default function PayrollTab() {
   }
 
   async function approveAll() {
-    // Check again on fresh figures: the list on screen may predate a run or a new hire.
     try {
       const fresh = await api.get<PayrollPayload>(`/payroll?period=${period}`);
       const gap = fresh.lines.filter(l => !l.payslip);
@@ -315,7 +301,6 @@ function SlipModal({ line, month, full, onClose, onChange }: { line: PayrollLine
     { label: 'EPF', sen: f.epfEmployeeSen, kind: 'neg' },
     { label: 'SOCSO', sen: f.socsoEmployeeSen, kind: 'neg' },
     { label: 'EIS', sen: f.eisEmployeeSen, kind: 'neg' },
-    // PCB with no figure worked out is named under the breakdown (the warning line), not drawn as RM 0.00.
     ...(pcbHasFigure(f.pcbStatus) ? [{ label: 'PCB', sen: f.pcbSen, kind: 'neg' as const }] : []),
     ...(f.advanceSen > 0 ? [{ label: 'Advance', sen: f.advanceSen, kind: 'neg' as const }] : []),
     ...(f.penaltySen > 0 ? [{ label: 'Penalty', sen: f.penaltySen, kind: 'neg' as const }] : []),

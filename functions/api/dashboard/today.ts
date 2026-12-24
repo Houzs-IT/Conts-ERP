@@ -3,7 +3,6 @@ import { requireSession } from '../../_lib/auth';
 
 const KL_TODAY = `to_char(now() AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD')`;
 
-/** GET /api/dashboard/today — the five counts on the dashboard's "Today" card. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

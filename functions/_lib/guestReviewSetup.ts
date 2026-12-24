@@ -1,6 +1,5 @@
 import { ALL_GUEST_REVIEW_TAGS } from '../../src/lib/reviewRules';
 
-/** What the guest review templates and rules screens send and receive (functions/api/reviews/guest-templates, guest-rules). */
 export const templateOut = (t: any) => ({
   id: t.id, title: t.title, body: t.body, active: Number(t.is_active) === 1, useCount: Number(t.use_count ?? 0), lastUsedAt: t.last_used_at ?? null,
 });
@@ -12,7 +11,6 @@ export const ruleOut = (r: any) => ({
   recommend: Number(r.recommend) === 1, tags: Array.isArray(parse(r.tags)) ? (parse(r.tags) as string[]) : [], position: Number(r.position),
 });
 
-/** A rule as typed on the form, checked. `before` fills what a PATCH leaves out. */
 export function readRule(b: any, before?: ReturnType<typeof ruleOut>): { ok: true; value: Omit<ReturnType<typeof ruleOut>, 'id' | 'position'> } | { ok: false; fields: Record<string, string> } {
   const fields: Record<string, string> = {};
   const pick = <T,>(k: string, d: T): unknown => (b?.[k] === undefined ? d : b[k]);

@@ -12,13 +12,7 @@ interface Props {
   onSave: (newValue: string | null) => Promise<void>;
   placeholder?: string;
   textarea?: boolean;
-  /** When provided, renders a <select> dropdown instead of an input. */
   options?: readonly string[];
-  /* How to word an option. The stored value is a slug — `supplier_repair` —
-     and without this the dropdown shows the operator the slug while every
-     other surface (status card, printed document) shows the human label, so
-     the same field reads two different ways on one screen. Defaults to the
-     raw value, so callers with already-readable options need not pass it. */
   optionLabel?: (value: string) => string;
 }
 
@@ -78,7 +72,6 @@ export function InlineEdit({ label, value, type = "text", onSave, placeholder, t
           }}
         >
           <option value="">— none —</option>
-          {/* Include the current value even if it isn't in the option list, so legacy/unknown values aren't silently overwritten. */}
           {draft && !options.includes(draft) && (
             <option value={draft}>{optionLabel ? optionLabel(draft) : draft}</option>
           )}
@@ -98,9 +91,6 @@ export function InlineEdit({ label, value, type = "text", onSave, placeholder, t
         />
       ) : (
         type === "date" ? (
-          // Dates carry an explicit Save button (Nico 2026-08-20): blur/picker
-          // auto-commit stays, but the button makes saving visible — and is the
-          // retry handle when a commit fails. Shown only while draft ≠ saved.
           <div className="flex items-center gap-2">
             <DateField className={inputClass} value={draft} placeholder={placeholder} onChange={setDraft} onBlur={() => commit()} fullWidth/>
             {draft !== (value == null ? "" : String(value)) && status !== "saving" && (

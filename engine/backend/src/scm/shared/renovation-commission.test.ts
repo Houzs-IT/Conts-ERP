@@ -42,7 +42,6 @@ describe('portions', () => {
 describe('renovation commission', () => {
   it('each month of the order at that month\'s tier; the manager gets the rest of 4%', () => {
     const portions = contractPortions('SO1', '2026-10-05', 11_000_000, 10_000_000, [{ voNo: 'VO1', date: '2026-11-02', netSen: 1_000_000 }]);
-    // October: 200k of sales in total (2%); November: 60k (0.5%).
     const sales = new Map([['amy|2026-10', 20_000_000], ['amy|2026-11', 6_000_000]]);
     const r = contractCommission(money(11_000_000, 11_000_000), portions, conts, 'amy', sales, none);
     expect(r.portions.map((p) => [p.month, p.salesBp, p.managerBp, p.salesSen, p.managerSen])).toEqual([
@@ -106,7 +105,6 @@ describe('locked months', () => {
   it('a part whose month closed pays at the locked rates and people, whatever the scheme says now', () => {
     const portions = contractPortions('SO1', '2026-10-05', 11_000_000, 10_000_000, [{ voNo: 'VO1', date: '2026-11-02', netSen: 1_000_000 }]);
     const sales = new Map([['amy|2026-10', 20_000_000], ['amy|2026-11', 6_000_000]]);
-    // October was locked under an older scheme: 1% to Amy, 3% to the old manager.
     const locks = new Map([['SO', { salespersonId: 'amy', managerStaffId: 'oldboss', monthSalesSen: 9_000_000, salesBp: 100, managerBp: 300, lockedAt: '2026-11-01T00:00:00Z' }]]);
     const r = contractCommission(money(11_000_000, 11_000_000), portions, conts, 'amy', sales, none, locks);
     expect(r.portions.map((p) => [p.month, p.salesBp, p.managerBp, p.managerStaffId, p.lockedAt != null])).toEqual([

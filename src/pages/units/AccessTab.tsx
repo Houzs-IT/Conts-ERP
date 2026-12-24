@@ -18,18 +18,14 @@ import { CentreModal, Labeled, Select } from './shared';
 export interface Credential {
   id: string; kind: string; label: string;
   unitId?: string; unitNumber?: string; propertyName?: string;
-  /** Masked by the list endpoint, e.g. "••••17#". Empty = no code (or a field role). */
   secret: string;
-  /** Dev sample only, so a reveal shows something with no backend. Never sent by the API. */
   fullSecret?: string;
   instruction: string; rotatesAfterStay: boolean; updatedAt: string;
   lastRevealedBy?: string | null; lastRevealedAt?: string | null;
-  /** Who is given it: maintenance, cleaner, guest, sales, management. Missing (older server) = everyone. */
   usedBy?: string[];
 }
 interface Payload { data: Credential[]; generatedAt: string }
 
-/** What can be picked for a new item, in groups. */
 interface KindGroup { group: string; kinds: [string, string][] }
 const KIND_GROUPS: KindGroup[] = [
   // vocab-ok: 'Room key' is the staff's name for one bedroom's door key, not the unit (staff sheet UNIT).
@@ -37,7 +33,6 @@ const KIND_GROUPS: KindGroup[] = [
   { group: 'PIN', kinds: [['smartlock_pin', 'Smartlock PIN'], ['mailbox_pin', 'Mailbox PIN'], ['lockbox_pin', 'Lockbox PIN (inside mailbox)'], ['wifi', 'Wi-Fi']] },
   { group: 'Card', kinds: [['card', 'Card'], ['lift_card', 'Lift card'], ['parking_card', 'Parking card'], ['two_in_one_card', '2-in-1 card']] },
 ];
-/** Kept so existing items still show their name; not offered for new ones. */
 const OLD_KIND_LABEL: Record<string, string> = { smart_lock: 'Smart lock', key_box: 'Key box', guard_desk: 'Guard desk' };
 const KIND_LABEL: Record<string, string> = {
   ...OLD_KIND_LABEL, ...Object.fromEntries(KIND_GROUPS.flatMap(g => g.kinds)),
@@ -48,7 +43,6 @@ const kindOptions = (current?: string) => [
 ];
 const USERS = [['maintenance', 'Maintenance'], ['cleaner', 'Cleaner'], ['guest', 'Guest'], ['sales', 'Sales'], ['management', 'Management']] as const;
 const usedByText = (u?: string[]) => USERS.filter(([v]) => (u ?? USERS.map(x => x[0])).includes(v)).map(([, l]) => l).join(' · ');
-/** Who may reveal, and so add, change or remove, a code: Full on Units (functions/_lib/credentials.ts). */
 
 const mask = (clear: string) => clear ? '•'.repeat(Math.max(2, clear.length - 3)) + clear.slice(-3) : '';
 const FALLBACK: Payload = {
@@ -90,7 +84,6 @@ export default function AccessTab({ unitId, unitLabel, parking, fullAccessCard, 
 
   const rows = data?.data ?? [];
 
-  /** A reveal is a read, but an audited one: the endpoint writes access.reveal to the audit log. */
   async function reveal(c: Credential) {
     let clear = import.meta.env.DEV ? (c.fullSecret ?? '') : '';
     try {
@@ -176,7 +169,6 @@ export default function AccessTab({ unitId, unitLabel, parking, fullAccessCard, 
       </span>
     );
   };
-  // Phone card: the default one drops noExport columns, which would hide the code and the edit actions.
   const phoneCard = (r: Credential): ReactNode => (
     <span className="flex flex-col gap-2 min-w-0">
       <span className="flex items-start gap-2">
@@ -197,7 +189,6 @@ export default function AccessTab({ unitId, unitLabel, parking, fullAccessCard, 
       <span className="text-caption text-muted-ink">Given to {usedByText(r.usedBy)}</span>
     </span>
   );
-  // The code itself is never exported: only its type, name, instruction and history.
   const columns: Column<Credential>[] = [
     { key: 'kind', label: 'Type', value: r => KIND_LABEL[r.kind] ?? r.kind, hideable: false, width: 170,
       render: r => (
@@ -271,7 +262,6 @@ function CredentialModal({ initial, unitLabel, onClose, onSubmit }: { initial: C
 
   async function submit() {
     const body: Record<string, unknown> = { kind, label: label.trim(), instruction: instruction.trim(), rotatesAfterStay: rotates, usedBy };
-    // Only a typed or removed code is sent: a blank field on an edit keeps the stored one.
     if (!initial) body.secret = secret.trim();
     else if (removeCode) body.secret = '';
     else if (secret.trim()) body.secret = secret.trim();

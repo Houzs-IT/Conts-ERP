@@ -9,9 +9,6 @@ import { heldContract } from '../../_lib/datedRows';
 
 const figures = (owner: unknown, cost: unknown) => ({ owner: owner == null ? null : Number(owner), cost: cost == null ? null : Number(cost) });
 
-/** GET /api/units/scheduled-changes — everything waiting for its date, soonest first: units' own cleaning and maintenance
- *  prices, new contracts, and the list prices that reach every unit. Amounts for management, contracts for finance and
- *  management (the same people as see them elsewhere). */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -58,7 +55,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       return {
         id: `list:${r.id}:${r.effective_from}`, kind: r.domain, scope: 'list', unitId: null, unitLabel: 'All units', ownerName: null,
         itemId: r.id, what: r.name, cleanKind: r.clean_kind, effectiveFrom: r.effective_from, setBy: r.set_by ?? null, setAt: r.set_at,
-        // A price per layout has no one figure to show.
         layouts: r.by_layout ? r.layouts : null, byBed: !!r.by_bed, bedPricing: r.by_bed ? bedPricing : null,
         now: seePrices && !r.by_layout ? figures(now.owner, now.internal) : null, next: seePrices && !r.by_layout ? figures(r.owner_price, r.internal_cost) : null,
       };

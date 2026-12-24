@@ -1,8 +1,3 @@
-/* Photos and videos in Beta: uploading a file to the project's store, recording progress / site step photos, and
-   the project's whole photo list (GET /api/beta/projects/:id/photos). Server side: routes/renovationBeta.ts and
-   services/renovation/betaMedia.ts. A video goes up with XMLHttpRequest and no deadline, so a slow phone network
-   still finishes and the person sees it moving; a photo is shrunk on the phone first. */
-
 import { api } from "../../api/client";
 import { companyHeader } from "../../lib/activeCompany";
 import { readAuthPass, readAuthToken } from "../../lib/authToken";
@@ -24,13 +19,11 @@ export interface ProjectPhoto {
   label: string | null;
   group: { key: string; title: string };
   note: string | null;
-  /** The same picture is on its production order's card: its own chip shows it, All does not show it twice. */
   repeat?: boolean;
 }
 
 export interface PhotoDocs { dos: Array<{ id: string; no: string }>; grs: Array<{ id: string; no: string }>; pos: Array<{ id: string; no: string }> }
 
-/** The project's documents that hold no photo yet, by source. */
 export interface EmptySources { production: string[]; do: string[]; gr: string[]; po: string[] }
 
 export interface PhotosView {
@@ -42,7 +35,6 @@ export interface PhotosView {
   tasks: Array<{ id: number; label: string; state: string }>;
 }
 
-/** What an uploaded file is recorded with. */
 export interface UploadedMedia { key: string; name: string; mime: string; size: number }
 
 const baseUrl = (import.meta.env.VITE_API_URL as string) || (import.meta.env.PROD ? "" : "https://conts-scm-engine.invalid");
@@ -117,7 +109,6 @@ async function uploadVideoInParts(projectId: number, file: File, mime: string, r
   }
 }
 
-/** One photo or video into the project's store; the key it was saved under. */
 export async function uploadProjectMedia(projectId: number, kind: string, file: File, onProgress?: (f: number) => void): Promise<UploadedMedia> {
   const mime = fileMime(file);
   const path = `/api/renovation/${projectId}/files?kind=${encodeURIComponent(kind)}`;
@@ -135,7 +126,6 @@ export async function uploadProjectMedia(projectId: number, kind: string, file: 
   return { key, name: file.name, mime: type, size: small.size };
 }
 
-/** One photo or video onto a site measure record (the record's own files, which the project page shows too). */
 export async function uploadMeasureFile(projectId: number, recordId: number, file: File): Promise<void> {
   const mime = fileMime(file);
   const path = `/api/renovation/${projectId}/site-measures/${recordId}/files?fileName=${encodeURIComponent(file.name)}`;
@@ -149,7 +139,6 @@ export async function uploadMeasureFile(projectId: number, recordId: number, fil
   await api.postBinary<{ id: number }>(path, small, small.type || jpeg.type || "image/jpeg");
 }
 
-/** Several files, one after another (a phone on site has one slow line). */
 export async function uploadAll(projectId: number, kind: string, files: readonly File[], onProgress?: (done: number, total: number) => void): Promise<UploadedMedia[]> {
   const out: UploadedMedia[] = [];
   for (const [i, f] of files.entries()) {
@@ -161,10 +150,8 @@ export async function uploadAll(projectId: number, kind: string, files: readonly
 
 export const betaMediaApi = {
   photos: (projectId: number): Promise<PhotosView> => api.get<PhotosView>(`/api/beta/projects/${projectId}/photos`),
-  /** Progress photos (target "progress") or a site step's ("task:<id>"). */
   record: (projectId: number, b: { target: string; items: UploadedMedia[]; area?: string | null; note?: string | null }): Promise<{ ok: true; added: number }> =>
     api.post<{ ok: true; added: number }>(`/api/beta/projects/${projectId}/media`, b),
-  /** Onto a DO, GR or PO, the same storage those documents' own screens use, so the photo shows there too. */
   attachToDoc: async (type: Extract<DocType, "delivery_order" | "goods_received" | "purchase_order">, docId: string, files: readonly File[], caption?: string): Promise<number> => {
     let n = 0;
     for (const f of files) {
@@ -175,8 +162,6 @@ export const betaMediaApi = {
   },
 };
 
-/** A project photo as the shared media tiles take it. */
 export function asMedia(p: ProjectPhoto): MediaItem {
-  // Only the short marks sit on a tile; a site step's name is already the card's title.
   return { id: p.id, path: p.path, kind: p.kind, name: p.name, label: p.category === "progress" ? null : p.label, at: p.at, caption: [p.area, p.note].filter(Boolean).join(" · ") || null };
 }

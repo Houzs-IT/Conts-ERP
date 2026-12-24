@@ -1,7 +1,3 @@
-/* Renovation quotations: create (blank or from a package template), revise
-   (R2, R3 ... older revisions frozen), status, list, and package templates.
-   Conversion to the sales order lives in renovation-so.ts. */
-
 import { auditEntity, mintDocNo, refuse, todayKl, yymmOf, type RenoDb } from './renovation-db';
 import { UUID_RE } from './doc-ref';
 import {
@@ -14,12 +10,9 @@ import {
 
 export interface RenoActor {
   name: string | null;
-  /** scm.staff id stamped on engine documents (created_by). */
   staffId: string;
-  /** The signed-in user, whose own scm.staff row names them on a VO; staffId is one shared system row. */
   userId?: number | null;
   companyId: number;
-  /** The company's document prefix, e.g. "HC-" (companyDocPrefix). */
   docPrefix: string;
 }
 
@@ -41,8 +34,6 @@ export function revisionDocNo(quoteNo: string, revNo: number): string {
   return revNo <= 1 ? quoteNo : `${quoteNo}-R${revNo}`;
 }
 
-/* The customer + property block (siteAddress, propertyType, layoutLabel, bedrooms, bathrooms, builtUpSqft) is
-   read and written by renovation-doc-flow.ts once migration 0116 is in. */
 export interface RevisionHeader extends QuoteProperty {
   printFormat: PrintFormat;
   attention: string;
@@ -113,7 +104,6 @@ export function mergeHeader(base: Partial<RevisionHeader>, patch: DocHeaderInput
   return h;
 }
 
-/** Instalments copied from a customer payment-term template, or the default: the brand's own first, then the one for every brand. */
 export async function instalmentsFromTerms(db: RenoDb, companyId: number, termTemplateId: string | null, brandId: number | null = null): Promise<{ templateId: string | null; rows: NormInstalment[] }> {
   const tpl = termTemplateId
     ? await db.q<{ id: string }>(`select id from scm.reno_term_templates where id = $1 and kind = 'CUSTOMER' and company_id = $2`, [termTemplateId, companyId])
@@ -153,7 +143,6 @@ export async function createQuotation(
   actor: RenoActor,
   body: { projectId: number | null; brandId?: number | null; templateId?: string | null; header?: DocHeaderInput; sections?: NormSection[]; instalments?: NormInstalment[] },
 ): Promise<{ id: string; quoteNo: string; revisionId: string }> {
-  /* A quotation may come before its project (owner 11 Oct 2026): projectId null links later. */
   if (body.projectId != null && !(await projectExists(db, body.projectId, actor.companyId))) throw refuse(404, 'project_not_found', `Project ${body.projectId} does not exist.`);
   let base: Partial<RevisionHeader> = {};
   let sections: NormSection[] = body.sections ?? [];
@@ -177,7 +166,6 @@ export async function createQuotation(
       if (own.length) instalments = own.map(({ id: _id, ...r }) => r);
     }
   }
-  /* A quotation for a project starts from the project's customer and property where the form left them blank. */
   const header = fillBlanksFromProject(mergeHeader(base, body.header), await readProjectParty(db, body.projectId, actor.companyId));
   if (!instalments) {
     const terms = await instalmentsFromTerms(db, actor.companyId, header.termTemplateId, brandId);
@@ -281,7 +269,6 @@ export async function saveRevision(
   const header = mergeHeader(current.header, body.header);
   await writeRevisionHeader(db, revId, header);
   if (body.header?.brandId !== undefined) await db.q(`update scm.reno_quotations set brand_id = $2 where id = $1`, [id, body.header.brandId]);
-  /* A draft can still move to another project, or link one for the first time (owner, 23 Nov 2026). */
   if (body.projectId !== undefined && body.projectId !== q.projectId) {
     if (body.projectId != null && !(await projectExists(db, body.projectId, actor.companyId))) throw refuse(404, 'project_not_found', `Project ${body.projectId} does not exist.`);
     await db.q(`update scm.reno_quotations set project_id = $2 where id = $1`, [id, body.projectId]);
@@ -362,8 +349,6 @@ export async function listQuotations(db: RenoDb, companyId: number, f: { project
     printFormat: r.print_format, totalSen: totals.get(r.revision_id) ?? 0, projectCode: r.project_code ?? null, brandName: r.brand_name ?? null,
   }));
 }
-
-/* ── Package templates ───────────────────────────────────────────────────── */
 
 export async function listTemplates(db: RenoDb, companyId: number, includeArchived = false) {
   const rows = await db.q(

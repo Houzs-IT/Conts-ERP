@@ -1,18 +1,7 @@
-// bill-pile-sort — which read pages of the pile are receipts, which are not
-// bills at all, and which repeat a receipt already in the pile.
-//
-// Owner 2026-11-03 (我要claim 3,427.29，但是读出来怪怪的): a staff claim PDF,
-// split by page, put its summary pages and its bank transfer slips in the pile
-// as bills — each slip restating the receipts behind it — and a Grab receipt
-// printed on two pages counted twice. The reader now says what each page IS;
-// this module turns that into the pile's three heaps. The person can still
-// overrule any of it: nothing here deletes a page.
-
 import type { BillExtraction, ExtractedBill } from './payment-voucher-queries';
 
 type OkBill = Extract<ExtractedBill, { ok: true }>;
 
-/** A page the reader says only proves a payment or lists other receipts. */
 export const isNotABill = (ex: Pick<BillExtraction, 'documentKind'>): boolean =>
   ex.documentKind === 'payment_proof' || ex.documentKind === 'summary';
 
@@ -44,9 +33,6 @@ export function repeatsOf(bills: OkBill[]): Map<number, number> {
 
 export type VoucherLine = { description: string | null; amountSen: number | null };
 
-/** The voucher lines ONE receipt contributes to a petty-cash voucher: one
-    line at the receipt's total, described by what was bought — or, for a page
-    of several separate purchases, one line per purchase. */
 export function voucherLinesOf(ex: BillExtraction, fallback: string): VoucherLine[] {
   const charged = ex.lines.filter((l) => l.description && l.amountSen != null && l.amountSen > 0);
   if (ex.severalReceipts && charged.length > 1) {

@@ -8,9 +8,6 @@ function BlurCommitHost({ saved, onSave, onInvalid }: { saved: string; onSave: (
   return <DateField value={val} onChange={setVal} aria-label="Delivery date" onBlur={() => { if (val !== saved) onSave(val); }} onInvalid={onInvalid} />;
 }
 
-/* HC-0164: HC-SO-006432's Delivery Date was set to 30/10, then saved as empty
-   17 s later - clearing the box emitted '' and the retyped text did not parse,
-   so the blur committed the ''. */
 describe('DateField retype', () => {
   const retype = (saved: string, typed: string) => {
     const onSave = vi.fn();

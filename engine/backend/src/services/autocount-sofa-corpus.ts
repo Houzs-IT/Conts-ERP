@@ -1,31 +1,10 @@
-// GENERATED FILE — do not edit by hand.
-// Source: backend/scripts/data/{ac-outstanding-so,ac-outstanding-po,ac-so-linked-pos}.json.gz
-//         joined to autocount-erp-mapping-1561.csv (category = SOFA).
-// Regenerate: node scripts/gen-sofa-desc2-corpus.mjs
-// CI guard:   node scripts/gen-sofa-desc2-corpus.mjs --check
-//
-// Every record is REAL text out of the licensed AED_HOUZS account book: the
-// document, the AutoCount ItemCode, the ERP code the cutover opened it as, the
-// model and recliner flag the importer derives, and the Desc2 verbatim.
-//
-// INPUT ONLY. No expected pieces, no expected output — the tests run the real
-// decoder and the real collapse over this text. A fixture that carried expected
-// output could only ever prove that the code still does what it did.
 export interface AcSofaCorpusRow {
   side: 'SO' | 'PO';
   docNo: string;
   dtlKey: number | null;
   acItemCode: string;
   erpCode: string;
-  /** The ERP sofa model, after SOFA_MODEL_ALIAS, as the importer derives it. */
   model: string;
-  /**
-   * Is this model recliner-capable? The importer answers this from scm.products,
-   * which a workerd test cannot reach, so here it is DERIVED from the corpus:
-   * true when some document for the model decodes to a recliner or power
-   * compartment. Deterministic and shared by every consumer, which is what a
-   * round-trip needs; not a claim about the ERP catalogue.
-   */
   recl: boolean;
   qty: number;
   creditorCode: string | null;

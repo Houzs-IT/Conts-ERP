@@ -10,9 +10,6 @@ import { bookingNotice } from './notices';
 
 interface FeedEntry { id: string; attributes: Record<string, any> }
 
-/** All three show as one connection: Channex is a single account covering all of them, so one
- *  feed pull answers for all three, and a person reading the Integrations screen should see one
- *  consistent status rather than three that drift apart. */
 const OTA_PROVIDERS = ['airbnb', 'booking_com', 'agoda'];
 
 /** Pulls every booking revision Channex has not seen us acknowledge, and turns each into a
@@ -23,7 +20,6 @@ const OTA_PROVIDERS = ['airbnb', 'booking_com', 'agoda'];
  *  that must still answer 200, and from a manual "sync now" retry.
  *  https://docs.channex.io/api-v.1-documentation/bookings-collection */
 export async function processChannexBookingFeed(env: Env): Promise<{ processed: number; skipped: number }> {
-  // Every row it writes is recorded with source 'import' (by System from the webhook, by the person on "sync now").
   return runAsImport(() => channexBookingFeedNow(env));
 }
 
@@ -77,8 +73,6 @@ async function applyRevision(env: Env, entry: FeedEntry): Promise<boolean> {
     'SELECT id, state, unit_id, check_in, check_out FROM reservations WHERE channex_booking_id = ?', a.booking_id);
   const now = nowIso();
 
-  // A booking the Host Platform import brought in carries the site's reservation number but no Channex ID. Moving a
-  // building to Channex loads its future bookings again, so claim that one instead of adding it a second time.
   if (!existing && a.ota_reservation_code) {
     existing = await one<{ id: string; state: string; unit_id: string; check_in: string; check_out: string }>(env,
       `SELECT id, state, unit_id, check_in, check_out FROM reservations WHERE unit_id = ? AND external_ref = ? AND channex_booking_id IS NULL LIMIT 1`,
@@ -87,8 +81,6 @@ async function applyRevision(env: Env, entry: FeedEntry): Promise<boolean> {
       await run(env, 'UPDATE reservations SET channex_booking_id = ?, updated_at = ? WHERE id = ?', a.booking_id, now, existing.id);
       await audit(env, { actorId: null, actorLabel: 'Channex', action: 'channex.booking_claimed', entityTable: 'reservations', entityId: existing.id,
         after: { channexBookingId: a.booking_id, otaReservationCode: a.ota_reservation_code } });
-      // The loaded copy lacks guest details and commission (Channex docs), so the imported booking keeps its own
-      // unless the stay itself changed.
       if (a.status !== 'cancelled' && existing.state !== 'cancelled' && existing.check_in === checkIn
         && existing.check_out === checkOut) return true;
     }
@@ -98,37 +90,29 @@ async function applyRevision(env: Env, entry: FeedEntry): Promise<boolean> {
     if (existing && existing.state !== 'cancelled') {
       await run(env, `UPDATE reservations SET state = 'cancelled', updated_at = ? WHERE id = ?`, now, existing.id);
       await audit(env, { actorId: null, actorLabel: 'Channex', action: 'channex.booking_cancelled', entityTable: 'reservations', entityId: existing.id, after: { channexBookingId: a.booking_id } });
-      // The nights stayed closed on Airbnb after the first live cancellation (8 Oct 2026): nothing told
-      // Channex they were free again. Same release a cancellation made here sends.
       await reopen(env, existing.unit_id, existing.check_in, existing.check_out, existing.id);
       await bookingNotice(env, existing.id, 'cancelled', null);
       await replanTurnover(env, existing.id, false);
     }
-    return true; // nothing local to cancel is not a failure
+    return true;
   }
 
   const occupancy = a.occupancy ?? room.occupancy ?? {};
   const guestsCount = Math.max(1, Number(occupancy.adults ?? 1) + Number(occupancy.children ?? 0));
-  // A booking with no name gets its reference in the placeholder, so nameless guests do not all become one record.
   const ref = a.ota_reservation_code ?? a.unique_id ?? a.booking_id ?? '';
   const namePart = realNamePart(a.customer?.name), surnamePart = realNamePart(a.customer?.surname);
   const guestName = [namePart, surnamePart].filter(Boolean).join(' ').trim() || `${a.ota_name ?? 'Channel'} guest${ref ? ` ${ref}` : ''}`;
-  // A booking already here keeps its guest when the site sent no name, rather than becoming the placeholder.
   const keepGuest = !!existing && !(namePart || surnamePart);
   const guestId = keepGuest ? null : await upsertGuest(env, { fullName: guestName, email: a.customer?.mail ?? null, phone: a.customer?.phone ?? null });
-  // Booking value and the site's fee: Channex's amount is the payout on Airbnb (channexAmounts.ts).
   const { grossSen: amountSen, feeSen, source: amountSource } = bookingAmounts(a, room.amount);
   // Owner statements count what the booking site pays out (collected_revenue; functions/_lib/ownerStatement.ts).
   // Only the Host Platform import filled it, so a booking arriving here reached its statement as RM 0.
   const payoutSen = Math.max(0, amountSen - feeSen);
 
   if (existing) {
-    // A modification carries dates, guests and money only. Where the guest is in the stay is ours: a guest already
-    // checked in or out stays so (this used to reset them to confirmed); a cancelled booking the site sends again is live.
     await run(env, `UPDATE reservations SET guest_id = CASE WHEN ?::boolean THEN guest_id ELSE ? END, check_in = ?, check_out = ?, guests_count = ?, gross_booking_value = ?, channel_fee = ?, collected_revenue = ?, currency = ?,
       state = CASE WHEN state IN ('checked_in','checked_out','no_show') THEN state ELSE 'confirmed' END, updated_at = ? WHERE id = ?`,
       keepGuest, guestId, checkIn, checkOut, guestsCount, amountSen, feeSen, payoutSen, a.currency ?? 'MYR', now, existing.id);
-    // A changed stay frees the nights it left and takes the ones it moved to.
     if (existing.check_in !== checkIn || existing.check_out !== checkOut || existing.state === 'cancelled') {
       if (existing.state !== 'cancelled') await reopen(env, unit.id, existing.check_in, existing.check_out, existing.id);
       await syncAvailabilityIfLinked(env, unit.id, checkIn, checkOut, false);
@@ -160,7 +144,6 @@ async function applyRevision(env: Env, entry: FeedEntry): Promise<boolean> {
     VALUES (?, ?, ?, ?, ?, ?, 'confirmed', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id, unit.id, guestId, channel, a.ota_reservation_code ?? a.unique_id ?? null, a.booking_id,
     checkIn, checkOut, guestsCount, amountSen, feeSen, payoutSen, a.currency ?? 'MYR', now, now);
-  // Taken here, so closed on every booking site this unit is sold on.
   await syncAvailabilityIfLinked(env, unit.id, checkIn, checkOut, false);
   const clash = await findClash(env, unit.id, checkIn, checkOut, id);
   if (clash) await audit(env, { actorId: null, actorLabel: 'Channex', action: 'channex.booking_clash', entityTable: 'reservations', entityId: id, after: { checkIn, checkOut, clashingReservationId: clash.id, otaBookingId: a.booking_id } });
@@ -170,7 +153,6 @@ async function applyRevision(env: Env, entry: FeedEntry): Promise<boolean> {
   return true;
 }
 
-/** Tells the booking sites the nights are free again, unless another stay still holds them. */
 async function reopen(env: Env, unitId: string, checkIn: string, checkOut: string, exceptId: string) {
   if (await findClash(env, unitId, checkIn, checkOut, exceptId)) return;
   await syncAvailabilityIfLinked(env, unitId, checkIn, checkOut, true);

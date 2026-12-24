@@ -1,18 +1,3 @@
-// Conts only (not part of Houzs's code): Maintenance spend — /scm/maintenance-spend (chew 4 Dec 2026; backend
-// conts/maintenance-spend.ts). What staff spent on maintenance in a month, one row per receipt line: the lines handed
-// in for a maintenance job (the job's Claim box in Property OS) or put on Maintenance (the Receipts page). Each shows
-// the day on the receipt, the unit, the job, what the owner pays, what was bought, the shop, the receipt and its status,
-// who handed it in, and the amount; the receipt's photos open from the row. A receipt kept on a job only as a photo has
-// no amount, so the page says it is not here.
-// In Finance's table (chew: "你可以套用finance 的table"). The job opens in Property OS ("从这里我也要可以点开task"), where
-// its owner charge is set: Who pays, the amount and the billing date, then Mark done ("点开job 就是放charge回owner多少").
-// A line with no job can be put on one of its unit's jobs here ("就放在到时让他们选job").
-// A line opens with a double-click ("这个staffclaim 也要可以双击点开"): the line, its receipt's photos, its job, and what
-// the owner pays and why, in whole sentences. A line with no job can be put on its job there as well.
-// A second tab, Paid by finance: what finance paid itself on 650-0120, where finance charges the owners ("2. 我这边直接做
-// 付款的", "那边他们会计算要 charge 多少，或者说直接fully cover by owner"; ChargeOwnerDialog.tsx). A tab of its own, not
-// under the claims ("在这边做tab， 别做在claim 表下面"). One line a payment, with a word for where it stands with the
-// owners; a double-click opens it, where the owners are charged ("做好看整齐，要可以双击点开").
 import { useEffect, useMemo, useState, type CSSProperties, type MouseEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PageHeader } from "../components/Layout";
@@ -33,9 +18,7 @@ import { RECEIPT_STATUS, financeReceiptFileUrl } from "./claimsQueries";
 import { monthName, shiftMonth, thisMonth } from "./months";
 import { CONTS_EMBEDDED, openInPropertyOs } from "./embed";
 
-/** Where a job stands, as Property OS shows it. */
 export type JobStage = "done" | "repaired" | "open";
-/** What a job charges, as the job keeps it in Property OS. Money in sen. */
 export type JobCharge = {
   stage: JobStage; chargeTo: string | null; quoteSen: number | null; finalSen: number | null;
   ownerChargedSen: number | null; billingDate: string | null;
@@ -50,7 +33,6 @@ export type SpendRow = {
   recovery?: { amountSen: number; charged: boolean } | null;
   canChooseJob?: boolean;
 };
-/** What finance paid itself on 650-0120 in the month (backend conts/finance-payments.ts). */
 export type Finance = {
   account: string; listedFrom: string; listed: boolean; ready: boolean; rows: FinanceRow[];
   totals: { lines: number; amountSen: number; chargedSen: number };
@@ -76,18 +58,13 @@ const linkButton: CSSProperties = {
   textDecoration: "underline", textUnderlineOffset: 2, font: "inherit",
 };
 const dash = <span style={{ color: MUTED }}>—</span>;
-/** The page's two lists. */
 type Tab = "claims" | "finance";
 const TAB_LABEL: Record<Tab, string> = { claims: "Staff claims", finance: "Paid by finance" };
 
 export const lineCount = (n: number): string => `${n} ${n === 1 ? "receipt line" : "receipt lines"}`;
-/** A receipt's status in words, as on Petty cash. */
 export const statusLabel = (s: string): string => (RECEIPT_STATUS as Record<string, string>)[s] ?? s;
-/** A job's stage in Property OS's words. */
 export const STAGE: Record<JobStage, string> = { done: "Done", repaired: "Repair finished", open: "Open" };
-/** Who pays a job, as Property OS's Maintenance words it. */
 const PAYER: Record<string, string> = { owner: "owner pays", the_conts: "company pays", guest_deposit: "guest pays", warranty: "warranty" };
-/** The job in Property OS: Maintenance opens the job named in the address. */
 export const jobPath = (jobId: string): string => `/operations/maintenance?id=${encodeURIComponent(jobId)}`;
 
 /** What the owner pays for a row's spend, and why (chew, 4 Dec 2026: "charge回owner多少"). A job charges the owner once it
@@ -108,10 +85,8 @@ export function ownerPays(r: SpendRow, jobsToChoose = 0): { sen: number | null; 
   return { sen: null, why: r.canChooseJob && jobsToChoose > 0 ? "Choose the job first" : "No job" };
 }
 
-/** Who pays a job, as a sentence names it. */
 const PAYER_NAMED: Record<string, string> = { owner: "the owner", the_conts: "the company", guest_deposit: "the guest's deposit", warranty: "the warranty" };
 
-/** What the owner pays for a line and why, in whole sentences, for the line's dialog: the cases of ownerPays. */
 export function ownerPaysInFull(r: SpendRow, jobsToChoose = 0): string {
   if (r.jobId) {
     const j = r.jobCharge;
@@ -136,7 +111,6 @@ export function ownerPaysInFull(r: SpendRow, jobsToChoose = 0): string {
   return "Nothing: this line is on no job, and its claim has no owner recovery for it.";
 }
 
-/** A control in a row keeps its own double-click: it does not also open the line. */
 const keepInRow = (e: MouseEvent) => e.stopPropagation();
 
 function JobCell({ r, choices, mayChoose, onChoose, busy }: {
@@ -169,9 +143,7 @@ function JobCell({ r, choices, mayChoose, onChoose, busy }: {
   );
 }
 
-/** A receipt's status as a badge: done with, rejected, or still with finance (neutral). */
 const RECEIPT_TONE: Record<string, "success" | "error"> = { CHECKED: "success", TOPPED_UP: "success", PAID_BACK: "success", REPAID: "success", REJECTED: "error" };
-/** A job's stage as a badge. */
 const STAGE_TONE: Record<JobStage, "neutral" | "accent" | "success"> = { open: "neutral", repaired: "accent", done: "success" };
 
 const box: CSSProperties = { border: "1px solid var(--line)", borderRadius: 10 };
@@ -183,7 +155,6 @@ const sentence: CSSProperties = { margin: 0, fontSize: "var(--fs-13)", lineHeigh
 const clip: CSSProperties = { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" };
 const footer: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: 8, borderTop: "1px solid var(--line)", paddingTop: 12 };
 
-/** Why a line has no job, and what can be done about it, in the line's dialog. */
 function noJobWhy(r: SpendRow, jobsToChoose: number, mayChoose: boolean): string {
   if (r.canChooseJob && jobsToChoose > 0) {
     return mayChoose
@@ -196,16 +167,11 @@ function noJobWhy(r: SpendRow, jobsToChoose: number, mayChoose: boolean): string
   return "No job named.";
 }
 
-/** A receipt line, opened from its row with a double-click ("这个staffclaim 也要可以双击点开"), laid out as the payment
- *  is on Paid by finance: the line and its receipt's photos, its job, then what the owner pays and why. `onChoose` puts
- *  a line with no job on one of its unit's jobs, and says what went wrong, if anything. */
 function SpendLineDialog({ r, choices, mayChoose, busy, onChoose, onClose }: {
   r: SpendRow; choices: JobChoice[]; mayChoose: boolean; busy: boolean;
   onChoose: (r: SpendRow, say: (problem: string | null) => void) => Promise<void>; onClose: () => void;
 }) {
   const [problem, setProblem] = useState<string | null>(null);
-  /* While its job is being chosen, Esc leaves this dialog be: the choice box is not on the Esc stack, so Esc would close
-     this dialog under it. */
   const [choosing, setChoosing] = useState(false);
   const pick = async () => {
     setChoosing(true);
@@ -232,7 +198,6 @@ function SpendLineDialog({ r, choices, mayChoose, busy, onChoose, onClose }: {
             <span style={{ ...num, fontWeight: 700, fontSize: "var(--fs-18)" }}>{`RM ${fmtSenPlain(r.amountSen)}`}</span>
           </div>
         </div>
-        {/* Each as wide as it needs, so a unit is never cut short; a long shop name is, and shows whole on hover. */}
         <dl style={{ display: "flex", flexWrap: "wrap", gap: "8px 32px", margin: 0 }}>
           {facts.map(([k, v]) => (
             <div key={k} style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0, maxWidth: k === "Shop" ? 280 : "100%" }}>
@@ -288,16 +253,13 @@ function SpendLineDialog({ r, choices, mayChoose, busy, onChoose, onClose }: {
 }
 
 export const paymentCount = (n: number): string => `${n} ${n === 1 ? "payment" : "payments"}`;
-/** Each owner charged for a payment, in full: the unit, the amount, O2 or Add. ded., and the statement month. */
 export const chargesText = (r: FinanceRow): string => r.charges
   .map((c) => `${c.unitLabel ?? "A unit"} · ${fmtSenPlain(c.amountSen)} · ${PLACEMENT_SHORT[c.placement]}${c.landsIn ? ` · ${monthName(c.landsIn)}` : ""}`)
   .join("; ");
 
-/** A statement month, short: "Nov 2026". */
 const shortMonth = (m: string): string =>
   new Date(`${m}-01T00:00:00Z`).toLocaleDateString("en-MY", { month: "short", year: "numeric", timeZone: "UTC" });
 
-/** What the owners pay, and under it, briefly, where it went; the whole of it on hover and in the payment. */
 function FinanceOwnerCell({ r }: { r: FinanceRow }) {
   const total = chargedOf(r);
   const one = r.charges.length === 1 ? r.charges[0]! : null;
@@ -337,14 +299,10 @@ export function MaintenanceSpend() {
   const mayCharge = !!d?.mayChargeOwner && !!finance?.ready;
   const [charging, setCharging] = useState<FinanceRow | null>(null);
   const [tab, setTab] = useState<Tab>("claims");
-  /* The receipt line open in its dialog, by its id: the dialog shows the line as the list now has it, so a job chosen
-     there shows at once. */
   const [openLine, setOpenLine] = useState<string | null>(null);
   const lineOpen = openLine ? d?.rows.find((r) => r.lineId === openLine) ?? null : null;
-  /* A line gone from the list (rejected meanwhile) closes its dialog for good. */
   useEffect(() => { if (openLine && d && !d.rows.some((r) => r.lineId === openLine)) setOpenLine(null); }, [d, openLine]);
 
-  /** Puts a line with no job on the job chosen from its unit's jobs; `say` shows what went wrong, or clears it. */
   const pickJob = async (r: SpendRow, say: (problem: string | null) => void) => {
     const jobs = r.unitId ? choices[r.unitId] ?? [] : [];
     const jobId = await choose({
@@ -358,7 +316,6 @@ export function MaintenanceSpend() {
     catch (e) { say(e instanceof Error ? e.message : "Not saved. Try again."); }
   };
 
-  /* Not charged: a payment that stands, with no owner charged and no payment request paid back by an owner. */
   const notCharged = (finance?.rows ?? []).filter((r) => !r.reversed && !r.charges.length && !r.requestRecoveries.length);
   const stats = tab === "claims" ? [
     { label: "Spent", sen: d?.totals.amountSen, sub: d ? lineCount(d.totals.lines) : undefined },
@@ -375,7 +332,6 @@ export function MaintenanceSpend() {
   const counts: Record<Tab, number | null> = { claims: d ? d.totals.lines : null, finance: finance?.listed ? finance.totals.lines : null };
   const financeListed = !finance || finance.listed;
   const sumOf = (rs: SpendRow[]) => rs.reduce((n, r) => n + r.amountSen, 0);
-  /** What the owner pays for a row, knowing whether its unit has jobs to choose. */
   const owes = (r: SpendRow) => ownerPays(r, r.unitId ? (choices[r.unitId] ?? []).length : 0);
 
   const columns = useMemo<Column<SpendRow>[]>(() => [
@@ -469,7 +425,6 @@ export function MaintenanceSpend() {
       total: (rs) => <span style={num}>{fmtSenPlain(rs.filter((r) => !r.reversed).reduce((n, r) => n + r.amountSen, 0))}</span>,
     },
   ], []);
-  /* Why the payment opens without the editing, for anyone who may not charge owners. */
   const whyNot = !finance?.ready ? "Owners cannot be charged here yet: the database update for it is not in."
     : d?.mayChargeOwner ? null : "Charging owners needs the right to write payment vouchers.";
 

@@ -3,15 +3,12 @@ import { cx } from '../../lib/design-tokens';
 export interface RoleLabel { position: string; department: string | null }
 
 export interface RoleBadgesProps {
-  /** The main role first, then the extra ones. */
   roles: readonly RoleLabel[];
-  /** How many roles to draw before the rest fold into "+N". */
   shown?: number;
 }
 
 const text = ({ position, department }: RoleLabel): string => (department ? `${position} · ${department}` : position);
 
-/** Each role as its job title pill with its department underneath, so the title reads at a glance. */
 export function RoleBadges({ roles, shown = 2 }: RoleBadgesProps) {
   const rest = roles.slice(shown);
   return (

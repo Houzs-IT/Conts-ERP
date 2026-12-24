@@ -9,9 +9,6 @@ import { useFieldRefresh } from '../lib/fieldLive';
 const FieldTodayPage = lazy(() => import('./FieldTodayPage'));
 const FieldRepairsPage = lazy(() => import('./FieldRepairsPage'));
 
-/** The field app's home. A technician lands on repairs, a cleaner on today's cleans; the other list shows as a switch
- *  only when it has something for them (the office can give a repair to a cleaner, or a clean to a technician).
- *  ?task=<id> or ?repair=<id> (from the bell) opens that job on the right list. */
 export default function FieldHome() {
   const { user } = useSession();
   const tech = user!.role === 'technician';
@@ -23,7 +20,6 @@ export default function FieldHome() {
   const linked = () => setParams(p => { const n = new URLSearchParams(p); n.delete('task'); n.delete('repair'); return n; }, { replace: true });
   const cleans = useApi<{ rows: unknown[] }>(tech ? `/field/tasks?date=${mytDay(0)}` : null);
   const repairs = useApi<{ mine: { state: string }[] }>(tech ? null : '/field/repairs');
-  // The switch's count of the other list follows a new notice too.
   useFieldRefresh(() => { cleans.reload(); repairs.reload(); });
   const other = tech ? (cleans.data?.rows.length ?? 0) : (repairs.data?.mine.filter(r => r.state !== 'resolved').length ?? 0);
   const both = other > 0;

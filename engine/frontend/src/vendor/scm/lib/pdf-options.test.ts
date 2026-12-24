@@ -1,6 +1,3 @@
-/* Ported from Houzs ERP (#5552), narrowed to the papers handed to a customer here:
-   - the official receipt, the sales invoice and the deposit invoice spread PDF_COMPRESS, and it really shrinks the file;
-   - docPageLabel counts within one document of a batch print. */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';

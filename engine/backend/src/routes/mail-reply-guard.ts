@@ -1,6 +1,3 @@
-// Mail Center reply guard (owner 2026-11-21): who is writing a reply right now,
-// a reply a colleague sent after the newest message I had seen, and the count of
-// customer emails waiting on me for the sidebar.
 import { Hono } from "hono";
 import type { Env } from "../types";
 import { activeCompanyId, activeCompanySql } from "../scm/lib/companyScope";
@@ -8,7 +5,6 @@ import { getMailScope } from "./mail-center";
 
 const app = new Hono<{ Bindings: Env }>();
 
-// POST /api/mail-center/threads/:id/replying { drafting } - the reply box heartbeat.
 app.post("/threads/:id/replying", async (c) => {
   const id = c.req.param("id");
   const scope = await getMailScope(c);
@@ -33,8 +29,6 @@ app.post("/threads/:id/replying", async (c) => {
   return c.json({ ok: true });
 });
 
-// GET /api/mail-center/waiting-count - open emails whose last word is the
-// customer's, assigned to me or in my own mailbox (sidebar badge, owner A).
 app.get("/waiting-count", async (c) => {
   const me = c.get("userId") ?? null;
   if (me == null) return c.json({ count: 0 });

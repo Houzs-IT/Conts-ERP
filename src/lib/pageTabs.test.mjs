@@ -1,4 +1,3 @@
-// The row of open pages under the top bar (chew, 20 Nov 2026).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -15,7 +14,7 @@ test('a new page goes on the end; the same page with another query keeps its pla
 test('past the limit the tab used longest ago goes, never the one being opened', () => {
   let t = [];
   for (let i = 0; i < MAX_TABS; i++) t = visit(t, `/p/${i}`, `P${i}`, i + 10);
-  t = visit(t, '/p/0', 'P0', 100); // used again, so /p/1 is now the oldest
+  t = visit(t, '/p/0', 'P0', 100);
   t = visit(t, '/p/new', 'New', 101);
   assert.equal(t.length, MAX_TABS);
   assert.ok(!t.some(x => x.path === '/p/1'));
@@ -41,7 +40,6 @@ test('the Supply menu copy of a page is the same tab (finance, 9 Dec 2026: Payme
   assert.equal(tabKey('/supply/finance/ap-invoices/'), '/finance/ap-invoices');
   assert.equal(tabKey('/supply'), '/supply');
   assert.equal(tabKey('/supplyx/y'), '/supplyx/y');
-  // Closing either copy closes the one tab.
   assert.deepEqual(close(t, '/finance/payment-vouchers', '/my-claims').tabs.map(x => x.path), ['/supply/finance/to-do', '/my-claims']);
 });
 

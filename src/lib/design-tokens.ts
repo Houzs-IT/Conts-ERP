@@ -1,17 +1,8 @@
-/**
- * Central design tokens as Tailwind class strings — the single source for
- * semantic colour, mirroring the ERPs' `src/lib/design-tokens.ts` convention
- * (Hookka / Houzs). Values match `tokens.css` / `theme.ts`, so pages converted
- * to Tailwind stay 1:1 with the design. Never hard-code status shades in a page;
- * route them through here.
- */
 import { extendTailwindMerge } from 'tailwind-merge';
 import type { Tone, BookingChannel } from './types';
 
 export interface SemanticStyle { text: string; bg: string; border: string; dot: string; hex: string }
 
-/** The meaning-based utilities from src/styles/tokens.css (@theme inline): text = AA text colour, bg = tint,
- *  border / dot = the line colour. critical is the danger tone. */
 export const TONE: Record<Tone, SemanticStyle> = {
   success: { text: 'text-success', bg: 'bg-success-bg', border: 'border-success-line', dot: 'bg-success-line', hex: '#276B46' },
   warning: { text: 'text-warning', bg: 'bg-warning-bg', border: 'border-warning-line', dot: 'bg-warning-line', hex: '#8A5A12' },
@@ -29,12 +20,8 @@ export const CHANNEL_META: Record<BookingChannel, { label: string; hex: string; 
   owner_stay:        { label: 'Owner stay',  hex: '#706D67', tint: '#FAF9F6', ink: '#5C5952' },
 };
 
-// Our type scale and radii from tokens.css. Without them tailwind-merge reads text-copy as a colour and drops it
-// next to text-ink.
 const merge = extendTailwindMerge({
   extend: { theme: { text: ['caption', 'copy', 'meta', 'title', 'heading', 'headline'], radius: ['card', 'control', 'pill'] } },
 });
 
-/** Join truthy class parts; a later class wins over an earlier one of the same kind, so cx(INPUT, 'w-[220px]') is
- *  220px wide even though INPUT says w-full. */
 export const cx = (...parts: Array<string | false | null | undefined>): string => merge(...parts);

@@ -1,9 +1,3 @@
-/* The renovation catalog's sub-categories as stored in the database
-   (backend scm/routes/renovation-catalog-settings.ts). Until the list arrives,
-   and if it cannot be read, readers fall back to the built-in seed
-   (shared/renovation-catalog.ts SUB_CATEGORIES), which is what the database
-   starts with; the settings drawer shows the load error. Units (migration
-   0118) arrive in the same response and fall back to UOMS the same way. */
 import { useEffect, useMemo } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { authedFetch } from './authed-fetch';
@@ -17,7 +11,6 @@ type CatalogResponse = { groups?: CatalogGroupRow[]; subCategories: SubCategoryD
 
 const KEY = ['renovation-catalog'] as const;
 
-/* Groups hidden under Sub-categories > Groups, for categoryOptionsNow, which has no hook. */
 const hiddenGroups = new Set<string>();
 
 export function useRenovationCatalog() {
@@ -28,11 +21,8 @@ export function useRenovationCatalog() {
   });
   const all: readonly SubCategoryDef[] = q.data?.subCategories ?? SUB_CATEGORIES;
   const uoms: readonly UomDef[] = q.data?.uoms ?? UOMS;
-  /** Every category group with its name, in its order (product_category_groups), hidden ones included. */
   const allGroups: readonly CatalogGroupRow[] = q.data?.groups ?? RENOVATION_GROUPS;
-  /** The groups chips and pickers offer: the shown ones. */
   const groups = useMemo(() => allGroups.filter((g) => g.active !== false), [allGroups]);
-  /* Pure label and group lookups have no hook of their own; they read what was last loaded here. */
   useEffect(() => {
     if (q.data?.groups) {
       rememberCategories(q.data.groups);
@@ -42,19 +32,15 @@ export function useRenovationCatalog() {
     if (q.data?.subCategories) rememberSubCategories(q.data.subCategories);
   }, [q.data]);
   const read = useMemo(() => ({
-    /** What a picker offers: the group's shown sub-categories, plus `keep` when a SKU already carries a hidden one. */
     pickable: (group: CatalogGroup, keep?: string | null) =>
       subCategoriesOf(group, all).filter((s) => s.active !== false || s.code === keep),
     label: (code: string | null | undefined): string => (code ? (all.find((s) => s.code === code)?.label ?? code) : ''),
-    /** Units a picker offers: the shown ones, plus `keep` when a SKU or line already carries a hidden one. */
     pickableUoms: (keep?: string | null) => uoms.filter((u) => u.active !== false || u.code === keep),
     uomPrint: (code: string | null | undefined): string => uomPrintLabel(code, uoms),
   }), [all, uoms]);
   return { query: q, all, uoms, groups, allGroups, canEdit: q.data?.canEdit ?? false, ...read };
 }
 
-/** The categories a filter or picker offers: the master list, or on a Houzs build the enum list.
-    A stored legacy category (SOFA) falls under its group, so pair a client filter with categoryMatches. */
 export function useCategoryOptions(): Array<{ value: string; label: string }> {
   const { groups } = useRenovationCatalog();
   return useMemo(
@@ -65,15 +51,12 @@ export function useCategoryOptions(): Array<{ value: string; label: string }> {
   );
 }
 
-/** The same list without a hook, for a static screen config; a caller that needs the fresh list also mounts useRenovationCatalog. */
 export function categoryOptionsNow(): Array<{ value: string; label: string }> {
   if (!CONTS_RENOVATION_CATALOG) return MFG_PRODUCT_CATEGORIES.map((c) => ({ value: c as string, label: mfgCategoryLabel(c) }));
   const live = liveCategoryRows();
   return (live.length > 0 ? live : RENOVATION_GROUPS).filter((g) => !hiddenGroups.has(g.code)).map((g) => ({ value: g.code, label: g.label }));
 }
 
-/** Filter options plus any value the rows carry that no option covers (a renovation line's item group RENOVATION),
-    so a row can always be reached. Pair with categoryMatches. */
 export function withRowCategories(
   options: ReadonlyArray<{ value: string; label: string }>,
   stored: ReadonlyArray<string | null | undefined>,
@@ -86,7 +69,6 @@ export function withRowCategories(
   return out;
 }
 
-/** Mounted once in the SCM shell so plain label lookups know the master list on every screen. Renders nothing. */
 export function CategoryMasterSync() {
   useRenovationCatalog();
   return null;

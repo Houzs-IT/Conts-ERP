@@ -22,7 +22,6 @@ export interface StagedPhoto { id: string; kind: PhotoKind; file: File; room: st
 
 export interface PickState { [poItemId: string]: number }
 
-/** What still stops the receipt being sent, in the order the screen shows it. */
 export function siteReceiptProblems(lines: readonly OpenLine[], picks: PickState, photos: readonly StagedPhoto[], supervisorSigned: boolean, customerSigned: boolean, customerName: string): string[] {
   const out: string[] = [];
   const picked = lines.filter((l) => (picks[l.po_item_id] ?? 0) > 0);
@@ -57,8 +56,6 @@ export function MobileSiteReceipt({ projectId, projectName, onBack, onDone }: { 
 
   const problems = siteReceiptProblems(lines, picks, photos, supSigned, custSigned, custName);
 
-  /* iPhone HEIC photos become JPEG here, when picked, so a photo that cannot be
-     converted is refused at once instead of at "Confirm received". */
   async function addPhotos(kind: PhotoKind, files: FileList | null) {
     if (!files) return;
     const room = rooms[0] ?? "";

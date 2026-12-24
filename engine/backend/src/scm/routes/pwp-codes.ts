@@ -1,14 +1,3 @@
-// /pwp-codes — PWP (换购) voucher codes (migration 0130, Chairman 2026-06-02).
-// Adding a TRIGGER to a cart RESERVES N = rule.qty_per_trigger × qty codes (each
-// = one reward redemption); removing the trigger frees them. At order Confirm
-// (in mfg-sales-orders) an applied code → USED, an un-applied reserved code →
-// AVAILABLE (printed on the SO, redeemable cross-order). This route is the
-// reserve / free / validate surface; the consume + mark-used step lives in the
-// order route so it shares the order's transaction-like flow.
-//
-// Any authenticated active staff may reserve/free/validate — a salesperson owns
-// their cart's codes, and a cross-order redemption validates another staff's
-// AVAILABLE code. RLS (migration 0130) is defence-in-depth.
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { matchComboSubset, passesRefinementColumns } from '../shared';
@@ -65,24 +54,15 @@ export async function resolveOwnerStaffId(
   return preResolved && preResolved !== SCM_SYSTEM_STAFF_ID ? preResolved : null;
 }
 
-/* One wording for the refusal, so both writers refuse identically. Mirrors
-   pos-cart's PUT (409 staff_unlinked) — same condition, same remedy. The client
-   has no ERROR_CODE_MESSAGES entry for this code, so humanApiError falls through
-   to `message`; keep it one plain sentence with no internals or it gets filtered
-   out and the operator sees the generic 409 instead. */
 const STAFF_UNLINKED_PWP: { error: string; message: string } = {
   error: 'staff_unlinked',
   message:
     'Your account is not linked to a sales profile yet, so PWP codes cannot be held for this cart. Ask IT to link your account.',
 };
 
-// product_models.id list match: [] = whole category, else the modelId must be in
-// the list (null modelId never matches a non-empty list). Mirrors shared/pwp.ts.
 export const inList = (modelId: string | null, list: string[]): boolean =>
   list.length === 0 ? true : modelId != null && list.includes(modelId);
 
-// 'PWP-' + 4 digits + 4 uppercase A–Z. ~4.5B combos; retry on the (astronomically
-// rare) PK collision. crypto.getRandomValues is available in the Workers runtime.
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 export function genCode(): string {
   const buf = new Uint32Array(8);
@@ -129,9 +109,6 @@ const toApi = (r: CodeRow) => ({
   customerId:              r.customer_id,
 });
 
-/* ── GET /mine — the caller's RESERVED codes, for the POS cart reconciler +
-      the reward configurator's "Apply PWP" toggle (which code is available in
-      THIS cart). Keyed by cart_line_key on the client. */
 pwpCodes.get('/mine', async (c) => {
   const supabase = c.get('supabase');
   /* OWNER = the caller's REAL staff uuid (resolveOwnerStaffId). It used to be
@@ -142,9 +119,6 @@ pwpCodes.get('/mine', async (c) => {
      sets; it could never fire. The real auth gate is upstream (the global
      /api/* session auth + requireScmAccess). */
   const userId = await resolveOwnerStaffId(supabase, c.get('houzsUser')?.id, c.get('user')?.id);
-  // No staff link → this caller owns no codes, and empty is the truthful
-  // answer. A read must not break the POS cart reconciler; /reserve reports the
-  // problem in plain language the moment they try to hold one (as pos-cart does).
   if (!userId) return c.json({ codes: [] });
   const { data, error } = await scopeToCompany(
     supabase
@@ -160,23 +134,12 @@ pwpCodes.get('/mine', async (c) => {
 
 const reserveSchema = z.object({
   cartLineKey: z.string().min(1),
-  productId:   z.string().min(1),  // mfg_products.id of the trigger SKU
+  productId:   z.string().min(1),
   qty:         z.number().int().min(1).default(1),
-  // SOFA trigger (Phase 2) — the build's module codes (cell.moduleId). Matched
-  // server-side against a SOFA rule's trigger_combo_ids. Omitted for non-sofa.
   sofaModules: z.array(z.string()).optional(),
-  // Promo is ONE-WAY (Loo 2026-06-06): when the line is itself a reward
-  // (bought with a PWP/promo code) it must never mint 'promo' codes — a free
-  // ARRUS can't fund the next free ARRUS. 'pwp' rules still apply (换购 may
-  // chain). The POS reconciler sets this; the order-Confirm backstop in
-  // mfg-sales-orders.ts catches anything that slips through.
   rewardLine:  z.boolean().optional(),
 });
 
-/* ── POST /reserve — reserve codes for a trigger cart line. Idempotent per
-      cart_line_key: re-reserving the same line tops up / trims to the current
-      qty rather than double-generating. Returns the line's full RESERVED set.
-      No rule matches → []. */
 pwpCodes.post('/reserve', async (c) => {
   const supabase = c.get('supabase');
   /* OWNER = the caller's REAL staff uuid (resolveOwnerStaffId), not the bridge's
@@ -196,17 +159,15 @@ pwpCodes.post('/reserve', async (c) => {
   }
   const { cartLineKey, productId, qty, rewardLine } = parsed.data;
 
-  // 1. The trigger product (category + model + base_model for sofa combos).
   const { data: prod } = await supabase
     .from('mfg_products')
     .select('code, category, model_id, base_model, size_code')
     .eq('id', productId)
     .maybeSingle();
-  if (!prod) return c.json({ codes: [] });  // unknown product → nothing to reserve
+  if (!prod) return c.json({ codes: [] });
   const prodCat = String(prod.category).toUpperCase();
   const triggerSizeCode = prod.size_code ? String(prod.size_code).toUpperCase() : null;
 
-  // 2. Active rules.
   const { data: ruleRows } = await scopeToCompany(
     supabase
       .from('pwp_rules')
@@ -222,18 +183,6 @@ pwpCodes.post('/reserve', async (c) => {
     type: string | null;
   }>;
 
-  // 2b. Rules whose trigger matches this line. SOFA can be matched two ways:
-  //     · BY COMBO  — the build's modules subset-match a rule's trigger_combo_ids
-  //                   (Phase 2). Needs the build modules.
-  //     · BY MODEL  — combo ids empty + model ids non-empty → ANY build of an
-  //                   eligible sofa Model qualifies (2990 2026-06-20, restored
-  //                   here 2026-07-27: the cutover port kept only the by-Combo
-  //                   half, so the live model-based SOFA→BEDFRAME rule minted
-  //                   NOTHING for any sofa — SO-2607-024). Matched on the build's
-  //                   model_id, so it works even for a non-modular sofa (no build
-  //                   modules). NEVER matches "any sofa": the model-id list must
-  //                   be non-empty (the /pwp-rules XOR enforces it).
-  //     Other categories → model match.
   let matching: typeof rules;
   if (prodCat === 'SOFA') {
     const sofaModules = (parsed.data.sofaModules ?? []).map((s) => s.trim()).filter(Boolean);
@@ -242,7 +191,6 @@ pwpCodes.post('/reserve', async (c) => {
       && (r.trigger_combo_ids ?? []).length === 0
       && (r.trigger_eligible_model_ids ?? []).length > 0
       && inList(prod.model_id ?? null, r.trigger_eligible_model_ids ?? [])
-      // Compartment refinement (0182/0051): an any-build sofa trigger may require a module.
       && passesRefinementColumns(
         { category: 'SOFA', modelId: prod.model_id ?? null, sizeCode: null, builtCompartments: sofaModules },
         r.trigger_size_codes, r.trigger_compartments,
@@ -252,7 +200,6 @@ pwpCodes.post('/reserve', async (c) => {
     if (sofaModules.length > 0) {
       const sofaRules = rules.filter((r) => r.trigger_category === 'SOFA' && (r.trigger_combo_ids ?? []).length > 0);
       const comboIds = [...new Set(sofaRules.flatMap((r) => r.trigger_combo_ids ?? []))];
-      // Both tables: a POS combo created after the 2026-09-26 split lives only in scm.pos_sofa_combos.
       const combosById = await loadLiveCombosByIds(supabase, comboIds);
       byComboRules = sofaRules.filter((r) => (r.trigger_combo_ids ?? []).some((cid) => {
         const combo = combosById.get(cid);
@@ -264,7 +211,6 @@ pwpCodes.post('/reserve', async (c) => {
     matching = rules.filter((r) =>
       r.trigger_category === prodCat
       && inList(prod.model_id ?? null, r.trigger_eligible_model_ids ?? [])
-      // Size refinement (0182): a mattress/bedframe trigger may require a size.
       && passesRefinementColumns(
         { category: prodCat, modelId: prod.model_id ?? null, sizeCode: triggerSizeCode, builtCompartments: [] },
         r.trigger_size_codes, r.trigger_compartments,
@@ -295,12 +241,10 @@ pwpCodes.post('/reserve', async (c) => {
   ).eq('status', 'RESERVED');
   const existing = (existingRows as CodeRow[] | null) ?? [];
 
-  // 4. Reconcile each matching rule to target = qty_per_trigger × qty.
   for (const rule of matching) {
     const target = Math.max(0, Math.floor((Number(rule.qty_per_trigger) || 1) * qty));
     const mine = existing.filter((e) => e.rule_id === rule.id);
     if (mine.length < target) {
-      // Top up — insert (target − have) fresh codes, retrying on PK collision.
       for (let i = 0; i < target - mine.length; i++) {
         for (let attempt = 0; attempt < 5; attempt++) {
           const { error } = await supabase.from('pwp_codes').insert({
@@ -310,7 +254,6 @@ pwpCodes.post('/reserve', async (c) => {
             reward_category:           rule.reward_category,
             eligible_reward_model_ids: rule.eligible_reward_model_ids ?? [],
             reward_combo_ids:          rule.reward_combo_ids ?? [],
-            // Snapshot the reward refinement (0182) so a claim enforces it later.
             reward_size_codes:         rule.reward_size_codes ?? [],
             reward_compartments:       rule.reward_compartments ?? [],
             type:                      rule.type ?? 'pwp',
@@ -321,11 +264,9 @@ pwpCodes.post('/reserve', async (c) => {
           });
           if (!error) break;
           if (attempt === 4) return c.json({ error: 'reserve_failed', reason: error.message }, 500);
-          // else: likely a code-collision (23505) → regenerate and retry.
         }
       }
     } else if (mine.length > target) {
-      // Qty reduced — trim the surplus RESERVED codes for this line+rule.
       const surplus = mine.slice(target).map((e) => e.code);
       if (surplus.length > 0) {
         // `surplus` already comes from the company+owner-scoped read above; the
@@ -339,18 +280,12 @@ pwpCodes.post('/reserve', async (c) => {
     }
   }
 
-  // 4b. Trim RESERVED codes whose rule no longer matches this line at all —
-  //     the line's model was edited away from a rule's trigger list, or the
-  //     line became a reward and promo rules dropped out of `matching` (2c).
-  //     Without this they'd ride to AVAILABLE at order Confirm as phantom
-  //     vouchers the customer never legitimately earned.
   {
     const matchingIds = new Set(matching.map((r) => r.id));
     const strays = existing
       .filter((e) => !e.rule_id || !matchingIds.has(e.rule_id))
       .map((e) => e.code);
     if (strays.length > 0) {
-      // Same defence-in-depth predicate as the surplus trim above.
       await scopeToCompany(
         pgrestIn(supabase.from('pwp_codes').delete(), 'code', strays).eq('owner_staff_id', userId),
         c,
@@ -371,9 +306,6 @@ pwpCodes.post('/reserve', async (c) => {
   return c.json({ codes: ((finalRows as CodeRow[] | null) ?? []).map(toApi) });
 });
 
-/* ── DELETE /reserve?cartLineKey=… — free a trigger line's RESERVED codes
-      (trigger removed from cart / cart cleared / quote deleted). Never touches
-      USED / AVAILABLE. */
 pwpCodes.delete('/reserve', async (c) => {
   const supabase = c.get('supabase');
   const cartLineKey = c.req.query('cartLineKey');
@@ -410,9 +342,6 @@ pwpCodes.delete('/reserve', async (c) => {
   return c.json({ ok: true });
 });
 
-/* ── GET /by-so/:docNo — the PWP codes a Sales Order earned / spent (by
-      source_doc_no). USED codes were applied on that order; AVAILABLE codes are
-      vouchers the customer can redeem next time. Drives the SO/receipt display. */
 pwpCodes.get('/by-so/:docNo', async (c) => {
   const supabase = c.get('supabase');
   const docNo = c.req.param('docNo');
@@ -428,11 +357,6 @@ pwpCodes.get('/by-so/:docNo', async (c) => {
   return c.json({ codes: ((data as unknown as CodeRow[]) ?? []).map(toApi) });
 });
 
-/* ── GET /:code?rewardCategory=…&rewardModelId=…&customerId=… — validate /
-      redeem-preview for the "Insert PWP Code" cross-order field + the handover
-      customer-match gate. Eligibility is checked by the reward's category +
-      model (the configurator has both); the per-SKU price authority stays at
-      order Confirm (server uses pwp_price_sen). Marks nothing used. */
 pwpCodes.get('/:code', async (c) => {
   const supabase = c.get('supabase');
   /* OWNER = the caller's REAL staff uuid (resolveOwnerStaffId). On the bridge's
@@ -444,7 +368,7 @@ pwpCodes.get('/:code', async (c) => {
   const code = c.req.param('code');
   const rewardCategory = (c.req.query('rewardCategory') ?? '').toUpperCase();
   const rewardModelId = c.req.query('rewardModelId') ?? '';
-  const rewardComboId = c.req.query('rewardComboId') ?? '';  // SOFA reward (Phase 2)
+  const rewardComboId = c.req.query('rewardComboId') ?? '';
   const customerId = c.req.query('customerId') ?? '';
 
   const { data: row } = await scopeToCompany(supabase.from('pwp_codes').select(SELECT).eq('code', code), c).maybeSingle();
@@ -458,9 +382,6 @@ pwpCodes.get('/:code', async (c) => {
   const redeemable =
     r.status === 'AVAILABLE' ||
     (r.status === 'RESERVED' && userId != null && r.owner_staff_id === userId);
-  // Return the reward RANGE even on a USED / non-redeemable code — the POS reads
-  // rewardCategory/type/eligibleRewardModelIds on EVERY found response to build the
-  // swap context; without them a placed (USED-voucher) reward line falls to `locked`.
   if (!redeemable) return c.json({
     valid: false,
     reason: r.status === 'USED' ? 'already_used' : 'not_redeemable',
@@ -472,7 +393,6 @@ pwpCodes.get('/:code', async (c) => {
   if (rewardCategory && rewardCategory !== String(r.reward_category).toUpperCase()) {
     return c.json({ valid: false, reason: 'reward_category_mismatch' });
   }
-  // Eligibility — SOFA matches by combo id (Phase 2); other categories by model.
   if (String(r.reward_category).toUpperCase() === 'SOFA') {
     const combos = r.reward_combo_ids ?? [];
     if (!rewardComboId || !combos.includes(rewardComboId)) {

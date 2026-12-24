@@ -1,29 +1,3 @@
-// UnbilledDeliveriesV2 — goods that left the warehouse and were never charged
-// for, aged. Read-only; no writes, no drawer. Same PageHeader + StatCard +
-// FilterPills + Table/Cards template as StockTakesListV2 (see the DO V2 file for
-// the deep dive on primitives + Theme C conventions).
-//
-// Route: /scm/unbilled-deliveries. Reads GET /api/scm/unbilled-deliveries —
-// see the header note in backend/src/scm/routes/unbilled-deliveries.ts for why
-// this is line-level and why the Outstanding page's DO tab (a header-status flag
-// with no money column) cannot answer this question.
-//
-// FRAMING: money that should have come IN and never did — so the chrome leans on
-// the error tone, like the Delivery Returns V2 refund framing rather than the
-// DO/SI green-when-good idiom.
-//
-// THE AGE IS THE POINT. Steady-state un-invoiced runs 1–3%/month, but the
-// CURRENT month legitimately runs ~2/3 un-invoiced — that is billing lag, not
-// leakage, and a report that opens on it is a report nobody reads twice. So the
-// default pill is "Aged 31+", NOT "All": the page opens past the noise. The
-// endpoint stays honest (it returns every age; `minAgeDays` is its param) and
-// the opinion about where to look lives here, in the view.
-//
-// The query is declared inline (useQuery + authedFetch — the Categories.tsx /
-// ConsignmentOrders.tsx idiom) rather than as a vendor/scm/lib/*-queries slice:
-// this report is Houzs-native, not vendored from 2990, so it adds nothing to the
-// vendored tree.
-
 import { useMemo } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -42,8 +16,6 @@ import { retryUnlessClientError } from '../../lib/retryPolicy';
 import { fmtDate } from "../../vendor/shared/format";
 import { statusLabel } from "../../vendor/scm/lib/status-pill";
 import { matchesSearch, soRefOfStamp, type SoRefStamp } from "../../lib/so-ref-search";
-
-// ─── Types — mirrors the endpoint's Row / buckets / totals ──────────────────
 
 type UnbilledRow = {
   delivery_order_id: string;
@@ -79,18 +51,11 @@ type UnbilledResponse = {
   };
 };
 
-// Guarded centi→"RM …" — "—" for an absent/non-finite amount, never "RM NaN".
 const fmtRm = (centi: number | null | undefined): string => fmtSen(centi);
 
-/* Age → tone. Nothing under 3 months is coloured: it is not yet a finding, and
-   colouring it would spend the reader's alarm on normal billing lag. */
 const ageTone = (days: number): "error" | "warning" | "neutral" =>
   days > 365 ? "error" : days > 90 ? "warning" : "neutral";
 
-/* Ageing THRESHOLDS, not the endpoint's disjoint buckets. The owner's question
-   is "how far back does this go" ("111 DOs older than 12 months"), so the pills
-   are cumulative severity steps he can think in, and each row still carries its
-   exact bucket badge. `minAge` is INCLUSIVE. */
 type AgeTab = "all" | "aged" | "over90" | "over365";
 const AGE_TABS: Array<{ value: AgeTab; label: string; minAge: number }> = [
   { value: "all",     label: "All ages",       minAge: 0 },
@@ -127,9 +92,6 @@ function ViewToggle({ value, onChange }: { value: "table" | "cards"; onChange: (
   );
 }
 
-/* Plain language, no jargon — the reader is the business owner, not an
-   engineer. "Un-invoiced", "outstanding", "DO" and "ageing bucket" are all
-   words this empty state deliberately does not use. */
 function EmptyBlock({ filtered }: { filtered: boolean }) {
   return (
     <div className="rounded-lg border border-dashed border-border bg-surface px-6 py-16 text-center shadow-stone">
@@ -195,12 +157,6 @@ export function UnbilledDeliveriesV2() {
   const view = (params.get("view") ?? "table") as "table" | "cards";
   const search = params.get("q") ?? "";
 
-  /* Fetch EVERY age once (minAgeDays defaults to 0 server-side) and threshold on
-     the client. The pills then need no refetch, and the "All ages" count stays
-     honest — the current-month lag is present in the data, just not on screen by
-     default. The list is a tail of stale documents, so 30s staleTime + the
-     shared 1-retry idiom (vendor/scm/lib/outstanding-queries baseQuery) is
-     plenty; nothing here is real-time. */
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ["unbilled-deliveries"],
     queryFn: () => authedFetch<UnbilledResponse>("/unbilled-deliveries"),
@@ -223,9 +179,6 @@ export function UnbilledDeliveriesV2() {
     );
   }, [scopedByAge, search]);
 
-  /* Stat cards follow the ROWS ON SCREEN, so the headline can never disagree
-     with the list under it — except "Over 12 months", which is deliberately
-     absolute (it is THE number, and it should not move when he filters). */
   const stats = useMemo(() => {
     const unbilled = filtered.reduce((s, r) => s + r.unbilled_sen, 0);
     const oldest = filtered.reduce((m, r) => Math.max(m, r.age_days), 0);
@@ -269,8 +222,6 @@ export function UnbilledDeliveriesV2() {
     await queryClient.invalidateQueries({ queryKey: ["unbilled-deliveries"] });
   };
 
-  // Every row is a document he can open and act on — the DO detail is where the
-  // "convert to invoice" path starts.
   const goDetail = (r: UnbilledRow) => navigate(`/scm/delivery-orders/${r.delivery_order_id}`);
 
   const columns: Column<UnbilledRow>[] = [
@@ -293,7 +244,6 @@ export function UnbilledDeliveriesV2() {
       key: "age_days",
       label: "Age",
       width: "132px",
-      // Sort + CSV export on the NUMBER, so "Over 12 months" never sorts as text.
       getValue: (r) => r.age_days,
       render: (r) => (
         <div className="flex items-center gap-1.5">
@@ -350,8 +300,6 @@ export function UnbilledDeliveriesV2() {
       render: (r) => (
         <div className="flex flex-col items-end gap-1">
           <span className="font-money text-[13px] font-bold text-err">{fmtRm(r.unbilled_sen)}</span>
-          {/* The expensive case, and the one a header-status report cannot see:
-              part of this DO was billed and the rest was quietly left behind. */}
           {r.partly_invoiced && <Badge tone="warning" size="xs">{r.lines_pending} of {r.lines_total} lines</Badge>}
         </div>
       ),
@@ -386,12 +334,7 @@ export function UnbilledDeliveriesV2() {
 
   const agePillOptions = AGE_TABS.map((t) => ({ value: t.value, label: t.label, count: ageCounts[t.value] }));
 
-  /* Every tile below is a reduce over `filtered`, which is [] until the query
-     lands and stays [] when it fails. On this page that renders as "Not billed
-     RM 0.00" — read on a finance screen as "nobody is owed anything", which is
-     the opposite of what an unloaded list means. Unknown until it is known. */
   const statsPending = isLoading || Boolean(error);
-  // Conts: a failed load says so on the cards, with Retry, instead of "Loading…" for ever.
   const statsFail = { failed: Boolean(error), onRetry: () => void refetch() };
 
   return (
@@ -420,7 +363,6 @@ export function UnbilledDeliveriesV2() {
       </div>
 
       <div className="mb-3 hidden flex-wrap gap-2 md:flex">
-        {/* THE headline — absolute, not filter-scoped (see stats memo). */}
         <StatCard compact
           label="Over 12 months"
           value={fmtRm(stats.over365Value)}

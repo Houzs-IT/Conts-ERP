@@ -1,10 +1,3 @@
-/* The server's own copy of "an amendment must request something", per line.
- * HC-SO-011410 (owner 2026-09-15): a phone Delivery Date change also carried a
- * SPEC line per remarked line, each equal to the line as stored except for a
- * `remark` key inside new_variants — and one of them opened a Purchaser
- * approval. Pinned: the remark side channel does not count; key order does not
- * count; a field the payload omits cannot make a change; every REAL change is
- * kept; ADD / REMOVE are always kept; a failed read is null, not "keep all". */
 import { describe, expect, it } from 'vitest';
 import {
   amendmentLineIsNoop, amendmentLinePriceOnly, dropNoopAmendmentLines, variantsForCompare, canonicalJson,
@@ -71,8 +64,6 @@ describe('amendmentLineIsNoop', () => {
 });
 
 describe('amendmentLinePriceOnly', () => {
-  // A full no-op baseline (every field equals `stored`), so patching ONE field
-  // isolates that field as the only thing that moved.
   const base = {
     salesOrderItemId: 'li-bed', changeType: 'SPEC', newItemCode: 'JAGER-(K)',
     newVariants: phoneBlob, newQty: 1, newUnitPriceSen: 0, newRemark: stored.remark, newDiscountSen: 0,

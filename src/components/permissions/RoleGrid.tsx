@@ -10,7 +10,6 @@ import { RoleDifferenceMark } from './RoleDifferenceMark';
 import { COMPANY_LABEL, SIDE_OPTIONS, categorySide } from './shared';
 import { TIER_HINT, TIER_LABEL, TierBoxes } from './TierBoxes';
 
-/** `ownGrant`: given one by one, so the group row's ticks leave it alone (owner statement close part 2b). */
 export interface GridArea { key: string; label: string; ownGrant?: boolean; noEdit?: boolean; tickAt?: TierLevel; under?: string }
 export interface GridCategory { group: string; areas: GridArea[] }
 export interface RoleCompany { key: string; label: string; categories: GridCategory[] }
@@ -213,7 +212,6 @@ function topLevelAreas(areas: GridArea[]): GridArea[] {
 
 const TIER_RANK: Record<string, number> = { none: 0, view: 1, edit: 2, full: 3 };
 
-// A ticked action stays on view even when its area is lowered, so nobody holds a power the chart hides.
 function isActionShown(levels: RoleLevels, area: GridArea, action: GridArea): boolean {
   const neededRank = TIER_RANK[action.tickAt ?? 'view'];
   return TIER_RANK[levels[area.key] ?? 'none'] >= neededRank || (levels[action.key] ?? 'none') !== 'none';

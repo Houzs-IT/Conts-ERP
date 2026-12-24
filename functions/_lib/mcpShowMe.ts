@@ -1,26 +1,13 @@
-/**
- * mcpShowMe.ts: show_me (owner, 27 Nov 2026): a picture of the real ERP screen with a RED BOX on the button to press,
- * next to the ?highlight= link that outlines it on the live page. Mirrors Houzs PR 6132, including its lesson: the AI
- * app gets the screenshot itself as a plain WebP image (Claude rejects SVG images) plus the box coordinates; the
- * annotated picture (red box, arrow, caption drawn over the screenshot) is an SVG file in the same reply (no links).
- *
- * Screenshots: public/help-shots/*.webp + boxes in ./howto/helpShots.ts, captured by scripts/capture-help-shots.mjs
- * from the local dev server with demo data only (no production data, no sign-in). Supply chain engine screens are not
- * captured (a separate site inside the ERP); show_me says so and gives the link. Pure: the tool
- * layer (mcpHowtoTools.ts) loads the screenshot and attaches both files.
- */
 import { HELP_SHOTS, type HelpShot } from './howto/helpShots';
 import { GUIDES, isEngineScreen, normaliseLabelText, pageLink } from './mcpHowto';
 import { screenForPath } from './mcpScreens';
 
 export const SHOT_NOTE = 'This screenshot uses test data, so names and numbers differ from yours, but the layout and the buttons are the same.';
 
-/** A resolved picture: the page, the label, the shot and its box. */
 export type ShotHit = { page: string; label: string; shot: HelpShot; box: [number, number, number, number] };
 
 const own = (page: string) => (Object.prototype.hasOwnProperty.call(HELP_SHOTS, page) ? HELP_SHOTS[page] : null);
 
-/** The box of a label on a page's screenshot (exact, then starts-with either way), or null. */
 export function boxOn(page: string, label: string): ShotHit | null {
   const shot = own(page);
   if (!shot || !label.trim()) return null;
@@ -30,7 +17,6 @@ export function boxOn(page: string, label: string): ShotHit | null {
   return key ? { page, label: key, shot, box: shot.boxes[key] } : null;
 }
 
-/** The first boxed label on a page's screenshot, or null. */
 export function firstBox(page: string): ShotHit | null {
   const shot = own(page);
   const key = shot ? Object.keys(shot.boxes)[0] : undefined;
@@ -39,7 +25,6 @@ export function firstBox(page: string): ShotHit | null {
 
 export type ShowMeArgs = { path?: unknown; label?: unknown; guide_id?: unknown; step?: unknown };
 
-/** Which screenshot and box answer {guide_id + step | path + label | label}; or why there is none. */
 export function resolveShot(args: ShowMeArgs): { hit: ShotHit; caption: string } | { error: string; page?: string; label?: string } {
   const label = typeof args.label === 'string' ? args.label.trim() : '';
   if (typeof args.guide_id === 'string' && args.guide_id.trim()) {
@@ -64,7 +49,6 @@ export function resolveShot(args: ShowMeArgs): { hit: ShotHit; caption: string }
     return { hit, caption: `Press "${hit.label}" (red box)` };
   }
   if (!label) return { error: 'Give a guide_id (and step), or a path and the button label.' };
-  // A label alone: the first screenshot that shows exactly that label.
   for (const page of Object.keys(HELP_SHOTS)) {
     const hit = boxOn(page, label);
     if (hit && normaliseLabelText(hit.label) === normaliseLabelText(label)) return { hit, caption: `Press "${hit.label}" (red box)` };
@@ -74,7 +58,6 @@ export function resolveShot(args: ShowMeArgs): { hit: ShotHit; caption: string }
 
 const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-/** The annotated picture: the screenshot, a red box around the element, an arrow to it and a caption bar. */
 export function annotatedSvg(hit: ShotHit, webpBase64: string, caption: string): string {
   const { w, h } = hit.shot;
   const [x, y, bw, bh] = hit.box;
@@ -98,7 +81,6 @@ export function annotatedSvg(hit: ShotHit, webpBase64: string, caption: string):
 </svg>`;
 }
 
-/** What show_me hands back besides the picture itself. */
 export function showMeText(hit: ShotHit, origin: string, caption: string, annotatedFile: string | null, capturedAt: string) {
   return {
     caption,
@@ -112,7 +94,6 @@ export function showMeText(hit: ShotHit, origin: string, caption: string, annota
   };
 }
 
-/** show_me's tool definition. */
 export const SHOW_ME_TOOL = {
   name: 'show_me',
   title: 'Show me where to click (annotated screenshot)',

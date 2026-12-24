@@ -1,4 +1,3 @@
-/* The voucher list's Payments / Utility bills split and its Due today count (finance, 11 Dec 2026). */
 import { Hono } from 'hono';
 import { describe, expect, test } from 'vitest';
 import { fakeSb, publicTablesOnly } from '../lib/fake-postgrest';
@@ -15,14 +14,14 @@ const line = (pvId: string, code: string, over: Record<string, unknown> = {}) =>
 });
 const world = () => publicTablesOnly(fakeSb({
   payment_vouchers: [
-    pv('pv-1', 'TC-PV-1', '2026-12-01', { payment_request_id: 'prq-1' }),   // a supplier payment, due 11 Dec
-    pv('pv-2', 'TC-PV-2', '2026-12-02'),                                    // TNB: debits the electricity accrual
-    pv('pv-3', 'TC-PV-3', '2026-12-03', { payment_request_id: 'prq-3' }),   // Indah Water: pays a utility request, due 11 Dec
-    pv('pv-4', 'TC-PV-4', '2026-12-04', { payment_request_id: 'prq-4', status: 'POSTED' }), // due 11 Dec but already paid
-    pv('pv-5', 'TC-PV-5', '2026-12-05', { payment_request_id: 'prq-5', submitted_at: '2026-12-06T01:00:00Z' }), // prepared, due 8 Dec: overdue
-    pv('pv-7', 'TC-PV-7', '2026-12-05', { payment_request_id: 'prq-7' }), // due 14 Dec: soon
-    pv('pv-8', 'TC-PV-8', '2026-12-05', { payment_request_id: 'prq-8' }), // due 15 Dec: past the 3 days
-    pv('pv-6', 'TC-PV-6', '2026-12-05', { payment_request_id: 'prq-6', status: 'POSTED' }), // due 8 Dec but paid
+    pv('pv-1', 'TC-PV-1', '2026-12-01', { payment_request_id: 'prq-1' }),
+    pv('pv-2', 'TC-PV-2', '2026-12-02'),
+    pv('pv-3', 'TC-PV-3', '2026-12-03', { payment_request_id: 'prq-3' }),
+    pv('pv-4', 'TC-PV-4', '2026-12-04', { payment_request_id: 'prq-4', status: 'POSTED' }),
+    pv('pv-5', 'TC-PV-5', '2026-12-05', { payment_request_id: 'prq-5', submitted_at: '2026-12-06T01:00:00Z' }),
+    pv('pv-7', 'TC-PV-7', '2026-12-05', { payment_request_id: 'prq-7' }),
+    pv('pv-8', 'TC-PV-8', '2026-12-05', { payment_request_id: 'prq-8' }),
+    pv('pv-6', 'TC-PV-6', '2026-12-05', { payment_request_id: 'prq-6', status: 'POSTED' }),
   ],
   payment_voucher_lines: [line('pv-1', '601-0040'), line('pv-2', '420-0010'), line('pv-3', '640-0010'), line('pv-4', '601-0040'), line('pv-5', '601-0040'), line('pv-6', '601-0040'), line('pv-7', '601-0040'), line('pv-8', '601-0040')],
   suppliers: [], acc_supplier_advances: [], pv_allocations: [], ap_invoice_lines: [], petty_cash_floats: [], staff_receipts: [],

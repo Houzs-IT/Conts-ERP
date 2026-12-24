@@ -2,8 +2,6 @@ import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
-// The Ledger setup page (finance phase 1, spec 3.7 and 3.8): the day the books start and the fiscal year end; since
-// chew's 10 Nov 2026 tidy-up, a go-live checklist on top and three tabs (Go-live, Posting rules, Departments & limit).
 const saveAsync = vi.fn(async (p: unknown) => p);
 let settings: { ledgerStartDate: string | null; fiscalYearEndMonth: number } | undefined = { ledgerStartDate: null, fiscalYearEndMonth: 8 };
 let loadFailed = false;
@@ -89,7 +87,6 @@ describe("Ledger setup — the layout", () => {
   it("Departments & limit holds the departments, the project limit and the everyday expenses", () => {
     page();
     fireEvent.click(screen.getByRole("tab", { name: "Departments & limit" }));
-    /* The stand-ins render bare text side by side, so read the page's text in order. */
     const text = document.body.textContent;
     expect(text).toContain("departments blockproject limit blockeveryday expenses block");
     expect(screen.queryByText("Books start on")).toBeNull();
@@ -110,7 +107,6 @@ describe("Ledger setup — the go-live checklist", () => {
     expect(checklistRow("Posting rules and banks").textContent).toContain("1 posting rule needs an account; 1 bank has no voucher letter; 1 customer or supplier control has sub-accounts.");
     expect(checklistRow("Item group accounts").textContent).toContain("1 group is missing an account (SOFA)");
     expect(checklistRow("Petty cash floats").dataset.state).toBe("todo");
-    /* No start date: nothing to check the opening balances against yet. */
     expect(within(screen.getByRole("list", { name: "Go-live checklist" })).queryByText("Opening balances")).toBeNull();
     expect(screen.getByText("0 of 4 done")).toBeTruthy();
   });
@@ -169,7 +165,6 @@ describe("Ledger setup — Books", () => {
     settings = { ledgerStartDate: null, fiscalYearEndMonth: 8 };
   });
 
-  /* The start date decides what posts (spec 3.8): it is never cleared or moved by accident. */
   it("a failed load saves nothing — the form is not a statement of the settings", () => {
     saveAsync.mockClear();
     loadFailed = true;
@@ -212,8 +207,6 @@ describe("Ledger setup — Books", () => {
   });
 });
 
-/* Posting rules (spec 3.4): every automatic posting's account, what is wrong with each, and whether the ledger is
-   ready to go live. */
 describe("Ledger setup — Posting rules", () => {
   it("says Not ready and why; a rule with a problem is marked; choosing an account saves that rule", async () => {
     setRoleAsync.mockClear();
@@ -223,7 +216,6 @@ describe("Ledger setup — Posting rules", () => {
     expect(rules.getByText(/1 posting rule needs an account/)).toBeTruthy();
     expect(rules.getByText("SOFA: Sales Return")).toBeTruthy();
     expect(rules.getByText(/310-0010/)).toBeTruthy();
-    // Conts: a customer control with sub-accounts could not be posted to.
     expect(rules.getByText(/1 customer or supplier control has sub-accounts/)).toBeTruthy();
     expect(rules.getByText(/Controls with sub-accounts/).parentElement!.textContent).toContain("301-0000");
     const bank = rules.getByText("Default bank — receiving").closest("tr")!;
@@ -231,11 +223,9 @@ describe("Ledger setup — Posting rules", () => {
     expect(bank.textContent).toContain("must be a bank or cash account");
     confirmFn.mockClear();
     fireEvent.focus(screen.getByLabelText("Default bank — receiving account"));
-    /* The money rule offers money only; the clearing rule offers the 326- / 327- clearings only. */
     expect(screen.queryByText("300-0000 — DEBTORS")).toBeNull();
     fireEvent.mouseDown(screen.getByText("310-0020 — CIMB"));
     await waitFor(() => expect(setRoleAsync).toHaveBeenCalledWith({ role: "BANK_DEFAULT", accountCode: "310-0020" }));
-    /* Every change asks first — one stray Enter must not move a rule. */
     expect(confirmFn).toHaveBeenCalledTimes(1);
   });
 

@@ -1,7 +1,3 @@
-/* Wire types and calls for the simplified renovation project (owner decisions
-   11 Oct 2026). Shapes mirror engine/backend/src/routes/renovationProject.ts and
-   the additions to GET /api/renovation/:id. */
-
 import { api } from "../../../api/client";
 import type { ProjectDetail, SupplyCondition, TaskView } from "./renovationApi";
 import type { FlowStepKey, HoldFlag, PersonRole } from "../../../vendor/shared/renovation-stages";
@@ -20,52 +16,39 @@ export interface FlowView {
   steps: Array<{ key: FlowStepKey; label: string }>;
 }
 
-/** One Design step (engine services/renovation/stageRules.ts): a work In Design in Project Maintenance, or "variants". */
 export interface DesignStepStatus {
   code: string;
   label: string;
   done: boolean;
-  /** The day it was done or is booked for (YYYY-MM-DD); null when there is none. */
   date: string | null;
-  /** Short state text: "Done", "Measured", "Booked", "Not booked", "Approved", "Waiting approval", "Amendment open", ... */
   state: string;
 }
 
-/** One catalog category on the Renovation stage: every category is listed; onProject says the SO has lines in it. */
 export interface RenovationCategoryStatus {
   code: string;
   label: string;
   onProject: boolean;
-  /** Every line of the category delivered; always false when not on the project. */
   done: boolean;
   linesDone: number;
   linesTotal: number;
 }
 
-/** One stage with its status (owner rules 19 Nov 2026, engine services/renovation/flow.ts). */
 export interface FlowStageStatus {
   key: FlowStepKey;
   label: string;
-  /** The stage's own rule is met. */
   complete: boolean;
-  /** Complete, yet the project waits here: Sales order linked, no payment recorded on it yet. */
   waiting: boolean;
   state: string;
-  /** Design only. */
   designSteps?: DesignStepStatus[];
-  /** Renovation only. */
   categories?: RenovationCategoryStatus[];
 }
 
-/** The stages' second layer (GET /api/renovation/:id `stageLayers`; engine flow.ts stageLayersOf): every active stage's
-    status in order, every catalog category in catalog order (sort_order) for Renovation, and the Design steps. */
 export interface StageLayers {
   stages: Array<{ key: FlowStepKey; label: string; complete: boolean; waiting: boolean; state: string }>;
   renovation: { categories: RenovationCategoryStatus[] };
   design?: { steps: DesignStepStatus[] };
 }
 
-/** The flow as the project detail sends it: the six stages with their status, in order. Optional for an older engine. */
 export interface ProjectFlow extends FlowView {
   stages?: FlowStageStatus[];
 }
@@ -79,7 +62,6 @@ export interface AttendingPerson { id: number; name: string; active: boolean; ph
 
 export type TaskViewV2 = TaskView & { category_code?: string | null; occurrence?: number; assignees?: Assignee[]; actual_start: string | null };
 
-/** The current step against its SLA (owner, 16 Oct 2026; engine services/renovation/stepSla.ts). */
 export interface StepSlaStep { key: FlowStepKey; label: string; days: number | null; source: "default" | "project" | "maintenance"; defaultDays: number | null }
 export interface StepSlaView {
   stepKey: FlowStepKey; enteredOn: string | null; daysIn: number | null; days: number | null; overdueBy: number | null;
@@ -90,13 +72,10 @@ export type FinanceKind = "RENOVATION" | "INHOUSE_RENOVATION";
 
 export interface ProjectDetailV2 extends Omit<ProjectDetail, "tasks"> {
   flow: ProjectFlow;
-  /** The stages' second layer (owner rules 19 Nov 2026). */
   stageLayers: StageLayers;
-  /** null before migration 0121 (or from an older engine) */
   stepSla?: StepSlaView | null;
   hold: Hold | null;
   money: Money;
-  /** Live POs for the project's SO lines; older servers leave it out. */
   poCount?: number;
   keyHolder: KeyHolder | null;
   vo: { count: number; approved: number } | null;
@@ -114,7 +93,6 @@ export interface BoardRowV2 {
   soDocNo: string | null;
   soDate: string | null;
   sales: { personId: number | null; name: string | null };
-  /** the Project PIC (projects.reno_pic_person_id) */
   renoPic: { personId: number | null; name: string | null };
   contractSen: number | null;
   receivedSen: number | null;
@@ -129,16 +107,11 @@ export interface BoardRowV2 {
   vo: { has: boolean; count: number; approved: number } | null;
   handoverDate: string | null;
   plannedHandoverDate: string | null;
-  /** Older servers leave it out. */
   renovationCategories?: Array<{ code: string; done: boolean }>;
-  /** The day the project was created, and the day it reached Closed (null until then); filled by the system
-      (migration 0117). Optional: an engine older than 15 Oct 2026 does not send them. */
   startDate?: string | null;
   endDate?: string | null;
-  /** The current step against its SLA (owner, 16 Oct 2026); null in Closed or before migration 0121. */
   sla?: { days: number | null; daysIn: number | null; overdueBy: number | null; enteredOn?: string | null } | null;
   redFlagCount: number;
-  /** Optional: an engine older than 15 Oct 2026 sends only the count. */
   redFlags?: Array<{ code: string; text: string }>;
   archived: boolean;
 }
@@ -152,21 +125,15 @@ export interface Person {
   phone: string | null;
   notes: string | null;
   source: string;
-  /** From the person's user account (migration 0113); null on people not linked to an account. */
   position?: string | null;
   department?: string | null;
-  /** Offered in the pickers: linked to an active user account. Before migration 0113, every active person. */
   offered?: boolean;
-  /** Follows a user account (name and on/off come from Users and roles). */
   linked?: boolean;
-  /** Site crew without a login (owner, 14 Oct 2026): pickable as site task crew only, kept in Project Maintenance. */
   crew?: boolean;
-  /** Holds Project PIC on the Permissions chart (Management always does). */
   pic?: boolean;
 }
 
 export interface FlowStepRow { step_key: FlowStepKey; label: string; sort_order: number; active: boolean; sla_days?: number | null }
-/** One site task a person is crew on (GET /crew-assignments). */
 export interface CrewAssignment {
   person_id: number; task_id: number; label: string; state: string; planned_start: string | null; planned_end: string | null;
   project_id: number; project_code: string | null; project_name: string;
@@ -205,7 +172,6 @@ export interface LinkableSo { doc_no: string; so_date: string | null; debtor_nam
 
 const R = "/api/renovation";
 
-/** A work of the list in Project Maintenance (backend services/renovation/workTypes.ts). */
 export interface WorkTypeRow {
   id: number; code: string; label: string; rule: "booking" | "measure" | "approve_3d" | "approve_2d" | "payment_2";
   bookable: boolean; inDesign: boolean; sortOrder: number; active: boolean; system: boolean;
@@ -225,17 +191,11 @@ export const simpleApi = {
   patchPerson: (id: number, b: Partial<{ name: string; roles: PersonRole[]; active: boolean; phone: string | null; notes: string | null }>) =>
     api.patch<{ ok: true }>(`${R}/people/${id}`, b),
   flowSteps: () => api.get<{ data: FlowStepRow[]; slaReady?: boolean }>(`${R}/flow-steps`),
-  /** The default days a project may stay in a step; null = no SLA. */
   setFlowStepSla: (key: FlowStepKey, days: number | null) => api.put<{ ok: true; days: number | null }>(`${R}/flow-steps/${key}/sla`, { days }),
-  /** A project's own days for one of its steps; useDefault puts it back on the default. */
   setStepSla: (id: number, key: FlowStepKey, b: { days: number | null } | { useDefault: true }) => api.put<{ ok: true; days: number | null }>(`${R}/${id}/step-sla/${key}`, b),
   setPlannedHandover: (id: number, date: string | null) => api.patch<{ ok: true }>(`${R}/${id}`, { plannedHandoverDate: date }),
-  /** Renovation or inhouse renovation (Conts, finance phase 1.5); null follows the quotation's brand. */
   setFinanceKind: (id: number, kind: FinanceKind | null) => api.patch<{ ok: true }>(`${R}/${id}`, { financeKind: kind }),
-  /** The project's brand; its open sales order and the contract letterhead follow. */
   setBrand: (id: number, brandId: number) => api.patch<{ ok: true }>(`${R}/${id}`, { brandId }),
-  /** Only while nothing is made on the project; otherwise the answer says what is there (chew, 10 Nov 2026). */
-  /** The works start date; the answer says how many sales order lines it dated from the package template SLA. */
   startProject: (id: number, date: string) => api.post<{ ok: true; startedOn: string; dated: number }>(`${R}/${id}/start`, { date }),
   workTypes: () => api.get<{ data: WorkTypeRow[] }>(`${R}/work-types`),
   createWorkType: (b: { label: string; bookable: boolean; inDesign: boolean }) => api.post<{ ok: true; id: number | null; code: string }>(`${R}/work-types`, b),
@@ -249,7 +209,6 @@ export const simpleApi = {
   step: (id: number) => api.get<StepInfo>(`${R}/${id}/step`),
   setStep: (id: number, step: FlowStepKey, reason: string | null) => api.post<{ ok: true }>(`${R}/${id}/step`, { step, reason }),
   followData: (id: number) => api.post<{ ok: true }>(`${R}/${id}/step/follow-data`, {}),
-  /** Handover completed by hand, or Close pressed; reopen undoes it. Closed counts only once the contract is fully settled. */
   flowStage: (id: number, key: "handover" | "closed", action: "complete" | "reopen") =>
     api.post<{ ok: true; unchanged?: true; flow?: ProjectFlow | null }>(`${R}/${id}/flow-stage/${key}/${action}`, {}),
   setHold: (id: number, flag: HoldFlag, note: string | null) => api.post<{ ok: true }>(`${R}/${id}/hold`, { flag, note }),
@@ -282,10 +241,7 @@ export const simpleApi = {
   addDesignNote: (id: number, b: { kind: "2d" | "3d"; notedOn: string; requestedByPersonId: number | null; requestedByText: string | null; note: string }) =>
     api.post<{ id: number }>(`${R}/${id}/design-notes`, b),
   procurement: (id: number) => api.get<{ projectId: number; groups: ProcGroup[] }>(`${R}/${id}/procurement`),
-  /** Every transaction document of the project (mig 0116); ready: false before it is applied. */
   documents: (id: number) => api.get<ProjectDocuments>(`${R}/${id}/documents`),
-  /** Every item line of the project: ordered, received, delivered, with its GRs and DOs (Procurement details). */
-  /** soCount: the project's sales orders (not cancelled); absent from an engine older than 16 Oct 2026. */
   procurementStatus: (id: number) => api.get<{ ready: boolean; projectId: number; soCount?: number; lines: StatusLine[] }>(`${R}/${id}/procurement-status`),
   setCategoryDates: (id: number, group: string, b: ProcDates) =>
     api.put<{ ok: true; groups: ProcGroup[] }>(`${R}/${id}/procurement/${encodeURIComponent(group)}`, b),

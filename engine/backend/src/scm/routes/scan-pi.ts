@@ -35,8 +35,6 @@ function serviceClient(env: Env): SupabaseClient {
 }
 
 const SCAN_JOBS_MISSING_MSG = 'Scanning is not set up on the server yet. Please enter this invoice manually.';
-// A job still queued/running past 3 minutes is a deploy/isolate zombie (mirror
-// of the SO/GR reaper constant).
 const SCAN_JOB_STALE_MINUTES = 3;
 const STALE_JOB_ERROR = 'The scan took too long and was stopped. Please scan this invoice again.';
 
@@ -47,8 +45,6 @@ function isMissingTable(err: { code?: string; message?: string } | null): boolea
   return code === '42P01' || /relation .* does not exist|could not find the table/i.test(msg);
 }
 
-// GET /scan-pi/slip-image?key=scan-slips/... — serve the stored invoice image.
-// Same key namespace + policy as scan-so/scan-gr's slip-image (mig 0033).
 scanPi.get('/slip-image', async (c) => {
   const key = c.req.query('key') ?? '';
   if (!key.startsWith('scan-slips/')) {
@@ -66,9 +62,6 @@ scanPi.get('/slip-image', async (c) => {
   });
 });
 
-// POST /scan-pi/enqueue — persist photos + a document_type='PI' job row, respond
-// FAST (202), run the pipeline off the queue, or (no queue) from the screen via /jobs/:id/work.
-// Same multipart contract as /scan-so/enqueue and /scan-gr/enqueue.
 scanPi.post('/enqueue', async (c) => {
   /* company-scope: the scan_jobs row is stamped with the active company on
      INSERT (company_id: activeCompanyId(c)); the only by-id writes here (the
@@ -96,10 +89,6 @@ scanPi.post('/enqueue', async (c) => {
   const companyId = activeCompanyId(c) ?? null;
   const svc = serviceClient(c.env);
 
-  // 1) Durable job row first. salesperson_id carries the scm.staff identity the
-  //    headless create stamps as created_by; user.id (the SCM bridge id) is a
-  //    valid, replayable staff UUID, so the queue consumer / reaper can always
-  //    re-run this job. document_type='PI' is what routes it to runPiScanJob.
   const { data: jobRow, error: jobErr } = await svc
     .from('scan_jobs')
     .insert({
@@ -123,7 +112,6 @@ scanPi.post('/enqueue', async (c) => {
     return c.json({ error: 'enqueue_failed', reason: 'Could not queue the scan. Please try again.' }, 500);
   }
 
-  // 2) Persist photos to R2 (durability) BEFORE responding. Best-effort.
   const imageKeys: string[] = [];
   const bucket = c.env.SO_ITEM_PHOTOS as R2Bucket | undefined;
   if (bucket) {
@@ -141,11 +129,6 @@ scanPi.post('/enqueue', async (c) => {
     }
   }
 
-  // 3) Hand off to the Cloudflare Queue (the consumer rebuilds everything from
-  //    the row + R2). Without a queue the screen runs the job by holding
-  //    POST /jobs/:id/work open (scan-job-drive.ts): never waitUntil, which
-  //    Cloudflare cancels ~30 s after this reply. Photos that did not reach R2
-  //    cannot be replayed by /work, so that job runs here before answering.
   if (c.env.SCAN_QUEUE) {
     try {
       await c.env.SCAN_QUEUE.send({ jobId });
@@ -168,8 +151,6 @@ scanPi.post('/enqueue', async (c) => {
   return c.json({ job_id: jobId, status: 'queued', drive: !c.env.SCAN_QUEUE }, 202);
 });
 
-// Rebuild the reaper/queue file inputs, run the PI pipeline. Shared by the queue
-// consumer and the stale-job reaper.
 async function runPiJobFromRow(
   env: Env,
   id: string,
@@ -192,11 +173,6 @@ async function runPiJobFromRow(
   return 'ran';
 }
 
-// ---------------------------------------------------------------------------
-// Cloudflare Queue consumer for PI jobs — called from scan-so's
-// processScanQueueMessage when it reads document_type='PI'. Idempotent: a 'done'
-// row acks without re-running (a redelivery must not create a 2nd PI).
-// ---------------------------------------------------------------------------
 export async function processPiScanQueueMessage(env: Env, jobId: string): Promise<void> {
   const id = jobId;
   if (!id) return;
@@ -221,9 +197,6 @@ export async function processPiScanQueueMessage(env: Env, jobId: string): Promis
   }
 }
 
-// Stale-job reaper for PI jobs, scoped to document_type='PI' so it and the SO/GR
-// reapers never touch each other's rows. One automatic re-run (retry_count
-// 0->1), then terminal error — same policy as the SO/GR reapers.
 async function reapStalePiScanJobs(env: Env, svc: SupabaseClient): Promise<void> {
   try {
     const nowIso = new Date().toISOString();
@@ -252,7 +225,6 @@ async function reapStalePiScanJobs(env: Env, svc: SupabaseClient): Promise<void>
         .eq('id', id).eq('retry_count', 0).in('status', ['queued', 'running'])
         .select('id');
       if (claimErr || !Array.isArray(claimed) || claimed.length === 0) continue;
-      // Re-queued, not re-run here: the queue or the screen's /work call runs it.
       await handOffReclaimedJob(env, id);
     }
     await svc.from('scan_jobs')
@@ -265,7 +237,6 @@ async function reapStalePiScanJobs(env: Env, svc: SupabaseClient): Promise<void>
 
 const JOB_SELECT = 'id, status, salesperson, so_doc_no, linked_doc_no, document_type, error, sample_id, duplicate_of, image_keys, created_at, updated_at';
 
-// GET /scan-pi/jobs — latest 20 PI jobs for the active company.
 scanPi.get('/jobs', async (c) => {
   const svc = serviceClient(c.env);
   await reapStalePiScanJobs(c.env, svc);
@@ -284,7 +255,6 @@ scanPi.get('/jobs', async (c) => {
   return c.json({ success: true, data: { jobs } });
 });
 
-// GET /scan-pi/jobs/:id — poll one PI job.
 scanPi.get('/jobs/:id', async (c) => {
   const id = (c.req.param('id') as string | undefined ?? '').trim();
   if (!id) return c.json({ error: 'bad_request', reason: 'Missing job id.' }, 400);
@@ -304,8 +274,6 @@ scanPi.get('/jobs/:id', async (c) => {
   return c.json({ success: true, data: { job: jobToJson(data as Record<string, unknown>) } });
 });
 
-// POST /scan-pi/jobs/:id/work — the screen holds this open while the job runs
-// (scan-job-drive.ts). Answers with the job as it stands afterwards.
 scanPi.post('/jobs/:id/work', async (c) => {
   const id = (c.req.param('id') as string | undefined ?? '').trim();
   if (!id) return c.json({ error: 'bad_request', reason: 'Missing job id.' }, 400);
@@ -315,8 +283,6 @@ scanPi.post('/jobs/:id/work', async (c) => {
   return c.json({ success: true, data: { ran, job: jobToJson(job) } });
 });
 
-// POST /scan-pi/jobs/:id/retry — a failed or stalled scan back in the queue; the
-// screen then drives it with /work.
 scanPi.post('/jobs/:id/retry', async (c) => {
   const id = (c.req.param('id') as string | undefined ?? '').trim();
   if (!id) return c.json({ error: 'bad_request', reason: 'Missing job id.' }, 400);
@@ -325,7 +291,6 @@ scanPi.post('/jobs/:id/retry', async (c) => {
   return c.json({ success: true });
 });
 
-// POST /scan-pi/jobs/clear-failed — delete this company's terminal error PI rows.
 scanPi.post('/jobs/clear-failed', async (c) => {
   const svc = serviceClient(c.env);
   const { error } = await svc

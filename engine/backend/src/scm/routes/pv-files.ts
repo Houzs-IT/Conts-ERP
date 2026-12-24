@@ -1,25 +1,3 @@
-// ----------------------------------------------------------------------------
-// PV attachments — the bill finally lives with its voucher (owner 2026-09-03:
-// print pv include ocr 的文件一起; before this the scan flow READ the bill
-// and kept nothing).
-//
-//   POST   /payment-vouchers/:id/files          {fileName, mime, dataBase64}
-//   GET    /payment-vouchers/:id/files          the index rows
-//   GET    /payment-vouchers/:id/files/:fileId  streams the bytes from R2
-//   PUT    /payment-vouchers/:id/files/order     {fileIds} the print order (same lock as delete)
-//   DELETE /payment-vouchers/:id/files/:fileId  until CHECKED — evidence
-//          locks with the document (the owner's own four-layer rule).
-//
-// Bytes live in the SLIPS R2 bucket (the one binding that exists — see
-// slips.ts's history) under pv-files/<company>/<pv>/<uuid>.<ext>; the index
-// is scm.acc_pv_files (0352), sort_no = attach order = print order.
-// Upload/delete take scm.payment_voucher.write; reading rides the voucher.
-// The four handlers come from lib/doc-files.ts — one factory, since
-// 2026-09-06 fed this spec and the AP invoice's (routes/ap-invoice-files.ts);
-// only the spec and the print bundle are this file's. Handlers exported
-// bare for the vitest harness.
-// ----------------------------------------------------------------------------
-
 import { requireActiveCompanyId, scopeToCompany } from '../lib/companyScope';
 import { assemblePvBatchPdf, type PdfAttachment } from '../lib/pdf-attach';
 import { decodeBase64, loadDocAttachments, makeDocFileHandlers, type DocFilesSpec } from '../lib/doc-files';
@@ -40,8 +18,6 @@ export const PV_FILES: DocFilesSpec = {
     if (error) return { resp: c.json({ error: 'load_failed', reason: error.message }, 500) };
     if (!data) return { resp: c.json({ error: 'not_found' }, 404) };
     const pv = data as Row;
-    /* Evidence locks with the document: once approved (or posted). A checked voucher still takes corrections, its
-       papers too (chew, 2 Dec 2026: 在checked 的时候还能改). */
     return { doc: { id: String(pv.id), closed: pv.status === 'CANCELLED', locked: !!pv.approved_at || pv.status === 'POSTED' } };
   },
   closedRefusal: { error: 'voucher_cancelled', message: 'A cancelled voucher takes no more evidence.' },
@@ -108,9 +84,6 @@ export const printPvBundleHandler = async (c: any): Promise<Response> => {
     if ('error' in own) return c.json({ error: 'load_failed', reason: own.error }, 500);
     const files: PdfAttachment[] = [...own.files];
 
-    /* The bills this voucher PAYS: every AP invoice it allocates to lends its
-       own stored files, allocation order. A purchase-invoice allocation adds
-       nothing — PIs keep no files here. */
     const { data: allocRows, error: allocErr } = await scopeToCompany(
       sb.from('pv_allocations').select('ap_invoice_id, created_at').eq('pv_id', (pv as Row).id), c,
     ).order('created_at');

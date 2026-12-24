@@ -1,35 +1,8 @@
-/* SOFA LINES NEVER MET THE BOUND RULE THE OWNER NAMED THEM INTO.
- *
- * Owner 2026-08-10, quoted at BOUND_GROUPS: "SOFA 和 BEDFRAME…要走 Convert to
- * PO 的那个模式" — a bedframe or sofa line whose OWN converted PO has received
- * is READY, whatever the pooled buckets or dye lots say. Re-ruled in full on
- * 2026-08-29 (hard binding: per line, exclusive, partial receipt = partial
- * READY, until the migrated stock washes out).
- *
- * The allocator diverts every sofa line into the batch-matching pass BEFORE
- * `needs` is built, and bound mode reads only `needs` — so sofa lines never
- * reached it. A sofa set whose own PO stood fully received, with no single dye
- * lot covering the set (every migrated set, since balance-imported stock rarely
- * forms an exact multiset), stayed PENDING forever. Found on the 2026-08-28
- * re-import round: 11 sofa piece lines, recv complete, undelivered, dark
- * (docs/ac-reimport-2026-08-28-ledger.md, run 33233660301).
- *
- * The first test FAILS on the pre-fix code (the piece stays PENDING) and passes
- * once the sofa pass consults the dedication. The others pin what the fix must
- * NOT break: no dedication + no batch stays PENDING; partial receipt lights
- * PARTIAL with the received count; a covering batch still wins and stamps
- * allocated_batch_no.
- */
 import { describe, expect, test } from 'vitest';
 import { recomputeSoStockAllocation } from './so-stock-allocation';
 
 type Row = Record<string, any>;
 
-/* The gate test's purpose-built fake, extended with the two operators the
-   bound read and the sofa lot load issue: `.gt('po_items.received_qty', 0)`
-   (an embedded-path filter — the parent row passes when any embedded row
-   does) and `.not('batch_no', 'is', null)`. Everything unimplemented throws,
-   so a green test cannot come from a filter the fake ignored. */
 function fakeSb(tables: Record<string, Row[]>) {
   const from = (table: string) => {
     const filters: Array<(r: Row) => boolean> = [];
@@ -101,11 +74,6 @@ function fakeSb(tables: Record<string, Row[]>) {
 const WH = 'WH-MAIN';
 const PIECE = '9058-1S';
 
-/* A migrated sofa piece: CONFIRMED order, Processing Date set (the gate is not
-   what these tests are about), one piece line, its converted PO line embedded
-   the way the bound read's `po_items:purchase_order_items!inner` returns it.
-   No open lot carries a batch, so findCoveringBatch has nothing — the exact
-   state every balance-imported sofa set is in. */
 const world = (line: Row, poItems: Row[]) => fakeSb({
   stock_allocation_recompute_lock: [{ lock_key: 'GLOBAL', locked_by: null, locked_until: null }],
   mfg_sales_orders: [{
@@ -160,9 +128,6 @@ describe('sofa lines under hard binding', () => {
   });
 
   test('partial receipt lights PARTIAL with the received count, never the full need', async () => {
-    /* The owner's 2026-08-29 clause verbatim: a PO with three bedframes where
-       one arrived must not mark all three READY. Same per-line arithmetic
-       here: ordered 2, received 1 -> PARTIAL(1). */
     const sb = world({ qty: 2 }, [{ qty: 2, received_qty: 1 }]);
 
     const res = await recomputeSoStockAllocation(sb);

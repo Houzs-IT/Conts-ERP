@@ -1,12 +1,3 @@
-// node --test src/lib/mcpConts4.test.mjs. AI Connector round 4 for The Conts (functions/_lib/mcpConts4.ts, the pure
-// shaping, and functions/_lib/mcpConts4Tools.ts, the tools), plus the daily brief's Mail Center line (mcpMore.ts).
-// The tools run against a stand-in ERP whose replies have the shapes the real handlers return, AS THREE ACCOUNTS:
-//   - management: everything;
-//   - a staff account without finance (operations): the money keys the real handlers leave out for that role are left
-//     out here too (portfolio/performance revenue 0, dashboard/kpis without the money tiles, units/detail without
-//     revenue, lettings without rent), and statements / payouts / analytics / sales-invoices answer 403, as they do;
-//   - an account with no access at all: every read answers 403.
-// The permission tests prove each tool shows "no access" or leaves money out, never more than the role's own screens.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
@@ -23,8 +14,6 @@ const Q = await import('../../functions/_lib/mcpQuick.ts');
 const O = 'https://erp.example';
 const TODAY = Q.myToday();
 const add = (n) => M.addDays(TODAY, n);
-
-/* ---------- the period convention ---------- */
 
 test('resolvePeriod: every period name, its previous period, and errors', () => {
   const t = '2026-11-26'; // a Thursday
@@ -50,14 +39,11 @@ test('resolvePeriod: every period name, its previous period, and errors', () => 
   assert.equal(P.portfolioPeriods(w), null);
 });
 
-/* ---------- pure shaping ---------- */
-
 test('booking pace: nights clipped to the window, guest total shared by night, booked-by-then', () => {
   const rows = [
     { checkIn: '2026-12-01', checkOut: '2026-12-05', grossBookingValue: 40000, createdAt: '2026-11-01T00:00:00Z' },
     { checkIn: '2026-12-24', checkOut: '2026-12-30', grossBookingValue: 60000, createdAt: '2026-12-20T00:00:00Z' },
   ];
-  // Row 2 has 2 of its 6 nights inside the 25 days: a third of its guest total.
   assert.deepEqual(P.windowFigures(rows, '2026-12-01', 25), { bookings: 2, nights: 6, guestTotalRm: 600 });
   const s = P.summarisePace('2026-12-01', { start: '2026-12-01', asOf: '2026-12-01', rows, truncated: false },
     { start: '2026-11-01', asOf: '2026-11-01', rows: [{ checkIn: '2026-11-02', checkOut: '2026-11-04', grossBookingValue: 10000, createdAt: '2026-11-03' }, { checkIn: '2026-11-05', checkOut: '2026-11-06', grossBookingValue: 5000, createdAt: '2026-10-01' }], truncated: false }, null);
@@ -94,7 +80,7 @@ test('leases, vacancy, unit, gaps, owner payouts, cancellations, reviews, channe
       blocks: [{ unitId: 'u1', channel: 'airbnb', checkIn: '2026-11-25', checkOut: '2026-11-27' }, { unitId: 'u2', channel: 'direct', checkIn: '2026-11-28', checkOut: '2026-12-02' }] },
     { data: [{ id: 'u1', isListed: true }, { id: 'u2', isListed: true, readiness: 'dirty' }, { id: 'u3', isListed: false }] });
   assert.equal(v.units, 2); assert.equal(v.emptyTonight, 1); assert.equal(v.emptyTonightList[0].nextCheckIn, '2026-11-28');
-  assert.equal(v.vacantNightsNext, 2 + 2); // u1 free 27, 28; u2 free 26, 27
+  assert.equal(v.vacantNightsNext, 2 + 2);
 
   const u = P.summariseUnit(O, t, {
     unit: { id: 'u1', unitNumber: 'A-1', propertyId: 'pa', propertyName: 'Alpha', readiness: 'clean', isListed: true, owner: { name: 'Tan' } },
@@ -104,7 +90,6 @@ test('leases, vacancy, unit, gaps, owner payouts, cancellations, reviews, channe
   }, { data: [] }, { data: [{ propertyId: 'pa', unitNumber: 'A-1', outstanding: 5000, externalRef: 'TC-1' }, { propertyId: 'pa', unitNumber: 'A-10', outstanding: 9000 }] });
   assert.equal(u.guestNow.guest, 'Ann'); assert.equal(u.nextReservation.guest, 'Bob');
   assert.deepEqual([u.arrears.directGuestsOwing, u.arrears.owedRm], [1, 50]);
-  // Same as the unit page: ADR / RevPAR as the reply carries them, income absent because the reply has none.
   assert.equal(u.thisMonth.adrRm, 150); assert.equal('incomeRm' in u.thisMonth, false);
 
   const g = P.summariseGaps(t, O, {
@@ -135,7 +120,6 @@ test('daily brief: Mail Center waiting count as its own section; not opened yet 
   const s = b.sections.find(x => x.section.startsWith('Mail Center'));
   assert.equal(s.count, 4); assert.equal(s.top[0].link, `${O}/mail`);
   assert.equal(b.notCovered, undefined);
-  // No engine account or mailbox yet: the endpoint answers count null (it never signs anyone on); the brief says so.
   const notOpened = M.buildBrief({ ...base, mail: { count: null, opened: false, note: 'Mail Center not opened yet: open Mail in the ERP once to set up your mailbox.' } });
   assert.equal(notOpened.sections.some(x => x.section.startsWith('Mail Center')), false);
   assert.match(notOpened.mailCenter, /not opened yet/);
@@ -143,8 +127,6 @@ test('daily brief: Mail Center waiting count as its own section; not opened yet 
   const none = M.buildBrief({ ...base, mail: null, noAccess: ['Mail Center'] });
   assert.match(none.notCovered, /Mail Center is not included/);
 });
-
-/* ---------- the tools, against a stand-in ERP, as three accounts ---------- */
 
 const FORBID = { status: 403, body: { error: { code: 'FORBIDDEN', message: 'Your access does not include this.' } } };
 const perfRows = (money) => [
@@ -155,7 +137,6 @@ const resList = { total: 2, counts: { all: 2 }, todos: { unpaid: { count: 1, out
   facets: { ch: [{ value: 'airbnb', count: 2 }], st: [{ value: 'confirmed', count: 2 }] },
   data: [{ id: 'r1', externalRef: 'HM1', guestName: 'Ann', propertyId: 'pa', propertyName: 'Alpha', unitNumber: 'A-1', channel: 'airbnb', state: 'confirmed', checkIn: add(1), checkOut: add(3), nights: 2, grossBookingValue: 40000, outstanding: 5000, createdAt: `${add(-2)}T00:00:00Z` }] };
 
-/** The replies each endpoint gives `role`: 'management', 'staff' (operations, no finance) or 'none'. */
 function erp(role) {
   const money = role === 'management';
   return (path) => {
@@ -212,7 +193,6 @@ const CALLS = [
   ['company_report', { company: 'Dream Crafter', period: 'month' }], ['data_gaps', {}],
 ];
 
-/** Every money key (ending Rm) at any depth with a non-zero value. */
 const moneyKeys = (v, out = []) => {
   if (Array.isArray(v)) v.forEach(x => moneyKeys(x, out));
   else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { if (/Rm$/.test(k) && Number(x) !== 0 && x !== null) out.push(k); moneyKeys(x, out); }
@@ -257,15 +237,10 @@ test('PERMISSIONS: staff without finance get no money from any tool, and are tol
     }
     assert.equal(out.result.isError, undefined, `${name} as staff: ${txt}`);
     const body = JSON.parse(txt);
-    // Reservations money (guest totals, and channel_mix's ADR = guest total / nights from the same list) is what the
-    // Reservations list itself shows to staff; every other money key must be gone.
-    // unit_overview's ADR / RevPAR: GET /api/units/detail sends them to everyone with Units access, so the tool does too
-    // (owner, 26 Nov 2026: follow the ERP's RBAC exactly, no stricter and no looser).
     const allowed = new Set(['guestTotalRm', 'owedRm', 'expectedPayoutRm', 'stillOwedRm', 'lostGuestTotalRm', ...(name === 'channel_mix' ? ['adrRm'] : []), ...(name === 'unit_overview' ? ['adrRm', 'revparRm'] : [])]);
     const leaked = moneyKeys(body).filter(k => !allowed.has(k));
     assert.deepEqual(leaked, [], `${name} leaked money to staff: ${leaked.join(', ')}`);
   }
-  // The finance-only parts are named, not silently missing.
   const { c } = ctxFor('staff');
   const rep = JSON.parse((await T.runConts4Tool('company_report', { period: 'month' }, c)).result.content[0].text);
   assert.ok(rep.notIncluded.some(x => /Owner statements/.test(x)));

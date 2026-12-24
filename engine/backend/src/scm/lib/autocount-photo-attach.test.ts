@@ -2,8 +2,6 @@ import { describe, expect, test, vi } from 'vitest';
 
 import { AC_HOST_MAX_BODY_BYTES, PHOTOS_NOT_SENT_PREFIX, PHOTOS_BAD_FORMAT_PREFIX, attachPhotos, planPhotoBudget } from './autocount-photo-attach';
 
-/* docs/bugs/0899. The host refuses a body over 2 MiB, and one phone photo is
-   enough: HC-SO-013496 carries a single 4.20 MB picture (5.6 MB encoded). */
 const MB = 1024 * 1024;
 
 describe('planPhotoBudget', () => {
@@ -22,7 +20,6 @@ describe('planPhotoBudget', () => {
       { dtlKey: 2, sizes: [900_000] },
       { dtlKey: 3, sizes: [10_000] },
     ]);
-    /* 900 KB is 1.2 MB encoded: one fits, the second would pass 2 MiB, the small third still fits. */
     expect(plan.attach).toEqual([1, 3]);
     expect(plan.tooLarge.map((t) => t.dtlKey)).toEqual([2]);
   });

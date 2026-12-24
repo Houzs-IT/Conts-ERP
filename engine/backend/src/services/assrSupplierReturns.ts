@@ -1,27 +1,8 @@
-// ── Supplier factory returns (返厂) ─────────────────────────────
-//
-// Owner 2026-09-21 "我需要2次返厂 Service 功能 / 可以自己添加多少次都可以". The
-// supplier leg (stage pending_supplier_pickup) is a factory round-trip whose
-// dates lived as single columns on assr_cases (supplier_pickup_at out,
-// items_ready_at back), so a second trip overwrote the first — and a real case
-// has been back FOUR times. Each trip is now a row in assr_supplier_returns
-// (round_no 1..N, added freely). This table is the SOURCE OF TRUTH for the trip
-// dates; the two columns on assr_cases MIRROR the current (highest round_no) row
-// so the Delivery board and the HC Delivery sheet keep reading the trip in
-// progress. Both surfaces render this list via the shared helper
-// vendor/scm/lib/assr/returns.ts.
-//
-// Split out of services/assr.ts to keep that file under its size ceiling; it
-// imports transitionStage + logActivity from there (one direction — assr.ts
-// only imports listSupplierReturns back, both used at runtime, no init cycle).
 import type { Context } from "hono";
 import type { Env } from "../types";
 import { transitionStage, logActivity, type Stage } from "./assr";
 import { mintDocumentRef, voidDocumentRef } from "./documentRefs";
 
-// Each trip's own document number, SVC-RTN-YYMM-NNNN (owner 2026-09-24): the
-// company-wide registry, so it is unique, restarts monthly (MYT) and is voided,
-// never re-issued, when the trip is removed.
 export const SUPPLIER_RETURN_REF = {
   deptCode: "SVC",
   typeCode: "RTN",
@@ -37,8 +18,6 @@ export interface SupplierReturnInput {
   note?: string | null;
 }
 
-/** The current (latest) trip = highest round_no among non-archived rows. Pure,
- *  so it can be unit-tested and reused by the reprojection. */
 export function currentSupplierReturn<
   T extends { round_no: number; archived_at?: string | null },
 >(rows: readonly T[]): T | null {
@@ -47,17 +26,12 @@ export function currentSupplierReturn<
   return live.reduce((a, b) => (b.round_no > a.round_no ? b : a));
 }
 
-/** Next round number to mint = highest EXISTING number (archived included, so a
- *  number is never reused) + 1. Pure, so it is unit-tested directly. */
 export function nextSupplierReturnRoundNo(
   rows: readonly { round_no: number }[],
 ): number {
   return rows.reduce((m, r) => Math.max(m, r.round_no), 0) + 1;
 }
 
-/** Mint (or re-read — the registry is keyed by the trip) the trip's number and
- *  store it. Never throws: a trip must not fail to save because numbering did;
- *  listSupplierReturns retries any live trip still without one. */
 async function assignSupplierReturnRef(env: Env, roundId: number, createdBy: number | null): Promise<string | null> {
   try {
     const ref = await mintDocumentRef(env, {
@@ -94,9 +68,6 @@ export async function listSupplierReturns(env: Env, assrId: number) {
   return rows;
 }
 
-// Re-point the case's summary columns at the current (latest) round so the
-// Delivery board + HC Delivery sheet keep reading the trip in progress. Called
-// after every add / patch / archive — the ONE place the mirror is kept.
 async function reprojectLatestSupplierReturn(env: Env, assrId: number): Promise<void> {
   const rows = await env.DB.prepare(
     `SELECT round_no, pickup_at, returned_at
@@ -114,11 +85,6 @@ async function reprojectLatestSupplierReturn(env: Env, assrId: number): Promise<
     .run();
 }
 
-// Add a factory trip (round N+1) and reopen the case onto the supplier pickup
-// stage. Handles BOTH triggers the owner named: an in-flight rework loop (QC
-// failed on receipt, case still open) and a re-return of a case that was already
-// completed/delivered ("after completed stage 会有重新需要 Service"). The new row
-// starts empty (ops fills the dates); `reason` says why it went back.
 export async function openSupplierReturn(
   env: Env,
   assrId: number,
@@ -153,11 +119,6 @@ export async function openSupplierReturn(
     )
     .run();
 
-  // The new (empty) round is now current — mirror it (clears the case columns
-  // for the fresh trip). Reopen onto supplier pickup: transitionStage no-ops
-  // when already there and stamps closed_at only on ENTERING a terminal stage,
-  // never clears it, so a re-return on a completed/voided case clears the
-  // terminal marker itself.
   await reprojectLatestSupplierReturn(env, assrId);
   await transitionStage(env, assrId, "pending_supplier_pickup", userId, `第 ${roundNo} 次返厂`, "app");
   if (before.closed_at) {
@@ -185,8 +146,6 @@ export async function openSupplierReturn(
   return round ?? null;
 }
 
-// Edit one trip's recorded fields. Re-mirrors so the case columns follow the
-// current trip when its dates change.
 export async function patchSupplierReturn(
   env: Env,
   assrId: number,
@@ -214,7 +173,6 @@ export async function patchSupplierReturn(
   return r.meta.changes > 0;
 }
 
-// Remove a mistakenly-recorded trip, then re-mirror onto the new current trip.
 export async function archiveSupplierReturn(
   env: Env,
   assrId: number,
@@ -244,9 +202,6 @@ export async function archiveSupplierReturn(
   return r.meta.changes > 0;
 }
 
-// ── Route handlers ────────────────────────────────────────────
-// Registered thin in routes/assr.ts under /:id/supplier-returns (service_cases.write,
-// inside the enforceCaseScope /:id guard). Kept here so the router stays small.
 type Ctx = Context<{ Bindings: Env }>;
 const uid = (c: Ctx): number => (c as unknown as { get?: (k: string) => number }).get?.("userId") ?? 0;
 

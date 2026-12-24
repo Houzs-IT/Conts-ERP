@@ -14,12 +14,6 @@ import { rm, monthLabel, plural } from '../../lib/format';
 import { OpsModal, FormRow, INPUT, mytDay, dayLabel } from '../../components/ops/OpsUi';
 import Icon from '../../components/Icon';
 
-/* Outside billing (chew, 26-27 Nov 2026): the cleaning team bills outside cleaning jobs, any it picks together on one
-   invoice to the bill-to it types (a total typed over makes one lump-sum line, a package) or each job on its own, and
-   records what the client pays. The invoice is booked at once (Dr 300-C002 CLEANING
-   CUSTOMER / Cr 570-0000 cleaning income); a payment waits for finance to confirm it in the bank, which makes the
-   receipt official (functions/_lib/cleaningBilling.ts, engine conts/cleaning-billing.ts). */
-
 interface Job { id: string; day: string; kind: string; title: string; state: string; address: string; client: string | null; phone: string | null; amount: number | null; invoiceId: string | null; invoiceNo: string | null }
 interface Payment { id: string; paidAt: string; method: string; amountSen: number; note: string | null; hasSlip: boolean; receiptNo: string | null; receiptStatus: string | null; confirmed: boolean }
 interface Invoice {
@@ -31,9 +25,6 @@ const METHOD: Record<string, string> = { cash: 'Cash', transfer: 'Bank transfer'
 const lastMonths = (n: number) => Array.from({ length: n }, (_, k) => { const d = new Date(`${mytDay(0).slice(0, 7)}-01T00:00:00Z`); d.setUTCMonth(d.getUTCMonth() - k); return d.toISOString().slice(0, 7); });
 const clientKey = (j: Job) => String(j.client ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
 const CARD = 'bg-card rounded-card border border-solid border-line-soft shadow-[var(--shadow-card)] p-4 flex flex-col gap-3';
-/* Print (owner, 15 Dec 2026: "Print invoice" opened a bare page and never the print dialog, and a popup blocker could
-   stop even that): the invoice is loaded into a hidden frame on this page and the browser's print dialog opens on it
-   straight away, where "Save as PDF" is also offered. */
 async function printDoc(path: string): Promise<void> {
   let res: Response;
   try { res = await fetch(`/api${path}`, { credentials: 'include' }); } catch { throw new Error('No connection. Try again in a moment.'); }
@@ -52,7 +43,7 @@ async function printDoc(path: string): Promise<void> {
     w.addEventListener('afterprint', done);
     w.focus();
     w.print();
-    setTimeout(() => frame.remove(), 120_000); // a browser without afterprint still tidies up
+    setTimeout(() => frame.remove(), 120_000);
   };
   frame.srcdoc = html;
   document.body.appendChild(frame);
@@ -69,20 +60,18 @@ export function OutsideBillingView({ tabs }: { tabs: ReactNode }) {
   const [paying, setPaying] = useState<Invoice | null>(null);
   const jobs = data?.jobs ?? [];
   const [q, setQ] = useState('');
-  /* Search: client, address, invoice number or what the job was, on both tabs. */
   const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const hit = (...texts: (string | null | undefined)[]) => { const t = texts.join(' ').toLowerCase(); return words.every(w => t.includes(w)); };
   const allUnbilled = jobs.filter(j => !j.invoiceId);
   const unbilled = allUnbilled.filter(j => hit(j.client, j.address, j.phone, KIND[j.kind], j.title));
   const allInvoices = (data?.invoices ?? []).slice().sort((a, b) => b.invoiceDate.localeCompare(a.invoiceDate) || b.invoiceNo.localeCompare(a.invoiceNo));
   const invoices = allInvoices.filter(i => hit(i.invoiceNo, i.customerName, i.address, i.phone, ...i.lines.map(l => l.description)));
-  /* The jobs not billed yet, by client: one invoice is for one client. */
   const groups = useMemo(() => {
     const m = new Map<string, Job[]>();
     for (const j of unbilled) { const k = clientKey(j) || `—${j.id}`; m.set(k, [...(m.get(k) ?? []), j]); }
     return [...m.values()];
   }, [unbilled]);
-  const picked = allUnbilled.filter(j => picks.has(j.id)); // a search hides rows, never takes ticked jobs off the bill
+  const picked = allUnbilled.filter(j => picks.has(j.id));
   const toggle = (ids: string[], on: boolean) => setPicks(p => { const n = new Set(p); ids.forEach(id => (on ? n.add(id) : n.delete(id))); return n; });
   const open = invoices.reduce((n, i) => n + i.outstandingSen, 0);
 
@@ -91,7 +80,6 @@ export function OutsideBillingView({ tabs }: { tabs: ReactNode }) {
       <PageHeader title="Cleaning" sub="Outside billing: invoice outside clients and record what they pay" actions={tabs} />
       {error && <StaleBanner message={error} onRetry={reload} />}
 
-      {/* Two tabs and a search (chew, 27 Nov 2026), as the payment voucher list: what is still to bill, and the invoices. */}
       <div role="tablist" aria-label="Outside billing" className="inline-flex items-center gap-1 p-1 rounded-control border border-solid border-line bg-card self-start max-w-full overflow-x-auto [scrollbar-width:none] box-border">
         {([['unbilled', 'Not billed yet', unbilled.length], ['invoices', 'Invoices', invoices.length]] as const).map(([key, label, n]) => (
           <button key={key} type="button" role="tab" aria-selected={view === key} onClick={() => setView(key)}
@@ -128,7 +116,6 @@ export function OutsideBillingView({ tabs }: { tabs: ReactNode }) {
               {g.map(j => (
                 <label key={j.id} className="flex items-start md:items-center gap-2 pl-6 py-1 text-copy cursor-pointer max-md:min-h-11">
                   <input type="checkbox" className="mt-1 md:mt-0" checked={picks.has(j.id)} onChange={e => toggle([j.id], e.target.checked)} />
-                  {/* On a phone the day sits over the place, and the status over the amount, so the address keeps its room. */}
                   <span className="flex-1 min-w-0 flex flex-col md:flex-row md:items-center md:gap-2">
                     <span className="md:w-[110px] flex-none text-muted-ink">{dayLabel(j.day)}</span>
                     <span className="flex-1 min-w-0 truncate">{KIND[j.kind] ?? j.title} · {j.address}</span>

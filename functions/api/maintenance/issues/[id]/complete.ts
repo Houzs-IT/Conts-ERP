@@ -34,7 +34,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   if (!cur) return fail('NOT_FOUND', 'That job no longer exists.', 404);
   if (cur.job_type === 'pass_key') return fail('CONFLICT', PASS_KEY_DONE_ONLY, 409);
   if (cur.state === 'resolved') return json({ ok: true });
-  // A report waiting for the office (0462) is made a job (or closed with no job) first: it has no work to close yet.
   if (cur.office_reason) return fail('CONFLICT', 'This report is waiting for the office. Make it a job, or close it with No job needed.', 409);
   const contractorJob = await isContractorJob(env, cur);
   if (contractorJob ? !mayPrice : !session.manage) return fail('FORBIDDEN', contractorJob
@@ -70,14 +69,12 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
     await run(env, 'DELETE FROM expenses WHERE id = ?', prior.id);
     await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'expense.delete', entityTable: 'expenses', entityId: prior.id, before: { amount: prior.amount, incurredOn: prior.incurred_on }, after: { reason: 'Maintenance job closed again at RM 0' } });
   } else if (amount > 0 && cur.unit_id) {
-    // A job in the building has no unit to put the cost on (expenses.unit_id is NOT NULL); it stays on the job and in payables.
     await run(env, `
       INSERT INTO expenses (id, unit_id, maintenance_id, category, description, amount, currency, incurred_on, charge_to, created_by, created_at)
       VALUES (?, ?, ?, 'maintenance', ?, ?, 'MYR', ?, ?, ?, ?)`,
       crypto.randomUUID(), cur.unit_id, id, cur.title, amount, day, chargeTo, session.userId, now);
   }
   await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'maintenance.complete', entityTable: 'maintenance_issues', entityId: id, before: { state: cur.state, billingDate: cur.billing_date ?? null }, after: { state: 'resolved', finalAmount: amount, chargeTo, billingDate: billing ? (billingDate ?? (amount > 0 ? day : null)) : undefined, expenseOn } });
-  // The calendar block "Block unit until fixed" made is given back now, not left for someone to remove by hand.
   const released = await releaseRepairBlocks(env, [id], { id: session.userId, label: session.fullName });
   await repairNotice(env, id, 'done', session.userId);
   return json({ ok: true, chargeTo, expensed: expenseOn !== null, expenseOn, blocksReleased: released.length });

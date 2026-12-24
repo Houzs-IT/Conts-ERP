@@ -1,7 +1,3 @@
-/**
- * howto/flows.ts: end-to-end chains (each step is a task guide with its click-by-click steps, the role that does it
- * and the hand-off), and the first-week reading path per role. The Conts and Dream Crafter each get their own flows.
- */
 import type { HowToFlow } from './types';
 
 export const FLOWS: HowToFlow[] = [
@@ -69,7 +65,6 @@ export const FLOWS: HowToFlow[] = [
   },
 ];
 
-/** First-week reading path per role: guides and flows in order (two a day). */
 export const ONBOARDING: Record<string, { title: string; company: 'conts' | 'dream_crafter' | 'both'; path: string[] }> = {
   reservations: { title: 'Reservations / front desk (The Conts)', company: 'conts', path: ['flow-reservation-to-owner-payout', 'create-reservation', 'check-in-check-out', 'change-or-cancel-reservation', 'block-dates-calendar', 'review-guest-airbnb', 'reply-mail-center', 'hand-in-claim'] },
   operations: { title: 'Operations, cleaning and maintenance (The Conts)', company: 'conts', path: ['check-in-check-out', 'assign-cleaning-job', 'add-maintenance-job', 'block-dates-calendar', 'flow-new-unit-onboarding', 'record-letting', 'hand-in-claim'] },

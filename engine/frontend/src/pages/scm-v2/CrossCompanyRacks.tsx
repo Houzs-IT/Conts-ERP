@@ -22,9 +22,6 @@ import {
   statusCounts, toSlot, type FloorFilters, type Slot, type SlotStatus,
 } from '../../vendor/scm/lib/warehouse-floorplan';
 
-/* A cross-company row is a slot plus the company + physical warehouse it sits
-   in (the floor-plan slot model carries neither, since that view is already
-   pinned to one company + one warehouse). */
 type CcSlot = Slot & { companyCode: string; warehouseCode: string };
 
 const productText = (s: CcSlot): string =>
@@ -63,8 +60,6 @@ const CC_COLUMNS: Column<CcSlot>[] = [
 
 const STATUS_LABEL: Record<SlotStatus, string> = { occupied: 'Occupied', reserved: 'Reserved', empty: 'Empty' };
 
-/* Status pill classes — control flow, not a colour table, so each status maps to
-   the shared Ink & Petrol semantic tokens. */
 function statusPill(st: SlotStatus): string {
   if (st === 'occupied') return 'bg-primary-soft text-primary-ink';
   if (st === 'reserved') return 'bg-warning-bg text-warning-text';

@@ -1,17 +1,13 @@
-/** Delivery Zones, ported from 2990's SCM zone-classify. The postcode-prefix -> zone map.
- *  prefixStart..prefixEnd are the FIRST TWO digits of a Malaysian postcode (00..99). */
-
 export const ZONES = [
-  'KL', 'PJ', 'KLANG', 'KAJANG', 'RAWANG', 'PUCHONG', // Klang Valley
-  'NS', 'MELAKA', 'JOHOR',                            // Southern corridor
-  'PENANG', 'KEDAH', 'PERAK',                         // Northern
-  'PAHANG', 'EAST',                                   // Outer
+  'KL', 'PJ', 'KLANG', 'KAJANG', 'RAWANG', 'PUCHONG',
+  'NS', 'MELAKA', 'JOHOR',
+  'PENANG', 'KEDAH', 'PERAK',
+  'PAHANG', 'EAST',
 ] as const;
 export const ZONE_SET: ReadonlySet<string> = new Set(ZONES);
 
 export interface ZonePrefixRule { zone: string; prefixStart: number; prefixEnd: number }
 
-/** The in-code fallback used until the company customises the map (2990 parity). */
 export const DEFAULT_ZONE_PREFIX_MAP: readonly ZonePrefixRule[] = [
   { zone: 'KEDAH', prefixStart: 5, prefixEnd: 9 },
   { zone: 'PENANG', prefixStart: 10, prefixEnd: 14 },
@@ -41,7 +37,6 @@ export function toZonePayload(r: ZoneRow) {
   return { id: r.id, zone: r.zone, prefixStart: r.prefix_start, prefixEnd: r.prefix_end, label: r.label ?? '', isActive: r.is_active === 1 };
 }
 
-/** Validate a create/patch body. prefixes are 0..99, start <= end, zone required. */
 export function invalidZone(b: { zone?: unknown; prefixStart?: unknown; prefixEnd?: unknown }): { field: string; message: string } | null {
   if (typeof b.zone !== 'string' || !b.zone.trim()) return { field: 'zone', message: 'Pick a zone.' };
   const s = Number(b.prefixStart), e = Number(b.prefixEnd);

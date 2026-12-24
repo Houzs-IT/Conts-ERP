@@ -21,13 +21,10 @@ import { serviceConfirm } from "../vendor/scm/lib/dialog-service";
 import { useDebtors } from "./debtorQueries";
 import { useTurnOrder, useTurnPreview, type NamedAccount, type RebookedPayment, type TurnChoice, type TurnPayment, type TurnPreview, type TurnResult } from "./turnOrderApi";
 
-/** Confirmed, or confirmed with all its goods already in stock: what the server turns. */
 const CONFIRMED_STATUSES: readonly string[] = ["CONFIRMED", "READY_TO_SHIP"];
 const NEW_ACCOUNTS: TurnChoice = { customerCode: null, advanceAccountCode: null, receivedSen: null };
-/** A payment the books still have on another customer, or not at all. */
 const isLeft = (p: TurnPayment): boolean => p.step === "move" || p.step === "book";
 
-/** The button beside the order's other actions. On a contract turned here it comes back only while a payment is left. */
 export function TurnOrderButton({ docNo, soKind, status, turned }: { docNo: string; soKind: string | null | undefined; status: string; turned: boolean }) {
   const { can } = useAuth();
   const [isOpen, setIsOpen] = useState(false);
@@ -56,7 +53,6 @@ export function TurnOrderDialog({ docNo, onClose }: { docNo: string; onClose: ()
   const turn = useTurnOrder(docNo);
   const p = check.data?.preview;
 
-  /* Once, from a fresh check: the answer kept from an earlier opening may not know the accounts yet. */
   useEffect(() => {
     if (isMatched || !p || p.turned || check.isFetching) return;
     setIsMatched(true);
@@ -64,7 +60,6 @@ export function TurnOrderDialog({ docNo, onClose }: { docNo: string; onClose: ()
     setChoice((c) => ({ ...c, customerCode: only(p.suggestions.customers), advanceAccountCode: only(p.suggestions.advances) }));
   }, [isMatched, p, check.isFetching]);
 
-  /* What is on screen must be the check of what is chosen, not the one before it. */
   const isChecked = (isMatched || Boolean(p?.turned)) && !check.isFetching && !check.isPlaceholderData && !check.isError;
   const left = (p?.payments ?? []).filter(isLeft).length;
   const canGo = isChecked && p?.problems.length === 0 && !turn.isPending && (!p.turned || left > 0);
@@ -104,7 +99,6 @@ export function TurnOrderDialog({ docNo, onClose }: { docNo: string; onClose: ()
             <TurnAccounts preview={p} choice={choice} onChoose={(c) => { setError(null); setChoice({ ...choice, ...c }); }} />
           </>
         )}
-        {/* Above the figures, so that a held button says why without scrolling. */}
         {p && !done && p.problems.length > 0 && (
           <ul aria-label="Problems" className="list-disc space-y-1 rounded-lg border border-err/30 bg-err-bg py-2 pl-7 pr-3 text-[12.5px] text-err">
             {p.problems.map((x) => <li key={x}>{x}</li>)}
@@ -117,7 +111,6 @@ export function TurnOrderDialog({ docNo, onClose }: { docNo: string; onClose: ()
   );
 }
 
-/** The two accounts and what AutoCount collected: all three stay blank for a job AutoCount never had. */
 function TurnAccounts({ preview: p, choice, onChoose }: { preview: TurnPreview; choice: TurnChoice; onChoose: (c: Partial<TurnChoice>) => void }) {
   const debtors = useDebtors();
   const accounts = useAccounts();
@@ -126,7 +119,6 @@ function TurnAccounts({ preview: p, choice, onChoose }: { preview: TurnPreview; 
   const advances = leafAccounts(accounts.data?.accounts ?? []).filter((a) => a.account_code !== p.advanceParent && a.account_code.startsWith(p.advanceParent.slice(0, 4)))
     .map((a) => option(a.account_code, a.account_name));
   const blank: ComboOption = { value: "", label: "New account" };
-  /* The chosen one stays readable while its list is still loading. */
   const listed = (rows: ComboOption[], chosen: { code: string | null; name: string }): ComboOption[] =>
     [blank, ...(chosen.code && !rows.some((r) => r.value === chosen.code) ? [option(chosen.code, chosen.name)] : []), ...rows];
   const missed = [
@@ -167,7 +159,6 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-/** What posts for the contract itself, in one sentence. */
 export function postsSentence(p: Pick<TurnPreview, "posts" | "autocount">): string {
   if (!p.posts) return "";
   const { how, amountSen, date } = p.posts;
@@ -236,7 +227,6 @@ const OUTCOME: Record<RebookedPayment["status"], (p: RebookedPayment) => string>
   failed: (p) => `not done: ${p.reason ?? "no reason given"}`,
 };
 
-/** What was done, each payment by name, and anything that did not go through. */
 function TurnDone({ docNo, result, payments }: { docNo: string; result: TurnResult; payments: TurnPayment[] }) {
   const warning = contractPostingWarning(result.posting);
   const paidOn = new Map(payments.map((x) => [x.id, x.paidOn]));

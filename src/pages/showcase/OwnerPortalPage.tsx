@@ -27,13 +27,9 @@ const HEADS: Record<Page, [string, string, string]> = {
 };
 const TOPICS = ['Question about my payout', 'Report an issue in my unit', 'Change my blocked dates', 'Request a monthly report'];
 const BUCKETS = [[16, '0–2 days', 'var(--sc-lead-0)'], [29, '3–7 days', 'var(--sc-lead-1)'], [25, '8–14 days', 'var(--sc-lead-2)'], [18, '15–30 days', 'var(--sc-lead-3)'], [12, '30+ days', 'var(--sc-lead-4)']] as const;
-/** Finished service cases shown before "Show more" (open ones always show). */
 const DONE_SHOWN = 3;
 const SAMPLE_NOTE = `${OWNER.name} is a sample owner. Every unit, guest and figure here is made up to show the owner portal; none is a real owner's.`;
 
-/** The owner portal shown as part of the Owner Showcase: what an owner sees after joining The Conts, with one fixed
- *  sample owner (sampleOwner.ts), always marked Sample data. Desktop, or the phone app on iOS and Android side by side.
- *  Like the real portal, it shows only Final owner statements. */
 export default function OwnerPortalPage() {
   const today = todayMyt();
   const data = useMemo(() => sampleOwner(today), [today]);
@@ -56,7 +52,6 @@ export default function OwnerPortalPage() {
   const sw = useSwitch('/performance/showcase', { from: 'Owner', to: 'Portfolio', sub: 'The Conts · every listing' });
   const exit = useExit();
   useDisplayFont();
-  // Esc leaves, as on the showcase; an open drawer, modal or preview closes first (useEscape stops the key there).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') exit(); };
     window.addEventListener('keydown', onKey);
@@ -82,7 +77,6 @@ export default function OwnerPortalPage() {
     ? UNITS.map(u => ({ id: u.id, label: u.unit, on: calUnit === u.id, pick: () => setCalUnit(u.id) }))
     : [{ id: 'all', label: `All my units (${UNITS.length})`, on: unit === 'all', pick: () => setUnit('all') }, ...UNITS.map(u => ({ id: u.id, label: u.unit, on: unit === u.id, pick: () => setUnit(u.id) }))];
   const unitOf = (id: string) => UNITS.find(u => u.id === id)!;
-  // Owners see only Final owner statements: the month still being prepared is not listed, only its payout date.
   const finals = data.statements.filter(s => !s.processing);
   const preparing = data.statements.find(s => s.processing);
   const ytd = finals.filter(s => s.month.startsWith(today.slice(0, 4))).reduce((n, s) => n + s.payout, 0);
@@ -221,7 +215,6 @@ export default function OwnerPortalPage() {
                   <div key={String(l)}><div className="sc-d26">{v}</div><div className="sc-label">{l}</div></div>
                 ))}
               </div>
-              {/* Open cases always show; finished ones fold to the newest three, then Show more. */}
               <div className="sc-card flush sc-scroll-x">
                 <div className="sc-section-t">Open</div>
                 <CaseHead />
@@ -266,7 +259,6 @@ export default function OwnerPortalPage() {
                   </button>
                 ))}
               </div>
-              {/* Documents by year, the latest year open (as the real portal). */}
               <div className="sc-card flush">
                 <div className="sc-section-t" style={{ fontSize: 15 }}>Documents</div>
                 {years.map((y, i) => {
@@ -404,7 +396,6 @@ function CaseDrawer({ c, onClose, onPhoto }: { c: SampleCase; onClose: () => voi
   );
 }
 
-/** One Final owner statement of the sample owner, in the owner statement's own words. */
 function BillModal({ st, onClose, onAsk }: { st: SampleStatement; onClose: () => void; onAsk: () => void }) {
   useEscape(onClose);
   const toOperator = Math.round(st.gross * 0.2);

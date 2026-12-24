@@ -59,7 +59,6 @@ function unknownEvent(c: Ctx) {
   return c.json({ error: "unknown_event", message: "This event is not on your schedule." }, 404);
 }
 
-/** Token shape gate, then the limiter, then the token row. */
 async function gate(c: Ctx): Promise<{ token: string; scope: ShareScope } | Response> {
   const token = (c.req.param("token") ?? "").trim();
   if (!TOKEN_RE.test(token)) return unknownLink(c);
@@ -85,7 +84,6 @@ publicBrandCalendar.get("/:token", async (c) => {
   return c.json({ brand: g.scope.value, events });
 });
 
-// Size and total sales for one event — the brand's own figures.
 publicBrandCalendar.get("/:token/events/:eventId", async (c) => {
   const g = await gateEvent(c);
   if (g instanceof Response) return g;
@@ -94,7 +92,6 @@ publicBrandCalendar.get("/:token/events/:eventId", async (c) => {
   return c.json(figures);
 });
 
-// The DISPLAY floorplan files for one event (never the blank or filled ones).
 publicBrandCalendar.get("/:token/events/:eventId/floorplan", async (c) => {
   const g = await gateEvent(c);
   if (g instanceof Response) return g;
@@ -109,9 +106,6 @@ publicBrandCalendar.get("/:token/events/:eventId/floorplan/:fileId", async (c) =
   return res ?? c.json({ error: "not_found" }, 404);
 });
 
-// Export rows, WITH total sales, scoped server-side to the token's brand AND to
-// the one month asked for (owner 2026-09-09: the export follows the month on
-// screen); the browser builds the .xlsx. Every call is logged for accountability.
 publicBrandCalendar.get("/:token/export", async (c) => {
   const g = await gate(c);
   if (g instanceof Response) return g;
@@ -122,11 +116,6 @@ publicBrandCalendar.get("/:token/export", async (c) => {
   return c.json({ brand: g.scope.value, generatedAt: new Date().toISOString(), rows });
 });
 
-// The DISPLAY floorplans of every event in the month, in one call — the
-// manifest the browser's "Display Floorplan (PDF)" export walks, fetching each
-// file through the per-event stream route above (owner 2026-09-09, BRAND links
-// only: the contractor sibling has no such route). Logged like the Excel
-// export; row_count is the number of events with a floorplan.
 publicBrandCalendar.get("/:token/floorplans", async (c) => {
   const g = await gate(c);
   if (g instanceof Response) return g;

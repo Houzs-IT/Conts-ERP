@@ -8,8 +8,6 @@ import type { Balance, PublicHoliday } from '../../_lib/leaveRules';
 export interface LeavePerson { employee: Pick<Employee, 'id' | 'name' | 'employeeId' | 'cleanerId' | 'technicianId' | 'joinDate'>; balances: Balance[] }
 export interface LeavesPayload { year: number; today: string; people: LeavePerson[]; leaves: (LeaveView & { name: string })[]; holidays: PublicHoliday[] }
 
-/** GET /api/leaves?year=YYYY — HR > Workers > Leave: every request in the year (and every pending one), each
- *  in-house person's annual and medical balance, and the public holiday list. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

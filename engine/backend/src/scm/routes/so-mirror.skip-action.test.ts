@@ -1,13 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { soMirrorSkipAction } from './so-mirror';
 
-/* soMirrorSkipAction separates a benign re-delivery (same order offered again)
-   from a split-brain double-mint (a DIFFERENT order wearing a doc_no Houzs
-   already holds). The 2990-SO-2607-019 incident is the shape being pinned:
-   Houzs held Larding Chen's sofa, 2990 delivered Jaikrishen Singh's order
-   under the same number, and the pre-#2515 receiver overwrote it wholesale.
-   Post-#2515 the write is refused either way — this classifier only decides
-   whether the refusal is logged as boring or as a conflict. */
 describe('soMirrorSkipAction', () => {
   it('flags a delivery naming a different customer as skipped_conflict (the 2607-019 shape)', () => {
     expect(

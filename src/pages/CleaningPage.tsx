@@ -49,24 +49,18 @@ import { CleanProof, stageCounts, stageOf } from '../components/ops/CleanProof';
 import { sortForCleaner, sortBuildings, type CleanOrderInput } from '../lib/cleanOrder';
 import { isCleanOverdue } from '../lib/cleanOverdue';
 
-/* ---------- what the board endpoint answers (functions/api/housekeeping/board.ts) ---------- */
-
 interface Guest { reservationId: string; guestName: string; channel: string }
 interface TaskCleaner { cleanerId: string | null; userId: string | null; name: string; outsourced: boolean }
-/** The unit's size and layout type (functions/_lib/unitLayout.ts). */
 interface UnitSize { bedrooms: number | null; bathrooms: number | null; size: string | null; layout: string | null }
 interface Row {
   id: string; kind: string; state: string; status: Exclude<CleanStatus, 'unplanned'>; title: string; instructions: string | null;
   day: string; carriedOver: boolean; unitId: string; unitNumber: string; readiness: string; buildingId: string; propertyName: string;
   assigneeId: string | null; cleanerId: string | null; assigneeName: string | null; cleaners: TaskCleaner[]; unit: UnitSize;
-  /** checkOutTime is the late checkout's once one is requested (lateCheckOutUnpaid: not paid yet). */
   previous: (Guest & { state: string; checkOutTime: string; lateCheckOut: boolean; lateCheckOutUnpaid?: boolean }) | null;
   next: (Guest & { guests: number; checkInTime: string; earlyCheckIn: boolean; checkInAt: string }) | null;
-  /** Nobody arrives on the job's day: the unit's next arrival on a later day, if any. */
   nextLater?: LaterArrival | null;
   guestOut: boolean; guestLeftAt: string | null; guestLeftAuto?: boolean; startedAt: string | null; completedAt: string | null;
   photoCount: number; videoCount: number; checklist: { done: number; total: number };
-  /** What the clean is charged and what the cleaner is paid, in sen; null = price not set. */
   amount?: number | null; cleanerPay?: number | null; priceSource?: 'job' | 'unit' | 'table' | null;
   external?: { address: string; clientName: string | null; clientPhone: string | null } | null;
 }
@@ -90,9 +84,7 @@ interface Detail {
   media: MediaItem[];
   access: { id: string; kind: string; label: string; instruction: string; masked: string; hasCode: boolean }[]; mayReveal: boolean; parking?: string | null;
   cost: { amount: number; source: 'unit' | 'history' | 'default' | 'job' | 'table'; charged: boolean; cleanerPay?: number | null; priceSet?: boolean;
-    /** What the clean is charged and paid as each type the office picks between: a change of type re-prices it. */
     asKind?: Record<string, { amount: number; cleanerPay: number | null }> | null;
-    /** Who pays (migration 0455): the charge's payer once charged, else the job's choice; null for an external job. */
     payer?: { chargeTo: string; chargeId: string | null; ready: boolean; mayChange: boolean; fixed: string | null } | null } | null;
   external?: { address: string; clientName: string | null; clientPhone: string | null } | null;
   damage: { id: string; title: string; state: string; reportedAt: string }[];
@@ -104,10 +96,8 @@ type Tab = 'board' | 'history' | 'prices' | 'pay' | 'profit' | 'billing';
 type DayPick = 'today' | 'tomorrow' | 'pick';
 
 const KIND_NAME: Record<string, string> = { turnover: 'Basic clean', deep_clean: 'Deep clean', light_clean: 'Light clean' };
-/** A job still titled by its type follows the type; a title someone typed stays. */
 const cleanTitle = (kind: string, title: string) => (Object.values(KIND_NAME).includes(title) ? KIND_NAME[kind] ?? title : title);
 
-/* Basic (BC) is the default and Deep (DC) the other choice (26 Oct 2026); Light only shows on an old Light job. */
 const COST_SOURCE: Record<string, string> = { unit: "the unit's own price", history: 'last charged on this unit', default: 'standard rate', job: 'set on this job', table: 'price table' };
 
 const TAB_AREA: Partial<Record<Tab, string>> = { prices: 'cleaningPay', pay: 'cleaningPay', billing: 'cleaningBilling', profit: 'finance' };
@@ -148,8 +138,6 @@ function TabSwitch({ tab, onTab, className }: { tab: Tab; onTab: (t: Tab) => voi
   return <Segmented label="View" value={tab} onChange={onTab} className={className} options={options.filter(option => isTabOpen(user, option.value))} />;
 }
 
-/* ============================== board ============================== */
-
 function BoardView({ onTab }: { onTab: (t: Tab) => void }) {
   const navigate = useNavigate();
   const toast = useToast();
@@ -159,16 +147,13 @@ function BoardView({ onTab }: { onTab: (t: Tab) => void }) {
   const date = pick === 'today' ? mytDay(0) : pick === 'tomorrow' ? mytDay(1) : picked;
   const [cleaner, setCleaner] = useState('');
   const [building, setBuilding] = useState('');
-  // Status switch: All (the default, ready units on top), To do (not started, incl. checkouts with no job), In progress, Done.
   const [phase, setPhase] = useState<'all' | 'todo' | 'doing' | 'done'>('all');
   const [selected, setSelected] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [assignFor, setAssignFor] = useState<{ buildingId: string; name: string } | null>(null);
-  // Overdue jobs span several days, so a building there is assigned by its jobs, not by one day (assign-building).
   const [assignJobs, setAssignJobs] = useState<{ ids: string[]; clear?: () => void } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const { user } = useSession();
-  // Closing overdue jobs in bulk is management's (functions/api/housekeeping/overdue.ts); cleaners never see it.
   const mayBulk = mayRun(user, 'cleaning');
   const [overdueOpen, setOverdueOpen] = useState(() => { try { return localStorage.getItem('cleaning.overdueOpen') === '1'; } catch { return false; } });
   const toggleOverdue = () => setOverdueOpen(v => { try { localStorage.setItem('cleaning.overdueOpen', v ? '0' : '1'); } catch { /* private window */ } return !v; });
@@ -176,18 +161,14 @@ function BoardView({ onTab }: { onTab: (t: Tab) => void }) {
   const [bulk, setBulk] = useState<'done' | 'delete' | null>(null);
 
   const { data, loading, error, reload: reloadData, poll } = useApi<Board>(`/housekeeping/board?date=${date}`);
-  // The side menu's counts (open jobs, today's work) follow what was just done here.
   const reload = () => { reloadData(); void refreshNavCounts(); };
-  // A cleaner finishing on the phone shows here without anyone pressing refresh.
   useEffect(() => {
-    // poll, not reload: a slow board read is let finish rather than stacked under another.
     const tick = () => { if (document.visibilityState === 'visible') poll(); };
     const t = window.setInterval(tick, 30_000);
     document.addEventListener('visibilitychange', tick);
     return () => { window.clearInterval(t); document.removeEventListener('visibilitychange', tick); };
   }, [date]); // eslint-disable-line react-hooks/exhaustive-deps
   const { cleaners } = useCleaners(true);
-  // External cleans (an address, not a unit) sit in their own group, after the buildings.
   const rows = useMemo(() => [...(data?.rows ?? []), ...(data?.external ?? [])], [data]);
   const departures = data?.departures ?? [];
   const repairs = data?.repairs ?? [];
@@ -201,7 +182,6 @@ function BoardView({ onTab }: { onTab: (t: Tab) => void }) {
   const cleanerOptions: SelectOption[] = [{ value: 'none', label: 'Unassigned' }, ...cleaners.map(c => ({ value: c.id, label: c.name }))];
 
   const phaseOf = (r: Row) => (r.status === 'done' ? 'done' : r.status === 'cleaning' ? 'doing' : 'todo');
-  // The Filters panel: each option with how many of the day's jobs it would show.
   const unassignedRow = (r: Row) => !r.cleanerId && !r.assigneeId && !r.assigneeName;
   const filterGroups: ToolbarFilter[] = [
     { key: 'cleaner', label: 'Cleaner', allLabel: 'All cleaners', value: cleaner, onChange: setCleaner,
@@ -215,21 +195,15 @@ function BoardView({ onTab }: { onTab: (t: Tab) => void }) {
   const visible = filteredRows.filter(r => phase === 'all' || phaseOf(r) === phase);
   const visibleDepartures = phase !== 'todo' && phase !== 'all' ? [] : departures.filter(d => (!building || d.buildingId === building) && (!cleaner || cleaner === 'none'));
 
-  // Overdue by the one rule (src/lib/cleanOverdue.ts, owner 2 Nov 2026): still not done at the next guest's check-in, or,
-  // with no check-in, after midnight at the end of its day. Those sit in their own Overdue group above the day's work.
   const isOverdue = (r: Row) => isCleanOverdue({ day: r.day, checkIn: r.next?.checkInTime ?? null, done: r.status === 'done' }, now);
   const overdueRows = visible.filter(isOverdue);
   const oldestOverdue = overdueRows.reduce<string | null>((o, r) => (!o || r.day < o ? r.day : o), null);
-  // One card per building, A to Z; each lists its cleans, then guests leaving with no clean yet. Recomputed from every board
-  // answer (the 30-second refresh included), so a changed time or a guest marked out re-sorts at once.
   const toGroups = (rs: Row[], deps: Departure[], reps: RepairOnDay[], tag: string) => {
     const m = new Map<string, { id: string; key: string; name: string; rows: Row[]; departures: Departure[]; repairs: RepairOnDay[] }>();
     const get = (id: string, name: string) => m.get(id) ?? (m.set(id, { id, key: `${tag}${id}`, name, rows: [], departures: [], repairs: [] }), m.get(id)!);
     for (const r of rs) get(r.buildingId, buildingName(r.propertyName)).rows.push(r);
     for (const d of deps) get(d.buildingId, buildingName(d.propertyName)).departures.push(d);
     for (const w of reps) if (m.has(w.buildingId)) m.get(w.buildingId)!.repairs.push(w);
-    // Inside each building, the cleaner's order (lib/cleanOrder): units ready to clean by next check-in, then guests still
-    // in by checkout time, then done. The buildings themselves always A to Z (owner, 2 Nov 2026).
     const depOrder = (d: Departure) => departureOrder(d, date);
     for (const g of m.values()) {
       g.rows = sortForCleaner(g.rows, rowOrder);
@@ -240,13 +214,11 @@ function BoardView({ onTab }: { onTab: (t: Tab) => void }) {
   const groups = useMemo(() => toGroups(visible.filter(r => !isOverdue(r)), visibleDepartures, repairs, ''), [visible, visibleDepartures, repairs, now, date]); // eslint-disable-line react-hooks/exhaustive-deps
   const overdueGroups = useMemo(() => toGroups(overdueRows, [], [], 'overdue-'), [visible, now]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // The header speaks of the day; overdue jobs are counted on their own, so day + overdue = the All tab.
   const dayRows = rows.filter(r => !isOverdue(r));
   const total = dayRows.length, done = dayRows.filter(r => r.status === 'done').length;
   const overdueAll = rows.length - dayRows.length;
   const unassigned = dayRows.filter(r => r.status !== 'done' && !r.cleanerId && !r.assigneeId && !r.assigneeName).length;
   const ready = dayRows.filter(r => r.status === 'ready').length;
-  // A pick only lives while its job is still open and on screen.
   const openVisibleIds = visible.filter(r => r.status !== 'done').map(r => r.id).join(',');
   useEffect(() => { setPicks(p => { const keep = new Set(openVisibleIds.split(',')); const n = new Set([...p].filter(id => keep.has(id))); return n.size === p.size ? p : n; }); }, [openVisibleIds]);
   const togglePicks = (ids: string[], on: boolean) => setPicks(p => { const n = new Set(p); ids.forEach(id => (on ? n.add(id) : n.delete(id))); return n; });
@@ -257,7 +229,6 @@ function BoardView({ onTab }: { onTab: (t: Tab) => void }) {
   const sel = rows.find(r => r.id === selected) ?? null;
   useEffect(() => { if (selected && data && !rows.some(r => r.id === selected)) setSelected(null); }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // ?task=<id> (from a notification): open that clean on its own day.
   const [params, setParams] = useSearchParams();
   const linkedTask = params.get('task');
   useEffect(() => {
@@ -365,7 +336,6 @@ function BoardView({ onTab }: { onTab: (t: Tab) => void }) {
             onSelect={id => setSelected(id)} onGuestLeft={guestLeft} onUndoLeft={undoLeft} onCheckIn={setCheckIn} onPlan={plan} cleaners={cleaners} onAssignOne={assignOne}
             onAssign={() => setAssignFor({ buildingId: g.id, name: g.name })} picks={boardPicks} />
         ))}
-        {/* Room under the last job for the bar pinned to the bottom of a phone. */}
         {mayBulk && picks.size > 0 && <div aria-hidden className="md:hidden h-20 flex-none" />}
       </>}
       <PhoneMoreLinks onTab={onTab} onCleaners={() => navigate('/hr/employees?tab=employee-master')} />
@@ -376,8 +346,6 @@ function BoardView({ onTab }: { onTab: (t: Tab) => void }) {
     <div className="flex flex-col gap-4 flex-1 lg:min-h-0">
       <PageHeader title="Cleaning" sub={subtitle}
         actions={<>
-          {/* Phones show the board only: no tab strip (owner, 2 Nov 2026); History, Prices, Pay, Profit and Cleaners are
-              links under the jobs. No auto-assign: cleans are given by building or one by one (staff comment sheet, 16 Oct 2026). */}
           <span className="contents max-md:hidden">
             <TabSwitch tab="board" onTab={onTab} />
           </span>
@@ -394,7 +362,6 @@ function BoardView({ onTab }: { onTab: (t: Tab) => void }) {
         { value: 'doing', label: `In progress · ${phaseCount.doing}` },
         { value: 'done', label: `Done · ${phaseCount.done}` },
       ]} />
-      {/* Day, then Cleaner and Building behind one Filters button (a bottom sheet on a phone), what is on as chips below. */}
       <ListToolbar bare filters={filterGroups}
         leading={<>
           <Segmented label="Day" value={pick} onChange={setPick}
@@ -430,12 +397,8 @@ function BoardView({ onTab }: { onTab: (t: Tab) => void }) {
   );
 }
 
-/* ---------- closing or deleting cleaning jobs in bulk (management) ---------- */
-
 interface BulkResult { closed: number; skipped: { id: string; unitNumber: string | null; reason: string }[]; charged: number; chargedAmount: number; notCharged?: { unitNumber: string | null; reason: string }[] }
 
-/** Mark done (no photo, note "closed in bulk", charged like a finished clean) for the overdue jobs ticked on the board:
- *  functions/api/housekeeping/overdue.ts. */
 function BulkCloseModal({ jobs, onClose, onDone }: { jobs: Row[]; onClose: () => void; onDone: (title: string, body?: string) => void }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -445,7 +408,6 @@ function BulkCloseModal({ jobs, onClose, onDone }: { jobs: Row[]; onClose: () =>
   async function save() {
     setBusy(true);
     try {
-      // In parts of 50: each finished clean is charged one by one on the server, so a part stays a short request.
       const r: BulkResult = { closed: 0, skipped: [], charged: 0, chargedAmount: 0 };
       for (let i = 0; i < jobs.length; i += 50) {
         const part = await api.post<BulkResult>('/housekeeping/overdue', { action: 'done', taskIds: jobs.slice(i, i + 50).map(j => j.id) });
@@ -469,16 +431,13 @@ function BulkCloseModal({ jobs, onClose, onDone }: { jobs: Row[]; onClose: () =>
 
 interface DeleteCleansResult {
   deleted: number; skipped: { id: string; unitNumber: string | null; reason: string }[];
-  /** The finished jobs' charges taken off their units: how many, and their total in sen. */
   uncharged?: { count: number; amount: number };
 }
 
-/** A job as the delete list shows it, from the board or from History. `files`: its photos and videos. */
 interface DeleteJob { id: string; unitNumber: string; propertyName: string; day: string; done: boolean; files: number }
 const boardJob = (r: Row): DeleteJob => ({ id: r.id, unitNumber: r.unitNumber, propertyName: r.propertyName, day: r.day, done: r.status === 'done', files: r.photoCount + r.videoCount });
 const historyJob = (r: HistoryRow): DeleteJob => ({ id: r.id, unitNumber: r.unitNumber, propertyName: r.propertyName, day: r.date, done: r.state === 'resolved', files: r.photoCount });
 
-/** What a delete did: the toast, and how many jobs went (the job panel closes only when its job did). */
 interface DeletedCleans { title: string; body?: string; tone: 'success' | 'warning'; deleted: number }
 
 /** Deletes cleaning jobs: functions/api/housekeeping/cancel.ts. A finished one (management only) takes its charge to the
@@ -493,7 +452,6 @@ function DeleteCleansModal({ jobs, onClose, onDone }: { jobs: DeleteJob[]; onClo
   async function save() {
     if (!reason.trim()) { setError(jobCount === 1 ? 'Say why the job is deleted.' : 'Say why these jobs are deleted.'); return; }
     setBusy(true);
-    // In parts of 50: each finished job is deleted on its own on the server, so a part stays a short request.
     const result = { deleted: 0, skipped: [] as DeleteCleansResult['skipped'], uncharged: { count: 0, amount: 0 } };
     let failed: string | null = null;
     for (let i = 0; i < jobs.length && !failed; i += 50) {
@@ -547,9 +505,6 @@ function CleanJobList({ jobs }: { jobs: DeleteJob[] }) {
   );
 }
 
-/* ---------- one building ---------- */
-
-/** Ticks for the overdue bulk close: only passed in the Overdue section, and only for management. */
 interface Picks { has: (id: string) => boolean; toggle: (ids: string[], on: boolean) => void }
 
 function BuildingCard({ group, now, future, selected, busy, onSelect, onGuestLeft, onUndoLeft, onCheckIn, onPlan, onAssign, onAssignOne, cleaners, picks }: {
@@ -563,13 +518,11 @@ function BuildingCard({ group, now, future, selected, busy, onSelect, onGuestLef
   const open = group.rows.filter(r => r.status !== 'done');
   const unassigned = open.filter(r => !r.cleanerId && !r.assigneeId && !r.assigneeName).length;
   const names = [...new Set(group.rows.flatMap(r => (r.cleaners.length ? r.cleaners.map(c => c.name) : [r.assigneeName])).filter(Boolean))];
-  // Each building folds shut; it starts open only when something in it still needs a person.
   const [shut, setShut] = useState(() => open.length === 0 && group.departures.length === 0);
   const ids = open.map(r => r.id);
   const pickOf = (r: Row) => (picks && r.status !== 'done' ? { picked: picks.has(r.id), onPick: (on: boolean) => picks.toggle([r.id], on) } : {});
   const allPicked = !!picks && ids.length > 0 && ids.every(id => picks.has(id));
   const somePicked = !!picks && ids.some(id => picks.has(id));
-  // Phones keep the building groups (owner, 2 Nov 2026), each job as the short phone card the cleaners' portal shows.
   const phone = useMedia('(max-width: 767.98px)');
   if (phone) {
     return (
@@ -635,12 +588,10 @@ function BuildingCard({ group, now, future, selected, busy, onSelect, onGuestLef
         <div className={cx('flex items-center gap-2 text-copy flex-wrap', picks && 'ml-auto')}>
           {unassigned > 0 ? <span className="text-danger font-medium">{unassigned} unassigned</span>
             : names.length ? <span className="text-muted-ink" title={names.length > 1 ? names.join(', ') : undefined}>{names.length === 1 ? 'Cleaner' : 'Cleaners'} <b className="text-ink">{names.length === 1 ? names[0] : `${names.length} people`}</b></span> : null}
-          {/* The main way to give out cleans (staff comment sheet, 16 Oct 2026); one job at a time stays in its panel. */}
           {open.length > 0 && onAssign && <Button size="sm" variant="primary" icon={<Icon name="Users" size="sm" />} onClick={onAssign}>{external ? 'Assign external jobs' : 'Assign whole building'}</Button>}
         </div>
       </header>
       {!shut && <>
-      {/* One card per job, as many across as fit (a card is at least 320px wide). */}
       <div className="grid gap-3 p-3 @4xl:p-4 [border-top:1px_solid_var(--color-line-soft)] [grid-template-columns:repeat(auto-fill,minmax(320px,1fr))]">
         {group.rows.map(r => <CleanCard key={r.id} r={r} now={now} active={r.id === selected} busy={busy === `left-${r.id}`} assigning={busy === `assign-${r.id}`}
           savingIn={!!r.next?.reservationId && busy === `in-${r.next.reservationId}`} cleaners={cleaners} onAssign={(ids, label) => onAssignOne(r.id, r.unitNumber, ids, label)}
@@ -668,7 +619,6 @@ function BuildingCard({ group, now, future, selected, busy, onSelect, onGuestLef
   );
 }
 
-/** A line of a card with its small icon in front, as on the reference board. */
 function CardLine({ icon, className, children }: { icon: string; className?: string; children: ReactNode }) {
   return (
     <div className={cx('flex items-start gap-2 min-w-0 text-copy', className)}>
@@ -678,8 +628,6 @@ function CardLine({ icon, className, children }: { icon: string; className?: str
   );
 }
 
-/** The chip under the lines: "Assign cleaner" opens a small list where you tick one or more cleaners (the first ticked is the
- *  main one), then press Apply. A started or finished job only shows its names: change those in the job's panel. */
 function CleanerChip({ r, cleaners, assigning, onAssign }: { r: Row; cleaners: Cleaner[]; assigning: boolean; onAssign: (cleanerIds: string[], label: string) => void }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
@@ -691,7 +639,6 @@ function CleanerChip({ r, cleaners, assigning, onAssign }: { r: Row; cleaners: C
   const editable = r.status !== 'cleaning' && r.status !== 'done';
   const close = useCallback(() => { setOpen(false); setQ(''); }, []);
   const toggle = (id: string) => setPicked(p => (p.includes(id) ? p.filter(v => v !== id) : [...p, id]));
-  // The least busy first, so the person to pick is at the top.
   const list = useMemo(() => {
     const n = q.trim().toLowerCase();
     return cleaners.filter(c => !n || c.name.toLowerCase().includes(n)).sort((a, b) => a.busy - b.busy || a.name.localeCompare(b.name));
@@ -712,7 +659,6 @@ function CleanerChip({ r, cleaners, assigning, onAssign }: { r: Row; cleaners: C
         <span className={cx('grid transition-transform duration-150', open && 'rotate-180')}><Icon name="ChevronDown" size="sm" /></span>
       </button>
       <Floating anchor={anchor} open={open} onClose={close} width={296} maxHeight={420} label={`Pick cleaners for ${r.unitNumber}`}>
-        {/* The panel is portalled, but React still sends its clicks up to the card: stop them here. */}
         <div onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()} className="flex flex-col">
           <div className="px-3 pt-2.5 pb-1.5 flex items-baseline justify-between gap-2">
             <span className="text-meta font-semibold text-muted-ink">Assign {r.unitNumber}</span>
@@ -753,19 +699,14 @@ function CleanerChip({ r, cleaners, assigning, onAssign }: { r: Row; cleaners: C
   );
 }
 
-/** One colour per card, used by its border and its status pill alike: red when the checkout time has passed and nobody
- *  ticked, yellow once the guest is out (or the cleaner started) and the clean is not finished, else the status's own. */
 const CARD_TONE: Record<NonNullable<CleanRowTone>, { border: string; pill: 'critical' | 'warning' }> = {
   overdue: { border: 'border-danger-line', pill: 'critical' },
   out: { border: 'border-warning-line', pill: 'warning' },
 };
-// The prototype's job card (rops-cj): a white card with a 2px edge, red when the checkout passed, amber once the guest is out.
 const CARD = 'rounded-card border-2 border-solid p-3.5 text-copy flex flex-col gap-[9px] min-w-0';
 const CARD_TITLE = 'text-heading leading-tight font-bold font-mono text-ink [overflow-wrap:anywhere]';
 const CARD_NOTE = 'pl-6 text-meta';
 
-/** One job on tablet and up, laid out like the reference board. Every card has the same rows in the same order (title and
- *  status, leaving guest, arriving guest, cleaner, then the one action that is next), so they line up across the grid. */
 function CleanCard({ r, now, active, busy, assigning, savingIn, cleaners, onSelect, onGuestLeft, onUndoLeft, onCheckIn, onAssign, picked, onPick }: {
   r: Row; now: number; active: boolean; busy: boolean; assigning: boolean; savingIn: boolean; cleaners: Cleaner[]; onSelect: () => void; onGuestLeft: () => void; onUndoLeft: () => void;
   onCheckIn: (time: string) => void; onAssign: (cleanerIds: string[], label: string) => void; picked?: boolean; onPick?: (on: boolean) => void;
@@ -830,7 +771,6 @@ function CleanCard({ r, now, active, busy, assigning, savingIn, cleaners, onSele
         {meta && <span className="ml-auto min-w-0 truncate text-meta text-muted-ink">{meta}</span>}
       </div>
 
-      {/* One slot of the same height on every card, button or not, so the cleaner rows of a grid row line up. */}
       <div className="min-h-[var(--control-height-sm)] flex items-center">
         {r.status === 'done'
           ? <span className="text-meta text-muted-ink">{r.completedAt ? `Done ${hm(r.completedAt)}` : 'Done'}{files > 0 ? ` · ${files} ${files === 1 ? 'photo' : 'photos'}` : ''}</span>
@@ -840,7 +780,6 @@ function CleanCard({ r, now, active, busy, assigning, savingIn, cleaners, onSele
   );
 }
 
-/** A checkout with no cleaning job yet, drawn with the same rows as a job card. */
 function DepartureCard({ d, now, future, busy, savingIn, onGuestLeft, onCheckIn, onPlan }: {
   d: Departure; now: number; future: boolean; busy: { left: boolean; plan: boolean }; savingIn: boolean;
   onGuestLeft: () => void; onCheckIn: (time: string) => void; onPlan: () => void;
@@ -871,18 +810,14 @@ function DepartureCard({ d, now, future, busy, savingIn, onGuestLeft, onCheckIn,
   );
 }
 
-/** Red: the checkout time has passed and nobody ticked the guest out. Yellow: the guest is out, the clean not finished. */
 const rowTone = (r: Row, now: number): CleanRowTone =>
   cleanRowTone({ day: r.day, status: r.status, guestOut: r.guestOut, checkOutTime: r.previous?.checkOutTime ?? null }, now);
 const OVERDUE_NOTE = 'Checkout time passed. Tick when the guest has left.';
 
-/** Phone status words: the tick on the card already says the guest is out. */
 const PHONE_STATUS: Record<string, string> = { ready: 'Ready to clean', done: 'Done' };
 
 const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]!.toUpperCase()).join('');
 
-/** The cleaner's order (lib/cleanOrder): the arrival on the job's day, else the next one on a later day; a guest not out
- *  yet (and no cleaner started) waits below, by the checkout time. */
 const rowOrder = (r: Row): CleanOrderInput => ({
   checkIn: r.next?.checkInTime ?? r.nextLater?.checkInTime ?? null, checkInDay: r.next ? r.day : r.nextLater?.day ?? null, day: r.day,
   guestIn: !!r.previous && !r.guestOut && r.status !== 'cleaning' && r.status !== 'done', checkOut: r.previous?.checkOutTime ?? null,
@@ -893,27 +828,20 @@ const departureOrder = (d: Departure, day: string): CleanOrderInput => ({
   guestIn: d.state !== 'checked_out', checkOut: d.checkOutTime,
   building: buildingName(d.propertyName), unit: d.unitNumber,
 });
-/** "Auto at 11:00" or "Auto at 13:00 (late checkout)": the system marked the guest out at the checkout time (lib/guestLeft). */
 const autoLabel = (r: Row) => `Auto at ${hm(r.guestLeftAt)}${r.previous?.lateCheckOut ? ' (late checkout)' : ''}`;
-/** "4 Nov" from a day. */
 const shortDay = (day: string) => dayLabel(day).replace(/^\w+\s/, '');
 
-/** A guest's name on one line, cut short with the full name on hover, so long names no longer break the card's lines. */
 function GuestName({ name, className }: { name: string; className?: string }) {
   return <span dir="auto" title={name} className={cx('min-w-0 max-w-full truncate text-ink', className)}>{name}</span>;
 }
-/** The late checkout badge; a request not yet paid says so on hover. */
 function LateBadge({ unpaid }: { unpaid?: boolean }) {
   return <span className="flex-none" title={unpaid ? 'Requested, not paid yet. The cleaning job already goes by this time.' : undefined}><StatusBadge tone="warning" size="sm">Late checkout</StatusBadge></span>;
 }
-/** " · next guest 4 Nov 15:00" after "No check-in today". */
 function LaterNote({ later }: { later?: LaterArrival | null }) {
   if (!later) return null;
   return <span className="font-normal"> · next guest <span className="whitespace-nowrap">{shortDay(later.day)} <b className="[font-variant-numeric:tabular-nums]">{later.checkInTime}</b></span></span>;
 }
 
-/** One job on a phone (components/ops/PhoneJobCard, the same card the cleaners' portal shows): unit and status, the
- *  building and its cleaner, then the checkout and check-in times. The checkout shows when the guest really left. */
 function PhoneCleanCard({ r, now, active, busy, onSelect, onGuestLeft, onUndoLeft, picked, onPick }: {
   r: Row; now: number; active: boolean; busy: boolean; onSelect: () => void; onGuestLeft: () => void; onUndoLeft: () => void;
   picked?: boolean; onPick?: (on: boolean) => void;
@@ -958,7 +886,6 @@ function PhoneCleanCard({ r, now, active, busy, onSelect, onGuestLeft, onUndoLef
   );
 }
 
-/** A checkout with no cleaning job yet, on a phone: the same card, with its two buttons. */
 function PhoneDepartureCard({ d, now, future, busy, onGuestLeft, onPlan }: {
   d: Departure; now: number; future: boolean; busy: { left: boolean; plan: boolean }; onGuestLeft: () => void; onPlan: () => void;
 }) {
@@ -977,7 +904,6 @@ function PhoneDepartureCard({ d, now, future, busy, onGuestLeft, onPlan }: {
   );
 }
 
-/** The "guest has checked out" tick: one tap marks them out, a second tap takes it back (until the clean starts). */
 function GuestOutTick({ out, busy, onTick, small }: { out: boolean; busy: boolean; onTick: () => void; small?: boolean }) {
   return (
     <button type="button" role="checkbox" aria-checked={out} aria-label={out ? 'Guest is out. Tap to undo.' : 'Mark the guest as checked out'} disabled={busy}
@@ -990,7 +916,6 @@ function GuestOutTick({ out, busy, onTick, small }: { out: boolean; busy: boolea
   );
 }
 
-/** The next guest's check-in time: tap it to change it right on the row (a time picker), which moves Time left. */
 function CheckInTime({ time, saving, onSave }: { time: string; saving: boolean; onSave?: (time: string) => void }) {
   const [editing, setEditing] = useState(false);
   const [v, setV] = useState(time);
@@ -1013,8 +938,6 @@ function CheckInTime({ time, saving, onSave }: { time: string; saving: boolean; 
   );
 }
 
-/* ---------- the detail panel ---------- */
-
 function CleanDetail({ row, now, onClose, onChanged, onGuestLeft, onCheckIn, savingIn }: {
   row: Row; now: number; onClose: () => void; onChanged: () => void; onGuestLeft: () => void; onCheckIn: (time: string) => void; savingIn: boolean;
 }) {
@@ -1025,7 +948,6 @@ function CleanDetail({ row, now, onClose, onChanged, onGuestLeft, onCheckIn, sav
   const [damage, setDamage] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const { user } = useSession();
-  // A finished job only for management: its charge to the unit and the cleaner's pay go with it.
   const isDone = row.status === 'done';
   const canDeleteJob = mayRun(user, 'cleaning') && (!isDone || user?.role === 'management');
   const isCleanStarted = !isDone && (!!row.startedAt || row.state === 'in_progress');
@@ -1039,10 +961,8 @@ function CleanDetail({ row, now, onClose, onChanged, onGuestLeft, onCheckIn, sav
     catch (e) { toast({ tone: 'critical', title: 'Not saved.', body: errorMessage(e, 'Try again in a moment.') }); return false; }
     finally { setBusy(null); }
   }
-  // What was just picked shows at once; the board can take a while to come back on a busy day.
   const [picked, setPicked] = useState<{ kind?: string }>({});
   useEffect(() => { setPicked({}); }, [row.kind]);
-  // The cleaners on the job, in order: what was just saved shows at once, the board's answer replaces it.
   const rowTeam = row.cleaners.map(c => c.cleanerId).filter((x): x is string => !!x);
   const [team, setTeam] = useState<string[] | null>(null);
   useEffect(() => { setTeam(null); }, [rowTeam.join('|')]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1058,12 +978,10 @@ function CleanDetail({ row, now, onClose, onChanged, onGuestLeft, onCheckIn, sav
     try { const r = await api.get<{ secret: string }>(`/access-credentials/${id}?reveal=true`); setRevealed(x => ({ ...x, [id]: r.secret || '(no code set)' })); }
     catch (e) { toast({ tone: 'critical', title: 'Code not shown.', body: errorMessage(e, 'Try again.') }); }
   }
-  // Show again fetches again, so every look at the code stays in the audit log.
   const hide = (id: string) => setRevealed(({ [id]: _, ...rest }) => rest);
 
   const done = row.state === 'resolved';
   const st = statusOf('cleaning', row.status);
-  // Only After files are proof of work; a Before photo never unlocks Mark complete (owner, 2 Nov 2026).
   const files = data ? stageCounts(data.media).after : row.photoCount + row.videoCount;
   const used = row.startedAt ? (Date.parse(row.completedAt ?? new Date(now).toISOString()) - Date.parse(row.startedAt)) / 60000 : null;
   const unitLabel = `${buildingName(row.propertyName)} ${row.unitNumber}`;
@@ -1133,7 +1051,6 @@ function CleanDetail({ row, now, onClose, onChanged, onGuestLeft, onCheckIn, sav
         </div>
       </div>
       )}
-      {/* The departing guest asks to stay later: the request, its price and remark, then Guest paid moves the checkout. */}
       {!row.external && row.previous && !done && <LateCheckoutBlock reservationId={row.previous.reservationId} onChanged={onChanged} />}
 
       <div className="flex flex-col gap-2">
@@ -1149,12 +1066,9 @@ function CleanDetail({ row, now, onClose, onChanged, onGuestLeft, onCheckIn, sav
         )}
       </div>
 
-      {/* Phones: the main action is pinned to the bottom of the sheet (the last item, stuck there), since the sheet
-          runs well past one screen. */}
       {!done && (
         <div className="grid grid-flow-col auto-cols-fr gap-3 max-md:order-last max-md:sticky max-md:bottom-0 max-md:z-[2] max-md:-mx-5 max-md:-mb-5 max-md:px-5 max-md:pt-3 max-md:pb-[calc(12px+env(safe-area-inset-bottom))] max-md:bg-card max-md:[border-top:1px_solid_var(--color-line)]">
           {row.state !== 'in_progress' && (
-            // One black button, the next step: Start until the clean is under way, then a photo, then Mark complete.
             <Button variant="primary" icon={<Icon name="Play" size="sm" />} loading={busy === 'start'}
               disabled={!!row.previous && !row.guestOut} disabledReason="Tick Guest has left first. The guest may still be in the unit." onClick={() => void act('start', () => api.post(`/housekeeping/tasks/${row.id}/start`, {}), 'Cleaning job started.')}>Start</Button>
           )}
@@ -1298,12 +1212,9 @@ function CleanAmount({ taskId, cost, external, done, kindName, onSaved }: {
   );
 }
 
-/* ---------- dialogs ---------- */
-
 function NewCleanModal({ date, onClose, onDone }: { date: string; onClose: () => void; onDone: (title?: string, body?: string, tone?: 'success' | 'warning') => void }) {
   const units = useUnitRoster();
   const { user } = useSession();
-  // CS (operations staff) asks for the clean; Basic or Deep is the cleaning team's call (26 Oct 2026).
   const picksType = user?.role !== 'operations_staff';
   const canSeePay = maySee(user, 'cleaningPay');
   const canBill = mayWork(user, 'cleaningBilling');
@@ -1322,8 +1233,6 @@ function NewCleanModal({ date, onClose, onDone }: { date: string; onClose: () =>
   const [touchedPay, setTouchedPay] = useState(false);
   const [itemId, setItemId] = useState('');
   const [layout, setLayout] = useState('studio');
-  // An outside job may be billed as it is added (chew, 26-27 Nov 2026): later on Outside billing, a new invoice, or added
-  // to an invoice already made this month (paid or not).
   const [bill, setBill] = useState<'later' | 'new' | 'add'>('later');
   const [addTo, setAddTo] = useState('');
   const monthInvoices = useApi<{ invoices: { id: string; invoiceNo: string; customerName: string; totalSen: number; status: string; lump: boolean }[] }>(unitId === EXTERNAL && canBill ? `/housekeeping/cleaning-invoices?month=${day.slice(0, 7)}` : null);
@@ -1334,8 +1243,6 @@ function NewCleanModal({ date, onClose, onDone }: { date: string; onClose: () =>
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ unit?: string; address?: string; amount?: string; client?: string; form?: string }>({});
   const external = unitId === EXTERNAL;
-  // The job is priced from Service prices: the item for the clean type (or another one picked, or Other with typed
-  // amounts), at the unit's layout, its own figures first. Both amounts can be typed over.
   const service = useApi<{ ready: boolean; layouts: string[]; items: { id: string; code: string; name: string; active: boolean; cleanKind: string | null; byLayout: boolean; current: Record<string, { ownerPrice: number | null; internalCost: number | null }> }[] }>('/operations/service-prices?domain=cleaning');
   const items = (service.data?.items ?? []).filter(i => i.active);
   const ready = !!service.data?.ready;
@@ -1404,8 +1311,6 @@ function NewCleanModal({ date, onClose, onDone }: { date: string; onClose: () =>
           <FormRow label="Type" hint="The cleaning team switches it to Deep clean when needed."><span className="text-copy">Basic clean (BC)</span></FormRow>
         )}
       </div>
-      {/* A job on one of our units is priced from Cleaning > Prices, so it shows no pricing (staff sheet CLEANING,
-          23 Oct 2026); an external job still needs its item and amounts. */}
       {ready && external && (
         <div className="grid grid-cols-2 gap-3">
           <FormRow label="Item" hint={itemId === 'other' ? 'Type both amounts below.' : 'From Service prices.'}>
@@ -1493,15 +1398,12 @@ function AssignBuildingModal({ building, date, onClose, onDone }: { building: { 
   );
 }
 
-/* ============================== history ============================== */
-
 interface HistoryRow {
   id: string; unitNumber: string; propertyName: string; propertyId: string; kind: string; state: string; date: string; title: string;
   assigneeName: string | null; sheetCleaner: string | null; completedAt: string | null; photoCount: number;
 }
 interface HistoryPayload { total: number; page: number; pageSize: number; data: HistoryRow[] }
 
-/** URL parameters the History list owns; dropped when going back to the board. */
 const HISTORY_PARAMS = ['q', 'cleaner', 'from', 'to', 'state', 'sort', 'page', 'size'];
 const SHOW: { value: string; label: string }[] = [
   { value: '', label: 'Finished' }, { value: 'active', label: 'Not finished' }, { value: 'all', label: 'All cleaning jobs' },
@@ -1518,7 +1420,6 @@ function HistoryView({ onTab }: { onTab: (t: Tab) => void }) {
   const toast = useToast();
   const { user } = useSession();
   const canBulk = !!user && !FIELD_ROLES.includes(user.role);
-  // Deleting: an unfinished job for whoever runs Cleaning, a finished one for management only.
   const mayDelete = mayRun(user, 'cleaning');
   const isManagement = user?.role === 'management';
   const [params, setParams] = useSearchParams();
@@ -1562,9 +1463,7 @@ function HistoryView({ onTab }: { onTab: (t: Tab) => void }) {
     return r.rows;
   }
 
-  /** Starts or finishes the ticked cleans one by one; finished (or already started) ones are left alone and named. */
   async function bulkMove(rows: HistoryRow[], move: 'start' | 'done', clear: () => void) {
-    // A clean needs a photo or video to be marked done: say so up front rather than send requests bound to be refused.
     const skip = (r: HistoryRow) => (r.state === 'resolved' ? 'Already finished' : move === 'start' && r.state === 'in_progress' ? 'Already started'
       : move === 'done' && !r.photoCount ? 'No photo or video yet' : null);
     const todo = rows.filter(r => !skip(r));
@@ -1596,7 +1495,6 @@ function HistoryView({ onTab }: { onTab: (t: Tab) => void }) {
   ], [show]);
 
   const filtered = !!(urlQ || cleaner || params.get('from') || params.get('to'));
-  // Show (Finished is the default, so it is not a chip) and Cleaner, behind the one Filters button.
   const historyGroups: ToolbarFilter[] = [
     { key: 'state', label: 'Show', allLabel: SHOW[0].label, value: show, onChange: v => setParam('state', v),
       options: SHOW.filter(o => o.value).map(o => ({ value: o.value, label: o.label })) },
@@ -1661,21 +1559,16 @@ function HistoryView({ onTab }: { onTab: (t: Tab) => void }) {
 
 interface HistoryForm { team: string[]; kind: string; day: string; doneDay: string; doneTime: string; payer: CleanPayer | '' }
 
-/** Malaysian day and HH:MM of a stored time. */
 const mytParts = (iso: string | null) => {
   if (!iso) return { day: '', time: '' };
   const d = new Date(Date.parse(iso) + 8 * 3600e3).toISOString();
   return { day: d.slice(0, 10), time: d.slice(11, 16) };
 };
 
-/** History: corrects a cleaning job after the fact (who cleaned it, the type, the day, when it was finished, who pays),
- *  or opens its delete (`onDelete`, when the person may delete it). Paid by (chew, 8 Dec 2026) is the clean's panel's
- *  choice: saved with the rest, refused as the panel refuses it. */
 function HistoryEditModal({ row, onClose, onSaved, onDelete }: { row: HistoryRow; onClose: () => void; onSaved: () => void; onDelete?: () => void }) {
   const toast = useToast();
   const { data, error, reload } = useApi<Detail>(`/housekeeping/tasks/${row.id}`);
   const { cleaners } = useCleaners(true);
-  // Who pays, once migration 0455 is applied; an external job has no payer (its client pays).
   const payer = data && !data.external && data.cost?.payer?.ready ? data.cost.payer : null;
   const payerLocked = payer && payerLock(payer);
   const start = useMemo<HistoryForm | null>(() => {
@@ -1692,7 +1585,6 @@ function HistoryEditModal({ row, onClose, onSaved, onDelete }: { row: HistoryRow
   const finished = row.state === 'resolved';
   const names: Record<string, string> = Object.fromEntries((data?.cleaners ?? []).filter(c => c.cleanerId).map(c => [c.cleanerId!, c.name]));
   const charged = data?.cost?.charged ? data.cost.amount : null;
-  // A new type is priced as that type (chew, 7 Dec 2026): what it will be charged and paid, shown before it is saved.
   const asNew = form && start && form.kind !== start.kind ? data?.cost?.asKind?.[form.kind] ?? null : null;
   const unitLabel = historyLabel(row);
 
@@ -1715,7 +1607,6 @@ function HistoryEditModal({ row, onClose, onSaved, onDelete }: { row: HistoryRow
       if (teamChanged) await api.post(`/housekeeping/tasks/${row.id}/assign`, { cleanerIds: form.team, force: true });
       const repriced = res?.charge ? ` Charge ${rm(res.charge.was)} → ${rm(res.charge.now)}.` : '';
       const said = `${repriced}${isCleanPayer(patch.chargeTo) ? ` Paid by: ${CLEAN_PAYER_LABEL[patch.chargeTo]}.` : ''}`;
-      // A month whose Cleaning is locked keeps the old charge; the notice says where the difference goes.
       toast(res?.notice ? { tone: 'info', title: 'Cleaning job updated.', body: `${unitLabel}.${said} ${res.notice}` }
         : { tone: 'success', title: 'Cleaning job updated.', body: `${unitLabel}${said ? `.${said}` : ''}` });
       onSaved();
@@ -1774,7 +1665,6 @@ function HistoryEditModal({ row, onClose, onSaved, onDelete }: { row: HistoryRow
   );
 }
 
-/** Phones only: the other Cleaning views as small links under the board, in place of the tab strip (owner, 2 Nov 2026). */
 function PhoneMoreLinks({ onTab, onCleaners }: { onTab: (t: Tab) => void; onCleaners: () => void }) {
   const { user } = useSession();
   const link = 'min-h-11 px-1 bg-transparent border-0 cursor-pointer text-copy text-gold-ink underline-offset-2 hover:underline [font-family:inherit]';

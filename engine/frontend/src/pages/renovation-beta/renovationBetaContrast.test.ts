@@ -48,7 +48,6 @@ function tokensOf(skin: Skin): Map<string, string> {
   return new Map([...declarations.matchAll(/--beta-([\w-]+):([^;]+)/g)].map((match) => [match[1], match[2].trim()]));
 }
 
-/* The glass card over the darkest point of the page glow: the lowest-contrast place a card's text can land. */
 const CARD_UNDER_GLASS: Record<Skin, Rgba> = {
   vision: composite(parseColour("rgba(244,246,251,.62)"), parseColour("#DDE2EC")),
   night: composite(parseColour("rgba(255,255,255,.085)"), parseColour("#151823")),

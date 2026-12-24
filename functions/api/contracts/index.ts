@@ -7,9 +7,8 @@ import { codeOf, purposeReady } from '../../_lib/unitPurpose';
 import { contractView } from '../../_lib/unitContract';
 import { contractTypes } from '../../_lib/contractTypes';
 
-const READ_ROLES = ['management']; // everyone else follows the area's level (mayWork / maySee / mayRun)
+const READ_ROLES = ['management'];
 
-/** GET /api/contracts — every owner agreement. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -44,14 +43,12 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   });
 };
 
-/** The owner named by id or by display name; null when none or more than one. */
 async function findOwner(env: Env, b: ContractInput): Promise<{ id: string } | 'ambiguous' | null> {
   if (b.ownerId) return one<{ id: string }>(env, 'SELECT id FROM owners WHERE id = ?', b.ownerId);
   const rows = await all<{ id: string }>(env, 'SELECT id FROM owners WHERE lower(display_name) = lower(?)', String(b.ownerName ?? '').trim());
   return rows.length === 1 ? rows[0] : rows.length > 1 ? 'ambiguous' : null;
 }
 
-/** POST /api/contracts { ownerId | ownerName, model, managementFeePct, grrAmount, startsOn, renewsOn, offerLetter } */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -69,7 +66,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   await run(env, `
     INSERT INTO owner_contracts (id, owner_id, management_fee_pct, model, grr_amount, starts_on, renews_on, ends_on, offer_letter, created_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, owner.id, n.fee ?? 0, n.model, n.grr, n.starts, n.renews, n.ends, b.offerLetter ?? null, nowIso());
-  // The new agreement covers every unit of that owner that has none yet.
   await run(env, 'UPDATE units SET contract_id = ?, updated_at = ? WHERE owner_id = ? AND contract_id IS NULL', id, nowIso(), owner.id);
   await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'contract.create', entityTable: 'owner_contracts', entityId: id, after: { ownerId: owner.id, model: n.model, fee: n.fee, startsOn: n.starts } });
   return json({ id }, 201);

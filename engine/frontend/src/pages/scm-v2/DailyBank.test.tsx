@@ -1,9 +1,3 @@
-// The Daily Bank page's render contract: the available banner carries the
-// endpoint's number, every money account renders as a block with its
-// movements, and transit shows per acquirer without joining "available".
-// The hook is mocked at the module seam - the board arithmetic itself is
-// pinned in backend/src/acc/daily-bank.test.ts.
-
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, test, vi } from 'vitest';
@@ -36,11 +30,11 @@ import { DailyBank } from './DailyBank';
 describe('DailyBank board', () => {
   test('renders available, the account block arithmetic, movements and transit', () => {
     render(<MemoryRouter><DailyBank /></MemoryRouter>);
-    expect(screen.getByText('RM 1,300.00')).toBeTruthy();            // available banner
+    expect(screen.getByText('RM 1,300.00')).toBeTruthy();
     expect(screen.getByText('Bank — Maybank Current')).toBeTruthy();
-    expect(screen.getByText(/JE-2608-0001/)).toBeTruthy();            // receipt listed
-    expect(screen.getByText(/JE-2608-0002/)).toBeTruthy();            // payout listed
-    expect(screen.getAllByText('RM 700.00').length).toBeGreaterThan(0); // transit balance (banner + row)
+    expect(screen.getByText(/JE-2608-0001/)).toBeTruthy();
+    expect(screen.getByText(/JE-2608-0002/)).toBeTruthy();
+    expect(screen.getAllByText('RM 700.00').length).toBeGreaterThan(0);
     expect(screen.getByText(/MBB/)).toBeTruthy();
     expect(screen.getByText('test note')).toBeTruthy();
   });

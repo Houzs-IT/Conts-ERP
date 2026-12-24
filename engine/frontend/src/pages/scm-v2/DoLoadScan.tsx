@@ -1,50 +1,3 @@
-// ----------------------------------------------------------------------------
-// DoLoadScan — the landing page behind the Delivery Order print's QR (2026-08-21,
-// owner: the warehouse confirms by scanning the paper that travels with the
-// goods, instead of remembering a button in a list).
-//
-// /scm/do-load?id=<delivery order uuid>
-//
-// THREE SCANS, ONE STEP EACH (owner, 2026-08-25/26). It did one step — DRAFT →
-// LOADED — until this change. His words:
-//
-//   「(a) Storekeeper 扫码确认货物装上罗里 (b) 司机出发（IN TRANSIT）(c) 送达
-//    （DELIVERED）」
-//   「就是我状态只要一点，它基本上都只能剩最后一个状态（下一个状态）」
-//
-// So the page shows the NEXT rung and only the next rung. There is no picker, no
-// way back, and no way to skip one — not because the server forbids it (it does
-// not; forward and lateral moves are all accepted, see do-next-step.ts) but
-// because the ladder is a record of physical events and a person who can choose
-// among them is a person who can record one that did not happen.
-//
-//   the office raises the DO     -> LOADED      shown as Confirmed
-//   ① storekeeper: on the lorry  -> DISPATCHED  shown as Loaded
-//   ② driver: departs            -> IN_TRANSIT  shown as In Transit
-//   ③ driver: delivered          -> DELIVERED   shown as Delivered
-//
-// The ladder itself lives in vendor/scm/lib/do-next-step.ts, next to the
-// office's one. This file renders it and owns no status logic of its own.
-//
-// STOCK IS NOT TOUCHED BY SCANS ② OR ③ — 「只要我一开 DO，我就扣库存。In transit、
-// Delivered，这些都只是状态，看一下情况而已。」 Scan ① is a special case only
-// because a DRAFT delivery order has not deducted yet: confirming it lands
-// LOADED, which IS the deduction (owner 2026-08-22, DO_SHIPPED_STATES). Every
-// rung past that finds the stock already out and writes nothing to inventory.
-//
-// SCAN ③ IS NOT A SIGNED RECEIPT AND THE SCREEN SAYS SO. See bug 0481: a "Mark
-// Signed" button wrote a delivered-counting status and collected no signature,
-// no photo and no GPS. This page writes DELIVERED and collects none of them
-// either, so DO_SCAN_DELIVERED_EVIDENCE_NOTE is rendered beside the button
-// BEFORE it is pressed, naming the loss and naming Proof of Delivery as the
-// screen that captures a real one. Bug 0480 is why the capture was not
-// duplicated here instead.
-//
-// A REPEAT SCAN NEVER DOUBLE-WRITES. After a successful rung the page shows the
-// confirmation and no button at all until the paper is scanned again — one scan,
-// one step. A scan of a document somebody else has already advanced simply shows
-// that document's own next rung, which is the expected case on a busy dock.
-// ----------------------------------------------------------------------------
 import { useMemo, useState } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
 import { CheckCircle2, PackageCheck, XCircle, PauseCircle, Loader2 } from 'lucide-react';
@@ -66,12 +19,6 @@ export const DoLoadScan = () => {
   const id = params.get('id');
   const detailQ = useMfgDeliveryOrderDetail(id);
   const updateStatus = useUpdateMfgDeliveryOrderStatus();
-  /* What THIS scan wrote, held locally rather than read back off the refetched
-     row. Two reasons, and the second is the one that matters: the detail query
-     is invalidated by the mutation, so between success and refetch the row still
-     carries the OLD status and would render the same button again; and holding
-     it here is what keeps one scan to one step, since the confirmation card
-     stands until the paper is scanned afresh. */
   const [written, setWritten] = useState<DoScanStep['status'] | null>(null);
 
   const doRow = detailQ.data?.deliveryOrder as
@@ -82,10 +29,6 @@ export const DoLoadScan = () => {
     | undefined;
   const lineCount = detailQ.data?.items.length ?? 0;
 
-  /* `?? null`, never `?? false`: the column is nullable and a missing value is
-     not a proven "not held". doScanStep treats only an explicit `true` as held,
-     so null behaves as not-held either way — but the coercion happens where the
-     rule is written, not silently here. */
   const onHold = doRow?.on_hold ?? null;
   const step = doRow ? doScanStep(doRow.status, onHold) : null;
   const blockReason = doRow ? doScanBlockReason(doRow.status, onHold) : null;
@@ -99,7 +42,7 @@ export const DoLoadScan = () => {
       const tone = onHold === true ? ('hold' as const) : ('warn' as const);
       return { tone, title: `${doRow.do_number}`, body: blockReason };
     }
-    return null; // a rung is available — show the action
+    return null;
   }, [id, detailQ.isLoading, detailQ.isError, doRow, written, blockReason, onHold]);
 
   return (
@@ -119,10 +62,6 @@ export const DoLoadScan = () => {
           </div>
         </div>
       )}
-      {/* Hold shares amber with the other refusals on purpose — a hold is
-          reversible and deliberate, and red is what this system reserves for
-          cancelled (HoldChip.tsx states the same rule). Only the ICON differs,
-          so the two read apart at a glance without a second colour. */}
       {verdict && (
         <div className={`flex items-start gap-3 rounded-md border px-4 py-4 text-sm ${
           verdict.tone === 'ok'

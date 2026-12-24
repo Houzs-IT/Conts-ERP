@@ -40,7 +40,6 @@ export const onRequestPut: PagesFunction<Env> = async ({ request, env, params })
   const setsLevel = !input.resetAll && input.changes.some(c => c.level !== null);
   if (setsLevel && user.kind !== 'staff') return fail('VALIDATION', 'Only office staff have desk access to set. Management is always Full.', 400);
 
-  // What the person has now: area -> own level.
   const stored = await all<{ area: string; level: string }>(env, `SELECT area, level FROM access_rules WHERE scope = 'user' AND scope_id = ?`, id);
   const was = new Map<string, Setting>();
   for (const r of stored) if (isSetting(r.level)) was.set(r.area, r.level);

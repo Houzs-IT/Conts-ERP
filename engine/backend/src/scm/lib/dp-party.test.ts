@@ -5,14 +5,6 @@ import {
   type DpJobType,
 } from './dp-party';
 
-/**
- * dp-party.ts opens with "every mapping is unit-tested without a database" —
- * which was an intention, not a fact: the module shipped with no test file. The
- * two job types mig 0250 adds (owner's 2026-08-03 nine-job-type list) are the
- * first whose party is one of OUR OWN places, so what "party" means is exactly
- * the thing worth pinning down before a UI is built on top of it.
- */
-
 describe('which master a job type draws its party from', () => {
   it('sends the two new job types to their own masters, not to CUSTOMER', () => {
     expect(partyTypeFor('TRANSFER')).toBe('WAREHOUSE');
@@ -29,7 +21,6 @@ describe('which master a job type draws its party from', () => {
   });
 
   it('an empty snapshot still carries the right party type', () => {
-    // A manual order with no source document is still a warehouse/workshop job.
     expect(emptySnapshot('TRANSFER').party_type).toBe('WAREHOUSE');
     expect(emptySnapshot('LORRY_SERVICE').party_type).toBe('WORKSHOP');
     expect(emptySnapshot('TRANSFER').party_name).toBeNull();
@@ -96,8 +87,6 @@ describe('snapshotFromWorkshop — where a lorry service goes', () => {
 
 describe('snapshotFromWorkshopName — a work order whose workshop was never linked', () => {
   it('keeps the name a driver can act on rather than showing a blank party', () => {
-    // Mig 0241 deliberately did not backfill workshop_id from the free-text
-    // `workshop` column, so older work orders know only the name.
     const snap = snapshotFromWorkshopName('T FORCE AUTO SERVICES');
     expect(snap.party_type).toBe('WORKSHOP');
     expect(snap.party_name).toBe('T FORCE AUTO SERVICES');

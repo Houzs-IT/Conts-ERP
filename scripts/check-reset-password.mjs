@@ -32,7 +32,6 @@ const call = async (host, path, method, body) => {
   return { status: r.status, body: j };
 };
 
-// ---- Core token lifecycle (management role, generic "any" door) -----------
 const userId = 'check-reset-user-001';
 await exec(`INSERT INTO users (id, email, full_name, password_hash, role, must_change_password, is_active, created_at, updated_at) VALUES ('${userId}', 'check-reset@example.com', 'Check Reset', '${await pbkdf2('OldPassword1')}', 'management', 0, 1, '${new Date().toISOString()}', '${new Date().toISOString()}') ON CONFLICT (id) DO UPDATE SET password_hash = excluded.password_hash, role = excluded.role, is_active = 1;`);
 
@@ -65,8 +64,6 @@ check('POST: same token cannot be used twice', reuse.status === 400 && reuse.bod
 check('old password no longer works', (await call('localhost:8788', '/api/auth/login', 'POST', { email: 'check-reset@example.com', password: 'OldPassword1' })).status === 401);
 check('new password works', (await call('localhost:8788', '/api/auth/login', 'POST', { email: 'check-reset@example.com', password: 'NewPassword1' })).status === 200);
 
-// ---- Door check: an owner's token only opens the owner door, and never gets
-//      consumed by a refused attempt on the wrong one -----------------------
 const ownerId = 'check-reset-owner-001';
 await exec(`INSERT INTO users (id, email, full_name, password_hash, role, must_change_password, is_active, created_at, updated_at) VALUES ('${ownerId}', 'check-reset-owner@example.com', 'Check Reset Owner', '${await pbkdf2('OldOwnerPw1')}', 'owner', 0, 1, '${new Date().toISOString()}', '${new Date().toISOString()}') ON CONFLICT (id) DO UPDATE SET password_hash = excluded.password_hash, role = excluded.role, is_active = 1;`);
 const ownerToken = crypto.randomUUID();
@@ -77,8 +74,6 @@ check('owner token refused on ops door', wrongDoor.status === 403 && wrongDoor.b
 const rightDoor = await call('owner.localhost:8788', '/api/auth/reset-password', 'POST', { token: ownerToken, password: 'NewOwnerPw1' });
 check('same token still works on the correct door (a refusal never wastes it)', rightDoor.status === 200 && rightDoor.body.user?.role === 'owner' && rightDoor.body.home === '/owner');
 
-// ---- Regression: two "forgot password" requests inside the same clock hour
-//      must both actually attempt a send, not silently dedupe the second ----
 await call('localhost:8788', '/api/auth/forgot-password', 'POST', { email: 'check-reset@example.com' });
 await call('localhost:8788', '/api/auth/forgot-password', 'POST', { email: 'check-reset@example.com' });
 const entityIds = (await exec(`SELECT entity_id FROM notification_log WHERE template='account.password_reset' ORDER BY queued_at DESC LIMIT 2`)).map((r) => r.entity_id);

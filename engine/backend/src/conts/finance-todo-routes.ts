@@ -34,21 +34,15 @@ const fail = (what: string, reason: string) => ({ ok: false as const, what, reas
 // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- PostgREST rows are typed wider than they arrive; a missing value must not throw
 const msg = (e: unknown): string => (e instanceof Error ? e.message : String((e as { message?: string })?.message ?? e));
 const day = (v: unknown): string | null => (v == null || v === '' ? null : mytDateOf(String(v)));
-/** HH:MM in Malaysia — the done list's clock. */
 const clock = (v: unknown): string => new Date(new Date(String(v)).getTime() + 8 * 3_600_000).toISOString().slice(11, 16);
-/** The first instant of a Malaysian day, as the UTC timestamp the columns hold. */
 const dayStart = (ymd: string): string => new Date(`${ymd}T00:00:00+08:00`).toISOString();
 const latest = (vs: unknown[]): string => vs.map(String).filter(Boolean).sort().slice(-1)[0] ?? '';
-/** A document's total in ringgit sen — a foreign-currency one at its rate. */
 const myrSen = (totalSen: unknown, rate: unknown): number => {
   const r = Number(rate);
   return Math.round(Number(totalSen ?? 0) * (Number.isFinite(r) && r > 0 ? r : 1));
 };
 
-/** Ledger edit and up works Finance; Ledger full may switch rules. */
 export const SETTINGS_KEY = 'scm.payment_voucher.approve';
-
-/* ── To do rules ─────────────────────────────────────────────────────────── */
 
 async function readRulesOff(sb: Db, companyId: number): Promise<Read<string[]>> {
   const { data, error } = await sb.from('acc_todo_settings').select('rules_off').eq('company_id', companyId).maybeSingle();
@@ -56,8 +50,6 @@ async function readRulesOff(sb: Db, companyId: number): Promise<Read<string[]>> 
   const off = (data as { rules_off?: unknown } | null)?.rules_off;
   return { ok: true, value: Array.isArray(off) ? off.map(String) : [] };
 }
-
-/* ── Payments ────────────────────────────────────────────────────────────── */
 
 async function readRequests(sb: Db, companyId: number): Promise<Read<TodoFacts['requests']>> {
   const all = await paginateAll<Record<string, any>>((lo, hi) => sb.from('payment_requests')
@@ -91,7 +83,6 @@ async function readClaims(sb: Db, companyId: number): Promise<Read<TodoFacts['cl
     value: rows.map((r) => ({
       no: String(r.receipt_no ?? ''), who: names.get(String(r.submitter_user_id)) ?? String(r.submitter_user_id ?? ''),
       amountSen: Number(r.amount_sen ?? 0), float: r.float_id != null,
-      /* A claim paid back by voucher needs no Check of its own (chew, 30 Nov 2026): only a float's receipt is checked. */
       stage: r.status === 'HANDED_IN' && r.float_id != null ? 'check' as const : 'pay' as const,
       since: (r.status === 'HANDED_IN' ? day(r.created_at) : day(r.checked_at) ?? day(r.created_at)) ?? '',
     })),
@@ -154,8 +145,6 @@ async function readLimits(sb: Db, companyId: number): Promise<Read<TodoFacts['li
   };
 }
 
-/* ── Bank statements ──────────────────────────────────────────────────────── */
-
 type BankFacts = Pick<TodoFacts, 'bankAccounts' | 'lastStatementTo' | 'bankLines' | 'lockedLastMonth'> & { statements: Rows; locks: Rows };
 
 async function readBank(sb: Db, companyId: number, today: string): Promise<Read<BankFacts>> {
@@ -196,7 +185,6 @@ async function readBank(sb: Db, companyId: number, today: string): Promise<Read<
     if (to && code in lastStatementTo && (lastStatementTo[code] == null || to > lastStatementTo[code]!)) lastStatementTo[code] = to;
   }
 
-  /* A locked month takes no more decisions, so its lines are not anybody's job. */
   const locked = new Set(lockRows.map((l) => `${l.account_code}|${String(l.period_month).slice(0, 7)}`));
   const stmt = new Map(stmtRows.map((s) => [Number(s.id), s]));
   const bankLines: TodoBankLine[] = [];
@@ -214,8 +202,6 @@ async function readBank(sb: Db, companyId: number, today: string): Promise<Read<
   const lockedLastMonth = [...new Set(lockRows.filter((l) => String(l.period_month).slice(0, 7) === lastMonth).map((l) => String(l.account_code)))];
   return { ok: true, value: { bankAccounts, lastStatementTo, bankLines, lockedLastMonth, statements: stmtRows, locks: lockRows } };
 }
-
-/* ── Money in ────────────────────────────────────────────────────────────── */
 
 async function readReceipts(sb: Db, companyId: number): Promise<Read<TodoFacts['receipts']>> {
   const all = await paginateAll<Record<string, any>>((lo, hi) => sb.from('acc_official_receipts')
@@ -250,7 +236,6 @@ async function readEInvoices(sb: Db, companyId: number): Promise<Read<TodoFacts[
   };
 }
 
-/** Σ debit − Σ credit over every posted line — the trial balance's own difference. */
 async function readTrialBalance(sb: Db, companyId: number): Promise<Read<number>> {
   const all = await paginateAll<Record<string, any>>((lo, hi) => sb.from('v_account_balances')
     .select('account_code, total_debit_sen, total_credit_sen').eq('company_id', companyId).order('account_code').range(lo, hi));
@@ -258,11 +243,8 @@ async function readTrialBalance(sb: Db, companyId: number): Promise<Read<number>
   return { ok: true, value: ((all.data ?? []) as Rows).reduce((d, r) => d + Number(r.total_debit_sen ?? 0) - Number(r.total_credit_sen ?? 0), 0) };
 }
 
-/* ── Done today ──────────────────────────────────────────────────────────── */
-
 async function readDone(sb: Db, companyId: number, today: string, bank: BankFacts | null): Promise<Read<TodoDone[]>> {
   const from = dayStart(today);
-  /* A voucher counts once for each step taken on it today — one plain read per step. */
   const pvStep = (col: string) => sb.from('payment_vouchers').select('id, pv_number, payee_name, checked_at, approved_at, posted_at')
     .eq('company_id', companyId).gte(col, from);
   const [checkedPv, approvedPv, postedPv, decided, receipts, claims, limits] = await Promise.all([
@@ -316,28 +298,20 @@ async function readDone(sb: Db, companyId: number, today: string, bank: BankFact
   return { ok: true, value: done };
 }
 
-/* ── Whose desk ──────────────────────────────────────────────────────────── */
-
 export function readViewer(c: Ctx): TodoViewer {
   const hu = c.get('houzsUser') as { id?: number | string; name?: string | null; email?: string } | undefined;
   return {
     id: hu?.id != null ? String(hu.id) : null,
     name: String(hu?.name ?? hu?.email ?? ''),
     finance: hasHouzsPerm(c, 'scm.payment_voucher.create') || hasHouzsPerm(c, 'scm.payment_voucher.write'),
-    /* The desk is whoever holds the key itself: the wildcard can do it but is not told it is theirs. */
     checker: holdsHouzsPermLiterally(c, 'scm.payment_voucher.check'),
     approver: holdsHouzsPermLiterally(c, 'scm.payment_voucher.approve'),
     limitApprover: holdsHouzsPermLiterally(c, 'scm.project_limit.approve'),
   };
 }
 
-/* ── Facts and handlers ──────────────────────────────────────────────────── */
-
-/** Every fact the rules read, for one company and day. `full` adds what was
-    done today and the trial balance — the page wants them, the badge does not. */
 export async function readFinanceTodoFacts(sb: Db, companyId: number, today: string, full: boolean): Promise<TodoFacts> {
   const problems: string[] = [];
-  /* A section that throws is a failed read like any other — named, and the rest still shown. */
   const safe = async <T,>(what: string, run: () => Promise<Read<T>>): Promise<Read<T>> => {
     try { return await run(); } catch (e) { return fail(what, msg(e)); }
   };
@@ -348,7 +322,6 @@ export async function readFinanceTodoFacts(sb: Db, companyId: number, today: str
   };
   const rulesOff = ok(await safe('To do rules', () => readRulesOff(sb, companyId)), [] as string[]);
   const off = new Set(rulesOff);
-  /* A section whose rules are all off is not read; the checklist reads it anyway when the page is full. */
   const want = (...rules: TodoRule[]): boolean => full || rules.some((r) => !off.has(r));
   const skip = <T,>(value: T): Promise<Read<T>> => Promise.resolve({ ok: true, value });
 
@@ -384,7 +357,6 @@ export async function readFinanceTodoFacts(sb: Db, companyId: number, today: str
   };
 }
 
-/** GET /accounting/todo — the page. */
 export const financeTodoHandler = async (c: Ctx): Promise<Response> => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
@@ -392,7 +364,6 @@ export const financeTodoHandler = async (c: Ctx): Promise<Response> => {
   return c.json(buildFinanceTodo(facts, readViewer(c)));
 };
 
-/** GET /accounting/todo/count — how many jobs wait on the caller (the sidebar badge). */
 export const financeTodoCountHandler = async (c: Ctx): Promise<Response> => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json({ count: 0 });
@@ -400,7 +371,6 @@ export const financeTodoCountHandler = async (c: Ctx): Promise<Response> => {
   return c.json({ count: raiseJobs(facts, readViewer(c)).mine.length });
 };
 
-/** GET /accounting/todo/settings — the rules switched off, and whether the caller may switch them. */
 export const todoSettingsGetHandler = async (c: Ctx): Promise<Response> => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
@@ -409,7 +379,6 @@ export const todoSettingsGetHandler = async (c: Ctx): Promise<Response> => {
   return c.json({ rulesOff: r.value, mayEdit: hasHouzsPerm(c, SETTINGS_KEY) });
 };
 
-/** PUT /accounting/todo/settings — { rulesOff }: which built-in rules are switched off. */
 export const todoSettingsPutHandler = async (c: Ctx): Promise<Response> => {
   if (!hasHouzsPerm(c, SETTINGS_KEY)) return c.json({ error: 'forbidden', message: 'Only Ledger full can change the To do rules.' }, 403);
   const co = requireActiveCompanyId(c);

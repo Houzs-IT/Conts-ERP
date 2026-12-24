@@ -1,10 +1,3 @@
-// Several bank accounts per owner (migration 0180): the owner accounts API, a unit's "pays to" choice, the payout
-// transfer file split by account, the bank test when a statement is sent, the statement PDF and portal tails, and the
-// workbook import's choice of main account.
-// Throwaway database only; it calls the handlers directly, so no dev server is needed:
-//   1. PORT=55461 node scripts/dev-pglite.mjs            (leave it running; it applies every migration and seeds the demo users)
-//   2. node scripts/api-checks/owner-bank-accounts.mjs [postgres://pos_app:local@127.0.0.1:55461/postgres]
-// Account numbers below are made up. Nothing here prints one.
 import { build } from 'esbuild';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -32,7 +25,6 @@ const { all, one, run } = M.db;
 const tag = Date.now().toString(36);
 const now = new Date().toISOString();
 
-/** One handler call as a signed-in role: { status, json, text }. */
 async function call(mod, method, path, { params = {}, body, role = 'management' } = {}) {
   const request = new Request('http://local.test' + path, { method, headers: { cookie: cookieFor(role), 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
   const handler = mod[`onRequest${method[0]}${method.slice(1).toLowerCase()}`];
@@ -42,7 +34,6 @@ async function call(mod, method, path, { params = {}, body, role = 'management' 
   return { status: res.status, json, text };
 }
 
-/* ---------- the pure pieces ---------- */
 const pick = (ownerId, unitId, account) => ({ ownerId, unitId, account, bankName: 'B', holder: null, label: 'L' });
 {
   const a = M.imp.planOwnerBanks([pick('o', 'u1', '111111'), pick('o', 'u2', '222222'), pick('o', 'u3', '222222')]);
@@ -62,7 +53,6 @@ const pick = (ownerId, unitId, account) => ({ ownerId, unitId, account, bankName
   check('input: a masked number on a new account is refused', !!M.bank.parseAccountInput({ bankName: 'B', accountNumber: '••••1234' }, true).fields.accountNumber);
 }
 
-/* ---------- test data ---------- */
 let seq = 0;
 const newOwner = async (key, main) => {
   const id = `t-own-${key}-${tag}`;
@@ -80,7 +70,6 @@ const newUnit = async (key, propertyId, ownerId) => {
   await run(env, 'INSERT INTO units (id, property_id, owner_id, unit_number, base_rate, created_at, updated_at) VALUES (?, ?, ?, ?, 0, ?, ?)', id, propertyId, ownerId, key, now, now);
   return id;
 };
-/** A statement with one line per [unitId, sen], and a payout of `payout` sen (default: the lines added up). */
 const newStatement = async (ownerId, lines, { state = 'finalised', payout, withPayout = true } = {}) => {
   const id = `t-stm-${ownerId}`, total = lines.reduce((n, [, sen]) => n + sen, 0);
   await run(env, `INSERT INTO owner_statements (id, owner_id, period_start, period_end, state, net_payout, generated_at, created_at) VALUES (?, ?, '2031-03-01', '2031-03-31', ?, ?, ?, ?)`, id, ownerId, state, payout ?? total, now, now);
@@ -104,7 +93,6 @@ const ownerA = await newOwner('a', MAIN_A), ownerB = await newOwner('b', '500000
 const p1 = await newBuilding('1'), p2 = await newBuilding('2');
 const uA1 = await newUnit('A-01', p1, ownerA), uA2 = await newUnit('A-02', p1, ownerA), uA3 = await newUnit('B-01', p2, ownerA);
 
-/* ---------- owner accounts API ---------- */
 let r = await addAccount(ownerA, { label: 'Tower 1', bankName: 'CIMB', accountNumber: X1, accountHolder: 'Holder A' });
 check('add an account', r.status === 201 && typeof r.json?.id === 'string', r.text);
 const acc1 = r.json?.id;
@@ -152,7 +140,6 @@ check('edit under the wrong owner is 404', r.status === 404, r.text);
 r = await call(M.account, 'PATCH', `/api/owners/${ownerA}/accounts/${acc2}`, { params: { id: ownerA, accountId: acc2 }, body: { label: 'x' }, role: 'housekeeper' });
 check('field staff cannot edit (403)', r.status === 403, r.text);
 
-/* ---------- a unit's "pays to" ---------- */
 r = await setPaysTo(uA1, accB);
 check('a unit cannot pay to another owner\'s account (422)', r.status === 422 && r.json?.error?.code === 'VALIDATION', r.text);
 r = await setPaysTo(uA1, 'no-such-account');
@@ -180,7 +167,6 @@ check('an account in use cannot be deleted (409)', r.status === 409 && r.json?.e
 r = await call(M.account, 'DELETE', `/api/owners/${ownerA}/accounts/${acc1}`, { params: { id: ownerA, accountId: acc1 }, role: 'housekeeper' });
 check('field staff cannot delete (403)', r.status === 403, r.text);
 
-/* ---------- the transfer file ---------- */
 const stmA = await newStatement(ownerA, [[uA1, 30000], [uA2, 20000], [uA3, 10000]]);
 let ex = await exportRows([stmA.payoutId]);
 const byAmount = n => ex.rows.find(x => x.amount === n);
@@ -191,13 +177,11 @@ check('bank name follows the account', byAmount(30000)?.bankName === 'CIMB' && b
 check('the unit with no pointer uses the owner\'s main account', byAmount(10000)?.accountNumber === MAIN_A);
 check('none of them needs a hand check', ex.rows.every(x => x.checkByHand === false && x.note === undefined && x.payouts === 1));
 
-// Two units in one building on the SAME extra account stay one row.
 await setPaysTo(uA2, acc1);
 ex = await exportRows([stmA.payoutId]);
 check('two units in one building on one account are one row', ex.rows.length === 2 && ex.rows.find(x => x.amount === 50000)?.accountNumber === X1, JSON.stringify(ex.rows.map(x => [x.amount, x.units])));
 await setPaysTo(uA2, acc2);
 
-// A payout that cannot be split: the owner has units on another account, so the whole row is flagged.
 const ownerC = await newOwner('c', '7000000007'), pc = await newBuilding('c');
 const uC1 = await newUnit('C-01', pc, ownerC), uC2 = await newUnit('C-02', pc, ownerC);
 const accC = (await addAccount(ownerC, { bankName: 'RHB', accountNumber: '7100000071', accountHolder: 'Holder C' })).json?.id;
@@ -211,7 +195,6 @@ const uD1 = await newUnit('D-01', pd, ownerD);
 const stmD = await newStatement(ownerD, [[uD1, 5000]], { payout: 6000 });
 ex = await exportRows([stmD.payoutId]);
 check('the same fallback for an owner with one account is not flagged', ex.rows.length === 1 && ex.rows[0].checkByHand === false && ex.rows[0].note === undefined, JSON.stringify(ex.rows));
-// A repair bigger than the income of one account's units also falls back, and is flagged.
 const ownerE = await newOwner('e', '7300000073'), pe = await newBuilding('e');
 const uE1 = await newUnit('E-01', pe, ownerE), uE2 = await newUnit('E-02', pe, ownerE);
 const accE = (await addAccount(ownerE, { bankName: 'AmBank', accountNumber: '7400000074', accountHolder: 'Holder E' })).json?.id;
@@ -233,7 +216,6 @@ check("and the statement shows no tail of the new owner's account", !tailsJ.some
 r = await call(M.payoutExport, 'GET', `/api/payouts/export?ids=${stmA.payoutId}`, { role: 'housekeeper' });
 check('field staff cannot export (403)', r.status === 403, r.text);
 
-/* ---------- the bank test when a statement is sent ---------- */
 const ownerF = await newOwner('f', null), pf = await newBuilding('f');
 const uF1 = await newUnit('F-01', pf, ownerF), uF2 = await newUnit('F-02', pf, ownerF);
 const accF = (await addAccount(ownerF, { bankName: 'OCBC', accountNumber: '8100000081', accountHolder: 'Holder F' })).json?.id;
@@ -242,7 +224,6 @@ const stmF1 = await newStatement(ownerF, [[uF1, 7000]], { withPayout: false });
 r = await call(M.send, 'POST', '/api/statements/send', { body: { statementIds: [stmF1.id] } });
 let pay = await one(env, 'SELECT state, bank_last4 FROM payouts WHERE statement_id = ?', stmF1.id);
 check('no main account is fine when every line\'s unit has its own: pending, with that tail', r.status === 200 && pay?.state === 'pending' && pay.bank_last4 === '0081', JSON.stringify(pay) + r.text.slice(0, 200));
-// A second owner with no main account, one unit on an extra and one on none: still "No bank details".
 const ownerG = await newOwner('g', null), pg = await newBuilding('g');
 const uG1 = await newUnit('G-01', pg, ownerG), uG2 = await newUnit('G-02', pg, ownerG);
 const accG = (await addAccount(ownerG, { bankName: 'OCBC', accountNumber: '8200000082', accountHolder: 'Holder G' })).json?.id;
@@ -251,7 +232,6 @@ const stmG = await newStatement(ownerG, [[uG1, 7000], [uG2, 3000]], { withPayout
 await call(M.send, 'POST', '/api/statements/send', { body: { statementIds: [stmG.id] } });
 pay = await one(env, 'SELECT state, failure_reason FROM payouts WHERE statement_id = ?', stmG.id);
 check('no main account and one unit without its own: failed, "No bank details"', pay?.state === 'failed' && /No bank details/.test(pay.failure_reason), JSON.stringify(pay));
-// Same test on POST /api/payouts (a sent statement that has no payout yet).
 const ownerH = await newOwner('h', null), ph = await newBuilding('h');
 const uH1 = await newUnit('H-01', ph, ownerH);
 const accH = (await addAccount(ownerH, { bankName: 'OCBC', accountNumber: '8300000083', accountHolder: 'Holder H' })).json?.id;
@@ -266,7 +246,6 @@ const stmI = await newStatement(ownerI, [[uI1, 2000]], { state: 'sent', withPayo
 r = await call(M.payouts, 'POST', '/api/payouts', { body: { statementIds: [stmI.id] } });
 check('an owner with no account at all is still skipped', r.json?.created === 0 && /No bank details/.test(r.json?.skipped?.[0]?.reason ?? ''), r.text);
 
-/* ---------- statement PDF and owner portal ---------- */
 await run(env, "UPDATE owner_statements SET state = 'paid' WHERE id = ?", stmA.id);
 r = await call(M.pdf, 'GET', `/api/statements/pdf?id=${stmA.id}`);
 check('the statement lists each account tail when units differ, no full number',
@@ -284,19 +263,16 @@ check('portal summary lists the account tails for owner A', r.status === 200 && 
 r = await call(M.summary, 'GET', `/api/owner/summary?ownerId=${ownerD}&period=2031-03`);
 check('portal summary has none for one account', r.status === 200 && r.json?.payout?.accounts?.length === 0, r.text.slice(0, 300));
 
-/* ---------- owner change clears the pointer ---------- */
 r = await call(M.unitPatch, 'PATCH', `/api/units/${uA1}`, { params: { id: uA1 }, body: { ownerId: ownerB } });
 const moved = await one(env, 'SELECT owner_id, bank_account_id FROM units WHERE id = ?', uA1);
 check('moving a unit to another owner clears its account', r.status === 200 && moved?.owner_id === ownerB && moved.bank_account_id === null, r.text + JSON.stringify(moved));
 await call(M.unitPatch, 'PATCH', `/api/units/${uA1}`, { params: { id: uA1 }, body: { ownerId: ownerA } });
 
-/* ---------- delete once nothing points at it ---------- */
 for (const u of [uA2]) await setPaysTo(u, null);
 r = await call(M.account, 'DELETE', `/api/owners/${ownerA}/accounts/${acc2}`, { params: { id: ownerA, accountId: acc2 } });
 check('an account nobody uses can be deleted', r.status === 200 && r.json?.ok === true, r.text);
 check('and it is gone', !(await one(env, 'SELECT 1 AS x FROM owner_bank_accounts WHERE id = ?', acc2)));
 
-/* ---------- import: main account and extras ---------- */
 const Db = { all: (sql, ...a) => all(env, sql, ...a), run: (sql, ...a) => run(env, sql, ...a) };
 const wbUnit = (id, ownerName, account) => ({
   row: 1, workbookId: id, listingName: null, address: null, ownerName, ic: null, bankName: 'Maybank', bankAccount: account, bankHolder: ownerName,
@@ -316,17 +292,14 @@ check('import: a note says how many units got their own account', res.notes.some
 res = await M.impDb.importWorkbookUnits(Db, [wbUnit(`${W}-ODD-01`, wbOwner, '9000000002'), wbUnit(`${W}-ONE-01`, wbOwner, '9000000001'), wbUnit(`${W}-ONE-02`, wbOwner, '9000000001')], now);
 const accounts = await all(env, 'SELECT id FROM owner_bank_accounts WHERE owner_id = ?', wbId);
 check('import: a second run adds no account and changes no pointer', accounts.length === 1 && (await unitOf(`${W}-ODD-01`)).bank_account_id === odd.bank_account_id && res.notes.some(n => /^0 units got/.test(n)), JSON.stringify(res.notes));
-// A pointer a person set is never overwritten.
 const mine = (await addAccount(wbId, { bankName: 'CIMB', accountNumber: '9500000009', accountHolder: 'Mine' })).json?.id;
 await setPaysTo(odd.id, mine);
 await M.impDb.importWorkbookUnits(Db, [wbUnit(`${W}-ODD-01`, wbOwner, '9000000002'), wbUnit(`${W}-ONE-01`, wbOwner, '9000000001'), wbUnit(`${W}-ONE-02`, wbOwner, '9000000001')], now);
 check('import: a pointer set by a person is never overwritten', (await unitOf(`${W}-ODD-01`)).bank_account_id === mine);
-// Choosing "the owner's main account" by hand is a choice too: the next import must not point the unit away again.
 await setPaysTo(odd.id, null);
 await M.impDb.importWorkbookUnits(Db, [wbUnit(`${W}-ODD-01`, wbOwner, '9000000002'), wbUnit(`${W}-ONE-01`, wbOwner, '9000000001'), wbUnit(`${W}-ONE-02`, wbOwner, '9000000001')], now);
 check('import: a person choosing the main account is kept', (await unitOf(`${W}-ODD-01`)).bank_account_id === null);
 
-// An owner typed in by hand keeps the stored main account; units on any other number get an account of their own.
 const kept = await newOwner('kept', '8000000001');
 const keptName = (await one(env, 'SELECT display_name FROM owners WHERE id = ?', kept)).display_name;
 await M.impDb.importWorkbookUnits(Db, [wbUnit(`${W}-KEEP-01`, keptName, '7000000001'), wbUnit(`${W}-KEEP-02`, keptName, '7000000001')], now);

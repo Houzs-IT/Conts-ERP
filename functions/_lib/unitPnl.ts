@@ -20,10 +20,8 @@ const CATEGORY_LABEL: Record<string, string> = {
 };
 const dm = (iso: string) => numericDay(iso.slice(0, 10));
 const CHANNEL: Record<string, string> = { airbnb: 'Airbnb', booking_com: 'Booking.com', agoda: 'Agoda', direct: 'Direct' };
-/** A row's amount, never a negative zero (it would print as "- RM 0.00"). */
 const neg = (n: number) => (n ? -n : 0);
 
-/** A query function that asks each distinct query once per request (a Worker holds at most six connections). */
 export function cachedQuery(env: Env): Query {
   const asked = new Map<string, Promise<any[]>>();
   return ((sql: string, ...args: unknown[]) => {
@@ -33,26 +31,15 @@ export function cachedQuery(env: Env): Query {
   }) as Query;
 }
 
-/**
- * One unit's month in two P&Ls, as the unit record's Financials shows them (owner, 11 Oct 2026, request U4):
- *  - pnl: the owner statement for the month, every line: the reservations, each deduction the statement has (cleaning,
- *    deep cleaning, electricity, water, Wi-Fi, IndahWater, maintenance and other fees, misc) even when nil, the
- *    operator's share, top-up, owner adjustments and the net payout. A GRR unit's statement is the fixed rent.
- *  - companyPnl: The Conts' side. On a GRR or master lease unit it is the full P&L under the fixed rent: every
- *    reservation, every cost on the unit by kind whoever paid it, the rent to the owner and the result.
- * Money rules are ownerStatement.ts's; nothing here computes a statement figure of its own.
- */
 export async function unitMonthPnl(env: Env, q: Query, unitId: string, month: string): Promise<{ pnl?: PnlRow[]; companyPnl?: PnlRow[] }> {
   const from = `${month}-01`, toEx = monthEndExclusive(month);
   const [settings, inputs, example, costs, lateRows] = await Promise.all([
     statementSettings(q),
     loadInputs(q, from, toEx, { unitId }),
     unitExample(q, unitId, month),
-    // Every cost on the unit in the month, whoever paid it, with the cleaning job kind so it classifies as the statement does.
     all<any>(env, `SELECT e.id, e.category, e.charge_to, e.description, e.amount, e.incurred_on, t.kind AS task_kind
       FROM expenses e LEFT JOIN tasks t ON t.id = e.task_id
       WHERE e.unit_id = ? AND e.incurred_on >= ? AND e.incurred_on < ? ORDER BY e.incurred_on`, unitId, from, toEx),
-    // The company's share of late changes to an earlier, locked month that counts this month (part 2b, choice A).
     companyLateFor(env, [unitId], month, month),
   ]);
   const m = computeMonth(month, await withYearToDate(q, inputs, month, settings), settings, 'dated').find(x => x.unitId === unitId) ?? null;
@@ -60,7 +47,6 @@ export async function unitMonthPnl(env: Env, q: Query, unitId: string, month: st
   const channelOf = new Map(inputs.stays.map(st => [st.id, st.channel]));
 
   const grossItems = (lines: typeof m.lines): Item[] => lines.filter(l => l.type === 'gross').map(l => {
-    // The generator writes "<unit> · <guest> · <in> to <out>": the unit is already the page's, so it is left off.
     const s2 = /(?:^|· )([^·]*?) · (\d{4}-\d{2}-\d{2}) to (\d{4}-\d{2}-\d{2})/.exec(l.description);
     const ch = l.reservationId ? CHANNEL[channelOf.get(l.reservationId) ?? ''] ?? null : null;
     const nights = l.quantity != null ? `${l.quantity} ${l.quantity === 1 ? 'night' : 'nights'}` : null;
@@ -80,13 +66,11 @@ export async function unitMonthPnl(env: Env, q: Query, unitId: string, month: st
     : [
       { label: GROSS_TERM[kind], amount: m.gross, type: 'gross',
         items: kind === 'stays' ? orNone(grossItems(m.lines)) : m.managed ? m.lines.filter(isRentLine).map(l => ({ label: rentLineText(l), amount: l.amount })) : undefined },
-      // Every deduction the statement has, nil ones too, so the month reads the same shape every time.
       ...m.deductionGroups.map(g => ({ label: DEDUCTION_WORDS[g.category] ?? g.label, amount: neg(g.amount), type: 'expense',
         items: g.category === 'misc' ? undefined : expenseItems(g.category) })),
       { label: operatorTerm(kind, 100 - (m.ownerPct ?? 0)), amount: neg(m.operatorShare), type: 'fee' },
       ...(m.topUp ? [{ label: 'Minimum Guarantee Top-up', amount: m.topUp, type: 'adjustment' }] : []),
     ];
-  // The owner's credits and charges come off after the split, as on every statement already sent.
   if (m.adjustmentsTotal) pnl.push({ label: m.adjustmentsTotal < 0 ? 'Owner Adjustments (charges), after the split' : 'Owner Adjustments (credits), after the split', amount: m.adjustmentsTotal, type: 'adjustment', items: ownerAdjustments });
   pnl.push({ label: 'Net Payout to Owner', amount: m.netPayout, type: 'net' });
 
@@ -96,7 +80,6 @@ export async function unitMonthPnl(env: Env, q: Query, unitId: string, month: st
   const lateLine: PnlRow[] = late ? [{ label: 'Late changes from locked months', amount: late, type: 'adjustment', items: lateHere!.items }] : [];
   let companyPnl: PnlRow[];
   if (example.company) {
-    // What the unit traded: the same night split of the stays on a share basis with nothing to the owner (unitExample).
     const unit = inputs.units.find(u => u.id === unitId)!;
     const trading = computeMonth(month, { ...inputs, units: [{ ...unit, contract_id: 'trading', revenue_model: 'management', model: 'management', management_fee_pct: 100, minimum_guarantee: 0, contract_misc: 0, unit_misc: 0, history: undefined }] }, settings, 'dated')[0];
     const byKind = new Map<string, Item[]>();
@@ -146,8 +129,6 @@ export async function unitMonthPnl(env: Env, q: Query, unitId: string, month: st
   return { pnl, companyPnl };
 }
 
-/** The owner-paid cleans and repairs charged on a unit in [from, toEx) whose cost is known: what the owner was charged
- *  (the expense) and what the job cost us (jobProfit: its invoices, else the estimate). */
 async function serviceJobs(env: Env, unitId: string, from: string, toEx: string): Promise<{ label: string; day: string; owner: number; internal: number; estimated: boolean; invoiceIds: string[] }[]> {
   const [cleans, repairs] = await Promise.all([
     hasCleanPrices(env).then(ok => !ok ? [] : all<any>(env, `SELECT e.task_id AS job_id, MIN(e.description) AS description, MIN(e.incurred_on) AS incurred_on, SUM(e.amount) AS amount

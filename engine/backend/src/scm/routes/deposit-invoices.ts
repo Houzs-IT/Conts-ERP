@@ -1,16 +1,3 @@
-// ----------------------------------------------------------------------------
-// Deposit invoices — /scm/deposit-invoices (owner 2026-09-12; docs/bugs/0828).
-// The invoices themselves are BORN in acc/deposit-invoices.ts off the payment
-// hook; this router is Finance's window on them: the list, one invoice with
-// its payment, the per-company switch (on/off + start date), the backlog
-// button (issue what the start date left behind), cancel with a reason, and
-// post again for an invoice whose journal was refused at birth.
-//
-// Keys: the PV family, like the notes and receipts beside it — the switch,
-// the backlog and a re-post on `scm.payment_voucher.post`; cancel on
-// `.cancel`; reading needs the finance area alone.
-// ----------------------------------------------------------------------------
-
 import { Hono } from 'hono';
 import type { Context } from 'hono';
 import type { Env, Variables } from '../env';
@@ -57,10 +44,6 @@ export const listDepositInvoicesHandler = async (c: Ctx): Promise<Response> => {
   return c.json({ rows: numbered.rows });
 };
 
-/** The number of the credit note that closed each invoice (docs/bugs/0831),
-    read once for the page — the row carries only the id — and what a refund
-    took off each, note by note, with the voucher that paid it
-    (docs/bugs/0860). */
 async function withNoteNumbers(c: Ctx, rows: Row[]): Promise<{ rows: Row[] } | { resp: Response }> {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return { resp: c.json(co.refusal, 409) };
@@ -91,7 +74,6 @@ async function withNoteNumbers(c: Ctx, rows: Row[]): Promise<{ rows: Row[] } | {
         refund_notes: (refunded.notes.get(di) ?? []).map((n) => ({
           note_number: n.noteNumber, total_sen: n.totalSen, status: n.status, note_date: n.noteDate,
           pv_number: n.refundPvId ? (pvNumberOf.get(n.refundPvId) ?? null) : null,
-          /* A conversion's note (docs/bugs/0927): the money moved to another order. */
           converted_payment_id: n.convertedPaymentId,
         })),
       };
@@ -115,16 +97,9 @@ export const depositInvoiceDetailHandler = async (c: Ctx): Promise<Response> => 
   return c.json({ invoice: numbered.rows[0], payment: (payment as Row | null) ?? null });
 };
 
-/** At most this many invoices per print request — a page of the list, ticked. */
 export const MAX_SHEETS = 200;
 const ORDER_SHEET_COLS = 'doc_no, ship_to_address, address1, address2, address3, address4, postcode, city, customer_state, phone, email, local_total_sen, branding';
 
-/** GET /sheets?ids=a,b — what the printed invoice needs beyond its row (ported
-    from Houzs, where the A4 Sales Invoice layout replaced the A5 slip): the
-    order's customer address, phone, e-mail and brand, the order's total, and
-    what had been received on it up to and including this deposit (paid_at,
-    then entry order) — so a reprint next month reads as the day it was
-    issued. Sheets come back in the order asked, for one invoice or a batch. */
 export const depositInvoiceSheetsHandler = async (c: Ctx): Promise<Response> => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
@@ -151,7 +126,6 @@ export const depositInvoiceSheetsHandler = async (c: Ctx): Promise<Response> => 
 
   const orderOf = new Map(orders.data.map((o) => [String(o.doc_no), o]));
   const payOf = new Map(pays.data.map((p) => [String(p.id), p]));
-  /* A payment's place on its order: its day, then when it was keyed, then its id. */
   const place = (p: Row): string => `${String(p.paid_at ?? '').slice(0, 10)}|${String(p.created_at ?? '')}|${String(p.id)}`;
   const byId = new Map(numbered.rows.map((r) => [String(r.id), r]));
   const sheets = ids.flatMap((id) => {
@@ -177,9 +151,6 @@ export const depositInvoiceSheetsHandler = async (c: Ctx): Promise<Response> => 
   return c.json({ sheets });
 };
 
-/** The switch, how many payments since the start still have no deposit
-    invoice, and how many delivered orders still have no final invoice
-    (docs/bugs/0832 — the switch turned on after those deliveries). */
 export const depositInvoiceSettingsHandler = async (c: Ctx): Promise<Response> => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
@@ -193,10 +164,6 @@ export const depositInvoiceSettingsHandler = async (c: Ctx): Promise<Response> =
   return c.json({ settings: st.settings, missingCount: missing.payments.length, deliveredUninvoicedCount: delivered.orders.length });
 };
 
-/** Invoice every delivered order that has no final invoice yet — each dated
-    the day its goods left — so the deposit invoices on them close (the
-    revenue posting raises the credit notes). Owner 2026-09-12: 已送货的根据
-    程序走. The switch must be on; the per-order gate says so. */
 export const invoiceDeliveredOrdersHandler = async (c: Ctx): Promise<Response> => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
@@ -246,14 +213,11 @@ export const cancelDepositInvoiceHandler = async (c: Ctx): Promise<Response> => 
   const reason = String(body.reason ?? '').trim();
   if (!reason) return c.json({ error: 'reason_required', message: 'Say why this deposit invoice is cancelled — it stays on file with the reason.' }, 400);
   const r = await cancelDepositInvoice(c.get('supabase'), { companyId: co.companyId, id: found.di.id, reason, actor: who(c) });
-  /* A credit note stands against it: the invoice stays (the closed-DI guard, owner 2026-09-21). */
   if (!r.ok && r.status === 'noted') return c.json({ error: 'invoice_noted', reason: r.reason }, 409);
   if (!r.ok) return c.json({ error: 'cancel_failed', reason: r.reason }, r.status === 'not_found' ? 404 : 500);
   return c.json({ ok: true, status: r.status, contraJeNo: r.status === 'cancelled' ? r.contraJeNo : null });
 };
 
-/** Post again an invoice whose journal was refused at birth (the page shows
-    it with no journal number). An already-posted invoice echoes. */
 export const postDepositInvoiceHandler = async (c: Ctx): Promise<Response> => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
@@ -277,7 +241,6 @@ depositInvoices.get('/settings', depositInvoiceSettingsHandler);
 depositInvoices.post('/settings', saveDepositInvoiceSettingsHandler);
 depositInvoices.post('/issue-missing', issueMissingDepositInvoicesHandler);
 depositInvoices.post('/invoice-delivered', invoiceDeliveredOrdersHandler);
-/* Before '/:id', or 'sheets' reads as an invoice id. */
 depositInvoices.get('/sheets', depositInvoiceSheetsHandler);
 depositInvoices.get('/:id', depositInvoiceDetailHandler);
 depositInvoices.post('/:id/cancel', cancelDepositInvoiceHandler);

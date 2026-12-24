@@ -18,17 +18,11 @@ type Message = { from?: string; to: string[]; cc?: string[]; bcc?: string[]; sub
 type Approval = {
   id: string; kind: string; status: 'waiting' | 'expired' | 'approved' | 'rejected' | 'failed' | 'running';
   action: string; actionId: string | null; target: string; request: string;
-  /** An email, invitation or reply, field by field (never a free-text summary: independent review of 4ec5f9a7). */
   message: Message | null; outside: string[];
-  /** A change: one row per field, as it is now and as it would be. */
   fields: { field: string; now: unknown; after: unknown }[] | null; list: unknown[] | null;
-  /** Whether this takes a row away, judged by the route (an archive or a cancel does too, not only a DELETE). */
   removes: boolean;
-  /** A removal: what it takes away, and whether it can be found again in the ERP afterwards. */
   removal: { takes: string; permanent: boolean; afterwards: string } | null;
-  /** A password, PIN or door code you type here. The AI never sent one, and Approve waits for it. */
   needsSecret: { kind: string; label: string; min: number; optional?: true } | null;
-  /** Some text carries a hidden or control character: shown, never approvable. */
   unsafe: boolean; app: string;
   proposedAt: string; sentAt: string; expiresAt: string; decidedAt: string | null; result: string | null;
 };
@@ -40,10 +34,8 @@ const STATUS: Record<Approval['status'], string> = {
   failed: 'Approved, but the ERP refused it', running: 'Running',
 };
 
-/** The rules the button follows, shared with src/lib/aiApprovalRules.ts so they are tested as themselves. */
 export { secretNotReady, bulkApprovable };
 
-/** A value as plain preformatted text in its own bordered box: its line breaks are its own, never a new label. */
 function Val({ v, label }: { v: unknown; label: string }) {
   return (
     <pre aria-label={label} className="m-0 min-w-0 whitespace-pre-wrap break-words font-mono text-[12px] leading-5 text-ink rounded-control border border-solid border-line bg-page px-2 py-1">{show(v)}</pre>
@@ -114,7 +106,6 @@ function Details({ a }: { a: Approval }) {
   );
 }
 
-/** `showEmpty`: always shown, with an empty line (management's page shows its four sections in a fixed order). */
 export function AiApprovals({ showEmpty = false }: { showEmpty?: boolean } = {}) {
   const toast = useToast();
   const [rows, setRows] = useState<Approval[] | null>(null);
@@ -139,7 +130,7 @@ export function AiApprovals({ showEmpty = false }: { showEmpty?: boolean } = {})
   }, [rows]);
 
   const decide = useCallback(async (a: Approval, decision: 'approve' | 'reject') => {
-    if (busy) return; // one click at a time; the server claims it once as well
+    if (busy) return;
     const secret = typed[a.id] ?? '';
     if (decision === 'approve' && secretNotReady(a.needsSecret, secret)) return;
     setBusy(a.id);
@@ -151,7 +142,6 @@ export function AiApprovals({ showEmpty = false }: { showEmpty?: boolean } = {})
     } catch (e) {
       toast({ tone: 'critical', title: decision === 'approve' ? 'Not done' : 'Not rejected', body: errorMessage(e) });
     } finally {
-      // The typed password, PIN or code is dropped as soon as the click is over, whatever the outcome.
       setTyped(t => { const { [a.id]: _gone, ...rest } = t; return rest; });
       setBusy(null);
       setTick(t => t + 1);

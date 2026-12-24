@@ -1,25 +1,3 @@
-// ----------------------------------------------------------------------------
-// DeliveryPlanningBoard — the shared Delivery Planning grid.
-//
-// The whole board body — the CONFIG-DRIVEN region chip row, the optional 4
-// state-tab rail, the compact bulk-edit bar (multiselect), the inline Excel-
-// style cell editors (Status / Sched. Date / Driver / Lorry), the SO line-item
-// drill-down, and the DataGrid with its full HC column set — extracted verbatim
-// from DeliveryPlanning.tsx so it can be reused UNCHANGED in two places:
-//
-//   1. DeliveryPlanning.tsx  — the full board: all 4 state tabs, every bulk
-//      action (Transfer to Delivery Order, Schedule), region chips, expand, multiselect.
-//   2. Trips.tsx "To schedule" panel — the SAME board LOCKED to
-//      state=PENDING_SCHEDULE (no state-tab row), still with the full column
-//      set, region chips, expandable line-item detail and multiselect wired to
-//      the Phase-2 ScheduleTripDrawer.
-//
-// The page owns the data fetch (so the region param stays server-side via
-// useDeliveryPlanning), the selection Set, and any drawers/modals; the board
-// renders and edits. No new endpoint, hook, or state derivation is introduced —
-// it reuses useScheduleDelivery / useDeliveryPlanningLines exactly as before.
-// ----------------------------------------------------------------------------
-
 import { useMemo, useState, useEffect, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { useUpdateTrip } from '../lib/trips-queries';
@@ -60,8 +38,6 @@ import { SearchCombo } from "./SearchCombo";
 import { crewComboOptions, crewComboValue, latestDoId, KEEP_CURRENT } from "../lib/dispatch-cell";
 import { useDeliveryRowMarks, rowMarkTint, useBulkSetRowMark, useBulkClearRowMark, ROW_MARK_PALETTE } from "../lib/delivery-row-mark";
 
-/* HC "Remark 4" delivery sub-status → a small pill class (reuse the cream
-   palette; unknown/blank → muted). Default-shown column. */
 const SUBSTATUS_TONE: Record<string, string> = {
   'Pending Pickup': 'var(--badge-substatus-pending-pickup-fg, #6a6f63)',
   'Done Shipout': 'var(--badge-substatus-done-shipout-fg, #2f5d4f)',
@@ -83,14 +59,8 @@ function SubstatusPill({ value }: { value: string | null }) {
     }}>{value}</span>
   );
 }
-/* A datetime-or-dash cell (TIMESTAMPTZ columns). */
 const dtOrDash = (iso: string | null): string => (iso ? fmtDateTime(iso) : '—');
 
-/* POD (proof of delivery) cell. SO rows only. A real driver POD left a photo or
-   a GPS fix (has_pod) → a green "POD" chip linking to the DO detail where the
-   signature/photo/GPS are shown. A DELIVERED order with no evidence (office
-   advance / QR scan) → an amber "No POD" chip (the thing dispatchers chase).
-   Not-yet-delivered rows render a muted dash. */
 function PodCell({ o }: { o: PlanningOrder }) {
   if (o.row_type !== 'so') return <NotApplicable />;
   if (o.has_pod) {
@@ -116,8 +86,6 @@ function PodCell({ o }: { o: PlanningOrder }) {
   return <NotApplicable />;
 }
 
-/* Company badge for the SHARED cross-company queue — a small code chip
-   (HOUZS / 2990). null (e.g. ASSR rows / unresolved) renders a muted dash. */
 function CompanyBadge({ code }: { code: string | null }) {
   if (!code) return <span style={{ color: '#767b6e' }}>—</span>;
   return (
@@ -130,34 +98,18 @@ function CompanyBadge({ code }: { code: string | null }) {
   );
 }
 
-/* ── Row-type helpers (SO delivery vs ASSR service-case job) ───────────────────
-   The board mixes SO-delivery rows (the original) with Service-Case (ASSR)
-   rows added by the backend. `isAssr` gates every ASSR-specific behaviour;
-   `rowIdOf` is the stable DataGrid key (prefixed so SO doc_nos and ASSR case ids
-   never collide). */
 export const isAssr = (o: PlanningOrder): boolean => o.row_type === 'assr';
-/* DP-Order rows (manual setup / dismantle / supplier-pickup jobs). */
 export const isDp = (o: PlanningOrder): boolean => o.row_type === 'dp';
 export const isProject = (o: PlanningOrder): boolean => o.row_type === 'project';
-/* A friendly label for a DP job type — resolved from the SHARED canonical map
-   (dpJobTypeLabel) so the board's Type chip and the New-DP-Order dropdown always
-   read the same wording. Empty job_type falls back to a generic 'DP job'. */
 export const dpLabel = (o: PlanningOrder): string =>
   o.dp_job_type ? dpJobTypeLabel(o.dp_job_type) : 'DP job';
-/* ASSR key includes job_kind — a case with BOTH a customer-pickup and a
-   delivery date emits TWO rows sharing one assr_id, so the key must carry the
-   leg to stay unique (the backend's so_doc_no is already `<assrNo>#<jobKind>`). */
 export const rowIdOf = (o: PlanningOrder): string =>
   isDp(o)
-    ? `dp:${o.so_doc_no}` // distinct prefix → excluded from the SO-only bulk actions (which filter `so:`)
+    ? `dp:${o.so_doc_no}`
     : isAssr(o)
       ? `assr:${o.assr_id ?? o.ref ?? ''}:${o.job_kind ?? ''}`
       : `so:${o.so_doc_no}`;
 
-/* The Type column's chip. SO rows read a neutral "SO delivery"; ASSR rows read
-   their job kind — amber "Cust. pickup" for a pickup, green "Delivery" for a
-   delivery. Same inline-pill shape the SO drill-down's CategoryPill / the
-   SubstatusPill use, so it reads consistently across the board. */
 function TypeChip({ order }: { order: PlanningOrder }) {
   let label = 'SO delivery';
   let tone = 'var(--badge-type-so-fg, #6a6f63)';
@@ -167,14 +119,10 @@ function TypeChip({ order }: { order: PlanningOrder }) {
     tone = 'var(--badge-type-dp-fg, #8a2f66)';
     bg = 'var(--badge-type-dp-bg, rgba(166, 50, 107, 0.12))';
   } else if (isProject(order)) {
-    // PMS project setup/dismantle — reuse the SETUP/DISMANTLE label, distinct tone.
     label = dpLabel(order);
     tone = 'var(--badge-type-project-fg, #1f5e73)';
     bg = 'var(--badge-type-project-bg, rgba(31, 94, 115, 0.12))';
   } else if (isAssr(order)) {
-    // The three ASSR legs keep their own tones; the WORDS come from the shared
-    // map so the chip, the search index and the export cannot drift (they did,
-    // four ways, before the 2026-08-03 rename).
     label = assrJobKindLabel(order.job_kind);
     if (order.job_kind === 'customer_pickup') {
       tone = 'var(--badge-type-pickup-fg, #0c3f39)';
@@ -201,15 +149,8 @@ function TypeChip({ order }: { order: PlanningOrder }) {
   );
 }
 
-/* A muted em-dash cell — the shared "not applicable" render for columns that
-   don't apply to an ASSR row (stock, driver, lorry). */
 const NotApplicable = () => <span style={{ color: '#767b6e' }}>—</span>;
 
-/* ── SO-list type ramp (owner 2026-08-19: "要和 sales order design 设计,字体,
-   颜色一样") — the three cell voices the DataTable lists speak, mirrored here:
-   doc numbers = Plex Mono 12.5 semibold ink (`font-docno`), primary names =
-   13 semibold ink, detail text = 12.5 ink-secondary. Hexes written out for the
-   usual vendor-cascade reason (several --c-* tokens resolve differently here). */
 const DOCNO_STYLE: CSSProperties = {
   fontFamily: "'IBM Plex Mono', ui-monospace, 'SFMono-Regular', Consolas, monospace",
   fontSize: 12.5, fontWeight: 600, color: '#11140f',
@@ -220,17 +161,8 @@ const detail = (v: ReactNode) => (
   <span style={{ fontSize: 12.5, color: '#414539', fontVariantNumeric: 'tabular-nums' }}>{v}</span>
 );
 
-/* Region chips — CONFIG-DRIVEN buckets (migration 0053) classified by customer
-   STATE. The bucket list comes from the API's `regions` master (owner-
-   maintained in Delivery Regions), with an "All" tab prepended. SG is visually
-   distinct (dashed teal chip — cross-border, no MY warehouse); that styling keys
-   off the region CODE === 'SG', not a hardcoded position. The chip's key is sent
-   verbatim as ?region= to the API, which buckets every order by customer state. */
 export type RegionTab = { key: string; label: string; sg?: boolean };
 
-/* Build the region chip list from the API `regions` master (+ "All" prepended).
-   Falls back to the five geographic defaults until the API returns the list.
-   Shared by both the board host pages so the chips are identical. */
 export function regionTabsFrom(
   regions?: Array<{ key: string; label: string }>,
 ): RegionTab[] {
@@ -245,27 +177,10 @@ export function regionTabsFrom(
   ];
 }
 
-/* The 4 state tabs (the top row). */
 const STATE_TABS = DELIVERY_STATES;
 
-/* ── Inline (Excel-style) cell editors ────────────────────────────────────────
-   Each cell IS the control (no drill-in). All of them stopPropagation on click /
-   double-click so editing a cell never selects the row or triggers the row's
-   double-click → open-SO navigation. Every change persists immediately through
-   useScheduleDelivery (shared `sched` mutation, optimistic + invalidate).
-
-   Manual-override semantics (owner rule): the Status cell writes deliveryState —
-   the backend treats this as the override that WINS over the derived state, so a
-   coordinator can force e.g. an OVERDUE SO into PENDING_SCHEDULE. The real stock
-   readiness stays visible in its own Stock column (never hidden by the override).
-
-   SO rows write type:'so', id: so_doc_no — matching the amended_delivery_date /
-   delivery_state override path on mfg_sales_orders. ASSR (service-case) rows are
-   date-only for now: the Sched. Date cell writes type:'assr' (+ jobKind); their
-   Status / Driver / Lorry cells are read-only / non-applicable (not wired yet). */
 type SchedMutation = ReturnType<typeof useScheduleDelivery>;
 
-/* Small shared wrapper so clicks inside an editor stay in the editor. */
 const stopRow = {
   onClick: (e: ReactMouseEvent) => e.stopPropagation(),
   onDoubleClick: (e: ReactMouseEvent) => e.stopPropagation(),
@@ -273,11 +188,6 @@ const stopRow = {
 
 type UpdateFieldsMutation = ReturnType<typeof useUpdateDeliveryFields>;
 
-/* The "Delivery Status" column's inline editor — the customer-message follow-up
-   workflow status (owner 2026-09-22), one of the 23 MESSAGE_STATUSES or blank.
-   SO rows only; ASSR / DP / project rows show a dash (this is a customer-
-   conversation field, not a fleet-job one). Writes delivery_message_status
-   through useUpdateDeliveryFields; the blank option clears it. */
 function MessageStatusEditCell({ order, updateFields }: { order: PlanningOrder; updateFields: UpdateFieldsMutation }) {
   if (isAssr(order) || isDp(order) || isProject(order)) {
     return <NotApplicable />;
@@ -296,7 +206,6 @@ function MessageStatusEditCell({ order, updateFields }: { order: PlanningOrder; 
       }}
     >
       <option value="">—</option>
-      {/* Keep an off-list current value selectable (robustness). */}
       {order.delivery_message_status
         && !(MESSAGE_STATUSES as readonly string[]).includes(order.delivery_message_status)
         ? <option value={order.delivery_message_status}>{order.delivery_message_status}</option>
@@ -308,16 +217,9 @@ function MessageStatusEditCell({ order, updateFields }: { order: PlanningOrder; 
   );
 }
 
-/* Delivery Date inline editor (owner 2026-09-25: 填写日期也能选日期) — the board's
-   "Delivery Date" column is editable in place again, both by typing dd/mm/yyyy and
-   by the calendar picker (the shared DateField does both). SO rows write
-   amended_delivery_date via useScheduleDelivery, committing on BLUR so a half-typed
-   year (31/03/20 → 31/03/2026) is never saved on the way. ASSR / DP / project rows
-   keep their own scheduling entry (drawer / DP Order / read-only mirror). */
 function DeliveryDateEditCell({ order, sched }: { order: PlanningOrder; sched: SchedMutation }) {
   const current = (order.amended_delivery_date ?? '').slice(0, 10);
   const [val, setVal] = useState(current);
-  // Follow the row when its date changes underneath (optimistic save, poll).
   useEffect(() => { setVal(current); }, [current]);
   if (isAssr(order) || isDp(order) || isProject(order)) {
     return detail(fmtDateOrDash(order.amended_delivery_date));
@@ -339,8 +241,6 @@ function DeliveryDateEditCell({ order, sched }: { order: PlanningOrder; sched: S
   );
 }
 
-/* Amend Reason inline editor (owner 2026-09-22) — pick a preset reason or keep a
-   free-text one. SO rows only; writes amend_reason via useUpdateDeliveryFields. */
 function AmendReasonEditCell({ order, updateFields }: { order: PlanningOrder; updateFields: UpdateFieldsMutation }) {
   if (isAssr(order) || (isDp(order) && !order.trip_id) || isProject(order)) return <NotApplicable />;
   const current = order.amend_reason ?? '';
@@ -368,8 +268,6 @@ function AmendReasonEditCell({ order, updateFields }: { order: PlanningOrder; up
   );
 }
 
-/* A plain inline text editor for a free-text SO field (owner 2026-09-22:
-   Disposal Request, Remarks). SO rows only; commits on blur / Enter. */
 function TextEditCell({ order, value, onCommit, placeholder }: {
   order: PlanningOrder; value: string | null; onCommit: (next: string | null) => void; placeholder?: string;
 }) {
@@ -386,28 +284,11 @@ function TextEditCell({ order, value, onCommit, placeholder }: {
   );
 }
 
-/* The inline schedule-date cell lived here until the owner's 2026-08-04 column
-   pass removed its column ("删列但保留排期"). Scheduling did NOT go with it: an
-   SO row opens ScheduleTripDrawer from its row menu (date + driver + lorry +
-   trip), a service case opens SetJobDateDrawer, which makes the same
-   type:'assr' + jobKind call this cell used to make. Either way the write still
-   lands on the SO's amended_delivery_date — the customer's ORIGINAL
-   customer_delivery_date is never overwritten. */
-
-/* Write ONE crew seat on the row's latest DO (owner 2026-09-26). Returns false
-   when the order has no DO yet — crew lives on delivery_order_crew, so there is
-   nothing to write and the caller reverts its picker and prompts to open a DO. */
 type CrewSeatWrite = (order: PlanningOrder, seat: {
   driver1Id?: string | null; driver2Id?: string | null;
   helper1Id?: string | null; helper2Id?: string | null; lorryId?: string | null;
 }) => boolean;
 
-/* Driver — a type-to-search picker (owner 2026-09-26: 可以输入搜索). SO rows write
-   the DO crew (delivery_order_crew) via useAssignDoCrew, which snapshots the
-   driver's IC + contact from the master so the neighbouring Driver IC / Driver
-   Contact columns fill in on the refetch. ASSR legs keep the trip-crew write
-   (type:'assr') so the leg still consumes fleet capacity. DP → n/a; project →
-   read-only mirror (edit in Projects). */
 function DriverPickCell({ order, drivers, sched, writeSeat, pending }: {
   order: PlanningOrder; drivers: DriverRow[]; sched: SchedMutation; writeSeat: CrewSeatWrite; pending: boolean;
 }) {
@@ -427,7 +308,7 @@ function DriverPickCell({ order, drivers, sched, writeSeat, pending }: {
         value={val}
         disabled={pending}
         onChange={(picked) => {
-          if (picked === KEEP_CURRENT) return;   // re-picking the off-list current = no-op
+          if (picked === KEEP_CURRENT) return;
           const driverId = picked || null;
           if (assrLeg) {
             setVal(picked);
@@ -442,7 +323,6 @@ function DriverPickCell({ order, drivers, sched, writeSeat, pending }: {
   );
 }
 
-/* Lorry Plate — same picker; SO writes the DO crew lorry, ASSR the trip lorry. */
 function LorryPickCell({ order, lorries, sched, writeSeat, pending }: {
   order: PlanningOrder; lorries: LorryRow[]; sched: SchedMutation; writeSeat: CrewSeatWrite; pending: boolean;
 }) {
@@ -477,9 +357,6 @@ function LorryPickCell({ order, lorries, sched, writeSeat, pending }: {
   );
 }
 
-/* Helper 1 / Helper 2 — a type-to-search picker that writes the DO crew helper
-   seat (owner 2026-09-26). SO rows only: helpers live on delivery_order_crew, so
-   ASSR / DP / project rows have no seat to write. */
 function HelperPickCell({ order, helpers, writeSeat, pending, slot }: {
   order: PlanningOrder; helpers: HelperRow[]; writeSeat: CrewSeatWrite; pending: boolean; slot: 1 | 2;
 }) {
@@ -513,27 +390,8 @@ function HelperPickCell({ order, helpers, writeSeat, pending, slot }: {
 const liveBalance = (o: PlanningOrder): number =>
   typeof o.balance_sen_live === 'number' ? o.balance_sen_live : o.balance_sen;
 
-/* The days_left cell renderer lived here until the owner's 2026-08-04 column
-   pass removed that column. It is gone rather than left dangling — the Overdue
-   state tab and the delivery_state derivation already act on the same number,
-   so nothing lost the signal, only the column. The API still sends days_left. */
-
-/* ── SO line-item drill-down (parity with the Sales Order list) ───────────────
-   Each planning row expands (▼ caret on the left, added by DataGrid's
-   `expandable` API) to show that SO's line items — same four columns the SO list
-   drill-down shows: Group · Item Code · Description · Description 2.
-
-   Items are fetched from the SHARED cross-company endpoint
-   `useDeliveryPlanningLines(docNo)` (GET /delivery-planning/:docNo/lines), scoped
-   to the caller's ALLOWED companies — lazy-fetched per row on expand and
-   TanStack-cached by doc_no, so re-expanding the same SO is instant. This
-   deliberately does NOT reuse the per-company SO detail hook: that scopes to the
-   ACTIVE company and 404s a cross-company (e.g. 2990) row on the shared board.
-   The planning row already carries `so_doc_no`, which keys the fetch. */
 type DrillItem = {
   id: string;
-  /* snake_case off the SO detail REST response (see SoItem in
-     MfgSalesOrdersList) — the API never transforms these. */
   item_code: string | null;
   item_group: string | null;
   description: string | null;
@@ -541,8 +399,6 @@ type DrillItem = {
   cancelled: boolean | null;
 };
 
-/* Inline category pill — same shape + shared `badgeFor` palette as the SO list
-   drill-down's CategoryPill so the colours stay in lockstep across both pages. */
 const CategoryPill = ({ group }: { group: string | null | undefined }) => {
   const spec = badgeFor(group);
   return (
@@ -559,9 +415,6 @@ const CategoryPill = ({ group }: { group: string | null | undefined }) => {
   );
 };
 
-/* Four drill-down columns — Group · Item Code · Description · Description 2.
-   Matches the SO list's accessors/markup verbatim. Shared layout key so the
-   operator's column prefs persist across every SO they expand. */
 const DRILLDOWN_COLUMNS: GridColumn<DrillItem>[] = [
   {
     key: 'group', label: 'Group', width: 90, groupable: true,
@@ -617,8 +470,6 @@ const PlanningExpandedLines = ({ docNo }: { docNo: string }) => {
     );
   }
   const allItems = (q.data ?? []) as DrillItem[];
-  /* Filter cancelled lines client-side — the lines endpoint returns them too
-     (matches the SO list drill-down). */
   const items = allItems.filter((it) => !it.cancelled);
 
   if (items.length === 0) {
@@ -646,17 +497,14 @@ const PlanningExpandedLines = ({ docNo }: { docNo: string }) => {
   );
 };
 
-/* Row-context-menu item shape (mirrors DataGrid's contextMenu return). */
 type ContextMenuItems = GridContextMenuItem[];
 
 export type DeliveryBoardStateTabs = {
-  activeState: string;               // 'ALL' | DeliveryState
+  activeState: string;
   onStateChange: (state: string) => void;
 };
 
 export type DeliveryPlanningBoardProps = {
-  /* Data — the page owns the useDeliveryPlanning fetch so the region stays a
-     SERVER-SIDE filter (region is part of the query key). */
   orders: PlanningOrder[];
   counts: Record<string, number>;
   regionTabs: RegionTab[];
@@ -665,79 +513,39 @@ export type DeliveryPlanningBoardProps = {
   isLoading?: boolean;
   error?: unknown;
 
-  /* The 4 state tabs. Present → the top state-tab rail renders and the board
-     client-filters `orders` by the active tab (the full DeliveryPlanning board).
-     Omitted → no state-tab row, `orders` shown as-is (the Trips "To schedule"
-     panel, whose fetch is already LOCKED to state=PENDING_SCHEDULE). */
   stateTabs?: DeliveryBoardStateTabs;
 
-  /* Selection — owned by the page (its drawers read the selected orders). */
   selectedKeys: Set<string>;
   onToggle: (key: string) => void;
   onToggleAll: (keys: string[], allSelected: boolean) => void;
   onClearSelection: () => void;
 
-  /* Shared write path + option lists + the Message column data. */
   sched: SchedMutation;
   drivers: DriverRow[];
   lorries: LorryRow[];
   msgStatuses?: Record<string, { success: boolean; http_code: number | null; created_at: string }>;
 
-  /* Extra buttons rendered at the right of the bulk bar (Transfer to Delivery Order,
-     Schedule, …). The page injects them since they open page-owned drawers. */
   bulkExtras?: ReactNode;
 
-  /* Row interactions (page-specific side effects). */
   onRowDoubleClick?: (order: PlanningOrder) => void;
   contextMenu?: (order: PlanningOrder) => ContextMenuItems;
 
-  /* ── Option B side map (owner 2026-08-08) ─────────────────────────────────
-     Single-click row hook (board row → map pin linkage; fires alongside the
-     grid's own select/multi-select, changing nothing existing). */
   onRowClick?: (order: PlanningOrder) => void;
-  /* Map pin → board row: bump nonce with a rowIdOf key (`so:<docNo>`) to
-     scroll + highlight that row. Forwarded to the DataGrid. */
   scrollToRow?: { key: string; nonce: number } | null;
-  /* While the side map is OPEN the board narrows to these column KEYS — a
-     RENDER-TIME overlay over the DataGrid's hidden set. The user's own saved
-     column prefs are never written; pass null/undefined (map closed) and the
-     full set returns exactly as the user left it. */
   visibleColumnsOverride?: readonly string[] | null;
-  /* Explicit column-visibility choice made by the user (Columns drawer, header
-     context menu, saved layout) — forwarded from the DataGrid so the map pages
-     can switch their compact-columns overlay OFF the moment the user picks
-     columns by hand (the narrowing is a default, never a lock). */
   onUserAdjustColumns?: () => void;
 
   storageKey?: string;
   exportName?: string;
   searchPlaceholder?: string;
   emptyMessage?: string;
-  /* Code-shipped, read-only layout presets for the Columns picker — passed only
-     by the full Delivery Planning board (the date/time/crew sub-pages have their
-     own storage keys and narrower views). */
   layoutPresets?: LayoutSeed[];
-  /* First-page row cap (owner 2026-09-26): the full board renders this many rows
-     with a "Load more" for the rest; passed only by the main Delivery Planning
-     page. Omitted on the sub-pages (they render their whole, narrower queue). */
   initialRowLimit?: number;
-  /* Drag-to-reorder the board rows (owner 2026-09-26): called with the new order
-     of the displayed rows. Passed only by the main Delivery Planning page, whose
-     `defaultSort` reads the same persisted order back. */
   onRowReorder?: (orderedKeys: string[]) => void;
 
-  /* Default ordering while NO column sort is active — forwarded to the
-     DataGrid. The two arrangement queues pass arrangementQueueCompare
-     (lib/arrangement-sort.ts: delivery date OLDEST first, then state, then
-     postcode — owner 2026-08-07 "跟着 delivery date、state、postcode 去排").
-     A clicked header still overrides as always. Omitted (the main Delivery
-     Planning board), the rows render in the server's order exactly as before. */
   defaultSort?: (a: PlanningOrder, b: PlanningOrder) => number;
 };
 
-/* Selection keys are prefixed (`so:<docNo>` / `assr:<id>` / `dp:<id>`). The bulk
-   actions are SO-only, so pull the SO doc_nos out of the selection. Exported so
-   host pages resolve the same selected orders for their drawers. */
 export const soDocNosFromSelection = (selectedKeys: Set<string>): string[] =>
   [...selectedKeys].filter((k) => k.startsWith('so:')).map((k) => k.slice(3));
 
@@ -776,23 +584,12 @@ export function DeliveryPlanningBoard({
 }: DeliveryPlanningBoardProps) {
   const askConfirm = useConfirm();
   const notify = useNotify();
-  /* Salesperson column — agent text / salesperson_id resolved against the staff
-     roster, same helper as the SO list (never renders a raw UUID). */
   const { nameOf: salespersonNameOf } = useStaffLookup();
-  /* Writes the customer-message workflow status (delivery_message_status) from
-     the "Delivery Status" column's inline select (owner 2026-09-22). */
   const updateFields = useUpdateDeliveryFields();
-  /* Crew (driver / lorry / helper) inline pickers write the DO crew snapshot —
-     the store the board reads and the one that captures the driver's IC/contact.
-     Helpers are fetched here (like updateFields) rather than threaded as a prop. */
   const assignCrew = useAssignDoCrew();
   const updateTrip = useUpdateTrip();
   const helpers = useHelpers().data ?? [];
-  /* One inline pick → one seat on the row's latest DO; the backend keeps the
-     other seats. No DO yet → nothing to write, so say so and leave the picker. */
   const writeCrewSeat: CrewSeatWrite = (order, seat) => {
-    /* A DP job has no DO: its crew IS its run's crew (the server copies it to
-       the run's DOs, and the driver's phone follows the run). */
     if (isDp(order) && order.trip_id) {
       updateTrip.mutate({ id: order.trip_id, ...(seat.driver1Id !== undefined ? { driverId: seat.driver1Id } : {}),
         ...(seat.helper1Id !== undefined ? { helper1Id: seat.helper1Id } : {}), ...(seat.helper2Id !== undefined ? { helper2Id: seat.helper2Id } : {}) });
@@ -807,22 +604,14 @@ export function DeliveryPlanningBoard({
     return true;
   };
   const crewPending = assignCrew.isPending || sched.isPending || updateTrip.isPending;
-  /* Manual colour marks (owner 2026-09-26): a Map<rowKey, colour token>, painted
-     from the row context menu on the main page and tinted onto the row below. */
   const rowMarks = useDeliveryRowMarks().data;
   const bulkSetMark = useBulkSetRowMark();
   const bulkClearMark = useBulkClearRowMark();
   const markBusy = bulkSetMark.isPending || bulkClearMark.isPending;
 
-  /* EM/SG nicety: when the active region is EM or SG, the cross-border columns
-     (shipout date, port ref, customer-delivered date) default-SHOW; elsewhere
-     they sit in the Columns menu like the rest. */
   const isEmSg = activeRegion === 'EM' || activeRegion === 'SG';
 
   const activeState = stateTabs?.activeState ?? 'ALL';
-  /* Apply the active state tab in the client (the fetch already region-scoped).
-     When there is no tab row (Trips), the passed orders are already the single
-     PENDING_SCHEDULE set, so show them as-is. */
   const rows = useMemo<PlanningOrder[]>(
     () => (!stateTabs || activeState === 'ALL' ? orders : orders.filter((o) => o.delivery_state === activeState)),
     [orders, stateTabs, activeState],
@@ -830,11 +619,6 @@ export function DeliveryPlanningBoard({
 
   const selectedSoDocNos = (): string[] => soDocNosFromSelection(selectedKeys);
 
-  /* ── Pending Schedule sub-split (owner pipeline, 2026-08-07) ────────────────
-     Counts of the DERIVED arrangement stages across the Pending Schedule rows in
-     view — shown as a muted line under the tab rail while that tab is active.
-     Read off the server-stamped `arrangement_stage` (never re-derived);
-     dateArrangementOf folds PENDING_TIME + TIME_ARRANGED into "Date arranged". */
   const pendingSplit = useMemo(() => {
     const split = { PENDING_DATE: 0, DATE_ARRANGED: 0, PENDING_TIME: 0, TIME_ARRANGED: 0 };
     for (const o of orders) {
@@ -848,26 +632,17 @@ export function DeliveryPlanningBoard({
     return split;
   }, [orders]);
 
-  /* ── Bulk-edit bar state ────────────────────────────────────────────────────
-     One field at a time: Status | Delivery date | Driver | Lorry. The second
-     control's TYPE depends on the chosen field; `bulkValue` holds its raw value
-     (state code / YYYY-MM-DD / driver id / lorry id). Apply fans out one
-     useScheduleDelivery call per selected SO (capped concurrency), then clears
-     the selection and reports a summary via the in-app NotifyDialog. */
   type BulkField = 'STATUS' | 'DATE' | 'DRIVER' | 'LORRY';
   const [bulkField, setBulkField] = useState<BulkField>('STATUS');
   const [bulkValue, setBulkValue] = useState<string>('');
   const [bulkBusy, setBulkBusy] = useState(false);
 
-  /* Reset the value control whenever the field type changes (a date value makes
-     no sense once the field is Driver, etc.). */
   const changeBulkField = (f: BulkField) => { setBulkField(f); setBulkValue(''); };
 
   const applyBulk = async () => {
     const docNos = selectedSoDocNos();
     if (docNos.length === 0 || bulkBusy) return;
 
-    /* Build the single-field patch + a human label for the confirm/summary. */
     const patch: Partial<Parameters<typeof sched.mutateAsync>[0]> = {};
     let valueLabel = '';
     if (bulkField === 'STATUS') {
@@ -875,7 +650,7 @@ export function DeliveryPlanningBoard({
       patch.deliveryState = bulkValue as DeliveryState;
       valueLabel = DELIVERY_STATE_LABEL[bulkValue as DeliveryState];
     } else if (bulkField === 'DATE') {
-      patch.scheduleDate = bulkValue || null;   // empty → clear the amended date
+      patch.scheduleDate = bulkValue || null;
       valueLabel = bulkValue || '(cleared)';
     } else if (bulkField === 'DRIVER') {
       patch.driverId = bulkValue || null;
@@ -925,56 +700,28 @@ export function DeliveryPlanningBoard({
   };
 
   const columns = useMemo<GridColumn<PlanningOrder>[]>(() => {
-    /* The DEFAULT header order (owner 2026-07-22 header tidy): identity →
-       status → dates → fleet → documents → money, with every default-hidden
-       HC / crew-detail column grouped after, so the Columns drawer reads in
-       the same logical blocks. The array below stays grouped by DATA SOURCE
-       (easier to maintain against the API shape); this list is what pristine
-       layouts actually show. A user's saved layout.order still wins. A key
-       missing here falls to the end in definition order. */
     const DP_DEFAULT_ORDER = [
-      /* Owner's column pass, 2026-09-22 — he reordered the columns by hand in an
-         Excel and set each Show Y/N. This array is the pristine ORDER; a column's
-         own defaultHidden is what hides it, and a user's saved layout.order still
-         wins. A key missing here falls to the end in definition order. */
-      // The customer-message workflow status leads (the visible "status")
       'delivery_message_status',
-      // What the row is, who it is for, and what it is worth
       'row_type', 'company_code', 'so_doc_no', 'do', 'so_date', 'so_ref', 'branding',
       'debtor_name', 'phone', 'venue', 'salesperson',
       'total_amount', 'balance_sen', 'stock_remark',
-      // The delivery dates and the amend conversation
       'processing_date', 'customer_delivery_date', 'amended_delivery_date',
       'amend_date_from_customer', 'amend_reason', 'time_confirmed',
-      // Customer / house detail, then the address block
       'house_type', 'replacement_disposal', 'disposal_request',
       'po_nos', 'address', 'postcode', 'region',
-      // Logistics — warehouse, execution times, and the EM cross-border legs
       'warehouse', 'time_range', 'departure_at', 'arrival_at',
       'shipout_date', 'eta_arriving_port', 'arrives_em_warehouse_date',
-      // EM transport status (owner 2026-09-23) — the two 3PL legs, same
-      // cross-border block (default-show only on the EM / SG tabs).
       'em_delivery_status', 'consignment_no', 'vessel_voyage', 'etd_port_klang',
       'bs_delivery_date', 'esb_remarks', 'bs_remarks', 'ctn',
-      // Crew — assigned later, default-hidden
       'trip_no', 'lorry', 'driver', 'driver_ic', 'driver_contact', 'driver_2', 'helper_1', 'helper_2',
-      // Admin remark, document date, real delivered time (default-hidden)
       'dp_remark', 'do_date', 'delivered_at',
-      // Send status, POD evidence, then the message sub-status (delivery_state /
-      // arrangement_stage are no longer board columns — still derived server-side
-      // for the top tabs).
       'wa_message', 'pod', 'delivery_substatus',
     ];
     const pos = new Map(DP_DEFAULT_ORDER.map((k, i) => [k, i] as const));
     const cols: GridColumn<PlanningOrder>[] = [
     {
-      /* Row type — SO delivery vs ASSR (service-case) job. A chip per row so the
-         two kinds read apart at a glance. */
       key: 'row_type', label: 'Job Type', width: 130, groupable: true,
       accessor: (o) => <TypeChip order={o} />,
-      /* Search keeps the OLD words as aliases ("cust. pickup", "delivery"):
-         the 2026-08-03 rename changed what the chip says, and someone who has
-         typed "delivery" into this box for a year should still find the row. */
       searchValue: (o) => (isDp(o) || isProject(o) ? dpLabel(o)
         : isAssr(o) ? `${assrJobKindLabel(o.job_kind)} ${o.job_kind === 'customer_pickup' ? 'cust. pickup customer pickup' : o.job_kind === 'delivery' ? 'delivery' : ''}`.trim()
         : 'SO delivery'),
@@ -982,7 +729,6 @@ export function DeliveryPlanningBoard({
       exportValue: (o) => (isDp(o) || isProject(o) ? dpLabel(o) : isAssr(o) ? assrJobKindLabel(o.job_kind) : 'SO delivery'),
     },
     {
-      /* SO No. for SO rows; the ASSR ref (assr_no) for service-case rows. */
       key: 'so_doc_no', label: 'SO No.', width: 150, sortable: true,
       accessor: (o) => (
         <span style={{ display: 'inline-flex', alignItems: 'center', ...DOCNO_STYLE }}>
@@ -994,10 +740,6 @@ export function DeliveryPlanningBoard({
       sortFn: (a, b) => (isAssr(a) ? (a.ref ?? '') : a.so_doc_no).localeCompare(isAssr(b) ? (b.ref ?? '') : b.so_doc_no),
     },
     {
-      /* Company — the SHARED cross-company queue serves both HOUZS + 2990, so
-         each row is tagged with its owning company. Default-HIDDEN (owner
-         2026-09-22 column pass); re-show from the Columns drawer. ASSR rows have
-         no company (dash). */
       key: 'company_code', label: 'Company', width: 90, groupable: true, defaultHidden: true,
       accessor: (o) => <CompanyBadge code={o.company_code ?? null} />,
       searchValue: (o) => o.company_code ?? '',
@@ -1012,8 +754,6 @@ export function DeliveryPlanningBoard({
       sortFn: (a, b) => (a.debtor_name ?? '').localeCompare(b.debtor_name ?? ''),
     },
     {
-      /* Who SOLD the order (owner 2026-08-19) — same roster-resolved name the
-         SO list shows (never a raw UUID). SO rows only; n/a on job rows. */
       key: 'salesperson', label: 'Salesperson', width: 150, sortable: true, groupable: true,
       accessor: (o) => (o.row_type !== 'so' ? <NotApplicable /> : detail(salespersonNameOf(o.agent, o.salesperson_id, '—'))),
       searchValue: (o) => (o.row_type !== 'so' ? '' : salespersonNameOf(o.agent, o.salesperson_id, '')),
@@ -1022,8 +762,6 @@ export function DeliveryPlanningBoard({
       sortFn: (a, b) => salespersonNameOf(a.agent, a.salesperson_id, '').localeCompare(salespersonNameOf(b.agent, b.salesperson_id, '')),
     },
     {
-      /* Where it was SOLD (owner 2026-08-19) — the SO's sales venue; PMS
-         project rows carry their event venue. */
       key: 'venue', label: 'Venue', width: 160, groupable: true, defaultHidden: true,
       accessor: (o) => detail(o.venue?.trim() || '—'),
       searchValue: (o) => o.venue ?? '',
@@ -1036,14 +774,10 @@ export function DeliveryPlanningBoard({
       searchValue: (o) => o.phone ?? '',
     },
     {
-      /* Latest WhatsApp (Seampify) send for this SO, from scm.wa_message_log —
-         '—' until a send exists. SO-only (the send action is SO-only too). */
       key: 'wa_message', label: 'Send Status', width: 130,
       accessor: (o) => {
         if (o.row_type !== 'so') return '—';
         const s = msgStatuses?.[o.so_doc_no];
-        // Default "Done All" (owner 2026-09-22): no send needed, or the last send
-        // was OK. Only a FAILED latest send shows a problem.
         const failed = s ? !s.success : false;
         return (
           <span style={{ fontWeight: 600, color: failed ? '#b3261e' : '#2e7d32' }}>
@@ -1063,8 +797,6 @@ export function DeliveryPlanningBoard({
       },
     },
     {
-      /* POD — did the driver leave proof (photo/GPS)? A DELIVERED order with no
-         evidence shows "No POD" so dispatch can chase it. Links to the DO. */
       key: 'pod', label: 'POD', width: 110, groupable: true,
       accessor: (o) => <PodCell o={o} />,
       groupValue: (o) => (o.row_type !== 'so' ? '(n/a)' : o.has_pod ? 'POD' : o.delivery_state === 'DELIVERED' ? 'No POD' : '—'),
@@ -1072,9 +804,6 @@ export function DeliveryPlanningBoard({
       exportValue: (o) => (o.has_pod ? 'POD' : o.delivery_state === 'DELIVERED' ? 'No POD' : ''),
     },
     {
-      /* The real delivered instant (delivery_orders.delivered_at), stamped when
-         POD completes — distinct from the manually-typed customer delivered
-         date. Default-hidden; add via the Columns panel. */
       key: 'delivered_at', label: 'Delivered At', width: 150, sortable: true, defaultHidden: true,
       accessor: (o) => (o.row_type !== 'so' ? <NotApplicable /> : detail(dtOrDash(o.delivered_at ?? null))),
       searchValue: (o) => o.delivered_at ?? '',
@@ -1082,15 +811,11 @@ export function DeliveryPlanningBoard({
       sortFn: (a, b) => String(a.delivered_at ?? '').localeCompare(String(b.delivered_at ?? '')),
     },
     {
-      /* Default-SHOWN again per the owner's 2026-09-22 column pass (it had been
-         hidden since the 2026-07-22 header tidy). */
       key: 'branding', label: 'Branding', width: 130, groupable: true,
       accessor: (o) => detail(o.branding ?? '—'),
       searchValue: (o) => o.branding ?? '',
       groupValue: (o) => o.branding ?? '(none)',
     },
-    /* Address + postcode default-SHOW since the owner's 2026-08-04 column pass:
-       where the lorry is going is a planning question, not a detail lookup. */
     {
       key: 'address', label: 'Address', width: 220,
       accessor: (o) => detail(o.address ?? '—'),
@@ -1101,13 +826,6 @@ export function DeliveryPlanningBoard({
       accessor: (o) => detail(o.postcode ?? '—'),
       searchValue: (o) => o.postcode ?? '',
     },
-    /* `building_type` ("Property") was REMOVED in the owner's 2026-08-04 column
-       pass, and `house_type` took over its NAME — one "Building Type" column
-       instead of two that nobody could tell apart. The API still sends
-       building_type and PlanningOrder still types it; only this board stopped
-       showing it. `possession_date` went the same way: it answers a sales
-       question, not a dispatch one. `referral` went too, and came back on
-       2026-09-15 as "Reference" — below. */
     {
       key: 'house_type', label: 'Building Type', width: 130, groupable: true,
       accessor: (o) => o.house_type ?? '—',
@@ -1120,23 +838,12 @@ export function DeliveryPlanningBoard({
       searchValue: (o) => o.replacement_disposal ?? '',
     },
     {
-      /* Reference — the order's own reference, `mfg_sales_orders.ref` (AutoCount
-         Ref, e.g. pg0791 on HC-SO-004574; the delivery sheet's Ref column).
-         Owner 2026-09-15 ("delivery planning 没有 reference number 选项"). First
-         shipped reading `referral` (#3961) — the HC referral CHANNEL, empty on
-         every order — so the column was blank; docs/bugs/0934. Default-HIDDEN:
-         it lives in the Columns panel, not the default view. SO rows only. */
       key: 'so_ref', label: 'Ref No.', width: 140, groupable: true,
       accessor: (o) => o.so_ref ?? '—',
       searchValue: (o) => o.so_ref ?? '',
       groupValue: (o) => o.so_ref ?? '(none)',
     },
     {
-      /* The order's ACTUAL customer state (Kuala Lumpur / Selangor / Johor …).
-         Key stays 'region' so existing saved column layouts keep this column
-         visible in place — but it now shows the granular state, not the region
-         BUCKET. The bucket is the tab row above; which states roll up into which
-         bucket is owner-maintained in Delivery Regions. */
       key: 'region', label: 'State', width: 140, sortable: true, groupable: true,
       accessor: (o) => detail(o.customer_state?.trim() || '—'),
       searchValue: (o) => o.customer_state ?? '',
@@ -1158,15 +865,6 @@ export function DeliveryPlanningBoard({
       filterType: 'date', dateValue: (o) => o.so_date,
     },
     {
-      /* Processing Date (owner 2026-08-19) — the internal expected delivery
-         date (mfg_sales_orders.processing_date), the SAME field + name the SO
-         list shows. Was on this board as "Internal Est." until the 2026-08-04
-         column pass removed it; back by request. SO rows ONLY: the synthetic
-         job rows mirror their leg date into the payload field for the
-         effective-date fallback, but a job has no processing date, so the
-         column must not dress that mirror up as one (delivery-tms.md §"
-         processing_date is the SALES ORDER's Processing Date and nothing
-         else"). */
       key: 'processing_date', label: 'Processing Date', width: 140, sortable: true,
       accessor: (o) => (o.row_type !== 'so' ? <NotApplicable /> : detail(fmtDateOrDash(o.processing_date))),
       searchValue: (o) => (o.row_type !== 'so' ? '' : (o.processing_date ?? '')),
@@ -1181,10 +879,6 @@ export function DeliveryPlanningBoard({
       sortFn: (a, b) => String(a.customer_delivery_date ?? '').localeCompare(String(b.customer_delivery_date ?? '')),
       filterType: 'date', dateValue: (o) => o.customer_delivery_date,
     },
-    /* Amendment dates (migration 0199). "Amended" (the date WE confirmed / the
-       proposed delivery date) default-SHOWS — it's the firm date the board commits
-       to. "Amend (Cust)" (the customer's requested new date) default-HIDES. The
-       ORIGINAL "Delivery Date" column above is unchanged. */
     {
       key: 'amended_delivery_date', label: 'Delivery Date', width: 150, sortable: true,
       accessor: (o) => <DeliveryDateEditCell order={o} sched={sched} />,
@@ -1199,8 +893,6 @@ export function DeliveryPlanningBoard({
       sortFn: (a, b) => String(a.amend_date_from_customer ?? '').localeCompare(String(b.amend_date_from_customer ?? '')),
       filterType: 'date', dateValue: (o) => o.amend_date_from_customer,
     },
-    /* HC "Amend Client Date Reason" (migration 0201) — free-text reason paired
-       with the amend dates above. default-HIDES (off in the Columns menu). */
     {
       key: 'amend_reason', label: 'Amend Reason', width: 220,
       accessor: (o) => <AmendReasonEditCell order={o} updateFields={updateFields} />,
@@ -1221,13 +913,6 @@ export function DeliveryPlanningBoard({
     },
     {
       key: 'stock_remark', label: 'Stock', width: 170, groupable: true,
-      /* ASSR + DP rows carry no stock/DO data → non-applicable. */
-      /* The shared pill (components/StockRemarkPill.tsx), 2026-08-17. This cell
-         used to carry its own third pair of hard-coded hexes keyed off
-         stock_status while the SO list used grey text and ConsignmentOrders
-         used the designed pill — one value, three looks. `|| o.stock_status`
-         stays: readinessRowFields emits a remark for every stock-bearing row,
-         and the fallback covers a row that predates it. */
       accessor: (o) => (isAssr(o) || isDp(o) ? <NotApplicable /> : (
         <StockRemarkPill remark={o.stock_remark || o.stock_status} />
       )),
@@ -1236,10 +921,6 @@ export function DeliveryPlanningBoard({
       groupValue: (o) => (isAssr(o) || isDp(o) ? '(n/a)' : o.stock_status),
     },
     {
-      /* "Delivery Status" (owner 2026-09-22) = the customer-message follow-up
-         workflow status (delivery_message_status): one of the 23 values or blank,
-         inline-editable. The coarse scm.delivery_state that drives the top state
-         tabs is the separate, default-hidden column below. */
       key: 'delivery_message_status', label: 'Delivery Message Status', width: 220, sortable: true, groupable: true,
       accessor: (o) => <MessageStatusEditCell order={o} updateFields={updateFields} />,
       searchValue: (o) => o.delivery_message_status ?? '',
@@ -1247,14 +928,7 @@ export function DeliveryPlanningBoard({
       exportValue: (o) => o.delivery_message_status ?? '',
       sortFn: (a, b) => (a.delivery_message_status ?? '').localeCompare(b.delivery_message_status ?? ''),
     },
-    /* delivery_state (coarse Pending/Schedule/Overdue/Delivered) and
-       arrangement_stage (its Pending-Schedule sub-state) are no longer board
-       columns (owner 2026-09-24) — both are still derived server-side and drive
-       the top state tabs; the manual state override lives on the bulk "Status"
-       action. */
     {
-      /* The live (non-CANCELLED) trip carrying this order's DELIVERY stop —
-         "Time arranged" made concrete. '—' until the order is on a trip. */
       key: 'trip_no', label: 'Trip No.', width: 130, groupable: true, defaultHidden: true,
       accessor: (o) => (o.trip_no
         ? <span style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>{o.trip_no}</span>
@@ -1263,11 +937,6 @@ export function DeliveryPlanningBoard({
       groupValue: (o) => o.trip_no ?? '(no trip)',
       exportValue: (o) => o.trip_no ?? '',
     },
-    /* HC DO-execution raw-data fields (migration 0197) — all default-HIDE since
-       the owner's 2026-08-04 column pass (delivery_substatus joined them; the
-       delivered date was removed outright). The cross-border ones (shipout_date,
-       eta_arriving_port, arrives_em_warehouse_date) still default-SHOW when the
-       active region is EM/SG. */
     {
       key: 'delivery_substatus', label: 'Remark 4', width: 150, groupable: true, defaultHidden: true,
       accessor: (o) => <SubstatusPill value={o.delivery_substatus} />,
@@ -1277,9 +946,6 @@ export function DeliveryPlanningBoard({
     },
     {
       key: 'time_range', label: 'Time Slot', width: 130, defaultHidden: true,
-      /* Inline free-text (owner 2026-09-26: 可以输入文本) → the DO's time_range via
-         useUpdateDeliveryFields. SO rows only; no DO yet → the server saves nothing
-         and returns no_do_hint, which we surface. */
       accessor: (o) => (
         <TextEditCell order={o} value={o.time_range} placeholder="e.g. 2-4pm"
           onCommit={(v) => updateFields.mutate(
@@ -1318,9 +984,6 @@ export function DeliveryPlanningBoard({
       accessor: (o) => o.eta_arriving_port ?? '—',
       searchValue: (o) => o.eta_arriving_port ?? '',
     },
-    /* EM-region cross-border transit-warehouse arrival date (migration 0199).
-       Default-HIDDEN, but auto-SHOWS on the EM/SG region tabs like shipout / ETA
-       (these cross-border columns only matter for the EM trip). */
     {
       key: 'arrives_em_warehouse_date', label: 'Arrives EM Warehouse', width: 150, sortable: true, defaultHidden: !isEmSg,
       accessor: (o) => detail(fmtDateOrDash(o.arrives_em_warehouse_date)),
@@ -1328,10 +991,6 @@ export function DeliveryPlanningBoard({
       sortFn: (a, b) => String(a.arrives_em_warehouse_date ?? '').localeCompare(String(b.arrives_em_warehouse_date ?? '')),
       filterType: 'date', dateValue: (o) => o.arrives_em_warehouse_date,
     },
-    /* EM cross-border transport (owner 2026-09-23) — the two 3PL legs (ESB
-       sea-freight + BS last-mile), edited in the "Edit HC fields" drawer and
-       read-only here. Auto-SHOW on the EM / SG region tabs (defaultHidden:
-       !isEmSg), like shipout / ETA / arrives-warehouse. Costs are phase 2. */
     {
       key: 'em_delivery_status', label: 'EM Delivery Status', width: 170, groupable: true, defaultHidden: !isEmSg,
       accessor: (o) => o.em_delivery_status ?? '—',
@@ -1376,16 +1035,7 @@ export function DeliveryPlanningBoard({
       accessor: (o) => o.ctn ?? '—',
       searchValue: (o) => o.ctn ?? '',
     },
-    /* em_delivered_date ("Done Delivery") dropped as a board column (owner
-       2026-09-24 — BS Delivery Date is the EM last-mile date); the field stays
-       editable in the fields drawer. */
-    /* Crew — split into the HC delivery-sheet columns. Default-HIDDEN per the
-       owner's 2026-09-22 column pass (crew is assigned later, not at planning);
-       re-show Driver / Lorry / helpers from the Columns drawer. */
     {
-      /* Inline type-to-search (owner 2026-09-26). SO writes the DO crew (which
-         snapshots the driver's IC + contact into the next two columns); an ASSR
-         leg writes the trip crew so it still consumes fleet capacity. */
       key: 'driver', label: 'Driver', width: 170, defaultHidden: true,
       accessor: (o) => <DriverPickCell order={o} drivers={drivers} sched={sched} writeSeat={writeCrewSeat} pending={crewPending} />,
       searchValue: (o) => o.crew?.driver_1_name ?? '',
@@ -1419,19 +1069,12 @@ export function DeliveryPlanningBoard({
       exportValue: (o) => o.crew?.helper_2_name ?? '',
     },
     {
-      /* Inline type-to-search (owner 2026-09-26). SO writes the DO crew lorry; an
-         ASSR leg writes the trip lorry. */
       key: 'lorry', label: 'Lorry Plate', width: 160, defaultHidden: true,
       accessor: (o) => <LorryPickCell order={o} lorries={lorries} sched={sched} writeSeat={writeCrewSeat} pending={crewPending} />,
       searchValue: (o) => o.crew?.lorry_plate ?? '',
       exportValue: (o) => o.crew?.lorry_plate ?? '',
     },
     {
-      /* Total Amount (owner 2026-08-19) — the SO's grand total (local_total_sen),
-         same figure as the SO list's Amount column. Default-VISIBLE, unlike the
-         Balance beside it: the outstanding balance is a finance lookup, but the
-         order's value is a planning fact. n/a on job rows (their total is a
-         structural 0, and RM 0.00 would read as a paid-up order). */
       key: 'total_amount', label: 'Total Amount', width: 140, align: 'right', sortable: true,
       accessor: (o) => (o.row_type !== 'so' ? <NotApplicable /> : (
         <span style={MONEY_STYLE}>{fmtSen(o.local_total_sen)}</span>
@@ -1443,14 +1086,7 @@ export function DeliveryPlanningBoard({
       numberValue: (o) => (o.row_type !== 'so' ? null : o.local_total_sen / 100),
     },
     {
-      /* Default-HIDDEN since the 2026-08-04 tidy-up. The release gate — which is
-         what a dispatcher actually needs from the money side — already rides on
-         the row; the raw balance is a finance figure, and it is 0 on every ASSR /
-         DP / project row by construction. */
       key: 'balance_sen', label: 'Balance', width: 130, align: 'right', sortable: true,
-      /* Below zero is an OVER-COLLECTION, not a settled row — it must not share
-         the muted grey that means "nothing owed" (owner 2026-08-16); a live
-         balance reads in the SO list's ink since the 2026-08-19 restyle. */
       accessor: (o) => (
         <span style={{
           ...MONEY_STYLE,
@@ -1473,20 +1109,11 @@ export function DeliveryPlanningBoard({
       searchValue: (o) => o.delivery_orders.map((d) => d.do_number).join(' '),
     },
     {
-      /* PO No. — the purchase orders RAISED from this SO, the SO list's muted
-         raised-PO chips (same walk: backend lib/so-converted-po.ts, adapted per
-         company by lib/planning-po-nos.ts). Owner 2026-09-15, asked for beside
-         Reference. Default-hidden; SO rows only, a dash on the synthetic kinds. */
       key: 'po_nos', label: 'PO No.', width: 150, groupable: true,
       accessor: (o) => (o.po_nos?.length ? <span style={DOCNO_STYLE}>{o.po_nos.join(', ')}</span> : '—'),
       searchValue: (o) => (o.po_nos ?? []).join(' '),
       groupValue: (o) => (o.po_nos?.length ? o.po_nos.join(', ') : '(none)'),
     },
-    /* DO Date — the latest DO's OWN document date (delivery_orders.do_date), from
-       the same latest-DO lookup the crew / HC fields use. Default-HIDDEN since
-       the 2026-08-04 tidy-up: the DO column beside it already says whether a DO
-       exists, which is the planning question; its document date is a lookup, and
-       it is blank on every ASSR / DP / project row. */
     {
       key: 'do_date', label: 'DO Date', width: 120, sortable: true, defaultHidden: true,
       accessor: (o) => detail(fmtDateOrDash(o.do_date)),
@@ -1495,19 +1122,9 @@ export function DeliveryPlanningBoard({
       filterType: 'date', dateValue: (o) => o.do_date,
     },
     ];
-    // Stable sort into the default header order above (unlisted keys keep
-    // their definition order at the end).
     return cols.sort((a, b) => (pos.get(a.key) ?? 999) - (pos.get(b.key) ?? 999));
-  // The EM/SG cross-border default-show (isEmSg) depends on activeRegion →
-  // recompute the columns on region change. The editable Status/Date/Driver/Lorry
-  // accessors close over `sched` + the driver/lorry option lists, so they join the
-  // deps (a new driver/lorry list must re-render the pickers); ditto the
-  // Salesperson cells over the staff-roster lookup.
   }, [isEmSg, sched, updateFields, drivers, lorries, msgStatuses, salespersonNameOf]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  /* Map-open column narrowing: everything NOT in the override hides at render
-     time (DataGrid overlayHidden). The user's persisted layout is untouched —
-     closing the map returns their own column set exactly as saved. */
   const overlayHidden = useMemo<string[] | undefined>(() => {
     if (!visibleColumnsOverride || visibleColumnsOverride.length === 0) return undefined;
     const keep = new Set(visibleColumnsOverride);
@@ -1516,9 +1133,6 @@ export function DeliveryPlanningBoard({
 
   return (
     <div className="space-y-4">
-      {/* 4 STATE TABS (top row) — only on the full board (DeliveryPlanning).
-          Pending Delivery / Pending Schedule / Overdue / Delivered, with counts.
-          OVERDUE keeps its red tone so a backlog reads at a glance. */}
       {stateTabs && (
         <div className="flex flex-wrap items-center gap-2 w-fit max-w-full rounded-lg border border-border bg-surface px-1">
           {([{ key: 'ALL' as const, label: 'All' },
@@ -1560,10 +1174,6 @@ export function DeliveryPlanningBoard({
         </div>
       )}
 
-      {/* Pending Schedule sub-split (derived arrangement stages) — visible only
-          on that tab, in the tab-badge idiom: Pending Date Arrangement (needs a
-          date → Delivery Date Arrangement page) vs Date arranged, with the time
-          side's split in brackets. A count line, not a second tab rail. */}
       {stateTabs && activeState === 'PENDING_SCHEDULE' && (
         <div className="text-[12px] text-ink-muted">
           <span className="font-semibold text-ink-secondary">{DATE_ARRANGEMENT_LABEL.PENDING_DATE}</span>
@@ -1579,9 +1189,6 @@ export function DeliveryPlanningBoard({
         </div>
       )}
 
-      {/* REGION chip row — the CONFIG-DRIVEN buckets from the API master (All +
-          whatever the owner maintains in Delivery Regions). SG (by code) is
-          dashed-teal (cross-border). Classified by customer state. */}
       <div className={styles.regionChips}>
         {regionTabs.map((r) => (
           <button
@@ -1606,11 +1213,6 @@ export function DeliveryPlanningBoard({
         </div>
       )}
 
-      {/* Compact bulk-edit bar — appears once one or more rows are ticked.
-          "<N> selected · Set [field] → [value] [Apply]" mass-writes one field
-          across every selected SO via useScheduleDelivery; the value control's
-          TYPE follows the chosen field. Page-specific actions (Transfer to Delivery Order,
-          Schedule) are injected via `bulkExtras` on the right. */}
       {selectedKeys.size > 0 && (
         <div className={styles.bulkBar}>
           <span className={styles.bulkCount}>{selectedKeys.size} selected</span>
@@ -1630,7 +1232,6 @@ export function DeliveryPlanningBoard({
             <option value="LORRY">Lorry</option>
           </select>
           <span className={styles.bulkLabel}>&rarr;</span>
-          {/* Value control — type depends on the field. */}
           {bulkField === 'STATUS' && (
             <select
               className={styles.bulkControl}
@@ -1691,8 +1292,6 @@ export function DeliveryPlanningBoard({
             {bulkBusy ? 'Applying…' : 'Apply'}
           </Button>
 
-          {/* Colour marks (owner 2026-09-26): paint every selected row a palette
-              colour, or clear it. Shared with the per-row right-click palette. */}
           <span className={styles.bulkSep}>·</span>
           <span className={styles.bulkLabel}>Colour</span>
           {ROW_MARK_PALETTE.map((p) => (
@@ -1738,8 +1337,6 @@ export function DeliveryPlanningBoard({
         groupBanner={false}
         isLoading={isLoading}
         emptyMessage={emptyMessage}
-        /* First-class multi-select (prefixed so:/assr: keys) → the bulk bar. The
-           bulk actions themselves are SO-only (see soDocNosFromSelection). */
         selectable={{
           selectedKeys,
           onToggle,
@@ -1747,9 +1344,7 @@ export function DeliveryPlanningBoard({
         }}
         onRowDoubleClick={onRowDoubleClick}
         expandable={{
-          /* Line-item drill-down is SO-only (ASSR/DP/project rows carry no SO lines). */
           renderExpansion: (row) => (isAssr(row) || isDp(row) || isProject(row) ? null : <PlanningExpandedLines docNo={row.so_doc_no} />),
-          /* Falsy key suppresses the expand chevron for non-SO rows. */
           rowExpansionKey: (row) => (isAssr(row) || isDp(row) || isProject(row) ? '' : row.so_doc_no),
         }}
         rowStyle={(o) => {

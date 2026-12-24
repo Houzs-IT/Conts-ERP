@@ -10,8 +10,6 @@ export const OTA_LABEL: Record<Ota, string> = { airbnb: 'Airbnb', booking_com: '
 
 export interface LinkedUnit { id: string; unitNumber: string; title: string; propertyId: string; ratePlanId: string; maxGuests: number }
 
-/** Shared gate for the channel-connection endpoints: signed in, allowed to change connections, Channex
- *  configured here, and the unit already set up in Channex. Returns the unit or the refusal to send. */
 export async function linkedUnitFor(request: Request, env: Env, unitId: string): Promise<{ session: Session; unit: LinkedUnit } | { response: Response }> {
   const { session, response } = await requireSession(request, env);
   if (!session) return { response: response! };
@@ -29,11 +27,9 @@ export async function linkedUnitFor(request: Request, env: Env, unitId: string):
   } };
 }
 
-/** A Channex refusal as a user-safe failure; the detail goes along for support. */
 export const channexRefused = (what: string, status: number, body: unknown) =>
   fail('CHANNEX_REFUSED', `Channex did not ${what} (${status}).`, 502, { detail: JSON.stringify(body ?? {}).slice(0, 300) });
 
-/** Checks a Booking.com or Agoda Hotel ID with Channex and answers with the rooms and rates that hotel has on the OTA. */
 export async function hotelRooms(env: Env, b: any): Promise<Response> {
   const ota = b?.ota as HotelOta;
   if (ota !== 'booking_com' && ota !== 'agoda') return fail('VALIDATION', 'Pick Booking.com or Agoda.', 422);
@@ -63,7 +59,6 @@ export async function hotelRooms(env: Env, b: any): Promise<Response> {
 
 export interface ChannexBuilding { id: string; name: string; channex_property_id: string | null }
 
-/** Signed in, allowed to change connections, Channex configured here, and the building has its Channex listing. */
 export async function buildingFor(request: Request, env: Env, id: string): Promise<{ session: Session; building: ChannexBuilding } | { response: Response }> {
   const { session, response } = await requireSession(request, env);
   if (!session) return { response: response! };

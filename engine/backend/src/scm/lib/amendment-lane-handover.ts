@@ -42,8 +42,6 @@ export const otherLane = (lane: AmendmentLane): AmendmentLane => (lane === 'LINE
 
 type LaneMoveAmendment = { id: string; so_doc_no: string; lane: AmendmentLane; header_changes: Record<string, unknown> | null };
 
-/** The approver's "not mine" handover: LINES <-> DELIVERY only (the flag-lane
- *  route refuses a PRICE row before it gets here). */
 export function judgeLaneHandover(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the SCM PostgREST client and Hono context are untyped across this tree.
   sb: any, c: Context<any>, amendment: LaneMoveAmendment,

@@ -1,9 +1,3 @@
-// The calendar's window (GET /api/reservations/calendar?from=&to=): `to` is the last night shown, so a stay that
-// starts on it is on the board, in a one-night read too (from = to). A stay that starts the day after the window,
-// or checks out on its first morning, is not. Before the fix (chew, 3 Dec 2026) a stay starting on the last day was
-// left out and that day looked free: C-37-13A's owner stay from 30 Dec 2026 was missing from the 1–30 Dec view.
-// Needs a fresh local database (see harness.mjs) and DB_URL pointing at it, e.g.
-//   DB_URL=postgres://postgres@127.0.0.1:55441/postgres API_BASE=http://localhost:8891 node scripts/api-checks/calendar-window.mjs
 import postgres from 'postgres';
 import { call, check, done } from './harness.mjs';
 
@@ -14,7 +8,6 @@ const db = async (text, ...values) => {
   try { return await c.unsafe(text, values); } finally { await c.end({ timeout: 5 }); }
 };
 
-// A month nobody uses (May 2029), on a unit the board shows.
 const FROM = '2029-05-01', LAST = '2029-05-30';
 let r = await call('GET', `/api/reservations/calendar?from=${FROM}&to=${LAST}`);
 check('the board loads', r.status === 200, `${r.status} ${r.text.slice(0, 300)}`);
@@ -26,9 +19,9 @@ const ID = { out: 'cal-window-out-first-morning', inside: 'cal-window-inside', l
 await db(`DELETE FROM reservations WHERE id = ANY($1)`, Object.values(ID));
 const stay = (id, checkIn, checkOut, channel) => db(`INSERT INTO reservations (id, unit_id, check_in, check_out, state, channel, gross_booking_value, collected_revenue, created_at, updated_at)
   VALUES ($1, $2, $3, $4, 'confirmed', $5, 0, 0, now()::text, now()::text)`, id, unitId, checkIn, checkOut, channel);
-await stay(ID.out, '2029-04-28', FROM, 'direct');            // checks out on the first morning: no night shown
+await stay(ID.out, '2029-04-28', FROM, 'direct');
 await stay(ID.inside, '2029-05-10', '2029-05-12', 'direct');
-await stay(ID.last, LAST, '2029-06-02', 'owner_stay');        // the owner moves in on the last night shown
+await stay(ID.last, LAST, '2029-06-02', 'owner_stay');
 
 const shown = async (from, to) => {
   const res = await call('GET', `/api/reservations/calendar?from=${from}&to=${to}`);

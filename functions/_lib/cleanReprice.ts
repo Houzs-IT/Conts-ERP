@@ -43,7 +43,6 @@ export async function applyReprice(env: Env, actor: { userId: string; fullName: 
   const jobs = [...plan.change.map(l => ({ id: l.taskId, now: l.now })), ...plan.jobsOnly.map(j => ({ id: j.taskId, now: j.now }))];
   if (jobs.length) await run(env, `UPDATE tasks t SET amount = x.now FROM jsonb_to_recordset(?::text::jsonb) AS x(id text, now integer) WHERE t.id = x.id`, JSON.stringify(jobs));
   if (!plan.change.length) return;
-  // As audit() writes each line (functions/_lib/db.ts), all in one INSERT.
   const reason = `the unit's cleaning price from ${from}`;
   await run(env, `INSERT INTO audit_log (actor_id, actor_label, action, entity_table, entity_id, before_state, after_state, source, occurred_at)
     SELECT ?, ?, 'expense.update', 'expenses', x.id, x.before_state, x.after_state, 'web', ? FROM jsonb_to_recordset(?::text::jsonb) AS x(id text, before_state text, after_state text)`,

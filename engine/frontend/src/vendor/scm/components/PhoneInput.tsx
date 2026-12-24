@@ -1,40 +1,8 @@
-// PhoneInput — country-selectable phone field (request 2026-06-05:
-// "电话号码 +60 格式可以选择国家，默认马来西亚").
-//
-// A searchable country combobox (defaults to Malaysia +60) + a national-number
-// input. The parent state always holds the canonical E.164 storage form
-// ("+60116155633") via onChange, so submission to the API is already correct
-// and the API's defensive normalizePhone keeps any explicit country code.
-// The shared country list + split/combine helpers live in @2990s/shared/phone,
-// so the Backend and the POS share the exact same behaviour.
-//
-// UX (owner 2026-07-23): the previous <select> could not be searched — its
-// options rendered only "🇲🇾 +60" (flag + dial), so native type-ahead had a
-// flag emoji as the first character and typing "MY"/"马"/"60" jumped nowhere,
-// forcing a scroll through 25 rows. This replaces it with a filterable panel:
-// type a country name (EN or 中文), ISO code, or dial code to locate it.
-//
-// Deliberately self-contained (inline styles, no Tailwind / app-util imports)
-// so the component stays portable to the POS. Colours mirror the app palette
-// (tailwind.config.js · "Ink & Petrol").
-//
-// The country panel is PORTALLED to <body> and positioned `fixed` from the
-// trigger's rect — same idiom as StatePicker / SoLineCard / SearchableSelect.
-// It was `position: absolute` inside the field until 2026-08-15, and every
-// address form puts this field in a card that clips its overflow: measured on
-// prod's New Sales Order, the 287px panel had 247px sliced off by
-// `SalesOrderNew.module.css .card { overflow: hidden }`, leaving the search box
-// and not one country.
-
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { COUNTRY_DIAL_CODES, splitE164, combineE164 } from '@2990s/shared/phone';
 import { useAnchoredPanel, anchoredPanelStyle } from '../../../lib/anchoredPanel';
 
-// Chinese / common search aliases so typing "马"/"新"/"中" locates the country.
-// Frontend-side only (search is a UI concern) — keeps the mirrored phone.ts
-// data model untouched. Keyed by ISO; the English `name` + `dial` + `iso`
-// already match on their own, this only ADDS the 中文 handles.
 const SEARCH_ALIAS: Record<string, string> = {
   MY: '马来西亚 大马',
   SG: '新加坡 星',
@@ -65,7 +33,6 @@ const SEARCH_ALIAS: Record<string, string> = {
 
 const ABOVE_DIALOGS_Z_INDEX = 3002;
 
-// Theme tokens (index.css light, embed.css night), so the country menu follows the page theme.
 const C = {
   surface: 'rgb(var(--eng-surface))',
   surface2: 'rgb(var(--eng-surface-2))',
@@ -104,20 +71,15 @@ export const PhoneInput = ({
 
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const [active, setActive] = useState(0); // highlighted row in the filtered list
+  const [active, setActive] = useState(0);
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const nationalRef = useRef<HTMLInputElement>(null);
 
-  /* Search header (~46px) + the ten-row country list this replaced a native
-     <select> with. The list itself flexes, so a cramped viewport shrinks the
-     rows rather than hiding the search box. */
   const panelPos = useAnchoredPanel(triggerRef, open, 300);
 
-  // Pull external value changes (a fresh row loads) into local state, without
-  // clobbering an in-progress edit (which updates lastSynced on every emit).
   useEffect(() => {
     if (lastSynced.current !== value) {
       const p = splitE164(value);
@@ -127,10 +89,6 @@ export const PhoneInput = ({
     }
   }, [value]);
 
-  // Close on click-outside while the panel is open. The panel is in a <body>
-  // portal, so it is NOT inside rootRef in the DOM — it has to be tested
-  // separately or a mousedown on a country would close the list before the
-  // button's click could pick it.
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
@@ -143,7 +101,6 @@ export const PhoneInput = ({
     return () => document.removeEventListener('mousedown', onDown);
   }, [open]);
 
-  // On open: clear the query, reset the highlight, focus the search box.
   useEffect(() => {
     if (open) {
       setQuery('');
@@ -174,7 +131,6 @@ export const PhoneInput = ({
     );
   }, [query]);
 
-  // Keep the highlight in range as the filtered list shrinks.
   useEffect(() => {
     if (active >= filtered.length) setActive(filtered.length ? filtered.length - 1 : 0);
   }, [filtered.length, active]);
@@ -183,7 +139,6 @@ export const PhoneInput = ({
     setDial(d);
     emit(d, national);
     setOpen(false);
-    // move the operator straight to the number field
     setTimeout(() => nationalRef.current?.focus(), 0);
   };
 
@@ -209,7 +164,6 @@ export const PhoneInput = ({
       ref={rootRef}
       style={{ position: 'relative', display: 'flex', gap: 6, alignItems: 'stretch', minWidth: 0 }}
     >
-      {/* Country trigger — opens the searchable panel. */}
       <button
         ref={triggerRef}
         type="button"
@@ -243,8 +197,6 @@ export const PhoneInput = ({
           style={{
             ...anchoredPanelStyle(panelPos),
             zIndex: ABOVE_DIALOGS_Z_INDEX,
-            // The trigger is a 96px chip; the list needs room for a country
-            // name, so it keeps its own width rather than the anchor's.
             width: 250,
             maxWidth: '80vw',
             display: 'flex',
@@ -347,11 +299,6 @@ export const PhoneInput = ({
         value={national}
         onChange={(e) => {
           let n = e.target.value.replace(/\D+/g, '');
-          // Dedup a leading dial-code inside the national digits (owner
-          // sighting 2026-07-22: operator typed "601161556133" with MY +60
-          // selected → stored "+60601161556133", a double country code that
-          // makes the number invalid). splitE164 already applies the same
-          // strip on the read path; the write path was missing it.
           if (dial && n.startsWith(dial)) n = n.slice(dial.length);
           setNational(n);
           emit(dial, n);

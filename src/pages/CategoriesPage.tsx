@@ -15,9 +15,6 @@ import { useToast } from '../components/Toast';
 import { useSession } from '../lib/session';
 import { CloseButton } from '../components/CloseButton';
 
-/** Categories — the product-category display master (label, icon, sort), ported from
- *  2990's SCM and drawn in Conts. */
-
 interface Category { id: string; label: string; icon: string; tbc: boolean; heroImageKey: string; sortOrder: number }
 interface Payload { data: Category[]; generatedAt: string }
 

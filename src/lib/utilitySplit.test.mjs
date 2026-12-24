@@ -1,5 +1,3 @@
-// node --test src/lib/utilitySplit.test.mjs (npm test). A bill whose printed period crosses a contract's start or end is
-// split by days (FINANCE-SOP §3.10; plan 2026-11-02-utility-bill-scan Task 3).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { contractSplit, daysBetween } from './utilitySplit.ts';

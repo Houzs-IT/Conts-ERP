@@ -7,8 +7,6 @@ import { RESUME } from '../lib/enginePlaces';
 import Icon from './Icon';
 import { LOOKS, sidebarLookKey, useDarkTheme } from './Sidebar';
 
-/** The name a page goes by on its tab: the top bar's page name ("Payment requests"; a record under a list reads
- *  "Units · Unit"), else the last part of its address. */
 export function tabTitle(path: string): string {
   const nav = findNav(pageOf(path));
   if (nav) return nav.page ? `${nav.label} · ${nav.page}` : nav.label;
@@ -18,9 +16,6 @@ export function tabTitle(path: string): string {
   return last.charAt(0).toUpperCase() + last.slice(1).replace(/-/g, ' ');
 }
 
-/** The pages open in this browser tab, one tab each, under the top bar (chew, 20 Nov 2026). A tab is a real link: a
- *  click opens the page where it was left (its filter or tab), a right click or middle click opens it in a new browser
- *  tab. The x closes it; closing the open one goes to its neighbour. Desk and tablet only. */
 export default function PageTabs({ navigate, dreamCrafter = false }: { navigate: (p: string) => void; dreamCrafter?: boolean }) {
   const look = LOOKS[sidebarLookKey(true, useDarkTheme())];
   const loc = useLocation();
@@ -29,14 +24,12 @@ export default function PageTabs({ navigate, dreamCrafter = false }: { navigate:
   const row = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    // Another browser tab never shares this row: sessionStorage is per tab, so re-reading it is safe here.
     if (isFinancePage(here)) return;
     const next = visit(readTabs().filter(t => !isFinancePage(t.path)), here, tabTitle(here), Date.now());
     writeTabs(next);
     setTabs(next);
   }, [here]);
 
-  // The open tab stays in view when the row is wider than the screen.
   useEffect(() => {
     row.current?.querySelector<HTMLElement>('[aria-current="page"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [tabs, here]);

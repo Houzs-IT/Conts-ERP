@@ -1,4 +1,3 @@
-/* DO and GR download: one document through its own generator; all carry each document's renovation details. */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({ rendered: [] as unknown[][] }));

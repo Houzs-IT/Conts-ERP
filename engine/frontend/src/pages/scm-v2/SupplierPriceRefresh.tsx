@@ -16,7 +16,6 @@ import styles from './SupplierDetail.module.css';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
-/* "+10.0%" / "-4.5%"; blank when the list had no price. */
 export function changePct(d: Pick<PriceDrift, 'listSen' | 'paidSen'>): string {
   if (!d.listSen || d.paidSen == null) return '';
   const pct = ((d.paidSen - d.listSen) / d.listSen) * 100;

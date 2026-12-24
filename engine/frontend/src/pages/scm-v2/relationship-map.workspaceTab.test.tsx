@@ -7,9 +7,6 @@ import { useDoRelationshipMap } from "./sales-doc-relationship-map";
 import { DocumentFlowModal } from "../../vendor/scm/components/DocumentFlowModal";
 import { markWorkspaceOpenIntent } from "../../lib/workspaceTabs";
 
-/* Owner 2026-09-27 (screenshot of the in-app tab strip): a document clicked on
-   a relationship map opens in its own tab of THAT strip — not a browser tab. */
-
 const navigate = vi.fn();
 vi.mock("react-router-dom", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react-router-dom")>()),
@@ -52,7 +49,6 @@ beforeEach(() => {
   window.open = open as unknown as typeof window.open;
 });
 
-/** Marked as a document open, then navigated to `path` in this window. */
 const openedInStripTab = (path: string) => {
   expect(marked).toHaveBeenCalledTimes(1);
   expect(marked).toHaveBeenCalledWith(true);
@@ -95,7 +91,6 @@ describe("relationship maps open documents in the in-app tab strip", () => {
     const onClose = vi.fn();
     render(<MemoryRouter><DocumentFlowModal type="po" id="po-1" open onClose={onClose} /></MemoryRouter>);
     fireEvent.click(screen.getByText("DO-2609-001"));
-    // This map's own (legacy) DO route; the router's alias sends it to the detail page.
     openedInStripTab("/mfg-delivery-orders/do-1");
     expect(onClose).toHaveBeenCalled();
   });

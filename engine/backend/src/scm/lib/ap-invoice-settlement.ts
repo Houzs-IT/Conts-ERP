@@ -12,8 +12,6 @@ import { isMissingRpc } from './rpc-missing';
 import { computePiSettlement, type PiSettleResult } from './pi-settlement';
 import { settleRequestsOfBillBestEffort } from '../../conts/claims-voucher-hooks';
 
-/* Conts (chew, 15 Nov 2026): every move of a bill's paid_sen — a voucher posting or cancelled, an advance applied —
-   settles again the payment requests paid through it (conts/claims-voucher-hooks.ts). */
 export async function settleApInvoicePaidSen(sb: any, invoiceId: string, delta: number): Promise<PiSettleResult> {
   const settled = await settleApInvoicePaidSenOnly(sb, invoiceId, delta);
   if (settled.ok && settled.appliedSen !== 0) await settleRequestsOfBillBestEffort(sb, invoiceId);
@@ -46,8 +44,6 @@ async function settleApInvoicePaidSenOnly(sb: any, invoiceId: string, delta: num
   return settleLegacy(sb, invoiceId, delta);
 }
 
-/** Optimistic-concurrency fallback, used only until scm.settle_api_paid_sen
-    exists on the database at hand. Same clamp, read-then-write. */
 async function settleLegacy(sb: any, invoiceId: string, delta: number): Promise<PiSettleResult> {
   for (let attempt = 0; attempt < 6; attempt += 1) {
     const { data: cur, error: readErr } = await sb.from('ap_invoices')
@@ -82,7 +78,6 @@ async function settleLegacy(sb: any, invoiceId: string, delta: number): Promise<
     if (((upd ?? []) as unknown[]).length > 0) {
       return { ok: true, appliedSen: calc.appliedSen, clampedSen: calc.clampedSen, legacy: true };
     }
-    /* 0 rows: somebody moved paid_sen underneath us — re-read and retry. */
   }
   return { ok: false, appliedSen: 0, clampedSen: 0, reason: 'contention', legacy: true };
 }

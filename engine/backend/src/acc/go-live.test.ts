@@ -1,4 +1,3 @@
-/* Renovation contracts go live the day after AutoCount's cut-over (chew, 17 Nov 2026). */
 import { describe, expect, test } from 'vitest';
 import { goLiveOf, nextDay } from './go-live';
 

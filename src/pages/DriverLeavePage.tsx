@@ -16,9 +16,6 @@ import { date, todayMyt } from '../lib/format';
 import { TONE, cx } from '../lib/design-tokens';
 import { CloseButton } from '../components/CloseButton';
 
-/** Driver Leave — ported from 2990's SCM, drawn in Conts. Dated leave periods per driver so
- *  the planner knows who is unavailable. Drivers-only (Conts has no helpers). */
-
 interface Leave { id: string; driverId: string; startDate: string; endDate: string; reason: string; driverCode: string; driverName: string }
 interface Payload { data: Leave[]; generatedAt: string }
 interface Driver { id: string; driverCode: string; name: string }

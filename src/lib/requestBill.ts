@@ -1,14 +1,5 @@
-/**
- * The bill on a Direct pay request, read as it is attached (TODO item 19; Houzs payment-request-bill.ts, owner there
- * 2 Oct 2026: the request fills its empty fields from the bill it reads). The engine reads the paper
- * (POST /claims/extract with kind "request"); this decides what of it lands on the form. Pure, so node --test runs it.
- */
-
-/** What the bill says: the amount and the issuer, its due date, what it is for and the supplier on the list it names
- *  (matched in the engine; none when two fit equally). Nothing when it cannot be read. */
 export interface RequestBillRead {
   amountSen: number | null; date: string | null; vendorName: string | null;
-  /** The bill's own number and what it lists, for the already-booked check before sending; handed in with the request. */
   invoiceNumber?: string | null; items?: string | null;
   dueDate?: string | null; summary?: string | null; documentKind?: string;
   supplier?: { id: string; code: string | null; name: string } | null;

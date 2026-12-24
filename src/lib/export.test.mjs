@@ -1,10 +1,7 @@
-// node --test src/lib/export.test.mjs. The shared CSV writer (src/lib/export.ts) that table exports and the
-// Products "CSV for import" button use: Excel must read it as UTF-8, and plain column labels must come back as-is.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
 
-// The code imports its siblings without an extension (the bundler adds it); let Node try `.ts`.
 register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, next) {
   try { return await next(s, c); } catch (e) { if (s.startsWith('.') && !/\\.[a-z]+$/.test(s)) return next(s + '.ts', c); throw e; }
 }`));

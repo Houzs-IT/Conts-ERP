@@ -5,12 +5,6 @@ import { notTestTechnician } from './hr';
 import { REPAIR_CARDS, readJobMinutes, type RepairCardKey } from './jobCards';
 import { minutesBetween, totalJobs, type JobTotals } from './jobEfficiency';
 
-/**
- * Employee Performance for technicians: each repair an in-house technician finished in the range, by the day it was
- * resolved (as Labor Cost's revenue rows), against its category's card minutes (HR > Employees > Standard Times).
- * The time taken is Start to Done on the job. A restarted job keeps only its last start, so only that stretch counts.
- */
-
 export interface RepairCard { category: RepairCardKey; label: string; minutes: number; done: number }
 export interface TechnicianJobs extends JobTotals { technicianId: string; name: string }
 export interface RepairJob {
@@ -27,7 +21,6 @@ interface TechnicianJobRow {
 const repairCategory = (category: string | null): RepairCardKey =>
   CATEGORIES.find(known => known === category) ?? 'other';
 
-/** Every active in-house technician (and any switched off who still finished a repair in the range), with their jobs. */
 export async function technicianJobs(env: Env, from: string, to: string): Promise<TechnicianJobsPayload> {
   if (!(await hasTechnicianList(env))) return { ready: false, cards: [], people: [], jobs: [] };
   const [rows, minutes] = await Promise.all([all<TechnicianJobRow>(env, `

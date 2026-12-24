@@ -1,15 +1,3 @@
-// ----------------------------------------------------------------------------
-// POST /stock-takes/:id/read-sheet — read ONE photographed page of a counted
-// paper count sheet (owner 2026-10-06: 点完货填写在纸上，之后 upload 回去，要 OCR).
-// The page is read by the model; which line each row is, and which rack a
-// written label names, are decided in plain code (lib/stock-take-sheet.ts).
-// NOTHING is written: the page shows the proposals, the counter ticks the ones
-// that are right and applies them to the sheet, then saves as usual.
-//
-//   body  { files: [{ name, mime, dataBase64 }] }   one page (a photo or a PDF)
-//   200   { takeNoRead, takeNoMatches, proposals, unmatched }
-// ----------------------------------------------------------------------------
-
 import { requireActiveCompanyId, scopeToCompanyId, NOT_THIS_COMPANY } from '../lib/companyScope';
 import { paginateAll } from '../lib/paginate-all';
 import { CLAUDE_MODEL, IMAGE_MIMES, MAX_FILE_BYTES, anthropicFetchWithRetry, stripJsonFences, type AnthropicResponse } from '../lib/scan-ocr';
@@ -54,7 +42,6 @@ export const readStockTakeSheetHandler = async (c: any): Promise<Response> => {
   const take = head as { take_no: string; status: string; warehouse_id: string };
   if (take.status !== 'OPEN') return c.json({ error: 'not_open', message: 'Only an OPEN stock take takes counts.' }, 409);
 
-  /* PRINT ORDER — the same order GET /:id returns and the PDF numbers. */
   const [linesRes, racksRes] = await Promise.all([
     paginateAll((pFrom, pTo) => scopeToCompanyId(sb.from('stock_take_lines').select('id, item_code, variant_label')
       .eq('stock_take_id', id), co.companyId)
@@ -73,7 +60,7 @@ export const readStockTakeSheetHandler = async (c: any): Promise<Response> => {
       body: JSON.stringify({
         model: CLAUDE_MODEL,
         max_tokens: 8192,
-        temperature: 0, // a wrong read must be reproducible, not a lottery
+        temperature: 0,
         messages: [{ role: 'user', content: [...blocks, { type: 'text', text: SHEET_READ_PROMPT }] }],
       }),
     });
@@ -95,8 +82,6 @@ export const readStockTakeSheetHandler = async (c: any): Promise<Response> => {
   );
   return c.json({
     takeNoRead,
-    /* A page of ANOTHER take must not fill this one; the page says so and
-       offers nothing to apply. null = the page did not show its number. */
     takeNoMatches: takeNoRead == null ? null : takeNoRead.toUpperCase() === take.take_no.toUpperCase(),
     proposals: takeNoRead != null && takeNoRead.toUpperCase() !== take.take_no.toUpperCase() ? [] : proposals,
     unmatched,

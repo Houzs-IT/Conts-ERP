@@ -4,13 +4,9 @@ import { dateShort, plural, rm } from '../../lib/format';
 
 export interface NightSelection {
   unitId: string; unitNumber: string;
-  /** First and last night, inclusive. Check-out is the day after `last`. */
   first: string; last: string; nights: number;
-  /** Nights in the range somebody already holds, with who holds the first of them. */
   taken: number; takenBy: string | null;
-  /** The web price of the first night, sen. */
   priceNow: number;
-  /** Where to open, in viewport pixels. */
   x: number; y: number;
 }
 
@@ -20,8 +16,6 @@ const rangeLabel = (a: string, b: string) => {
   return ma === mb ? `${da}–${db} ${mb}` : `${dateShort(a)} – ${dateShort(b)}`;
 };
 
-/** What to do with nights picked on the board: book them, block them or change their price. A compact card by the
- *  pointer on desktop, a sheet along the bottom on phones. */
 export function SelectionPopover({ sel, phone, canSetRates, onBook, onBlock, onPrice, onClose }: {
   sel: NightSelection; phone: boolean; canSetRates: boolean;
   onBook: () => void; onBlock: () => void; onPrice: () => void; onClose: () => void;
@@ -43,7 +37,6 @@ export function SelectionPopover({ sel, phone, canSetRates, onBook, onBlock, onP
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     const onDown = (e: PointerEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) onClose(); };
     document.addEventListener('keydown', onKey);
-    // Next tick, so the pointer-up that opened it does not close it.
     const t = window.setTimeout(() => document.addEventListener('pointerdown', onDown), 0);
     return () => { document.removeEventListener('keydown', onKey); document.removeEventListener('pointerdown', onDown); window.clearTimeout(t); };
   }, [onClose]);

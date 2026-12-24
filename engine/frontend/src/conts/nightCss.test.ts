@@ -12,7 +12,6 @@ import {
 } from "../../conts/palette.mjs";
 
 const SRC_DIR = resolve(__dirname, "..");
-// Written as "#" + digits so the build-time palette swap (contsPaletteVite) leaves these Houzs literals as they are.
 const WHITE = "#" + "fff";
 const WHITE_LONG = "#" + "ffffff";
 const INK = "#" + "11140f";

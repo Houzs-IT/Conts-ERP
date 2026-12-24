@@ -1,5 +1,3 @@
-/* Make voucher on staff claims fills the New voucher form (chew, 16 Nov 2026). A claim handed in for someone else pays that
-   person (chew, 16 Dec 2026: KENG hands claims in for others). */
 import { describe, expect, test } from "vitest";
 import { accountNote, voucherPrefill } from "./PaymentRequests";
 import type { Receipt } from "./claimsQueries";
