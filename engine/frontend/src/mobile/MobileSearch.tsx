@@ -25,8 +25,8 @@ import "./mobile.css";
  *   - project     → calendar, jumped to the project's start-date month + the
  *                   project highlighted (falls back to PMS if no date)
  *   - assr_case   → service case detail (by id)
- *   - product     → products module list
- *   - user        → members module list
+ *   - product     → product detail (by SKU code)
+ *   - user        → member detail (by id)
  *   - purchase order, GRN, delivery order, sales invoice, purchase invoice
  *                 → module detail (by id)
  */

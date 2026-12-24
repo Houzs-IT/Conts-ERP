@@ -47,6 +47,7 @@ const MobileDoHeaderEdit = lazy(() => import("./MobileDoHeaderEdit").then((m) =>
 const MobileNewSO = lazy(() => import("./MobileNewSO").then((m) => ({ default: m.MobileNewSO })));
 const MobileCalendar = lazy(() => import("./MobileCalendar").then((m) => ({ default: m.MobileCalendar })));
 const MobileSearch = lazy(() => import("./MobileSearch").then((m) => ({ default: m.MobileSearch })));
+const MobileSearchedRecord = lazy(() => import("./MobileSearchedRecord").then((m) => ({ default: m.MobileSearchedRecord })));
 const MobileInbox = lazy(() => import("./MobileInbox").then((m) => ({ default: m.MobileInbox })));
 const MobileServiceCase = lazy(() => import("./MobileServiceCase").then((m) => ({ default: m.MobileServiceCase })));
 const MobileRenovationDocs = lazy(() => import("./MobileRenovationDocs").then((m) => ({ default: m.MobileRenovationDocs })));
@@ -129,6 +130,7 @@ type Screen =
   | { t: "grn-scan"; key: string; title: string }
   | { t: "module"; key: string; title: string }
   | { t: "module-detail"; key: string; row: any; title: string }
+  | { t: "searched-record"; key: "products" | "members"; recordId: string; title: string }
   | { t: "stock-transfer-new"; key: string; row: any; title: string }
   | { t: "module-form"; key: string; mode: "new" | "edit"; row?: any }
   /* Delivery Order header edit (owner 2026-09-12 parity). Its own screen, not the
@@ -639,6 +641,7 @@ function MobileAppInner() {
   const canOrders = allowed("/scm/sales-orders");
   const canService = allowed("/assr");
   const canCalendar = pageAccess("projects.calendar") !== "none";
+  const canOpenProject = allowed("/projects") && pageAccess("projects.list") !== "none";
   // Land on the first tab the user can actually open (falls back to Profile) so
   // no one starts on a locked screen.
   const firstTab: Tab = canOrders ? "orders" : canService ? "service" : canCalendar ? "calendar" : "profile";
@@ -772,8 +775,14 @@ function MobileAppInner() {
   const [calJump, setCalJump] = useState<{ year: number; month: number; projectId: number; nonce: number } | null>(null);
 
   const canOpenSearchHit = (nav: SearchNav): boolean => {
-    if (nav.kind === "module") return flowNav.can(nav);
-    return nav.kind !== "assr_case" || canService;
+    switch (nav.kind) {
+      case "sales_order": return canOrders;
+      case "project": return canOpenProject || (canCalendar && !!nav.date);
+      case "assr_case": return canService;
+      case "module": return flowNav.can(nav);
+      case "product": return allowed("/scm/products");
+      case "user": return allowed("/team?tab=directory");
+    }
   };
 
   // Route a typed search hit onto the right mobile screen.
@@ -786,7 +795,7 @@ function MobileAppInner() {
         // undated one falls back to opening the project in PMS.
         const iso = (nav.date ?? "").slice(0, 10);
         const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
-        if (m) {
+        if (m && canCalendar) {
           setCalJump({ year: Number(m[1]), month: Number(m[2]) - 1, projectId: nav.projectId, nonce: Date.now() });
           setTab("calendar");
           return setScreen({ t: "tab" });
@@ -798,13 +807,9 @@ function MobileAppInner() {
       case "module":
         return flowNav.open(nav);
       case "product":
-        return MODULE_CONFIGS["products"]
-          ? setScreen({ t: "module", key: "products", title: "Products & Maintenance" })
-          : setScreen({ t: "tab" });
+        return setScreen({ t: "searched-record", key: "products", recordId: nav.id, title: "Products & Maintenance" });
       case "user":
-        return MODULE_CONFIGS["members"]
-          ? setScreen({ t: "module", key: "members", title: "Members" })
-          : setScreen({ t: "tab" });
+        return setScreen({ t: "searched-record", key: "members", recordId: nav.id, title: "Members" });
     }
   };
 
@@ -1057,6 +1062,15 @@ function MobileAppInner() {
       flowNav={flowNav}
       onOpenPoAmendment={(amendment) => setScreen({ t: "po-amendment-detail", id: amendment.id })} />;
   }
+  else if (screen.t === "searched-record") {
+    const backToList = () => setScreen({ t: "module", key: screen.key, title: screen.title });
+    overlay = <MobileSearchedRecord moduleKey={screen.key} recordId={screen.recordId} title={screen.title} onBack={backToList}>
+      {(row) => <MobileModuleDetail moduleKey={screen.key} row={row} title={screen.title} onBack={backToList}
+        onEdit={() => setScreen({ t: "module-form", key: screen.key, mode: "edit", row })}
+        flowNav={flowNav}
+        onOpenPoAmendment={(amendment) => setScreen({ t: "po-amendment-detail", id: amendment.id })} />}
+    </MobileSearchedRecord>;
+  }
   else if (screen.t === "module-form") {
     const cfg = MODULE_CONFIGS[screen.key];
     /* A scoped Sales Director's member saves ignore fields: the invite stores the
@@ -1097,7 +1111,7 @@ function MobileAppInner() {
   else if (screen.t === "roles") overlay = can("roles.read") ? <MobileRoles onBack={back} /> : <TabLocked title="Roles" />;
   else if (screen.t === "titles") overlay = can("users.read") ? <MobileTitles onBack={back} /> : <TabLocked title="Titles" />;
   else if (screen.t === "announcements") overlay = <MobileAnnouncements onBack={back} />;
-  else if (screen.t === "inbox") overlay = <MobileInbox onBack={back} onOpen={allowed("/projects") ? (notification) => setScreen({ t: "pms", projectId: notification.project_id }) : undefined} />;
+  else if (screen.t === "inbox") overlay = <MobileInbox onBack={back} onOpen={canOpenProject ? (notification) => setScreen({ t: "pms", projectId: notification.project_id }) : undefined} />;
   else if (screen.t === "locked") overlay = <UrlLocked label={screen.label} onHome={leaveUrlDeadEnd} />;
   else if (screen.t === "desktop-only") overlay = <DesktopOnly path={screen.path} onHome={leaveUrlDeadEnd} />;
   else if (screen.t === "not-found") overlay = <MobileNotFound path={screen.path} onHome={leaveUrlDeadEnd} />;
