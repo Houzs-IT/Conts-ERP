@@ -155,10 +155,14 @@ describe('sales order PDF: original total and per-line price (0129, 0130)', () =
     expect(drawn.some((text) => text.includes('RM 20,000.00'))).toBe(true);
   });
 
-  test('original total row prints the sum before the discount row when price and amount are unticked', async () => {
+  test('the total discount prints under Subtotal, not as an item row (owner, 24 Dec 2026)', async () => {
     const drawn = await printedQuote({ original: true, price: false, discount: false, amount: false });
-    expect(drawn).toContain('Original total');
+    /* Subtotal already is the sum before the total discount, so no Original total row repeats it. */
+    expect(drawn).not.toContain('Original total');
+    expect(drawn).toContain('Subtotal');
     expect(drawn.some((text) => text.includes('RM 26,600.00'))).toBe(true);
+    expect(drawn).toContain('Total discount');
+    expect(drawn.some((text) => text.includes('- RM 6,600.00'))).toBe(true);
     expect(drawn.some((text) => text.includes('RM 20,000.00'))).toBe(true);
     expect(drawn).not.toContain('Unit Price');
     expect(drawn.some((text) => text.includes('Three-seater sofa'))).toBe(true);
@@ -188,10 +192,10 @@ describe('sales order PDF: original total and per-line price (0129, 0130)', () =
     expect(drawn.some((text) => text.includes('RM 20,000.00'))).toBe(true);
   });
 
-  test('pricedLineIds shows the unit price on that line only: the discount line keeps its price, the sofa loses it', async () => {
-    const drawn = await printedQuote({ price: false, discount: false, amount: false }, ['disc']);
+  test('pricedLineIds shows the unit price on that line only: the sofa keeps its price, the discount sits with the totals', async () => {
+    const drawn = await printedQuote({ price: false, discount: false, amount: false }, ['sofa']);
     expect(drawn).toContain('Unit Price');
-    expect(drawn.some((text) => text.includes('6,600.00'))).toBe(true);
-    expect(drawn.some((text) => text.includes('26,600.00') && !text.includes('Original'))).toBe(false);
+    expect(drawn.some((text) => text.includes('26,600.00'))).toBe(true);
+    expect(drawn.some((text) => text.includes('- RM 6,600.00'))).toBe(true);
   });
 });

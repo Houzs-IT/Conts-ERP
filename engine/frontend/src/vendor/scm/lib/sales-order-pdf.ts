@@ -50,7 +50,9 @@ import {
    what this document prints and what the screen shows must be the same word.
    docs/modules/document-status-vocabulary.md §1. */
 import { statusLabel } from './status-pill';
-import { CONTS_LINES_BY_NAME } from '../../../conts/flowRules';
+import { COMPUTER_GENERATED_NOTE, CONTS_LINES_BY_NAME, CONTS_NO_SIGNATURE_BOXES } from '../../../conts/flowRules';
+import { UOMS, uomPrintLabel, type UomDef } from '../../shared/renovation-catalog';
+import { authedFetch } from './authed-fetch';
 
 /* Conts prints a line by its description, no Item Code column (owner, 16 Nov 2026: one PDF for the whole system,
    the SO's, without the code). */
@@ -435,9 +437,19 @@ function moneyColumns(currency: string, columns: SoPdfColumns, pricedLineIds: re
   return [...(showPrice ? [priceColumn] : []), ...(columns.discount ? [discountColumn] : []), ...lastColumn];
 }
 
+/* The unit prints as its print label, set under Products > Units (owner, 24 Dec 2026: LOT prints as LS, the wording is
+   edited there, not on each order). Read once per print; a catalog that does not answer prints the built-in labels. */
+let printUoms: readonly UomDef[] = UOMS;
+async function loadPrintUoms(): Promise<void> {
+  try {
+    const r = await authedFetch<{ uoms?: UomDef[] }>('/renovation-catalog');
+    if (Array.isArray(r.uoms) && r.uoms.length > 0) printUoms = r.uoms;
+  } catch { /* keep the labels last read */ }
+}
+
 function qtyColumn(columns: SoPdfColumns, width: number): LineColumn[] {
   if (!columns.qty && !columns.unit) return [];
-  const cell = (line: PrintedLine): string => [columns.qty ? String(line.item.qty) : '', columns.unit ? line.item.uom : ''].filter(Boolean).join(' ');
+  const cell = (line: PrintedLine): string => [columns.qty ? String(line.item.qty) : '', columns.unit ? uomPrintLabel(line.item.uom, printUoms) : ''].filter(Boolean).join(' ');
   return [{ label: columns.qty ? 'Qty' : 'Unit', style: { cellWidth: width, ...NUMBER_CELL }, cell }];
 }
 
@@ -518,10 +530,15 @@ export async function renderSalesOrderInto(
     const day = timetable[it.id];
     return !!(day.orderOn || day.deliverOn);
   }) : items;
+  /* The total discount prints with the totals, under Subtotal, not as an item row (owner, 24 Dec 2026, Dream Crafter's
+     ask: the owner should see what was taken off the whole). */
+  const docDiscountLines = timetable ? [] : listed.filter((it) => it.item_code === DOC_DISCOUNT_CODE);
+  const itemRows = listed.filter((it) => it.item_code !== DOC_DISCOUNT_CODE);
+  const docDiscountSen = -docDiscountLines.reduce((sum, it) => sum + Number(it.total_sen ?? 0), 0);
   const orderedItems = rooms
-    ? roomOrdered(listed, rooms)
+    ? roomOrdered(itemRows, rooms)
     : orderSofaModuleRowsWithinBuilds(
-      [...listed].sort((a, b) => groupRank(a.item_group) - groupRank(b.item_group)),
+      [...itemRows].sort((a, b) => groupRank(a.item_group) - groupRank(b.item_group)),
     );
 
   /* Owner spec 2026-08 — photos follow the line onto the printed document.
@@ -732,6 +749,7 @@ export async function renderSalesOrderInto(
     orderedItems.map((it) => [it.item_code]),
     pwpCodes,
   );
+  await loadPrintUoms();
   const columns = lineColumns(header.currency, opts ?? {});
   const tableRows = orderedItems.map((it, itIdx) => {
     const notes = [
@@ -935,10 +953,17 @@ export async function renderSalesOrderInto(
   const originalSen = orderedItems
     .filter((it) => it.item_code !== DOC_DISCOUNT_CODE)
     .reduce((sum, it) => sum + it.total_sen + it.discount_sen, 0);
-  if ((opts?.columns ?? ALL_SO_PDF_COLUMNS).original && originalSen !== subtotalSen) {
+  if ((opts?.columns ?? ALL_SO_PDF_COLUMNS).original && originalSen !== subtotalSen + docDiscountSen) {
     drawRow('Original total', fmtRm(originalSen, header.currency), ty); ty += 4;
   }
-  drawRow('Subtotal',     fmtRm(subtotalSen, header.currency), ty);     ty += 4;
+  drawRow('Subtotal',     fmtRm(subtotalSen + docDiscountSen, header.currency), ty);     ty += 4;
+  if (docDiscountSen !== 0) {
+    const label = (docDiscountLines[0]?.description ?? '').trim();
+    doc.setTextColor(...DISCOUNT_TEXT_COLOR);
+    drawRow(!label || label.toLowerCase() === 'discount' ? 'Total discount' : label.slice(0, 26), `- ${fmtRm(docDiscountSen, header.currency)}`, ty, true);
+    doc.setTextColor(0);
+    ty += 4;
+  }
   /* Standard-checklist tax line — the SO model carries no header tax (prices
      are tax-inclusive / exempt), so this prints as a dash, not a number. */
   drawRow('Tax',          '—',                                   ty);     ty += 4;
@@ -1001,7 +1026,14 @@ export async function renderSalesOrderInto(
 
   // ── Signature boxes — customer (with stored POS signature) + company ──
   /* The timetable is a schedule, not a document anyone signs (owner, 18 Nov 2026). */
-  if (!opts?.timetable) {
+  if (!opts?.timetable && CONTS_NO_SIGNATURE_BOXES) {
+    if (ty > 270) { doc.addPage(); ty = margin; }
+    doc.setFont('helvetica', 'italic'); doc.setFontSize(8); doc.setTextColor(90);
+    doc.text(COMPUTER_GENERATED_NOTE, margin, ty);
+    doc.setTextColor(0);
+    ty += 6;
+  }
+  if (!opts?.timetable && !CONTS_NO_SIGNATURE_BOXES) {
   if (ty > 225) { doc.addPage(); ty = margin; }
   doc.setFont('helvetica', 'bold'); doc.setFontSize(9);
   doc.text('Customer Signature', margin, ty);
