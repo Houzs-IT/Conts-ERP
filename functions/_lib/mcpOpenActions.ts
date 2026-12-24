@@ -202,6 +202,17 @@ export const CANNOT_BE_CARDED: readonly (readonly [string, string])[] = [
     'the same queue for every unit, plus the old call log it clears as it goes, none of which a page reads back'],
 ] as const;
 
+/**
+ * A route whose field list is "any": it takes whatever keys are sent, so the approval card cannot name what will
+ * change, and the fence (mcpCatalog.ts bodyAllowed) admits every key there is instead of the ones the entry lists
+ * (24 Dec 2026, found by calling the connector: PUT /api/settings, PUT /api/payroll/rules and
+ * POST /api/housekeeping/clean-prices each carried an OPEN_RULES line, and the rule turned their written
+ * "excluded" into high without anyone narrowing the body. PUT /api/settings writes
+ * security.require2faDepartments, so an unbounded fence there reaches two-step sign-in). It stays shut until the
+ * fields it really reads are written out one by one; narrowing the body list is what reopens it.
+ */
+export const ANY_FIELDS_REASON = 'It takes any field at all, so the approval card could not tell you what would change, and a PUT puts every field the message leaves out back to its default. Do it in the ERP.';
+
 export const NO_RECORD_PAGE_REASON = 'It changes one account, its access or its PIN, and no page shows the AI that record, so it could not be read and put in front of you before it ran. Do it in the ERP.';
 
 /** Whether an opened rule touches an account, its access, its password or its PIN. */
