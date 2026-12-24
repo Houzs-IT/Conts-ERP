@@ -69,7 +69,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     data: rows.map(r => {
       const e = catalogEntry(r.actionId ?? '');
       const p = obj(r.payload) as {
-        method?: string; path?: string; body?: unknown; before?: unknown; label?: string;
+        method?: string; path?: string; body?: unknown; shown?: unknown; before?: unknown; label?: string;
         removal?: { takes: string; permanent: boolean; part?: boolean; afterwards: string; rows?: { field: string; now: unknown; after?: unknown }[] } | null;
         secret?: { kind: string; label: string; min: number; optional?: true } | null;
         planFields?: { field: string; now: unknown; after: unknown }[]; planNote?: string;
@@ -85,7 +85,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
         // A removal's rows come from the card stored at the proposal, so this page says exactly what the chat said:
         // what each field becomes, including the values this action sends (the guest kept, the reason written down).
         // An older waiting row, stored before the card carried that, falls back to the fields as they were built then.
-        fields: named ? null : (cardRows(p.removal) ?? changeFields(method, p.before, p.body, !!p.removal)),
+        fields: named ? null : (cardRows(p.removal) ?? changeFields(method, p.before, p.shown ?? p.body, !!p.removal)),
         // The records a trial run says it changes, as they were listed in the chat; or why they could not be listed.
         records: named ? null : p.planFields ?? null,
         recordsNote: named ? null : p.planNote ?? null,
