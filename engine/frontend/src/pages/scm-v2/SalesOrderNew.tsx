@@ -2778,6 +2778,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
           isNew
           isProjectRequired={!asQuotation}
           isCustomerRequired={!asQuotation}
+          isAddressRequired={!asQuotation}
           canChangeSalesperson={canChangeSalesperson}
           orderInfoFooter={asQuotation ? (
             <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">

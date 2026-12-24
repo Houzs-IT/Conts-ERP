@@ -35,6 +35,7 @@ const card: CSSProperties = {
   background: 'var(--c-paper)', border: '1px solid var(--line-strong)',
   borderRadius: 'var(--radius-xl)', boxShadow: 'var(--shadow-3)',
   width: 'min(440px, 95vw)', padding: 'var(--space-5)',
+  boxSizing: 'border-box', maxHeight: '100%', overflowY: 'auto',
 };
 const titleStyle: CSSProperties = {
   fontFamily: 'var(--font-title)', fontWeight: 700, fontSize: 'var(--fs-18, 18px)',

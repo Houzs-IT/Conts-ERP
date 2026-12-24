@@ -9,6 +9,7 @@
 import { renderHook, act } from '@testing-library/react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import {
+  ABOVE_DIALOGS_Z_INDEX,
   measureAnchoredPanel,
   measureFixedWidthPanel,
   useAnchoredPanel,
@@ -152,10 +153,10 @@ describe('useFixedWidthPanel', () => {
 });
 
 describe('anchoredPanelStyle', () => {
-  test('is fixed and above the drawer backdrops these forms sit in', () => {
+  test('is fixed and above the dialogs these forms sit in', () => {
     const style = anchoredPanelStyle(measureAnchoredPanel(anchor(100), 800, 280));
     expect(style.position).toBe('fixed');
-    expect(style.zIndex).toBe(1000);
+    expect(style.zIndex).toBe(ABOVE_DIALOGS_Z_INDEX);
   });
 
   test('leaves scrolling and paint to the caller', () => {

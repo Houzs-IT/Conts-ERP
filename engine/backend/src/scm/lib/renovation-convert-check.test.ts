@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { convertChecklist, convertProblems, customerProblem, type ConvertFacts } from './renovation-convert-check';
+import { addressProblem, convertChecklist, convertProblems, customerProblem, type ConvertFacts } from './renovation-convert-check';
 import type { RenoDb } from './renovation-db';
 
 const dbWith = ({ hasControl = true, hasAdvance = true } = {}): RenoDb => ({
@@ -32,6 +32,14 @@ describe('what a quotation needs before it converts', () => {
     expect(customerProblem('', '')?.message).toBe('Add the customer name and phone.');
     expect(customerProblem('Ada', '')?.message).toBe('Add the customer phone.');
     expect(customerProblem('', '+60123456789')?.message).toBe('Add the customer name.');
+  });
+
+  it('names only the delivery address parts that are missing', () => {
+    const full = { address1: 'A-17-20', address2: 'Jalan Jelatek', state: 'Selangor', city: 'Ampang', postcode: '68000', country: '' };
+    expect(addressProblem(full)).toBeNull();
+    expect(addressProblem({ ...full, address2: ' ', city: '' })?.message).toBe('Add the delivery address: address line 2, city.');
+    expect(addressProblem({ address1: '', address2: '', state: '', city: '', postcode: '', country: 'Malaysia' })?.message)
+      .toBe('Add the delivery address: address line 1, address line 2, state, city, postcode.');
   });
 
   it('reads as one sentence for one gap and as a list for more', () => {
