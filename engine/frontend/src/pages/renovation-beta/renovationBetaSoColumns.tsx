@@ -40,7 +40,7 @@ const FIELDS: readonly Field[] = [
   { key: "so_date", label: "Date", group: "Basic", value: (s) => s.so_date, kind: "date" },
   { key: "so_reference", label: "Ref No.", group: "Basic", value: (s) => customerRefOf(s) },
   { key: "so_agent", label: "Agent", group: "Basic", value: (s) => s.ac_agent ?? s.agent },
-  { key: "so_debtor_name", label: "Debtor Name", group: "Basic", value: (s) => s.debtor_name },
+  { key: "so_debtor_name", label: "Owner Name", group: "Basic", value: (s) => s.debtor_name },
   { key: "so_debtor_code", label: "Debtor Code", group: "Basic", value: (s) => s.ac_debtor_code ?? s.debtor_code },
   { key: "so_branding", label: "Branding", group: "Basic", value: (s) => s.branding ?? s.ac_branding, projectValue: (p) => p.brand },
   { key: "so_exemption", label: "Sales Exemption Expiry Date", group: "Basic", value: (s) => s.sales_exemption_expiry, kind: "date" },
