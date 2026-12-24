@@ -64,3 +64,10 @@ test('every tool that takes a month refuses a bad one, and the export refuses a 
 test('a record cut to fit says so', () => {
   assert.match(src('mcpServer'), /truncated: true, shownCharacters: MAX_RESULT_CHARS, fullCharacters: full\.length/);
 });
+
+test('the period argument does not hide that a month, quarter or year may be given there', async () => {
+  const { CONTS4_TOOLS } = await import('../../functions/_lib/mcpConts4Tools.ts');
+  const p = CONTS4_TOOLS.find(t => t.name === 'company_report').inputSchema.properties.period;
+  assert.equal(p.enum, undefined);
+  assert.match(p.description, /2026-11, 2026-q3, 2026/);
+});
