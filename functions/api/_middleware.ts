@@ -1,4 +1,4 @@
-import { type Env, fail, json, poolFull, transientDb, withRequestDb, runDemo, afterResponse, runAsActor } from '../_lib/db';
+import { type Env, fail, json, poolFull, transientDb, withRequestDb, runDemo, afterResponse, runAsActor, requestReads } from '../_lib/db';
 import { readSession, readCookie, signSession, cookie, clearCookie, sessionLimits, sessionState, isFieldRole } from '../_lib/auth';
 import { doorFor, doorRefusal } from '../_lib/door';
 import { accessFor, refusalFor } from '../_lib/access';
@@ -319,6 +319,9 @@ const handle: PagesFunction<Env> = async ({ request: asked, env, next, waitUntil
   const refreshed = await signSession(env.SESSION_SECRET, session, ttlHours, absoluteDays, session.iat);
   const headers = new Headers(response.headers);
   headers.append('set-cookie', cookie(request, refreshed, ttlHours * 3600));
+  const reads = requestReads();
+  if (reads && session.role !== 'owner') headers.set('x-db-read', `${reads.bytes};q=${reads.statements}`);
+  if (reads && reads.bytes >= 1024 * 1024) console.log('[db-read]', request.method, path, `${reads.bytes} bytes, ${reads.statements} statements,`, reads.largest(3).map(([t, n]) => `${t}=${n}`).join(' '));
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 };
 
