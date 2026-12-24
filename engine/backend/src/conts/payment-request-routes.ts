@@ -45,6 +45,7 @@ import { requestPayments, type PvRef } from './request-vouchers';
 import { billDraftVouchers } from './finance-waiting';
 import { billColumns } from './already-booked';
 import { OFFICIAL_DOC_COLS, requestFormalInvoice, type OfficialDocRow } from './formal-invoice';
+import { topUpsDue } from './petty-cash-topup';
 import { syncUtilityCostBestEffort } from './utility-accrual';
 
 export { makeRequestApInvoiceHandler };
@@ -434,7 +435,9 @@ export const listRequestsHandler = async (c: Ctx): Promise<Response> => {
   const waiting = (s: string) => (OPEN.has(s) ? 0 : 1);
   const rows = all.sort((a, b) => waiting(a.status) - waiting(b.status) || (waiting(a.status) === 0 ? a.created_at.localeCompare(b.created_at) : b.created_at.localeCompare(a.created_at)));
   /* Each line names its unit, job or project, as on My claims (chew, 20 Nov 2026: finance sees which unit a bill is for). */
-  return c.json({ requests: await withTargetLabels(sb, co.companyId, await views(sb, co.companyId, rows)) });
+  const [shown, due] = await Promise.all([views(sb, co.companyId, rows).then(v => withTargetLabels(sb, co.companyId, v)), topUpsDue(sb, co.companyId, rows)]);
+  /* A petty cash top-up carries what the float needs now (petty-cash-topup.ts). */
+  return c.json({ requests: shown.map(r => ({ ...r, topUp: due.get(r.id) ?? null })) });
 };
 
 /** POST /accounting/payment-requests/:id/voucher { bankAccountCode, accounts?, debitAccountCode? } — Make voucher on one
