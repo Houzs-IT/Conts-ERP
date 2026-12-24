@@ -538,8 +538,8 @@ const fileIdsOf = (raw: unknown): string[] | undefined => (Array.isArray(raw) ? 
  *  holds each one's own fields; the supplier is the body's, the same for both. Both are made or neither is. A deposit's
  *  quotation is one bill, so a deposit is not split. */
 async function createSplitBills(c: Ctx, sb: Db, companyId: number, requestId: string, body: Row): Promise<Response> {
-  const bills = body.splitBills as Row[];
-  if (bills.length !== 2 || bills.some((b) => !b || typeof b !== 'object')) {
+  const bills = body.splitBills as Array<Row | null>;
+  if (bills.length !== 2 || bills.some((b) => b === null || typeof b !== 'object')) {
     return c.json({ error: 'two_bills', message: 'Splitting makes two AP invoices: fill in both.' }, 400);
   }
   const got = await billableRequest(c, sb, companyId, requestId);
@@ -560,13 +560,13 @@ async function createSplitBills(c: Ctx, sb: Db, companyId: number, requestId: st
     made.push(((await res.json()) as { invoice: (typeof made)[number] }).invoice);
   }
   const [first, second] = made as [(typeof made)[number], (typeof made)[number]];
-  const refused = await linkBillToRequest(c, sb, companyId, got.r, first, fileIdsOf(bills[0]!.fileIds));
+  const refused = await linkBillToRequest(c, sb, companyId, got.r, first, fileIdsOf(bills[0]?.fileIds));
   if (refused) {
     await sb.from('ap_invoices').update({ status: 'CANCELLED', cancelled_at: new Date().toISOString(), updated_at: new Date().toISOString() })
       .eq('company_id', companyId).eq('id', second.id).eq('status', 'DRAFT');
     return refused;
   }
-  await copyPapers(c, sb, companyId, { requestIds: [requestId], fileIds: fileIdsOf(bills[1]!.fileIds) }, toBill(second.id));
+  await copyPapers(c, sb, companyId, { requestIds: [requestId], fileIds: fileIdsOf(bills[1]?.fileIds) }, toBill(second.id));
   await afterBillSavedBestEffort(sb, first.id);
   return c.json({ ok: true, invoice: first, invoices: made }, 201);
 }
