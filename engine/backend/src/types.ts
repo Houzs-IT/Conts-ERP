@@ -117,6 +117,10 @@ export type Env = {
   // same service-tier caller as DASHBOARD_API_KEY (see middleware/auth.ts),
   // so Connect authenticates with its own credential.
   CONNECT_SERVICE_TOKEN: string;
+  /** Conts: the IR CRM's own key (conts/ir-crm). A secret, at least 32 characters; unset, its calls are refused. */
+  IR_CRM_KEY?: string;
+  /** Conts: the IR CRM's https address, told at once when a SKU changes (conts/ir-crm/push.ts). Unset: it is not told. */
+  IR_CRM_URL?: string;
   GOOGLE_MAPS_API_KEY?: string;
   // Email (Resend). Leave RESEND_API_KEY unset to run in no-op mode —
   // send() will log + skip, never throw.
