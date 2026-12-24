@@ -456,14 +456,17 @@ type ModelByCodeResult = {
   allowedOptions: ModelAllowedOptions | null;
   category: MfgCategory | null;
   photoThumbUrl: string | null;
+  /** The SKU's unit as it is now (a line keeps the unit it was picked with). */
+  uom: string | null;
 };
 
-type RawByCode = { allowedOptions?: ModelAllowedOptions | null; category?: string | null; photoThumbUrl?: string | null };
+type RawByCode = { allowedOptions?: ModelAllowedOptions | null; category?: string | null; photoThumbUrl?: string | null; uom?: string | null };
 
 const normaliseByCode = (res: RawByCode): ModelByCodeResult => ({
   allowedOptions: res.allowedOptions ?? null,
   category: res.category ? (res.category.toUpperCase() as MfgCategory) : null,
   photoThumbUrl: res.photoThumbUrl ?? null,
+  uom: res.uom ?? null,
 });
 
 /* ── by-code request coalescer ───────────────────────────────────────────────
@@ -551,7 +554,7 @@ const modelByCodeQueryOptions = (itemCode: string | undefined) => ({
   queryKey: ['model-allowed-options-by-code', itemCode] as const,
   staleTime: 60_000,
   queryFn: async (): Promise<ModelByCodeResult> => {
-    if (!itemCode) return { allowedOptions: null, category: null, photoThumbUrl: null };
+    if (!itemCode) return { allowedOptions: null, category: null, photoThumbUrl: null, uom: null };
     return loadModelByCode(itemCode);
   },
 });
@@ -572,6 +575,13 @@ export const useSkuCategoryByCode = (itemCode: string | undefined) =>
   useQuery({
     ...modelByCodeQueryOptions(itemCode),
     select: (r: ModelByCodeResult) => r.category,
+  });
+
+/** The SKU's unit as it is now, from the same by-code query. */
+export const useSkuUomByCode = (itemCode: string | undefined) =>
+  useQuery({
+    ...modelByCodeQueryOptions(itemCode),
+    select: (byCode: ModelByCodeResult) => byCode.uom,
   });
 
 export const useSkuPhotoThumbByCode = (itemCode: string | undefined) =>

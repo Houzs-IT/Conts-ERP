@@ -137,7 +137,7 @@ import { RenovationSoRooms, roomLayoutKey, roomLayoutOf } from './RenovationSoRo
 import { autoRoomsPlan, moveKeyNear, placeRows } from '../renovation/roomSections';
 import {
   instalmentsForSave, refusalOf, renoSend, saveSoInstalments, sectionsForSave, useBrands, useQuotation, useRenoMutation, useTemplates,
-  type DocHeader, type Instalment,
+  type DocHeader, type DocSection, type Instalment,
 } from '../../lib/renovation/api';
 import { useStartingTerms } from '../../lib/renovation/paymentTerms';
 import { contractNotice, type ContractOutcome } from '../../conts/newContract';
@@ -146,7 +146,7 @@ import { IrQuoteNotice, NoSkuNote } from '../../conts/IrQuoteNotice';
 import { blockWith, irQuoteApi, keepQuotedPrice, seedFromIrQuote, unmatchedProblems } from '../../conts/irQuote';
 import { headerFromParty } from '../renovation/QuotationCustomerCard';
 import { QuotationCards, QuotationNotices } from './renovationQuotationChrome';
-import { blockFromQuote, discountLinesToHeader, grossSen, marksAfterRoomChange, newPageFor, packageIntoForm, partyFromBlock, sectionsFromForm, seedQuoteForm, soFieldsFromBlock, withoutPackageRows, type QuoteSources } from './renovationQuotationForm';
+import { QUOTE_DISCOUNT_CODE, blockFromQuote, discountIntoForm, discountLinesToHeader, grossSen, marksAfterRoomChange, newPageFor, packageIntoForm, partyFromBlock, sectionsFromForm, seedQuoteForm, soFieldsFromBlock, withoutPackageRows, type QuoteSources } from './renovationQuotationForm';
 import { PaymentTermPicker } from './renovationSoInstalments';
 import { PackageConfirmDialog, PackagePickerDialog, type PackageAdd } from '../renovation/renovationPackagePick';
 import { usePackages } from '../../lib/renovation/renovationPackagesApi';
@@ -195,6 +195,12 @@ const READ_ONLY_FIELD: CSSProperties = {
 };
 
 /* New Quotation is this page (owner, 5 Nov 2026: "它就是 sales order 来的"): the same blocks and rooms, saved as a quotation. */
+/** The quotation cards' totals as the save will store them: the Discount lines become the total discount. */
+function quoteCardsMoney(sections: DocSection[], header: DocHeader): { sections: DocSection[]; header: DocHeader } {
+  const d = discountLinesToHeader(sections, { docDiscountSen: 0, docDiscountLabel: '' });
+  return { sections: d.sections, header: { ...header, docDiscountSen: d.docDiscountSen, docDiscountLabel: d.docDiscountLabel } };
+}
+
 export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean } = {}) => {
   const navigate = useNavigate();
   const notify = useNotify();
@@ -498,7 +504,8 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
   useEffect(() => {
     if (!quoteView) return undefined;
     const { revision, quotation } = quoteView;
-    const seed = seedQuoteForm(revision.sections, () => newLine().rid);
+    const opened = seedQuoteForm(revision.sections, () => newLine().rid);
+    const seed = { ...opened, ...discountIntoForm(opened, revision.header, () => newLine().rid) };
     quoteSources.current = seed.sources;
     setQuoteHeader(revision.header);
     setQuoteInstalments(revision.instalments);
@@ -1680,7 +1687,8 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
     const { header, problems } = quoteHeaderNow();
     if (!quoteView || !header) return null;
     if (problems.length) { void notify({ title: 'The quotation did not save', body: problems.join(' '), tone: 'error' }); return null; }
-    const discounted = discountLinesToHeader(quoteSections, header);
+    /* The lines carry the total discount (discountIntoForm): no Discount line left means no discount. */
+    const discounted = discountLinesToHeader(quoteSections, { docDiscountSen: 0, docDiscountLabel: '' });
     try {
       const r = await quoteSave.mutateAsync({ version: quoteView.quotation.version, payload: {
         projectId: blockRef.current.projectId, header: { ...header, docDiscountSen: discounted.docDiscountSen, docDiscountLabel: discounted.docDiscountLabel, brandId: quoteBrandId },
@@ -2108,7 +2116,11 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
       const d = quoteDraft.offered ? JSON.parse(quoteDraft.offered.v) as QuoteDraft : null;
       if (d && Array.isArray(d.lines) && d.sources) {
         quoteSources.current = d.sources;
-        setLines(d.lines); setRenoRooms(d.renoRooms); setRenoLineRoom(d.renoLineRoom); setRenoPageBreaks(d.renoPageBreaks ?? {});
+        /* A draft kept before the discount became a line holds it in the header only: bring it in as the line. */
+        const hasDiscountLine = d.lines.some((l) => l.itemCode.trim().toUpperCase() === QUOTE_DISCOUNT_CODE);
+        const restored = hasDiscountLine ? { rooms: d.renoRooms, lineRoom: d.renoLineRoom, lines: d.lines }
+          : discountIntoForm({ rooms: d.renoRooms, lineRoom: d.renoLineRoom, lines: d.lines }, d.quoteHeader ?? { docDiscountSen: 0, docDiscountLabel: '' }, () => newLine().rid);
+        setLines(restored.lines.map((l) => ({ ...newLine(), ...l, itemGroup: 'others', priceAuthored: true }))); setRenoRooms(restored.rooms); setRenoLineRoom(restored.lineRoom); setRenoPageBreaks(d.renoPageBreaks ?? {});
         setQuoteHeader(d.quoteHeader); setQuoteInstalments(d.quoteInstalments); setQuoteBrandId(d.quoteBrandId);
         applyBlock(d.block);
         /* The project is editable on a draft now, so the restored one may differ from the saved one. */
@@ -2192,6 +2204,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
                   /* Only a SKU sold by length or area takes a decimal qty (20.5 FT, owner 2 Dec 2026), on a quotation as on
                      an order: the server refuses 2.5 of a UNIT (CONTS-0149). A quotation line with no unit yet saves as FT. */
                   decimalQty={isMeasuredUom(line.uom) || (asQuotation && !line.uom.trim())}
+                  followSkuUnit
                   quotationPhotos={asQuotation}
                   actions={reno ? move : undefined}
                   index={idx}
@@ -2675,7 +2688,11 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
           : 'Customer, order info, delivery address, line items and payments — saved as one order.'}
         actions={quoteView && quoteHeader ? (
           <>
-            <Button variant="ghost" onClick={() => navigate(`/scm/renovation/quotations/${quoteId}`)}><X {...ICON} /> Cancel</Button>
+            <Button variant="ghost" onClick={() => {
+              /* Cancel throws the changes away: keeping them as a draft offered them back on every visit (staff, 24 Dec 2026). */
+              quoteDraft.clear();
+              navigate(`/scm/renovation/quotations/${quoteId}`);
+            }}><X {...ICON} /> Cancel</Button>
             {quoteEditable && (
               <Button disabled={quoteSave.isPending} onClick={() => { void saveSavedQuotation().then((v) => { if (v !== null) navigate(`/scm/renovation/quotations/${quoteId}`); }); }}>
                 <Save {...ICON} /> {quoteSave.isPending ? 'Saving…' : 'Save'}
@@ -2908,7 +2925,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
           POST /:docNo/payments calls in parallel after the SO has been
           created and before navigating to the Detail page. */}
       {quoteView && quoteHeader && (
-        <QuotationCards view={quoteView} canQuote={canQuote} editable={quoteEditable} sections={quoteSections} header={quoteHeaderNow().header ?? quoteHeader}
+        <QuotationCards view={quoteView} canQuote={canQuote} editable={quoteEditable} {...quoteCardsMoney(quoteSections, quoteHeaderNow().header ?? quoteHeader)}
           onHeader={(p) => setQuoteHeader((h) => (h ? { ...h, ...p } : h))} instalments={quoteInstalments} onInstalments={setQuoteInstalments} brandId={quoteBrandId} />
       )}
       {!asQuotation && reno && (

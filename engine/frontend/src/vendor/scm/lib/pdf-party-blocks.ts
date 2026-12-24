@@ -55,7 +55,8 @@ export function billToBlock(input: BillToInput, opts?: { title?: string }): Part
   return {
     title: opts?.title ?? 'BILL TO',
     rows: [
-      ['Company', input.name ?? null],
+      // The typed customer name, a person as often as a company: "Company" read as the wrong name (staff, 24 Dec 2026).
+      ['Customer', input.name ?? null],
       ['Code', input.code ?? null],
       ['Address', input.address ?? null],
       ['Tel', input.phone ?? null],
@@ -85,7 +86,8 @@ export function shipToBlock(input: ShipToInput, opts?: { title?: string }): Part
   return {
     title: opts?.title ?? 'SHIP TO',
     rows: [
-      ['Company', input.name ?? null],
+      // The typed customer name, a person as often as a company: "Company" read as the wrong name (staff, 24 Dec 2026).
+      ['Customer', input.name ?? null],
       ['Code', input.code ?? null],
       ['Address', input.address ?? null],
       ['Tel', input.phone ?? null],
@@ -120,7 +122,8 @@ export function supplierBlock(input: SupplierInput, opts?: { title?: string }): 
   return {
     title: opts?.title ?? 'SUPPLIER',
     rows: [
-      ['Company', input.name ?? null],
+      // The typed customer name, a person as often as a company: "Company" read as the wrong name (staff, 24 Dec 2026).
+      ['Customer', input.name ?? null],
       ['Code', input.code ?? null],
       ['Address', input.address ?? null],
       ['Tel', input.phone ?? null],

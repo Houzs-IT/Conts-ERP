@@ -229,12 +229,26 @@ function QuotationDrawer({ row, onClose }: { row: QuotationListRow | null; onClo
   );
 }
 
+const LIST_VIEW_KEY = 'renovation-quotations.list-view';
+function savedListView(): { status: string; q: string } {
+  try {
+    const v = JSON.parse(sessionStorage.getItem(LIST_VIEW_KEY) ?? 'null') as { status?: unknown; q?: unknown } | null;
+    return { status: typeof v?.status === 'string' ? v.status : '', q: typeof v?.q === 'string' ? v.q : '' };
+  } catch {
+    return { status: '', q: '' };
+  }
+}
+
 const sumSen = (rows: QuotationListRow[]) => rows.reduce((s, r) => s + r.totalSen, 0);
 
 export function QuotationsList() {
   const navigate = useNavigate();
-  const [status, setStatus] = useState('');
-  const [q, setQ] = useState('');
+  /* Kept for the session, so coming back from a quotation finds the list as it was left (staff, 24 Dec 2026). */
+  const [status, setStatus] = useState(() => savedListView().status);
+  const [q, setQ] = useState(() => savedListView().q);
+  useEffect(() => {
+    try { sessionStorage.setItem(LIST_VIEW_KEY, JSON.stringify({ status, q })); } catch { /* storage off: the list just starts fresh */ }
+  }, [status, q]);
   const [params] = useSearchParams();
   const newFor = Number(params.get('newFor')) || null;
   useEffect(() => { if (newFor) navigate(`/scm/renovation/quotations/new?projectId=${newFor}`, { replace: true }); }, [newFor, navigate]);

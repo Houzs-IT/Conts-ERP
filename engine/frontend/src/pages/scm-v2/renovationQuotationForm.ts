@@ -118,6 +118,27 @@ export function seedQuoteForm(sections: readonly DocSection[], newRid: () => str
   return { rooms, lineRoom, lines, sources };
 }
 
+/** The quotation's total discount as the Discount line it was typed as, so reopening shows it among the lines and
+    removing that line removes the discount (staff, 24 Dec 2026: the discount moved to a field below the lines when
+    saved, so deleting lines never cleared it). It saves back through discountLinesToHeader. */
+export function discountIntoForm(
+  seed: { rooms: string[]; lineRoom: Record<string, string>; lines: QuoteFormLine[] },
+  header: Pick<DocHeader, 'docDiscountSen' | 'docDiscountLabel'>,
+  newRid: () => string,
+): { rooms: string[]; lineRoom: Record<string, string>; lines: QuoteFormLine[] } {
+  if (!(header.docDiscountSen > 0)) return seed;
+  const rooms = seed.rooms.length ? seed.rooms : [DEFAULT_ROOM];
+  const rid = newRid();
+  return {
+    rooms,
+    lineRoom: { ...seed.lineRoom, [rid]: rooms[rooms.length - 1] },
+    lines: [...seed.lines, {
+      rid, itemCode: QUOTE_DISCOUNT_CODE, description: header.docDiscountLabel.trim() || 'Discount', uom: 'LOT', qty: 1,
+      unitPriceSen: -header.docDiscountSen, discountSen: 0, unitCostSen: 0, remark: '', variants: {},
+    }],
+  };
+}
+
 export function packageIntoForm(sections: readonly DocSection[], rooms: readonly string[], fallbackRoom: string, newRid: () => string) {
   const nextRooms = [...rooms];
   const lineRoom: Record<string, string> = {};
