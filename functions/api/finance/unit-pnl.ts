@@ -7,7 +7,7 @@ import { monthEndExclusive } from '../../_lib/revenue';
 import { companyLateFor } from '../../_lib/ownerLocks';
 import { spreadGuestPaid, type Limits, type UnitMonthInput, type PnlContract } from '../../../src/lib/unitPnl';
 import { foldPnlRows } from '../../../src/lib/listingFold';
-import { asTrading, isTraded, nonRentalUnits, secondListings, tenantRent } from '../../_lib/unitReport';
+import { asTrading, baseBelowZero, isTraded, nonRentalUnits, secondListings, tenantRent } from '../../_lib/unitReport';
 
 /** GET /api/finance/unit-pnl?from=YYYY-MM&to=YYYY-MM — the unit P&L report (plan
  *  docs/superpowers/plans/2026-10-28-unit-pnl.md). For each month, the owner statement engine's figures for every
@@ -118,6 +118,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
         // tenancy's days, as locked), what a managed unit's statement pays of the tenant's rent, a fixed rent or rent to
         // rent's rent, a guarantee; a yearly guarantee is checked once a year, not month by month.
         ltGrr: letByMonth(m.terms) ? m.payoutBeforeAdjustments : contract !== 'PS' ? f.fixedRent : m.terms.model === 'management_guarantee' ? m.guarantee : 0,
+        ...baseBelowZero(month, m),
         nights: m.managed ? 0 : f.nights, days: m.managed ? 0 : f.days, recordOnlyElectricity: recordOnly.get(`${m.unitId}|${month}`) ?? 0, late: lateHere, companyPaid: paidHere,
       });
     }

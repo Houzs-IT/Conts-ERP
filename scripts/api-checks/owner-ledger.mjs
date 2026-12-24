@@ -2,7 +2,8 @@
 //   - A bill an owner paid for us goes a few seconds after it is entered, and again after it is put on hold or deleted,
 //     under the unit's main listing. Several writes at once go together.
 //   - Make final: the month goes a few seconds after, each final unit on a line. A draft waits. A unit we rent to let on
-//     is there with its rent. One below zero and one we only manage are left off. Unlock final sends nothing.
+//     is there with its rent. One that is short is there at nothing, with what goes to the next month among its O2; one we
+//     only manage is left off. Unlock final sends nothing.
 //   - /api/statements/owner-ledger says how the month stands and records it: with Make final's power only. The books'
 //     own words come back when they refuse, and are asked again while busy.
 //   - Paid (/api/statements/owner-payments) sends the ticked units to the engine as the person who pressed it, each for
@@ -131,8 +132,10 @@ const month = await until(from, c => c.path === '/month');
 check('the bills go first, then the month', calls[from]?.path === '/bills' && !!month, JSON.stringify(calls.slice(from).map(c => c.path)));
 const lines = m => (m?.body.lines ?? []).filter(l => mine([l.unitId]).length).map(l => [l.kind, l.unitId, l.payoutSen, l.o2.length, !!l.statementId]).sort();
 /* What the share is owed: the three credits, less the owner's 75% of the water bill. */
-check('a line for the share with both listings, and the rent of the one we let on; not the one below zero or managed',
-  JSON.stringify(lines(month)) === JSON.stringify([['LT', LEASE, 64700, 0, false], ['PS', SHARE, 4130 + 2270 + 1900 - 3098, 3, true]]), JSON.stringify(lines(month)));
+check('a line for the share with both listings, the rent of the one we let on, and the one that is short at nothing; not the managed one',
+  JSON.stringify(lines(month)) === JSON.stringify([['LT', LEASE, 64700, 0, false], ['PS', SHARE, 4130 + 2270 + 1900 - 3098, 3, true], ['PS', BELOW, 0, 2, true]]), JSON.stringify(lines(month)));
+const o2Of = id => (month?.body.lines.find(l => l.unitId === id)?.o2 ?? []).map(x => [x.amountSen, x.late, x.carried]).sort();
+check('what it is short is marked, beside the charge itself', JSON.stringify(o2Of(BELOW)) === JSON.stringify([[-3100, false, false], [3100, false, true]].sort()), JSON.stringify(o2Of(BELOW)));
 const its = month?.body.lines.find(l => l.unitId === SHARE)?.o2 ?? [];
 check('its O2 say what each is: a bill, a repair, a late change that is not owed from entry',
   JSON.stringify(its.map(x => [x.amountSen, x.bill, x.late, x.id === null]).sort()) === JSON.stringify([[1900, null, true, true], [2270, null, false, false], [4130, 'water', false, false]].sort()), JSON.stringify(its));
@@ -141,7 +144,7 @@ check('the draft waits', month?.body.waitingStatements.includes(rentId) && month
 /* ---- the Unit report's line ---- */
 const read = await call('GET', `/api/statements/owner-ledger?month=${NOV}`);
 check('it says how the month stands, and what is left off', read.status === 200 && read.json.billsLeft === 0 && read.json.waiting >= 1
-  && JSON.stringify(read.json.leftOff.filter(l => mine([l.unitId]).length).map(l => [l.unitId, l.why]).sort()) === JSON.stringify([[BELOW, 'below_zero'], [MANAGED, 'managed']]), read.text);
+  && JSON.stringify(read.json.leftOff.filter(l => mine([l.unitId]).length).map(l => [l.unitId, l.why]).sort()) === JSON.stringify([[MANAGED, 'managed']]), read.text);
 check('nothing is written by looking', calls.slice(-2).every(c => c.body.check === true));
 check('before November 2026 is in AutoCount', (await call('GET', '/api/statements/owner-ledger?month=2026-10')).status === 422);
 const asFinance = await call('GET', `/api/statements/owner-ledger?month=${NOV}`, undefined, 'finance_admin');
@@ -175,7 +178,7 @@ const inBooks = async () => (await call('GET', `/api/statements/owner-ledger?mon
 const unitsOf = b => b.units.filter(u => mine([u.unitId]).length).map(u => [u.kind, u.unitId, u.statementId, u.sen, u.dueSen, u.paidBy]).sort();
 let owing = await inBooks();
 check('the Unit report reads what the books owe each unit, the banks, and what the person may do', JSON.stringify([unitsOf(owing), owing.banks, owing.may])
-  === JSON.stringify([[['LT', LEASE, null, LEASED, LEASED, null], ['PS', SHARE, ids[0], owed, owed, null]], BANKS, { record: true, pay: true, approve: true }]), JSON.stringify([unitsOf(owing), owing.banks, owing.may]));
+  === JSON.stringify([[['LT', LEASE, null, LEASED, LEASED, null], ['PS', SHARE, ids[0], owed, owed, null], ['PS', BELOW, ids[1], null, 0, null]], BANKS, { record: true, pay: true, approve: true }]), JSON.stringify([unitsOf(owing), owing.banks, owing.may]));
 
 const paidOn = `${NOV}-28`, share = { kind: 'PS', statementId: ids[0], unitId: SHARE, amountSen: owed }, leased = { kind: 'LT', statementId: null, unitId: LEASE, amountSen: LEASED };
 const pay = (over, role) => call('POST', '/api/statements/owner-payments', { month: NOV, paidOn, bank: 'CHECK-BANK', units: [share, leased], ...over }, role);
@@ -183,7 +186,7 @@ from = calls.length;
 for (const [what, over, status, said] of [
   ['before November 2026', { month: '2026-10' }, 422, /AutoCount/], ['with no day', { paidOn: '' }, 422, /day it was paid/], ['with nothing ticked', { units: [] }, 422, /Tick the units/],
   ['for nothing', { units: [{ ...share, amountSen: 0 }] }, 422, /more than nothing/], ['for another amount', { units: [{ ...share, amountSen: owed + 1 }] }, 409, /made final for another amount/],
-  ['of a unit with nothing final', { units: [leased, { kind: 'PS', statementId: ids[1], unitId: BELOW, amountSen: 500 }] }, 409, /not on a final statement/],
+  ['of a unit with nothing final', { units: [leased, { kind: 'LT', statementId: rentId, unitId: RENT, amountSen: 500 }] }, 409, /not on a final statement/],
 ]) { const r = await pay(over); check(`Paid ${what} is refused`, r.status === status && said.test(r.text), r.text); }
 const noRight = await pay({}, 'operations_manager');
 check("Paid needs Edit on the Ledger", noRight.status === 403, noRight.text);

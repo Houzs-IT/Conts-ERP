@@ -41,8 +41,9 @@ export interface UnitMonthInput {
   /** Costs of the unit the company bears itself (Paid by The Conts), by their deduction month: the owner's statement
    *  leaves them out, so they come off what the company keeps, below the owner's portion. 0 when absent. */
   companyPaid?: number;
-  /** A row standing for one unit's two listings: the owner's portion the statement pays for the two together
-   *  (listingFold.ts foldedOwnerBase). Absent: the higher of GP x owner % and the guarantee (PS), or the owner's rent (LT, MANAGE, RTR). */
+  /** The owner's portion the statement pays when it is not the rule's own: two listings as one unit (listingFold.ts
+   *  foldedOwnerBase), or from November 2026 a share below zero with no guarantee (functions/_lib/unitReport.ts
+   *  baseBelowZero). Absent: the higher of GP x owner % and the guarantee (PS), or the owner's rent (LT, MANAGE, RTR). */
   ownerBaseSen?: number;
 }
 export type Pnl = Record<LineKey, number>;

@@ -63,7 +63,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
     statementSettings(q), contractTypes(env),
     all<any>(env, `SELECT * FROM owner_contracts WHERE unit_id = ? OR id = ? ORDER BY starts_on DESC, created_at DESC`, id, u.contract_id),
     u.contract_id ? one<{ n: number }>(env, 'SELECT COUNT(*) AS n FROM units WHERE contract_id = ? AND id <> ?', u.contract_id, id) : Promise.resolve(null),
-    unitExample(q, id, month),
+    unitExample(q, id, month, { env }),
     // The owner's months whose statement is final: "From which month?" starts after the last of them.
     all<{ month: string }>(env, `SELECT DISTINCT substr(period_start, 1, 7) AS month FROM owner_statements WHERE owner_id = ? AND state IN ${FINAL_STATES} ORDER BY 1`, u.owner_id),
   ]);
@@ -101,7 +101,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   if (isPlaceholderOwner(u.owner_name)) return fail('VALIDATION', PICK_OWNER, 422);
   const month = MONTH.test(b.month ?? '') ? b.month! : lastMonth(todayMyt());
   const columns = draftColumns(draft, options);
-  const example = await unitExample((sql, ...args) => all(env, sql, ...args), id, month, { ...columns, ...managedColumns(draft, options), not_renewed: notRenewedColumn(draft, columns, options) });
+  const example = await unitExample((sql, ...args) => all(env, sql, ...args), id, month, { draftTerms: { ...columns, ...managedColumns(draft, options), not_renewed: notRenewedColumn(draft, columns, options) } });
   return json({ month, example });
 };
 
