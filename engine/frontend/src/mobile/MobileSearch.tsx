@@ -7,6 +7,7 @@ import {
   type SearchHit,
   type SearchHitType,
 } from "../lib/globalSearch";
+import type { FlowDocNav } from "./relationship-map-model";
 import "./mobile.css";
 
 /**
@@ -23,13 +24,11 @@ import "./mobile.css";
  *   - sales_order → so-detail (by doc_no)
  *   - project     → calendar, jumped to the project's start-date month + the
  *                   project highlighted (falls back to PMS if no date)
- *   - assr_case   → service case list
- *   - product     → products module list
- *   - user        → members module list
- *
- * The five SCM documents (purchase order, GRN, delivery order, sales invoice,
- * purchase invoice) have no mobile screen, so they are listed READ-ONLY rather
- * than dropped — see the TYPE_LABEL block for what dropping them cost.
+ *   - assr_case   → service case detail (by id)
+ *   - product     → product detail (by SKU code)
+ *   - user        → member detail (by id)
+ *   - purchase order, GRN, delivery order, sales invoice, purchase invoice
+ *                 → module detail (by id)
  */
 
 /** Typed navigation intent emitted when a hit is tapped. The shell decides
@@ -41,7 +40,8 @@ export type SearchNav =
   | { kind: "project"; projectId: number; date: string | null }
   | { kind: "assr_case"; id: string }
   | { kind: "product"; id: string }
-  | { kind: "user"; id: string };
+  | { kind: "user"; id: string }
+  | Extract<FlowDocNav, { kind: "module" }>;
 
 /* Numeric DD/MM/YYYY — the owner-locked mobile date format (never month names),
    matching MobileSalesOrders / MobileCalendar. Delegates to the shared TZ-aware
@@ -56,13 +56,8 @@ const dm = (d: string | null | undefined): string => {
 /* DISPLAY ORDER, and the reason this map — not a second hand-written array —
  * defines it.
  *
- * The phone has a detail screen for only five of the ten hit types. The
- * procurement/fulfilment documents (purchase_order / grn / delivery_order /
- * sales_invoice / purchase_invoice) are desktop Cmd+K sources with no mobile
- * screen to route to, so a tap on one would be a dead tap.
- *
- * Until 2026-08-21 the answer was to leave those five out of a separate
- * `TYPE_ORDER` array, i.e. to DROP the hits. That silently broke the screen:
+ * Until 2026-08-21 five of the ten hit types were left out of a separate
+ * `TYPE_ORDER` array, i.e. their hits were DROPPED. That silently broke the screen:
  * the "No matches" line below is gated on the RAW hit count, so searching a
  * delivery-order number returned hits, suppressed the empty state, filtered
  * every hit out, and rendered NOTHING — no result, no explanation. A phone that
@@ -74,18 +69,13 @@ const dm = (d: string | null | undefined): string => {
  * key: a new hit type added to the shared `SearchHitType` union CANNOT go
  * unrendered again — the compiler makes you name it here, and naming it lists
  * it. That is the whole point of deriving the order instead of maintaining a
- * parallel array beside it.
- *
- * Openable types come first; the desktop-only five follow, rendered read-only
- * (see `navFor` — a hit with no navigation intent is not a button). */
+ * parallel array beside it. */
 const TYPE_LABEL: Record<SearchHitType, string> = {
-  // Openable on the phone.
   sales_order: "Sales Orders",
   project: "Projects",
   assr_case: "Service Cases",
   product: "Products",
   user: "People",
-  // Found, shown, but only openable on desktop.
   purchase_order: "Purchase Orders",
   grn: "GRNs",
   delivery_order: "Delivery Orders",
@@ -106,7 +96,7 @@ const TYPE_COLOR: Record<SearchHitType, string> = {
   user: "#7a5c86",
 };
 
-function navFor(hit: SearchHit): SearchNav | null {
+function navFor(hit: SearchHit): SearchNav {
   switch (hit.type) {
     case "sales_order":
       return { kind: "sales_order", docNo: String(hit.id) };
@@ -120,23 +110,26 @@ function navFor(hit: SearchHit): SearchNav | null {
       return { kind: "product", id: String(hit.id) };
     case "user":
       return { kind: "user", id: String(hit.id) };
-    // SCM documents have no mobile screen to route to. Returning null is what
-    // makes the card render read-only ("Open on desktop") instead of as a
-    // button — they ARE listed, they are just not tappable here.
     case "purchase_order":
+      return { kind: "module", moduleKey: "mfg-purchase-orders", id: String(hit.id) };
     case "grn":
+      return { kind: "module", moduleKey: "grns", id: String(hit.id) };
     case "delivery_order":
+      return { kind: "module", moduleKey: "delivery-orders-mfg", id: String(hit.id) };
     case "sales_invoice":
+      return { kind: "module", moduleKey: "sales-invoices", id: String(hit.id) };
     case "purchase_invoice":
-      return null;
+      return { kind: "module", moduleKey: "purchase-invoices", id: String(hit.id) };
   }
 }
 
 export function MobileSearch({
   onBack,
+  canOpen,
   onNavigate,
 }: {
   onBack: () => void;
+  canOpen: (nav: SearchNav) => boolean;
   onNavigate: (nav: SearchNav) => void;
 }) {
   const [q, setQ] = useState("");
@@ -235,10 +228,6 @@ export function MobileSearch({
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
               {g.items.map((hit) => {
-                /* `navFor` is the ONE source of truth for "can this phone open
-                   it". A hit with no navigation intent renders as a plain
-                   <div>, not a <button>: showing the record is the fix, offering
-                   a tap that goes nowhere would be a different lie. */
                 const nav = navFor(hit);
                 const body = (
                   <>
@@ -258,7 +247,7 @@ export function MobileSearch({
                   </>
                 );
                 const cardStyle = { textAlign: "left" as const, padding: "11px 13px", borderLeft: `4px solid ${TYPE_COLOR[hit.type]}`, fontFamily: "inherit" };
-                return nav ? (
+                return canOpen(nav) ? (
                   <button
                     key={`${hit.type}-${hit.id}`}
                     className="card"
@@ -271,7 +260,7 @@ export function MobileSearch({
                   <div key={`${hit.type}-${hit.id}`} className="card" style={{ ...cardStyle, opacity: 0.82 }}>
                     {body}
                     <div style={{ marginTop: 5, fontSize: 10, fontWeight: 700, letterSpacing: ".04em", textTransform: "uppercase", color: "var(--mut2)" }}>
-                      Open on desktop
+                      Your position can't open this
                     </div>
                   </div>
                 );

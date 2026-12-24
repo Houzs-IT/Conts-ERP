@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   mobileDestinationMatches,
+  renovationPageAccess,
   resolveMobileRoute,
   type MobileDestination,
 } from "./mobileRoute";
@@ -26,6 +27,29 @@ const ALL: MobileDestination[] = [
   { to: "/team?tab=members", label: "Members" },
   { to: "/team?tab=departments", label: "Departments" },
 ];
+
+describe("renovationPageAccess", () => {
+  it.each([
+    ["/scm/renovation/quotations", "scm.sales.quotations"],
+    ["/scm/renovation/quotations/QT-1", "scm.sales.quotations"],
+    ["/scm/renovation/templates", "scm.sales.quotations"],
+    ["/scm/renovation/packages", "scm.sales.packages"],
+    ["/scm/renovation/packages/new", "scm.sales.packages"],
+    ["/scm/renovation/variation-orders/VO-1", "scm.sales.amendments"],
+    ["/scm/renovation/contracts/SO-1", "scm.sales.orders"],
+    ["/scm/renovation/settings", "scm.sales.orders"],
+  ])("asks for the computer's access area on %s", (pathname, area) => {
+    expect(renovationPageAccess(pathname)?.area).toBe(area);
+  });
+
+  it("falls back to Quotations for an unknown renovation page, which redirects there", () => {
+    expect(renovationPageAccess("/scm/renovation/unknown")?.area).toBe("scm.sales.quotations");
+  });
+
+  it("has no rule outside the renovation pages", () => {
+    expect(renovationPageAccess("/scm/sales-orders")).toBeNull();
+  });
+});
 
 describe("resolveMobileRoute", () => {
   it("keeps the app's landing on the default tab", () => {
@@ -98,6 +122,19 @@ describe("resolveMobileRoute", () => {
     const visible = ALL.filter((d) => d.to !== "/scm/sales-orders");
     expect(resolveMobileRoute("/scm/sales-orders/SO-2607-001", visible, ALL))
       .toEqual({ t: "locked", label: "Sales Orders" });
+  });
+
+  it("opens one record by its address, and locks it when its list is locked", () => {
+    const recordId = "11111111-1111-4111-8111-111111111111";
+    const known = [...ALL, { to: "/assr", label: "Service Case" }];
+    expect(resolveMobileRoute(`/scm/purchase-orders/${recordId}`, known, known))
+      .toEqual({ t: "record-detail", list: "/scm/purchase-orders", label: "Purchase Orders", id: recordId });
+    expect(resolveMobileRoute("/projects/7", known, known)).toEqual({ t: "project", projectId: 7 });
+    expect(resolveMobileRoute("/renovation/projects/7#tasks", known, known)).toEqual({ t: "project", projectId: 7 });
+    expect(resolveMobileRoute("/assr/9", known, known)).toEqual({ t: "service-case", caseId: 9 });
+    expect(resolveMobileRoute(`/scm/purchase-orders/${recordId}`, [], known)).toEqual({ t: "locked", label: "Purchase Orders" });
+    expect(resolveMobileRoute("/projects/7", [], known)).toEqual({ t: "locked", label: "Projects" });
+    expect(resolveMobileRoute("/assr/9", [], known)).toEqual({ t: "locked", label: "Service Case" });
   });
 
   it("uses Members as the default for a bare /team URL", () => {

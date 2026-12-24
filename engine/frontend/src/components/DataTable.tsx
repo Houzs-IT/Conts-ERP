@@ -192,6 +192,7 @@ function DataTableInner<T, L>({
   exportLines,
   exportXlsx,
   toolbarExtra,
+  toolbarFilters,
   onColFiltersChange,
   onImport,
   caption,
@@ -2282,12 +2283,39 @@ function DataTableInner<T, L>({
   const heldRootStyle =
     effectiveLoading && loadedRootHeightRef.current > 0 ? { minHeight: loadedRootHeightRef.current } : undefined;
 
+  const rowCountSummary = (
+    <div className="flex items-center gap-2 text-[11px] font-medium text-ink-secondary">
+      {caption && (
+        <>
+          <span className="text-[10px] font-semibold uppercase tracking-brand text-ink-muted">
+            {caption}
+          </span>
+          <span className="text-ink-muted">·</span>
+        </>
+      )}
+      {rowActionsDisabled ? (
+        <span className="text-ink-muted">{error ? "Unavailable" : "Loading…"}</span>
+      ) : rows ? (
+        <span>
+          <span className="font-mono text-ink">{rowCount.toLocaleString()}</span>
+          <span className="ml-1 text-ink-muted">{rowCount === 1 ? "row" : "rows"}</span>
+          <span className="mx-2 text-ink-muted">·</span>
+          <span className="font-mono text-ink">{visibleColumns.length}</span>
+          <span className="ml-1 text-ink-muted">of {allColumns.length} cols</span>
+          {copiedNote && <span role="status" className="ml-2 text-primary">{copiedNote}</span>}
+        </span>
+      ) : (
+        <span className="text-ink-muted">Loading…</span>
+      )}
+    </div>
+  );
+
   return (
     <div ref={freezeRootRef} style={heldRootStyle}>
       {urlFilterParam && inRouter && <UrlFilterResync param={urlFilterParam} value={serializeUrlColFilters(colFilters)} />}
       {/* ── Toolbar (always rendered; an embedded grid has none) ── */}
-      <div className={cn("dt-bar mb-2.5 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between", embedded && "hidden")}>
-        <div className="flex flex-1 flex-wrap items-center gap-2 sm:gap-3">
+      <div className={cn("dt-bar mb-2.5 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:justify-between", toolbarFilters ? "sm:items-start" : "sm:items-center", embedded && "hidden")}>
+        <div className={cn("flex flex-1 flex-wrap gap-2 sm:gap-3", toolbarFilters ? "items-start" : "items-center")}>
           {search && (
             <div className="w-full sm:w-72 sm:max-w-full">
               <div className="relative">
@@ -2328,37 +2356,16 @@ function DataTableInner<T, L>({
               />
             </div>
           )}
+          {toolbarFilters}
           <ResetFiltersButton
             active={colFiltersActive || (resetFilters?.active ?? false)}
             onReset={handleResetFilters}
             label={resetFilters?.label}
           />
-          <div className="flex items-center gap-2 text-[11px] font-medium text-ink-secondary">
-            {caption && (
-              <>
-                <span className="text-[10px] font-semibold uppercase tracking-brand text-ink-muted">
-                  {caption}
-                </span>
-                <span className="text-ink-muted">·</span>
-              </>
-            )}
-            {rowActionsDisabled ? (
-              <span className="text-ink-muted">{error ? "Unavailable" : "Loading…"}</span>
-            ) : rows ? (
-              <span>
-                <span className="font-mono text-ink">{rowCount.toLocaleString()}</span>
-                <span className="ml-1 text-ink-muted">{rowCount === 1 ? "row" : "rows"}</span>
-                <span className="mx-2 text-ink-muted">·</span>
-                <span className="font-mono text-ink">{visibleColumns.length}</span>
-                <span className="ml-1 text-ink-muted">of {allColumns.length} cols</span>
-                {copiedNote && <span role="status" className="ml-2 text-primary">{copiedNote}</span>}
-              </span>
-            ) : (
-              <span className="text-ink-muted">Loading…</span>
-            )}
-          </div>
+          {!toolbarFilters && rowCountSummary}
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className={cn("flex flex-wrap items-center gap-2", toolbarFilters ? "sm:-mt-0.5" : undefined)}>
+          {toolbarFilters && <div className="whitespace-nowrap max-sm:w-full">{rowCountSummary}</div>}
           {onImport && (
             <>
               <input

@@ -1,7 +1,3 @@
-/* Packages module list (owner, 20 Nov 2026): every package (PKG-, a whole unit with areas) and kit (KIT-) of the
-   company. Search, kind chips, status filter, the engine table (columns saved per user). New package opens the 5-step
-   setup; Save from a sales order opens a sales order to save from. No cost and no margin anywhere in this module. */
-
 import { useMemo, useState, type ReactElement } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { FileDown, Plus } from 'lucide-react';
@@ -35,7 +31,11 @@ const COLUMNS: Column<PackageRow>[] = [
     render: (r) => <span className="whitespace-nowrap text-ink-secondary">{fmtDate(r.updatedAt)}</span> },
 ];
 
-const KIND_FILTERS: Array<{ value: '' | PackageKind; label: string }> = [{ value: '', label: 'All' }, { value: 'PACKAGE', label: 'Package' }, { value: 'KIT', label: 'Kit' }, { value: 'PACKAGE_KIT', label: 'Package and Kit' }];
+const PACKAGE_KINDS: PackageKind[] = ['PACKAGE', 'KIT', 'PACKAGE_KIT'];
+const STATUS_FILTERS: Array<{ value: '' | PackageStatus; label: string }> = [
+  { value: '', label: 'All' },
+  ...(['ACTIVE', 'DRAFT', 'INACTIVE'] as const).map((packageStatus) => ({ value: packageStatus, label: STATUS_LABEL[packageStatus] })),
+];
 
 /** "Save from a sales order": the sales order number to open; the Save as package button waits on its page. */
 function SaveFromSoDialog({ open, onClose }: { open: boolean; onClose: () => void }): ReactElement {
@@ -61,14 +61,15 @@ export function RenovationPackages(): ReactElement {
   const list = usePackages();
   const [q, setQ] = useState('');
   const [kind, setKind] = useState<'' | PackageKind>('');
-  const [status, setStatus] = useState<'' | PackageStatus>('ACTIVE');
+  const [status, setStatus] = useState<'' | PackageStatus>('');
   const [fromSo, setFromSo] = useState(false);
   const all = useMemo(() => list.data?.packages ?? [], [list.data]);
-  const rows = useMemo(() => {
+  const packagesInAnyStatus = useMemo(() => {
     const words = q.trim().toLowerCase();
-    return all.filter((r) => (!kind || r.kind === kind) && (!status || r.status === status)
-      && (!words || `${r.code} ${r.name} ${r.building}`.toLowerCase().includes(words)));
-  }, [all, q, kind, status]);
+    return all.filter((pkg) => (!kind || pkg.kind === kind)
+      && (!words || `${pkg.code} ${pkg.name} ${pkg.building}`.toLowerCase().includes(words)));
+  }, [all, q, kind]);
+  const rows = useMemo(() => packagesInAnyStatus.filter((pkg) => !status || pkg.status === status), [packagesInAnyStatus, status]);
   const active = all.filter((r) => r.status === 'ACTIVE');
   const pending = list.isLoading;
   const failed = { failed: Boolean(list.error), onRetry: () => void list.refetch() };
@@ -88,12 +89,6 @@ export function RenovationPackages(): ReactElement {
         <StatCard compact pending={pending} {...failed} label="Used" value={String(all.reduce((s, r) => s + r.used, 0))} subtitle="Variation orders that took one" />
         <StatCard compact pending={pending} {...failed} label="No SLA yet" value={String(active.filter((r) => !r.slaSet).length)} subtitle="Active ones without SLA days" tone="error" />
       </div>
-      <div className="mb-4 flex flex-wrap items-center gap-3">
-        <FilterPills options={KIND_FILTERS.map((f) => ({ ...f, count: pending ? undefined : all.filter((r) => !f.value || r.kind === f.value).length }))} value={kind} onChange={setKind} />
-        <select aria-label="Status" className={cn(inputCls, 'w-auto')} value={status} onChange={(e) => setStatus(e.target.value as '' | PackageStatus)}>
-          <option value="ACTIVE">Active</option><option value="DRAFT">Draft</option><option value="INACTIVE">Inactive</option><option value="">Any status</option>
-        </select>
-      </div>
       <DataTable<PackageRow>
         tableId="renovation-packages"
         documentLabel="Packages"
@@ -106,6 +101,21 @@ export function RenovationPackages(): ReactElement {
         onRowClick={(r) => navigate(`/scm/renovation/packages/${r.id}`)}
         mobileCard={{ primary: 'code', cells: ['name', 'kind', 'status', 'lines', 'total'] }}
         emptyLabel={q || kind || status ? 'Nothing matches.' : 'No packages yet.'}
+        toolbarFilters={(
+          <>
+            <select aria-label="Type" className={cn(inputCls, 'w-full max-sm:h-11 sm:h-8 sm:w-auto')} value={kind}
+              onChange={(event) => setKind(PACKAGE_KINDS.find((packageKind) => packageKind === event.target.value) ?? '')}>
+              <option value="">Type: All</option>
+              {PACKAGE_KINDS.map((packageKind) => <option key={packageKind} value={packageKind}>Type: {KIND_LABEL[packageKind]}</option>)}
+            </select>
+            <div className="max-w-full sm:-mt-1">
+              <FilterPills value={status} onChange={setStatus} options={STATUS_FILTERS.map((statusFilter) => ({
+                ...statusFilter,
+                count: !list.data ? undefined : packagesInAnyStatus.filter((pkg) => !statusFilter.value || pkg.status === statusFilter.value).length,
+              }))} />
+            </div>
+          </>
+        )}
         search={{ value: q, onChange: setQ, placeholder: 'Search code, name or building', scope: 'server', totalRecords: rows.length, countPending: list.isLoading }}
       />
       <SaveFromSoDialog open={fromSo} onClose={() => setFromSo(false)} />

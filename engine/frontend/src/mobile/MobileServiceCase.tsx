@@ -263,9 +263,9 @@ function useAssignableUsers(): PicUser[] {
  *  the core /api/assr backend. A non-director Sales rep opens the READ-ONLY
  *  detail instead (owner 2026-07-23), keeping the list + create sheet as on
  *  desktop. The predicate is IMPORTED; the why is in MobileMyCaseDetail. */
-export function MobileServiceCase({ onBack, startNew = false }: { onBack?: () => void; startNew?: boolean }) {
+export function MobileServiceCase({ onBack, startNew = false, initialCaseId }: { onBack?: () => void; startNew?: boolean; initialCaseId?: number }) {
   const { user } = useAuth();
-  const [openId, setOpenId] = useState<number | null>(null);
+  const [openId, setOpenId] = useState<number | null>(initialCaseId ?? null);
   // `startNew` (from the Orders FAB "+ New Service Case") opens the create sheet
   // straight away.
   const [showNew, setShowNew] = useState(startNew);
