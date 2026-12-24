@@ -565,7 +565,7 @@ export function paymentCard(r: Pick<PaymentRow, "status" | "stageCode" | "unlock
   const { unlocks } = r;
   // A renovation instalment AutoCount invoiced, and was paid, before go-live (chew, 23 Nov 2026).
   if (r.status === "paid" && r.paidBeforeGoLive) return { look: "paid", badge: "Paid", note: "Paid before go-live" };
-  if (r.stepMoney === "recorded") return { look: "quiet", badge: "Not confirmed", note: `${money(r.waitingSen ?? 0)} recorded, finance to confirm` };
+  if (r.stepMoney === "recorded") return { look: "quiet", badge: "Pending confirmation", note: `${money(r.waitingSen ?? 0)} recorded, finance to confirm` };
   if (r.stepMoney === "received") return { look: "quiet", badge: "Part paid", note: `Does not hold ${unlocks ?? "the next step"}` };
   if (r.billedBeforeGoLive && r.status !== "paid") return { look: "alert", badge: "Not confirmed", note: "Billed before go-live, waiting for payment" };
   // A plain sales order payment (no contract schedule): received or not, with the day and method it came in.
@@ -582,7 +582,7 @@ export function paymentCard(r: Pick<PaymentRow, "status" | "stageCode" | "unlock
   /* The payment Design waits on, recorded on the sales order but not confirmed by finance yet: Design is already open
      (chew, 18 Dec 2026), so the card says finance is to confirm it rather than "Needed before Design". */
   const waitingSen = r.waitingSen ?? 0;
-  if (r.stageCode === "design" && waitingSen > 0) return { look: "alert", badge: "Not confirmed", note: `${money(waitingSen)} recorded, finance to confirm` };
+  if (r.stageCode === "design" && waitingSen > 0) return { look: "alert", badge: "Pending confirmation", note: `${money(waitingSen)} recorded, finance to confirm` };
   if (stageReach(r.stageCode, currentStage) !== "later") return { look: "alert", badge: "Not confirmed", note: `Needed before ${unlocks ?? "its step"}` };
   const atHandover = r.stageCode === "handover";
   return { look: "quiet", badge: atHandover ? "At handover" : "Not due yet", note: `Unlocks ${unlocks ?? "its step"}${atHandover && handoverOn ? ` · ${dayMonth(handoverOn)}` : ""}` };

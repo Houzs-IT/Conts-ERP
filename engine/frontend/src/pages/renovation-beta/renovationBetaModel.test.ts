@@ -317,7 +317,7 @@ describe("paymentCard", () => {
   });
   it("the payment Design waits on, recorded but not confirmed, says finance is to confirm it (chew, 18 Dec 2026)", () => {
     expect(paymentCard({ ...row("billed", "design"), waitingSen: 300000 }, "design", null))
-      .toEqual({ look: "alert", badge: "Not confirmed", note: "RM 3,000.00 recorded, finance to confirm" });
+      .toEqual({ look: "alert", badge: "Pending confirmation", note: "RM 3,000.00 recorded, finance to confirm" });
     // Nothing recorded yet: the project still waits on it in Sales order.
     expect(paymentCard({ ...row("not_billed", "design"), waitingSen: 0 }, "design", null).note).toBe("Needed before Design");
     // Part of a payment recorded does not open its step.
@@ -328,7 +328,7 @@ describe("paymentCard", () => {
   });
   it("a payment recorded in full holds nothing up: grey, finance to confirm", () => {
     expect(paymentCard({ ...row("billed", "hardware"), waitingSen: 2420449, stepMoney: "recorded" }, "hardware", null))
-      .toEqual({ look: "quiet", badge: "Not confirmed", note: "RM 24,204.49 recorded, finance to confirm" });
+      .toEqual({ look: "quiet", badge: "Pending confirmation", note: "RM 24,204.49 recorded, finance to confirm" });
     expect(paymentCard({ ...row("billed", "design"), stepMoney: "received" }, "design", null))
       .toEqual({ look: "quiet", badge: "Part paid", note: "Does not hold Design" });
   });

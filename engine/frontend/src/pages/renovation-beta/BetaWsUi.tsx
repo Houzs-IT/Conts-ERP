@@ -57,13 +57,14 @@ const CSS = `
 .bws .step-cap{display:none}
 .bws .pay-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
 @media (max-width:1100px){.bws .pay-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (min-width:1101px) and (max-width:1240px){.bws .pay-grid .pay-head{flex-direction:column;align-items:flex-start!important}}
 .bws .ov-four{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:20px}
 @media (max-width:1100px){.bws .ov-four{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:560px){.bws .ov-four{grid-template-columns:minmax(0,1fr)}}
 .bws .ov-three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}
 @media (max-width:1100px){.bws .ov-three{grid-template-columns:minmax(0,1fr)}}
 .bws .pay-totals{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px}
-@media (max-width:560px){.bws .pay-grid{gap:8px}.bws .pay-totals{grid-template-columns:minmax(0,1fr)}.bws .pay-totals>div{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;column-gap:8px;padding:10px 14px!important}.bws .pay-totals dd{margin:0!important}.bws .pay-totals dd:nth-of-type(1){font-size:16px!important}.bws .pay-totals dd:nth-of-type(2){grid-column:1/-1}}
+@media (max-width:560px){.bws .pay-grid{gap:8px}.bws .pay-grid .pay-head>span{white-space:normal!important}.bws .pay-totals{grid-template-columns:minmax(0,1fr)}.bws .pay-totals>div{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;column-gap:8px;padding:10px 14px!important}.bws .pay-totals dd{margin:0!important}.bws .pay-totals dd:nth-of-type(1){font-size:16px!important}.bws .pay-totals dd:nth-of-type(2){grid-column:1/-1}}
 .bws .no-bar{scrollbar-width:none}.bws .no-bar::-webkit-scrollbar{display:none}
 .bws .tabs{display:flex;flex-wrap:nowrap;gap:4px;border-bottom:1px solid ${BETA.line};background:${BETA.glassSolid};padding:4px 8px 0;border-radius:12px 12px 0 0;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
 .bws .tabs::-webkit-scrollbar{display:none}

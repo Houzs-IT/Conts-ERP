@@ -101,9 +101,9 @@ function PaymentsCard({ p }: { p: BetaTabProps }): ReactElement {
             const look = PAY_LOOK[v.look];
             const part = r.paidSen > 0 && r.paidSen < r.amountSen;
             return (
-              <li key={r.seq} style={{ border: look.border, background: look.bg, borderRadius: 18, padding: 16, display: "flex", flexDirection: "column", gap: 6, minWidth: 0 }}>
+              <li key={r.seq} style={{ border: look.border, background: look.bg, borderRadius: 18, padding: 16, display: "grid", gridRow: "span 3", gridTemplateRows: "subgrid", gap: 6, minWidth: 0 }}>
                 {/* Wraps so the badge drops under the name on a half-width phone tile. */}
-                <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: "4px 8px" }}>
+                <div className="pay-head" style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", alignContent: "flex-start", gap: "4px 8px" }}>
                   <span style={{ fontWeight: 600, overflowWrap: "anywhere" }}>{r.label}</span>
                   <WsBadge tone={look.tone}>{v.badge}</WsBadge>
                 </div>

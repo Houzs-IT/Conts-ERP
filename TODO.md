@@ -701,7 +701,7 @@ Suggested order. Items 1-3 together are about 2 days and close the biggest gaps.
 - Transfer from Sales Order pickers (PO, Production, DO) show Stock & orders per line (GET /renovation-doc-trail/lines). Lines the MRP plan does not list are judged by the quantity on POs and production orders, since MRP Proceed PO leaves po_qty_picked at 0.
 - Project SO tab nets delivery returns (PR #792); a returned line reads PENDING, as on the sales order page.
 - Production photos follow the upload standard (PR #793): sheet after each shot, Record video. A real phone recording a video has not been tried.
-- Payments on the project Overview read Not confirmed until Finance confirms the receipt; tied to the accounting mapping above.
+- Payments on the project Overview read Pending confirmation until Finance confirms the receipt; tied to the accounting mapping above.
 - Cleaning price list starts 1 Nov 2026, so 4,898 cleans finished Jan to Oct 2026 have no cleaner pay on Yearly. Owner: fix later (19 Nov 2026).
 - 13 rental units have no contract (Star Residences 1-45-10, Trofi 2 B35-05, Anggun 2010 and Star Residences 113A10 have stays); they show under No contract on the Unit report until staff add one.
 
