@@ -188,12 +188,12 @@ renovation.post('/quotations/:id/convert', handle(PERM.quote, async (c, { tx, sq
   const b = await json(c);
   const actor = actorOf(c);
   const customer = z.object({
-    customerName: z.string().max(200).optional(), customerPhone: z.string().max(50).optional(),
+    customerName: z.string().max(200).optional(), customerPhone: z.string().max(50).optional(), unitNo: z.string().max(50).optional(),
     deliveryAddress: z.object({
       address1: z.string().max(200), address2: z.string().max(200), state: z.string().max(100), city: z.string().max(100), postcode: z.string().max(20), country: z.string().max(100),
     }).partial().optional(),
   }).safeParse(b);
-  if (!customer.success) throw new RenoError(400, 'invalid_customer', 'Check the customer name, phone and delivery address.');
+  if (!customer.success) throw new RenoError(400, 'invalid_customer', 'Check the customer name, phone, unit and delivery address.');
   const out = await tx((db) => convertQuotationToSo(db, actor, param(c, 'id'), { version: intParam(b.version, 'version'), soDate: b.soDate ?? null, ...customer.data }));
   await onRenovationSoLinesChanged(out.docNo, sqlRead);
   const posting = await postContractAfterCommit(c, actor, out.docNo, out.soDate);

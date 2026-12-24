@@ -100,6 +100,8 @@ export const ERRORS: HowToError[] = [
     meaning: 'Only an accepted quotation converts to a sales order.', cause: 'The quotation is draft or sent.', fix: 'Mark sent, then Accepted, then Convert to sales order.' },
   { id: 'reno-no-terms', module: 'Sales (Dream Crafter)', match: 'Add the payment terms.',
     meaning: 'The quotation has no payment terms.', cause: 'The contract bills by its payment terms.', fix: 'Add the payment terms to the quotation, then convert.' },
+  { id: 'reno-no-unit', module: 'Sales (Dream Crafter)', match: 'Add the unit.',
+    meaning: 'The unit is blank.', cause: 'A quotation can be saved without a unit, but its sales order needs one.', fix: 'Fix anything else on the list first. Then click Convert to sales order again and fill in the unit in the box.' },
   { id: 'reno-no-address', module: 'Sales (Dream Crafter)', match: 'Add the delivery address:',
     meaning: 'The delivery address is not complete.', cause: 'A quotation can be saved without an address, but its sales order needs address line 1, address line 2, state, city and postcode.', fix: 'Fix anything else on the list first. Then click Convert to sales order again and fill in the address in the box.' },
   { id: 'reno-no-sku', module: 'Sales (Dream Crafter)', match: 'Use an RN- product for free text.',
