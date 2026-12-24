@@ -17,10 +17,11 @@ import { scmEngineConfigured } from './scmEngine';
 import {
   ACTIONS_OFF, NAMED_ENTRY, conflictText, outsideRecipients, proposeEmail, proposeMeeting, reservationFlow,
   statementFlow, stayMonths, unitOwner, validConfirmationId, type EmailPayload, type MeetingDirectory, type MeetingPayload,
+  NOT_OPEN_TEXT, settledAnswer,
 } from './mcpActions';
 import { parseFetchId } from './mcpQuick';
 import {
-  actionsEnabled, armPending, catalogSwitches, cancelPendingAction, changeReady, consumePendingChange, createPendingChange, peekPending, consumePendingAction, createPendingAction, finishPendingAction, mcpActionsReady,
+  actionsEnabled, armPending, catalogSwitches, cancelPendingAction, changeReady, consumePendingChange, createPendingChange, peekPending, consumePendingAction, settledAction, createPendingAction, finishPendingAction, mcpActionsReady,
   peekPendingKind, writeKindsReady, writeSwitches, type McpIdentity,
 } from './mcpStore';
 import { confirmWrite, proposeWrite, runMailReply, type WriteDeps } from './mcpWrite';
@@ -373,6 +374,14 @@ async function confirmTool(c: ToolCtx, args: Record<string, unknown>): Promise<O
   const cid = String(args.confirmationId ?? '').trim();
   const target = `confirm ${cid.slice(0, 40)}`;
   if (!validConfirmationId(cid)) return refuse('Give the confirmationId a propose_ tool returned.', 400, target, 'invalid');
+  // Used before by this same person on this same connection: the stored outcome, never a second run.
+  if (await mcpActionsReady(c.env)) {
+    const past = await settledAction(c.env, cid, c.id.tokenId, c.id.user.id);
+    if (past) {
+      const a = settledAnswer(past);
+      return a.ok ? done({ done: true, alreadyConfirmed: true, message: a.message }, target) : refuse(a.message, 409, target, 'confirmed before');
+    }
+  }
   // A catalog change (mcpChange.ts): its switches, tier and fence; a high-risk one only goes for approval in the ERP. Null: a named action.
   if (await mcpActionsReady(c.env)) {
     const ch = await confirmChange(changeDeps(c), cid);
@@ -391,14 +400,14 @@ async function confirmTool(c: ToolCtx, args: Record<string, unknown>): Promise<O
     if (peek && (peek.kind === 'meeting' || peek.kind === 'email') && peek.tier === 'high') {
       if (peek.armed) return refuse('This already waits for approval in the ERP. Nothing more can be done from the chat: the person approves or rejects it on System > AI Connector, "AI actions waiting for your approval".', 409, target, 'awaiting approval');
       const expiresAt = await armPending(c.env, cid, c.id.tokenId, c.id.user.id);
-      if (!expiresAt) return refuse('That confirmation is not open: it was already used or cancelled, lapsed after 10 minutes, or belongs to another connection. Propose it again.', 404, target, 'not open');
+      if (!expiresAt) return refuse(NOT_OPEN_TEXT, 404, target, 'not open');
       await auditNamed(c.env, c.id.user.id, c.id.user.fullName, 'ai_connector.sent_for_approval', cid, { kind: peek.kind, expiresAt, ...namedFacts(peek.kind, peek.payload) });
       const message = approvalReplyText(c.origin, expiresAt, 'it goes outside the company');
       return done({ done: false, awaitingApproval: true, expiresAt, message }, `sent for approval ${target}`);
     }
   }
   const row = await consumePendingAction(c.env, cid, c.id.tokenId, c.id.user.id);
-  if (!row) return refuse('That confirmation is not open: it was already used or cancelled, lapsed after 10 minutes, or belongs to another connection. Propose it again.', 404, target, 'not open');
+  if (!row) return refuse(NOT_OPEN_TEXT, 404, target, 'not open');
   const first = row.summary.split('\n')[0].slice(0, 120);
   const t = `confirm ${row.kind}: ${row.kind === 'email' ? targetOfEmail(row.payload as EmailPayload) : first}`;
   let r: { ok: boolean; message: string };

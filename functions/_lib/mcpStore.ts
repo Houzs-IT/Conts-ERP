@@ -337,6 +337,10 @@ export async function consumePendingAction(env: Env, id: string, tokenId: string
   return r ? pendingOf(r) : null;
 }
 
+/** What came of a proposal this person already used on this connection; null when there is none. Reads only. */
+export const settledAction = (env: Env, id: string, tokenId: string, userId: string) =>
+  one<{ outcome: string | null; result: string | null }>(env, PENDING_SQL.settled, id, tokenId, userId);
+
 /** Marks a proposal cancelled (unused only). Returns whether one was. */
 export async function cancelPendingAction(env: Env, id: string, tokenId: string, userId: string): Promise<boolean> {
   return (await all(env, PENDING_SQL.cancel, nowIso(), id, tokenId, userId)).length > 0;

@@ -404,17 +404,31 @@ export function replaceAllRefusal(e: CatalogEntry, body: Record<string, unknown>
   return `This replaces the whole record: a field left out is reset. Send every field, also those that stay as they are (copy them from the record as it is now). Missing: ${missing.join(", ")}`;
 }
 
+/** The same person confirming the same id again on the same connection (an app retrying after a lost reply): what came of
+ *  the first time. Nothing runs again (drill, 25 Dec 2026: "propose it again" had the AI make the change twice). A server
+ *  error's own text stays in the server. */
+function settledAnswer<P extends WritePerson>(ad: WriteAdapter<P>, row: PendingRow, tgt: string): FlowAnswer {
+  const again = "Already confirmed once, so it was not run again.";
+  if (row.outcome === "done" && row.status !== null && row.status >= 200 && row.status < 300) {
+    return answer(true, 200, { done: `${again} The first time it was made: ${row.summary}`, alreadyConfirmed: true, confirmationId: row.id }, tgt, "confirmed before");
+  }
+  if (row.outcome === "cancelled" || row.outcome === "rejected") return refuse(`This was ${row.outcome}, so nothing was done. Propose it again only if the person asks for it.`, 409, tgt, "already used");
+  if (row.outcome === "stale") return refuse(`${again} The first time nothing was changed: ${row.note ?? "the record had changed"}. Read the record again before proposing the change.`, 409, tgt, "already used");
+  if (row.outcome === "done" && row.status !== null && row.status < 500) return refuse(`${again} The first time ${ad.systemName} did not make the change: ${row.note ?? "it was refused"}`, 409, tgt, "already used");
+  return refuse(`${again} It is not known whether the change was made the first time. Open the record in ${ad.systemName} and check before proposing it again.`, 409, tgt, "already used, outcome unknown");
+}
+
 /** confirm_action: normal tier, the one write as the person after their yes; high tier, sent for in-app approval. */
 export async function confirmAction<P extends WritePerson>(ad: WriteAdapter<P>, caller: WriteCaller<P>, args: { confirmationId?: unknown }): Promise<FlowAnswer> {
   const cid = args.confirmationId;
   if (!validConfirmationId(cid)) return refuse("Give the confirmationId that propose_change returned.", 400);
   const row = await getPending(ad.db, cid, caller.person.id, caller.tokenId);
-  if (!row) return refuse("No such proposal for you in this connection. Propose the change again.", 404, cid);
+  if (!row) return refuse(`This id is not open in ${ad.systemName}: it was prepared in another system or on another connection. Nothing was done now. Check which system prepared it before proposing it again.`, 404, cid);
   const tgt = `${row.actionId} ${row.path}`;
   if (row.outcome === "awaiting" && !row.usedAt) {
     return answer(true, 202, { awaitingApproval: true, confirmationId: row.id, nothingChangedYet: true, next: approvalNext(ad) }, tgt, "awaiting approval");
   }
-  if (row.usedAt) return refuse(row.outcome === "cancelled" ? "That proposal was cancelled." : "That proposal was already confirmed or used. Propose the change again if needed.", 409, tgt, "already used");
+  if (row.usedAt) return settledAnswer(ad, row, tgt);
   const now = ad.now();
   if (row.expiresAt <= new Date(now).toISOString()) return refuse("That proposal has lapsed (10 minutes). Propose the change again.", 410, tgt, "lapsed");
   const e = entryById(ad, row.actionId);

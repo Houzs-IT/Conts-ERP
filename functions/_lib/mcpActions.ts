@@ -422,6 +422,21 @@ export function conflictText(body: unknown, dir: MeetingDirectory | null): strin
   return `${parts.length ? parts.join('; ') : 'the time is not available'}.${suggest}${free}`;
 }
 
+/** The one refusal for a confirmation that cannot be used. It names this system, because a person can have several
+ *  connected, and does not say which of the reasons it was: the server cannot tell them apart safely. */
+export const NOT_OPEN_TEXT = 'This id is not open in The Conts ERP: it lapsed after 10 minutes, or it was prepared in another system or on another connection. Nothing was done now. Check which system prepared it before proposing it again.';
+
+/** The answer when the same person confirms the same id again on the same connection (an app retrying after a lost
+ *  reply): what came of the FIRST time. Never run again (drill, 25 Dec 2026: "not open, propose it again" had the AI do
+ *  it twice). `outcome` null: it was started and its result is not recorded. */
+export function settledAnswer(r: { outcome: string | null; result: string | null }): { ok: boolean; message: string } {
+  const said = (r.result ?? '').trim();
+  if (r.outcome === 'done') return { ok: true, message: `Already confirmed once, so it was not run again. The first time: ${said || 'done.'}` };
+  if (r.outcome === 'cancelled') return { ok: false, message: 'This was cancelled or rejected, so nothing was done. Propose it again only if the person asks for it.' };
+  if (r.outcome === 'failed') return { ok: false, message: `Already confirmed once, so it was not run again. The first time: ${said || 'it did not finish. Check in The Conts ERP before trying again.'}` };
+  return { ok: false, message: 'Already confirmed once and not run again. Its result is not recorded yet, so it is not known whether it was done. Check in The Conts ERP before proposing it again.' };
+}
+
 /** The pending-action statements (mcpStore.ts runs them; src/lib/mcpActions.test.mjs runs them on PGlite against the
  *  0380 migration, so single use, lapse and wrong-owner refusals are tested on real SQL). `?` placeholders, as db.ts. */
 export const PENDING_SQL = {
@@ -442,6 +457,10 @@ export const PENDING_SQL = {
       WHERE id = ? AND token_id = ? AND user_id = ? AND used_at IS NULL RETURNING id`,
   /** args: outcome, result, id */
   finish: 'UPDATE mcp_pending_actions SET outcome = ?, result = ? WHERE id = ?',
+  /** args: id, tokenId, userId. What came of a proposal this SAME person already used on this SAME connection; reads
+   *  only. Anyone else's id finds nothing, exactly as one that never existed. */
+  settled: `SELECT outcome, result FROM mcp_pending_actions
+      WHERE id = ? AND token_id = ? AND user_id = ? AND used_at IS NOT NULL`,
   /** args: id, tokenId, userId, now. The kind of a proposal this connection may still confirm; claims nothing. */
   peek: `SELECT kind FROM mcp_pending_actions
       WHERE id = ? AND token_id = ? AND user_id = ? AND used_at IS NULL AND expires_at > ?`,
