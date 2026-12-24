@@ -53,6 +53,7 @@ export function renovationSkuColumns(opts: {
     { key: 'name', label: 'Description', exportLabel: 'name', width: '260px', getValue: (r) => r.name, render: (r) => <span className="text-[13px]">{r.name}</span> },
     { key: 'group', label: 'Group', exportLabel: 'category', exportValue: (r) => r.category, width: '120px', getValue: (r) => groupLabel(r), render: (r) => groupLabel(r) },
     { key: 'sub', label: 'Sub-category', exportLabel: 'sub_category', exportValue: (r) => r.sub_category ?? '', width: '170px', getValue: (r) => subLabel(r.sub_category), render: (r) => subLabel(r.sub_category) || <span className="text-ink-muted">—</span> },
+    { key: 'company', label: 'Company', exportLabel: 'company', exportValue: (r) => companyLabel(r.companySide), width: '110px', getValue: (r) => companyLabel(r.companySide), render: (r) => companyLabel(r.companySide) },
     { key: 'uom', label: 'Unit', exportLabel: 'uom', exportValue: (r) => r.uom ?? 'UNIT', width: '90px', getValue: (r) => uomPrint(r.uom ?? 'UNIT'), render: (r) => uomPrint(r.uom ?? 'UNIT') },
     {
       key: 'main',
@@ -99,3 +100,7 @@ export function renovationSkuColumns(opts: {
   });
   return cols;
 }
+
+/** Who is offered the SKU (lib/sku-company-side on the server). */
+const companyLabel = (side: 'conts' | 'dream_crafter' | null | undefined): string =>
+  side === 'conts' ? 'The Conts' : side === 'dream_crafter' ? 'Dream Crafter' : 'Both';
