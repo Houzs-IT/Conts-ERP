@@ -1,17 +1,3 @@
-// ----------------------------------------------------------------------------
-// general-receipt-pdf — the Official Receipt of a receipt raised on the Receipts
-// page (/scm/receipts, the TC-OR numbers: money that is not a customer's order
-// payment). Chew, 4 Dec 2026: the customer's official receipt (receipt-pdf.ts),
-// without the address, without a sales order under PAYMENT DETAILS and without
-// a Ref No. column.
-//
-// The same A5 landscape half sheet: the company letterhead with OFFICIAL
-// RECEIPT, the OR number and date; RECEIVED FROM (the payer) beside PAYMENT
-// DETAILS (paid on, the account it went into, the unit or project it is for); one row per line of the receipt
-// with its amount; AMOUNT RECEIVED over a double rule; the amount in words; the
-// computer-generated note. A void receipt prints CANCELLED across it.
-// ----------------------------------------------------------------------------
-
 import {
   DOC_TABLE_HEAD_STYLES, DOC_TABLE_STYLES, drawHeader, drawInfoColumns, deliverPdf, ensurePdfCjkFont,
   amountInWordsMyr, fmtRm, fmtDocDate, safeName, type PdfAction,
@@ -23,11 +9,8 @@ export type GeneralReceiptPdfData = {
   receipt_number: string;
   receipt_date: string | null;
   payer_name: string | null;
-  /** POSTED, or VOID / CANCELLED (printed with a CANCELLED watermark). */
   status: string;
-  /** Where the money went, e.g. "HONG LEONG BANK" (the account's name, else its code). */
   money_account: string | null;
-  /** The unit (or, without one, the project) the money is for, printed as Unit (chew, 4 Dec 2026); null prints none. */
   unit?: string | null;
   lines: Array<{ description: string | null; amount_sen: number }>;
   total_sen: number;
@@ -38,18 +21,15 @@ type AutoTable = (doc: JsPdf, options: Record<string, unknown>) => void;
 
 const isCancelled = (status: string): boolean => ['VOID', 'VOIDED', 'CANCELLED'].includes(status.trim().toUpperCase());
 
-/** "TC-OR-2611-015-TAN HUI JING.pdf" */
 export const generalReceiptFileName = (r: GeneralReceiptPdfData): string =>
   `${r.receipt_number}-${safeName(r.payer_name || 'receipt')}.pdf`;
 
-/** The table's rows: one per line with an amount; a receipt with no lines prints one row for its total. */
 export const generalReceiptRows = (r: GeneralReceiptPdfData): string[][] => {
   const lines = r.lines.filter((l) => l.amount_sen !== 0);
   if (lines.length === 0) return [['1', 'Payment received', fmtRm(r.total_sen)]];
   return lines.map((l, i) => [String(i + 1), (l.description ?? '').trim() || 'Payment received', fmtRm(l.amount_sen)]);
 };
 
-/** One receipt on the current page of an A5 landscape document. */
 export function renderGeneralReceiptInto(doc: JsPdf, autoTable: AutoTable, r: GeneralReceiptPdfData): void {
   const pageW = doc.internal.pageSize.getWidth();
   const pageH = doc.internal.pageSize.getHeight();
@@ -121,7 +101,6 @@ export function renderGeneralReceiptInto(doc: JsPdf, autoTable: AutoTable, r: Ge
 export async function generateGeneralReceiptPdf(r: GeneralReceiptPdfData, opts?: { action?: PdfAction }): Promise<void> {
   const [{ jsPDF }, autoTableModule] = await Promise.all([import('jspdf'), import('jspdf-autotable')]);
   const doc = new jsPDF({ ...PDF_COMPRESS, unit: 'mm', format: 'a5', orientation: 'landscape' });
-  /* A Chinese payer name needs the font up front, or helvetica paints mojibake. */
   await ensurePdfCjkFont(doc, r);
   renderGeneralReceiptInto(doc, autoTableModule.default as unknown as AutoTable, r);
   deliverPdf(doc, generalReceiptFileName(r), opts?.action);

@@ -50,13 +50,10 @@
  * spent a voucher they never spent.
  */
 
-/** Status written to a voucher whose issuing order was cancelled. */
 import { pgrestIn } from './pgrest-in-list';
 
 export const PWP_VOID_STATUS = 'VOID';
 
-/** Status a voucher earned elsewhere returns to when the order it was spent on
- *  is cancelled (mirrors delete-test-so.mjs RESTORE_REDEEMED). */
 export const PWP_RESTORED_STATUS = 'AVAILABLE';
 
 export type PwpVoucherRow = {
@@ -73,20 +70,13 @@ export type SoCancelVoucherBlock = {
 };
 
 export type SoCancelVoucherPlan = {
-  /** Vouchers this SO issued — voided by the cancel. */
   toVoid: PwpVoucherRow[];
-  /** Vouchers earned elsewhere and spent here — handed back to the customer. */
   toRestore: PwpVoucherRow[];
-  /** Non-null = the cancel must be refused with this 409 body. */
   blocked: SoCancelVoucherBlock | null;
 };
 
 const upper = (v: unknown): string => String(v ?? '').toUpperCase();
 
-/**
- * Read-only. Works out what the cancel would do to this order's vouchers, so a
- * refusal can be returned BEFORE anything is written.
- */
 export async function planSoCancelVouchers(
   sb: any,
   docNo: string,
@@ -124,9 +114,7 @@ export async function planSoCancelVouchers(
 
   const issuedCodes = new Set(issued.map((r) => r.code));
   return {
-    // Already-void codes are skipped so a re-run is a no-op.
     toVoid: issued.filter((r) => upper(r.status) !== PWP_VOID_STATUS),
-    // Earned elsewhere only — a code this SO issued is voided, not restored.
     toRestore: redeemedHere.filter((r) => !issuedCodes.has(r.code)),
     blocked: null,
   };
@@ -149,7 +137,6 @@ export async function applySoCancelVouchers(
 ): Promise<void> {
   const now = new Date().toISOString();
 
-  // Hand back first: these are the customer's, earned on an order that stays live.
   if (plan.toRestore.length > 0) {
     const byStatus = groupByStatus(plan.toRestore);
     for (const [status, codes] of byStatus) {
@@ -181,9 +168,6 @@ export async function applySoCancelVouchers(
     }
   }
 
-  /* Prove it landed. Anything still pointing at this doc_no in a live state
-     means a concurrent claim won the race — throw, so the transaction rolls the
-     whole cancel back instead of committing a half-settled order. */
   const { data: leftover } = await sb.from('pwp_codes')
     .select('code, status')
     .eq('source_doc_no', docNo);
@@ -198,8 +182,6 @@ export async function applySoCancelVouchers(
   const { data: stillSpent } = await sb.from('pwp_codes')
     .select('code, status')
     .eq('redeemed_doc_no', docNo);
-  /* A VOID row still pointing here is settled by definition — this order issued
-     it and it died with the order; redeemed_doc_no is kept as provenance. */
   const notHandedBack = ((stillSpent ?? []) as PwpVoucherRow[])
     .filter((r) => upper(r.status) !== PWP_VOID_STATUS);
   if (notHandedBack.length > 0) {
@@ -220,7 +202,6 @@ function groupByStatus(rows: PwpVoucherRow[]): Map<string, string[]> {
   return out;
 }
 
-/** Audit field-change entries describing what the cancel did to the vouchers. */
 export function soCancelVoucherAuditChanges(
   plan: SoCancelVoucherPlan,
 ): Array<{ field: string; from?: unknown; to?: unknown }> {

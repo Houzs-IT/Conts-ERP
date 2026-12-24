@@ -8,13 +8,6 @@ import {
 } from './anonymous-runs';
 import type { AssignedTrip } from './delivery-zones-queries';
 
-/* The owner's final division (2026-08-08): the Time page sequences (排单) and
- * must not name a lorry or a driver — crew intelligence is Last Mile's. These
- * tests pin the anonymising fold: no identity field survives into the run
- * shape (the opaque vehicleSlotId plumbing excepted, and it is an id the UI
- * never renders), runs number per date, and the computed sequence wins over
- * the packed order when present. */
-
 const stop = (ref: string) => ({
   ref, debtorName: `${ref} customer`, buildingType: 'Landed', address: 'x',
   serviceMinutes: 90, earliestTime: null, latestTime: null,
@@ -43,7 +36,6 @@ describe('foldToAnonymousRuns — no lorry identity on the Time page', () => {
         expect(run).not.toHaveProperty(key);
         for (const s of run.stops) expect(s).not.toHaveProperty(key);
       }
-      /* The plumbing slot survives, as an id only — and never a plate string. */
       expect(run.vehicleSlotId).toMatch(/^lorry-uuid-/);
       expect(JSON.stringify({ ...run, vehicleSlotId: '' })).not.toContain('VNB9058');
       expect(JSON.stringify({ ...run, vehicleSlotId: '' })).not.toContain('Ali');
@@ -94,8 +86,6 @@ describe('foldToAnonymousRuns — no lorry identity on the Time page', () => {
 
 describe('the estimated delivery window — Google ETA + installation + unload buffer (owner 2026-08-08)', () => {
   test('arrival–(finish + buffer): the 几点到几点 range', () => {
-    /* finishTime already contains the installation time (residence-rule service
-       minutes folded into the engine's clock); the buffer pads the unload. */
     expect(estWindowOf({ arrivalTime: '09:40', finishTime: '10:10' })).toBe(`09:40–${addMinutesToClock('10:10', DELIVERY_UNLOAD_BUFFER_MIN)}`);
     expect(estWindowOf({ arrivalTime: '09:40', finishTime: '10:10' }, 15)).toBe('09:40–10:25');
   });

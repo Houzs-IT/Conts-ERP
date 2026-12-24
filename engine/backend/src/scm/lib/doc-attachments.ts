@@ -1,13 +1,3 @@
-/* Photos and documents on every document of the transaction flow (owner, 16 Oct 2026; migration 0119
-   scm.doc_attachments). One list of files per document, whatever the document: this module knows each document
-   type (its table, how its number reads, where its files are listed) and reads / writes the list. The routes are
-   scm/routes/doc-attachments.ts (one small router per document, mounted on the document's own prefix so its area
-   guard and company scope apply) and routes/renovationDocumentFiles.ts (the project's read-only roll-up).
-
-   Files go in the bucket the sales order attachments and line photos already use (SO_ITEM_PHOTOS), under
-   doc-attachments/<company>/<type>/<document>/<uuid>.<ext>. A delivery order's proof-of-delivery photo (taken by
-   the driver, delivery_orders.pod_r2_key, SLIPS bucket) shows in its list as a file that cannot be removed. */
-
 import type { Db } from "../../services/renovation/load";
 
 export type DocType =
@@ -16,30 +6,20 @@ export type DocType =
   | "credit_note" | "official_receipt" | "deposit_invoice" | "payment_voucher" | "ap_invoice";
 
 interface LineSpec {
-  /** FROM ... WHERE that picks one document's lines (alias x); `?` is the document id. */
   from: string;
-  /** Line order on the document; line numbers are counted from 1 in this order. */
   order: string;
   sku: string;
   description: string;
-  /** The line upstream whose files this line shows (not copied): its document type and the column naming it. */
   parent?: { type: DocType; col: string };
 }
 
 interface DocTypeSpec {
   label: string;
-  /** The document table, aliased d in every query. */
   table: string;
-  /** The column that names one document and its kind: a uuid, a sales order's doc_no, an official receipt's number id. */
   idCol: string;
   idKind: "uuid" | "text" | "int";
-  /** The document's number as people know it. */
   noExpr: string;
-  /** The document's lines. */
   lines?: LineSpec;
-  /** Files the document already kept before migration 0119 (a payment voucher's or AP invoice's supplier bill,
-      lib/doc-files.ts): shown with its files, read-only, and still added and removed in their own panel, because the
-      payment's print bundle and its posting lock read them there. */
   evidence?: { table: string; fk: string };
 }
 
@@ -48,12 +28,10 @@ const item = (table: string, fk: string, extra: Partial<LineSpec> = {}): LineSpe
   description: "coalesce(nullif(x.description, ''), x.item_code)", ...extra,
 });
 
-/* Account-posting lines (receipts, notes, vouchers, AP invoices): numbered, described, no item code. */
 const account = (table: string, fk: string): LineSpec => ({
   from: `scm.${table} x WHERE x.${fk} = ?::uuid`, order: "x.line_no, x.id", sku: "''", description: "x.description",
 });
 
-/* A renovation quotation's or variation order's priced lines (items and their sub-items; headings and notes take no files). */
 const renoLines = (where: string): LineSpec => ({
   from: `scm.reno_doc_lines x JOIN scm.reno_doc_sections s ON s.id = x.section_id WHERE x.kind IN ('ITEM', 'CHILD') AND ${where}`,
   order: "s.sort_order, x.sort_order, x.id", sku: "x.item_code", description: "coalesce(nullif(x.description, ''), x.item_code)",
@@ -63,7 +41,6 @@ export const DOC_TYPES: Record<DocType, DocTypeSpec> = {
   quotation: {
     label: "Quotation", table: "scm.reno_quotations", idCol: "id", idKind: "uuid",
     noExpr: "(SELECT r.doc_no FROM scm.reno_quotation_revisions r WHERE r.quotation_id = d.id ORDER BY (r.rev_no = d.current_rev) DESC, r.rev_no DESC LIMIT 1)",
-    /* The current revision's lines: a new revision is a new set of lines. */
     lines: renoLines(`s.revision_id = (SELECT r.id FROM scm.reno_quotation_revisions r JOIN scm.reno_quotations q ON q.id = r.quotation_id AND r.rev_no = q.current_rev WHERE q.id = ?::uuid)`),
   },
   sales_order: {
@@ -94,7 +71,6 @@ export const DOC_TYPES: Record<DocType, DocTypeSpec> = {
   },
   goods_received: {
     label: "Goods received", table: "scm.grns", idCol: "id", idKind: "uuid", noExpr: "d.grn_number",
-    /* Lines saved in one go share a timestamp: number them in their PO lines' order, as the person sees them. */
     lines: item("grn_items", "grn_id", {
       order: "(SELECT p.line_no FROM scm.purchase_order_items p WHERE p.id = x.purchase_order_item_id) NULLS LAST, x.created_at, x.id",
       description: "coalesce(nullif(x.description, ''), nullif(x.material_name, ''), x.item_code)",
@@ -158,11 +134,9 @@ export function validDocId(type: DocType, id: string): boolean {
 }
 const idCast = (type: DocType) => (DOC_TYPES[type].idKind === "uuid" ? "::uuid" : DOC_TYPES[type].idKind === "int" ? "::bigint" : "");
 
-/* What a file may be. Phone photos (HEIC included), PDFs and short videos; nothing that a browser would run. */
 const IMAGE = /^image\/(jpeg|png|webp|gif|heic|heif)$/;
 const VIDEO = /^video\/(mp4|quicktime|webm|3gpp)$/;
 export const MAX_FILE_BYTES = 25 * 1024 * 1024;
-/* A Worker takes a request body up to 100 MB; a minute of phone video fits under this. */
 export const MAX_VIDEO_BYTES = 95 * 1024 * 1024;
 
 export function fileKind(mime: string): "image" | "video" | "pdf" | null {
@@ -184,7 +158,6 @@ export function attachmentKey(companyId: number, type: DocType, docId: string, m
   return `doc-attachments/${companyId}/${type}/${safeDoc}/${crypto.randomUUID()}.${extFor(mime)}`;
 }
 
-/** The id of a delivery order's proof-of-delivery photo in its list. */
 export const POD_FILE_ID = "pod";
 
 export interface DocFile {
@@ -197,11 +170,8 @@ export interface DocFile {
   source: "upload" | "import" | "legacy" | "pod" | "evidence";
   by: string | null;
   at: string;
-  /** The line it is on, or null for the whole document. */
   lineId: string | null;
-  /** Shown here but kept elsewhere: the driver's proof-of-delivery photo, or a file on the line upstream. */
   readOnly: boolean;
-  /** For a file carried from upstream: where it is kept, e.g. "Sales order SO-2610-0003". */
   from?: string;
 }
 
@@ -210,7 +180,6 @@ export interface DocRef { type: DocType; id: string; no: string; companyId: numb
 export interface DocLine { id: string; lineNo: number; sku: string; description: string; parentId: string | null }
 
 let tableKnown = false;
-/** Migration 0119 is in this database. */
 export async function attachmentsReady(db: Db): Promise<boolean> {
   if (tableKnown) return true;
   const r = await db.prepare(`SELECT to_regclass('scm.doc_attachments') IS NOT NULL AS ready`).bind().first<{ ready: boolean }>();
@@ -218,7 +187,6 @@ export async function attachmentsReady(db: Db): Promise<boolean> {
   return tableKnown;
 }
 
-/** One document under the caller's company (`companySql` from activeCompanySql(c, 'd.company_id')). */
 export async function loadDoc(db: Db, type: DocType, id: string, companySql: string): Promise<DocRef | null> {
   if (!validDocId(type, id)) return null;
   const s = DOC_TYPES[type];
@@ -229,10 +197,8 @@ export async function loadDoc(db: Db, type: DocType, id: string, companySql: str
   return r ? { type, id: r.id, no: r.no ?? "", companyId: Number(r.company_id) } : null;
 }
 
-/** A Postgres text[] literal; document numbers and ids never hold quotes or backslashes, which are dropped. */
 export const textArray = (xs: string[]) => `{${xs.map((x) => `"${x.replace(/["\\]/g, "")}"`).join(",")}}`;
 
-/** Documents by their numbers, for the import. */
 export async function findDocsByNumber(db: Db, type: DocType, numbers: string[], companySql: string): Promise<DocRef[]> {
   if (numbers.length === 0) return [];
   const s = DOC_TYPES[type];
@@ -245,7 +211,6 @@ export async function findDocsByNumber(db: Db, type: DocType, numbers: string[],
   return (res.results ?? []).map((r) => ({ type, id: r.id, no: r.no, companyId: Number(r.company_id) }));
 }
 
-/** A document's lines in order, numbered from 1, with the upstream line each one carries files from. */
 export async function listLines(db: Db, doc: Pick<DocRef, "type" | "id">): Promise<DocLine[]> {
   const l = DOC_TYPES[doc.type].lines;
   if (!l) return [];
@@ -257,7 +222,6 @@ export async function listLines(db: Db, doc: Pick<DocRef, "type" | "id">): Promi
   return (res.results ?? []).map((r) => ({ id: r.id, lineNo: Number(r.line_no), sku: r.sku, description: r.description, parentId: r.parent_id }));
 }
 
-/** True when `lineId` is one of the document's lines. */
 export async function lineBelongs(db: Db, doc: Pick<DocRef, "type" | "id">, lineId: string): Promise<boolean> {
   const l = DOC_TYPES[doc.type].lines;
   if (!l || !UUID.test(lineId)) return false;
@@ -267,8 +231,6 @@ export async function lineBelongs(db: Db, doc: Pick<DocRef, "type" | "id">, line
 
 const lineTable = (type: DocType): string => /^(scm\.\w+) x/.exec(DOC_TYPES[type].lines?.from ?? "")?.[1] ?? "";
 
-/** For each of the lines, the lines upstream it carries files from, nearest first (a GR line: its PO line, then
-    that PO line's SO line). Ids only; nothing is copied. */
 export async function upstreamLines(db: Db, type: DocType, lines: DocLine[]): Promise<Map<string, Array<{ type: DocType; lineId: string }>>> {
   const out = new Map<string, Array<{ type: DocType; lineId: string }>>();
   type Step = { origin: string; type: DocType; parentId: string };
@@ -313,7 +275,6 @@ const toFile = (r: Row): DocFile => ({
 
 const COLS = `id::text AS id, file_name, mime, size_bytes, caption, source, uploaded_by_name, created_at, doc_type, doc_id, line_id`;
 
-/** The files of many documents at once (the project roll-up), both levels, oldest first; keyed "type:id". */
 export async function listFilesFor(db: Db, docs: Array<{ type: DocType; id: string }>, companyId: number): Promise<Map<string, DocFile[]>> {
   const out = new Map<string, DocFile[]>();
   if (docs.length === 0) return out;
@@ -329,7 +290,6 @@ export async function listFilesFor(db: Db, docs: Array<{ type: DocType; id: stri
   return out;
 }
 
-/** The document's own files, both levels. */
 export async function listFiles(db: Db, doc: DocRef): Promise<DocFile[]> {
   const res = await db.prepare(
     `SELECT ${COLS} FROM scm.doc_attachments
@@ -351,8 +311,6 @@ async function docNumbers(db: Db, pairs: Array<{ type: DocType; id: string }>): 
   return out;
 }
 
-/** Files on the lines upstream of these lines, as read-only files of the line that shows them, keyed by that line;
-    with their keys, so this document's stream can serve them. */
 export async function carriedFiles(db: Db, doc: DocRef, lines: DocLine[]): Promise<Map<string, Array<DocFile & { key: string }>>> {
   const out = new Map<string, Array<DocFile & { key: string }>>();
   const up = await upstreamLines(db, doc.type, lines);
@@ -379,9 +337,6 @@ export async function carriedFiles(db: Db, doc: DocRef, lines: DocLine[]): Promi
   return out;
 }
 
-/** A delivery order's proof-of-delivery photo as a read-only file, or null when the driver took none. */
-/** Every proof-of-delivery photo on a delivery (pod_photo_keys; a delivery closed before several photos has just
- *  pod_r2_key). The first answers as "pod", the rest as "pod-1", "pod-2", ... */
 export async function podFiles(db: Db, doId: string): Promise<Array<DocFile & { key: string }>> {
   const r = await db.prepare(
     `SELECT pod_r2_key, pod_photo_keys, coalesce(delivered_at, updated_at) AS at FROM scm.delivery_orders WHERE id = ?::uuid`,
@@ -389,7 +344,6 @@ export async function podFiles(db: Db, doId: string): Promise<Array<DocFile & { 
   return r ? podFilesOf(r) : [];
 }
 
-/** podFiles for many delivery orders in one read, by delivery order id (an id that is not there is absent). */
 export async function podFilesFor(db: Db, doIds: readonly string[]): Promise<Map<string, Array<DocFile & { key: string }>>> {
   const out = new Map<string, Array<DocFile & { key: string }>>();
   if (doIds.length === 0) return out;
@@ -413,12 +367,6 @@ function podFilesOf(r: PodRow): Array<DocFile & { key: string }> {
   }));
 }
 
-/* Files a document shows from a neighbour with no line link (owner, 4 Nov 2026), read each time so nothing is copied and
-   a photo added later arrives by itself:
-   - a production order shows its PO's whole-document photos, marked as from the PO;
-   - a GR and a DO show the progress photos and line photos of every production order behind them as their proof of
-     receipt and proof of delivery (source 'pod'): a GR through its PO, a DO through its sales order lines, either through
-     the completion link (owner, 7 Nov 2026). */
 type Linked = DocFile & { key: string };
 
 const ORDERS_BEHIND = `
@@ -432,13 +380,11 @@ const ORDERS_BEHIND = `
       OR o.id IN (SELECT pi.production_order_id FROM scm.delivery_order_items di JOIN scm.production_order_items pi ON pi.so_item_id = di.so_item_id WHERE di.delivery_order_id = d.id))
    WHERE d.id::text = ANY(?::text[])`;
 
-/** What the production orders behind these GRs and DOs show on them, keyed "type:id". */
 async function orderFilesBehind(db: Db, docs: ReadonlyArray<{ type: DocType; id: string }>, companyId: number): Promise<Map<string, Linked[]>> {
   const out = new Map<string, Linked[]>();
   const ids = (t: DocType) => textArray(docs.filter((d) => d.type === t).map((d) => d.id));
   if (docs.length === 0) return out;
   const add = (k: string, f: Linked) => { if (!(out.get(k) ?? []).some((x) => x.id === f.id)) out.set(k, [...(out.get(k) ?? []), f]); };
-  // The two reads are independent: sent together. The files are added first, as before, so the order on screen is the same.
   const [files, lines] = await Promise.all([db.prepare(
     `SELECT b.for_type, b.for_id, b.order_no, a.id::text AS id, a.file_name, a.mime, a.size_bytes, a.caption, a.source, a.uploaded_by_name, a.created_at,
             a.doc_type, a.doc_id, a.line_id, a.r2_key
@@ -465,11 +411,9 @@ async function orderFilesBehind(db: Db, docs: ReadonlyArray<{ type: DocType; id:
 
 const LINE_PHOTO_ID = "pline-";
 
-/* The database shim hands a text[] back as its literal, "{a,b}", when it reads by SQL. */
 const lineKeys = (v: unknown): string[] => (Array.isArray(v) ? v.filter((k): k is string => typeof k === "string" && !!k)
   : typeof v === "string" && v.startsWith("{") ? v.slice(1, -1).split(",").map((k) => k.replace(/^"|"$/g, "")).filter(Boolean) : []);
 
-/** The photos on production orders' lines, keyed by order id: the project's Site tab streams them from the order. */
 export async function orderLineFiles(db: Db, orderIds: readonly string[]): Promise<Map<string, Linked[]>> {
   const out = new Map<string, Linked[]>();
   if (orderIds.length === 0) return out;
@@ -486,7 +430,6 @@ export async function orderLineFiles(db: Db, orderIds: readonly string[]): Promi
   return out;
 }
 
-/** linkedDocFiles for a project's GRs and DOs at once, keyed "type:id": the roll-up reads this instead of one call a document. */
 export async function linkedFilesFor(db: Db, docs: ReadonlyArray<{ type: DocType; id: string }>, companyId: number): Promise<Map<string, Linked[]>> {
   const out = await orderFilesBehind(db, docs, companyId);
   if (docs.length === 0) return out;
@@ -518,7 +461,6 @@ export async function linkedDocFiles(db: Db, doc: DocRef): Promise<Array<DocFile
       .map((r) => ({ ...toFile(r), key: r.r2_key, lineId: null, readOnly: true, from: `Purchase order ${po.po_number}` }));
   }
   if (doc.type !== "goods_received" && doc.type !== "delivery_order") return [];
-  /* On site a receipt and a delivery are one event (owner, 6 Nov 2026): the proof of delivery is the proof of receipt. */
   const twin = await onsiteTwinFiles(db, doc, load);
   return [...twin, ...((await orderFilesBehind(db, [doc], doc.companyId)).get(`${doc.type}:${doc.id}`) ?? [])];
 }
@@ -539,7 +481,6 @@ async function onsiteTwinFiles(db: Db, doc: DocRef, load: (where: string, ...arg
   return out;
 }
 
-/** A proof-of-delivery photo a goods receipt shows from its on-site delivery. It lives where the delivery keeps it. */
 export const isTwinPodFileId = (fileId: string): boolean => fileId.startsWith("twin-");
 
 export const isPodFileId = (fileId: string): boolean => fileId === POD_FILE_ID || /^pod-\d+$/.test(fileId);
@@ -548,7 +489,6 @@ export async function podFileById(db: Db, doId: string, fileId: string): Promise
   return (await podFiles(db, doId)).find((f) => f.id === fileId) ?? null;
 }
 
-/** One of the document's own stored files (either level), with its R2 key (never sent to the browser). */
 export async function fileRow(db: Db, doc: DocRef, fileId: string): Promise<{ key: string; mime: string; name: string } | null> {
   if (!UUID.test(fileId)) return null;
   return db.prepare(
@@ -557,7 +497,6 @@ export async function fileRow(db: Db, doc: DocRef, fileId: string): Promise<{ ke
   ).bind(fileId, doc.companyId, doc.type, doc.id).first<{ key: string; mime: string; name: string }>();
 }
 
-/** A file the document shows from a line upstream (for its stream). */
 export async function carriedFileRow(db: Db, doc: DocRef, fileId: string): Promise<{ key: string; mime: string; name: string } | null> {
   if (!UUID.test(fileId) && !fileId.startsWith(LINE_PHOTO_ID)) return null;
   if (doc.type === "production_order" && fileId.startsWith(LINE_PHOTO_ID)) {
@@ -575,9 +514,6 @@ export async function carriedFileRow(db: Db, doc: DocRef, fileId: string): Promi
   return null;
 }
 
-/* A sales order's older attachment list (migration 0115, scm.mfg_sales_orders.attachments, renovation mode) joins
-   the shared list the first time the order's files load. The same R2 object is named, nothing is copied, and the
-   unique r2_key makes it happen once. A database without 0115 has nothing to bring over. */
 export async function adoptLegacySoAttachments(db: Db, doc: DocRef): Promise<void> {
   if (doc.type !== "sales_order") return;
   let raw: unknown;

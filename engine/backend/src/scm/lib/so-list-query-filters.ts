@@ -1,24 +1,3 @@
-// The second-level Sales Order list filters, as PostgREST predicates.
-//
-// The model (fields, operators, validation, date presets) lives in
-// scm/shared/so-list-filter-model.ts and is shared byte-for-byte with the
-// frontend. This file only answers "which column, which operator" for each row,
-// so the list handler can apply ONE function to the page query, the money
-// aggregate and the status counts — the three reads that must filter the same
-// set, or the header totals and the pill counts disagree with the rows.
-//
-// Every value reaches PostgREST as a bound query parameter through supabase-js;
-// nothing here builds SQL. The two places a value is interpolated into an
-// `.or()` string pass it through escapeForOr first, the same guard the list's
-// free-text search uses.
-//
-// "Created by is me": `created_by` on a native order holds the SCM bridge's
-// pinned SYSTEM staff uuid, not the person (scm/middleware/auth.ts sets
-// user.id = SCM_SYSTEM_STAFF_ID and the create path writes created_by: user.id),
-// so filtering on it would match every native order or none. The order's person
-// is its salesperson — the same fact the row-level sales scope keys on — so
-// both "Created by" and "Salesperson" read `salesperson_id`.
-
 import {
   soDateFilterWindow,
   soFilterField,
@@ -38,9 +17,6 @@ const MATCH_NOTHING_STAFF_ID = '00000000-0000-0000-0000-000000000000';
 const SO_VIEW = 'mfg_sales_orders_with_payment_totals';
 const SO_TABLE = 'mfg_sales_orders';
 
-/* Header columns only — every one exists on the base table and on the
-   payment-totals view (mig 20260911T1500 enumerates them), except the two
-   view-computed money columns noted below. */
 const TEXT_COLUMN: Record<string, string> = {
   branding: 'branding',
   venue: 'venue',
@@ -65,23 +41,16 @@ const TIMESTAMP_COLUMN: Record<string, string> = {
   createdDate: 'created_at',
   lastChangeDate: 'updated_at',
 };
-/* balance_sen_live / paid_total_sen are COMPUTED by the view (Σ payments), so
-   they do not exist on the base table — see soListCountSource. */
 const MONEY_COLUMN: Record<string, string> = {
   balance: 'balance_sen_live',
   total: 'local_total_sen',
 };
-/* "Not delivered" — the statuses at or past the goods leaving, plus cancelled.
-   SHIPPED folds into the Delivered tab (owner 2026-08-22), so it counts as out. */
 const OUT_OF_DOOR = '(SHIPPED,DELIVERED,INVOICED,CLOSED,CANCELLED)';
 
 const KL_MIDNIGHT = (ymd: string) => `${ymd}T00:00:00+08:00`;
 
 export interface SoListFilterContext {
-  /** The caller's own staff ids, for "is me". Resolve with resolveOwnStaffIds
-   *  when soListFiltersNeedMe is true; pass [] otherwise. */
   myStaffIds: readonly string[];
-  /** Today in Kuala Lumpur (soTodayYmd), for presets and "overdue". */
   todayYmd: string;
 }
 
@@ -94,9 +63,6 @@ function applyOne(q: any, f: SoListFilter, ctx: SoListFilterContext): any {
       return f.op === 'me'
         ? q.in('salesperson_id', ctx.myStaffIds.length > 0 ? [...ctx.myStaffIds] : [MATCH_NOTHING_STAFF_ID])
         : q.eq('salesperson_id', f.value);
-    /* The three line/amendment questions read the computed fields added by
-       migrations-pg 20260914T1600 (functions over the view's row), so they are
-       one more WHERE term on the same page / money / count query. */
     case 'warehouse':
       return q.overlaps('so_line_warehouse_ids', [f.value]);
     case 'text': {
@@ -159,8 +125,6 @@ function applyOne(q: any, f: SoListFilter, ctx: SoListFilterContext): any {
   }
 }
 
-/** Append every row's predicate to `q` (rows AND together). Throws on a row the
- *  shared parser would refuse — callers parse first and answer 400. */
 export function applySoListFilters<T>(q: T, filters: readonly SoListFilter[], ctx: SoListFilterContext): T {
   let out: any = q;
   for (const f of filters) out = applyOne(out, f, ctx);
@@ -172,18 +136,10 @@ export function soListFiltersNeedMe(filters: readonly SoListFilter[]): boolean {
   return filters.some((f) => f.op === 'me');
 }
 
-/** Which relation the status counts read. The counts historically read the base
- *  table (cheaper: no payment join) and nothing about that changes when no
- *  filter is set. With filters they must read the view, because Balance,
- *  Payment status and Total compare view-computed columns and the counts must
- *  count exactly the set the page shows. */
 export function soListCountSource(filters: readonly SoListFilter[]): typeof SO_TABLE | typeof SO_VIEW {
   return filters.length > 0 ? SO_VIEW : SO_TABLE;
 }
 
-/** The signed-in user's staff ids (scm.staff.user_id → id), for "is me". A user
- *  with no staff row matches nothing; a failed lookup is an error, never an
- *  empty list read as "you have no orders". */
 export async function resolveOwnStaffIds(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- untyped SCM PostgREST client
   sb: any,
@@ -200,9 +156,6 @@ export type PreparedSoListFilters =
   | { ok: true; apply: <T>(q: T) => T; countFrom: typeof SO_TABLE | typeof SO_VIEW }
   | { ok: false; status: 400 | 500; body: { error: string; invalid?: string[]; reason?: string } };
 
-/** Everything the list handler needs from the raw `f` params in ONE call:
- *  validation (400 naming each refused row), the "me" lookup (500 when it
- *  fails), and a single `apply` the page, money and count reads all share. */
 export async function prepareSoListFilters(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- untyped SCM PostgREST client
   sb: any,

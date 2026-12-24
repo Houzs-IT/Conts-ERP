@@ -7,15 +7,6 @@ export interface ReapResult {
   remaining: number;
 }
 
-/**
- * Single reaper pass: lease up to 100 orphan slip rows via SECURITY DEFINER
- * Postgres function (atomic SKIP LOCKED claim), then delete the R2 object
- * for each + mark row failed.
- *
- * Idempotent: if R2 delete fails, row stays claimed; lease expires in 5 min
- * and the next reaper pass picks it up. If R2 delete succeeds but DB update
- * fails, next pass re-deletes (R2 404 treated as success).
- */
 export async function reapOnce(supabase: any, env: SlipEnv, workerId: string): Promise<ReapResult> {
   const { data: claimed, error: claimErr } = await supabase.rpc('lease_orphan_slips', {
     p_worker_id: workerId,

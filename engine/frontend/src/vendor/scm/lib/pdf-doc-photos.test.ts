@@ -1,6 +1,3 @@
-// Owner, 4 Nov 2026: 「每一个 PDF 的排版是怎样的」. Real PDFs through the four real generators (SO, PO, DO, GR) with a real
-// JPEG on the attachment list. The network and the canvas decode are stubbed, as in purchase-order-pdf-photos.test.ts.
-// DOC_PHOTOS_PDF_DIR=<folder> writes each PDF there to look at. Setting DOC_PHOTOS_PDF_SRC=<file.jpg> uses a real photo.
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { Blob as NodeBlob } from 'node:buffer';
@@ -43,7 +40,6 @@ const LINE = '11111111-1111-4111-8111-111111111111';
 const item = { id: LINE, item_code: 'TILE-600', description: 'Floor tile', material_name: 'Floor tile', qty: 1, uom: 'UNIT', unit_price_sen: 1000,
   line_total_sen: 1000, qty_received: 1, qty_accepted: 1, qty_rejected: 0, rejection_reason: null, item_group: 'others', variants: {}, photo_urls: [] };
 
-/* Every generator's output as bytes, drawn through the same function its print and preview buttons use. */
 const render: Record<string, () => Promise<Buffer>> = {
   so: async () => {
     const { renderSalesOrderInto } = await import('./sales-order-pdf');
@@ -95,7 +91,7 @@ describe.each(['so', 'po', 'do', 'gr'])('%s PDF photos', (kind) => {
     const raw = pdf.toString('latin1');
     out(`${kind}-none`, pdf);
     expect(raw).not.toContain('PHOTOS');
-    expect(raw.match(/\/Subtype \/Image/g)?.length ?? 0).toBeLessThanOrEqual(1); // the letterhead's logo
+    expect(raw.match(/\/Subtype \/Image/g)?.length ?? 0).toBeLessThanOrEqual(1);
     expect(pagesOf(raw)).toBe(1);
   });
 

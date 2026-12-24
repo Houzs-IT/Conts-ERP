@@ -1,18 +1,3 @@
-// ----------------------------------------------------------------------------
-// po-line-export — every line of a set of purchase orders, as the PO list shows
-// and exports them (owner 2026-09-15: the export follows the grid, one row per
-// line).
-//
-// ONE reader for both the screen and the file:
-//   * GET /production-orders?page=  attaches `lines` to the page it returns,
-//     so the grid's line columns (Item Code, Qty, Delivery Date, ...) render;
-//   * GET /production-orders/export/rows attaches them to EVERY purchase order
-//     the list's tab, search and sort match (routes/purchase-order-exports.ts),
-//     and the browser writes one row per line with the grid's visible columns.
-// Both go through attachPoLines, so a cell on screen and the same cell in the
-// file cannot come from two different reads.
-// ----------------------------------------------------------------------------
-
 import { scopeToCompany, type CompanyScopeCtx } from './companyScope';
 import { lookupByIds } from './document-line-export';
 import { chunkIn } from './paginate-all';
@@ -47,8 +32,6 @@ type LineRow = PoLineSource & {
   variants: unknown;
 };
 
-/* The builder surface the reads below use — structural, so the test fake and
-   supabase-js both satisfy it without an `any`. */
 type Q = {
   select(cols: string): Q;
   order(col: string, opts: { ascending: boolean; nullsFirst?: boolean }): Q;
@@ -62,8 +45,6 @@ type Q = {
 type Sb = { from(table: string): Q };
 type Page<T> = PromiseLike<{ data: T[] | null; error: { message: string } | null }>;
 
-/* A PO line's printed position: line_no, then creation order, then id (the
-   same order lib/po-line-order.ts `inPoLineOrder` asks the database for). */
 const byLinePosition = (a: LineRow, b: LineRow): number => {
   const an = a.line_no ?? -Infinity;
   const bn = b.line_no ?? -Infinity;
@@ -110,11 +91,6 @@ export async function attachPoLines<H extends PoLineHeader>(
   );
   if (so.error) return { error: `sales order numbers: ${so.error}`, rows: [], lineCount: 0 };
 
-  /* The line's warehouse, else the PO header's — the line OVERRIDES the header
-     (lib/outstanding-po-lines.ts toOutstandingPoItems) — as AutoCount's SHORT
-     code (`KL`, not `KL WAREHOUSE`; owner 2026-09-15), through the write-back's
-     own code-or-name + LOCATION_MAP rule (lib/autocount-convert-lines.ts
-     readConvertHeaderFacts). Read by the ids of rows already company-scoped. */
   const wh = await lookupByIds<{ id: string; code: string | null; name: string | null }>(
     [...all.map((l) => l.warehouse_id), ...headers.map((h) => h.purchase_location_id ?? null)],
     (batch, from, to) =>
@@ -141,15 +117,10 @@ export async function attachPoLines<H extends PoLineHeader>(
     const headerWarehouse = h.purchase_location_id ? wh.byId.get(h.purchase_location_id) : null;
     const lines = [...(byPo.get(h.id) ?? [])].sort(byLinePosition).map((l) => toPoListLine(h, {
       ...l,
-      /* Complete closes the job without booking received_qty on its lines, so a Completed order is received in full. */
       received_qty: h.status === 'RECEIVED' ? l.qty : l.received_qty,
       description2: poLineDescription2(l.item_group, l.variants, l.description2),
     }, {
       soDocNo: l.so_item_id ? so.byId.get(l.so_item_id)?.doc_no ?? null : null,
-      /* AutoCount lists a purchase line under the SUPPLIER's item code, and its
-         Item Description / Item Group are that item's (the book's item master,
-         services/autocount-book-item.ts). Measured 2026-09-15 against the owner's
-         AutoCount PO chasing list: 240 / 240 matched lines agree on both. */
       book: bookOf(l.supplier_sku),
       location: bookSpellingOrOwn(
         warehouseLabel(l.warehouse_id ? wh.byId.get(l.warehouse_id) : null) ?? warehouseLabel(headerWarehouse),
@@ -171,10 +142,6 @@ export type PoExportRows =
       truncated: boolean;
     };
 
-/**
- * EVERY purchase order the list's filter matches (all pages), in the list's own
- * row shape (GRN stamp included), each carrying its lines.
- */
 export async function buildPoExportRows(
   sbIn: unknown,
   c: CompanyScopeCtx,
@@ -186,10 +153,6 @@ export async function buildPoExportRows(
     orderPoList(filterProductionList(sb.from('production_orders').select(poListSelect(filters).replace('items:purchase_order_items', 'items:production_order_items')), filters, c, validStatuses), filters.sort)
       .range(from, to));
   if (read.error) return { error: `purchase orders: ${read.error.message}` };
-  // includeLineLinked=false: the export stamps every PO a tab matches, so the
-  // per-line reads the line link needs would blow the Worker subrequest budget.
-  // The header FK stays (unchanged export behaviour); the paged list carries the
-  // fuller line-linked set (see stampPoListGrns).
   const stamped = await stampPoListGrns(sb, read.data ?? [], false);
   if (stamped.error) return { error: `GRNs: ${stamped.error}` };
   const withLines = await attachPoLines(sb, c, stamped.rows);

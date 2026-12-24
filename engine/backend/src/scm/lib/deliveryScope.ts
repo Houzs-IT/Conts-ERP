@@ -57,10 +57,6 @@
 import { resolvePositionPolicy, isFleetPosition } from "../../services/positionPolicy";
 import type { PositionPolicyRow } from "../../services/positionPolicyRows";
 
-/** The caller shape this module reads — a subset of the SCM `houzsUser`
- *  (env.ts Variables.houzsUser): the real Houzs integer user id plus the org +
- *  permission fields positionPolicy / the wildcard check need. Tolerant so the
- *  bridge's houzsUser satisfies it without a cast. */
 export interface DeliveryScopeCaller {
   id?: number | null;
   position_name?: string | null;
@@ -70,9 +66,6 @@ export interface DeliveryScopeCaller {
   permissions_set?: ReadonlySet<string>;
 }
 
-/** The resolved visibility. `all` = no restriction (the whole board, unchanged).
- *  `self` = only jobs whose assigned driver id ∈ driverIds OR helper id ∈
- *  helperIds. */
 export type DeliveryScope =
   | { readonly mode: "all" }
   | {
@@ -83,9 +76,6 @@ export type DeliveryScope =
 
 const SCOPE_ALL: DeliveryScope = { mode: "all" };
 
-/** A job's assigned crew, as raw ids (nulls tolerated — an empty/absent id never
- *  matches). SO/board rows source these from the DO header + delivery_order_crew;
- *  trips from trips.driver_id / helper_1_id / helper_2_id. */
 export interface CrewAssignment {
   readonly driverIds: ReadonlyArray<string | null | undefined>;
   readonly helperIds: ReadonlyArray<string | null | undefined>;
@@ -116,11 +106,8 @@ export async function resolveDeliveryScope(
   caller: DeliveryScopeCaller | null | undefined,
 ): Promise<DeliveryScope> {
   if (!caller) return SCOPE_ALL;
-  // The owner / IT wildcard is never narrowed.
   if (hasWildcard(caller)) return SCOPE_ALL;
 
-  // INTENT gate — only the policy's restricted cohort (the transportation-view
-  // positions) is a candidate for scoping. Everyone else keeps the whole board.
   const policy = resolvePositionPolicy(
     {
       position_name: caller.position_name ?? null,
@@ -133,8 +120,6 @@ export async function resolveDeliveryScope(
   const uid = caller.id;
   if (uid == null || !Number.isFinite(Number(uid))) return SCOPE_ALL;
 
-  // IDENTITY gate — resolve the caller's fleet rows by the user_id link. Any
-  // failure (missing column, transient error) fails OPEN to the whole board.
   const driverIds = new Set<string>();
   const helperIds = new Set<string>();
   try {

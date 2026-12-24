@@ -15,19 +15,6 @@
 
 const JOB_KEY = 'GLOBAL';
 
-/**
- * Persist the invalidation. When the caller runs inside `runScmPgCommand` this
- * commits in the SAME transaction as the source write and is a real durability
- * guarantee; called from anywhere else it is a REPAIR REQUEST — a row the
- * five-minute cron will pick up — and nothing more. Read the SCOPE header in
- * stock-allocation-job.ts before assuming which one you have.
- *
- * `attempts` / `deferrals` / `state` are DELIBERATELY not in the payload. This
- * is an upsert on the singleton row, so listing them would reset the failure
- * counter on every new mutation and a permanently broken job could never reach
- * its terminal state. On first INSERT the column defaults apply; on conflict
- * only the columns named here are overwritten.
- */
 export async function enqueueStockAllocationRecompute(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- moved verbatim from stock-allocation-job.ts, where this same parameter sat under that file's ceiling; typing it needs schema.pg.ts to cover the SCM tables (drizzle-kit pull), which is the upstream fix named in ci.yml's lint job
   sb: any,

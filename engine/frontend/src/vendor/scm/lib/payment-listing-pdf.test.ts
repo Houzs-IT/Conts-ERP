@@ -1,4 +1,3 @@
-/* The Payment listing on paper (ported from Houzs): the cells as drawn and the RM total, without a PDF. */
 import { describe, expect, test } from 'vitest';
 import { PAYMENT_LISTING_HEAD, paymentListingTable, type PaymentListingLine } from './payment-listing-pdf';
 

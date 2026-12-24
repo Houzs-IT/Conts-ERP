@@ -1,40 +1,20 @@
-// Default Free Gift (accessory) — pure, shared by the POS cart reconciler and
-// the server SO-create validator. NO voucher codes: a gift is deterministic
-// from the trigger's configured `default_free_gifts`. The GIFT is always an
-// accessory; the TRIGGER may be a product (matched by id/model) or a sofa combo
-// (matched by combo, D9). One gift set per qualifying item (qty scales).
 import { parseTargetRefinement, refinementMatchesLine, type TargetRefinement } from './rule-target';
 
 export interface DefaultFreeGift {
-  /** mfg_products.id of an ACCESSORY product (the gift). */
   giftProductId: string;
-  /** count PER qualifying trigger unit (>= 1). */
   qty: number;
-  /** free-text; null/blank => the line shows "Free gift". */
   campaignName: string | null;
-  /** Optional gating: when set, the gift only triggers for lines whose
-   *  size_code / build compartments match (scope 'variant' / 'compartment').
-   *  Absent / scope 'model' = the whole Model (legacy behavior, 2026-06-20). */
   condition?: TargetRefinement;
 }
 
-/** A trigger present in the cart/order, with the gifts it grants. */
 export interface FreeGiftTrigger {
-  /**
-   * cart line key (client) or a stable per-line ref (server).
-   * MUST be unique per trigger line within a single call — the reconciler
-   * keys gift lines off this value.
-   */
   triggerKey: string;
-  /** product id ('product') or combo id ('combo'). */
   triggerRef: string;
   triggerKind: 'product' | 'combo';
-  /** the trigger LINE's qty (gift qty scales by this). */
   triggerQty: number;
   gifts: DefaultFreeGift[];
 }
 
-/** A gift line the cart SHOULD contain. */
 export interface DesiredFreeGift {
   key: string;
   triggerKey: string;
@@ -43,7 +23,6 @@ export interface DesiredFreeGift {
   campaignName: string | null;
 }
 
-/** A gift line the order DOES contain (server side), to validate. */
 export interface FreeGiftLineClaim {
   idx: number;
   giftProductId: string;
@@ -56,15 +35,12 @@ export interface FreeGiftRejection {
   reason: 'no_trigger' | 'qty_exceeds_allowance' | 'invalid_qty';
 }
 
-/** Deterministic cart-line key so the reconciler can find/replace a gift line. */
 export const freeGiftLineKey = (triggerKey: string, entryIndex: number): string =>
   `gift-${triggerKey}-${entryIndex}`;
 
-/** Gift qty = configured-per-trigger × the trigger line's qty, each floored at 1. */
 const scaleGiftQty = (giftQty: number, triggerQty: number): number =>
   Math.max(1, giftQty) * Math.max(1, triggerQty);
 
-/** Coerce raw jsonb into clean DefaultFreeGift[] (drops malformed entries). */
 export function parseDefaultFreeGifts(raw: unknown): DefaultFreeGift[] {
   if (!Array.isArray(raw)) return [];
   const out: DefaultFreeGift[] = [];
@@ -76,8 +52,6 @@ export function parseDefaultFreeGifts(raw: unknown): DefaultFreeGift[] {
     if (!giftProductId || !Number.isFinite(qty) || qty < 1) continue;
     const campaignName =
       typeof r.campaignName === 'string' && r.campaignName.trim() !== '' ? r.campaignName.trim() : null;
-    // A 'model'-scope (or absent / malformed) condition is the legacy whole-Model
-    // gift — store no condition so non-gated entries serialize unchanged.
     const cond = parseTargetRefinement(r.condition);
     const entry: DefaultFreeGift = { giftProductId, qty, campaignName };
     if (cond && cond.scope !== 'model') entry.condition = cond;
@@ -86,7 +60,6 @@ export function parseDefaultFreeGifts(raw: unknown): DefaultFreeGift[] {
   return out;
 }
 
-/** The gift lines the cart should contain, scaled by each trigger's qty. */
 export function computeDesiredFreeGifts(triggers: FreeGiftTrigger[]): DesiredFreeGift[] {
   const desired: DesiredFreeGift[] = [];
   for (const t of triggers) {
@@ -103,7 +76,6 @@ export function computeDesiredFreeGifts(triggers: FreeGiftTrigger[]): DesiredFre
   return desired;
 }
 
-/** A persisted free-gift SO line, for reconciling a placed order. */
 export interface ExistingGiftLine {
   id: string;
   giftProductId: string;
@@ -112,9 +84,7 @@ export interface ExistingGiftLine {
 }
 
 export interface FreeGiftLineDiff {
-  /** New gift lines to insert (one per changed/added bucket). */
   toInsert: { giftProductId: string; campaignName: string | null; qty: number }[];
-  /** Existing gift line ids to delete. */
   toDeleteIds: string[];
   /** A bucket held by ONE gift line whose quantity alone changed: that line keeps its id and takes the new quantity
    *  (a new id would cascade away its price override, its line plan and its PO allocation). */
@@ -124,15 +94,6 @@ export interface FreeGiftLineDiff {
 const giftBucketKey = (giftProductId: string, campaignName: string | null): string =>
   `${giftProductId} ${campaignName ?? ''}`;
 
-/**
- * Collapse desired gift lines that are the SAME (giftProductId, campaignName)
- * into ONE line with the summed qty, so the POS cart shows a single
- * "<gift> · Free gift" row instead of one row per trigger (Loo 2026-06-15).
- * Mirrors diffFreeGiftLines' bucketing, so the cart matches the placed SO.
- * The bucket key is deterministic so the cart reconciler matches it stably
- * across recomputes; triggerKey keeps the first contributing trigger as an
- * informational ref (the server re-derives real eligibility regardless).
- */
 export function mergeDesiredFreeGifts(desired: DesiredFreeGift[]): DesiredFreeGift[] {
   const byBucket = new Map<string, DesiredFreeGift>();
   for (const d of desired) {
@@ -144,14 +105,6 @@ export function mergeDesiredFreeGifts(desired: DesiredFreeGift[]): DesiredFreeGi
   return [...byBucket.values()];
 }
 
-/**
- * Reconcile a placed SO's existing free-gift lines against the desired set,
- * bucketed by (giftProductId, campaignName). Idempotent: when a bucket's
- * existing total qty already equals the desired total, it is left untouched
- * (no churn). When a bucket's total changed, it is collapsed to a single line
- * at the new desired total (delete the bucket's existing lines, insert one at
- * the desired qty); a bucket with desired 0 is just deleted.
- */
 export function diffFreeGiftLines(
   desired: DesiredFreeGift[],
   existing: ExistingGiftLine[],
@@ -180,9 +133,9 @@ export function diffFreeGiftLines(
     const ex = existingByBucket.get(k);
     const desiredQty = d?.qty ?? 0;
     const existingQty = ex?.qty ?? 0;
-    if (desiredQty === existingQty) continue;          // idempotent no-op
+    if (desiredQty === existingQty) continue;
     if (ex && ex.ids.length === 1 && desiredQty > 0 && d) { toUpdate.push({ id: ex.ids[0], qty: desiredQty }); continue; }
-    if (ex) toDeleteIds.push(...ex.ids);               // bucket changed → drop existing
+    if (ex) toDeleteIds.push(...ex.ids);
     if (desiredQty > 0 && d) toInsert.push({ giftProductId: d.giftProductId, campaignName: d.campaignName, qty: desiredQty });
   }
   return { toInsert, toDeleteIds, toUpdate };
@@ -228,32 +181,16 @@ export function validateFreeGiftClaims(
   return { valid, rejected };
 }
 
-/**
- * One cart/order line flattened to what trigger-building needs. The caller
- * resolves `gifts` from the line's Model (Map<model_id, DefaultFreeGift[]>) — the
- * builder is key-agnostic and never queries.
- */
 export interface TriggerLine {
-  /** stable per-line id: cart line key (POS), `idx-${i}` (create), or row id (reconcile). */
   triggerKey: string;
-  /** SO line item_code (SKU) — used as a non-sofa trigger ref. */
   itemCode: string;
-  /** product category (SOFA / MATTRESS / BEDFRAME / ...). */
   category: string;
   qty: number;
-  /** product_models.id of the line's Model (null = orphan SKU → no gift). */
   modelId: string | null;
-  /** sofa build grouping (variants.buildKey on the SO); null for non-sofa / single-line sofa. */
   buildKey: string | null;
-  /** variants.freeGift present → never a trigger (one-way). */
   isFreeGift: boolean;
-  /** mfg_products.size_code (UPPERCASE) for mattress/bedframe; null otherwise.
-   *  Required by 'variant'-scope gift conditions (2026-06-20). */
   sizeCode: string | null;
-  /** this line's sofa module codes (a split row carries only its own cell;
-   *  the builder unions them across the build). [] for non-sofa. */
   builtCompartments: string[];
-  /** the line's Model gifts, already resolved by the caller. */
   gifts: DefaultFreeGift[];
 }
 
@@ -272,7 +209,6 @@ export function buildFreeGiftTriggers(
   lines: TriggerLine[],
   comboModulesById: Map<string, string[][]> = new Map(),
 ): FreeGiftTrigger[] {
-  // Union each sofa build's compartments across its (possibly split) rows.
   const buildCompartments = new Map<string, string[]>();
   for (const line of lines) {
     if (String(line.category ?? '').toUpperCase() !== 'SOFA') continue;
@@ -297,13 +233,13 @@ export function buildFreeGiftTriggers(
     const gifts = line.gifts.filter((g) => !g.condition || refinementMatchesLine(li, g.condition, comboModulesById));
     if (gifts.length === 0) continue;
     if (isSofa) {
-      if (seenSofaBuilds.has(buildId)) continue;   // one gift per complete sofa
+      if (seenSofaBuilds.has(buildId)) continue;
       seenSofaBuilds.add(buildId);
       triggers.push({
         triggerKey:  buildId,
         triggerRef:  line.modelId ?? buildId,
         triggerKind: 'product',
-        triggerQty:  1,                          // one complete sofa = one gift; never scale by module-row qty
+        triggerQty:  1,
         gifts,
       });
     } else {

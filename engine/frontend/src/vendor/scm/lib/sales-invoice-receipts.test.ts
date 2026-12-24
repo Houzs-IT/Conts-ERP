@@ -1,10 +1,3 @@
-/* The Sales Invoice print's "Payments received" (ported from Houzs ERP, owner
-   2026-10-06: the print called every sum taken on the order "Deposit
-   (<order>)", even money that paid it in full). Pinned: one line per sum,
-   day · method · where, when the rows add up to what settles the invoice; one
-   line per document when they do not; nothing when nothing was received; the
-   word "Deposit" nowhere on the paper. */
-
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { DEFAULT_BRANDING, clearBrandingLogoCache, setBrandingCache } from '../../../lib/branding';
 import { paymentsReceivedLines, type SiHeader, type SiItem } from './sales-invoice-pdf';

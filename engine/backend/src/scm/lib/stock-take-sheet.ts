@@ -1,23 +1,6 @@
-// stock-take-sheet — reading a counted paper count sheet back into its take
-// (owner 2026-10-06: print the sheet, count on paper, photo it, the counts and
-// the racks come back). Pure: the model's rows in, proposals out. The route
-// (routes/stock-take-sheet-read.ts) does the I/O and writes NOTHING — the page
-// shows these proposals and the counter applies them.
-//
-// Matching never guesses:
-//   1. the printed row number (#) names the line, IF that line's item code is
-//      the code read on the same row AND its variant is the variant read there
-//      (the # is the print order, which a line added after printing can shift,
-//      onto a sibling variant of the same code);
-//   2. else the item code + variant, IF exactly one line carries them;
-//   3. else the row is returned unmatched with the reason.
-// A code the take holds on several variant lines is matched only with the
-// variant read: without it the # alone could post the count on a sibling.
-
 export type SheetRow = {
   no: number | null;
   itemCode: string | null;
-  /** The printed Variant text on the row; null when blank or not read. */
   variant?: string | null;
   counted: number | null;
   rack: string | null;
@@ -46,17 +29,13 @@ export type SheetUnmatched = {
   reason: 'not_on_sheet' | 'ambiguous_code' | 'duplicate_row' | 'no_code';
 };
 
-/** Item codes as compared: case and whitespace do not count ("AK-HP SL MOB" = "ak-hp  sl mob"). */
 export const normCode = (s: string): string => s.toUpperCase().replace(/\s+/g, '');
 
-/** Variant labels as compared: case and spacing do not count; blank = none. */
 export const normVariant = (s: string | null): string => (s ?? '').toUpperCase().replace(/\s+/g, '');
 
-/** "Rack L5.1", "rack l5.1", "L5.1 " → "L5.1". */
 export const normRack = (s: string): string =>
   s.toUpperCase().replace(/^\s*RACK\b/, '').replace(/\s+/g, '');
 
-/** The rack a written label names among THIS warehouse's racks; null when none or several. */
 export const resolveRack = (text: string | null, racks: readonly SheetRack[]): string | null => {
   if (!text || !text.trim()) return null;
   const want = normRack(text);
@@ -65,7 +44,6 @@ export const resolveRack = (text: string | null, racks: readonly SheetRack[]): s
   return hits.length === 1 ? hits[0]!.id : null;
 };
 
-/** The model's JSON → clean rows. Anything malformed is dropped, never coerced into a count. */
 export const normalizeSheetRows = (raw: unknown): SheetRow[] => {
   const rows = (raw as { rows?: unknown } | null)?.rows;
   if (!Array.isArray(rows)) return [];
@@ -79,22 +57,19 @@ export const normalizeSheetRows = (raw: unknown): SheetRow[] => {
     const rack = typeof r.rack === 'string' && r.rack.trim() ? r.rack.trim() : null;
     const itemCode = typeof r.itemCode === 'string' && r.itemCode.trim() ? r.itemCode.trim() : null;
     const variant = typeof r.variant === 'string' && r.variant.trim() ? r.variant.trim() : null;
-    if (counted == null && rack == null) continue; // nothing written on this row
+    if (counted == null && rack == null) continue;
     out.push({
       no: Number.isInteger(noN) && noN > 0 ? noN : null,
       itemCode,
       ...(variant ? { variant } : {}),
       counted,
       rack,
-      // A number the model could not read cleanly is flagged, and a count it
-      // returned as not-an-integer is no count at all.
       unclear: r.unclear === true || (countedN != null && counted == null),
     });
   }
   return out;
 };
 
-/** Rows → proposals against the take's lines, in PRINT order (the order the sheet numbered them). */
 export const matchSheetRows = (
   rows: readonly SheetRow[],
   linesInPrintOrder: readonly SheetLine[],
@@ -114,8 +89,6 @@ export const matchSheetRows = (
     let line: SheetLine;
     const atNo = row.no != null ? linesInPrintOrder[row.no - 1] : undefined;
     const rowVariant = normVariant(row.variant ?? null);
-    /* The variant settles a shared code. Read: it must agree. Not read: the #
-       is trusted only for a code that has a single line in the take. */
     const variantAgrees = (l: SheetLine) => (row.variant != null
       ? normVariant(l.variant_label) === rowVariant
       : (byCode.get(normCode(l.item_code)) ?? []).length <= 1);

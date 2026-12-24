@@ -1,26 +1,3 @@
-// ----------------------------------------------------------------------------
-// pi-money-rollups — the purchase invoice's two DERIVED money writes.
-//
-// Extracted from routes/purchase-invoices.ts VERBATIM (2026-08-17) to buy that
-// router file-size headroom for the unlinked-line and over-invoice guards. The
-// two functions here were chosen because they are the largest blocks in it whose
-// behaviour is entirely mechanical — sum the lines, split the pool — and because
-// nothing asserts they live in the router: no test in backend/src, backend/tests-pg
-// or frontend/src mentions either name.
-//
-// WHAT WAS NOT MOVED, and why it matters more than what was. The guards stay in
-// the router: `findUnlinkedPiLines`'s call sites, `verifyGrnLinesNotOverInvoiced`,
-// `recomputeGrnInvoiced`, `piLocked`, `migratedRefusalForGrnItems`. The
-// unlinked-line suite proves the guards per HANDLER by slicing the router's own
-// source, so moving a call site out would take a money guard's proof with it —
-// which is buying file-size headroom with the only thing standing between one
-// receipt and two payments.
-//
-// Both functions keep their contracts exactly: each FAILS CLOSED on a read error
-// (leaving the stored figures untouched rather than writing a number derived from
-// a read that did not happen) and neither throws.
-// ----------------------------------------------------------------------------
-
 import { isServiceLine } from '../shared';
 import { allocateLandedCharges, normalizeAllocationMethod } from '../lib/landed-allocation';
 import { pgrestIn } from './pgrest-in-list';
@@ -71,34 +48,6 @@ export async function recomputePiTotals(sb: any, piId: string) {
   }
 }
 
-/* ── PI-level landed freight ("平摊") — reallocatePiCharges ──────────────────
-   Migration 0082 added purchase_invoice_items.allocated_charge_sen and recost.ts
-   folds it into the FIFO lot cost — but until now NO write path ever filled it, so
-   the column sat at 0 forever and freight billed on the SUPPLIER'S INVOICE (the
-   normal shape for RMB / cross-border sourcing, where freight arrives on the PI
-   rather than the GRN) raised the PI total and the AP but never reached inventory:
-   COGS understated permanently. PurchaseInvoiceNew already ships the picker, sends
-   allocationMethod, and its preview names this function as the authoritative
-   splitter — this is that function.
-
-   POOL = PI-NATIVE service lines only (grn_item_id IS NULL). A service line COPIED
-   DOWN from the GRN by /from-grn keeps its grn_item_id, and that charge was ALREADY
-   capitalised into the lot at receive time (grn_items.allocated_charge_sen, which
-   recost re-adds separately) — pooling it again here would capitalise the same
-   freight twice. This is what "each capitalises EXACTLY ONCE" means in recost.ts.
-
-   Allocated across ALL goods lines, mirroring the GRN allocator. A goods line with
-   no grn_item_id owns no lot, so its share simply doesn't capitalise — the goods
-   aren't in inventory to carry it.
-
-   Pure-on-empty: no native service line ⇒ pool 0 ⇒ allocation 0 everywhere ⇒ the
-   column stays 0 and every existing PI recosts byte-for-byte as before.
-
-   METHOD IS NOT PERSISTED: scm.purchase_invoices has no allocation_method column
-   (0082 added one to grns only). The create paths pass the operator's choice; a
-   later line edit has nothing to read it back from and re-splits by QTY. The pool
-   still sums exactly either way — only the basis degrades. Persisting it needs a
-   migration + a column. */
 export async function reallocatePiCharges(
   sb: any,
   piId: string,
@@ -148,8 +97,6 @@ export async function reallocatePiCharges(
     const visible = items.filter((it) =>
       !(it.grn_item_id && isServiceLine({ itemGroup: it.item_group, itemCode: it.item_code })));
 
-    // CBM basis needs each goods line's product volume; one round trip, default 0
-    // (the allocator falls back to QTY when the CBM Σ is 0).
     const m3ByCode = new Map<string, number>();
     const codes = [...new Set(visible.map((it) => it.item_code).filter(Boolean))];
     if (codes.length > 0) {
@@ -157,11 +104,6 @@ export async function reallocatePiCharges(
       // shift every goods line's share of the landed charge.
       let volQ = pgrestIn(sb.from('mfg_products').select('code, unit_m3_milli'), 'code', codes);
       if (companyId != null) volQ = volQ.eq('company_id', companyId);
-      /* BIND THE ERROR. Unbound, a failed volume read blanked every m3 and the
-         allocator silently fell back to the QTY basis — a different split of the
-         same freight pool, written into allocated_charge_sen and capitalised by
-         recost into the FIFO lot. The fallback stays (this function is
-         best-effort by contract) but it stops being silent. */
       const { data: prods, error: volErr } = await volQ;
       if (volErr) {
         /* eslint-disable-next-line no-console */
@@ -178,7 +120,6 @@ export async function reallocatePiCharges(
         itemGroup: it.item_group ?? null,
         itemCode: it.item_code,
         qty: Number(it.qty ?? 0),
-        // Pool by the SERVICE line's line total; allocate ONTO the goods lines.
         amountSen: Number(it.line_total_sen ?? 0),
         unitPriceSen: Number(it.unit_price_sen ?? 0),
         unitM3Milli: m3ByCode.get(it.item_code) ?? 0,

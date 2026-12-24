@@ -1,8 +1,3 @@
-/* A journal posted inside a command mints its number through the command's own client (chew, 4 Dec 2026: editing the
- * posted AP invoice TC-API-2611-113 failed with "The operation was rolled back"). nextJeNo reads the month's last JE
- * with `.like('je_no', 'JE-2611-%')`, and pgTransactionSupabase had no like(): it threw "like is not a function" and
- * every re-post of an edited AP invoice rolled back. The tests of the edit use fake-postgrest, which has like(); this
- * drives the real shim over a minimal SQL executor. */
 import { describe, expect, test } from 'vitest';
 import { pgTransactionSupabase } from './pg-supabase-transaction';
 import { nextJeNo } from './doc-no';

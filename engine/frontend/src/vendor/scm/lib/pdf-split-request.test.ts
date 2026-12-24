@@ -1,4 +1,3 @@
-/* HC-0204: the server's pages come back as files named by page, in order. */
 import { describe, expect, test, vi } from 'vitest';
 
 const authedFetch = vi.fn();

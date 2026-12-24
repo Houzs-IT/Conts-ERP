@@ -1,11 +1,3 @@
-/* The printed Sales Order and the supplier's Purchase Order show a Sofa Accessory
- * line's colour once when its Special Order note only repeats it.
- *
- * Production lines (read-only run 34965615433): HC-SO-013503 LONG PILLOW
- * { fabricCode COVE-13, extraAddonNote "Col : cove 13" } printed
- * "COVE-13 / SPECIAL: Col : cove 13"; HC-PO-2609-103 SB02 { COVE-08, "COVE-08" }
- * printed "Fabric: COVE-08 / SPECIAL: COVE-08". Asserted on what the real
- * generators PAINT into the PDF stream (docs/bugs/0934). */
 import { afterEach, describe, expect, test } from 'vitest';
 
 import { DEFAULT_BRANDING, clearBrandingLogoCache, setBrandingCache } from '../../../lib/branding';
@@ -14,8 +6,6 @@ import { purchaseOrderPdfBase64 } from './purchase-order-pdf';
 type PoHeader = Parameters<typeof purchaseOrderPdfBase64>[0];
 type PoItem = Parameters<typeof purchaseOrderPdfBase64>[1][number];
 
-/* Every string the PDF stream paints, joined: a table cell wraps long text into
-   several text operations, so one phrase can span two of them. */
 const painted = (raw: string) =>
   [...raw.matchAll(/\((.*?)\) Tj/g)].map((m) => m[1].replace(/\\([()\\])/g, '$1')).join(' ');
 

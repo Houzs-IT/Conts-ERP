@@ -23,16 +23,11 @@ import type { PaymentChangeVia } from './so-field-policy';
 
 export const SO_PAYMENT_AMEND = 'scm.so_payment.amend';
 
-/** Does every payment action by this user owe a reason and land on
-    Accounting › Corrections? */
 export const owesPaymentReason = (user: PermissionHolder): boolean =>
   holdsPermissionLiterally(user, SO_PAYMENT_AMEND);
 
 export type ReasonWhy = 'amend' | 'holder';
 
-/** Why a reason is owed on THIS row, or null when none is: the holder rule
-    first — it covers every row — else the amend right when it is what opened
-    the door. */
 export const reasonWhyFor = (via: PaymentChangeVia, holder: boolean): ReasonWhy | null =>
   (holder ? 'holder' : via === 'amend' ? 'amend' : null);
 
@@ -42,9 +37,6 @@ export const AMEND_ASK_BODY = 'Finance keeps a record of every correction made a
 export const HOLDER_ASK_BODY = 'Your role holds the payment-correction right, so every payment you record, '
   + 'change, remove or attach proof to is listed on Accounting › Corrections with its reason.';
 
-/** What the shared prompt is asked with — `usePrompt` returns the trimmed
-    text on confirm and null on cancel, and a REQUIRED input cannot be
-    confirmed blank, so a non-null answer is never empty. */
 export type PaymentReasonAsk = {
   title: string;
   body: string;
@@ -71,8 +63,6 @@ const CONFIRM: Record<PaymentAction, string> = {
   add: 'Save payment', edit: 'Save changes', delete: 'Continue', proof: 'Attach', 'proof-replace': 'Replace',
 };
 
-/** The prompt for one action, asked BEFORE the write; the answer rides the
-    write as `reason`, and a dismissed prompt (null) abandons the write. */
 export function paymentReasonAsk(action: PaymentAction, why: ReasonWhy): PaymentReasonAsk {
   return {
     title: TITLE[action],

@@ -1,28 +1,9 @@
-// ─────────────────────────────────────────────────────────────────────────
-// derive-config-cost.ts — the specials/legs/height/gap cost derivation
-// (auto-derive stage 5, owner Option 1: COST-ONLY). Pure: NO db, NO io.
-//
-// The SO cost path (computeMfgLineCost) reads the MASTER maintenance_config's
-// `priceSen` surcharges (divan / leg / total-height / specials / sofa-leg /
-// sofa-specials). Owner 2026-09-16: those cost benchmarks auto-derive from the
-// MOST EXPENSIVE supplier — so this takes, per priced-pool entry (keyed by
-// `value`), the MAX `priceSen` across every supplier scope's config.
-//
-// COST-ONLY, and that is load-bearing: `sellingPriceSen` (the Sales-Director
-// buyer price) is NEVER touched — the master keeps its own selling values, and
-// a supplier-only entry is added with a cost but no selling. The two unpriced
-// pools (`gaps`, `sofaSizes`) are copied from the master unchanged. This mirrors
-// the SKU rule (product cost = max supplier) without disturbing any buyer price.
-// ─────────────────────────────────────────────────────────────────────────
-
 /* eslint-disable @typescript-eslint/no-unnecessary-condition -- the config pools
    come from a jsonb column (maintenance_config_history.config); the declared
    type says every field is present, but a stored/hand-edited row is not
    guaranteed to be, so the runtime guards below are deliberate, not redundant. */
 import type { MaintenanceConfig, MfgPricedOption } from '../shared/mfg-pricing';
 
-/** The priced pools whose `priceSen` this derivation maxes over suppliers. The
- *  unpriced pools (gaps, sofaSizes) are not listed and are copied verbatim. */
 const PRICED_POOLS = [
   'divanHeights', 'legHeights', 'totalHeights', 'specials', 'sofaLegHeights', 'sofaSpecials',
 ] as const;
@@ -32,7 +13,6 @@ const emptyConfig = (): MaintenanceConfig => ({
   specials: [], sofaLegHeights: [], sofaSpecials: [], sofaSizes: [],
 });
 
-/** Deep-clone a config (plain JSON data) so the derivation never mutates input. */
 function clone(cfg: MaintenanceConfig): MaintenanceConfig {
   return JSON.parse(JSON.stringify(cfg)) as MaintenanceConfig;
 }
@@ -65,10 +45,8 @@ export function deriveMasterConfigCostFromSuppliers(
         if (!Number.isFinite(supCost)) continue;
         const cur = byValue.get(se.value);
         if (cur) {
-          // Max the COST only; keep the master's sellingPriceSen / active / label.
           if (supCost > Number(cur.priceSen ?? 0)) cur.priceSen = supCost;
         } else {
-          // A pool entry only a supplier has: add it cost-only (no selling).
           byValue.set(se.value, { value: se.value, priceSen: supCost });
         }
       }
@@ -78,9 +56,6 @@ export function deriveMasterConfigCostFromSuppliers(
   return base;
 }
 
-/** True when the derived config's COST side differs from `current` (a
- *  master-config write is worth appending only then). Compares the priced
- *  pools' (value -> priceSen) maps; ignores selling and the unpriced pools. */
 export function configCostChanged(current: MaintenanceConfig | null, derived: MaintenanceConfig): boolean {
   if (!current) return true;
   const costMap = (cfg: MaintenanceConfig, pool: (typeof PRICED_POOLS)[number]) => {

@@ -1,7 +1,3 @@
-// Pure commission math for the HR module. No I/O, no DB, no React — safe to
-// run on the CF Workers API (authoritative) and reuse client-side for preview.
-// Money in centi (sen, integer); rates in bps (integer, 100 bps = 1%).
-
 export type HrTier = 'sales' | 'manager';
 
 /**
@@ -82,12 +78,9 @@ export interface SalespersonInput {
   itemKpiSen: number;
 }
 
-/** One level's contribution to a chain-mode override (chain mode only). */
 export interface OverrideLevelDetail {
-  /** Distance UP the reporting chain: 1 = this earner's direct reports. */
   level: number;
   rateBps: number;
-  /** Σ KPI-excluded goods of the earner's downline sellers at exactly this level. */
   goodsSen: number;
   commissionSen: number;
 }
@@ -98,13 +91,8 @@ export interface CommissionRow {
   personalGoodsSen: number;
   personalRateBps: number;
   personalCommissionSen: number;
-  /* One flat rate on one base in showroom mode. NULL in chain mode, where the
-     override is Σ over levels of DIFFERENT rates on DIFFERENT bases — there is
-     no single rate, and reporting a blended one would be a rounding-lossy figure
-     nobody can reconcile against a payslip. Read overrideDetail instead. */
   overrideRateBps: number | null;
   overrideCommissionSen: number;
-  /** Per-level breakdown; chain mode only (undefined in showroom mode). */
   overrideDetail?: OverrideLevelDetail[];
   itemKpiSen: number;
   totalSen: number;
@@ -112,10 +100,6 @@ export interface CommissionRow {
 
 const applyBps = (centi: number, bps: number): number => Math.round((centi * bps) / 10_000);
 
-/* The PERSONAL half of a row — identical in both override modes, so both entry
-   points below call this rather than each carrying a copy of the rate ladder.
-   A second copy is how the two modes would silently drift apart on the next
-   rate change. */
 const personalPart = (
   config: CommissionConfig,
   showroomKpiHit: boolean,
@@ -194,7 +178,6 @@ export const computeShowroomCommission = (
 // once. Contrast showroom mode, where two managers in one room each take the
 // whole room.
 
-/** One configured level of the chain override. `level` is 1-based (1 = direct reports). */
 export interface OverrideLevel {
   level: number;
   rateBps: number;
@@ -223,8 +206,6 @@ export const computeChainOverride = (
 ): { overrideCommissionSen: number; overrideDetail: OverrideLevelDetail[] } => {
   const overrideDetail: OverrideLevelDetail[] = [];
   let overrideCommissionSen = 0;
-  // Configured order is irrelevant to the total; sort so the detail (and the
-  // frozen snapshot built from it) is byte-stable run to run.
   for (const l of [...levels].sort((a, b) => a.level - b.level)) {
     const goodsSen = goodsByLevel.get(l.level);
     if (goodsSen === undefined || goodsSen <= 0) continue;
@@ -235,9 +216,7 @@ export const computeChainOverride = (
   return { overrideCommissionSen, overrideDetail };
 };
 
-/** A salesperson plus the downline goods that roll up to them, by level. */
 export interface ChainSalespersonInput extends SalespersonInput {
-  /** level (>=1) → Σ KPI-excluded goods of THIS person's downline at that level. */
   goodsByLevel: ReadonlyMap<number, number>;
 }
 
@@ -264,7 +243,7 @@ export const computeChainCommission = (
       personalGoodsSen: p.personalGoodsSen,
       personalRateBps,
       personalCommissionSen,
-      overrideRateBps: null, // no single rate in chain mode — see overrideDetail
+      overrideRateBps: null,
       overrideCommissionSen,
       overrideDetail,
       itemKpiSen: p.itemKpiSen,
@@ -273,20 +252,6 @@ export const computeChainCommission = (
   });
 };
 
-/**
- * What an item-KPI rule targets.
- *
- * Every type EXCEPT `category` names exactly ONE purchasable thing (owner
- * 2026-07-18: commission "是看 by item" — a rule is read per item). `category` is
- * the deliberate exception: it targets EVERY item in a product category with one
- * rule, which is why it needs the precedence rule in unitKpiSen below.
- *   · product  → mfg_products.code           (the SKU itself)
- *   · category → mfg_products.category       (the mfg_product_category enum,
- *                                             UPPERCASE: SOFA / BEDFRAME / ...)
- *   · fabric   → fabric_library.id           (the fabric SERIES, e.g. 'BF' —
- *                                             already series-level, never colour)
- *   · special  → the special-order code on the line
- */
 export type HrFlagType = 'product' | 'category' | 'fabric' | 'special';
 
 export interface ItemKpiFlag {
@@ -302,7 +267,6 @@ export interface KpiLine {
   specialCodes: string[];
 }
 
-/** Bonus earned by one order line against the active flags (qty × amount, summed). */
 export const lineKpiSen = (line: KpiLine, flags: ItemKpiFlag[]): number => {
   let total = 0;
   for (const f of flags) {
@@ -337,22 +301,13 @@ export const lineKpiSen = (line: KpiLine, flags: ItemKpiFlag[]): number => {
 // Capped at the unit total so a unit's goods can never go negative.
 
 export interface KpiUnit {
-  /** Every SKU code in the unit — a split sofa carries one per module. */
   itemCodes: string[];
-  /** Items purchased (a build's qty; uniform across its module lines). */
   qty: number;
-  /** The unit's product category, UPPERCASE mfg_product_category ('SOFA',
-   *  'BEDFRAME', ...). NULL when it could not be resolved — a category flag then
-   *  simply does not fire, rather than guessing a category and paying a bonus
-   *  nobody configured for this item. */
   category: string | null;
   fabricId: string | null;
   specialCodes: string[];
-  /** Σ of the unit's line totals (goods, qty-inclusive, post-discount), centi. */
   lineTotalSen: number;
-  /** Per-ITEM fabric-tier add-on Δ charged on this unit (centi); 0 when none. */
   fabricAddonUnitSen: number;
-  /** Per-ITEM special-order surcharge on this unit (centi); 0 when none. */
   specialSurchargeUnitSen: number;
 }
 
@@ -361,7 +316,6 @@ const flagMatchesUnit = (
   u: Pick<KpiUnit, 'itemCodes' | 'category' | 'fabricId' | 'specialCodes'>,
 ): boolean =>
   (f.flagType === 'product' && u.itemCodes.includes(f.ref)) ||
-  // NULL category never matches — see KpiUnit.category.
   (f.flagType === 'category' && u.category !== null && u.category === f.ref) ||
   (f.flagType === 'fabric' && u.fabricId === f.ref) ||
   (f.flagType === 'special' && u.specialCodes.includes(f.ref));
@@ -389,9 +343,6 @@ const flagMatchesUnit = (
 const categorySuppressed = (u: Pick<KpiUnit, 'itemCodes'>, flags: ItemKpiFlag[]): boolean =>
   flags.some((f) => f.flagType === 'product' && u.itemCodes.includes(f.ref));
 
-/** The flags that actually FIRE on this unit, after precedence. The one list
- *  every payout figure below is derived from, so the bonus, the goods exclusion
- *  and the on-screen breakdown can never disagree about which rules applied. */
 export const firingFlags = (
   u: Pick<KpiUnit, 'itemCodes' | 'category' | 'fabricId' | 'specialCodes'>,
   flags: ItemKpiFlag[],
@@ -400,7 +351,6 @@ export const firingFlags = (
   return flags.filter((f) => flagMatchesUnit(f, u) && !(suppressed && f.flagType === 'category'));
 };
 
-/** Does any active flag fire on this unit? (drives the kpiDetail breakdown.) */
 export const unitMatchesAnyKpi = (u: KpiUnit, flags: ItemKpiFlag[]): boolean =>
   firingFlags(u, flags).length > 0;
 
@@ -416,26 +366,16 @@ export const kpiFlagFiresOnUnit = (
   flags: ItemKpiFlag[],
 ): boolean => firingFlags(u, flags).some((x) => x.flagType === f.flagType && x.ref === f.ref);
 
-/** Fixed item-KPI bonus earned by one unit (qty × amount, summed over the flags
- *  that FIRE — so a category rule suppressed by a product rule pays nothing). */
 export const unitKpiSen = (u: KpiUnit, flags: ItemKpiFlag[]): number => {
   let total = 0;
   for (const f of firingFlags(u, flags)) total += u.qty * f.bonusSen;
   return total;
 };
 
-/** Goods centi to EXCLUDE from this unit because it earns the fixed item-KPI
- *  bonus instead of percentage commission. A product flag drops the whole unit;
- *  fabric / special flags drop only their add-on. Capped at the unit total. */
 export const unitKpiExcludedSen = (u: KpiUnit, flags: ItemKpiFlag[]): number => {
   let excluded = 0;
   let wholeUnit = false;
   for (const f of firingFlags(u, flags)) {
-    // `category` excludes the WHOLE unit exactly as `product` does: both target
-    // the purchased item itself, so the item earns its fixed bonus INSTEAD of
-    // percentage commission. (fabric / special only ever target an add-on ON the
-    // item, so they remove only that add-on.) Precedence already guaranteed at
-    // most one of product/category is in this list, so this cannot double-count.
     if (f.flagType === 'product' || f.flagType === 'category') wholeUnit = true;
     else if (f.flagType === 'fabric') excluded += u.qty * u.fabricAddonUnitSen;
     else if (f.flagType === 'special') excluded += u.qty * u.specialSurchargeUnitSen;

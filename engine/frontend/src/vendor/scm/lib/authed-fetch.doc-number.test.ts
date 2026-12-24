@@ -1,6 +1,3 @@
-// A refusal that names a document whose number holds five digits (QT-TC-00148) was dropped as if the digits were a
-// Postgres SQLSTATE, and the operator read "That clashes with something already in the system" instead of which bill it
-// clashed with (chew, 25 Nov 2026: a deposit request whose quotation was already booked).
 import { describe, expect, test } from "vitest";
 import { humanApiError } from "./authed-fetch";
 

@@ -70,7 +70,7 @@ describe('line amounts', () => {
   test('line discount rounds per line to the sen (D\'Clover wall cabinet)', () => {
     const a = lineAmounts(line({ unitPriceSen: RM(4477.44), discountBp: 4000 }));
     expect(a.baseSen).toBe(447744);
-    expect(a.netSen).toBe(268646); // 2686.464 -> 2686.46
+    expect(a.netSen).toBe(268646);
     expect(a.discountSen).toBe(447744 - 268646);
   });
 
@@ -206,7 +206,6 @@ describe('progress billing', () => {
     const n2 = nextInstalmentAmount({ instalments: sched, seq: 2, revisedContractSen: RM(100000), billedSen: RM(20000) });
     expect(n2.amountSen).toBe(RM(45000));
     expect(instalmentBillRange(n2, RM(100000), RM(20000))).toEqual({ minSen: RM(45000), maxSen: RM(80000) });
-    // 70% on the first: the second (65%) is reached already.
     const ahead = nextInstalmentAmount({ instalments: sched, seq: 2, revisedContractSen: RM(100000), billedSen: RM(70000) });
     expect(ahead.amountSen).toBe(0);
     expect(instalmentPreview(sched, RM(100000), new Map([[1, RM(70000)]])).map((r) => r.amountSen)).toEqual([RM(70000), 0, RM(25000), RM(5000)]);

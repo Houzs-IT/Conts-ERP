@@ -1,8 +1,3 @@
-// TC-SO-2611-028 (21 Nov 2026): the SO PDF listed RM 500 and RM 7,757 under PAYMENTS RECEIVED but printed
-// "Paid to date RM 500.00". The payments ledger refetched after the RM 7,757 was booked; the order's detail
-// (['mfg-sales-order-detail', docNo], which carries paid_sen_total) is not under the ['mfg-sales-orders'] prefix
-// and kept the old figure. Every payment write now marks that detail stale too.
-
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook } from '@testing-library/react';
 import { describe, expect, test, vi } from 'vitest';

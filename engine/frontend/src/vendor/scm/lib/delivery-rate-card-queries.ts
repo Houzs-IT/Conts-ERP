@@ -1,18 +1,8 @@
-// Fleet Module C hooks — delivery RATE CARDS + the pure cost calculator + the
-// 3PL charge reconciliation (migration 0207 / route delivery-rate-cards.ts).
-//
-// The API emits camelCase already (the route shapes rows out); everything goes
-// through authedFetch -> /api/scm/delivery-rate-cards.
-
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { authedFetch } from './authed-fetch';
 import { writeFailed } from './mutation-error';
 
 export type RateBasis = 'ITEM' | 'SET';
-/** What the tier ladder COUNTS (mig 0244). UNIT = sets/items per `basis`;
- *  DROP = delivery orders; CUSTOMER = distinct doorstep; TRIP = 1, a flat
- *  price for the whole trip. Was 'DROP' | 'CUSTOMER' while the field was inert
- *  and the calculator counted sets regardless of it. */
 export type RateAggregation = 'UNIT' | 'DROP' | 'CUSTOMER' | 'TRIP';
 export type RateRounding = 'NONE' | 'NEAREST_10C' | 'NEAREST_RM';
 export type RateRuleType =
@@ -103,7 +93,6 @@ export type ReconcileRow = {
 
 const CARDS_KEY = ['delivery-rate-cards'] as const;
 
-// ── Cards ────────────────────────────────────────────────────────────────────
 export function useRateCards() {
   return useQuery({
     queryKey: CARDS_KEY,
@@ -130,14 +119,10 @@ export function useRateCardMeta() {
 }
 
 export type NewRateCard = {
-  /** Optional when carrierCompanyId is set — the server names the card after the
-   *  carrier company, so the two can never disagree (mig 0237: one card each). */
   name?: string;
   carrierLorryId?: string | null;
   carrierCompanyId?: string | null;
   carrierLabel?: string | null;
-  /* No isOwnFleet — it is derived from carrierCompanyId server-side and the
-     route ignores it (mig 0246). Own fleet IS "no carrier". */
   basis?: RateBasis;
   aggregation?: RateAggregation;
   minChargeSen?: number | null;
@@ -175,7 +160,6 @@ export function useDeleteRateCard() {
   });
 }
 
-// ── Rules ────────────────────────────────────────────────────────────────────
 export type NewRateRule = {
   ruleType: RateRuleType;
   tierPosition?: number | null;
@@ -212,7 +196,6 @@ export function useDeleteRateRule(cardId: string) {
   });
 }
 
-// ── Compute (the pure calculator against a stored card) ──────────────────────
 export function useComputeCost(cardId: string) {
   return useMutation({
     mutationFn: (facts: DeliveryFacts) =>
@@ -223,7 +206,6 @@ export function useComputeCost(cardId: string) {
   });
 }
 
-// ── Reconciliation ───────────────────────────────────────────────────────────
 export function useReconcile(opts: { from?: string; to?: string }) {
   const { from, to } = opts;
   return useQuery({

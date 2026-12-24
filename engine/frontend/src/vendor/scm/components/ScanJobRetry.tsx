@@ -1,15 +1,8 @@
-// ----------------------------------------------------------------------------
-// ScanJobRetry — the Retry button on a failed or stalled scan job card, shared
-// by the mobile and desktop scan screens (scan-job-driver.ts explains why a job
-// can stall). Retry puts the job back in the queue and the open screen runs it.
-// ----------------------------------------------------------------------------
-
 import { useState } from "react";
 import { isStalledScanJob, retryScanJob, type ScanBase } from "../lib/scan-job-driver";
 
 type Job = { id: string; status: string; updatedAt: string | null };
 
-/** True when the card should offer Retry: the job failed, or its run was cut off and nothing is working on it. */
 export const canRetryScanJob = (j: Job): boolean => j.status === "error" || isStalledScanJob(j);
 
 export function ScanJobRetry({ base, job, onDone }: { base: ScanBase; job: Job; onDone: () => void }) {

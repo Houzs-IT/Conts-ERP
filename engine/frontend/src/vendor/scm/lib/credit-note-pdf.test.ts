@@ -1,10 +1,3 @@
-/* The Credit / Debit Note print (docs/bugs/0834) — what it DRAWS, captured off
-   `doc.text` the way payment-voucher-pdf.test.ts does. Pinned: the title is
-   the kind's; the party; the papers it answers — the sales order, the deposit
-   invoice it closes, the final invoice, a free reference, the reason; each
-   line's description, account and amount; TOTAL in figures and words; a
-   draft's and a cancelled note's watermark. */
-
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { DEFAULT_BRANDING, clearBrandingLogoCache, setBrandingCache } from '../../../lib/branding';
 import type { CreditNotePdfHeader, CreditNotePdfLine } from './credit-note-pdf';

@@ -1,30 +1,8 @@
-// ----------------------------------------------------------------------------
-// do-audit-fields.ts — the Delivery Order's audit vocabulary: which columns are
-// auditable, under which camelCase key, and the select that reads them back.
-//
-// WHY THIS IS NOT IN delivery-orders-mfg.ts ANY MORE. It is pure data with no
-// dependency on Hono, the env or the route's helpers, and the route file is a
-// standing file-size violation (5,678 lines against a 5,418 ceiling as of
-// 2026-08-16) that may only shrink. Moving the vocabulary out is the cheapest
-// honest way to add to that file, and it is the same move #2136 made for
-// doHasDownstream.
-//
-// The camelCase half of every tuple is LOAD-BEARING: AUDIT_FINANCE_FIELDS
-// (lib/finance-keys) is keyed on those exact spellings, and stripAuditFinance
-// matches them literally, so a cost recorded as 'unit_cost_sen' or 'unitCost'
-// sails past the strip and hands the cost basis to every reader of the
-// document. The line list's siblings for GRN / SI / PO / PI live in
-// entity-audit-fields.ts and are guarded by entityAudit.test.ts for exactly
-// this reason; DO's are guarded by doAuditFields.test.ts next to them.
-// ----------------------------------------------------------------------------
-
 import type { AuditFieldMap } from './entity-audit-fields';
 import { DO_LOCK_COLS, DO_LOCK_LABELS } from '../shared/document-policy';
 
 export type { AuditFieldMap };
 
-/* The auditable DO header fields, camel (API) -> snake (column). Deliberately
-   the same list the PATCH's own map uses. */
 export const DO_AUDIT_FIELDS: AuditFieldMap = [
   ['debtorCode', 'debtor_code'], ['debtorName', 'debtor_name'], ['agent', 'agent'],
   ['salesLocation', 'sales_location'], ['ref', 'ref'], ['poDocNo', 'po_doc_no'],

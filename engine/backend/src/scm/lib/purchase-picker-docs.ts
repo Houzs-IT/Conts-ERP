@@ -1,10 +1,3 @@
-// ----------------------------------------------------------------------------
-// The candidate documents for the two paged purchase pickers (lib/doc-batch-page.ts):
-//   - GRN from PO: purchase orders that can still be received (RECEIVABLE_PO_STATUSES, not on hold);
-//   - PI from GRN: posted goods receipts with something left to bill (scm.v_grn_outstanding).
-// Both read the document number only, newest first, below the cursor, company-scoped by the caller's predicate.
-// ----------------------------------------------------------------------------
-
 import { escapeForOr } from './postgrest-search';
 import { RECEIVABLE_PO_STATUSES } from './source-document-gates';
 import { poDeadForReceiptSql } from './outstanding-po-lines';
@@ -14,7 +7,6 @@ import { docSearchOr, distinctCapped, LINE_MATCH_DOCS, SUPPLIER_MATCH_MAX, type 
 
 type Scope = <Q>(q: Q) => Q;
 
-/** What a search matched outside the number column: supplier ids and the documents whose lines match. */
 export interface SearchMatches { supplierIds: string[]; docIds: string[]; error: string | null }
 
 async function supplierMatches(sb: any, scope: Scope, s: string): Promise<{ ids: string[]; error: string | null }> {
@@ -24,8 +16,6 @@ async function supplierMatches(sb: any, scope: Scope, s: string): Promise<{ ids:
   return { ids: ((data ?? []) as Array<{ id: string }>).map((r) => r.id), error: null };
 }
 
-/** Supplier and line matches for a PO search. Lines on draft or cancelled orders are not read
-    (the embedded-status form outstanding-po-lines.ts already runs). */
 export async function poSearchMatches(sb: any, scope: Scope, q: string): Promise<SearchMatches> {
   const s = escapeForOr(q);
   if (!s) return { supplierIds: [], docIds: [], error: null };
@@ -42,7 +32,6 @@ export async function poSearchMatches(sb: any, scope: Scope, q: string): Promise
   return { supplierIds: sup.ids, docIds, error: null };
 }
 
-/** Supplier and line matches for a GRN search. */
 export async function grnSearchMatches(sb: any, scope: Scope, q: string): Promise<SearchMatches> {
   const s = escapeForOr(q);
   if (!s) return { supplierIds: [], docIds: [], error: null };
@@ -58,7 +47,6 @@ export async function grnSearchMatches(sb: any, scope: Scope, q: string): Promis
   return { supplierIds: sup.ids, docIds, error: null };
 }
 
-/** A batch reader plus the number to id map the line loader needs. */
 export function makeDocBatchReader(args: {
   base: () => any;
   numberCol: string;
@@ -89,8 +77,6 @@ export function makeDocBatchReader(args: {
   return { read, idOf };
 }
 
-/** Purchase orders that can still be received, optionally one supplier's. A held order is left to the line loader's
-    isReceivablePo, which answers it with no lines. */
 export function receivablePoBase(sb: any, scope: Scope, supplierId: string | null): () => any {
   return () => {
     let q = scope(sb.from('purchase_orders').select('id, po_number'))
@@ -100,7 +86,6 @@ export function receivablePoBase(sb: any, scope: Scope, supplierId: string | nul
   };
 }
 
-/** Posted goods receipts with something left to bill. */
 export function billableGrnBase(sb: any, scope: Scope): () => any {
   return () => scope(sb.from('v_grn_outstanding').select('id, grn_number'))
     .eq('status', 'POSTED').eq('is_outstanding', true);

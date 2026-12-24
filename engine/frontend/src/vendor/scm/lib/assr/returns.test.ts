@@ -1,9 +1,3 @@
-/* The factory-return (返厂) helpers back the "{n} trips" badge, the Current
- * marker, and the next trip number that BOTH the desktop Supplier panel and the
- * mobile Stage tab render, so they live in one module and are pinned here. Two
- * are subtle: the current trip is the HIGHEST round_no (not the newest id), and
- * an archived (mistaken) trip must not be current, must not be counted, yet must
- * still consume its number so a re-add never collides. */
 import { describe, expect, test } from "vitest";
 import { roundCount, currentRound, nextRoundNo, roundLabel, qcResultLabel, returnNotePath, type SupplierReturn } from "./returns";
 

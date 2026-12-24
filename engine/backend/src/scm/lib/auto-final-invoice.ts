@@ -1,18 +1,3 @@
-// ----------------------------------------------------------------------------
-// The final invoice at delivery (owner 2026-09-12, the deposit-invoice design;
-// docs/bugs/0830). When a company's deposit-invoice flow is ON, a fully
-// delivered order is invoiced BY ITSELF the moment the delivery reconciler
-// flips it to DELIVERED: one sales invoice off every delivered line not yet
-// billed, SENT, its revenue posted per product group, its paid roll counting
-// the deposits already taken. The deposit invoices that stood for those
-// deposits are then closed by a credit note each (the next step of the
-// design; `acc_deposit_invoices.credit_note_id` is the link).
-//
-// The conversion is lib/si-from-do's core — the same rules, refusals and
-// side effects the picker path has, with no request to hand. Everything here
-// is best-effort at the hook: a delivery is never blocked by its invoice.
-// ----------------------------------------------------------------------------
-
 import { loadDepositInvoiceSettings } from '../../acc/deposit-invoices';
 import { companyCodeById } from './doc-no';
 import { docPrefixForCode } from './companyScope';
@@ -56,8 +41,6 @@ export async function autoFinalInvoiceForOrder(
   const code = await companyCodeById(sb, p.companyId);
   if (!code) return { ok: false, status: 'read_failed', reason: `company ${p.companyId} has no code to number under` };
 
-  /* The order's deliveries that an invoice may be raised from (the same gate
-     the picker applies), then every line with quantity still unbilled. */
   const { data: dos, error: doErr } = await sb.from('delivery_orders')
     .select('id, status').eq('so_doc_no', p.docNo).eq('company_id', p.companyId);
   if (doErr) return { ok: false, status: 'read_failed', reason: `deliveries: ${doErr.message}` };
@@ -86,7 +69,6 @@ export async function autoFinalInvoiceForOrder(
   return { ok: true, status: 'invoiced', invoiceNumber: r.body.invoiceNumber, revenue: r.body.revenue.status, lines: picks.length };
 }
 
-/** The hook the delivery reconciler calls: never throws, never blocks. */
 export async function autoFinalInvoiceBestEffort(
   sb: Db,
   p: { docNo: string; companyId: number | null; actorId: string | null },
@@ -106,18 +88,9 @@ export async function autoFinalInvoiceBestEffort(
   }
 }
 
-/* ── The backlog: orders delivered before the switch was on ──────────────── */
-
 
 export type DeliveredUninvoiced = { docNo: string; deliveredOn: string | null };
 
-/**
- * The company's delivered orders with no live sales invoice — what the switch
- * being turned on AFTER those deliveries left behind (owner 2026-09-12: 已送货的
- * 根据程序走). Each carries the day its goods left: the latest delivered_at of
- * its invoiceable deliveries, else the customer delivery date, else nothing
- * (the invoice is then dated today).
- */
 export async function deliveredUninvoiced(
   sb: Db,
   companyId: number,

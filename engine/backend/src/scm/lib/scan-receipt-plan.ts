@@ -17,9 +17,6 @@
 // receipt with no readable amount books nothing (owner: no RM0 phantom rows).
 // ---------------------------------------------------------------------------
 
-/** A card/bank/cash method derived for a ledger row (mirrors the ledger's
- *  closed method vocabulary). `guessed` = the slip's method field was not a
- *  recognised value, so we assumed a card terminal (Merchant). */
 export type LedgerMethod = {
   method: 'merchant' | 'transfer' | 'cash';
   merchantProvider: string | null;
@@ -28,8 +25,6 @@ export type LedgerMethod = {
   guessed: boolean;
 };
 
-/** The four SO-Maintenance option VALUES a payment carries (already
- *  catalog-validated upstream). Any may be absent. */
 export type PaymentMethodValues = {
   paymentMethodValue: string | null;
   bankValue: string | null;
@@ -37,9 +32,6 @@ export type PaymentMethodValues = {
   installmentPlanValue: string | null;
 };
 
-/** One per-receipt payment the vision model read off a single payment-receipt
- *  image. `imageIndex` ties it to the uploaded image (and its R2 key) the model
- *  classified as `payment_receipt`. */
 export type ExtractedPayment = PaymentMethodValues & {
   imageIndex: number;
   amountRm: number | null;
@@ -58,9 +50,6 @@ export type ExtractedPayment = PaymentMethodValues & {
  *  receipts are dropped, never booked — owner rule). */
 export type PlannedReceiptPayment = {
   imageIndex: number;
-  // The R2 key that proves this payment (scan-jobs/{jobId}/{imageIndex} when the
-  // enqueue-time put succeeded, else the provenance receipt copy for the first
-  // receipt, else null).
   slipKey: string | null;
   amountSen: number;
   approvalCode: string | null;
@@ -68,26 +57,16 @@ export type PlannedReceiptPayment = {
   merchantProvider: string | null;
   installmentMonths: number | null;
   onlineType: string | null;
-  // The header deposit IS the first receipt — is_deposit stops the paid-rollup
-  // adding header deposit_sen on top of this row (double count). Exactly one
-  // planned row (the first receipt) carries it, matching the pre-multi flow.
   isDeposit: boolean;
-  // Payment date, already clamped to a plausible window (see resolvePaidAt).
   paidAt: string;
-  // Carried so the caller can annotate the row's note ("method not read …").
   methodGuessed: boolean;
 };
 
-/** 'One Shot'/blank → null; 'N months' → N (the same planToMonths rule the
- *  client and buildDraftSoBodyFromSlip use). */
 export function installmentPlanToMonths(planValue: string | null | undefined): number | null {
   const m = /^(\d+)\s*month/i.exec((planValue ?? '').trim());
   return m ? Number(m[1]) : null;
 }
 
-/** Map a payment's option VALUES to a ledger method (merchant / transfer /
- *  cash). Shared by the slip-level legacy path and every per-receipt row so the
- *  two can never derive a method differently. */
 export function deriveLedgerMethod(v: PaymentMethodValues): LedgerMethod {
   const raw = (v.paymentMethodValue ?? '').trim().toLowerCase();
   if (raw === 'cash') {
@@ -102,8 +81,6 @@ export function deriveLedgerMethod(v: PaymentMethodValues): LedgerMethod {
       guessed: false,
     };
   }
-  // 'Merchant', legacy 'Installment', or nothing readable (guessed = assume a
-  // card terminal so a real payment is never dropped for an unread method).
   return {
     method: 'merchant',
     merchantProvider: v.bankValue ?? null,
@@ -131,31 +108,16 @@ export function resolvePaidAt(dateStr: string | null | undefined, nowMs: number,
 
 export type PlanReceiptPaymentsInput = {
   jobId: string;
-  // Uploaded-image indices the model classified as payment_receipt, in image
-  // order, deduped, filtered to indices that were actually uploaded.
   receiptIndices: number[];
-  // scan-jobs/{jobId}/{n} keys whose enqueue-time R2 put succeeded.
   storedImageKeys: string[];
-  // Provenance receipt copy (scan-slips/{sampleId}-receipt) — the fallback slip
-  // proof for the FIRST receipt when its enqueue-time put failed.
   receiptImageKey: string | null;
-  // Per-receipt OCR, keyed by imageIndex. Empty → legacy single-field fallback.
   payments: ExtractedPayment[];
-  // Slip-level singular fields — the FALLBACK for the first receipt when
-  // payments[] is empty (the pre-multi contract).
   legacy: PaymentMethodValues & { depositRm: number | null; approvalCode: string | null };
-  /* Fallback payment date — the SLIP'S OWN WRITTEN DATE (ExtractedSlip.slipDate),
-     used only when a receipt printed no transaction date of its own. NOT the
-     Sales Order's Processing Date. Plus the clock, for the clamp. */
   slipDate: string | null;
   nowMs: number;
   todayStr: string;
 };
 
-/** Decide the ledger rows to book, one per payment receipt that carries a real
- *  (> 0) amount. Pure — no DB, no clock reads (the caller injects nowMs). The
- *  caller still applies cross-SO dedup and inserts each row via
- *  recordSoPaymentRow. */
 export function planReceiptPayments(input: PlanReceiptPaymentsInput): PlannedReceiptPayment[] {
   const { jobId, receiptIndices, storedImageKeys, receiptImageKey, payments } = input;
   if (receiptIndices.length === 0) return [];
@@ -183,8 +145,6 @@ export function planReceiptPayments(input: PlanReceiptPaymentsInput): PlannedRec
     // books NOTHING (the operator adds it by hand; its slip is still on R2).
     if (amountSen <= 0) continue;
 
-    // Method / bank / plan / online come from the receipt's own matches, else
-    // (first receipt, legacy) the slip singular fields.
     const methodValues: PaymentMethodValues = entry
       ? {
           paymentMethodValue: entry.paymentMethodValue,
@@ -204,11 +164,7 @@ export function planReceiptPayments(input: PlanReceiptPaymentsInput): PlannedRec
 
     const approvalCode = (entry ? entry.approvalCode : (first ? input.legacy.approvalCode : null));
     const jobKey = `scan-jobs/${jobId}/${imageIndex}`;
-    // Prefer the durable enqueue-time copy; fall back to the provenance receipt
-    // copy for the first receipt only (the singular receipt_image_key).
     const slipKey = storedImageKeys.includes(jobKey) ? jobKey : (first ? receiptImageKey : null);
-    // THIS receipt's own printed transaction date wins; the slip's written date
-    // is the fallback; resolvePaidAt clamps both and lands on today otherwise.
     const paidAt = resolvePaidAt(entry?.receiptTxnDate ?? input.slipDate, input.nowMs, input.todayStr);
 
     rows.push({

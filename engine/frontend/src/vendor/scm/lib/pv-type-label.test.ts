@@ -1,5 +1,3 @@
-/* The voucher header says what kind of paper it is, not "Purpose: Other"
-   (owner 2026-09-07). */
 import { describe, expect, it } from 'vitest';
 import { isRefundPurpose, pvTypeLabel, pvTypeOf } from './pv-type-label';
 
@@ -15,7 +13,6 @@ describe('pvTypeLabel — the document kind in the owner\'s words', () => {
     expect(pvTypeLabel('CUSTOMER_REFUND')).toBe('Customer Refund');
     expect(isRefundPurpose('CUSTOMER_REFUND')).toBe(true);
     expect(isRefundPurpose('OTHER')).toBe(false);
-    /* The edit form never offers it — a refund's type is fixed at birth. */
     expect(pvTypeOf('CUSTOMER_REFUND')).toBe('OTHER');
   });
 

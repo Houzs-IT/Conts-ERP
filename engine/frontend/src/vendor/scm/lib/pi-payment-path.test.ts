@@ -74,10 +74,6 @@ describe('canOpenApPayment — the doors ScmGuard opens for the AP Payment route
   });
 });
 
-/* docs/bugs/0889 — the desktop's Record payment navigated to `?tab=payments&record=1`
-   on the invoice's own page, which reads neither, and its Mark paid sent RM0 to a
-   route that refuses anything but a positive amount. Both buttons now lead to the
-   AP Payment, or are gone. */
 describe('the desktop purchase invoice screens pay through the AP Payment', () => {
   for (const file of ['PurchaseInvoiceDetailV2.tsx', 'PurchaseInvoicesListV2.tsx']) {
     it(`${file}: Record payment opens the AP Payment, and nothing records a payment in place`, () => {

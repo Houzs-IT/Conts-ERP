@@ -1,17 +1,3 @@
-// ----------------------------------------------------------------------------
-// SupplyCategoryPicker — multi-select chip toggles for a supplier's Supply
-// Category (owner spec 2026-06-12).
-//
-// A supplier can supply MULTIPLE categories; storage stays the existing
-// suppliers.category text column, comma-joined ("Sofa, Bedframe") — see
-// lib/supplier-categories.ts. The chip pool is the maintained list
-// MaintenanceConfig.supplierCategories (Products → Maintenance → Products
-// Maintenance → Supplier Categories), falling back to the default five.
-//
-// Used by the New Supplier drawer (Suppliers.tsx) and the Supplier Info
-// edit form (SupplierDetail.tsx).
-// ----------------------------------------------------------------------------
-
 import type { CSSProperties } from 'react';
 import { maintActiveValues } from '@2990s/shared';
 import { useMaintenanceConfig } from '../lib/mfg-products-queries';
@@ -22,12 +8,8 @@ import {
   toggleSupplierCategory,
 } from '../lib/supplier-categories';
 
-/** Resolve the Supply Category pool from the master maintenance config,
- *  falling back to the default five when unset/empty. */
 export function useSupplierCategoryPool(): string[] {
   const resolved = useMaintenanceConfig('master');
-  /* Conts (owner, 1 Nov 2026): a supplier's categories are the product catalog's groups, not Houzs's Sofa /
-     Bedframe / Mattress. Without a catalog from the server the maintained pool remains. */
   const groups = useRenovationCatalog().query.data?.groups;
   if (groups && groups.length > 0) return groups.map((g) => g.label);
   return resolveSupplierCategoryPool(maintActiveValues(resolved.data?.data?.supplierCategories));
@@ -52,7 +34,6 @@ export const SupplyCategoryPicker = ({
   labelClassName,
   fieldClassName,
 }: {
-  /** The stored comma-joined text ("Sofa, Bedframe"). */
   value: string;
   onChange: (next: string) => void;
   labelClassName?: string;
@@ -61,9 +42,6 @@ export const SupplyCategoryPicker = ({
   const pool = useSupplierCategoryPool();
   const picked = parseSupplierCategories(value);
   const pickedLc = picked.map((v) => v.toLowerCase());
-  // Legacy / out-of-pool values still stored on the row (e.g. old uppercase
-  // enum 'MIXED') — surface them as active chips so they can be toggled OFF;
-  // they are never offered for fresh selection.
   const extras = picked.filter(
     (v) => !pool.some((p) => p.trim().toLowerCase() === v.toLowerCase()),
   );

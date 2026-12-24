@@ -44,23 +44,11 @@
 // its own parentheses.
 // ----------------------------------------------------------------------------
 
-/** What a PostgREST filter list can carry — same union `chunkIn` accepts. */
 export type InValue = string | number;
 
-/* The library's own rule, restated so the parity test can assert against it
-   rather than against a second opinion. `"` and `\` are ADDED here: PostgREST
-   treats both as structural inside a quoted value, and a value carrying either
-   is precisely what the library cannot express. */
 const RESERVED = /[,()]/;
 const NEEDS_ESCAPE = /["\\]/;
 
-/**
- * The `(…)` payload for `filter(column, 'in', …)`, quoted and escaped the way
- * PostgREST documents.
- *
- * De-duplicates first, preserving first-appearance order, because that is what
- * `.in()` does and the two must agree byte for byte where both are correct.
- */
 export function pgrestInList(values: readonly InValue[]): string {
   const body = [...new Set(values)]
     .map((v) => {
@@ -72,24 +60,6 @@ export function pgrestInList(values: readonly InValue[]): string {
   return `(${body})`;
 }
 
-/**
- * Read a `(…)` payload back into the values it names — PostgREST's side of the
- * grammar, and the inverse of `pgrestInList` for every list that one can build.
- *
- * IT ALSO REPRODUCES THE FAILURE, deliberately, because a parser that quietly
- * repaired a malformed list would make the fake in `supplier-bindings.test.ts`
- * pass against the bug it exists to catch:
- *
- *   · a bare (unquoted) run ends at the next `,` or `)`, so a stray `)` inside
- *     one TERMINATES the list and everything after it is never read;
- *   · a closing `"` does not end the value — scanning continues as bare — which
- *     is what turns `"…5" MATT (S)"` into one garbled value plus an early close.
- *
- * That is the OBSERVED behaviour, not a guess about the parser: production run
- * 34457477642 shows values before such a token intact, values after it gone,
- * and the request answering 200 throughout. Anything past the terminating `)` is
- * ignored here for the same reason — the codes it named came back with nothing.
- */
 export function parsePgrestInList(payload: string): string[] {
   if (!payload.startsWith('(')) return [];
   if (payload === '()') return [];

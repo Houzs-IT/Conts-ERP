@@ -2,8 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { postGrnAndRollup } from '../routes/grns';
 import { fakeSb } from './fake-postgrest';
 
-/* Two confirms of one draft: the second read DRAFT in the handler, then the first finished, so the status read inside
-   the post now says POSTED. The swap must be made against what the second caller saw, or both book the stock. */
 describe('GRN confirm race', () => {
   const posted = () => fakeSb({
     grns: [{ id: 'g1', grn_number: 'GRN-1', warehouse_id: 'w1', company_id: 1, status: 'POSTED', posted_at: '2026-11-06T00:00:00Z' }],
@@ -19,8 +17,6 @@ describe('GRN confirm race', () => {
   });
 });
 
-/* A failed line read is not "no lines": taken as empty it skipped the zero-cost gate and flipped the draft to POSTED
-   with no stock in, and every re-post then returned early on POSTED. */
 describe('GRN post with an unreadable line list', () => {
   it('refuses before the flip and writes nothing', async () => {
     const sb = fakeSb({

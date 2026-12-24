@@ -1,5 +1,3 @@
-/* reviseBoundPo re-derives a PO from the order at furniture cost. A contract VO's amendment does not go that way: it applies
-   its own lines, price untouched, on the one PO being approved, and closes the flags on them. */
 import { describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({ applied: [] as unknown[][], flags: [] as unknown[] }));

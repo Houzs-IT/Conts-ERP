@@ -1,8 +1,3 @@
-/* so-ref-lookup — the SO reference stamped onto rows that are not the order
- * itself (owner 2026-09-25: every search box finds a record by its SO's
- * reference). Company scope is the caller's: a document number is only unique
- * within a company, so the other company's order of the same number must never
- * lend its reference. */
 import { describe, expect, it } from 'vitest';
 import { fakeSb, type Row } from './fake-postgrest';
 import { scopeToCompany } from './companyScope';

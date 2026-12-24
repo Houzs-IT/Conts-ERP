@@ -1,12 +1,3 @@
-// grn-rack-sync — bridge goods-receipt into the warehouse RACK (physical
-// placement) ledger. The rack module (migration 0094) is deliberately separate
-// from the FIFO inventory ledger; this module syncs the two ONLY at receipt:
-//   - placeGrnLinesOnRacks: on GRN post, each accepted line that carries a
-//     rack_id gets a warehouse_rack_items row + a STOCK_IN movement.
-//   - reverseGrnRacks: on GRN cancel, pull every rack item this GRN placed +
-//     log a STOCK_OUT movement.
-// Both are best-effort and idempotent (keyed on warehouse_rack_items.source_grn_id).
-
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { todayMyt } from './my-time';
 
@@ -25,8 +16,6 @@ export async function refreshRackStatus(sb: AnySb, rackId: string): Promise<void
     .eq('id', rackId);
 }
 
-/** Place each accepted GRN line that chose a rack onto that rack. Idempotent:
- *  skips if this GRN already has rack items (so a double-post won't duplicate). */
 export async function placeGrnLinesOnRacks(
   sb: AnySb, grnId: string, grnNo: string, userId: string,
 ): Promise<void> {
@@ -38,11 +27,9 @@ export async function placeGrnLinesOnRacks(
       it.rack_id && (it.qty_accepted ?? 0) > 0,
   );
   if (lines.length === 0) return;
-  // Multi-company (mig 0061): rack items/movements inherit the GRN's company.
   const companyId = (lines[0] as { company_id?: number | null }).company_id ?? null;
   const companyCol = companyId != null ? { company_id: companyId } : {};
 
-  // Idempotency — already placed for this GRN?
   const { count: already } = await sb.from('warehouse_rack_items')
     .select('id', { head: true, count: 'exact' }).eq('source_grn_id', grnId);
   if ((already ?? 0) > 0) return;
@@ -65,7 +52,7 @@ export async function placeGrnLinesOnRacks(
     notes: 'Goods receipt',
   }));
   const { error: insErr } = await sb.from('warehouse_rack_items').insert(itemRows);
-  if (insErr) return; // best-effort
+  if (insErr) return;
 
   const moveRows = lines.map((l: { rack_id: string; item_code: string; material_name: string | null; qty_accepted: number }) => {
     const r = rackMap.get(l.rack_id) as { rack?: string; warehouse_id?: string } | undefined;
@@ -87,7 +74,6 @@ export async function placeGrnLinesOnRacks(
   for (const id of rackIds) await refreshRackStatus(sb, id);
 }
 
-/** Reverse every rack item a GRN placed (on cancel). Logs a STOCK_OUT each. */
 export async function reverseGrnRacks(
   sb: AnySb, grnId: string, grnNo: string, userId: string,
 ): Promise<void> {
@@ -95,7 +81,6 @@ export async function reverseGrnRacks(
     .select('id, rack_id, item_code, product_name, qty, company_id')
     .eq('source_grn_id', grnId);
   if (!items || items.length === 0) return;
-  // Multi-company (mig 0061): STOCK_OUT movements inherit the placed items' company.
   const companyId = (items[0] as { company_id?: number | null }).company_id ?? null;
   const companyCol = companyId != null ? { company_id: companyId } : {};
 

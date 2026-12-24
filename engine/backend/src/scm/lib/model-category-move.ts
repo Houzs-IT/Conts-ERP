@@ -1,12 +1,3 @@
-/* Moving a model to another category moves every SKU of that model with it, in
-   ONE company. PATCH /product-models/:id and Import SKUs both go through here, so
-   neither can move a model and leave its SKUs behind, or move a SKU away from its
-   model (owner 2026-09-15: 「导入时如果改到有型号的 SKU 的分类，就连型号和它底下所有
-   SKU 一起换，保持一致」).
-
-   The PRODUCT moves only: order lines already written keep the item_group they
-   were written with. The caller has already checked the category is one
-   (shared/category-swap.ts). */
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { scopeToCompanyId } from './companyScope';
 import { pgrestIn } from './pgrest-in-list';
@@ -21,9 +12,6 @@ export async function moveModelCategory(
   companyId: number,
   modelId: string,
   category: string,
-  /* Renovation catalog: a move into a new group (WORKS, BUILTIN, ...) needs the
-     sub-category its SKUs take; omitted, the database clears a stale one and
-     re-derives a legacy category's implied sub (migration 0061). */
   subCategory?: string | null,
 ): Promise<ModelCategoryMove> {
   const { data: models, error: modelErr } = await scopeToCompanyId(supabase
@@ -32,16 +20,7 @@ export async function moveModelCategory(
     .eq('id', modelId), companyId)
     .select('id, model_code, name');
   if (modelErr) {
-    /* A separate model already holds this code in the target category — the
-       (company_id, model_code, category) unique index. The move cannot merge
-       two models into one, so name the clash in plain words the operator can
-       act on instead of letting the raw duplicate-key surface as a 500 "the
-       system hit a problem" (owner 2026-09-18: two "SERVICE X SL" models of the
-       same code, changing one to SERVICE hit the other). */
     if ((modelErr as { code?: string }).code === '23505') {
-      // Best-effort enrichment: name the code in the message when we can read
-      // it. A failed re-read must not turn an actionable clash into a 500, so
-      // it just falls back to the code-less sentence.
       const { data: self, error: selfErr } = await scopeToCompanyId(supabase
         .from('product_models')
         .select('model_code')
@@ -84,12 +63,6 @@ export type ModelMovePlan =
   | { ok: true; moves: Map<string, Omit<ImportModelMove, 'skuCount'>>; conflicts: Map<string, string> }
   | { ok: false; reason: string };
 
-/* Import SKUs, before anything is written: which rows change the category of a
-   SKU that belongs to a model (keyed by row code -> the model move), and which
-   rows must be refused because the file gives SKUs of ONE model more than one
-   category. A row that restates the category a sibling is leaving counts as a
-   disagreement too — the file says both, so neither is picked. Existing SKUs in
-   this company only; a blank or unreadable category cell takes no part. */
 export async function planModelCategoryMoves(
   supabase: SupabaseClient,
   companyId: number,

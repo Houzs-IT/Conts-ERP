@@ -1,15 +1,3 @@
-/* GRN inherited-field lock (owner 2026-08-20: "PO 开成 GR 就不可以在 GR 里改
- * variant — 要 cancel GR 再去 PO 改"). A GRN line LINKED to a PO line inherits its
- * identity + spec from that PO — item, category and VARIANT are what the supplier
- * was told to make — so they are READ-ONLY on the receipt. Only the line's own
- * receipt data (qty / cost / batch / delivery) is editable. To change an inherited
- * field, cancel the GRN (reverses the stock) and edit the PO, then receive again.
- * A MANUAL (unlinked) line is ad-hoc and keeps editing its own spec.
- *
- * Variant equality is compared on the rendered SUMMARY, not raw JSON, so a
- * re-serialised-but-unchanged payload (key order, a recomputed totalHeight) never
- * false-trips; only a real spec change is flagged. Pure — the route passes the
- * summary builder in so this stays free of the shared-module import graph. */
 import { GRN_LOCK_COLS, GRN_LOCK_LABELS } from '../shared/document-policy';
 
 export type GrnLinePrev = {
@@ -25,8 +13,6 @@ export type GrnLinePatch = {
   variants?: unknown;
 };
 
-/** The inherited fields this patch genuinely changes on a PO-linked GRN line —
- *  [] when the line is manual, or only own-stage fields (qty/cost/…) move. */
 export function grnInheritedFieldChanges(
   prev: GrnLinePrev,
   patch: GrnLinePatch,
@@ -48,7 +34,6 @@ export function grnInheritedFieldChanges(
   return changed;
 }
 
-/** The 409 body naming the locked fields and the cancel-to-source remedy. */
 export function grnInheritedLockedRefusal(changed: string[]) {
   return {
     error: 'grn_inherited_field_locked',
@@ -69,16 +54,10 @@ export function grnInheritedLockedRefusal(changed: string[]) {
  * warehouse (which carries its own stock-relocation handling) stay editable.
  * Keyed by DB column name; the norm() collapses null/undefined/'' like the PO
  * lock so a form re-sending an unchanged blank does not read as a change. */
-/* Columns from the ONE rulebook (document-policy.ts) so this set can't drift. */
 export const GRN_HEADER_INHERITED_COLS: ReadonlySet<string> = GRN_LOCK_COLS;
 
 const normLock = (v: unknown): string => (v === null || v === undefined ? '' : String(v));
 
-/** The inherited header columns this PATCH genuinely changes — [] when it only
-    touches own-stage fields (received date / notes / warehouse), which then save
-    even with a live PI/PR. Reads the camel-keyed request `body` against the
-    snake-keyed `before` row via the route's own camel->snake audit-field map, so
-    the route needs no mapping loop of its own. */
 export function grnHeaderInheritedChanges(
   body: Record<string, unknown>,
   before: Record<string, unknown>,
@@ -92,14 +71,7 @@ export function grnHeaderInheritedChanges(
   return changed;
 }
 
-/** The 409 body when a header PATCH moves an inherited field on a GRN that
-    already has a Purchase Invoice / Purchase Return. */
 export function grnHeaderInheritedRefusal(cols: string[]) {
-  /* The LABELS come from the same rulebook as the COLUMNS (GRN_LOCK_COLS, above).
-     They were re-typed here, so adding a column to the rulebook gave it a human
-     label in every sibling document's refusal and a raw `allocation_method` in
-     this one — the label map is a second answer to a question document-policy.ts
-     calls "the single source". */
   const label = GRN_LOCK_LABELS;
   return {
     error: 'grn_header_inherited_locked',

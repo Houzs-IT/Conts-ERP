@@ -1,17 +1,3 @@
-// Every GRN mutation that moves inventory server-side must invalidate
-// ['inventory'], so a mounted Stock Card / inventory list refetches on-hand.
-//
-// WHY THIS FILE EXISTS. docs/modules/grn.md §1 states the rule: "every mutation
-// that can move inventory also invalidates ['inventory']". Only usePostGrn and
-// useCancelGrn followed it. Five more hooks move stock — useGrnFromPos auto-posts
-// a whole-PO convert (stock IN), useUpdateGrnHeader relocates a POSTED GRN's
-// warehouse (OUT+IN), and the three line-CRUD hooks re-sync a POSTED GRN
-// (add → IN, edit → delta OUT/IN, delete → reversing OUT) — yet each invalidated
-// only ['grn-detail'] + ['grns'], leaving stock views stale after a posted-GRN
-// line change or a From-PO convert. docs/bugs/0780.
-//
-// These tests assert the CONTRACT (a stock-moving success invalidates the
-// inventory root); they fail on the pre-fix tree.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
@@ -40,7 +26,6 @@ function harness() {
   return { spy, wrapper };
 }
 
-/** Did any invalidateQueries call target the ['inventory'] root? */
 const invalidatedInventory = (spy: { mock: { calls: unknown[][] } }): boolean =>
   spy.mock.calls.some((args) => {
     const f = args[0] as { queryKey?: unknown[] } | undefined;

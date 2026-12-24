@@ -52,8 +52,6 @@ import {
   stampCompany,
 } from './companyScope';
 
-/** The SCM service-role client, named through the context type so this file
- *  never has to write the `any` generics `env.ts` already carries. */
 export type ScmClient = Variables['supabase'];
 
 type Row = Record<string, unknown>;
@@ -72,24 +70,14 @@ type Row = Record<string, unknown>;
  * second copy of that rule.
  */
 export type QueryScope =
-  /** `companyIdScope(id)` — STRICT. The id is already resolved (normally by
-   *  `requireActiveCompanyId`), so there is no degrade branch to preserve. */
   | { readonly kind: 'company'; readonly companyId: number }
-  /** `companyScope(c)` — PER-COMPANY with companyScope.ts's documented degrade.
-   *  Delegates to `scopeToCompany`, three states and all. */
   | { readonly kind: 'activeCompany'; readonly ctx: CompanyScopeCtx }
   /** `allowedScope(c)` — CROSS-COMPANY: widen to the caller's granted set.
    *  Delegates to `scopeToAllowedCompanies`. "Shared queue" never means "no
    *  predicate"; it means a wider one. */
   | { readonly kind: 'allowed'; readonly ctx: CompanyScopeCtx }
-  /** `CENTRALISED(why)` — deliberately NO company predicate, with the reason
-   *  written down. This is the whole point of the module: the absence is now a
-   *  sentence a reviewer can disagree with. */
   | { readonly kind: 'centralised'; readonly why: string };
 
-/* A reason that is not a reason is the absence wearing a costume. Throwing is
-   deliberate and it is a PROGRAMMER error, not an operator one: an empty `why`
-   cannot reach production without failing scopedDb.test.ts first. */
 function requireWhy(why: string, at: string): string {
   if (why.trim() === '') {
     throw new Error(
@@ -99,31 +87,22 @@ function requireWhy(why: string, at: string): string {
   return why;
 }
 
-/** PER-COMPANY, degrading. Delegates to `scopeToCompany` at apply time. */
 export function companyScope(c: CompanyScopeCtx): QueryScope {
   return { kind: 'activeCompany', ctx: c };
 }
 
-/** PER-COMPANY, strict. Delegates to `scopeToCompanyId`. */
 export function companyIdScope(companyId: number): QueryScope {
   return { kind: 'company', companyId };
 }
 
-/** CROSS-COMPANY. Delegates to `scopeToAllowedCompanies`. */
 export function allowedScope(c: CompanyScopeCtx): QueryScope {
   return { kind: 'allowed', ctx: c };
 }
 
-/** DELIBERATELY UNSCOPED, and say why. `why` is required and non-empty. */
 export function CENTRALISED(why: string): QueryScope {
   return { kind: 'centralised', why: requireWhy(why, 'CENTRALISED') };
 }
 
-/**
- * Attach the scope's PREDICATE to a builder that already accepts one. Every arm
- * hands off to companyScope.ts; nothing about the three-state sentinel is
- * decided here.
- */
 export function applyScope<Q>(query: Q, scope: QueryScope): Q {
   switch (scope.kind) {
     case 'company':
@@ -135,17 +114,9 @@ export function applyScope<Q>(query: Q, scope: QueryScope): Q {
     case 'centralised':
       return query;
   }
-  /* Unreachable while QueryScope is closed. It THROWS rather than returning
-     `query` on purpose: a fifth kind added without an arm above must not
-     silently come to mean "no predicate". */
   throw new Error(`applyScope: unhandled scope kind ${(scope as { kind: string }).kind}`);
 }
 
-/**
- * Stamp the scope's company onto rows being CREATED. See the arm comments in
- * `scopedFrom` for why this is a different operation from `applyScope` and why
- * conflating the two is the exact defect this module exists to end.
- */
 function stampScope(values: Row | Row[], scope: QueryScope): Row | Row[] {
   const rows = Array.isArray(values) ? values : [values];
   const stamped = stampRows(rows, scope);
@@ -154,18 +125,10 @@ function stampScope(values: Row | Row[], scope: QueryScope): Row | Row[] {
 
 function stampRows(rows: Row[], scope: QueryScope): Row[] {
   switch (scope.kind) {
-    /* A resolved id has no "unresolved" branch, so it delegates through a
-       SYNTHETIC context — the shape companyScope.ts widened CompanyScopeCtx to
-       accept, precisely so one implementation of "explicit company_id wins"
-       serves both a request and a headless caller. */
     case 'company':
       return stampCompany(rows, { get: (k: string) => (k === 'companyId' ? scope.companyId : undefined) });
     case 'activeCompany':
       return stampCompany(rows, scope.ctx);
-    /* CROSS-COMPANY modules still stamp the ACTIVE company on create — a trip is
-       created from whichever company you are currently in even though it may
-       reference the other company's documents (companyScope.ts, second bullet).
-       A SET is not a company; there is nothing else a new row could be. */
     case 'allowed':
       return stampCompany(rows, scope.ctx);
     case 'centralised':
@@ -203,30 +166,15 @@ function stampRows(rows: Row[], scope: QueryScope): Row[] {
 function scopedFrom(sb: ScmClient, table: string, scope: QueryScope) {
   const qb = sb.from(table);
   return {
-    /** READ — predicate.
-     *
-     *  `Cols extends string` is not decoration. supabase-js resolves the ROW
-     *  type from the column-list STRING LITERAL, so a parameter typed plain
-     *  `string` erases it and every `data` in every converted handler degrades
-     *  to `GenericStringError[]` — which surfaces as a pile of TS2352 casts that
-     *  look like conversion work and are pure wrapper artefact. Measured on the
-     *  pilot, the draft that typed it `string` produced 19 errors at the swap
-     *  step and 25 after retyping its two `sb: any` parameters; the generic took
-     *  those to 17 and 21, so 2 and then 4 of them were this and nothing else. */
     select<Cols extends string = '*'>(
       columns?: Cols,
       options?: { head?: boolean; count?: 'exact' | 'planned' | 'estimated' },
     ) {
       return applyScope(qb.select(columns, options), scope);
     },
-    /** CREATE — STAMP. There is no row to filter; the scope says which company
-     *  the new row BELONGS to. */
     insert(values: Row | Row[]) {
       return qb.insert(stampScope(values, scope));
     },
-    /** CREATE-OR-UPDATE — STAMP, for the create half. PostgREST attaches no
-     *  filter to an upsert, so a predicate here would be dead code that reads
-     *  like protection. */
     upsert(values: Row | Row[], options?: { onConflict?: string; ignoreDuplicates?: boolean }) {
       return qb.upsert(stampScope(values, scope), options);
     },
@@ -235,7 +183,6 @@ function scopedFrom(sb: ScmClient, table: string, scope: QueryScope) {
     update(values: Row) {
       return applyScope(qb.update(values), scope);
     },
-    /** WRITE — predicate. */
     delete() {
       return applyScope(qb.delete(), scope);
     },
@@ -245,10 +192,6 @@ function scopedFrom(sb: ScmClient, table: string, scope: QueryScope) {
 export type ScopedQueryBuilder = ReturnType<typeof scopedFrom>;
 
 export interface ScopedDb {
-  /**
-   * The scope is a REQUIRED second argument. Omitting it is a TS2554 —
-   * "Expected 2 arguments, but got 1" — which is the whole mechanism.
-   */
   from(table: string, scope: QueryScope): ScopedQueryBuilder;
   /**
    * THE ESCAPE, and it is deliberately loud. Returns the raw service-role
@@ -261,11 +204,6 @@ export interface ScopedDb {
   unscoped(why: string): ScmClient;
 }
 
-/**
- * The scoped client for a request. Takes the same `{ get }` shape as
- * companyScope.ts's helpers, so a headless job with a reconstructed context can
- * use it too.
- */
 export function scmDb(c: CompanyScopeCtx): ScopedDb {
   const sb = c.get('supabase') as ScmClient;
   return {

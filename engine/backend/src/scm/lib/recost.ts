@@ -1,50 +1,3 @@
-// ─────────────────────────────────────────────────────────────────────────
-// recost.ts — Costing B (Commander 2026-06-01): retroactive FIFO recost engine.
-//
-// THE PROBLEM IT SOLVES
-//   When goods are received (GRN) the FIFO trigger books a lot at the GR price
-//   (or 0 if the GR had no price — "Pending"). When that stock later ships on a
-//   DO, the trigger consumes the lot and writes the REAL COGS onto the OUT
-//   movement (inventory_movements.total_cost_sen) + the consumption row
-//   (inventory_lot_consumptions). restampDoActualCost then copies that actual
-//   cost onto the DO line (and the Sales Invoice copies the DO).
-//
-//   But the authoritative cost only arrives LATER, when the supplier's Purchase
-//   Invoice is entered — or it gets CORRECTED (human error) by editing the PI or
-//   the GR price. The lots, consumptions, movements, DO and SI were all booked
-//   at the OLD (or zero) cost and are now wrong.
-//
-// WHAT THIS DOES (pure backend data updates via the service-role client — NO
-// schema migration, the API already runs as SUPABASE_SERVICE_ROLE_KEY):
-//   Given a GRN, re-derive the authoritative unit cost per received bucket
-//   (PI price > GR price > Pending), then cascade it forward:
-//     1. inventory_lots.unit_cost_sen           (the carrying cost)
-//     2. the GRN IN movement's unit/total cost  (the lot's source movement)
-//     3. inventory_lot_consumptions             (real COGS rows for every OUT)
-//     4. the consuming OUT movements' total/unit cost
-//     5. restampDoActualCost(DO)                (re-stamp every affected DO line)
-//     6. restampSiFromDo(DO)                    (re-copy DO cost onto its SIs)
-//
-//   The result: a PI entered/edited (or a GR price corrected) AFTER the goods
-//   shipped flows all the way down to the DO + Sales Invoice margin in real time.
-//
-// COST PRIORITY (per line): live (non-cancelled) Purchase Invoice line price,
-// else the GR price, else Pending (lot left untouched — cost unknown until a
-// price lands; Stage A surfaces this as "Pending"). Each step needs a POSITIVE
-// price: 0 encodes "no price known" everywhere else in this schema (the FIFO
-// trigger COALESCEs a missing IN cost to 0), so a zero-priced PI line falls
-// through to the GR price rather than zeroing a lot that cost real money.
-//
-// Costs resolve per GRN LINE and are then aggregated onto the lot that line
-// produced, identified by (item_code, variant_key, batch_no = source PO).
-// Lines that remain tied there are indistinguishable to FIFO too, so they
-// resolve to a qty-weighted average — Σ(qty × cost) is conserved exactly.
-//
-// Best-effort throughout: never throws into the caller (audit-DLQ pattern,
-// same as the rest of the inventory layer). The primary write already
-// committed; a recost hiccup logs + skips and self-heals on the next touch.
-// ─────────────────────────────────────────────────────────────────────────
-
 import { computeVariantKey } from '../shared';
 import { restampDoActualCost } from '../routes/delivery-orders-mfg';
 import { toMyrSen } from './fx';
@@ -106,10 +59,6 @@ async function recomputeSiTotals(sb: any, salesInvoiceId: string) {
   }
 }
 
-/* Re-copy a DO's (now actual) line costs onto every non-cancelled Sales Invoice
-   line that bills it. SI lines link to DO lines via sales_invoice_items.
-   do_item_id (migration 0103). Mirrors the DO→SI cost copy in the SI route's
-   convert-from-DO, but as an in-place re-stamp. */
 export async function restampSiFromDo(sb: any, deliveryOrderId: string) {
   try {
     const { data: doItems } = await sb.from('delivery_order_items')
@@ -129,7 +78,6 @@ export async function restampSiFromDo(sb: any, deliveryOrderId: string) {
       .in('do_item_id', doItemIds);
     if (!siLines || siLines.length === 0) return;
 
-    // Skip lines on cancelled invoices.
     const siIds = [...new Set((siLines as Array<{ sales_invoice_id: string }>).map((s) => s.sales_invoice_id).filter(Boolean))];
     const cancelled = new Set<string>();
     if (siIds.length > 0) {
@@ -171,12 +119,6 @@ export async function restampSiFromDo(sb: any, deliveryOrderId: string) {
   } catch (e) { /* eslint-disable-next-line no-console */ console.error('[restampSiFromDo] failed:', deliveryOrderId, e); }
 }
 
-/* Each GRN line's source PO number — the SAME value the GRN post stamped onto
-   its IN movement as batch_no (migration 0120), so it re-identifies the lot a
-   line produced. Re-derived here (rather than imported from routes/grns, which
-   already imports recostFromGrn) to keep this lib free of a routes cycle.
-   Lines with no PO (manual / free GRN) are absent → batch '' , matching the
-   NULL batch_no the post wrote. */
 async function poNumberByGrnItem(
   sb: any,
   giList: Array<{ id: string; purchase_order_item_id: string | null }>,
@@ -204,18 +146,8 @@ async function poNumberByGrnItem(
   return out;
 }
 
-/* ── recostFromGrn — the engine ───────────────────────────────────────────
-   Re-derive authoritative cost for one GRN's received buckets and cascade it
-   to lots → consumptions → movements → DO → SI. Idempotent (a bucket whose lot
-   already carries the authoritative cost is skipped). Best-effort. */
 export async function recostFromGrn(sb: any, grnId: string) {
   try {
-    // 1. GRN lines — the received buckets + their GR (fallback) price.
-    //    Migration 0082 — also read allocated_charge_sen + qty_accepted so the
-    //    landed FREIGHT folded in at receive time survives a PI recost.
-    //    ORDER BY id: the resolution below is order-independent by construction,
-    //    but an unordered select made two runs over identical data observably
-    //    different (audit 2026-07-17) — pin it so a recost is reproducible.
     const { data: grnItems } = await sb.from('grn_items')
       .select('id, item_code, item_group, variants, unit_price_sen, qty_accepted, allocated_charge_sen, purchase_order_item_id')
       .eq('grn_id', grnId)
@@ -247,9 +179,6 @@ export async function recostFromGrn(sb: any, grnId: string) {
     }
     const grnRate = (grnHead as { exchange_rate?: string | number | null } | null)?.exchange_rate ?? 1;
 
-    // 2. PI lines billing those GRN lines — the AUTHORITATIVE price (overrides
-    //    GR). Weighted-average across all live (non-cancelled) PI lines per
-    //    grn_item, so a partial / corrected invoice resolves cleanly.
     const giIds = giList.map((g) => g.id);
     /* A failed read folds to "no PI bills these lines", which is not neutral: the
        PI price is the AUTHORITATIVE cost and the GR price is only its fallback, so
@@ -272,10 +201,6 @@ export async function recostFromGrn(sb: any, grnId: string) {
        become the GRN lot's cost (which would silently flow into DO/SI margins). Only
        a confirmed POSTED/PARTIALLY_PAID/PAID PI is authoritative. */
     const piExcluded = new Set<string>();
-    /* Landed-cost core (migration 0082) — each PI's OWN exchange_rate. A PI line
-       price is in the PI's currency; the AUTHORITATIVE MYR lot cost is that price
-       × the PI's rate. Different PIs billing the same GRN can carry different
-       rates, so key the rate per purchase_invoice_id. */
     const piRateById = new Map<string, string | number | null>();
     if (piIds.length > 0) {
       /* This single read carries BOTH the leak guard above and the FX map, and a
@@ -351,8 +276,8 @@ export async function recostFromGrn(sb: any, grnId: string) {
        leave a lot unmatched that previously resolved. */
     const batchByGrnItem = await poNumberByGrnItem(sb, giList);
     type Agg = { qty: number; amt: number };
-    const byLotKey = new Map<string, Agg>();   // code::variant::batch — the lot's identity
-    const byCoarse = new Map<string, Agg>();   // code::variant — pre-0120 fallback
+    const byLotKey = new Map<string, Agg>();
+    const byCoarse = new Map<string, Agg>();
     /* `amt` is a TOTAL, so callers may hand it one directly instead of a
        per-unit figure multiplied back up. That distinction is the whole of the
        freight fix below: rounding a charge to sen-per-unit and then multiplying
@@ -387,9 +312,7 @@ export async function recostFromGrn(sb: any, grnId: string) {
       const goods = piGoods > 0
         ? piGoods
         : (Number(g.unit_price_sen ?? 0) > 0 ? toMyrSen(Number(g.unit_price_sen), grnRate) : null);
-      if (goods === null) continue; // Pending — no price anywhere yet; leave the lot alone.
-      /* GRN-allocated freight + PI-allocated freight, each folded in per unit over
-         the RECEIVED qty (the lot's qty) so the lot carries the whole charge once. */
+      if (goods === null) continue;
       /* THE CHARGE IS ADDED AS A TOTAL, not as a rounded per-unit figure.
          It used to be `Math.round(charge / qty)` per source, and the aggregate
          then multiplied that back by qty — so 50 sen spread over 100 units
@@ -410,7 +333,6 @@ export async function recostFromGrn(sb: any, grnId: string) {
     const resolve = (a: Agg | undefined): number | null =>
       a && a.qty > 0 ? Math.round(a.amt / a.qty) : null;
 
-    // 4. Lots created by this GRN. Re-cost each, then cascade to its consumptions.
     const { data: lots } = await sb.from('inventory_lots')
       .select('id, item_code, variant_key, batch_no, qty_received, movement_id, unit_cost_sen')
       .eq('source_doc_type', 'GRN').eq('source_doc_id', grnId);
@@ -424,24 +346,20 @@ export async function recostFromGrn(sb: any, grnId: string) {
     const consCandidates: ConsCand[] = [];
     for (const lot of lots as Array<{ id: string; item_code: string; variant_key: string | null; batch_no: string | null; qty_received: number | null; movement_id: string | null; unit_cost_sen: number | null }>) {
       const vkey = lot.variant_key ?? '';
-      // The lot's own batch first; the pre-0120 (NULL-batch) fallback second.
       const newCost = resolve(
         byLotKey.get(`${lot.item_code}::${vkey}::${lot.batch_no ?? ''}`)
           ?? byCoarse.get(`${lot.item_code}::${vkey}`),
       );
-      if (newCost === null) continue; // Pending — leave as-is
-      if (Number(lot.unit_cost_sen ?? 0) === newCost) continue; // already correct
+      if (newCost === null) continue;
+      if (Number(lot.unit_cost_sen ?? 0) === newCost) continue;
 
-      // 4a. The lot's carrying cost.
       await sb.from('inventory_lots').update({ unit_cost_sen: newCost }).eq('id', lot.id);
-      // 4b. The GRN IN movement that created the lot.
       if (lot.movement_id) {
         await sb.from('inventory_movements').update({
           unit_cost_sen: newCost,
           total_cost_sen: Number(lot.qty_received ?? 0) * newCost,
         }).eq('id', lot.movement_id);
       }
-      // 4c. Collect every consumption drawing from this lot (real COGS rows).
       const { data: cons } = await sb.from('inventory_lot_consumptions')
         .select('id, qty_consumed, movement_id').eq('lot_id', lot.id);
       for (const ct of (cons ?? []) as Array<{ id: string; qty_consumed: number | null; movement_id: string | null }>) {
@@ -449,11 +367,8 @@ export async function recostFromGrn(sb: any, grnId: string) {
       }
     }
 
-    // Resolve, for every candidate OUT movement, whether its source DO is
-    // CANCELLED. A cancelled DO's OUT movements + consumptions + DO lines were
-    // already settled at cancel time — exclude them from the recost cascade.
     const candidateMovIds = [...new Set(consCandidates.map((c) => c.movement_id).filter((x): x is string => !!x))];
-    const movToDo = new Map<string, string>(); // movement_id → DO id (only DO-sourced)
+    const movToDo = new Map<string, string>();
     const cancelledMovIds = new Set<string>();
     if (candidateMovIds.length > 0) {
       const { data: movs } = await sb.from('inventory_movements')
@@ -492,10 +407,9 @@ export async function recostFromGrn(sb: any, grnId: string) {
       }
     }
 
-    // 4c (apply). Re-stamp each consumption EXCEPT those on a cancelled DO's OUT.
     const affectedOutMovements = new Set<string>();
     for (const ct of consCandidates) {
-      if (ct.movement_id && cancelledMovIds.has(ct.movement_id)) continue; // cancelled DO — leave settled
+      if (ct.movement_id && cancelledMovIds.has(ct.movement_id)) continue;
       await sb.from('inventory_lot_consumptions').update({
         unit_cost_sen: ct.newCost,
         total_cost_sen: Number(ct.qty_consumed ?? 0) * ct.newCost,
@@ -503,9 +417,6 @@ export async function recostFromGrn(sb: any, grnId: string) {
       if (ct.movement_id) affectedOutMovements.add(ct.movement_id);
     }
 
-    // 5. Recompute each affected OUT movement's total/unit cost from the (now
-    //    re-costed) sum of its consumptions, and collect the DOs they belong to.
-    //    Cancelled-DO movements were never added to affectedOutMovements above.
     const affectedDoIds = new Set<string>();
     for (const movId of affectedOutMovements) {
       const { data: mc, error: mcErr } = await sb.from('inventory_lot_consumptions')
@@ -537,7 +448,6 @@ export async function recostFromGrn(sb: any, grnId: string) {
       }
     }
 
-    // 6. Re-stamp every affected DO line, then re-copy onto its Sales Invoices.
     for (const doId of affectedDoIds) {
       await restampDoActualCost(sb, doId);
       await restampSiFromDo(sb, doId);
@@ -545,10 +455,6 @@ export async function recostFromGrn(sb: any, grnId: string) {
   } catch (e) { /* eslint-disable-next-line no-console */ console.error('[recostFromGrn] failed:', grnId, e); }
 }
 
-/* ── recostForPi — convenience wrapper ─────────────────────────────────────
-   Resolve every GRN a Purchase Invoice touches (its header grn_id + each line's
-   grn_item_id → grn_id) and recost each. Call after any PI create / line edit /
-   line delete / cancel so a price change (or correction) propagates. */
 export async function recostForPi(sb: any, piId: string) {
   try {
     const grnIds = new Set<string>();

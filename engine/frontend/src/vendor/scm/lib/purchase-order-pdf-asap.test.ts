@@ -1,5 +1,3 @@
-// CONTS-0138 (Hub, 22 Dec 2026): a PO whose delivery is ASAP prints ASAP in the
-// "Delivery Date" cell. A dated PO prints its date, as before.
 import { describe, expect, it } from 'vitest';
 import { deliveryDateCell } from './purchase-order-pdf';
 import { fmtDocDate } from './pdf-common';

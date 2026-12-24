@@ -45,7 +45,6 @@ describe('takeWholeDocs: a page holds whole documents', () => {
   });
 });
 
-/** A fake list of documents, newest first, each with `lines` lines left. */
 function fakeDocs(n: number, linesEach: (i: number) => number) {
   const docs = Array.from({ length: n }, (_, i) => `D${String(n - i).padStart(4, '0')}`);
   const lineCount = new Map(docs.map((d, i) => [d, linesEach(i)]));
@@ -108,7 +107,6 @@ describe('readDocPage', () => {
 });
 
 describe('makeDocBatchReader', () => {
-  /** Records the PostgREST calls a read makes. */
   function fakeBase(rows: Array<{ id: string; po_number: string }>) {
     const calls: Array<[string, unknown[]]> = [];
     const q: Record<string, unknown> = {};

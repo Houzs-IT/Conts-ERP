@@ -1,17 +1,3 @@
-// ----------------------------------------------------------------------------
-// order-address — a Sales Order's customer address as its printed documents
-// show it (ported from Houzs ERP, where the Deposit Invoice printed off an
-// order reads the same lines as the order's own print).
-//
-// The ship-to block wins when one was typed; otherwise Address line 1 and 2,
-// then ONE locality line "postcode city state" where city = city ?? address3
-// and postcode = postcode ?? address4 (the POS column mapping — the page never
-// renders address3/address4 as raw lines). POS-composed rows already carry the
-// postcode/city/state INSIDE the address lines, so each locality part is
-// appended ONLY when it does not appear above, the parts are deduped against
-// each other (city == state on KL), and exact-duplicate lines drop.
-// ----------------------------------------------------------------------------
-
 export type OrderAddressFields = {
   ship_to_address?: string | null;
   address1?: string | null;
@@ -23,7 +9,6 @@ export type OrderAddressFields = {
   customer_state?: string | null;
 };
 
-/* The spellings one state goes by (Houzs localities-queries.ts sameState). */
 const STATE_ALIAS: Record<string, string> = {
   PENANG: 'PULAU PINANG', 'P PINANG': 'PULAU PINANG',
   KL: 'KUALA LUMPUR', 'WP KUALA LUMPUR': 'KUALA LUMPUR', 'W P KUALA LUMPUR': 'KUALA LUMPUR',
@@ -39,11 +24,6 @@ const stateKey = (state: string): string => {
 };
 const sameState = (a: string, b: string): boolean => stateKey(a) === stateKey(b);
 
-/**
- * address3 / address4 when they carry the street on past line 2 rather than a
- * town line (the POS sends the whole address as address1 and the save spills
- * it there). Display only.
- */
 export function soStreetTail(h: OrderAddressFields): string[] {
   const state = (h.customer_state ?? '').trim();
   if (!(h.postcode ?? '').trim() || !state) return [];
@@ -68,8 +48,8 @@ export function orderAddressLines(h: OrderAddressFields): string[] {
     (h.customer_state ?? '').trim(),
   ]) {
     if (!part) continue;
-    if (addressHaystack.includes(part.toLowerCase())) continue;   // already inside an address line
-    if (localityParts.some((p) => p.toLowerCase() === part.toLowerCase())) continue; // e.g. city == state (KL)
+    if (addressHaystack.includes(part.toLowerCase())) continue;
+    if (localityParts.some((p) => p.toLowerCase() === part.toLowerCase())) continue;
     localityParts.push(part);
   }
   const seenAddressLines = new Set<string>();

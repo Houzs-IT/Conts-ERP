@@ -1,17 +1,3 @@
-// ----------------------------------------------------------------------------
-// Search on the "Bill a Goods-Received Note" picker (PurchaseInvoiceFromGrn).
-//
-// Owner 2026-09-14: 「需要加上search button」 — the picker listed 494 outstanding
-// lines across 197 notes and the only way to find one was to scroll.
-//
-// A line matches when EVERY word typed appears somewhere in what its card shows:
-// note number, supplier name or code, PO number, received date, item code,
-// description, Description 2. The note's own fields are carried on each line, so
-// typing a note number or a supplier keeps all of that note's lines, while an
-// item word keeps only the lines that carry it. Words rather than one phrase so
-// "diglant immortal" finds that supplier's IMMORTAL lines.
-// ----------------------------------------------------------------------------
-
 import { buildVariantSummary } from '@2990s/shared';
 import { fmtDateOrDash } from '../../shared/format';
 import type { OutstandingGrnItem } from './suppliers-queries';

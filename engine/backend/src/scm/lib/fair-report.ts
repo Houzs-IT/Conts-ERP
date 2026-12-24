@@ -1,20 +1,3 @@
-// ----------------------------------------------------------------------------
-// fair-report.ts — the PURE gate + shaping math for the Fair Report
-// (GET /scm/reports/fair-report), an exhibition-performance report with three
-// document-stage views (SO / DO / Invoice).
-//
-// WHY A SEPARATE PURE MODULE: the whole correctness surface here is (1) WHO may
-// read WHICH stage — an owner-ruled matrix that must be exactly right — and
-// (2) the money splits (product-vs-service revenue, deposit-by-tender, margin,
-// below-deposit). The codebase tests both by extracting PURE functions and
-// pinning them (lib/fulfillment-costing.ts is the model), NOT by mocking
-// Supabase. Every decision that could be wrong lives here as a plain function
-// the route calls and the tests exercise; the route only fetches + assembles.
-//
-// UNITS: every *_sen value is an integer number of cents (1/100 of MYR).
-// Percentages are plain numbers (e.g. 12.5 == 12.5%).
-// ----------------------------------------------------------------------------
-
 import { isFinanceViewer, isSalesDirectorUser } from '../../services/pmsAccess';
 import { signedBalanceSen } from '../shared/so-outstanding';
 import type { AuthUser } from '../../services/auth';
@@ -27,7 +10,6 @@ import type { AuthUser } from '../../services/auth';
 export type FairStage = 'so' | 'do' | 'invoice' | 'pnl';
 export const FAIR_STAGES: readonly FairStage[] = ['so', 'do', 'invoice', 'pnl'];
 
-/** Parse the `stage` query param; null when absent/unknown (route → 400). */
 export function parseStage(raw: string | null | undefined): FairStage | null {
   const s = (raw ?? '').trim().toLowerCase();
   return (FAIR_STAGES as readonly string[]).includes(s) ? (s as FairStage) : null;
@@ -61,9 +43,7 @@ export function isFairManagement(user: AuthUser | null | undefined): boolean {
 
 export interface FairAccessResult {
   allowed: boolean;
-  /** Plain-language reason (humanApiError style) when denied; undefined when allowed. */
   error?: string;
-  /** Which tier the caller resolved to — echoed in the 403 log / response meta. */
   tier: 'management' | 'sales_director' | 'none';
 }
 
@@ -86,19 +66,11 @@ export function fairReportAccess(stage: FairStage, user: AuthUser | null | undef
     if (management || salesDirector) return { allowed: true, tier };
     return { allowed: false, error: DENY_ORDINARY, tier };
   }
-  // stage === 'do' || 'invoice' || 'pnl' — management only.
   if (management) return { allowed: true, tier };
   if (salesDirector) return { allowed: false, error: DENY_SD_BEYOND_SO, tier };
   return { allowed: false, error: DENY_ORDINARY, tier };
 }
 
-// ── Tender / payment-method mapping ──────────────────────────────────────────
-//
-// The mfg_sales_order_payments.method vocabulary is a CLOSED enum
-// (merchant | transfer | cash | installment — routes/mfg-sales-orders.ts). The
-// owner's Fair Report labels map it: cash→Cash, merchant→Merchant,
-// installment→Installment, transfer→Online. An unknown method returns null
-// (dropped from the tender split rather than shown under a made-up label).
 export type TenderLabel = 'Cash' | 'Merchant' | 'Installment' | 'Online';
 export const TENDER_LABELS: readonly TenderLabel[] = ['Cash', 'Merchant', 'Installment', 'Online'];
 
@@ -114,8 +86,6 @@ export function tenderLabel(method: string | null | undefined): TenderLabel | nu
 
 export type PaymentRow = { method: string | null; amount_sen: number | null };
 
-/** Per-tender totals (in centi) across a doc's payment ledger, keyed by the
- *  four Fair Report labels. Unknown methods are excluded. */
 export type TenderSplit = { Cash: number; Merchant: number; Installment: number; Online: number };
 
 export function emptyTenderSplit(): TenderSplit {
@@ -132,8 +102,6 @@ export function depositByTender(payments: readonly PaymentRow[]): TenderSplit {
   return out;
 }
 
-/** The distinct tender labels used on a doc, in canonical order — the
- *  "payment method(s) used" cell (e.g. "Cash + Online"). */
 export function paymentMethodsUsed(payments: readonly PaymentRow[]): TenderLabel[] {
   const seen = new Set<TenderLabel>();
   for (const p of payments) {
@@ -143,11 +111,8 @@ export function paymentMethodsUsed(payments: readonly PaymentRow[]): TenderLabel
   return TENDER_LABELS.filter((t) => seen.has(t));
 }
 
-// ── Money helpers ────────────────────────────────────────────────────────────
 const n = (v: number | null | undefined): number => Number(v ?? 0);
 
-/** margin% = (revenue − cost) / revenue × 100. null when revenue is 0 (a
- *  percentage off a zero base is a lie, not a 0%). */
 export function marginPct(revenueSen: number | null | undefined, costSen: number | null | undefined): number | null {
   const rev = n(revenueSen);
   if (rev === 0) return null;
@@ -170,15 +135,13 @@ export function belowDeposit(o: {
   return n(o.balanceSen) > 0 && n(o.paidSen) <= n(o.depositSen);
 }
 
-// ── stage=so row ─────────────────────────────────────────────────────────────
 export interface FairSoInputs {
-  // header money
-  local_total_sen: number | null;               // amount = product + service
+  local_total_sen: number | null;
   mattress_sofa_sen: number | null;
   bedframe_sen: number | null;
   accessories_sen: number | null;
   others_sen: number | null;
-  service_sen: number | null;                    // service revenue
+  service_sen: number | null;
   mattress_sofa_cost_sen: number | null;
   bedframe_cost_sen: number | null;
   accessories_cost_sen: number | null;
@@ -189,9 +152,9 @@ export interface FairSoInputs {
 }
 
 export interface FairSoMoney {
-  amount_sen: number;          // total = product + service
-  selling_sen: number;         // PRODUCT only (mattress_sofa+bedframe+accessories+others), EXCLUDING service
-  service_rev_sen: number;     // service revenue
+  amount_sen: number;
+  selling_sen: number;
+  service_rev_sen: number;
   cost_by_category: {
     mattress_sofa_cost_sen: number;
     bedframe_cost_sen: number;
@@ -199,7 +162,7 @@ export interface FairSoMoney {
     others_cost_sen: number;
     service_cost_sen: number;
   };
-  total_so_cost_sen: number;   // total_cost_sen
+  total_so_cost_sen: number;
   margin_pct: number | null;
 }
 
@@ -238,13 +201,10 @@ export function fairBalanceSen(amountSen: number | null | undefined, paidSen: nu
   return signedBalanceSen(amountSen, paidSen);
 }
 
-/** Assemble the money half of a stage=so row from the SO header columns. */
 export function fairSoMoney(h: FairSoInputs): FairSoMoney {
   const selling =
     n(h.mattress_sofa_sen) + n(h.bedframe_sen) + n(h.accessories_sen) + n(h.others_sen);
   const serviceRev = n(h.service_sen);
-  // amount = product + service. Prefer the persisted order total; fall back to
-  // the reconstructed sum when local_total_sen is 0/absent.
   const amount = n(h.local_total_sen) || selling + serviceRev;
   const totalCost = n(h.total_cost_sen);
   return {
@@ -263,14 +223,10 @@ export function fairSoMoney(h: FairSoInputs): FairSoMoney {
   };
 }
 
-// ── stage=do cost comparison ─────────────────────────────────────────────────
 export type DoCostLine = {
   qty: number | null;
   unit_cost_sen: number | null;
-  ship_cost_sen: number | null;   // frozen ship-time FIFO (mig 0143); NULL on legacy DOs
-  /** The line's category. SERVICE lines (delivery fee, installation) are not
-   *  stock and never carry a frozen cost, so they must not decide the LEGACY
-   *  verdict — see the note on `is_legacy`. Absent/unknown counts as stock. */
+  ship_cost_sen: number | null;
   item_group?: string | null;
 };
 
@@ -312,10 +268,8 @@ export function doCostTotal(lines: readonly DoCostLine[]): {
   return { total_do_cost_sen: total, qty, is_legacy: legacy, has_zero_frozen: zeroFrozen };
 }
 
-// ── stage=invoice cost progression ───────────────────────────────────────────
 export type SiCostLine = { qty: number | null; unit_cost_sen: number | null; line_cost_sen: number | null };
 
-/** landed (SI) cost = Σ line_cost_sen (fall back unit×qty) over the SI lines. */
 export function siCostTotal(lines: readonly SiCostLine[]): number {
   let total = 0;
   for (const l of lines) {
@@ -324,7 +278,6 @@ export function siCostTotal(lines: readonly SiCostLine[]): number {
   return total;
 }
 
-// ── Summaries (per-stage KPI header cards) ───────────────────────────────────
 export interface FairSoSummary {
   orders: number;
   total_amount_sen: number;
@@ -379,7 +332,7 @@ export interface FairDoSummary {
   deliveries: number;
   total_so_cost_sen: number;
   total_do_cost_sen: number;
-  cost_delta_sen: number;   // do − so (positive = cost grew at delivery)
+  cost_delta_sen: number;
   legacy_count: number;
 }
 
@@ -401,8 +354,8 @@ export interface FairInvoiceSummary {
   total_invoiced_sen: number;
   total_so_cost_sen: number;
   total_do_cost_sen: number;
-  total_si_cost_sen: number;   // landed
-  margin_pct: number | null;     // invoiced vs landed
+  total_si_cost_sen: number;
+  margin_pct: number | null;
 }
 
 export function summarizeInvoice(
@@ -418,15 +371,6 @@ export function summarizeInvoice(
   s.margin_pct = marginPct(s.total_invoiced_sen, s.total_si_cost_sen);
   return s;
 }
-
-// ── stage=pnl — the exhibition P&L ───────────────────────────────────────────
-//
-// Per fair (one PROJECT): revenue = confirmed-SO amount; COGS = the three-way
-// fulfillment cost per order (the most-progressed booked stage wins — landed SI
-// cost if invoiced, else DO ship-time cost if delivered, else the SO category
-// cost); overhead = the project_cost_rates card applied to the fair's revenue.
-// net_profit = revenue − COGS − overhead. Nothing here reads the DB — the route
-// fetches, these functions decide.
 
 /** The per-brand cost-rate card (project_cost_rates, mig 063). Percentages are
  *  plain integers (14 == 14%). `boost_min_sales` is a RINGGIT threshold — the
@@ -444,7 +388,7 @@ export interface FairOverheads {
   transport_sen: number;
   merchandise_sen: number;
   commission_sen: number;
-  commission_pct: number;       // the % actually applied (normal or boost)
+  commission_pct: number;
   commission_is_boost: boolean;
   total_overhead_sen: number;
 }
@@ -453,17 +397,6 @@ export function emptyOverheads(): FairOverheads {
   return { transport_sen: 0, merchandise_sen: 0, commission_sen: 0, commission_pct: 0, commission_is_boost: false, total_overhead_sen: 0 };
 }
 
-/**
- * Apply the per-brand rate card to a fair's revenue. MIRRORS the formula in
- * services/projectCostRates.ts (transport / merchandise / commission = % of
- * sales, and commission jumps to the boost rate only when the GP% gate AND the
- * sales gate both pass) — but operates in SEN on the fair's own confirmed-SO
- * revenue rather than on the project_finance_lines ledger. The single source of
- * the RULE is the rate row; the two callers apply it in different units.
- *
- * `cogsSen` is the fair's fulfillment cost, used only for the GP gate. A null
- * rate (no card for the brand) or non-positive revenue yields all-zero overhead.
- */
 export function computeFairOverheads(input: { revenueSen: number; cogsSen: number; rate: FairCostRate | null }): FairOverheads {
   const rev = n(input.revenueSen);
   const rate = input.rate;
@@ -471,7 +404,6 @@ export function computeFairOverheads(input: { revenueSen: number; cogsSen: numbe
 
   const cogs = n(input.cogsSen);
   const gpPct = ((rev - cogs) / rev) * 100;
-  // boost_min_sales is a whole-ringgit threshold; compare it to revenue in RM.
   const revenueRm = rev / 100;
   const gpGate = rate.boost_min_gp_pct == null || gpPct >= Number(rate.boost_min_gp_pct);
   const salesGate = rate.boost_min_sales == null || revenueRm >= Number(rate.boost_min_sales);
@@ -494,16 +426,16 @@ export function computeFairOverheads(input: { revenueSen: number; cogsSen: numbe
 export type PnlCostStage = 'so' | 'do' | 'invoice';
 
 export interface FairPnlLineInput {
-  amount_sen: number | null;       // revenue = product + service
-  so_cost_sen: number | null;      // SO category cost (header total_cost)
-  do_cost_sen: number | null;      // Σ linked DO cost, or null when no DO exists
-  si_cost_sen: number | null;      // Σ linked SI cost, or null when no SI exists
+  amount_sen: number | null;
+  so_cost_sen: number | null;
+  do_cost_sen: number | null;
+  si_cost_sen: number | null;
 }
 
 export interface FairPnlLineCost {
   effective_cost_sen: number;
-  effective_cost_stage: PnlCostStage;   // which arm the COGS came from
-  gross_profit_sen: number;           // revenue − effective cost
+  effective_cost_stage: PnlCostStage;
+  gross_profit_sen: number;
   margin_pct: number | null;
 }
 
@@ -540,24 +472,22 @@ export interface FairPnlSummaryRow {
 
 export interface FairPnlSummary {
   orders: number;
-  delivered_orders: number;    // orders that have at least one DO
-  invoiced_orders: number;     // orders that have at least one SI
+  delivered_orders: number;
+  invoiced_orders: number;
   total_revenue_sen: number;
   total_product_rev_sen: number;
   total_service_rev_sen: number;
   total_so_cost_sen: number;
-  total_do_cost_sen: number;         // Σ over orders that have a DO
-  total_si_cost_sen: number;         // Σ over orders that have an SI
-  total_cogs_sen: number;            // Σ effective (most-progressed) cost
-  gross_profit_sen: number;          // revenue − COGS
+  total_do_cost_sen: number;
+  total_si_cost_sen: number;
+  total_cogs_sen: number;
+  gross_profit_sen: number;
   gross_margin_pct: number | null;
   overheads: FairOverheads;
-  net_profit_sen: number;            // gross − overhead
+  net_profit_sen: number;
   net_margin_pct: number | null;
 }
 
-/** Fold the per-order P&L rows into fair totals, then subtract the rate-card
- *  overhead (computed on the fair's own revenue + COGS) to reach net profit. */
 export function summarizeFairPnl(rows: readonly FairPnlSummaryRow[], rate: FairCostRate | null): FairPnlSummary {
   const s: FairPnlSummary = {
     orders: rows.length,
@@ -593,24 +523,17 @@ export function summarizeFairPnl(rows: readonly FairPnlSummaryRow[], rate: FairC
   return s;
 }
 
-// ── Filter helpers ───────────────────────────────────────────────────────────
 export interface FairFilters {
-  venue?: string | null;        // venue TEXT (venue_id is a dead scm.venues FK)
-  state?: string | null;        // customer_state
-  project?: number | null;      // project_id (int)
+  venue?: string | null;
+  state?: string | null;
+  project?: number | null;
   branding?: string | null;
-  salesperson?: string | null;  // salesperson_id (uuid)
-  dateFrom?: string | null;     // YYYY-MM-DD (inclusive)
-  dateTo?: string | null;       // YYYY-MM-DD (inclusive)
-  month?: string | null;        // YYYY-MM
+  salesperson?: string | null;
+  dateFrom?: string | null;
+  dateTo?: string | null;
+  month?: string | null;
 }
 
-/**
- * Collapse `month` + `date_from`/`date_to` into one inclusive [from,to] window
- * on so_date. `month=YYYY-MM` expands to that calendar month; when it is
- * combined with an explicit from/to the two are AND-ed (the tighter bound wins
- * on each side). Returns nulls when unconstrained.
- */
 export function resolveDateWindow(f: Pick<FairFilters, 'month' | 'dateFrom' | 'dateTo'>): { from: string | null; to: string | null } {
   let from = f.dateFrom && f.dateFrom.trim() ? f.dateFrom.trim() : null;
   let to = f.dateTo && f.dateTo.trim() ? f.dateTo.trim() : null;
@@ -618,7 +541,6 @@ export function resolveDateWindow(f: Pick<FairFilters, 'month' | 'dateFrom' | 'd
   if (/^\d{4}-\d{2}$/.test(m)) {
     const [y, mo] = m.split('-').map(Number);
     const first = `${m}-01`;
-    // last day of month: day 0 of next month
     const lastDate = new Date(Date.UTC(y, mo, 0));
     const last = `${m}-${String(lastDate.getUTCDate()).padStart(2, '0')}`;
     from = from && from > first ? from : first;

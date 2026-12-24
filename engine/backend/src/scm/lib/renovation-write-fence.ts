@@ -17,15 +17,11 @@ const PASS_THROUGH = [
   /^photos(\/.*)?$/,
 ];
 
-/** A header PATCH that only names the customer (the same customer filed under two codes, merged into one; chew, 17 Nov
-    2026), or changes the customer's details, address or dates from Edit SO (owner, 24 Nov 2026: shared with the project
-    both ways, like any SO): it touches neither the lines nor the money, so a renovation contract takes it. */
 const CUSTOMER_FIELDS = new Set([
   'debtorCode', 'debtorName', 'phone', 'email', 'salespersonId', 'salesLocation',
   'address1', 'address2', 'city', 'postcode', 'customerState',
   'processingDate', 'customerDeliveryDate',
 ]);
-/** The order's version rides along with every header save (the stale-screen guard), so it is allowed beside them. */
 const ALSO_ALLOWED = new Set(['version']);
 export function customerOnlyPatch(body: unknown): boolean {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return false;
@@ -33,7 +29,6 @@ export function customerOnlyPatch(body: unknown): boolean {
   return keys.some((k) => CUSTOMER_FIELDS.has(k)) && keys.every((k) => CUSTOMER_FIELDS.has(k) || ALSO_ALLOWED.has(k));
 }
 
-/** `rest` is the path after /:docNo/ (empty for /:docNo itself). */
 export function renovationFenceApplies(method: string, rest: string): boolean {
   if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return false;
   return !PASS_THROUGH.some((re) => re.test(rest));
@@ -42,7 +37,6 @@ export function renovationFenceApplies(method: string, rest: string): boolean {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the router's own Context type
 type KindLookup = (c: Context<any>, docNo: string) => Promise<{ kind: string | null; error: boolean }>;
 
-/** Middleware for the /mfg-sales-orders router. `lookup` reads so_kind. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- mounted on routers with their own Env/Variables
 export function renovationSoWriteFence(
   lookup: KindLookup,

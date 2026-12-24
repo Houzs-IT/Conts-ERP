@@ -1,14 +1,3 @@
-/* Owner 2026-09-28, HC-PO-010114: 「系统找不到 GRN - 但是现实已经received stock …
-   现在我要做 purchase return - 需要 GRN convert」.
-
-   Both units WERE received — on HC-GRN-2609-098 and HC-GRN-2609-155, two
-   receipts HEADED at a different purchase order (one group, one lorry, several
-   suppliers' orders on one receipt — deliberate, confirmed by the owner). The
-   old pool matched `grns.purchase_order_id` only, so the return screen offered
-   nothing to return.
-
-   Each case below is one way that read could be wrong again. */
-
 import { describe, expect, it } from 'vitest';
 import { buildReturnablePool, type GrnLineRow } from './returnable-grn-lines';
 

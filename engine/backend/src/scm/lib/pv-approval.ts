@@ -49,9 +49,6 @@ const notDraft = (pv: PvApprovalShape): Verdict | null => {
   return null;
 };
 
-/** May this voucher be edited (PATCH)? Draft, Prepared AND Checked say yes: the owner kept Prepared editable, and
-    Checked too (chew, 2 Dec 2026: 在checked 的时候还能改). It stays checked; the approver approves it as it now
-    reads, and the audit trail keeps what changed. Approval is what locks it. */
 export function pvCanEdit(pv: PvApprovalShape): Verdict {
   const dead = notDraft(pv);
   if (dead) return dead;
@@ -64,7 +61,6 @@ export function pvCanEdit(pv: PvApprovalShape): Verdict {
   return { ok: true };
 }
 
-/** May it be prepared (declared ready, into the checker's queue)? */
 export function pvCanPrepare(pv: PvApprovalShape): Verdict {
   const dead = notDraft(pv);
   if (dead) return dead;
@@ -74,7 +70,6 @@ export function pvCanPrepare(pv: PvApprovalShape): Verdict {
   return { ok: true };
 }
 
-/** May it be checked (the first yes)? Only a prepared, unchecked voucher. */
 export function pvCanCheck(pv: PvApprovalShape): Verdict {
   const dead = notDraft(pv);
   if (dead) return dead;
@@ -105,7 +100,6 @@ export function pvCanApprove(pv: PvApprovalShape): Verdict {
   return { ok: true };
 }
 
-/** May it be rejected back to Draft? At either checking layer. */
 export function pvCanReject(pv: PvApprovalShape): Verdict {
   const dead = notDraft(pv);
   if (dead) return dead;
@@ -115,8 +109,6 @@ export function pvCanReject(pv: PvApprovalShape): Verdict {
   return { ok: true };
 }
 
-/** May the preparer pull it back themselves? Only before the first yes —
-    after checked it is the checkers' document; ask for a reject instead. */
 export function pvCanWithdraw(pv: PvApprovalShape): Verdict {
   const dead = notDraft(pv);
   if (dead) return dead;

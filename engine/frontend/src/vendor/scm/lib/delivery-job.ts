@@ -1,7 +1,3 @@
-/* One delivery-run job, as both the phone run-sheet and the desktop job panel
-   see it: its /delivery-jobs address, its label, and what the crew / office is
-   shown for it by job type. Shared so the two screens cannot drift. */
-
 export type JobRef = { sourceType: "dp" | "project" | "assr"; sourceId: string; leg: string };
 
 type JobRow = {
@@ -12,7 +8,6 @@ type JobRow = {
   job_kind?: string | null;
 };
 
-/** The /delivery-jobs address of a board row, or null for a sales-order row. */
 export function jobRefOf(o: JobRow): JobRef | null {
   if (o.row_type === "dp" && o.so_doc_no.startsWith("DP:") && o.dp_job_type)
     return { sourceType: "dp", sourceId: o.so_doc_no.slice(3), leg: o.dp_job_type };
@@ -27,7 +22,6 @@ export function jobRefOf(o: JobRow): JobRef | null {
 
 export const jobKey = (r: JobRef) => `${r.sourceType}:${r.sourceId}:${r.leg}`;
 
-/** "Setup · PRJ-CODE" style card subtitle for a non-DO stop (null for an SO row). */
 export function jobLabelOf(o: JobRow & { ref?: string | null; dp_no?: string | null }): string | null {
   const r = jobRefOf(o);
   if (!r) return null;
@@ -55,7 +49,6 @@ export const str = (v: unknown): string | null => (v == null || v === "" ? null 
 export const hm = (iso: string | null | undefined) =>
   iso ? new Date(iso).toLocaleString("en-GB", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" }) : null;
 
-/* What the crew needs to see, by job type (owner, 2026-10-08). */
 export function detailRows(c: JobCtx): Array<[string, string | null]> {
   const common: Array<[string, string | null]> = [
     ["Address", str(c.address)], ["State", str(c.state)],

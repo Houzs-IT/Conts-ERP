@@ -1,23 +1,3 @@
-// ----------------------------------------------------------------------------
-// ScanGrnModal — "Scan Delivery Order" on the Goods Receipt list.
-//
-// The GR twin of ScanOrderModal: photo a supplier DELIVERY ORDER, we read it in
-// the background and CONVERT the matching open PO line(s) into a DRAFT goods
-// receipt (never a standalone GRN). EVERY scan is a background job on the same
-// scan_jobs pipeline (document_type='GR'):
-//   1. Operator drops / snaps the delivery-order photo(s) (one or more pages;
-//      jpeg/png/webp/PDF).
-//   2. POST /scan-gr/enqueue uploads them, queues a server job, returns 202
-//      {job_id}. The await is the upload only — seconds, not the OCR.
-//   3. The Worker reads the DO, matches its lines to our open PO lines and mints
-//      a DRAFT GRN. If it cannot confidently match a PO, NOTHING is created and
-//      the job lands NEEDS-REVIEW with a note — the operator receives from the
-//      PO by hand. The operator can close this window once the upload lands.
-//
-// A scan NEVER posts stock: the DRAFT is reviewed + posted from the GRN list.
-// Reuses the shared scan-jobs helpers + authedFetch + the SO modal's styling.
-// ----------------------------------------------------------------------------
-
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
@@ -68,8 +48,6 @@ export function ScanGrnModal({ onClose }: { onClose: () => void }) {
     setFiles((cur) => cur.filter((_, k) => k !== index));
   };
 
-  /* Results — poll GET /scan-gr/jobs (company-scoped, GR-only) and show only the
-     jobs this session enqueued. Every 4s while any is queued/running. */
   const { data: jobsData, refetch } = useQuery({
     queryKey: ['scan-grn-modal-jobs'],
     enabled: enqueuedJobIds.length > 0,
@@ -90,12 +68,8 @@ export function ScanGrnModal({ onClose }: { onClose: () => void }) {
       .filter((j): j is ScanJob => Boolean(j))
       .sort((a, b) => jobTs(a.createdAt) - jobTs(b.createdAt));
   }, [jobsData, enqueuedJobIds]);
-  // No queue on this server: the open modal runs each queued scan (scan-job-driver.ts).
   useScanJobDriver('/scan-gr', trackedJobs, () => void refetch());
 
-  // One /scan-gr/enqueue POST — every page of the delivery order under `file`
-  // (the repeated-`file` contract the backend + SO scanner share). Downscale
-  // first, same helper the SO scan uses; a PDF passes through untouched.
   const runScan = async () => {
     if (submitting || files.length === 0) return;
     setSubmitting(true);
@@ -106,7 +80,7 @@ export function ScanGrnModal({ onClose }: { onClose: () => void }) {
       const r = await authedFetch<EnqueueResp>('/scan-gr/enqueue', { method: 'POST', body: fd });
       if (r.job_id) {
         setEnqueuedJobIds((prev) => [...prev, r.job_id]);
-        setFiles([]); // ready for the next delivery order
+        setFiles([]);
       }
     } catch {
       setError('The delivery order could not be queued. Please try again.');
@@ -198,8 +172,6 @@ export function ScanGrnModal({ onClose }: { onClose: () => void }) {
                   const active = isActiveJob(j);
                   const done = j.status === 'done';
                   const failed = j.status === 'error';
-                  // A 'done' job with a linked GRN is a draft; 'done' with only a
-                  // note is NEEDS-REVIEW (no doc created — matcher couldn't map a PO).
                   const needsReview = done && !j.linkedDocNo;
                   const chipClass = done ? (needsReview ? styles.chipYellow : styles.chipTeal) : failed ? styles.chipYellow : styles.chipGrey;
                   const stalled = isStalledScanJob(j);

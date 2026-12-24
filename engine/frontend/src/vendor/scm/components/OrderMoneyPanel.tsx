@@ -45,7 +45,6 @@ const btn: React.CSSProperties = {
 const primary: React.CSSProperties = { ...btn, background: 'var(--c-ink, #221f20)', color: 'var(--c-paper, #fff)', borderColor: 'var(--c-ink, #221f20)' };
 const muted: React.CSSProperties = { color: 'var(--fg-muted)' };
 
-/** The figures line — pure, so a test reads it without the buttons. */
 export function moneySummary(m: OrderMoney): string {
   const parts = [`Paid ${fmtRm(m.bookedSen)}`];
   if (m.refundedSen > 0) parts.push(`Refunded ${fmtRm(m.refundedSen)}`);
@@ -54,7 +53,6 @@ export function moneySummary(m: OrderMoney): string {
   return parts.join(' · ');
 }
 
-/** What a live order must keep, and what may move — nothing for a cancelled one. */
 export function keepLine(m: OrderMoney): string | null {
   if (m.cancelled || m.keepSen <= 0) return null;
   return `Keeps ${fmtRm(m.keepSen)} (${Math.round(m.keepFraction * 100)}% of ${fmtRm(m.totalSen)}) · ${m.movableSen > 0 ? `${fmtRm(m.movableSen)} can move` : 'nothing can move'}`;
@@ -88,16 +86,10 @@ function RefundForm({ docNo, remainingSen, onDone }: { docNo: string; remainingS
   );
 }
 
-/** `onOpen` — the phone's screen router (docs/bugs/0933) opens the New SO
-    screen itself; the desktop navigates to the page. */
 type OpenNewOrder = (copyFrom: string, picks: ConvertPick[]) => void;
 
 export type ConvertRow = ConvertSource & { self?: boolean };
 
-/** Pick which orders to take money from, and how much of each (a live order
-    gives what is above its floor); the New SO page then opens on `copyFrom`
-    with one converted row per tick. Another order — any customer's — can be
-    added by number. */
 export function ConvertPicker({ rows: given, copyFrom, ticked: tickedAtFirst, onDone, onOpen }: {
   rows: ConvertRow[]; copyFrom: string; ticked: string[]; onDone: () => void; onOpen?: OpenNewOrder;
 }) {
@@ -149,8 +141,6 @@ export function ConvertPicker({ rows: given, copyFrom, ticked: tickedAtFirst, on
   );
 }
 
-/** The panel's convert: this order first, ticked, for what may move; the
-    customer's other orders beneath, unticked. */
 function ConvertForm({ money, others, onDone, onOpen }: { money: OrderMoney; others: ConvertSource[]; onDone: () => void; onOpen?: OpenNewOrder }) {
   const rows = useMemo<ConvertRow[]>(() => [
     { docNo: money.docNo, customer: money.customer.name, status: money.status, cancelledOn: null, remainingSen: money.remainingSen, bookedSen: money.bookedSen, movableSen: money.movableSen, keepSen: money.keepSen, self: true },
@@ -159,7 +149,6 @@ function ConvertForm({ money, others, onDone, onOpen }: { money: OrderMoney; oth
   return <ConvertPicker rows={rows} copyFrom={money.docNo} ticked={[money.docNo]} onDone={onDone} onOpen={onOpen} />;
 }
 
-/** One refund draft per order — the SO list's bar, several orders at once. */
 export function RefundPicker({ rows, onDone }: { rows: Array<{ docNo: string; customer: string | null; remainingSen: number }>; onDone: () => void }) {
   const [amounts, setAmounts] = useState<Record<string, number>>(() => Object.fromEntries(rows.map((r) => [r.docNo, r.remainingSen])));
   const [note, setNote] = useState('');

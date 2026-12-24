@@ -1,4 +1,3 @@
-/* A draft DO may exist before the goods do: the short-stock question waits for Confirm. */
 import { describe, expect, it } from 'vitest';
 import { shortStockStops } from './check-stock-availability';
 

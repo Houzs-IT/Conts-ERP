@@ -1,15 +1,3 @@
-// ---------------------------------------------------------------------------
-// grn-scan-extract — the GR (Goods Receipt) OCR: prompt, extraction shape,
-// defensive normaliser, the ONE Claude vision call, and the few-shot loader.
-//
-// The source document is a supplier DELIVERY ORDER (the DIGLANT samples are
-// computer-generated, clean text): a header (supplier, P.O. No, D.O. No, date)
-// and a line table (Item Code / Article No / Barcode, Description, Quantity).
-// This is the DO twin of scan-so.ts's slip prompt; the transport primitives are
-// shared from scan-ocr.ts, only the prompt + shape differ. See
-// tasks/PLAN-ocr-scan-gr-pi.md and docs/modules/scan-to-gr.md.
-// ---------------------------------------------------------------------------
-
 import type { SupabaseClient as SupabaseClientGeneric } from '@supabase/supabase-js';
 import {
   CLAUDE_MODEL,
@@ -22,7 +10,6 @@ import {
 type SupabaseClient = SupabaseClientGeneric<any, any, any>;
 
 export type GrnExtractedLine = {
-  // The supplier's printed item code / Article No.
   itemCode: string | null;
   barcode: string | null;
   description: string | null;
@@ -31,11 +18,8 @@ export type GrnExtractedLine = {
 
 export type GrnExtracted = {
   supplierName: string | null;
-  // The supplier-printed P.O. No (e.g. "PO-010070") — their reference, matched
-  // best-effort against our po_number, else item-matched (see grn-scan-match).
   poNo: string | null;
   doNo: string | null;
-  // ISO yyyy-mm-dd when the DO date parses cleanly, else null.
   deliveryDate: string | null;
   lines: GrnExtractedLine[];
 };
@@ -77,9 +61,6 @@ RULES:
 - Ignore sub-total / total / remarks / signature rows — only real product lines go in "lines".
 - Never invent a P.O. No, D.O. No or code you cannot read; use null.`;
 
-// Defensive coercion — the model occasionally omits a field or returns the
-// wrong primitive. Coerce into the GrnExtracted shape so downstream code never
-// sees undefined where it expects an array/number.
 export function normalizeGrnExtract(raw: unknown): GrnExtracted {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const str = (v: unknown): string | null => {
@@ -118,10 +99,6 @@ export function normalizeGrnExtract(raw: unknown): GrnExtracted {
   };
 }
 
-// ONE Claude vision call for a delivery order. Mirrors callClaudeSlipExtract's
-// transport (shared anthropicFetchWithRetry, 110s abort, temperature 0), with
-// the GR prompt and no catalog prefix. `fewShotText` (optional) is injected
-// after the system prompt as prior accepted extractions.
 export async function callClaudeGrExtract(
   apiKey: string,
   fileBlocks: ContentBlock[],
@@ -146,8 +123,6 @@ export async function callClaudeGrExtract(
       body: JSON.stringify({
         model: CLAUDE_MODEL,
         max_tokens: 8192,
-        // temperature=0 — deterministic OCR so a wrong read is a reproducible
-        // bug, not a flaky lottery (same rule as the SO scanner).
         temperature: 0,
         messages: [
           {
@@ -203,10 +178,6 @@ export async function callClaudeGrExtract(
   return { parsed, errorMsg, timedOut, claudeText, cacheHit };
 }
 
-// Few-shot pool for GR: the latest operator-reviewed delivery-order extractions
-// (so_scan_samples.document_type='GR', status ACCEPTED/CONFIRMED). Best-effort:
-// any query error or a missing table just yields '' (no examples). Kept small
-// so the injected prompt stays cheap.
 export async function loadGrnFewShot(svc: SupabaseClient): Promise<string> {
   try {
     const { data, error } = await svc

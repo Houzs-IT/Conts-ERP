@@ -6,12 +6,6 @@ import {
   LOCATION_REQUIRED_COMPANY_CODES,
 } from './so-location-gate';
 
-/* ═══════════════════════════════════════════════════════════════════════════
-   Owner 2026-08-13, after HC-SO-2608-002 came back from AutoCount "refused,
-   nothing sent (MissingLocationError)": "Company 1 (Houzs Century) 开单必须有
-   State。Company 2 (2990) 不需要。其他公司也不必填。"
-   ═══════════════════════════════════════════════════════════════════════════ */
-
 const facts = (o: Partial<Parameters<typeof soLocationProblem>[0]> = {}) => ({
   companyCode: 'HOUZS',
   salesLocation: null,
@@ -83,8 +77,6 @@ describe('company 2 — untouched', () => {
       .toBeNull();
   });
 });
-
-/* ── the DRAFT -> live wrapper ───────────────────────────────────────────── */
 
 type Row = { doc_no: string; sales_location: string | null; customer_state: string | null };
 const makeSb = (rows: Row[], reads: { n: number }) => ({

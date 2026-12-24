@@ -1,9 +1,3 @@
-/* A Works or Built-in line ships from On-site, and on-site stock is put there by the receipt its delivery raises from the
-   line's own PO or production order (on-site flow). A line with neither has nothing to receive, so its delivery took
-   stock that never came: On-site went 0 -> -1 (click sweep 2, G4). Such a line is reported short, like a bound line with
-   no PO elsewhere, so the operator is asked before it ships. */
-
-/** PURE. The on-site unit-bound lines with no live PO or production order line and not enough on hand where they ship. */
 export function onSiteLinesWithNothingComing<T extends { soItemId: string | null; itemCode: string; qty: number; warehouseId: string }>(
   lines: readonly T[],
   unitBound: ReadonlySet<string>,

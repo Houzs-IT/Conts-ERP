@@ -1,12 +1,3 @@
-// The money panel on a cancelled Sales Order (owner 2026-09-15; docs/bugs/0931):
-// paid · refunded · moved · remaining, and the two exits side by side.
-//
-// Pinned: nothing for a live order; the figures and the two buttons for a
-// cancelled one with money left; Refund raises the voucher draft with the
-// amount and the note; Convert lists this order (ticked) and the customer's
-// other cancelled orders (unticked), each for what is left, and opens the New
-// SO page with the customer copied and one converted row per tick; a
-// spent order shows why the buttons are gone.
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
@@ -67,8 +58,6 @@ describe('OrderMoneyPanel', () => {
     expect(failed.container.firstChild).toBeNull();
   });
 
-  /* A LIVE order (owner 2026-09-16): the panel shows what it keeps and what
-     may move; Convert offers only that much, Refund the whole remaining. */
   it('a live order with money: the floor it keeps, Convert capped at what may move, Refund without a floor', () => {
     useOrderMoney.mockReturnValue({ data: { money: money({ cancelled: false, status: 'CONFIRMED', totalSen: 150_000, bookedSen: 100_000, remainingSen: 100_000, keepFraction: 0.5, keepSen: 75_000, movableSen: 25_000 }), others: [] }, isError: false });
     render(wrap(<OrderMoneyPanel docNo={OLD} />));
@@ -123,7 +112,6 @@ describe('OrderMoneyPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Convert' }));
     expect((screen.getByLabelText(`Take from ${OLD}`) as HTMLInputElement).checked).toBe(true);
     expect((screen.getByLabelText('Take from 2990-SO-2607-024') as HTMLInputElement).checked).toBe(false);
-    /* Part of this order, all of the other. */
     const mine = screen.getByLabelText(`Amount from ${OLD}`) as HTMLInputElement;
     fireEvent.change(mine, { target: { value: '400.00' } });
     fireEvent.blur(mine);
@@ -144,7 +132,6 @@ describe('OrderMoneyPanel', () => {
   });
 
   it("another cancelled order by number — any customer's — joins the list ticked for what is left; a refused one says why", async () => {
-    /* The number is read through the transport: the order's own money answer. */
     fetchMock.mockImplementation(async (path: string) => {
       if (path === '/mfg-sales-orders/2990-SO-2608-028/money') return { money: money({ docNo: '2990-SO-2608-028', customer: { name: 'Larding Chen', phone: '0999', customerId: 'cust-2', debtorCode: null }, bookedSen: 143_300, remainingSen: 143_300, movableSen: 143_300 }), others: [] };
       if (path === '/mfg-sales-orders/2990-SO-2609-001/money') return { money: money({ docNo: '2990-SO-2609-001', cancelled: false, status: 'CONFIRMED', totalSen: 150_000, keepFraction: 0.5, keepSen: 75_000, bookedSen: 75_000, remainingSen: 75_000, movableSen: 0 }), others: [] };
@@ -159,7 +146,6 @@ describe('OrderMoneyPanel', () => {
     expect((screen.getByLabelText('Take from 2990-SO-2608-028') as HTMLInputElement).checked).toBe(true);
     expect(screen.getByText('Larding Chen')).toBeTruthy();
     expect(screen.getByTestId('convert-param').textContent).toBe(OLD + ':70000,2990-SO-2608-028:143300');
-    /* Enter adds too; a live order at its floor is refused with why, and stays out. */
     fireEvent.change(screen.getByLabelText('Another cancelled order'), { target: { value: '2990-SO-2609-001' } });
     fireEvent.keyDown(screen.getByLabelText('Another cancelled order'), { key: 'Enter' });
     await waitFor(() => expect(screen.getByText('2990-SO-2609-001 keeps RM 750.00 (50% of RM 1,500.00) while it stands — nothing can move.')).toBeTruthy());

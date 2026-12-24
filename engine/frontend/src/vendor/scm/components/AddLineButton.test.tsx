@@ -1,9 +1,3 @@
-// The shared add-line chrome (Option A, owner 2026-09-18): one label, one
-// button, one keyboard shortcut. These pin the contract every migrated form
-// relies on — the visible name is the canonical ADD_LINE_LABEL, both visual
-// variants fire onClick, disabled blocks it, and Insert (only Insert, unmodified)
-// adds a line.
-
 import { fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { describe, expect, test, vi } from 'vitest';

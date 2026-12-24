@@ -1,20 +1,8 @@
-/**
- * PcVariantEditor — the consignment family's variant editor now renders the ONE
- * shared SpecialOrders block (owner 2026-07-20 unification). These pin the
- * consignment-specific wiring: the SpecialOrders patch is fanned out onto the
- * line's variant bag through the per-key `onChange`, writing the canonical
- * `variants.specials` ARRAY (never the legacy singular key), showing the human
- * label, and — on a parent-linked line — carrying the parent's special order
- * read-only until Override.
- */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { MaintenanceConfig } from '../lib/mfg-products-queries';
 
-// Mock the two react-query hooks PcVariantEditor calls at runtime. The addon is
-// defined INSIDE the factory (vi.mock is hoisted above the imports, so it can't
-// close over a top-level const).
 vi.mock('../lib/mfg-products-queries', () => {
   const HB = {
     id: 'HB_FULL', code: 'HB_FULL', label: 'HB Fully Cover', soDescription: 'HB Fully Cover',
@@ -28,8 +16,6 @@ vi.mock('../lib/mfg-products-queries', () => {
 
 import { PcVariantEditor } from './PcVariantEditor';
 
-// Minimal maintenance config — the bedframe branch only reads the (empty) option
-// pools; the specials pool comes from the mocked useSpecialAddons.
 const MAINT = { gaps: [], divanHeights: [], legHeights: [], sofaSizes: [], sofaLegHeights: [] } as unknown as MaintenanceConfig;
 
 afterEach(cleanup);

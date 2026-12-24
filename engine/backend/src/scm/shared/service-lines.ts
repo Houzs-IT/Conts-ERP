@@ -27,24 +27,15 @@ import {
   svcLiftCarryTierName,
 } from './service-sku';
 
-/** One SERVICE line to append to a Sales Order. */
 export interface ServiceLineSpec {
   itemCode:     string;
   description:  string;
-  /** Dynamic per-order detail (cross-order source SO, lift floors×items math).
-   *  Lands in mfg_sales_order_lines.remark — Loo 2026-06-10: the description
-   *  stays the stable SKU wording; order-specific context belongs in the
-   *  Remark column (and prints as its own "Remark:" note line). */
   remark?:      string | null;
   qty:          number;
-  /** SEN per unit. */
   unitPriceSen: number;
-  /** qty × unitPriceSen — convenience for callers summing the batch. */
   totalSen:     number;
 }
 
-/** POS handoff addon selection (mirrors the legacy submitOrder shape —
- *  Handover.tsx form.addons, filtered to selected entries). */
 export interface AddonSelectionInput {
   id:           string;
   qty?:         number;
@@ -52,19 +43,13 @@ export interface AddonSelectionInput {
   itemsCount?:  number;
 }
 
-/** The addons-table row fields the builder needs (whole-MYR prices). */
 export interface AddonRowInput {
   id:            string;
   kind:          'qty' | 'floors_items' | 'flat' | string;
-  /** Whole MYR. */
   price:         number;
-  /** Whole MYR per floor·item (lift). */
   perFloorItem?: number | null;
   label?:        string | null;
   enabled?:      boolean | null;
-  /** Migration 0160 — per-add-on SERVICE SKU. Wins over the legacy
-   *  ADDON_ID_TO_SERVICE_SKU map; NULL/blank falls through to it, then to
-   *  the generic SVC-ADDON. */
   serviceSku?:   string | null;
 }
 
@@ -80,16 +65,10 @@ export const ADDON_ID_TO_SERVICE_SKU: Record<string, string> = {
   'lift':             SVC_LIFT_CARRY,
 };
 
-/* Sanity ceilings — a crafted payload must not be able to overflow
-   qty × unitPriceSen into precision-loss territory. Generous vs reality
-   (no Malaysian walk-up exceeds 50 floors; no order carries 99 pieces). */
 export const MAX_LIFT_FLOORS = 50;
 export const MAX_LIFT_ITEMS = 99;
 export const MAX_ADDON_QTY = 99;
 
-/** Lift pricing rule (matches the shared addonPrice / POS computeAddonTotal):
- *  the first 2 floors are free — chargeable units = max(0, floors − 2) × items.
- *  Inputs are clamped to the sanity ceilings above. */
 export const liftChargeableUnits = (floorsCount: number, itemsCount: number): number =>
   Math.max(0, Math.min(MAX_LIFT_FLOORS, Math.floor(floorsCount)) - 2) *
   Math.max(0, Math.min(MAX_LIFT_ITEMS, Math.floor(itemsCount)));
@@ -188,8 +167,6 @@ export function deliveryFeeStateKey(
   return out;
 }
 
-/** The SVC-DELIVERY* codes `scm.rebuild_mfg_so_delivery_lines` reads, writes and
- *  deletes — its `live` CTE and its DELETE both name exactly these three. */
 export const REBUILT_DELIVERY_FEE_CODES: ReadonlySet<string> = new Set([
   SVC_DELIVERY, SVC_DELIVERY_CROSS, SVC_DELIVERY_ADD,
 ]);
@@ -253,10 +230,8 @@ export function computeAddonServiceLines(
     if (seen.has(sel.id)) continue;
     seen.add(sel.id);
     const row = rowById.get(sel.id);
-    if (!row) continue;                       // unknown to the addons catalog
-    if (row.enabled === false) continue;      // operator disabled it since
-    // Per-row SERVICE SKU first (0160), legacy hardcoded map next, generic
-    // SVC-ADDON otherwise (0157).
+    if (!row) continue;
+    if (row.enabled === false) continue;
     const itemCode =
       (row.serviceSku ?? '').trim() || ADDON_ID_TO_SERVICE_SKU[sel.id] || SVC_ADDON;
     const label = (row.label ?? '').trim() || sel.id;
@@ -266,9 +241,6 @@ export function computeAddonServiceLines(
       const rateSen = Math.round(Number(row.perFloorItem ?? 0) * 100);
       const remark = `${floors} ${floors === 1 ? 'floor' : 'floors'} × ${items} ${items === 1 ? 'item' : 'items'} (first 2 floors free)`;
       if (itemCode === SVC_LIFT_CARRY && floors >= 1 && floors <= MAX_LIFT_TIER_FLOOR) {
-        // Per-floor tier SKU (Loo 2026-06-10). qty = pieces carried; the
-        // floor is the SKU. Floors 1–2 book at RM0 on purpose — the free
-        // band must SHOW on the SO, not vanish.
         if (items <= 0 || rateSen <= 0) continue;
         const unitSen = Math.max(0, floors - 2) * rateSen;
         lines.push({
@@ -281,9 +253,6 @@ export function computeAddonServiceLines(
         });
         continue;
       }
-      // Legacy decomposition — floors above the tier ceiling, or a custom
-      // floors_items addon with its own serviceSku (whose tier SKUs don't
-      // exist in the catalog; minting one here would 409 the order).
       const units = liftChargeableUnits(floors, items);
       if (units <= 0 || rateSen <= 0) continue;
       lines.push({
@@ -295,8 +264,6 @@ export function computeAddonServiceLines(
         totalSen: units * rateSen,
       });
     } else {
-      // 'qty' (and a defensive 'flat' fallback: qty=1). Clamped to the
-      // sanity ceiling so qty × unitPriceSen can't blow up.
       const qty = row.kind === 'qty' ? Math.min(MAX_ADDON_QTY, Math.max(1, Math.floor(sel.qty ?? 1))) : 1;
       const unitSen = Math.round(Number(row.price ?? 0) * 100);
       if (unitSen <= 0) continue;

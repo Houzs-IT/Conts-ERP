@@ -1,24 +1,3 @@
-// ----------------------------------------------------------------------------
-// Purchase Consignment Order query hooks — a faithful clone of the Purchase
-// Order hooks in suppliers-queries.ts, repointed at the parallel backend route
-// mounted at `/purchase-consignment-orders` (which mirrors `/mfg-purchase-orders`
-// 1:1: same create body, same detail shape, same line item endpoints).
-//
-// Numbering on the backend is `PCO-…`. The request/response types are kept
-// identical to the PO hooks so the cloned PurchaseConsignmentOrderNew /
-// PurchaseConsignmentOrderDetail / PurchaseConsignmentOrders pages can render
-// exactly like the PO ones with only the endpoint + query key swapped.
-//
-// Query key namespace: ['pc-order'] (+ '-detail') so purchase-consignment cache
-// invalidation never collides with the PO cache.
-//
-// ── HOUZS VENDOR NOTES ──────────────────────────────────────────────────────
-//   - All reads/writes route through the vendored authedFetch (→ /api/scm/...),
-//     NOT 2990's supabase REST. The supabase import is dropped (it was unused by
-//     these hooks anyway — every call already went through authedFetch).
-//   - Shared PO row/body types are reused from the vendored suppliers-queries.
-// ----------------------------------------------------------------------------
-
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   Currency,
@@ -33,7 +12,6 @@ import { writeFailed } from './mutation-error';
 import { idempotentInit } from '../../../lib/idempotency';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
 
-/* ── List ────────────────────────────────────────────────────────────── */
 export function usePurchaseConsignmentOrders(opts?: { status?: PoStatus; supplierId?: string }) {
   return useQuery({
     queryKey: ['pc-order', 'list', opts?.status ?? 'all', opts?.supplierId ?? 'all'],
@@ -52,7 +30,6 @@ export function usePurchaseConsignmentOrders(opts?: { status?: PoStatus; supplie
   });
 }
 
-/* ── Detail ──────────────────────────────────────────────────────────── */
 type PurchaseConsignmentOrderDetail = { purchaseOrder: PoHeaderRow; items: PoItemRow[] };
 export const PURCHASE_CONSIGNMENT_ORDER_REF: DocRefSpec<PurchaseConsignmentOrderDetail> = {
   detailKey: (recordId) => ['pc-order-detail', recordId],
@@ -64,7 +41,6 @@ export const PURCHASE_CONSIGNMENT_ORDER_REF: DocRefSpec<PurchaseConsignmentOrder
 };
 export const usePurchaseConsignmentOrderDetail = (ref: string | null) => useDocByRef(PURCHASE_CONSIGNMENT_ORDER_REF, ref);
 
-/* ── Create ──────────────────────────────────────────────────────────── */
 /* `idempotencyKey` is OPTIONAL and is destructured OUT of the body — the
    rest-spread would otherwise post it as an order field. Pass one per order
    intent (see lib/idempotency.ts): the middleware replays the first response —
@@ -98,7 +74,6 @@ export function useCreatePurchaseConsignmentOrder() {
   });
 }
 
-/* ── Header update ───────────────────────────────────────────────────── */
 export function useUpdatePurchaseConsignmentOrderHeader() {
   const qc = useQueryClient();
   return useMutation({
@@ -116,7 +91,6 @@ export function useUpdatePurchaseConsignmentOrderHeader() {
   });
 }
 
-/* ── Line items ──────────────────────────────────────────────────────── */
 export function useAddPurchaseConsignmentOrderItem() {
   const qc = useQueryClient();
   return useMutation({
@@ -158,11 +132,6 @@ export function useDeletePurchaseConsignmentOrderItem() {
   });
 }
 
-/* ── Cancel (mirror PO) ───────────────────────────────────────────────
-   A useDeletePurchaseConsignmentOrder used to sit below this, calling
-   DELETE /purchase-consignment-orders/:id. Both the hook and the endpoint are
-   gone (owner rule 2026-08-11: 不可以删只可以 cancel). CANCELLED is terminal
-   and the record stays. */
 export function useCancelPurchaseConsignmentOrder() {
   const qc = useQueryClient();
   return useMutation({

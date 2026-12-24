@@ -1,10 +1,3 @@
-// ----------------------------------------------------------------------------
-// ledger-pdf — "Print" for the General Ledger (docs/bugs/0924). It prints WHAT
-// THE SCREEN SHOWS: one block per account, BALANCE B/F, the lines, the
-// block's totals, the grand totals — the AutoCount page on the shared
-// letterhead, landscape A4, the autoTable dress every document wears.
-// ----------------------------------------------------------------------------
-
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import {
@@ -15,7 +8,6 @@ import { LEDGER_COLUMNS, counterLabel, fmtLedger, fmtSide, journalLabel, type Le
 
 export type LedgerPdfLine = { kind: 'account' | 'bf' | 'line' | 'total' | 'grand'; cells: string[] };
 
-/** The table exactly as drawn — pure, so a test reads it without a PDF. */
 export function ledgerTable(r: LedgerReport): { head: string[]; lines: LedgerPdfLine[] } {
   const lines: LedgerPdfLine[] = [];
   const blank = (n: number): string[] => Array.from({ length: n }, () => '');
@@ -62,8 +54,6 @@ export async function generateLedgerPdf(r: LedgerReport, opts?: { action?: PdfAc
     rowPageBreak: 'avoid',
     styles: { ...DOC_TABLE_STYLES, fontSize: 7 },
     headStyles: DOC_TABLE_HEAD_STYLES,
-    /* Landscape A4 inside 14 mm margins is about 269 mm; the description takes what the rest leave (about 31 mm), and a
-       long unit or project name wraps in its cell. */
     columnStyles: { 0: { cellWidth: 17 }, 1: { cellWidth: 22 }, 2: { cellWidth: 15 }, 3: { cellWidth: 34 }, 4: { cellWidth: 24 }, 5: { cellWidth: 20 }, 7: { cellWidth: 22 }, 8: { cellWidth: 24 }, 9: { halign: 'right', cellWidth: 19 }, 10: { halign: 'right', cellWidth: 19 }, 11: { halign: 'right', cellWidth: 22 } },
     didParseCell: (data) => {
       const line = t.lines.at(data.row.index);

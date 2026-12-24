@@ -27,16 +27,12 @@ export type RoutePoint = {
   violated?: boolean;
 };
 
-/* Imperative overlay: markers + a polyline for depot -> stops (in order) ->
-   depot, re-drawn whenever the order changes, with the viewport fit to the
-   points. Cleans every object up on change / unmount so no marker leaks. */
 function RouteOverlay({ depot, stops }: { depot: { lat: number; lng: number } | null; stops: RoutePoint[] }) {
   const map = useMap();
   const objectsRef = useRef<Array<{ setMap: (m: google.maps.Map | null) => void }>>([]);
 
   useEffect(() => {
     if (!map || typeof google === "undefined") return;
-    // Clear previous overlay objects.
     for (const o of objectsRef.current) o.setMap(null);
     objectsRef.current = [];
 
@@ -102,7 +98,6 @@ function RouteOverlay({ depot, stops }: { depot: { lat: number; lng: number } | 
 
     if (!bounds.isEmpty()) {
       map.fitBounds(bounds, 48);
-      // A single point leaves fitBounds zoomed all the way in — cap it.
       if (path.length <= 1) map.setZoom(14);
     }
 

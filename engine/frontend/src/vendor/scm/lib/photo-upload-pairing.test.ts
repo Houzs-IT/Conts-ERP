@@ -1,4 +1,3 @@
-/* A staged photo goes on the line it was staged on, whatever order the server saved the lines in (TC-SO-2611-024). */
 import { describe, expect, it } from 'vitest';
 
 import { pairSavedLines } from './photo-upload-failures';

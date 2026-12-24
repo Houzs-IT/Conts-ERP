@@ -1,5 +1,3 @@
-// The receipts taken on each sales order's invoices, for the "paid on this SO"
-// rule (shared/so-outstanding.ts soPaidSen). One batched read per call.
 import { soInvoiceReceiptsSen, type SoInvoiceReceiptRow } from '../shared/so-outstanding';
 
 /** docNo -> sen. A failed read comes back `ok: false`: "could not read" is not "nothing paid". */
@@ -13,7 +11,6 @@ export async function readSoInvoiceReceipts(
   const docs = [...new Set(docNos.filter(Boolean))];
   if (docs.length === 0) return { ok: true, sen };
   const rows: Array<SoInvoiceReceiptRow & { so_doc_no: string }> = [];
-  /* Batches of 200 order numbers keep the IN list well inside a URL. */
   for (let i = 0; i < docs.length; i += 200) {
     let q = sb.from('sales_invoices').select('so_doc_no, status, total_sen, paid_sen').in('so_doc_no', docs.slice(i, i + 200));
     if (companyId != null) q = q.eq('company_id', companyId);

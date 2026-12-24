@@ -2,25 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { missingVariantAxes, missingConfirmVariantAxes } from './so-variant-rule';
 import { adjustmentIncreaseErrors } from './inventory-adjustment';
 
-/* ═══════════════════════════════════════════════════════════════════════════
-   THE BY-SKU EXEMPTIONS, PINNED ON EVERY GATE THAT CAN ASK FOR THEM.
-
-   Two owner rulings say a frame without a divan base must not be asked for
-   divan-base facts:
-     2026-08-09  "divan only 不需要 gap"
-     2026-08-10  电动床/抽拉床…像 DIVAN ONLY 一样豁免 — 要
-
-   Both are implemented, and both were HALF-APPLIED for four days, because the
-   itemCode they key off was an OPTIONAL third parameter: the call sites that
-   did not pass it kept the old behaviour with no compile error and no failing
-   test. PR #1763's own message claimed "every desktop + mobile call site".
-
-   The parameter is now REQUIRED, which is what makes the compiler enumerate
-   the call sites. These tests are the other half: they assert the exemption
-   through EACH gate, so a future gate that forgets to thread the code fails
-   here rather than in production on somebody's order.
-   ═══════════════════════════════════════════════════════════════════════════ */
-
 const keys = (axes: Array<{ key: string }>) => axes.map((a) => a.key).sort();
 
 const DIVANLESS = [
@@ -64,9 +45,6 @@ describe('the exemption reaches the CONFIRM rule, not just the full one', () => 
   });
 });
 
-/* The gate that was actually broken. adjustmentIncreaseErrors never passed an
-   item code — it could not, the parameter did not exist — so finding stock for
-   a DIVAN ONLY frame demanded a Gap that the product does not have. */
 describe('the stock-adjustment gate honours the same exemptions', () => {
   const complete = { divanHeight: '5"', legHeight: '6"', gap: '2"', fabricCode: 'BO315-22' };
 

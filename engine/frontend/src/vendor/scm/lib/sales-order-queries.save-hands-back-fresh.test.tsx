@@ -1,12 +1,3 @@
-// docs/bugs/0936-a-save-that-reported-success-left-the-order-s-lock-behind-so.md
-// Owner 2026-09-15: 「我 save 了就 save 了啊，然后如果我要一瞬间再 edit 第二次也是可以的啊」.
-// A Save used to report done while the order's re-read was still on the wire.
-// Pressing Edit in that window opened the editor on the
-// PRE-save copy still in the cache: its pinned version was already superseded,
-// so the next Save was refused as "opened with an older screen" with nobody else
-// involved. The Save's own callback now waits for that re-read.
-// authed-fetch is mocked at the module seam (sales-order-queries.paged-enabled.test.tsx).
-
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
@@ -29,7 +20,6 @@ function setup() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   qc.setQueryData(DETAIL, { salesOrder: { doc_no: 'SO-1', version: 14 }, items: [] });
   const reads: Array<(body: unknown) => void> = [];
-  /* PATCHes answer at once; each detail GET waits until the test releases it. */
   const fakeFetch = (_path: string, init?: RequestInit): Promise<unknown> => {
     if (init?.method === 'PATCH') {
       const body = JSON.parse(String(init.body)) as Record<string, unknown>;

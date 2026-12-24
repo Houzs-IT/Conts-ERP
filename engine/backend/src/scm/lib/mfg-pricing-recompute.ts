@@ -1,24 +1,3 @@
-// ----------------------------------------------------------------------------
-// Server-side mfg-SO pricing recompute helper.
-//
-// Loads the product + fabric + maintenance config from Supabase, then defers
-// to the pure `computeMfgLinePrice` function in ../shared. Returns the
-// breakdown + the column values to persist on `mfg_sales_order_items`.
-//
-// Two design choices match the existing route style:
-//   1. The variants column is the source of truth for the line's selections
-//      (fabricCode, divanHeight, legHeight, totalHeight, gap, seatHeight,
-//      specials, sofaLegHeight). Client sends `variants: { ... }` and we
-//      project that into the pure compute input.
-//   2. We accept the maintenance config blob as an injected `MaintenanceConfig`
-//      so the caller can decide which scope (master / customer:<uuid>) won;
-//      route code resolves once per request and threads it through.
-//
-// Drift: caller compares `clientUnitPriceSen` against the returned
-// `unitPriceSen` via `mfgPricingDriftExceeds`. On drift > 0.5% the route
-// returns HTTP 400 with the diff (see CLAUDE.md non-negotiable).
-// ----------------------------------------------------------------------------
-
 import {
   computeMfgLinePrice,
   computeMfgLineCost,
@@ -60,13 +39,11 @@ import { parseDefaultFreeGifts, type DefaultFreeGift, type FreeItemCampaign, par
 
 export type MfgItemVariants = {
   fabricCode?:    string | null;
-  /** fabric_library id (the customer-pickable fabric). Drives the SELLING
-   *  fabric-tier add-on (migration 0124). Distinct from fabricCode (cost). */
   fabricId?:      string | null;
   divanHeight?:   string | null;
   legHeight?:     string | null;
   totalHeight?:   string | null;
-  gap?:           string | null;             // no price contribution
+  gap?:           string | null;
   seatHeight?:    string | null;
   /** POS sofa vocabulary for the seat size (so-variant-rule: `depth` ≡
    *  `seatHeight`). The configurator sends `depth`; the Backend editor sends
@@ -75,22 +52,13 @@ export type MfgItemVariants = {
    *  the flat base cost). */
   depth?:         string | number | null;
   sofaLegHeight?: string | null;
-  /** Multi-pick specials. HOOKKA-compatible: also accept a single string. */
   specials?:      string[] | string | null;
-  /** Aliases (some POS clients send `special` instead). */
   special?:       string[] | string | null;
-  /** Special Add-ons (migration 0134) — chosen option-group labels per code,
-   *  e.g. { 'Right Drawer': ['10"'] }. Selling extras are summed into the
-   *  per-line pool (buildSpecialsPoolFromAddons); buildVariantSummary renders
-   *  them. Absent on legacy / no-choice lines. */
   specialChoices?: Record<string, string[]> | null;
   /** PWP (换购, migration 0128) — the salesperson toggled "use PWP price" on this
    *  reward line. The route's order-level resolvePwp validates it; only a granted
    *  line actually gets the PWP base. */
   pwp?:           boolean | null;
-  /** Per-line operator remark keyed on the POS product page (spec 2026-06-06).
-   *  Not priced — persisted to mfg_sales_order_items.remark by the route. Since
-   *  2026-06-13 this is the ITEM remark ONLY; it no longer drives custom_specials. */
   remark?:        string | null;
   /** Special add-on note keyed on the POS product page (Loo 2026-06-13) — the
    *  free-text label for the declared extra charge. Drives the custom_specials
@@ -105,23 +73,20 @@ export type MfgItemVariants = {
 
 export type MfgItemForRecompute = {
   itemCode:       string;
-  itemGroup:      string;          // 'bedframe' | 'sofa' | 'mattress' | 'accessory' | 'others'
+  itemGroup:      string;
   qty:            number;
-  unitPriceSen: number;          // what the client SAID — to be drift-checked
+  unitPriceSen: number;
   variants?:      MfgItemVariants | null;
 };
 
 export type RecomputedLine = {
   itemCode:     string;
-  /** Persistable values for mfg_sales_order_items columns. */
   unit_price_sen:       number;
   divan_price_sen:      number;
   leg_price_sen:        number;
-  special_order_sen:    number;     // sum of priced specials
-  /** Persistable as custom_specials jsonb. Mirrors the client breakdown +
-   *  any free-text specials the client wanted to keep verbatim. */
+  special_order_sen:    number;
   custom_specials:      Array<{ description: string; surchargeSen: number }> | null;
-  total_sen:          number;     // qty * unit (minus discount, applied by caller)
+  total_sen:          number;
   breakdown:            MfgPricingBreakdown;
   /** COST snapshot from `computeMfgLineCost` (Commander 2026-05-28: backend
    *  `priceSen` tables ARE the cost). `unit_cost_sen` = base + Σ priceSen
@@ -133,8 +98,6 @@ export type RecomputedLine = {
   unit_cost_sen:        number;
   line_cost_sen:        number;
   costBreakdown:        MfgPricingBreakdown;
-  /** Drift signal — true means client's submission diverged > 0.5% from
-   *  server compute. Caller decides HTTP 400 vs warn vs accept. */
   drift:                boolean;
 };
 
@@ -142,53 +105,29 @@ export type FabricRowLite = {
   fabric_code:         string;
   sofa_price_tier:     MfgFabricTier | null;
   bedframe_price_tier: MfgFabricTier | null;
-  /** Legacy fallback (older rows). */
   price_tier:          MfgFabricTier | null;
 };
 
 export type ProductRowLite = {
   code:               string;
-  category:           string;         // 'BEDFRAME' | 'SOFA' | 'MATTRESS' | 'ACCESSORY' | 'SERVICE'
+  category:           string;
   base_price_sen:     number | null;
   price1_sen:         number | null;
   cost_price_sen:     number | null;
   seat_height_prices: MfgSeatHeightPrice[] | null;
-  /** Sofa Model grouping — used to scope combos to this Model (Phase 4b), so
-   *  the server matches the SAME combo set the POS did. */
   base_model:         string | null;
-  /** SELLING price — the Master Account store (Phase-1 migration 0109,
-   *  backfilled = base_price_sen). The authoritative customer-facing price the
-   *  D4 drift gate validates a client submission against (non-sofa lines). */
   sell_price_sen:     number | null;
   /** PWP (换购) selling base price (migration 0128). When the order-level PWP
    *  resolution grants this line (passed in as `pwpBaseSen`), its selling base
    *  is this instead of sell_price_sen — fabric Δ still stacks on top. Optional:
    *  the loader always selects it; legacy/test snapshots may omit it. */
   pwp_price_sen?:     number | null;
-  /** product_models.id — the route's resolvePwp matches this against a rule's
-   *  eligible model lists. Optional for the same reason as pwp_price_sen. */
   model_id?:          string | null;
-  /** mfg_products.size_code — POPULATED for mattress/bedframe, NULL for sofa
-   *  modules. The special-delivery-fee `variant` scope (migration 0024) matches
-   *  on it. Optional: legacy/test snapshots may omit it. */
   size_code?:         string | null;
-  /** SO-SKU spec P5 — free-text brand label (mainly MATTRESS SKUs). Snapshotted
-   *  onto each SO line at create so the Detail Listing's Branding column lights
-   *  per line. Optional: legacy/test snapshots may omit it. */
   branding?:          string | null;
-  /** Default Free Gift (migration 0170) — jsonb [{giftProductId, qty,
-   *  campaignName?}]. The SO-create handler reads this to build the free-gift
-   *  trigger map: a non-sofa product whose default_free_gifts is non-empty is a
-   *  trigger for an accessory gift line. SELECTING-only here (the recompute math
-   *  never reads it); parsed via parseDefaultFreeGifts. Optional: legacy/test
-   *  snapshots may omit it. */
   default_free_gifts?: unknown;
 };
 
-/** One sofa module SKU's cost-relevant columns (audit 2026-06-11 C2). The
- *  build-cost path resolves each module's cost from these the same way
- *  `computeMfgLineCost` does (seat-height priceSen at the build's seat size +
- *  fabric tier, else P1 flat, else base/cost price). */
 export type SofaModuleCostRowLite = {
   code:               string;
   base_price_sen:     number | null;
@@ -198,15 +137,13 @@ export type SofaModuleCostRowLite = {
 };
 
 const toMfgCategory = (group: string, productCategory: string): MfgPricingProduct['category'] => {
-  // Prefer the canonical product category from mfg_products. Fall back to
-  // the item_group string when the product isn't found.
   const c = (productCategory || group || '').toUpperCase();
   if (c.includes('BEDFRAME')) return 'BEDFRAME';
   if (c.includes('SOFA'))     return 'SOFA';
   if (c.includes('MATTRESS')) return 'MATTRESS';
   if (c.includes('ACCESSOR')) return 'ACCESSORY';
   if (c.includes('SERVICE'))  return 'SERVICE';
-  return 'ACCESSORY';  // safest fallback: single-price, no variants.
+  return 'ACCESSORY';
 };
 
 const normalizeSpecials = (s: string[] | string | null | undefined): string[] => {
@@ -301,9 +238,6 @@ export const erpLineTrust = (
   soIsMigrated: boolean,
 ): TrustSelling => {
   if (posTablet) return false;
-  /* A migrated line's stored price stands, ZERO INCLUDED — that is the whole
-     difference between this mode and a bare `true`, and it also switches off the
-     chargeable-surcharge arm (see isMigratedTrust). */
   if (soIsMigrated) return 'including-zero';
   return unitPriceSen === 0 && zeroPriceIntended === true ? 'operator-zero' : true;
 };
@@ -317,9 +251,6 @@ export const unitAfterLineEdit = (resolvedSen: number, storedSen: number | null,
     ? (storedSen as number)
     : resolvedSen;
 
-/** Pure mapper from a (product, fabric, variants) snapshot to the
- *  breakdown + DB column values. Used by tests + the route helpers below
- *  so the math path is verifiable without Supabase. */
 export function recomputeFromSnapshot(
   item:    MfgItemForRecompute,
   product: ProductRowLite | null,
@@ -353,18 +284,7 @@ export function recomputeFromSnapshot(
    *  instead of the first module SKU's flat cost. null / unresolvable → keep
    *  the legacy single-SKU cost (never a regression). Selling path untouched. */
   sofaModuleCostRows: SofaModuleCostRowLite[] | null = null,
-  /** Per-Model fabric-tier Δ overrides (migration 0172), keyed by model_id.
-   *  When the line's product.model_id has an entry, its non-null tier value
-   *  REPLACES the global Δ for that tier (null = inherit). null map / no entry
-   *  → global (back-compatible). Resolved here so every caller only passes the
-   *  map (loaded once). Selling-only; POS resolves the same map by model_id. */
   modelFabricOverrides: Map<string, FabricTierModelOverride> | null = null,
-  /** Per-compartment fabric-tier Δ overrides (migration 0025), keyed by
-   *  compartment_id. For a SOFA custom build, the effective Δ per tier is the
-   *  MAX over the SET special values (the Model override + every override whose
-   *  compartment code is in the build's cells); resolved via the shared
-   *  resolveFabricTierOverride so POS and server agree. null map → model-only
-   *  path (back-compatible). Quick-Pick bundles + non-sofa lines: model only. */
   compartmentFabricOverrides: Map<string, FabricTierModelOverride> | null = null,
   /** Owner ruling 2026-05-31 (extended): a TRUSTED non-POS author (web/mobile
    *  office or sales staff) prices freely, so a hand-entered selling price is
@@ -381,11 +301,6 @@ export function recomputeFromSnapshot(
   const variants = item.variants ?? {};
   const specials = normalizeSpecials(variants.specials ?? variants.special);
 
-  // Special Add-ons (migration 0134): build THIS line's specials pool from the
-  // special_addons defs (base sellingPriceSen + Σ chosen-choice extraSen) and use
-  // a config whose .specials/.sofaSpecials IS that pool — the pure engine then
-  // prices it unchanged. Falls back to the legacy maintenance config when no defs
-  // are passed (backward-compatible). cost path reads the pool's priceSen too.
   const specialChoices =
     variants.specialChoices && typeof variants.specialChoices === 'object'
       ? (variants.specialChoices as Record<string, string[]>)
@@ -398,7 +313,6 @@ export function recomputeFromSnapshot(
       ? { ...config, specials: specialsAddonPool, sofaSpecials: specialsAddonPool }
       : config;
 
-  // Resolve fabric tier per-context (sofa_price_tier vs bedframe_price_tier).
   let fabricTier: MfgFabricTier | null = null;
   if (fabric) {
     if (category === 'SOFA') {
@@ -408,7 +322,7 @@ export function recomputeFromSnapshot(
     }
   }
   const fabricInput: MfgPricingFabric | null = fabric
-    ? { tier: fabricTier, surchargeSen: 0 } // optional Fabric pool surcharge — wire when commander's Fabric pool ships.
+    ? { tier: fabricTier, surchargeSen: 0 }
     : null;
 
   const pricingProduct: MfgPricingProduct = {
@@ -479,16 +393,6 @@ export function recomputeFromSnapshot(
     const hit = specialsPool.find((o) => o.value === s);
     return { description: s, surchargeSen: hit?.sellingPriceSen ?? 0 };
   });
-  /* Owner 2026-09-22 — specials must print in ONE canonical order on every line,
-     so the compartment lines of a sofa SET (and the DO / SI / PDF copies that
-     read this column) never list the same add-ons in a different order per line.
-     The picked order is whatever order the operator ticked them, which differs
-     line to line; sort the COMPOSITION with the SAME shared comparator the
-     rendered SPECIAL segment uses (compareSpecialLabels — codepoint, not
-     ICU-dependent localeCompare), so the persisted column and every printed
-     surface agree on order. Display order only: the surcharge is a Σ and the
-     pricing `specials` array is untouched, so no price moves. The free-text
-     extra add-on note is appended AFTER this sort below, so it trails the picks. */
   pickedSpecials.sort((a, b) => compareSpecialLabels(a.description, b.description));
 
   /* Declared extra charge (spec 2026-06-06 D1) — whole MYR → sen, clamped ≥ 0.
@@ -500,14 +404,6 @@ export function recomputeFromSnapshot(
   const rawExtra = Number(variants.extraAddonAmountRM ?? 0);
   const extraSen = (Number.isFinite(rawExtra) ? Math.max(0, Math.round(rawExtra)) : 0) * 100;
 
-  /* Loo 2026-06-13 — the POS product-page "special add-on" (note + extra charge)
-     is a free-text Special Add-on. Append its NOTE to the custom_specials
-     composition so every specials surface (backend SO editor's Special Orders
-     accordion, Detail Listing "Specials" column, the DO/SI copies) lists it next
-     to the picked add-ons. Composition display ONLY — the money rides the
-     authoritative figure via the extraSen fold below; this entry re-prices
-     nothing. The item remark (variants.remark) is SEPARATE: it lands on
-     mfg_sales_order_items.remark via the route and never enters custom_specials. */
   const noteText = typeof variants.extraAddonNote === 'string' ? variants.extraAddonNote.trim() : '';
   if (noteText || extraSen > 0) {
     pickedSpecials.push({ description: noteText || 'Extra add-on', surchargeSen: extraSen });
@@ -588,17 +484,6 @@ export function recomputeFromSnapshot(
     : null;
   const canPriceSofa = Array.isArray(sofaCells) && sofaCells.length > 0 && sofaModulePrices != null;
 
-  /* ── BUILD COST = Σ module costs (audit 2026-06-11 C2) ─────────────────────
-     A multi-module configurator build arrives as ONE line whose itemCode is
-     the FIRST module's SKU, so `computeMfgLineCost` above priced the whole
-     build at one module's cost — margin overstated by ~(N−1)/N. When the
-     caller supplies the Model's module SKU cost rows, recompute the build's
-     base cost as Σ per-module costs at the build's seat size (depth, like the
-     selling side) + the line's fabric tier (P2 default / P1 — same resolver
-     chain as computeMfgLineCost via sofaModuleCostPricesFromSkus). Line-level
-     cost surcharges (sofa leg / specials) stay on top, counted ONCE per build.
-     Falls back to the legacy single-SKU cost when module costs are
-     unavailable or none of the build's modules is costed. */
   let unitCostSen = costBreakdown.unitPriceSen;
   let effectiveCostBreakdown = costBreakdown;
   if (
@@ -606,7 +491,7 @@ export function recomputeFromSnapshot(
     Array.isArray(sofaCells) && sofaCells.length > 0 &&
     sofaModuleCostRows && sofaModuleCostRows.length > 0
   ) {
-    const buildSeatSize = seatSizeKey ?? '24'; // selling side defaults depth '24'
+    const buildSeatSize = seatSizeKey ?? '24';
     const costMap = sofaModuleCostPricesFromSkus(
       sofaModuleCostRows.map((r) => ({
         code:             r.code,
@@ -650,9 +535,6 @@ export function recomputeFromSnapshot(
   const baseModelOverride = (modelFabricOverrides && product?.model_id)
     ? (modelFabricOverrides.get(product.model_id) ?? null)
     : null;
-  // migration 0025 — fold the Model override with any matching per-compartment
-  // Δ (MAX per tier) over the custom build's cells. Quick-Pick / non-sofa lines
-  // have no cells → empty list → resolve returns the Model override unchanged.
   const buildCompartments = (category === 'SOFA' && Array.isArray(sofaCells))
     ? (sofaCells as Array<{ moduleId?: unknown }>).map((cl) => String(cl?.moduleId ?? '')).filter(Boolean)
     : [];
@@ -665,15 +547,9 @@ export function recomputeFromSnapshot(
     ? fabricTierAddon(category, sellingTier, fabricAddonConfig, modelOverride) * 100
     : 0;
 
-  /* `extraSen` (declared extra charge, spec D1) is parsed above with the
-     custom_specials composition — it feeds BOTH authoritative branches below. */
-
   let drift: boolean;
   let unitToPersistSen: number;
   if (canPriceSofa) {
-    /* Variants-vocabulary unification (port of 2990 73aeeb1e) — dual-read so a
-       canonical persisted sofa line (seatHeight, no depth) keys its build
-       geometry the same as a raw POS line (depth). Mirrors seatSizeKey above. */
     const sofaDepth = String((item.variants as { depth?: unknown; seatHeight?: unknown } | null | undefined)?.depth ?? (item.variants as { seatHeight?: unknown } | null | undefined)?.seatHeight ?? '24');
     // Scope combos to this Model's base_model — the POS pre-filters the same
     // way (useSofaCombos(base_model)); without it the server could match a
@@ -719,9 +595,6 @@ export function recomputeFromSnapshot(
       unitToPersistSen = manualUnitSelling;
     }
   } else if (hasAuthoritativeSelling) {
-    // + SELLING fabric-tier Δ (migration 0124). Non-zero only for BEDFRAME (the
-    // shared fabricTierAddon returns 0 for mattress/accessory/service). POS adds
-    // the same Δ so the gate matches; 0 with default data (no tier / no config).
     const authoritativeWithFabric = authoritativeSellingSen + fabricAddonSen + extraSen;
     drift = driftThresholdExceeded(manualUnitSelling, authoritativeWithFabric);
     unitToPersistSen = authoritativeWithFabric;
@@ -802,7 +675,6 @@ export function recomputeFromSnapshot(
    Migration 0233 adds UNIQUE (company_id, code), which makes the scoped
    `.maybeSingle()` below single by construction rather than by luck. */
 
-/** Load a single product row from mfg_products by code, within one company. */
 export async function loadProductByCode(sb: any, code: string, companyId: number | null | undefined): Promise<ProductRowLite | null> {
   if (!code) return null;
   let q = sb
@@ -811,20 +683,11 @@ export async function loadProductByCode(sb: any, code: string, companyId: number
     .eq('code', code);
   if (companyId != null) q = q.eq('company_id', companyId);
   const { data, error } = await q.maybeSingle();
-  /* Never silent again. Unscoped (or pre-0189) this is where a duplicated code
-     turns into "unknown item code" / a 0 price with nothing in the log to say
-     why — the one symptom that cost a day. Still returns null: callers already
-     handle a miss, and throwing here would fail an order on a diagnostic. */
   if (error) console.error(`[mfg-pricing] loadProductByCode('${code}', company=${companyId ?? 'unscoped'}) failed:`, error.message ?? error);
   if (!data) return null;
   return data as ProductRowLite;
 }
 
-/** Batched mirror of {@link loadProductByCode} — ONE `in()` query for a whole
- *  order's line codes, keyed by code, within one company. Subrequest diet (Loo
- *  2026-06-06): the SO create path used to issue one product lookup per line and
- *  a 6-item order blew the CF Workers per-request subrequest cap; every per-line
- *  read on that path must stay O(1) in queries. */
 export async function loadProductsByCodes(sb: any, codes: Array<string | null | undefined>, companyId: number | null | undefined): Promise<Map<string, ProductRowLite>> {
   const uniq = Array.from(new Set(codes.map((c) => (c ?? '').trim()).filter(Boolean)));
   if (uniq.length === 0) return new Map();
@@ -849,9 +712,6 @@ export async function loadProductsByCodes(sb: any, codes: Array<string | null | 
     console.error(`[mfg-pricing] loadProductsByCodes read failed (company=${companyId ?? 'unscoped'}):`, (error as { message?: unknown }).message ?? error);
   }
   const rows = ((data as ProductRowLite[]) ?? []);
-  /* More rows than codes means a code still resolves to two products in this
-     scope — the Map below would silently keep one. Say so; the pricing that
-     follows is a coin toss until it is fixed. */
   if (rows.length > uniq.length) {
     const dupes = [...new Set(rows.map((r) => r.code).filter((c, i, a) => a.indexOf(c) !== i))];
     console.error(`[mfg-pricing] duplicate mfg_products codes in company=${companyId ?? 'unscoped'}: ${dupes.join(', ')} — pricing picks one arbitrarily`);
@@ -859,11 +719,6 @@ export async function loadProductsByCodes(sb: any, codes: Array<string | null | 
   return new Map(rows.map((r) => [r.code, r]));
 }
 
-/** Load active Special Add-ons (migration 0134) as pricing defs. The SO recompute
- *  builds each line's specials pool from these (base sellingPriceSen + Σ chosen
- *  option-group extraSen) instead of the legacy maintenance_config.specials pool.
- *  Returns [] on empty/error (recompute then prices any picked codes at 0 — no
- *  crash, no reject). */
 export async function loadSpecialAddons(sb: any): Promise<SpecialAddonDef[]> {
   const { data } = await sb
     .from('special_addons')
@@ -877,16 +732,6 @@ export async function loadSpecialAddons(sb: any): Promise<SpecialAddonDef[]> {
   }));
 }
 
-/** Load a Model's sofa module SELLING prices (per-Model module→sen map) from
- *  mfg_products, for the given seat `depth`. Each module of a Model is its own
- *  SKU (e.g. `BOOQIT-2A(LHF)`). The per-(depth, P1) `seat_height_prices[].
- *  sellingPriceSen` (what the POS Edit-Price grid writes) wins; otherwise the
- *  flat `sell_price_sen`. Tier is fixed at P1 (Chairman 2026-06-01: run at P1 —
- *  no fabric-tier variation yet). Returns null when base_model is absent so the
- *  caller treats the sofa as "can't price → trust operator" (never a false
- *  reject). Built via the shared `sofaModuleSellingPricesFromSkus` at the SAME
- *  (depth, P1) the POS Configurator uses, so the server map is byte-for-byte
- *  what the POS builds and the drift gate can't diverge. */
 /*  `base_model` is no more unique than `code` — it is a plain text grouping on
  *  the same per-company table, so an unscoped read merges BOTH companies' sofa
  *  SKUs into one module→price map. That is worse than the by-code bug: the map
@@ -920,13 +765,6 @@ export async function loadModelSofaModulePrices(
   );
 }
 
-/** Load a Model's sofa module COST prices (per-Model module→sen map) from
- *  mfg_products. Mirror of {@link loadModelSofaModulePrices} but reads the COST
- *  field (`base_price_sen`) instead of `sell_price_sen`. Used to auto-detect a
- *  Combo's COST = Σ its constituent module SKUs' costs (Phase 5, Chairman
- *  2026-05-31) — a Combo is just existing module SKUs assembled, so its cost is
- *  the sum of those SKUs' COST, auto-keyed and Backend-overridable. Returns null
- *  when base_model is absent. Unpriced (null base_price_sen) modules drop out. */
 export async function loadModelSofaModuleCosts(
   sb: any,
   baseModel: string | null | undefined,
@@ -944,18 +782,12 @@ export async function loadModelSofaModuleCosts(
   return sofaModulePricesFromSkus(
     (data as Array<{ code: string; base_price_sen: number | null }>).map((r) => ({
       code: r.code,
-      sellPriceSen: r.base_price_sen,   // reuse the SELLING builder; field carries COST here
+      sellPriceSen: r.base_price_sen,
     })),
     baseModel,
   );
 }
 
-/** Load a Model's sofa module SKU COST rows (audit 2026-06-11 C2). Sibling of
- *  {@link loadModelSofaModuleCosts} but returns the RAW rows (flat cost columns
- *  + seat_height_prices) so `recomputeFromSnapshot` can resolve each module's
- *  cost at the LINE's own (seat size, fabric tier) — the tier varies per line,
- *  so the resolution can't be baked into the load. Returns null when
- *  base_model is absent (caller keeps the legacy single-SKU cost). */
 export async function loadModelSofaModuleCostRows(
   sb: any,
   baseModel: string | null | undefined,
@@ -973,7 +805,6 @@ export async function loadModelSofaModuleCostRows(
   return data as SofaModuleCostRowLite[];
 }
 
-/** Load a single fabric tracking row by code (tier-resolution data only). */
 export async function loadFabricByCode(sb: any, code: string | null | undefined): Promise<FabricRowLite | null> {
   if (!code) return null;
   // Audit (ported from 2990 20190257) — fabric_code carries only a NON-unique
@@ -991,8 +822,6 @@ export async function loadFabricByCode(sb: any, code: string | null | undefined)
   return data as FabricRowLite;
 }
 
-/** Batched mirror of {@link loadFabricByCode} — ONE `in()` query, keyed by
- *  fabric_code. Part of the SO-create subrequest diet (Loo 2026-06-06). */
 export async function loadFabricsByCodes(sb: any, codes: Array<string | null | undefined>): Promise<Map<string, FabricRowLite>> {
   const uniq = Array.from(new Set(codes.map((c) => (c ?? '').trim()).filter(Boolean)));
   if (uniq.length === 0) return new Map();
@@ -1020,9 +849,6 @@ export async function loadMaintenanceConfig(sb: any): Promise<MaintenanceConfig 
   return (cfg as MaintenanceConfig | null) ?? null;
 }
 
-/** Load the chosen fabric's SELLING tiers from fabric_library (by fabric_library
- *  id = variants.fabricId). Drives the fabric-tier add-on (migration 0124).
- *  Distinct from loadFabricByCode (fabric_trackings, COST). */
 export async function loadFabricSellingTiers(
   sb: any,
   fabricId: string | null | undefined,
@@ -1040,18 +866,12 @@ export async function loadFabricSellingTiers(
   };
 }
 
-/** Batched mirror of {@link loadFabricSellingTiers} — ONE `in()` query, keyed
- *  by fabric_library id. Part of the SO-create subrequest diet (Loo 2026-06-06). */
 export async function loadFabricSellingTiersByIds(
   sb: any,
   ids: Array<string | null | undefined>,
 ): Promise<Map<string, { sofaTier: FabricTier | null; bedframeTier: FabricTier | null }>> {
   const uniq = Array.from(new Set(ids.map((i) => (i ?? '').trim()).filter(Boolean)));
   if (uniq.length === 0) return new Map();
-  /* chunkIn — sales-analysis hands this the distinct fabricId of every SO line
-     in its window (uuids), while its two sibling reads there were already
-     chunked and this one was not. Keyed by id, so merging batches is a no-op on
-     the result. */
   const { data } = await chunkIn<{ id: string; sofa_tier?: string | null; bedframe_tier?: string | null }>(
     uniq,
     (batch, from, to) => sb
@@ -1070,10 +890,7 @@ export async function loadFabricSellingTiersByIds(
   ]));
 }
 
-/** Load the singleton fabric-tier add-on Δ config (whole MYR). Missing → all 0. */
 export async function loadFabricTierAddonConfig(sb: any, companyId: number | null | undefined): Promise<FabricTierAddonConfig> {
-  // Key by company_id (each company has one row; 2990's is id=100001, not 1).
-  // When companyId is unresolved (single-company fallback) read the sole row.
   let q = sb
     .from('fabric_tier_addon_config')
     .select('sofa_tier2_delta, sofa_tier3_delta, bedframe_tier2_delta, bedframe_tier3_delta');
@@ -1089,9 +906,6 @@ export async function loadFabricTierAddonConfig(sb: any, companyId: number | nul
   };
 }
 
-/** Load all per-Model fabric-tier Δ overrides (migration 0172) keyed by
- *  model_id. Small table (one row per special Model) → one query. Missing /
- *  error → empty map (every Model falls back to the global config). */
 export async function loadModelFabricTierOverrides(
   sb: any,
 ): Promise<Map<string, FabricTierModelOverride>> {
@@ -1102,28 +916,17 @@ export async function loadModelFabricTierOverrides(
   return new Map(rows.map((r) => [r.model_id, { tier2Delta: r.tier2_delta, tier3Delta: r.tier3_delta }]));
 }
 
-/** Load all per-compartment fabric-tier Δ overrides (migration 0025) keyed by
- *  compartment_id. Small table (one row per special compartment) → one query.
- *  resolveFabricTierOverride takes the MAX of these + the Model override per
- *  tier for a SOFA custom build. Missing / error → empty map (every build falls
- *  back to the Model-only path; back-compatible if 0025 hasn't landed yet — the
- *  table may not exist before the migration is applied). */
 export async function loadCompartmentFabricTierOverrides(
   sb: any,
 ): Promise<Map<string, FabricTierModelOverride>> {
   const { data, error } = await sb
     .from('compartment_fabric_tier_overrides')
     .select('compartment_id, tier2_delta, tier3_delta');
-  // Intentional model-only fallback on error (table may not exist pre-0025) —
-  // we DON'T throw, but a real misconfiguration must not be silent.
   if (error) console.error('loadCompartmentFabricTierOverrides failed (falling back to model-only delta):', error.message ?? error);
   const rows = (data as Array<{ compartment_id: string; tier2_delta: number | null; tier3_delta: number | null }>) ?? [];
   return new Map(rows.map((r) => [r.compartment_id, { tier2Delta: r.tier2_delta, tier3Delta: r.tier3_delta }]));
 }
 
-/** Load all per-Model default free gifts (migration 0174) keyed by model_id.
- *  Small table (one row per gifted Model) → one query. Missing/error → empty
- *  map (Models with no row grant no gift). */
 export async function loadModelDefaultGifts(
   sb: any,
 ): Promise<Map<string, DefaultFreeGift[]>> {
@@ -1134,9 +937,6 @@ export async function loadModelDefaultGifts(
   return new Map(rows.map((r) => [r.model_id, parseDefaultFreeGifts(r.gifts)]));
 }
 
-/** Load ACTIVE free-item campaigns (migration 0176). Small table → one query.
- *  Missing / error → []. The route feeds these (+ active sofa combos) to the
- *  shared campaignsCoveringLine to validate a made-free line. */
 export async function loadActiveFreeItemCampaigns(sb: any): Promise<FreeItemCampaign[]> {
   const { data } = await sb
     .from('free_item_campaigns')
@@ -1152,9 +952,6 @@ export async function loadActiveFreeItemCampaigns(sb: any): Promise<FreeItemCamp
   }));
 }
 
-/** Load the active PWP (换购) rules (migration 0128). Missing / none → []. The
- *  route feeds these + the order's lines to the shared `resolvePwp` to decide
- *  which reward lines get the PWP price. */
 export async function loadPwpRules(sb: any): Promise<PwpRule[]> {
   const { data } = await sb
     .from('pwp_rules')
@@ -1231,9 +1028,6 @@ export async function recomputeOneLine(
         loadModelSofaModulePrices(
           sb,
           product.base_model,
-          /* Variants-vocabulary unification (port of 2990 73aeeb1e) — dual-read
-             depth ?? seatHeight so a canonical persisted sofa line loads the
-             same module-price grid as a raw POS line. */
           String((item.variants as { depth?: unknown; seatHeight?: unknown } | null | undefined)?.depth ?? (item.variants as { seatHeight?: unknown } | null | undefined)?.seatHeight ?? '24'),
           companyId,
         ),

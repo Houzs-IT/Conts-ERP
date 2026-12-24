@@ -1,9 +1,3 @@
-// The delivery-date sweep's whole decision is `planDeliveryDateSweep`, which is
-// pure — so every rule its header claims is asserted here without a database or
-// the AutoCount host. What it protects is narrow and specific: this sweep runs
-// on a cron, unattended, and writes to documents the floor reads, so each
-// "leave it alone" case below is a way it could have widened its own blast
-// radius. docs/bugs/0810.
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -121,8 +115,6 @@ describe('planDeliveryDateSweep — headers', () => {
   });
 
   it('counts a document by its BOOK dates, so an overridden line still lets the header follow', () => {
-    /* The override protects that LINE, not the document: the book still says one
-       date for the whole document, and the header is a different field. */
     const { lines, headers: h } = planDeliveryDateSweep(
       book([['HC-SO-1', 1, '2026-09-19']]),
       [line({ id: 'a', line_delivery_date_overridden: true })],

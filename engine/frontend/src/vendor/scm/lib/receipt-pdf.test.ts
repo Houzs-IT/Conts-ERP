@@ -1,12 +1,3 @@
-/* The Official Receipt print (the owner's Claude Design, batch 5 §9: A5
-   landscape, half an A4 sheet) — what it DRAWS, captured off `doc.text` the way
-   credit-note-pdf.test.ts does. Pinned: OFFICIAL RECEIPT with its number and
-   date; RECEIVED FROM beside PAYMENT DETAILS (method, paid on, the order, who
-   confirmed the money — or the counter, for cash); the one line `Payment for
-   sales order <SO>`; AMOUNT RECEIVED; the words; Received by and the chop —
-   inside the half sheet; a draft's DRAFT and a cancelled one's CANCELLED; a
-   sales invoice's payment never prints the invoice's id as an order. */
-
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { DEFAULT_BRANDING, clearBrandingLogoCache, setBrandingCache } from '../../../lib/branding';
 import type { ReceiptPdfData } from './receipt-pdf';
@@ -47,7 +38,6 @@ async function render(over: Partial<ReceiptPdfData> = {}): Promise<{ draws: Text
   renderReceiptInto(doc, autoTable as unknown as Parameters<typeof renderReceiptInto>[1], { ...OR, ...over });
   return { draws, doc };
 }
-/* Joined, because a long value in the right info column now wraps onto a second line (drawInfoColumns). */
 const has = (draws: TextDraw[], needle: string): boolean => draws.map((d) => d.text).join(' ').includes(needle);
 
 describe('the official receipt — A5 landscape', () => {
@@ -73,7 +63,6 @@ describe('the official receipt — A5 landscape', () => {
     expect(has(draws, 'Received by')).toBe(true);
     expect(has(draws, 'Company chop')).toBe(true);
     expect(has(draws, 'DRAFT')).toBe(false);
-    /* Everything sits inside the half sheet. */
     expect(Math.max(...draws.map((d) => d.y))).toBeLessThan(148);
   });
 
@@ -84,7 +73,6 @@ describe('the official receipt — A5 landscape', () => {
     expect(has(draft.draws, 'Draft')).toBe(false);
     expect(has(draft.draws, 'Status')).toBe(false);
     expect(draft.draws.some((d) => d.text === 'DRAFT')).toBe(false);
-    // No number until the money is confirmed.
     expect(has(draft.draws, 'OR No')).toBe(false);
     const formal = await render({});
     expect(has(formal.draws, 'OR No')).toBe(true);
@@ -105,7 +93,6 @@ describe('the official receipt — A5 landscape', () => {
 describe('Conts: the receipt names the invoice the money is for, and prints under the order brand', () => {
   test('an invoice beside the SO (chew, 21 Nov 2026); without one, the SO alone', async () => {
     const both = await render({ invoice_no: 'TC-SI-2611-007', doc_no: 'TC-SO-2611-033' });
-    // The order and the invoice on lines of their own (chew, 21 Nov 2026).
     expect(has(both.draws, ': TC-SO-2611-033')).toBe(true);
     expect(has(both.draws, ': TC-SI-2611-007')).toBe(true);
     expect(has(both.draws, ': TC-SO-2611-033 · Invoice TC-SI-2611-007')).toBe(false);

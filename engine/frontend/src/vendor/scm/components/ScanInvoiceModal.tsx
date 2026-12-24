@@ -1,23 +1,3 @@
-// ----------------------------------------------------------------------------
-// ScanInvoiceModal — "Scan invoice" on the Purchase Invoices list.
-//
-// The PI sibling of ScanOrderModal (SO slip scanner). Photo / drop a SUPPLIER
-// INVOICE; every scan is a BACKGROUND job (the SAME /scan-pi/enqueue -> queue ->
-// DRAFT flow the mobile invoice scanner uses):
-//   1. Operator drops / snaps the invoice (jpeg/png/webp/pdf).
-//   2. POST /scan-pi/enqueue uploads the photo(s), queues a server-side job and
-//      returns 202 {job_id} BEFORE any OCR. The await is the upload only.
-//   3. The Worker reads the invoice, matches it to our OPEN Goods Receipt(s) and
-//      CONVERTS them into a DRAFT Purchase Invoice on its own — nothing is
-//      posted. The operator can close this window the moment the upload lands; a
-//      private "Invoice saved as a draft — <no>" notice announces it, and while
-//      the modal is open it polls GET /scan-pi/jobs for a live results list.
-//
-// SAFETY: this modal never creates a document. If the scan cannot be matched to
-// a received GRN, the background job lands a NEEDS-REVIEW result (no PI, a plain
-// reason) — never a guessed link or a standalone invoice.
-// ----------------------------------------------------------------------------
-
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { AlertTriangle, CheckCircle2, FileText, Loader2, Upload, X } from 'lucide-react';
@@ -39,8 +19,6 @@ export function ScanInvoiceModal({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [jobs, setJobs] = useState<PiScanJob[]>([]);
 
-  // Poll the job list while the modal is open (every 4s), a touch faster while
-  // any job is still active — the same cadence the SO scanner uses.
   useEffect(() => {
     let alive = true;
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -60,7 +38,6 @@ export function ScanInvoiceModal({ onClose }: { onClose: () => void }) {
   }, []);
 
   const refresh = async () => { try { setJobs(await fetchPiScanJobs()); } catch { /* the poll catches up */ } };
-  // No queue on this server: the open screen runs each queued scan (scan-job-driver.ts).
   useScanJobDriver('/scan-pi', jobs, () => void refresh());
 
   const onFiles = async (list: FileList | null | undefined) => {
@@ -69,11 +46,8 @@ export function ScanInvoiceModal({ onClose }: { onClose: () => void }) {
     setError(null);
     setBusy(true);
     try {
-      // Downscale/re-encode before the upload — these are the bytes the model
-      // reads (same as the mobile path).
       const compressed = await compressAllForOcr(files);
       await enqueuePiScan(compressed);
-      // Refresh immediately so the new queued card appears without waiting a tick.
       try { setJobs(await fetchPiScanJobs()); } catch { /* poll will catch up */ }
     } catch (e) {
       setError((e as Error).message || 'Could not upload the invoice. Please try again.');
@@ -87,8 +61,6 @@ export function ScanInvoiceModal({ onClose }: { onClose: () => void }) {
   };
 
   const openPi = (docNo: string) => {
-    // linkedDocNo may be a comma-joined list (multi-bucket); search the list on
-    // the first number so the operator lands on their new draft.
     const first = docNo.split(',')[0]?.trim() ?? docNo;
     navigate(`/scm/purchase-invoices?q=${encodeURIComponent(first)}`);
     onClose();

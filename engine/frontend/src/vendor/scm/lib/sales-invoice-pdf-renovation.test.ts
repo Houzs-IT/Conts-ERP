@@ -1,8 +1,3 @@
-/* A renovation instalment invoice through the ported Sales Invoice print: it keeps Conts' own — the brand letterhead
-   (Dream Crafter), the project / unit rows and the line's room — and the company's account (Settings › Branding) is where the customer
-   pays; an invoice with no brand keeps the company's payment details. Page numbers count within each invoice of a
-   combined print. */
-
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { DEFAULT_BRANDING, clearBrandingLogoCache, setBrandingCache } from '../../../lib/branding';
 import type { SiHeader, SiItem } from './sales-invoice-pdf';

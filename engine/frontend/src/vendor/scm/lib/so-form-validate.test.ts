@@ -11,14 +11,6 @@ import {
   type SoRequiredFieldsInput,
 } from "./so-form-validate";
 
-/* Owner 2026-08-13, after both AutoCount write-back test orders were refused
-   for carrying no stock location: "Company 1 (Houzs Century) 开单必须有 State。
-   Company 2 (2990) 不需要。其他公司也不必填。"
-
-   The backend is the authoritative gate (so-location-gate.ts); this guard only
-   decides whether the salesperson is told BEFORE or AFTER losing their typing.
-   These pin that the two lists and the two verdicts agree. */
-
 const input = (o: Partial<Parameters<typeof soStockLocationError>[0]> = {}) => ({
   companyCode: "HOUZS",
   salesLocation: "",
@@ -78,9 +70,6 @@ describe("what the gate never blocks", () => {
   });
 
   it("a save while the state->warehouse mappings are still loading", () => {
-    /* Every State looks unmapped before that query answers; the server reads
-       the mappings directly, so let it have the last word rather than refusing
-       a legitimate order over a request in flight. */
     expect(soStockLocationError(input({ state: "Selangor", mappingsLoaded: false })))
       .toBeNull();
   });
@@ -89,18 +78,6 @@ describe("what the gate never blocks", () => {
     expect(soStockLocationError(input())).not.toBeNull();
   });
 });
-
-/* ── The predicate, and the ONE surface that reads it directly ──────────────
-   `SalesOrderNewFromProducts` collects no address by design, so under a
-   location-gated company it could never satisfy a CONFIRMED create: PR #2112
-   made every cart on that page a 422 with no field on the screen to fix. Owner
-   approved landing a DRAFT there instead — a draft is never written to
-   AutoCount, so it owes no Location, and the DRAFT -> live transition on the SO
-   detail re-runs the same gate once the address exists.
-
-   The company scope of that behaviour must come from the ONE list, or the day a
-   company is added to LOCATION_REQUIRED_COMPANY_CODES the page silently keeps
-   confirming for it. */
 
 describe("companyRequiresStockLocation", () => {
   it("answers for company 1 and for nobody else", () => {
@@ -131,8 +108,6 @@ describe("companyRequiresStockLocation", () => {
 });
 
 describe("SalesOrderNewFromProducts lands a draft exactly where it must", () => {
-  /* Source-text: the page's outcome is a body field on a mutation inside a
-     1,100-line screen, and what matters is WHICH predicate decides it. */
   const source = readFileSync(
     resolve(process.cwd(), "src/pages/scm-v2/SalesOrderNewFromProducts.tsx"),
     "utf8",
@@ -142,18 +117,12 @@ describe("SalesOrderNewFromProducts lands a draft exactly where it must", () => 
     expect(source).toContain(
       "const landsDraft = companyRequiresStockLocation(branding.companyCode);",
     );
-    // No second copy of the company scope on this page — no company CODE at all.
     expect(source).not.toContain('"HOUZS"');
     expect(source).not.toContain('"2990"');
   });
 
 
   it("keeps the location gate wired through the backend validate draft, inert only because the create is a draft", () => {
-    /* Since 2026-09-16 the backend is the sole authority: the surface posts its
-       draft to /mfg-sales-orders/validate and renders the returned problems[].
-       The location gate is fed by the draft's asDraft: landsDraft — still wired,
-       so the day this flow stops drafting the gate applies automatically instead
-       of silently minting locationless orders (same shape as the guided wizard). */
     const draft = source.slice(
       source.indexOf("const buildValidateDraft = useCallback(() => ({"),
       source.indexOf("}), ["),
@@ -162,18 +131,11 @@ describe("SalesOrderNewFromProducts lands a draft exactly where it must", () => 
   });
 
   it("no longer tells the operator to go and use the Full form", () => {
-    /* The nav link in the header stays — it is a way to a fuller screen, not a
-       workaround for a create this page cannot do. What went is the refusal
-       that sent the operator there after they had built a whole cart. */
     expect(source).not.toContain('use "Switch to Full form" to enter it');
   });
 
 });
 
-/* Owner 2026-08-20, live QA: "为什么要慢慢爆呢" — the create form popped ONE
-   missing field at a time (customer name -> phone -> venue -> salesperson ->
-   delivery State), so the operator fixed-and-retried five times. soRequiredFieldErrors
-   collects the always-required set in one pass so they see it all at once. */
 describe("soRequiredFieldErrors — one message, not one-at-a-time", () => {
   const houzsConfirm: SoRequiredFieldsInput = {
     customerName: "",
@@ -206,7 +168,6 @@ describe("soRequiredFieldErrors — one message, not one-at-a-time", () => {
   });
 
   it("a DRAFT needs none of the confirm-only fields", () => {
-    // Same empty inputs, but asDraft — only the two non-confirm fields remain.
     expect(soRequiredFieldErrors({ ...houzsConfirm, asDraft: true, location: { ...houzsConfirm.location, asDraft: true } }))
       .toEqual(["Customer name", "Phone number", "At least one line item with a product"]);
   });
@@ -220,14 +181,11 @@ describe("soRequiredFieldErrors — one message, not one-at-a-time", () => {
   });
 
   it("does NOT fold the 'State has no warehouse' config error into the list (a picked State)", () => {
-    // State IS picked but resolves no warehouse — that's an admin config problem,
-    // handled by soStockLocationError afterwards, NOT a field the operator forgot.
     const missing = soRequiredFieldErrors({
       ...houzsConfirm, customerName: "A", phone: "1", hasNamedLine: true, hasVenue: true, hasSalesperson: true,
       location: { companyCode: "HOUZS", salesLocation: "", state: "Selangor", mappingsLoaded: true },
     });
     expect(missing).toEqual([]);
-    // ...and soStockLocationError still catches it as its own message.
     expect(soStockLocationError({ companyCode: "HOUZS", salesLocation: "", state: "Selangor", mappingsLoaded: true })).not.toBeNull();
   });
 });
@@ -242,11 +200,6 @@ describe("soRequiredFieldsMessage", () => {
     expect(m.body).toBe("Still missing: Customer name, Venue.");
   });
 
-  /* ONE PRESS, ONE LIST. Owner 2026-08-23: 「create salesorder 要两次？」 —
-     Venue and Delivery State came back on the first press, address line 1 and
-     postcode on the second, because the address group sat behind a `return`.
-     Its condition is only "a Processing Date was entered", which is known on the
-     first press, so it belongs in the same list. */
   it("merges the proceeding-address list into the SAME message", () => {
     const m = soRequiredFieldsMessage(["Venue"], ["address line 1", "postcode"]);
     expect(m.body).toContain("Venue");
@@ -264,9 +217,6 @@ describe("soRequiredFieldsMessage", () => {
     expect(m.title).toContain("Processing Date");
   });
 
-  /* Deliberately NOT the bare "postcode is required." — that sentence gives an
-     operator no way to know a postcode became required when they set a
-     Processing Date. The reason is the useful half. */
   it("a lone proceeding field keeps its reason instead of the bare shortcut", () => {
     const m = soRequiredFieldsMessage([], ["postcode"]);
     expect(m.title).toContain("Processing Date");
@@ -297,8 +247,6 @@ describe("soProceedingAddressErrors", () => {
     expect(got).toEqual(["address line 1 (unit number)", "postcode", "delivery date"]);
   });
 
-  /* Ticking it BLANKS the address out of the payload, so a typed address that
-     is about to be discarded still counts as missing. */
   it("counts the address as missing when 'fill in later' is ticked, even if typed", () => {
     const got = soProceedingAddressErrors({ ...filled, fillAddressLater: true });
     expect(got).toEqual(["address line 1 (unit number)", "postcode"]);

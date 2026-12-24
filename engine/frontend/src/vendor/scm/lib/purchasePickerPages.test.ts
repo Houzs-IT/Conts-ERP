@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { outstandingGrnPageUrl, outstandingPoPageUrl } from './suppliers-queries';
 
-/* The paged picker reads (audit 20 Nov 2026): one page of whole documents, the cursor and the search passed to the
-   server as the backend's lib/doc-batch-page.ts reads them. */
 describe('outstandingPoPageUrl', () => {
   it('first page: the limit only', () => {
     expect(outstandingPoPageUrl('', null, null)).toBe('/grns/outstanding-po-items?limit=100');

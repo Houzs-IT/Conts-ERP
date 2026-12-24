@@ -1,6 +1,3 @@
-// Conts (2026-10-26): changing a supplier (its control, say) must refresh the
-// paged Suppliers list, not only the detail page — the list keeps its rows for
-// 30 seconds, so a missed refresh showed the old control on the way back.
 import { renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';

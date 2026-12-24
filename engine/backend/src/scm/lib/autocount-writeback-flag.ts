@@ -28,13 +28,7 @@
 // rows stay pending rather than being marked failed — off is not a failure).
 // ----------------------------------------------------------------------------
 import type { SupabaseClient } from '@supabase/supabase-js';
-// Identical grammar to the freeze flag; sharing the parser keeps the two
-// switches from drifting into two dialects of the same value. What is NOT
-// shared is what an unreadable value means — see readWritebackScope: the freeze
-// fails closed by freezing everything, this flag fails closed by staying OFF.
 import { parseFreezeValue } from './write-freeze';
-/* THE SECOND QUESTION THIS FUNCTION ANSWERS, added 2026-09-09. See
-   ac-repair-suppression.ts for the whole reasoning. */
 import { isRepairClient } from './ac-repair-suppression';
 
 export const WRITEBACK_KEY = 'scm.autocount_writeback';
@@ -45,12 +39,10 @@ type Scope = 'off' | 'all' | number[];
 
 let cached: { at: number; scope: Scope } | null = null;
 
-/** Test seam — drop the cache so a toggle is observed immediately. */
 export function resetWritebackFlagCache(): void {
   cached = null;
 }
 
-/** Read the scope, with the short cache. Never throws. */
 export async function readWritebackScope(
   sb: SupabaseClient<any, any, any>,
 ): Promise<Scope> {

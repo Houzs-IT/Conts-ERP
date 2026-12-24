@@ -1,21 +1,9 @@
-// ----------------------------------------------------------------------------
-// si-list-read — what the Sales Invoices LIST matches, in one place.
-//
-// The list (GET /sales-invoices?page=) and its export
-// (GET /sales-invoices/export/rows) must match the SAME
-// invoices for the same tab, search and sort — and for the same SALES SCOPE:
-// a seller who sees only their own and their downline's invoices on the list
-// must get exactly those in the file. Every reader builds its query through
-// these functions. Same shape as lib/po-list-read.ts (docs/bugs/0916).
-// ----------------------------------------------------------------------------
-
 import { SI_STATUS_BUCKETS } from './si-status-buckets';
 import { escapeForOr, phoneSearchOrParts } from './postgrest-search';
 import { scopeToCompany, type CompanyScopeCtx } from './companyScope';
 import { inArm } from './so-ref-search';
 import { normalizePhone } from '../shared';
 
-/* Full SI header — mirrors the editable DO header shape. */
 export const SI_HEADER_COLS =
   'id, invoice_number, so_doc_no, delivery_order_id, debtor_code, debtor_name, ' +
   'invoice_date, due_date, customer_delivery_date, currency, ' +
@@ -29,30 +17,21 @@ export const SI_HEADER_COLS =
   'local_total_sen, total_cost_sen, total_margin_sen, margin_pct_basis, line_count, ' +
   'status, notes, sent_at, paid_at, confirmed_at, created_at, created_by, updated_at';
 
-/* The list's select: the header and the AutoCount invoice number. */
 export const SI_LIST_SELECT = `${SI_HEADER_COLS}, linked_ac_docno`;
 
-/** The list's filter contract, as the query string carries it. */
 export type SiListFilters = {
   status: string | null;
   q: string | null;
   from: string | null;
   to: string | null;
   sort: string | null;
-  /** Server-filterable column funnels (owner 2026-09-16): Customer (debtor) Name
-     and Currency (base columns). Debtor CODE + line-level / MRP funnels stay
-     client-side on the loaded page. */
   debtorNames: string[] | null;
   currencies: string[] | null;
-  /** SOs whose reference matches `q` (lib/so-ref-search.ts): the SI's own ref
-      copy is empty on many rows, so the SO link is matched instead. */
   soRefDocNos: string[];
 };
 
 const param = (v: string | undefined): string | null => (v === undefined || v === '' ? null : v);
 
-/* Multi-value funnel params ride as a JSON array in ONE param (a customer name
-   may contain a comma). Malformed / empty reads as no filter. */
 function jsonArrayParam(v: string | undefined): string[] | null {
   if (v === undefined || v === '') return null;
   try {
@@ -78,7 +57,6 @@ export function readSiListFilters(query: (key: string) => string | undefined): S
   };
 }
 
-/* Indexed by a caller's string, so an unknown key is `undefined` — say so. */
 const BUCKETS: Readonly<Record<string, string[] | undefined>> = SI_STATUS_BUCKETS;
 
 const SORT_COLS = new Set(['invoice_date', 'invoice_number', 'debtor_name', 'status', 'total_sen']);
@@ -97,8 +75,6 @@ type Filterable = {
   lte(col: string, val: unknown): Filterable;
 };
 
-/** ORDER BY the list's sort, invoice_number as the unique tiebreaker so range
- *  paging can neither skip nor repeat rows sharing the sort key. */
 export function orderSiList<Q>(q: Q, sort: string | null): Q {
   const { col, asc } = siListSort(sort);
   let out = (q as unknown as Filterable).order(col, { ascending: asc });
@@ -119,9 +95,7 @@ export function filterSiList<Q>(q: Q, f: SiListFilters, c: CompanyScopeCtx, scop
     if (BUCKETS[f.status]) out = out.in('status', BUCKETS[f.status]!);
     else out = out.eq('status', f.status);
   }
-  out = scopeToCompany(out, c); // multi-company: isolate to the active company
-  /* Customer NAME, PHONE and the linked SO REFERENCE (ref, snapshotted onto the
-     SI), plus the doc numbers — the base-table columns the list searches. */
+  out = scopeToCompany(out, c);
   if (f.q) {
     const s = escapeForOr(f.q);
     if (s) out = out.or([
@@ -133,8 +107,6 @@ export function filterSiList<Q>(q: Q, f: SiListFilters, c: CompanyScopeCtx, scop
   }
   if (f.from) out = out.gte('invoice_date', f.from);
   if (f.to) out = out.lte('invoice_date', f.to);
-  /* Server-filterable column funnels (owner 2026-09-16) — Customer Name /
-     Currency pushed down so the pager runs over the filtered set. */
   if (f.debtorNames && f.debtorNames.length > 0) out = out.in('debtor_name', f.debtorNames);
   if (f.currencies && f.currencies.length > 0) out = out.in('currency', f.currencies);
   return out as unknown as Q;

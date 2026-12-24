@@ -93,31 +93,19 @@
 
 export type MigratedInvoiceKind = 'PI' | 'SI';
 
-/** One line of a migrated GRN / DO, already net of anything invoiced or returned. */
 export type MigratedSourceLine = {
   lineId: string;
   itemCode: string;
-  /** the quantity that would be invoiced now */
   qty: number;
   unitPriceSen: number;
   discountSen?: number;
-  /**
-   * The order line this delivery/receipt line came from (so_item_id /
-   * purchase_order_item_id). Two lines of one document sharing it is rule 3's
-   * duplicate.
-   */
   sourceLineKey?: string | null;
 };
 
-/** A migrated GRN or DO, with the AutoCount invoices raised from it. */
 export type MigratedSourceDoc = {
-  /** the ERP document number (HC-GR-000034 / HC-DO-005452) */
   docNo: string;
-  /** the AutoCount document this mirrors (GR-000034 / DO-005452) */
   acDocNo: string | null;
-  /** AutoCount invoice numbers raised from it — empty means never invoiced */
   acInvoiceNos: string[];
-  /** AutoCount invoice numbers raised from it that AutoCount later CANCELLED */
   acCancelledInvoiceNos?: string[];
   /**
    * Who the invoice is with — the supplier on a receipt, the debtor on a
@@ -132,35 +120,22 @@ export type MigratedSourceDoc = {
 
 export type MigratedGateReason =
   | 'ok'
-  /** the ERP document carries no AutoCount document number to mirror */
   | 'no_autocount_document'
-  /** AutoCount never raised an invoice from this document */
   | 'no_autocount_invoice'
-  /** every AutoCount invoice raised from it was cancelled */
   | 'autocount_invoice_cancelled'
-  /** invoiced across several AutoCount invoices and there is no line key to split by */
   | 'ambiguous_autocount_invoices'
-  /** no line left to invoice */
   | 'nothing_to_invoice'
-  /** the same order line appears on two rows of one document */
   | 'duplicate_source_lines'
-  /** the documents one AutoCount invoice spans do not agree on the supplier / debtor */
   | 'party_disagrees_across_sources'
-  /** what we would bill is not what AutoCount billed */
   | 'total_disagrees_with_autocount';
 
 export type MigratedInvoicePlan = {
-  /** the AutoCount invoice this mirrors */
   acInvoiceNo: string;
-  /** HC-<acInvoiceNo> */
   invoiceNumber: string;
-  /** every migrated source document whose lines this invoice carries */
   sourceDocNos: string[];
   lineCount: number;
   qty: number;
-  /** what this invoice would be worth, in sen, from the SOURCE lines only */
   valueSen: number;
-  /** what AutoCount actually billed on that invoice, in sen */
   acValueSen: number;
   unpricedLines: number;
   eligible: boolean;
@@ -174,7 +149,6 @@ export type MigratedBlockedSource = {
   reason: MigratedGateReason;
   lineCount: number;
   unpricedLines: number;
-  /** filled for total_disagrees_with_autocount so the report can print both */
   valueSen?: number;
   acValueSen?: number;
 };
@@ -186,12 +160,6 @@ export type MigratedPlanResult = {
 
 export const MIGRATED_NUMBER_PREFIX = 'HC-';
 
-/**
- * The document number for anything carried over from AutoCount: AutoCount's own
- * number with the house prefix. Same shape as the migrated SO / PO / GRN / DO
- * numbers that check-migrated-numbering already enforces, and it now enforces
- * this one too.
- */
 export function migratedInvoiceNumber(acInvoiceNo: string): string {
   return `${MIGRATED_NUMBER_PREFIX}${acInvoiceNo.trim()}`;
 }
@@ -200,7 +168,6 @@ export function lineValueSen(l: MigratedSourceLine): number {
   return Math.max(0, Math.round(l.qty * l.unitPriceSen) - Math.round(l.discountSen ?? 0));
 }
 
-/** Rule 3: the same order line on two rows of one document. */
 export function duplicateSourceLineKeys(lines: MigratedSourceLine[]): string[] {
   const seen = new Map<string, number>();
   for (const l of lines) {
@@ -244,15 +211,11 @@ export function planMigratedInvoices(
 
   for (const s of sources) {
     if (!s.acDocNo) { block(s, 'no_autocount_document'); continue; }
-    /* Rule 3 first: a duplicated line makes every later number wrong, so it must
-       not be reachable by any path that writes. */
     if (duplicateSourceLineKeys(s.lines).length > 0) { block(s, 'duplicate_source_lines'); continue; }
     const invoiceable = s.lines.filter((l) => l.qty > 0);
     if (invoiceable.length === 0) { block(s, 'nothing_to_invoice'); continue; }
     const acs = [...new Set(s.acInvoiceNos.map((x) => x.trim()).filter(Boolean))].sort();
     if (acs.length === 0) {
-      /* "AutoCount cancelled it" and "AutoCount never raised one" are different
-         facts about the business and get different names, though both refuse. */
       block(s, (s.acCancelledInvoiceNos ?? []).length > 0
         ? 'autocount_invoice_cancelled' : 'no_autocount_invoice');
       continue;
@@ -330,7 +293,6 @@ export const MIGRATED_WRITEBACK_SKIP_REASON =
   'carried over from AutoCount at the 2026-08 cutover — the invoice this mirrors already exists '
   + 'in the live account book, so sending it would create a duplicate there';
 
-/** Shown by the explicit "post the GL" endpoints when they correctly do nothing. */
 export const MIGRATED_NO_GL_MESSAGE =
   'Carried over from AutoCount at the 2026-08 cutover. AutoCount already booked this entry, so '
   + 'posting it here would count the same money in two books. No journal entry was written.';
@@ -416,10 +378,6 @@ export function refuseMigratedSources(
  */
 export const AUTOCOUNT_IS_ACTIVE_BOOK = false;
 
-/* The mirror decision, pure: a migrated document must mirror AutoCount only while
-   AutoCount is the active book AND the document is not one AutoCount never
-   invoiced. Both the GR and the DO guard are this one rule, one table each — so a
-   test can drive BOTH branches even though the exported guards read the constant. */
 export function mustMirrorAutoCount(
   autocountActiveBook: boolean,
   doc: { docNo: string; migrated: boolean },
@@ -444,13 +402,6 @@ export function deliveryMustMirrorAutoCount(
   return mustMirrorAutoCount(AUTOCOUNT_IS_ACTIVE_BOOK, delivery, neverInvoicedInAutoCount);
 }
 
-/**
- * TRUE when a goods receipt (GRN) must be invoiced into a purchase invoice by
- * mirroring AutoCount, never by hand — the PURCHASE-side mirror of
- * deliveryMustMirrorAutoCount, the same rule one table over
- * (`migrated-receipts-not-invoiced.generated.ts`). Also governed by
- * AUTOCOUNT_IS_ACTIVE_BOOK: FALSE for every GRN while the ERP is the sole book.
- */
 export function receiptMustMirrorAutoCount(
   receipt: { docNo: string; migrated: boolean },
   neverInvoicedInAutoCount: ReadonlySet<string>,
@@ -458,7 +409,6 @@ export function receiptMustMirrorAutoCount(
   return mustMirrorAutoCount(AUTOCOUNT_IS_ACTIVE_BOOK, receipt, neverInvoicedInAutoCount);
 }
 
-/** Human-readable refusal for the operator-facing convert endpoints. */
 export const MIGRATED_LINE_PICK_REFUSAL = {
   error: 'migrated_source_document',
   message:

@@ -1,20 +1,3 @@
-// ----------------------------------------------------------------------------
-// pi-export-rows — every Purchase Invoice the list's filter matches, in the
-// list's own row shape, each carrying its LINES, for the grid-driven export
-// (GET /purchase-invoices/export/rows, routes/purchase-invoice-exports.ts).
-//
-// Owner 2026-09-15: ONE Export, one spreadsheet row per line, the grid's
-// visible columns, AutoCount's Detail Listing labels and values. The invoice
-// line carries no SKU, warehouse or PO of its own, so those come through the
-// goods-received line it bills. Values spelled as AutoCount's listing does
-// where the ERP can know it (measured against the book 2026-09-15, run
-// 34947753794):
-//   - ac_item_code  resolveAcItemCode + bindings (357 / 357 non-sofa lines)
-//   - location      the GRN warehouse's short code (437 / 437)
-//   - our_po_no     the purchase order's AutoCount number (437 / 437)
-//   - description2  lib/line-export-description2.ts (the owner's variant rule)
-// ----------------------------------------------------------------------------
-
 import { activeCompanyId, scopeToCompany, type CompanyScopeCtx } from './companyScope';
 import { lookupByIds } from './document-line-export';
 import { pageWithTruncation } from './outstanding-po-lines';
@@ -36,9 +19,6 @@ const LINE_COLS =
 
 export type PiExportLine = {
   id: string;
-  /** The book's Item Description / Item Group / UOM for this line's item
-   *  (services/autocount-book-item.ts), the ERP's own values where the book has
-   *  no item for the code. */
   book_description: string | null;
   book_item_group: string | null;
   book_uom: string | null;
@@ -113,7 +93,6 @@ const text = (v: unknown): string | null => {
   return s === '' ? null : s;
 };
 
-/* The invoice detail page's line order: creation, category rank, sofa build. */
 function inDetailOrder(lines: RawLine[]): RawLine[] {
   const byCreation = [...lines].sort((a, b) => {
     const ac = a.created_at ?? '';
@@ -129,13 +108,6 @@ export type PiRowsWithLines<H> =
   | { error: string }
   | { error: null; rows: Array<H & { lines: PiExportLine[] }>; lineCount: number };
 
-/**
- * Attach every line of the given purchase_invoices rows, each value in AutoCount's spelling
- * where the ERP can know it. ONE function for the list page (GET / with `page`)
- * and GET /export/rows, so a line column shows on screen exactly what the file
- * holds. Lines by header id in URL-sized batches, company predicate on the LINE
- * read and on every lookup (R105).
- */
 export async function attachPiLines<H extends HeaderRow>(sbIn: unknown, c: CompanyScopeCtx, headers: H[]): Promise<PiRowsWithLines<H>> {
   const sb = sbIn as Sb;
   const lineRead = await chunkIn<RawLine>([...new Set(headers.map((h) => h.id))], (batch, from, to) =>
@@ -245,8 +217,6 @@ export type PiExportRows =
   | { error: string }
   | { error: null; rows: Array<HeaderRow & { lines: PiExportLine[] }>; lineCount: number; truncated: boolean };
 
-/** Every purchase_invoices row the list's filter matches (all pages, stopped at the
- *  ceiling with `truncated`), each with its lines — GET /export/rows. */
 export async function readPiExportRows(
   sbIn: unknown,
   c: CompanyScopeCtx,

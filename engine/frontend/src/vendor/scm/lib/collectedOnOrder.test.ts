@@ -1,8 +1,3 @@
-/* The money taken on the ORDER, shown on the documents that come out of it.
- *
- * Owner 2026-09-12: SO payments must carry to the delivery order and the sales
- * invoice. The invoice already showed them; the delivery order showed nothing.
- */
 import { describe, it, expect } from 'vitest';
 import { summariseCollected, type CollectedPayment } from './collected-on-order';
 
@@ -53,8 +48,6 @@ describe('summariseCollected', () => {
   });
 
   it('a junk amount counts as zero rather than poisoning the total with NaN', () => {
-    /* One NaN turns the whole figure into "NaN" on screen, which reads as the
-       system being broken rather than as one bad row. */
     const s = summariseCollected([
       pay({ id: 'good', amount_sen: 100_00 }),
       pay({ id: 'bad', amount_sen: Number.NaN }),

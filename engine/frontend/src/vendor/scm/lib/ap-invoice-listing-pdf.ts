@@ -1,12 +1,3 @@
-// ----------------------------------------------------------------------------
-// ap-invoice-listing-pdf — "Print listing" for the Finance supplier-invoice
-// list (owner 2026-09-06: print listing 功能我也想要 — AutoCount's A/P Invoice
-// Listing). It prints WHAT THE SCREEN SHOWS: the rows left after the kind and
-// supplier filters, in list order, with the three money columns totalled —
-// so the paper and the screen can never disagree. Landscape A4 on the shared
-// letterhead; the table is the same autoTable dress every document wears.
-// ----------------------------------------------------------------------------
-
 import { todayMyt } from './dates';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -23,8 +14,6 @@ const SHOWING: Record<ApListKind, string> = { ALL: 'Both kinds', API: 'AP invoic
 
 export const AP_LISTING_HEAD = ['Kind', 'No.', 'Supplier', 'Ref', 'Date', 'Due', 'Description', 'Total', 'Paid', 'Outstanding', 'Status'] as const;
 
-/** The table exactly as drawn — pure, so a test reads the cells and the
-    totals without rendering a PDF. */
 export function apListingTable(rows: ApListRow[]): {
   head: readonly string[];
   body: string[][];
@@ -63,9 +52,6 @@ export async function generateApListingPdf(rows: ApListRow[], filter: ApListingF
     ],
   });
   const t = apListingTable(rows);
-  /* Totals are MYR sums of the sen columns — the list is MYR in this first
-     cut (AP invoices are MYR-only; a foreign purchase invoice prints its own
-     currency per row and the foot says so). */
   const foreign = rows.some((r) => r.currency !== 'MYR');
   autoTable(doc, {
     startY: y + 2,
@@ -80,7 +66,6 @@ export async function generateApListingPdf(rows: ApListRow[], filter: ApListingF
     rowPageBreak: 'avoid',
     styles: { ...DOC_TABLE_STYLES, fontSize: 8 },
     headStyles: DOC_TABLE_HEAD_STYLES,
-    /* The foot wears the head's dress — bold, ruled above and below. */
     footStyles: DOC_TABLE_HEAD_STYLES,
     columnStyles: {
       0: { cellWidth: 24 },

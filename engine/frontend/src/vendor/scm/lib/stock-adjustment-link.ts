@@ -1,6 +1,3 @@
-/** DO-cancel and DR-resync add-backs are ALSO source_doc_type 'ADJUSTMENT', but
-    they carry their DO / DR number, so only an SA-numbered row is an adjustment
-    document with a page of its own. */
 export const isStockAdjustmentDocNo = (docNo: string | null | undefined): boolean =>
   /(^|-)SA-\d{4}-\d+$/.test(docNo ?? '');
 

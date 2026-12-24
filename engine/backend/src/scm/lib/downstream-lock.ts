@@ -45,14 +45,11 @@ export { SO_FULLY_FROZEN_REFUSAL, SO_LINE_FROZEN_REFUSAL, soLineFrozen } from '.
 
 export type LockedDocType = 'SO' | 'PO' | 'DO' | 'GRN';
 
-/** The refusal body. Shape is fixed by the existing call sites, which return it
- *  straight to the client with a 409. */
 export interface DownstreamRefusal {
   error: string;
   message: string;
 }
 
-/** What was found downstream of a document, per child kind. */
 export interface DownstreamCounts {
   deliveryOrders?: number;
   salesInvoices?: number;
@@ -80,11 +77,6 @@ const REFUSALS: Record<LockedDocType, DownstreamRefusal> = {
   },
 };
 
-/**
- * The rule itself, with no database in it: ANY live downstream document locks.
- *
- * Pure so the owner's rule can be tested directly instead of through a router.
- */
 export function downstreamVerdict(
   docType: LockedDocType,
   counts: DownstreamCounts,
@@ -98,13 +90,10 @@ export function downstreamVerdict(
   return total > 0 ? REFUSALS[docType] : null;
 }
 
-/** True when this document may be cancelled or have its lines edited. */
 export function isEditable(docType: LockedDocType, counts: DownstreamCounts): boolean {
   return downstreamVerdict(docType, counts) === null;
 }
 
-/** The DB half of the DO cancel lock (migration 0271 raises P0410 when a
- *  live SI still bills the DO). Same 409 body as the app check. */
 export const doCancelDbRefusal = (err: { code?: string | null } | null | undefined): DownstreamRefusal | null =>
   err?.code === 'P0410' ? REFUSALS.DO : null;
 
@@ -129,8 +118,6 @@ const checkFailedRefusal = (docType: LockedDocType, reason: string): DownstreamR
 
 type Sb = SupabaseClient<any, any, any>;
 
-/** A live-child count, or the reason it could not be taken. Never a bare number:
- *  the caller must not be able to spend an unreadable count as a zero. */
 type LiveCount = { ok: true; count: number } | { ok: false; reason: string };
 
 const liveCount = async (
@@ -161,11 +148,6 @@ function verdictFromReads(
   return downstreamVerdict(docType, counts);
 }
 
-/** The same SO question as `soHasDownstream`, asked for a whole page at once and
- *  answered from rows the caller has already read — the SO list needs the
- *  verdict for 100 orders and cannot afford 200 round-trips to get it. Pass the
- *  live (non-cancelled) DO and SI rows; a row's existence IS the lock, so only
- *  `so_doc_no` is read and rows without one are ignored. */
 export function soDocNosWithDownstream(
   ...rowSets: Array<Array<{ so_doc_no: string | null }>>
 ): Set<string> {
@@ -174,7 +156,6 @@ export function soDocNosWithDownstream(
   return out;
 }
 
-/** An SO locks on any live Delivery Order or Sales Invoice against it. */
 export async function soHasDownstream(sb: Sb, soDocNo: string): Promise<DownstreamRefusal | null> {
   const [deliveryOrders, salesInvoices] = await Promise.all([
     liveCount(sb, 'delivery_orders', 'so_doc_no', soDocNo),
@@ -183,18 +164,11 @@ export async function soHasDownstream(sb: Sb, soDocNo: string): Promise<Downstre
   return verdictFromReads('SO', [['deliveryOrders', deliveryOrders], ['salesInvoices', salesInvoices]]);
 }
 
-/* ── PER-LINE: which SO lines a later document already carries ─────────────
-   The owner's 2026-09-15 ruling (shared/so-line-freeze.ts) narrows the SO lock
-   from the whole order to the lines a live DO / SI names. soHasDownstream above
-   still answers the ORDER question — cancel, and the header identity fields. */
-
 export type SoLineFreezeRead =
   | {
       ok: true;
       freeze: SoLineFreeze;
-      /** Every line of the order, cancelled included, with its sofa build key. */
       lines: Array<{ id: string; cancelled: boolean; buildKey: string | null }>;
-      /** The verdict for the non-cancelled lines: nothing left to convert. */
       fullyFrozen: boolean;
     }
   | { ok: false; refusal: DownstreamRefusal };
@@ -271,8 +245,6 @@ export async function readSoLineFreeze(sb: Sb, soDocNo: string): Promise<SoLineF
   for (const [k, v] of moreDo.map) doStatus.set(k, v);
   for (const [k, v] of moreSi.map) siStatus.set(k, v);
 
-  /* A line whose parent document could not be found at all is treated as LIVE:
-     absence of the header is not evidence the shipment was cancelled. */
   const downstream: SoFreezeDownstreamLine[] = [
     ...doLines.map((l) => ({ kind: 'DO' as const, so_item_id: l.so_item_id, status: doStatus.get(l.delivery_order_id) ?? null })),
     ...siLines.map((l) => ({ kind: 'SI' as const, so_item_id: l.so_item_id, do_item_id: l.do_item_id, status: siStatus.get(l.sales_invoice_id) ?? null })),
@@ -282,8 +254,6 @@ export async function readSoLineFreeze(sb: Sb, soDocNo: string): Promise<SoLineF
   return { ok: true, freeze, lines, fullyFrozen };
 }
 
-/** The line-write gate: refuse when the read failed, or when any of `lineIds`
- *  is frozen. `null` means the write may go ahead. */
 export function soLineWriteRefusal(
   read: SoLineFreezeRead,
   lineIds: ReadonlyArray<string>,
@@ -302,8 +272,6 @@ export function soBuildLineIds(read: SoLineFreezeRead, lineId: string): string[]
   return read.lines.filter((l) => l.buildKey === self.buildKey).map((l) => l.id);
 }
 
-/** A PO locks on any live GRN against it. A Purchase Invoice cannot exist
- *  without one, because grnHasDownstream refuses to cancel an invoiced GRN. */
 export async function poHasDownstream(sb: Sb, poId: string): Promise<DownstreamRefusal | null> {
   const grns = await liveCount(sb, 'grns', 'purchase_order_id', poId);
   return verdictFromReads('PO', [['grns', grns]]);
@@ -326,8 +294,6 @@ const liveSiCountByDoLines = async (sb: Sb, doId: string): Promise<LiveCount> =>
   return { ok: true, count: [...st.map.values()].filter((s) => String(s ?? '').trim().toUpperCase() !== 'CANCELLED').length };
 };
 
-/** A DO locks on any live Delivery Return or Sales Invoice against it — the SI
- *  found by its header OR by any of its lines. */
 export async function doHasDownstream(sb: Sb, doId: string): Promise<DownstreamRefusal | null> {
   const [deliveryReturns, siByHeader, siByLine] = await Promise.all([
     liveCount(sb, 'delivery_returns', 'delivery_order_id', doId),
@@ -340,14 +306,6 @@ export async function doHasDownstream(sb: Sb, doId: string): Promise<DownstreamR
   return verdictFromReads('DO', [['deliveryReturns', deliveryReturns], ['salesInvoices', salesInvoices]]);
 }
 
-/**
- * A GRN locks once any of its lines has been invoiced or returned.
- *
- * Counted off grn_items rather than the purchase_invoices table, unchanged from
- * the original: invoiced_qty is RECOUNTED from live PI lines by
- * recomputeGrnInvoiced (purchase-invoices.ts), so it already excludes DRAFT and
- * CANCELLED invoices — which a plain row count over purchase_invoices would not.
- */
 export async function grnHasDownstream(sb: Sb, grnId: string): Promise<DownstreamRefusal | null> {
   const { data, error } = await sb.from('grn_items')
     .select('invoiced_qty, returned_qty').eq('grn_id', grnId);

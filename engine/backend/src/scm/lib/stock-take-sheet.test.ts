@@ -1,5 +1,3 @@
-// Reading a counted paper sheet back (owner 2026-10-06) and moving goods to the
-// counted rack at post. Both are pure here; the routes only do I/O.
 import { describe, expect, test, vi } from 'vitest';
 import { matchSheetRows, normalizeSheetRows, normCode, resolveRack } from './stock-take-sheet';
 import { planStockTakeRackMoves, applyStockTakeRacks, reverseStockTakeRacks } from './stock-take-racks';
@@ -50,7 +48,6 @@ describe('matching rows to the take', () => {
   });
 
   test('a # shifted onto a sibling variant by a later-added line: the printed variant wins', () => {
-    // The sheet's row 3 was printed as pc151-01; since then the take's row 3 has become pc151-02.
     const { proposals } = matchSheetRows([row({ no: 3, itemCode: '1025-(SS)', variant: 'fabriccode pc151-01', counted: 7 })], LINES, RACKS);
     expect(proposals.map((p) => [p.lineId, p.counted])).toEqual([['b1', 7]]);
   });
@@ -106,7 +103,6 @@ describe('moving goods to the counted rack at post', () => {
     ];
     const plan = planStockTakeRackMoves([
       { item_code: 'BED', variant_key: 'f=1', product_name: 'Bed', counted_qty: 2, rack_id: 'r1' },
-      // f=2 is on the sheet but was not counted (null) and f=3 counted 0: neither is touched.
       { item_code: 'BED', variant_key: 'f=2', product_name: 'Bed', counted_qty: null, rack_id: null },
       { item_code: 'BED', variant_key: 'f=3', product_name: 'Bed', counted_qty: 0, rack_id: 'r1' },
     ], placed);
@@ -119,7 +115,6 @@ describe('moving goods to the counted rack at post', () => {
       { item_code: 'BED', variant_key: 'f=1', product_name: 'Bed', counted_qty: 2, rack_id: 'r1' },
       { item_code: 'BED', variant_key: 'f=2', product_name: 'Bed', counted_qty: 1, rack_id: 'r1' },
     ], existing);
-    // p1 is the variant-less placement and '' was not counted: it stays.
     expect(plan.remove).toEqual([]);
     expect(plan.place).toEqual([
       { rack_id: 'r1', variant_key: 'f=1', qty: 2, item_code: 'BED', product_name: 'Bed' },
@@ -135,7 +130,6 @@ describe('moving goods to the counted rack at post', () => {
       { item_code: 'BED', variant_key: 'x', product_name: 'Bed', counted_qty: 1, rack_id: null },
       { item_code: 'MATT', variant_key: '', product_name: 'Matt', counted_qty: 5, rack_id: null },
     ], existing);
-    // The '' pair moves; the 'x' pair has one line without a rack and is left alone.
     expect(plan.remove.map((p) => p.id)).toEqual(['p1']);
     expect(plan.place.map((p) => [p.variant_key, p.rack_id])).toEqual([['', 'r1']]);
     expect(plan.skippedCodes).toEqual(['BED (x)']);
@@ -174,7 +168,6 @@ describe('reverse puts the racks back as the post found them', () => {
 
     const posted = await applyStockTakeRacks(sb, args);
     expect(posted.error).toBeNull();
-    // f=2 was not counted: still where it was.
     expect(items()).toEqual([['old-2', 'r-old', 'f=2', 4], [expect.any(String), 'r-new', 'f=1', 2]]);
 
     const reversed = await reverseStockTakeRacks(sb, args);
@@ -215,7 +208,6 @@ describe('rack moves at post stay inside the Worker budget and read every line',
     const r = await applyStockTakeRacks(counting, args);
     expect(r.error).toBeNull();
     expect(r.moved).toBe(12);
-    // Was 8 + 3 per touched rack (80 here); now one status read and at most three status updates.
     expect(calls).toBeLessThanOrEqual(14);
     const status = new Map((sb.tables.warehouse_racks as Row[]).map((x) => [x.id, x.status]));
     expect(status.get('r0')).toBe('OCCUPIED');

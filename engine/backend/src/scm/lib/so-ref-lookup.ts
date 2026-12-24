@@ -1,21 +1,3 @@
-// ----------------------------------------------------------------------------
-// so-ref-lookup — the Sales Order's customer reference for rows that are NOT
-// the order itself (owner 2026-09-25: every search box must find a record by
-// its SO's reference number).
-//
-// The pair is sent RAW (`ref`, `customer_so_no`), the way GET /so-amendments
-// and GET /cancel-requests already send it, so the frontend resolves it through
-// its one display rule (customerRefOf = ref || customer_so_no) and a row here
-// can never show a different reference from the order's own screen.
-//
-// Batched: one chunked read per page of rows, never one per row. The caller
-// passes the SAME company scope its own read used — a parent key (so_doc_no) is
-// not company scope, and document numbers are only unique within a company.
-//
-// Display/search enrichment only: a failed read is logged and the rows keep
-// null references. Nothing here decides money or stock.
-// ----------------------------------------------------------------------------
-
 import { chunkIn } from './paginate-all';
 
 export type SoRefPair = { ref: string | null; customer_so_no: string | null };
@@ -27,7 +9,6 @@ type Scope = (q: Builder) => Builder;
 const keysOf = (values: ReadonlyArray<unknown>): string[] =>
   [...new Set(values.filter((v): v is string => typeof v === 'string' && v !== ''))];
 
-/** Read `ref` + `customer_so_no` for the given SO document numbers. */
 export async function readSoRefs(
   sb: Builder,
   docNos: ReadonlyArray<unknown>,
@@ -44,7 +25,6 @@ export async function readSoRefs(
   return { byDoc, error: error ? error.message : null };
 }
 
-/** Delivery Order id → its Sales Order's reference pair (via so_doc_no). */
 export async function readSoRefsByDoId(
   sb: Builder,
   doIds: ReadonlyArray<unknown>,
@@ -70,8 +50,6 @@ const logFailure = (label: string, error: string | null): void => {
   if (error) console.error(`[${label}] SO reference read failed; rows carry no SO reference:`, error);
 };
 
-/** Stamp `so_ref` + `so_customer_so_no` onto snake_case rows, keyed by the
- *  SO document number held in `docNoKey`. Mutates in place. */
 export async function stampSoRefs(
   sb: Builder,
   rows: Array<Record<string, unknown>>,
@@ -89,8 +67,6 @@ export async function stampSoRefs(
   }
 }
 
-/** Stamp `soRef` + `soCustomerSoNo` onto camelCase rows. `docNoOf` names the
- *  row's SO document number. Mutates in place. */
 export async function stampSoRefsCamel<R extends object>(
   sb: Builder,
   rows: R[],
@@ -107,8 +83,6 @@ export async function stampSoRefsCamel<R extends object>(
   }
 }
 
-/** The camelCase stamp for Delivery Order LINES (the DO→SI / DO→DR pickers),
- *  keyed by `deliveryOrderId`. Mutates in place. */
 export async function stampDoLineSoRefs<R extends { deliveryOrderId: string }>(
   sb: Builder,
   rows: R[],

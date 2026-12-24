@@ -149,7 +149,6 @@ describe('hours', () => {
   });
 });
 
-/* A database small enough to read: the tables the stock code touches, and the few PostgREST verbs it uses. */
 type Row = Record<string, any>;
 function fakeDb(tables: Record<string, Row[]>, opts: { failInsertOn?: string } = {}) {
   const writes: Row[] = [];
@@ -179,7 +178,6 @@ function fakeDb(tables: Record<string, Row[]>, opts: { failInsertOn?: string } =
     };
     return q;
   };
-  /* scm.production_stamp_issued (migration 0250): one call stamps every material's issued and short count. */
   const rpc = async (fn: string, args: { p_order: string; p_rows: Array<{ id: string; issued: number; short: number }> }) => {
     if (fn !== 'production_stamp_issued') return { data: null, error: { message: `function ${fn} does not exist` } };
     let n = 0;

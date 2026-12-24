@@ -20,15 +20,12 @@ export interface ItemPickerDialogProps {
   title: string;
   subtitle: string;
   rows: readonly ItemPickerRow[];
-  /** 'add' keeps the window open for more picks; 'replace' picks one item and closes. */
   mode?: ItemPickerMode;
-  /** The code already on the line being replaced, marked as Current. */
   currentCode?: string;
   onPick: (row: ItemPickerRow) => void;
   onClose: () => void;
 }
 
-// The full catalogue is ~1,100 SKUs; painting all of them makes typing in the search box lag.
 const RENDER_CAP = 80;
 const TOUCH_PX = 44; // ds-allow-hardcode: touch-target floor
 const INPUT_FONT_PX = 16; // ds-allow-hardcode: below 16px iOS zooms into the input

@@ -1,4 +1,3 @@
-/* In-house work closes by Complete; a Built-in PO to In-house has no production order and is received by hand. */
 import { describe, expect, it } from 'vitest';
 import { inHouseReceiptRefused } from './grn-from-po-core';
 import { takesOnSiteDefault } from './po-grouping';

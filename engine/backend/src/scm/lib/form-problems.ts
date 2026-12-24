@@ -1,26 +1,11 @@
-// ----------------------------------------------------------------------------
-// A rejected form body, as the problems list the browser already shows.
-//
-// Routes used to answer a failed schema check with `issues: parsed.error.issues`
-// or `reason: parsed.error.message` (zod's raw JSON). The browser cannot show
-// either, so the operator read "The details you entered were not accepted" and
-// had to guess which box was wrong. The same refusal now carries the aggregated
-// `validation_failed` + `problems[]` shape (shared/so-save-problems.ts) that
-// authed-fetch.ts parseSaveProblems renders one line per problem, e.g.
-// "Payment 2: amount must be more than 0" (audit 20 Nov 2026).
-// ----------------------------------------------------------------------------
-
 import type { ZodError, ZodIssue } from 'zod';
 import { validationFailedBody, type SaveProblem } from '../shared/so-save-problems';
 
 export type FormProblemOptions = {
-  /** What one row of an array is called, for paths that start with an index ("Payment" -> "Payment 2"). */
   rowNoun?: string;
-  /** Plain names for fields whose key does not read well on its own ({ paidAt: 'payment date' }). */
   labels?: Record<string, string>;
 };
 
-/** `amountSen` -> "amount", `paymentMethod` -> "payment method", `trip_date` -> "trip date". */
 export function fieldWords(key: string, labels: Record<string, string> = {}): string {
   if (Object.hasOwn(labels, key)) return labels[key]!;
   const words = key
@@ -76,7 +61,6 @@ function issueWords(i: ZodIssue): string {
   }
 }
 
-/** Where the problem is, in words: ['payments', 1, 'amountSen'] with rowNoun "Payment" -> "Payment 2: amount". */
 function placeWords(path: ReadonlyArray<string | number>, opts: FormProblemOptions): string {
   const parts: string[] = [];
   let field: string | null = null;
@@ -93,7 +77,6 @@ function placeWords(path: ReadonlyArray<string | number>, opts: FormProblemOptio
 const capitalise = (s: string): string => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 const singular = (s: string): string => fieldWords(s).replace(/ies$/, 'y').replace(/s$/, '');
 
-/** Every issue of a failed schema check as one plain sentence each. */
 export function zodProblems(error: ZodError, opts: FormProblemOptions = {}): SaveProblem[] {
   return error.issues.map((i) => {
     const last = i.path[i.path.length - 1];
@@ -105,8 +88,6 @@ export function zodProblems(error: ZodError, opts: FormProblemOptions = {}): Sav
   });
 }
 
-/** The refusal body for a failed schema check: the same `validation_failed` shape as the SO save gates, which
-    authed-fetch.ts renders one line per problem. */
 export function zodValidationFailedBody(error: ZodError, opts: FormProblemOptions = {}): ReturnType<typeof validationFailedBody> {
   return validationFailedBody(zodProblems(error, opts));
 }

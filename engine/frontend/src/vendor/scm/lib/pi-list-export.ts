@@ -1,16 +1,3 @@
-/* The Purchase Invoices list's ONE export — every invoice the list's CURRENT
-   tab, search and sort match, across all pages, one row per line with the
-   grid's visible columns (owner 2026-09-15: "exactly like AutoCount").
-
-   The server reads (GET /purchase-invoices/export/rows, backend
-   routes/purchase-invoice-exports.ts) through the list's own filter and
-   attaches each invoice's lines with the same function the list page uses
-   (lib/pi-export-rows.ts attachPiLines). DataTable `exportLines` applies the
-   grid's funnels and sort and writes the file. This module owns the request —
-   the SAME parameters the list sends (piListParams is also what
-   usePurchaseInvoicesPaged builds from) — the line shape, and AutoCount's
-   labels. */
-
 import { authedFetch } from './authed-fetch';
 import { ExportTruncatedError } from './po-list-export';
 import { applyPiListMrpEnrichment, type EnrichablePiRow, type PiListMrpEnrichment } from '../../../lib/piListEnrichment';
@@ -21,7 +8,6 @@ export { senToRinggit };
 
 export type PiListFilterParams = { from?: string; to?: string; status?: string; q?: string; sort?: string; creditorNames?: string[]; creditorCodes?: string[]; currencies?: string[] };
 
-/** The list's filter as query parameters — no paging. */
 export function piListParams(f: PiListFilterParams): URLSearchParams {
   const usp = new URLSearchParams();
   if (f.from) usp.set('from', f.from);
@@ -29,8 +15,6 @@ export function piListParams(f: PiListFilterParams): URLSearchParams {
   if (f.status) usp.set('status', f.status);
   if (f.q && f.q.trim()) usp.set('q', f.q.trim());
   if (f.sort) usp.set('sort', f.sort);
-  // Server-filterable column funnels (owner 2026-09-16): Creditor Name / Code /
-  // Currency, JSON arrays (a creditor name may contain a comma).
   if (f.creditorNames && f.creditorNames.length) usp.set('creditorNames', JSON.stringify(f.creditorNames));
   if (f.creditorCodes && f.creditorCodes.length) usp.set('creditorCodes', JSON.stringify(f.creditorCodes));
   if (f.currencies && f.currencies.length) usp.set('currencies', JSON.stringify(f.currencies));
@@ -39,7 +23,6 @@ export function piListParams(f: PiListFilterParams): URLSearchParams {
 
 const withQuery = (path: string, usp: URLSearchParams) => (usp.toString() ? `${path}?${usp.toString()}` : path);
 
-/** One invoice line as GET /purchase-invoices (paged) and /export/rows carry it. Money in sen. */
 export type PiListLine = {
   id: string;
   item_code: string | null;
@@ -65,9 +48,6 @@ export type PiListLine = {
   so_doc_no: string | null;
 };
 
-/* AutoCount's Purchase Invoice Detail Listing captions, read from the company's
-   saved default layout "SS" (FormPurchaseInvoicePrintDetailListing) on
-   2026-09-15. The extras after them are this ERP's own columns. */
 export const PI_LABELS = {
   docNo: 'Doc No',
   supplierInvoiceNo: 'Supplier Invoice No.',
@@ -111,8 +91,6 @@ export const PI_LABELS = {
   lineId: 'Line ID',
 } as const;
 
-/** The grid's default visible columns: AutoCount layout "SS", in its order.
- *  ONE constant, so the owner changing the default is a one-line change. */
 export const PI_DEFAULT_COLUMN_KEYS = [
   'invoice_number', 'supplier_invoice_ref', 'invoice_date', 'supplier_code', 'supplier', 'agent', 'currency', 'exchange_rate',
   'inclusive', 'subtotal', 'tax', 'total', 'local_total', 'cancelled', 'item_code', 'detail_description', 'detail_description_2',
@@ -138,12 +116,6 @@ async function byIdChunks<V>(ids: string[], fetchChunk: (chunk: string[]) => Pro
   return out;
 }
 
-/**
- * Every invoice the list's filters match, in the list's row shape, each with its
- * `lines`. The MRP columns and the "vs PO price" marker are fetched only when
- * the file or a funnel needs them, exactly as the screen fetches them; the
- * marker rides on each row as `po_price_summary`. THROWS on a stopped read.
- */
 export async function fetchPiExportRows<T extends EnrichablePiRow & { id: string; lines?: PiListLine[]; po_price_summary?: PiPoPriceSummary }>(
   f: PiListFilterParams,
   need: { exportKeys: string[]; filterKeys: string[] },

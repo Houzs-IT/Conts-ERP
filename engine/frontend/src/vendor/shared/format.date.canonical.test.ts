@@ -3,10 +3,8 @@ import { resolve } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { fmtDate, fmtDateTime, fmtDateOrDash, fmtTime, fmtDayMonth, fmtDayMonthRange, fmtTimestamp, isoForExport } from './format';
 
-/* DAY FIRST ON BOTH SIDES (YH, 11 Nov 2026): dd/mm/yyyy, short form dd/mm. A month-first date (11/16/2026,
-   11/16) or a year-first one (2026/11/16) must never come out. */
 describe('day first, both sides', () => {
-  const monthFirst = /^(0[1-9]|1[0-2])[-/](1[3-9]|2\d|3[01])/; // a month then a day that cannot be a month
+  const monthFirst = /^(0[1-9]|1[0-2])[-/](1[3-9]|2\d|3[01])/;
   test('dates, timestamps and the short form read day first', () => {
     expect(fmtDate('2026-11-16')).toBe('16/11/2026');
     expect(fmtDateTime('2026-11-16T14:30')).toBe('16/11/2026 14:30');
@@ -19,7 +17,6 @@ describe('day first, both sides', () => {
     }
   });
   test('formatting its own output is a no-op, and export still gets ISO', () => {
-    // A day-first string formats to itself, and an older year-first string still reads right.
     expect(fmtDate('16/11/2026')).toBe('16/11/2026');
     expect(fmtDate('2026/11/16')).toBe('16/11/2026');
     expect(isoForExport('16/11/2026')).toBe('2026-11-16');
@@ -27,21 +24,11 @@ describe('day first, both sides', () => {
   });
 });
 
-/* The date rule had five spellings in this tree and the owner was shown two of
-   them on one screen. These tests pin the ONE rule, and specifically pin the
-   cases that made the previous body wrong rather than only the happy path. */
-
 describe('fmtDate — DD/MM/YYYY, always', () => {
   test('a date-only column renders day-first', () => {
     expect(fmtDate('2026-08-16')).toBe('16/08/2026');
   });
 
-  /* THE BUG THAT MADE THIS WORK NECESSARY, and the one a Malaysian developer
-     cannot see locally. `new Date('2026-08-16')` is UTC midnight; the old body
-     handed that to toLocaleDateString with no timeZone, so west of Greenwich it
-     rendered 15/08/2026. Malaysia is UTC+8, so the office always saw the right
-     day and nobody could reproduce it. Asserted here by forcing the process
-     into a negative-offset zone for the length of the test. */
   test('a date-only value does NOT shift a day in a negative-offset zone', () => {
     const before = process.env.TZ;
     try {
@@ -58,9 +45,6 @@ describe('fmtDate — DD/MM/YYYY, always', () => {
     expect(fmtDate('2026-08-16T14:30:00Z')).toBe('16/08/2026');
   });
 
-  /* A real instant is converted ONCE, to Malaysian time. 17:00 UTC on the 16th
-     is 01:00 on the 17th in KL, and the ERP must say the 17th — this is the
-     "late-night UTC creation rolls over correctly" case. */
   test('a zoned instant is shown in Malaysian time, not the viewer time', () => {
     expect(fmtDate('2026-08-16T17:00:00Z')).toBe('17/08/2026');
     expect(fmtDate('2026-08-16T15:59:59Z')).toBe('16/08/2026');
@@ -136,22 +120,14 @@ describe('fmtDateTime — the same rule, one export further', () => {
 });
 
 describe('fmtDayMonth / fmtDayMonthRange — the year dropped, the shape kept', () => {
-  /* Owner 2026-09-19, on the SO fair picker: *"日期不需要年份"*. The list there
-     only ever spans the 28 days behind the order date, so a year disambiguates
-     nothing in it. He was offered `Aug 13 - 17` and chose this instead, so the
-     app still has exactly ONE date shape and `check-date-formatting.mjs` has
-     nothing new to allow. */
   test('day first, zero-padded, no year (the date rule with the year trimmed)', () => {
     expect(fmtDayMonth('2026-08-13')).toBe('13/08');
     expect(fmtDayMonth('2026-08-04')).toBe('04/08');
   });
 
   test('a range renders BOTH ends in full', () => {
-    /* "13/08 - 17" would save three characters and cost the reader the month on
-       the end most likely to differ. */
     expect(fmtDayMonthRange('2026-08-13', '2026-08-17')).toBe('13/08 - 17/08');
     expect(fmtDayMonthRange('2026-08-30', '2026-09-02')).toBe('30/08 - 02/09');
-    /* Across New Year, which a 28-day window reaches every December. */
     expect(fmtDayMonthRange('2026-12-30', '2027-01-02')).toBe('30/12 - 02/01');
   });
 
@@ -161,14 +137,11 @@ describe('fmtDayMonth / fmtDayMonthRange — the year dropped, the shape kept', 
   });
 
   test('an unreadable end falls back to the start, never "13/08 - —"', () => {
-    /* A dash on the end reads as a fair that never finished. */
     expect(fmtDayMonthRange('2026-08-13', 'not-a-date')).toBe('13/08');
     expect(fmtDayMonth(null)).toBe('—');
   });
 
   test('does not shift a date-only value across a timezone', () => {
-    /* The bug the whole date rule exists for: `new Date('2026-08-16')` is UTC
-       midnight, so anything west of Greenwich renders the day before. */
     const tz = process.env.TZ;
     try {
       process.env.TZ = 'America/Los_Angeles';
@@ -179,12 +152,6 @@ describe('fmtDayMonth / fmtDayMonthRange — the year dropped, the shape kept', 
   });
 });
 
-/* The frontend VENDORS the backend module rather than importing it, so the two
-   can drift silently — that is the mechanism check-shared-mirrors.mjs exists
-   for. This asserts the date rule specifically, byte for byte, so a fix applied
-   to one side and forgotten on the other fails here rather than in production.
-   phone.canonical.test.ts is the precedent and the reason phone normalisation
-   has never drifted. */
 describe('the backend copy carries the identical rule', () => {
   const slice = (text: string): string => {
     const start = text.indexOf('/* ── THE ONE DATE RULE');

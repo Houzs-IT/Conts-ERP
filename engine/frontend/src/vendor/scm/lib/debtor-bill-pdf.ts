@@ -1,17 +1,3 @@
-// ----------------------------------------------------------------------------
-// debtor-bill-pdf — the Other Debtor bill print (owner 2026-09-18: 需要打印功能
-// — the invoice he hands a party outside the trade: 开和生意性质没有关系的
-// invoice 给其他人). The paper the other side receives is an INVOICE: the
-// letterhead, the number and date on the right, BILL TO (the debtor from the
-// registry) beside the invoice details (amount, received, balance due,
-// status), the lines as the reader needs them — a description and an amount,
-// never our account codes — the total, the amount in words, the bill's note,
-// an issued-by box. A CANCELLED bill prints with a diagonal CANCELLED
-// watermark, so a voided paper can never pass for a live one. A4 portrait,
-// the payment voucher's shape; the CJK font rides along for a Chinese name
-// or description.
-// ----------------------------------------------------------------------------
-
 import {
   DOC_TABLE_HEAD_STYLES, DOC_TABLE_STYLES, amountInWordsMyr, deliverPdf, drawHeader, drawInfoColumns, drawPaymentDetails, drawSignatureBoxes,
   drawTermsBlock, ensurePdfCjkFont, fmtDocDate, fmtRm, safeName, type PdfAction,
@@ -22,16 +8,13 @@ import { partyAddressLines, type DebtorPartyColumns } from './debtor-party';
 
 export type DebtorBillPdfData = {
   bill: DebtorBill;
-  /** The registry row: the name and phone, and the party's data where filled (2026-09-21) — BILL TO prints what is there. */
   debtor: Pick<OtherDebtor, 'name' | 'phone'> & Partial<DebtorPartyColumns>;
-  /** The chart's name for a line's account — the fallback description of a line left blank. */
   accountName?: (code: string) => string | null | undefined;
 };
 
 type JsPdf = import('jspdf').jsPDF;
 type AutoTable = (doc: JsPdf, options: Record<string, unknown>) => void;
 
-/** What the paper says about where the money stands. */
 export const billStatusWord = (b: Pick<DebtorBill, 'status' | 'total_sen' | 'received_sen'>): string => {
   if (b.status === 'CANCELLED') return 'Cancelled';
   const received = Number(b.received_sen);
@@ -40,7 +23,6 @@ export const billStatusWord = (b: Pick<DebtorBill, 'status' | 'total_sen' | 'rec
   return 'Unpaid';
 };
 
-/** Draw one bill onto the CURRENT page of `doc` (A4 portrait). */
 export async function renderDebtorBillInto(doc: JsPdf, autoTable: AutoTable, d: DebtorBillPdfData): Promise<void> {
   await ensurePdfCjkFont(doc, [d.bill, d.debtor]);
   const pageW = doc.internal.pageSize.getWidth();
@@ -63,7 +45,6 @@ export async function renderDebtorBillInto(doc: JsPdf, autoTable: AutoTable, d: 
       title: 'BILL TO',
       rows: [
         ['Name', d.debtor.name],
-        /* The address as the registry holds it; a blank label keeps the continuation lines under the first. */
         ...partyAddressLines(d.debtor).map((line, i): [string, string] => [i === 0 ? 'Address' : ' ', line]),
         ['Attention', d.debtor.attention || d.debtor.contact_person || null],
         ['Phone', [d.debtor.phone, d.debtor.mobile].filter((s) => s && s.trim()).join(' / ') || null],
@@ -85,9 +66,6 @@ export async function renderDebtorBillInto(doc: JsPdf, autoTable: AutoTable, d: 
     },
   );
 
-  /* The reader's view of a line: what it was for and how much — our account
-     is the bookkeeping behind it and stays off the paper. */
-  /* A TEXT line (no account, amount zero) is words alone — no number, no amount; the money lines count on. */
   let n = 0;
   const rows = lines.map((l) => {
     if (l.credit_account_code == null && Number(l.amount_sen) === 0) return ['', l.description ?? '', ''];
@@ -147,16 +125,12 @@ export async function renderDebtorBillInto(doc: JsPdf, autoTable: AutoTable, d: 
     ty += 10;
   }
 
-  /* Where to pay and on what terms (owner 2026-09-21: 不然别人不知道要还哪里):
-     the OTHER DEBTOR set from Settings › Branding — a different account from
-     the customers' — then the terms; a blank setting prints nothing. */
   const brand = getBrandingCache();
   ty = drawPaymentDetails(doc, ty + 2, brand.debtorPaymentDetails);
   ty = drawTermsBlock(doc, ty, brand.debtorInvoiceTerms);
 
   drawSignatureBoxes(doc, ty + 4, 'Issued by', 'Company chop');
 
-  /* The watermark LAST, over everything: a void invoice must read as void. */
   if (d.bill.status === 'CANCELLED') {
     const pageH = doc.internal.pageSize.getHeight();
     doc.saveGraphicsState();

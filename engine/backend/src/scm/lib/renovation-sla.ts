@@ -1,13 +1,5 @@
-/* Package template SLA (owner, 19 Nov 2026): a sales order line that came from a template carries how many days after
-   the project starts it is processed and delivered (reno_doc_lines.processing_after_days / delivery_after_days). Once the
-   project is started (projects.works_started_on, the Start project button), those days become the line plan's processing
-   and delivery dates, marked from_sla. A plan date typed by hand clears the mark (betaLines.saveLinePlan), and such a
-   line is never re-dated; a line still on its SLA follows the start date when it moves. One statement, so the start
-   route, an applied variation order and a converted quotation all date their lines the same way. */
-
 import type { RenoDb } from './renovation-db';
 
-/** $1 = the project id. Returns one row per line plan written. */
 export const FILL_SLA_DATES_SQL = `
   with p as (
     select id, company_id, works_started_on as d from public.projects where id = $1 and works_started_on is not null
@@ -32,7 +24,6 @@ export const FILL_SLA_DATES_SQL = `
   returning so_item_id`;
 
 
-/** Dates the project's SLA lines, when it is started; 0 when it is not (or has no such line). */
 export async function fillSlaDates(db: RenoDb, projectId: number | null | undefined): Promise<number> {
   if (projectId == null) return 0;
   const rows = await db.q<{ so_item_id: string }>(FILL_SLA_DATES_SQL, [projectId]);

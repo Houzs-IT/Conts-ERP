@@ -1,19 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { collectSoConfirmProblems, soConfirmProblemsForDoc } from './so-confirm-gate';
 
-/* ═══════════════════════════════════════════════════════════════════════════
-   The confirm gate (owner rulings 2026-08-08): a Sales Order may only become
-   CONFIRMED with a salesperson, a venue, and every line a REAL catalog SKU.
-
-   It does NOT ask whether the lines are spec-complete. That is the PROCEED
-   rule — owner 2026-08-13, "只要是没有 proceed 这一张订单，其实都不一定是需要
-   填写的，除非它是 proceed 了" — and it lives with the other proceed gates in
-   shared/so-save-problems.ts, fired by a Processing Date. The tests below pin
-   that boundary in BOTH directions, because a variant check briefly lived here
-   too (2026-08-08) and made a real order for a real customer unbookable before
-   the customer had chosen a seat height.
-   ═══════════════════════════════════════════════════════════════════════════ */
-
 const GOOD = {
   salespersonId: 'staff-1',
   agent: null,
@@ -23,7 +10,6 @@ const GOOD = {
     {
       itemCode: 'Y103-(Q)',
       group: 'bedframe',
-      // spec facts are the PROCEED gate's business, not this gate's
     },
   ],
 };
@@ -79,10 +65,6 @@ describe('collectSoConfirmProblems', () => {
     expect(problems[0]!.message).toContain('NOPE-1');
   });
 
-  /* ── THE BOUNDARY (owner 2026-08-13) ────────────────────────────────────
-     An order with NO Processing Date has not been proceeded, so nothing here
-     may ask whether it is buildable. These four are the shapes the 2026-08-08
-     gate refused; every one of them is a legitimate confirmed order. */
   it('a bedframe with NO variant selections at all still confirms — not proceeded yet', () => {
     const problems = collectSoConfirmProblems({
       ...GOOD,
@@ -128,7 +110,6 @@ describe('collectSoConfirmProblems', () => {
       venueId: null,
       lines: [
         { itemCode: '', group: 'others' },
-        // spec-incomplete, and deliberately NOT a problem here
         { itemCode: 'Y103-(Q)', group: 'bedframe' },
       ],
     });
@@ -151,10 +132,6 @@ describe('collectSoConfirmProblems', () => {
   });
 });
 
-/* ── IO wrapper: loads the header + non-cancelled lines + catalog membership,
-   scoped to the SO's OWN company. Mock supabase in the house style.
-   `broken` names tables whose read answers with a PostgREST error — resolved,
-   not thrown, exactly as supabase-js reports a failure. */
 type Row = Record<string, unknown> & { _table: string };
 const makeSb = (rows: Row[], broken: string[] = []) => ({
   from(table: string) {
@@ -193,7 +170,6 @@ describe('soConfirmProblemsForDoc', () => {
       item_code: 'CANCELLED-1', item_group: 'bedframe', variants: null,
       description: null, line_no: 2, cancelled: true,
     },
-    // FOREIGN-1 exists ONLY in the other company's catalog.
     { _table: 'mfg_products', code: 'FOREIGN-1', company_id: 2 },
   ];
 
@@ -212,16 +188,6 @@ describe('soConfirmProblemsForDoc', () => {
     expect(await soConfirmProblemsForDoc(makeSb(withOwn), 'HC-SO-2607-013')).toEqual([]);
   });
 
-  /* ── A GATE THAT COULD NOT LOOK DOES NOT SAY "ALL CLEAR" ─────────────────
-     An EMPTY problem list is what the caller spends as permission to confirm
-     the draft and enqueue it to AutoCount (mfg-sales-orders.ts, the
-     DRAFT→CONFIRMED transition: `if (confirmProblems.length > 0) return 422`).
-
-     The lines read was the dangerous one: `items ?? []` turned a failed query
-     into an order with NO lines, every per-line rule then had nothing to object
-     to, and the gate returned []. These tests make each read REJECT and assert
-     the gate returns a PROBLEM. If the error binding is dropped again they
-     fail — the lines case with a bare [], which is the bug itself. */
   const clean: Row[] = [
     {
       _table: 'mfg_sales_orders', doc_no: 'HC-SO-2607-013',
@@ -246,8 +212,6 @@ describe('soConfirmProblemsForDoc', () => {
 
   it('an unreadable HEADER read refuses, and says so rather than blaming the salesperson', async () => {
     const problems = await soConfirmProblemsForDoc(makeSb(clean, ['mfg_sales_orders']), 'HC-SO-2607-013');
-    // It always refused (an empty header reads as "no salesperson"); what
-    // changed is that it now names what actually happened.
     expect(codes(problems)).toEqual(['so_confirm_check_failed']);
     expect(codes(problems)).not.toContain('salesperson_required');
   });
@@ -259,25 +223,6 @@ describe('soConfirmProblemsForDoc', () => {
   });
 });
 
-/* ═══════════════════════════════════════════════════════════════════════════
-   CONFIRM DOES NOT CHECK VARIANTS — owner ruling, PR #2072 (2026-08-13):
-   "variant completeness is the PROCEED rule, and only the proceed rule."
-
-   Worth recording because this branch briefly went the OTHER way. Auditing a
-   tree eight commits behind origin/main, I found this gate computing a line's
-   itemCode and not passing it to missingConfirmVariantAxes — which killed the
-   DIVAN ONLY (2026-08-09) and electric/pull-out bed (2026-08-10) exemptions —
-   and fixed the argument. Upstream had answered the same question better on the
-   same day by deleting the check outright. The merge took upstream.
-
-   The rule is now enforced by the TYPE, not by a test: SoConfirmLineFacts
-   carries itemCode / group / lineNo / description and NO `variants` field at
-   all, so this gate cannot read one. That is a stronger guarantee than any
-   assertion here could make, and it is why the cases below only pin what the
-   gate DOES do. The variant requirement still exists where it belongs, gated on
-   the Processing Date (lib/so-variant-check.ts), and that gate does pass
-   itemCode — so the exemptions live.
-   ═══════════════════════════════════════════════════════════════════════════ */
 describe('confirm gate — what it does and does not police', () => {
   const base = { salespersonId: 'staff-1', agent: null, venue: 'PJ Showroom', venueId: null };
   const confirmOf = (lines: Array<Record<string, unknown>>) =>

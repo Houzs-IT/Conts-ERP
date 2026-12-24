@@ -1,5 +1,3 @@
-/* A purchase invoice post can answer 200 with the payables entry refused: the
-   batch Confirm lists it under "Confirmed, but check" (review fix on #854). */
 import { describe, expect, it } from 'vitest';
 import { piNotBookedProblem } from './purchase-invoice-queries';
 import { confirmInTurn } from './batch-confirm';

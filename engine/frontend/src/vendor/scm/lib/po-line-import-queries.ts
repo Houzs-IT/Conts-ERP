@@ -1,13 +1,3 @@
-/* PO line import — the logic both surfaces share (owner ruling 2026-09-15).
- *
- * Read the exported file, ask the server what it would change (preview), send
- * the confirmed change set (apply). The screens only render what this returns:
- * the desktop list's dialog today, and the phone if it ever grows an import menu
- * (it has none as of 2026-09-15) — R93, one logic layer.
- *
- * The column mapping and the date parsing are po-line-import.ts, the
- * byte-identical twin of the server's copy, so the dialog and the server cannot
- * disagree about what a cell means. The SERVER re-parses every value anyway. */
 import { useCallback, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { authedFetch, humanApiError } from './authed-fetch';
@@ -23,7 +13,6 @@ import {
 
 export const PO_LINE_IMPORT_ACCEPT = '.xlsx,.xls,.csv';
 
-/** Read the first sheet that has a Line ID header. Dates stay as Excel serials or text; the shared parser reads both. */
 export async function readPoLineImportFile(file: Blob): Promise<PoLineImportSheet> {
   const XLSX = await import('../../../lib/xlsx-runtime');
   let wb: ReturnType<typeof XLSX.read>;
@@ -50,7 +39,6 @@ export function applyBodyOf(preview: PoLineImportPreview): PoLineImportApplyBody
   };
 }
 
-/* authedFetch rejects with the raw status + body; the conflict list rides the body. */
 const errorOf = (e: unknown): { message: string; conflicts: PoLineImportConflict[] } => {
   const err = (e ?? {}) as { status?: number; body?: string; message?: string };
   let conflicts: PoLineImportConflict[] = [];
@@ -106,7 +94,6 @@ export function usePoLineImport() {
         method: 'POST',
         body: JSON.stringify(applyBodyOf(current.preview)),
       });
-      /* The one list of PO cache roots both surfaces refresh after a PO write. */
       invalidateModuleShared(qc, 'mfg-purchase-orders');
       setState({ step: 'done', fileName: current.fileName, result });
     } catch (e) {

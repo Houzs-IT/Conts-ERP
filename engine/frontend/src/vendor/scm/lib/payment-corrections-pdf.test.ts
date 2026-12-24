@@ -1,8 +1,3 @@
-/* The printed corrections report, decided without a PDF. Every line the
-   document prints comes out of `correctionsDocument`, so what is pinned here
-   is exactly what Finance reads on paper: the words the audit's field names
-   become, how a delete reads, how the ledger pair reads with a half missing,
-   and that an empty month prints a sentence rather than an empty table. */
 import { describe, expect, it } from 'vitest';
 import {
   correctionsDocument, ledgerText, monthText, reasonText, recordedText, whatChanged, type CorrectionRowInput,
@@ -42,8 +37,6 @@ describe('whatChanged', () => {
     expect(whatChanged(row({ kind: 'deleted', amountFromSen: null }))).toBe('Deleted');
   });
 
-  /* docs/bugs/0888: an add says what was recorded, a proof says whether it
-     was attached or replaced. */
   it('an add says what was recorded — the money, the method, the day', () => {
     expect(whatChanged(row({
       kind: 'added', amountFromSen: null, amountToSen: 150_000,
@@ -59,8 +52,6 @@ describe('whatChanged', () => {
   });
 });
 
-/* Who first recorded the payment, and the day (owner 2026-09-14: 我就是要看原本
-   是谁记录这一笔的) — and a dash, never a guess, when nothing could be read. */
 describe('recordedText', () => {
   it('names the recorder and the day', () => {
     expect(recordedText(row())).toBe('Rachael\n29/08/2026');
@@ -84,10 +75,6 @@ describe('reasonText', () => {
   });
 });
 
-/* Three numbers, in the order the books moved: the ORIGINAL, the contra that
-   voided it, the entry booked in its place. The first version printed
-   "0099 reversed → 0100", and 0099 was the contra — a reader took it for the
-   entry that had been reversed (owner, 2026-09-10: 不明白). */
 describe('ledgerText', () => {
   it('reads original → reversed by contra → new', () => {
     expect(ledgerText(row())).toBe('JE-2609-0031 → reversed by JE-2609-0057 → JE-2609-0058');
@@ -132,9 +119,6 @@ describe('correctionsDocument', () => {
     ]);
   });
 
-  /* The screen keeps → and −; on paper helvetica has neither and neither subset
-     carries them, so the guard refused the whole report ("a character we cannot
-     print yet") for any month with one edit. What the PDF gets is WinAnsi. */
   it('prints nothing helvetica cannot paint: the arrows and the minus are folded for paper', () => {
     const doc = correctionsDocument({ month: '2026-09', rows: [row(), row({ reason: 'Bank → cash, per receipt' })], summary: { ...summary, netMovedSen: -161_000 } });
     const printed = [...doc.summary.map((s) => s.value), ...doc.lines.flat()].join('\n');

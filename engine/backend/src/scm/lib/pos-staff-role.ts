@@ -38,7 +38,6 @@
 // tier. Slugs and the POS role strings are both lowercase snake_case already.
 // ─────────────────────────────────────────────────────────────────────────
 
-/** positions.slug → 2990 POS role string (the scm.staff_role vocabulary). */
 export const POSITION_SLUG_TO_POS_ROLE: Readonly<Record<string, string>> = {
   super_admin: 'super_admin',
   sales_director: 'sales_director',

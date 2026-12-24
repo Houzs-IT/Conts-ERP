@@ -1,13 +1,3 @@
-/* One crew per lorry run, the same on every page (owner, 2026-10-07: Delivery
-   Planning, Date / Time Arrangement and Last Mile must show the same date,
-   time, driver and helper, both ways, and the driver's phone follows).
-
-   A lorry run is scm.trips (driver_id, helper_1_id, helper_2_id, lorry_id); its
-   DOs carry their own copy in scm.delivery_order_crew + the DO header driver.
-   Before this, Last Mile wrote the trip and only the DOs of rows it happened to
-   hold, and a crew edit on Delivery Planning wrote one DO and never the trip, so
-   the two drifted and the phone (scoped by the trip for DP / Service Case legs,
-   by the DO crew for orders) showed different people the same stop. */
 import { preferredTripOfStops } from './trip-stop-pick';
 import { normalizePhone } from '../shared/phone';
 import { scopeToCompanyId, scopeToCompanyIdOrOpen } from './companyScope';
@@ -23,8 +13,6 @@ export type CrewSeats = {
   lorryId: string | null;
 };
 
-/** The latest live DO of a sales order (anything but cancelled — a draft DO is
- *  what the board's crew cells write to as well), or null. */
 export async function latestLiveDoIdForSo(sb: Sb, companyId: number | null, soDocNo: string): Promise<string | null> {
   const q = sb.from('delivery_orders').select('id, status').eq('so_doc_no', soDocNo)
     .neq('status', 'CANCELLED').order('created_at', { ascending: false }).limit(1);
@@ -33,8 +21,6 @@ export async function latestLiveDoIdForSo(sb: Sb, companyId: number | null, soDo
   return ((data ?? []) as Array<{ id: string }>)[0]?.id ?? null;
 }
 
-/** The trip a DO rides now, or null: of its stops, a trip still on before a COMPLETED one, then the newest (a
- *  redelivery keeps the completed run's stop; review of #1768). */
 export async function tripOfDo(sb: Sb, doId: string): Promise<string | null> {
   const { data, error } = await sb.from('trip_stops').select('trip_id, created_at').eq('do_id', doId)
     .order('created_at', { ascending: false });
@@ -42,7 +28,6 @@ export async function tripOfDo(sb: Sb, doId: string): Promise<string | null> {
   return preferredTripOfStops(sb, (data ?? []) as Array<{ trip_id: string | null; created_at?: string | null }>);
 }
 
-/** Set a trip's crew. Seats passed as undefined are left as they are. */
 export async function setTripCrew(sb: Sb, tripId: string, crew: { driverId?: string | null; helper1Id?: string | null; helper2Id?: string | null; lorryId?: string | null }): Promise<void> {
   const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
   if (crew.driverId !== undefined) patch.driver_id = crew.driverId;
@@ -53,8 +38,6 @@ export async function setTripCrew(sb: Sb, tripId: string, crew: { driverId?: str
   if (error) throw new Error(error.message);
 }
 
-/* Write one DO's crew row + header driver from master snapshots — the same
-   shape PUT /delivery-orders-mfg/:id/crew writes. */
 async function writeDoCrewRow(sb: Sb, companyId: number, doId: string, s: CrewSeats, assignedBy: string | null): Promise<void> {
   const driverIds = [...new Set([s.driver1Id, s.driver2Id].filter((x): x is string => !!x))];
   const helperIds = [...new Set([s.helper1Id, s.helper2Id].filter((x): x is string => !!x))];
@@ -89,8 +72,6 @@ async function writeDoCrewRow(sb: Sb, companyId: number, doId: string, s: CrewSe
   if (hErr) throw new Error(hErr.message);
 }
 
-/** Copy a trip's crew onto every DO it carries (except `exceptDoId`, already
- *  written by the caller). A DO keeps its own second driver — a trip has one. */
 export async function syncTripCrewToDos(sb: Sb, tripId: string, exceptDoId: string | null, assignedBy: string | null): Promise<number> {
   const [{ data: trip, error: tErr }, { data: stops, error: sErr }] = await Promise.all([
     sb.from('trips').select('company_id, driver_id, helper_1_id, helper_2_id, lorry_id').eq('id', tripId).maybeSingle(),
@@ -124,11 +105,6 @@ export async function syncTripCrewToDos(sb: Sb, tripId: string, exceptDoId: stri
   return live.length;
 }
 
-/** An order's date moved while it rides a run of ANOTHER day: the run it should
- *  now ride is the same lorry on the new day, so the schedule re-places it there
- *  (the old stop is swept by scheduleOntoTrip). The crew comes along only when
- *  that lorry has no run on the new day yet — an existing run keeps its crew.
- *  null when the order is on no run, or already on one of the new day. */
 export async function staleRunOfSo(sb: Sb, companyId: number | null, soDocNo: string, newDate: string): Promise<{ lorryId: string; driverId?: string | null; helper1Id?: string | null; helper2Id?: string | null } | null> {
   const doId = await latestLiveDoIdForSo(sb, companyId, soDocNo);
   const tripId = doId ? await tripOfDo(sb, doId) : null;
@@ -143,8 +119,6 @@ export async function staleRunOfSo(sb: Sb, companyId: number | null, soDocNo: st
   return { lorryId: t.lorry_id, driverId: t.driver_id, helper1Id: t.helper_1_id, helper2Id: t.helper_2_id };
 }
 
-/** A DO's crew changed: the lorry run it rides gets the same crew, and so does
- *  every other DO on that run. Returns the trip id, or null when the DO is on no run. */
 export async function propagateDoCrewToTrip(sb: Sb, doId: string, seats: CrewSeats, assignedBy: string | null): Promise<string | null> {
   const tripId = await tripOfDo(sb, doId);
   if (!tripId) return null;
@@ -157,17 +131,11 @@ type SeatPatch = { driverId?: string | null; helper1Id?: string | null; helper2I
 export const hasSeatPatch = (p: SeatPatch): boolean =>
   p.driverId !== undefined || p.helper1Id !== undefined || p.helper2Id !== undefined;
 
-/** A schedule placed an order on a run: crew named in the request goes onto the
- *  run (an existing run included), then the run's crew lands on every DO it
- *  carries, which is what the driver's phone is scoped by. */
 export async function applyScheduleCrew(sb: Sb, tripId: string, p: SeatPatch, assignedBy: string | null): Promise<void> {
   if (hasSeatPatch(p)) await setTripCrew(sb, tripId, { driverId: p.driverId, helper1Id: p.helper1Id, helper2Id: p.helper2Id });
   await syncTripCrewToDos(sb, tripId, null, assignedBy);
 }
 
-/** Driver / helper picked for an order with no lorry in the request (the bulk
- *  bar, a single cell): written to the order's latest live DO crew, keeping the
- *  other seats, and carried to its run. null when the order has no live DO. */
 export async function assignSoCrew(sb: Sb, companyId: number, soDocNo: string, p: SeatPatch, assignedBy: string | null): Promise<{ doId: string; tripId: string | null } | null> {
   const doId = await latestLiveDoIdForSo(sb, companyId, soDocNo);
   if (!doId) return null;
@@ -186,14 +154,11 @@ export async function assignSoCrew(sb: Sb, companyId: number, soDocNo: string, p
 const stopTypesOfLeg = (leg: string): string[] =>
   Object.entries(ASSR_LEG_BY_STOP).filter(([, l]) => l === leg).map(([t]) => t);
 
-/** Driver / helper edit of a Service Case leg: the crew of the run carrying that
- *  leg changes. null when the leg is on no run yet (a lorry has to be picked first). */
 export async function setAssrLegCrew(sb: Sb, caseId: number, jobKind: string, p: SeatPatch): Promise<string | null> {
   const { data, error } = await sb.from('trip_stops').select('trip_id, created_at')
     .eq('assr_case_id', caseId).in('stop_type', stopTypesOfLeg(jobKind))
     .order('created_at', { ascending: false });
   if (error) throw new Error(error.message);
-  // The leg's run now: a trip still on before a COMPLETED one, then the newest stop (review of #1768).
   const tripId = await preferredTripOfStops(sb, (data ?? []) as Array<{ trip_id: string | null; created_at?: string | null }>);
   if (!tripId) return null;
   await setTripCrew(sb, tripId, p);

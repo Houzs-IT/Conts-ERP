@@ -1,12 +1,3 @@
-// sales-analysis — pure aggregation core for the Sales Analysis page (Part B).
-// Read-only: inputs are plain rows the API loads; outputs are display-ready
-// aggregates. Money is integer centi throughout (UI converts to RM). Per the
-// spec's cross-cutting rules: a "physical purchase" collapses cross-category
-// follow-up SO chains into one; cancelled orders are filtered upstream.
-//
-// Vendored verbatim from 2990 packages/shared/src/sales-analysis.ts — imports
-// re-pointed at the sibling vendored SCM shared modules (all present here).
-
 import { ageFromBirthday, RACE_OPTIONS, GENDER_OPTIONS } from './customer-demographics';
 import { pickComboMatch, buildComboLabel, type SofaComboRow, type SofaPriceTier } from './sofa-combo-pricing';
 import { fabricTierAddon, type FabricTier, type FabricTierAddonConfig, type FabricTierModelOverride } from './fabric-tier-addon';
@@ -14,20 +5,14 @@ import { resolveFabricTierOverride } from './fabric-tier-override-resolve';
 
 export interface SaOrderRow {
   docNo: string;
-  /** cross_category_source_doc_no — the earlier SO this one follows up; null = standalone. */
   sourceDocNo: string | null;
-  /** so_date as 'YYYY-MM-DD'. */
   soDate: string;
-  /** total_revenue_sen — full order grand total incl. delivery/service. */
   totalRevenueSen: number;
-  /** total_margin_sen. */
   totalMarginSen: number;
-  /** service_sen — delivery+lift+dispose bucket; subtracted for product-only. */
   serviceSen: number;
 }
 
 export interface OverviewResult {
-  /** Sample size = non-cancelled orders in scope. */
   n: number;
   orderCount: { bySo: number; byPurchase: number };
   aovSen: {
@@ -35,22 +20,16 @@ export interface OverviewResult {
     perPurchase: { full: number; product: number };
   };
   deliverySen: { avgAll: number; avgCharged: number; chargedCount: number };
-  /** margin / revenue × 100; null when revenue is 0. */
   grossMarginPct: number | null;
 }
 
 export interface MonthlyRow {
-  month: string; // 'YYYY-MM'
+  month: string;
   orders: number;
   revenueSen: number;
   marginSen: number;
 }
 
-/** Union-find collapse of cross_category follow-up chains into physical
- *  purchases. Handles chains (C→B→A) and cycles (A↔B). A standalone SO is its
- *  own singleton. Groups (and docs within them) are sorted for deterministic
- *  output. A source not present in `orders` is ignored (the period window may
- *  have excluded the partner SO). */
 export function collapseToPurchases(
   orders: ReadonlyArray<{ docNo: string; sourceDocNo: string | null }>,
 ): string[][] {
@@ -140,25 +119,25 @@ export interface SaCustomerRow {
   gender: string | null;
   state: string | null;
   city: string | null;
-  orderCount: number;     // collapsed physical purchases in scope
-  ltvSen: number;       // sum of total_revenue_sen over scoped orders
-  marginSen: number;    // sum of total_margin_sen over scoped orders
+  orderCount: number;
+  ltvSen: number;
+  marginSen: number;
   firstOrderDate: string | null;
   lastOrderDate: string | null;
-  isReturning: boolean;   // >1 physical purchase in scope
+  isReturning: boolean;
 }
 
 export interface DistributionBucket { key: string; count: number }
 
 export interface CustomerDemographicsSummary {
-  total: number;          // customers after the age filter
-  withBirthday: number;   // of those, how many have a usable birthday
+  total: number;
+  withBirthday: number;
   perCustomer: Array<SaCustomerRow & { age: number | null }>;
-  gender: DistributionBucket[];   // includes 'Unknown'
-  race: DistributionBucket[];     // includes 'Unknown'
-  byState: DistributionBucket[];  // includes 'Unknown'
-  city: DistributionBucket[];     // includes 'Unknown'
-  ageHistogram: Array<{ age: number; count: number }>; // per exact year, ascending
+  gender: DistributionBucket[];
+  race: DistributionBucket[];
+  byState: DistributionBucket[];
+  city: DistributionBucket[];
+  ageHistogram: Array<{ age: number; count: number }>;
   avgAge: number | null;
   medianAge: number | null;
   newVsReturning: { newCount: number; returningCount: number };
@@ -171,10 +150,6 @@ const toBuckets = (m: Map<string, number>): DistributionBucket[] =>
     .map(([key, count]) => ({ key, count }))
     .sort((a, b) => b.count - a.count || a.key.localeCompare(b.key));
 
-/** Pure demographics aggregation for the Customer Data tab. Age is computed
- *  EXACTLY from birthday (no buckets). The age filter is inclusive on both
- *  bounds; when any bound is set, rows without a usable age are excluded.
- *  Null/blank race/gender/state count as 'Unknown'. */
 export function summarizeCustomerDemographics(
   rows: ReadonlyArray<SaCustomerRow>,
   filter: AgeFilter = {},
@@ -293,9 +268,6 @@ const distScore = (
 const eqCI = (a: string | null, set: string[]): boolean =>
   a != null && set.some((s) => s.trim().toLowerCase() === a.trim().toLowerCase());
 
-/** Match the actual customer set against a target profile. Age uses period-all
- *  customers (caller passes the unfiltered set). Each dim contributes to the
- *  overall only when configured. */
 export function computeTargetMatch(
   customers: ReadonlyArray<SaCustomerRow>,
   targets: TargetProfile,
@@ -303,9 +275,6 @@ export function computeTargetMatch(
 ): TargetMatchResult {
   const total = customers.length;
 
-  // Age dimension: % of customers whose exact age falls in the target range
-  // [min, max] (both inclusive, either bound optional). Hit-rate like Area —
-  // customers with no usable birthday count against (denominator = everyone).
   const ageConfigured = targets.ageRangeMin != null || targets.ageRangeMax != null;
   const ageLo = targets.ageRangeMin ?? Number.NEGATIVE_INFINITY;
   const ageHi = targets.ageRangeMax ?? Number.POSITIVE_INFINITY;
@@ -350,13 +319,11 @@ export interface SpendBucket {
   customers: number;
   revenueSen: number;
   purchases: number;
-  aovSen: number;        // revenueSen / purchases
+  aovSen: number;
   marginSen: number;
-  marginPct: number | null; // marginSen / revenueSen × 100
+  marginPct: number | null;
 }
 
-/** Spend power per categorical segment. 'Unknown' for blank keys. Sorted by
- *  revenue desc. Operates on whatever customer set it is given. */
 export function spendBySegment(
   customers: ReadonlyArray<SaCustomerRow>, dim: 'race' | 'gender' | 'city',
 ): SpendBucket[] {
@@ -384,8 +351,6 @@ export function spendBySegment(
     .sort((a, b) => b.revenueSen - a.revenueSen || a.key.localeCompare(b.key));
 }
 
-// ── Task 1: age bands + buyer demographics ──────────────────────────────────
-
 export const AGE_BANDS = [
   { code: 'le25',   label: '≤25',   min: 0,   max: 25 },
   { code: '26_35',  label: '26–35', min: 26,  max: 35 },
@@ -399,7 +364,6 @@ export function ageBandLabel(age: number | null): string {
   return AGE_BANDS.find((b) => age >= b.min && age <= b.max)?.label ?? '';
 }
 
-/** Public type alias (same shape as DistributionBucket). */
 export interface Distribution { key: string; count: number }
 
 export interface BuyerDemographics {
@@ -409,8 +373,6 @@ export interface BuyerDemographics {
   gender: Distribution[];
 }
 
-/** Buyer demographics for a set of product units. Race/gender → 'Unknown' for
- *  blanks; age bucketed via ageBandLabel (blank birthday → 'Unknown'). */
 export function summarizeBuyerDemographics(
   units: ReadonlyArray<ProductUnit>, asOf?: string,
 ): BuyerDemographics {
@@ -432,16 +394,13 @@ export function summarizeBuyerDemographics(
   };
 }
 
-// ── Task 2: SaItemRow, ProductUnit, ProductCtx, foldProductUnits ──────────────
-
 export interface SaItemRow {
   docNo: string; soDate: string;
   itemCode: string; itemGroup: string;
   qty: number; totalSen: number; costSen: number;
   buildKey: string | null; fabricId: string | null;
   legHeight: string | null; seatHeight: string | null;
-  isPwp: boolean;   // variants.pwp === true (PWP reward line)
-  // buyer (attached from the SO's customer)
+  isPwp: boolean;
   race: string | null; birthday: string | null; gender: string | null;
 }
 
@@ -452,13 +411,9 @@ export interface ProductUnit {
   sofaClass: 'combo' | 'custom' | 'pwp' | null;
   comboLabel: string | null;
   fabricUpgrade: boolean | null;
-  /** All line item_codes folded into this unit (a sofa build's module codes; non-sofa = [itemCode]). */
   itemCodes: string[];
-  /** Fabric library id for the build (first non-null across lines); null when none. */
   fabricId: string | null;
-  /** Seat height/depth for the build (first non-null across lines); null when none. */
   seatHeight: string | null;
-  /** True if any line in the build is a PWP reward line. */
   isPwp: boolean;
   race: string | null; birthday: string | null; gender: string | null;
 }
@@ -469,10 +424,6 @@ export interface ProductCtx {
   buyerByDoc: ReadonlyMap<string, { race: string | null; birthday: string | null; gender: string | null }>;
 }
 
-/** Fold raw product lines into units. Sofa module lines sharing (docNo, buildKey)
- *  collapse to one unit (revenue/margin summed; qty from the lead, not multiplied
- *  by module count). Non-sofa lines map 1:1. variantLabel = size for
- *  mattress/bedframe; left as 'Custom' for sofa (overridden by the endpoint). */
 export function foldProductUnits(rows: ReadonlyArray<SaItemRow>, ctx: ProductCtx): ProductUnit[] {
   const out: ProductUnit[] = [];
   const sofaGroups = new Map<string, SaItemRow[]>();
@@ -518,30 +469,15 @@ export function foldProductUnits(rows: ReadonlyArray<SaItemRow>, ctx: ProductCtx
   return out;
 }
 
-// ── Task 3: classifySofaBuild + isFabricUpgrade ──────────────────────────────
-
 export interface SofaClassifyInput {
   baseModel: string;
-  /** Compartment codes from splitSofaCode(item_code).sizeCode, e.g. ['2A(LHF)','L(RHF)'] */
   moduleCodes: string[];
-  /** Resolved selling tier (caller defaults PRICE_1). */
   tier: SofaPriceTier;
-  /** Seat height/depth (caller defaults '24'). */
   height: string;
-  /** SO date as 'YYYY-MM-DD' — used for combo effective-dating. */
   soDate: string;
   isPwp: boolean;
 }
 
-/**
- * Re-derive the SO recompute's combo decision for one folded sofa build.
- * Returns the string-union shape: sofaClass + comboLabel (null unless combo).
- *
- * WHY baseModel:'' + case-insensitive pre-filter:
- *   pickComboMatch treats empty baseModel as wildcard (skips its CASE-SENSITIVE
- *   inner check). Pre-filtering case-insensitively avoids missing matches when
- *   the unit's baseModel (from item_code) differs in case from the stored combo.
- */
 export function classifySofaBuild(
   input: SofaClassifyInput,
   combos: readonly SofaComboRow[],
@@ -558,18 +494,11 @@ export function classifySofaBuild(
 
 export interface FabricUpgradeInput {
   category: 'SOFA' | 'BEDFRAME';
-  /** The fabric's category-appropriate selling tier; null when unknown (→ not an upgrade). */
   tier: FabricTier | null;
-  /** Sofa: module compartment codes; bedframe: []. */
   buildCompartments: string[];
   modelId: string | null;
 }
 
-/**
- * True when the build's fabric carries a positive tier Δ (after per-Model +
- * per-compartment overrides) — the same MAX-fold the SO billed at recompute.
- * A null tier (unknown fabric) → fabricTierAddon returns 0 → false.
- */
 export function isFabricUpgrade(
   input: FabricUpgradeInput,
   config: FabricTierAddonConfig,
@@ -577,7 +506,6 @@ export function isFabricUpgrade(
   compartmentOverrides: ReadonlyMap<string, FabricTierModelOverride>,
 ): boolean {
   const baseOverride = input.modelId ? (modelOverrides.get(input.modelId) ?? null) : null;
-  // resolveFabricTierOverride only calls .get() — safe to cast ReadonlyMap → Map.
   const override = resolveFabricTierOverride(
     input.buildCompartments,
     baseOverride,
@@ -585,8 +513,6 @@ export function isFabricUpgrade(
   );
   return fabricTierAddon(input.category, input.tier, config, override) > 0;
 }
-
-// ── Task 4: VariantRank, ModelRank, ProductsSection, buildProductsSection ────
 
 export interface VariantRank {
   label: string;
@@ -615,25 +541,12 @@ export interface ProductsSection {
   byCategory: Record<string, ModelRank[]>;
 }
 
-/** Aggregate folded product units into a ranked, per-category products section.
- *
- *  Grouping key for a model = modelId when non-null, else '|name:' + modelName
- *  (keeps null-id models apart from real ids, groups name-synonyms together).
- *
- *  Ranking: models sorted by Σqty desc, tie revenueSen desc.
- *  Variants: sorted by Σqty desc, tie label asc.
- *
- *  CRITICAL: all tallies (units / comboUnits / fabricEligibleUnits / …) are
- *  Σqty — NOT .length — because one ProductUnit object can carry qty > 1.
- *  Conversely, demographics counts unit OBJECTS (one buyer per line, regardless
- *  of qty) — pass the unit array as-is to summarizeBuyerDemographics. */
 export function buildProductsSection(
   units: ReadonlyArray<ProductUnit>,
   asOf?: string,
 ): ProductsSection {
   if (units.length === 0) return { byCategory: {} };
 
-  // Phase 1 — group by category → model key → ProductUnit[]
   const byCat = new Map<string, Map<string, ProductUnit[]>>();
   for (const u of units) {
     let catMap = byCat.get(u.category);
@@ -643,7 +556,6 @@ export function buildProductsSection(
     if (arr) arr.push(u); else catMap.set(modelKey, [u]);
   }
 
-  // Phase 2 — build ModelRank[] for each category
   const byCategory: Record<string, ModelRank[]> = {};
   for (const [category, modelMap] of byCat) {
     const models: ModelRank[] = [];
@@ -651,7 +563,6 @@ export function buildProductsSection(
     for (const [, modelUnits] of modelMap) {
       const lead = modelUnits[0]!;
 
-      // Aggregate totals (all Σqty)
       let totalUnits = 0;
       let totalRevenue = 0;
       let totalMargin = 0;
@@ -672,7 +583,6 @@ export function buildProductsSection(
         if (u.fabricUpgrade === true)  fabricUpgradeUnits  += u.qty;
       }
 
-      // Variants — group by variantLabel, Σqty / Σrevenue, demographics by object count
       const variantMap = new Map<string, ProductUnit[]>();
       for (const u of modelUnits) {
         const arr = variantMap.get(u.variantLabel);
@@ -704,7 +614,6 @@ export function buildProductsSection(
       });
     }
 
-    // Sort models: units desc, tie revenueSen desc
     models.sort((a, b) => b.units - a.units || b.revenueSen - a.revenueSen);
     byCategory[category] = models;
   }

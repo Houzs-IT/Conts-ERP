@@ -1,24 +1,6 @@
-// ----------------------------------------------------------------------------
-// report-monthly — a Finance report month by month (owner 2026-09-14, docs/bugs/0916:
-// 我还有就是能看每个月的 … his sample: 累计 leftmost, then the newest month on the
-// left and older months to the right, a % toggle). Every report page already
-// draws ONE period on its layout; the monthly view asks the same endpoint once
-// per column — the cumulative range first, then each month — and lays the
-// answers side by side. Nothing new is computed here: a column IS the report
-// for that period, so a month's figure can never disagree with the single-
-// period screen for the same month. The balance sheet has no cumulative
-// column: a month's column is the balance as at that month's end.
-//
-// A column's tree may differ from the next (a category prints only when
-// something under it did), so the columns are MERGED by line id: the union
-// of every column's lines, each kept where its own column had it, a cell
-// left empty where a column never printed the line.
-// ----------------------------------------------------------------------------
-
 import type { LaidNode } from './report-layout';
 import { flattenLaid } from './report-layout';
 
-/** One line of a report as one column printed it. */
 export type FlatLine = {
   id: string;
   label: string;
@@ -26,7 +8,6 @@ export type FlatLine = {
   depth: number;
   amountSen: number;
   pct: number | null;
-  /** An account row's code — what its lines are read by. */
   code?: string;
 };
 
@@ -35,11 +16,8 @@ export type MonthlyLine = Omit<FlatLine, 'amountSen' | 'pct'> & { cells: Partial
 
 export type MonthColumn = { key: string; label: string; from: string; to: string; cumulative: boolean };
 
-/* ── Months ──────────────────────────────────────────────────────────────── */
-
 const pad = (n: number): string => String(n).padStart(2, '0');
 
-/** The last day of a month, YYYY-MM → YYYY-MM-DD. */
 export const monthEnd = (ym: string): string => {
   const [y, m] = ym.split('-').map(Number) as [number, number];
   const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
@@ -47,31 +25,21 @@ export const monthEnd = (ym: string): string => {
 };
 export const monthStartOf = (ym: string): string => `${ym}-01`;
 
-/** The month `back` months before `ym` (0 = itself). */
 export const monthBefore = (ym: string, back: number): string => {
   const [y, m] = ym.split('-').map(Number) as [number, number];
   const d = new Date(Date.UTC(y, m - 1 - back, 1));
   return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}`;
 };
 
-/** `count` months ending at `latest`, NEWEST FIRST — the owner's column order.
-    Conts: `start`, the day the books start (YYYY-MM-DD), leaves out the months
-    that end before it: the day before it holds the opening entry, a whole
-    year's figures on one date. The latest month always stays. */
 export const monthsBack = (latest: string, count: number, start: string | null = null): string[] =>
   Array.from({ length: Math.max(1, count) }, (_, i) => monthBefore(latest, i))
     .filter((ym, i) => i === 0 || !start || monthEnd(ym) >= start);
 
-/** A month as the app writes dates — MM/YYYY (no month names on the desktop
-    app, the owner's own rule; dd/mm/yyyy everywhere else). */
 export const monthLabel = (ym: string): string => {
   const [y, m] = ym.split('-');
   return y && m ? `${m}/${y}` : ym;
 };
 
-/** The columns of a monthly view: the cumulative range first (unless the
-    report has none — the balance sheet), then the months newest → oldest.
-    `start` as in monthsBack; a month the books start in is read from that day. */
 export const monthColumns = (latest: string, count: number, withCumulative: boolean, start: string | null = null): MonthColumn[] => {
   const months = monthsBack(latest, count, start);
   const oldest = months[months.length - 1]!;
@@ -83,9 +51,6 @@ export const monthColumns = (latest: string, count: number, withCumulative: bool
   return cols;
 };
 
-/* ── Lines ───────────────────────────────────────────────────────────────── */
-
-/** A laid tree as flat lines, one level below `depth` — the tree's own ids. */
 export const treeLines = (nodes: LaidNode[], depth = 1): FlatLine[] =>
   flattenLaid(nodes, depth).map(({ node, depth: d }) => ({
     id: node.id, label: node.label, kind: node.kind === 'account' ? 'row' : node.kind === 'subtotal' ? 'net' : node.kind, depth: d, amountSen: node.amountSen, pct: node.pct,
@@ -95,13 +60,6 @@ export const treeLines = (nodes: LaidNode[], depth = 1): FlatLine[] =>
 export const fixedLine = (id: string, label: string, kind: FlatLine['kind'], amountSen: number, pct: number | null): FlatLine =>
   ({ id, label, kind, depth: 0, amountSen, pct });
 
-/**
- * Merge the columns' lines into one list: the union by id, every line kept
- * where its own column first had it. The spine is the first column (the
- * cumulative range, which carries whatever any month carried unless it
- * cancelled out); a line another column has and the spine lacks is placed
- * right after the nearest line before it that the merged list already holds.
- */
 export function mergeColumns(columns: Array<{ key: string; lines: FlatLine[] }>): MonthlyLine[] {
   const out: MonthlyLine[] = [];
   const at = new Map<string, MonthlyLine>();
@@ -122,14 +80,10 @@ export function mergeColumns(columns: Array<{ key: string; lines: FlatLine[] }>)
   return out;
 }
 
-/** The lines a level shows: a line prints while its depth is within the
-    level; the fixed lines (depth 0) always do. */
 export const monthlyLinesAtLevel = (lines: MonthlyLine[], level: number | 'all'): MonthlyLine[] =>
   level === 'all' ? lines : lines.filter((l) => l.depth <= level);
 
 export const monthlyDepth = (lines: MonthlyLine[]): number => lines.reduce((d, l) => Math.max(d, l.depth), 0);
-
-/* ── Each report as lines ─────────────────────────────────────────────────── */
 
 type PnlLike = {
   layout: { baseSen: number | null; tradingIncome: LaidNode[]; costOfSales: LaidNode[]; otherIncome: LaidNode[]; expenses: LaidNode[]; taxation: LaidNode[] };
@@ -139,7 +93,6 @@ type PnlLike = {
 
 const pctOfBase = (sen: number, base: number | null): number | null => (base === null || base === 0 ? null : Math.round((sen / base) * 1000) / 10);
 
-/** The P&L as the screen prints it: block, its tree, its total; gross; … net. */
 export const pnlLines = (r: PnlLike): FlatLine[] => {
   const b = r.layout.baseSen;
   const block = (key: string, title: string, nodes: LaidNode[], totalLabel: string, totalSen: number): FlatLine[] => [
@@ -167,7 +120,6 @@ type BsLike = {
   totals: { assetsSen: number; liabilitiesSen: number; equitySen: number; earningsSen: number; retainedEarningsSen?: number; currentYearEarningsSen?: number; checkSen: number };
 };
 
-/** The balance sheet as the screen prints it — every % of that column's total assets. */
 export const balanceSheetLines = (r: BsLike): FlatLine[] => {
   const b = r.layout.baseSen;
   const block = (key: string, title: string, nodes: LaidNode[], totalLabel: string, totalSen: number): FlatLine[] => [
@@ -180,7 +132,6 @@ export const balanceSheetLines = (r: BsLike): FlatLine[] => {
     ...block('assets', 'Assets', r.layout.assets, 'Total assets', t.assetsSen),
     ...block('liabilities', 'Liabilities', r.layout.liabilities, 'Total liabilities', t.liabilitiesSen),
     ...block('equity', 'Equity', r.layout.equity, 'Total equity', t.equitySen),
-    /* Earnings split at the fiscal year (spec 3.7): what earlier years kept, and this year's profit. */
     fixedLine('row:retained', 'Retained earnings', 'row', t.retainedEarningsSen ?? 0, pctOfBase(t.retainedEarningsSen ?? 0, b)),
     fixedLine('row:earnings', 'Profit this year', 'row', t.currentYearEarningsSen ?? t.earningsSen, pctOfBase(t.currentYearEarningsSen ?? t.earningsSen, b)),
     fixedLine('net:check', t.checkSen === 0 ? 'BALANCED' : 'OUT OF BALANCE', 'net', t.checkSen === 0 ? t.assetsSen : t.checkSen, t.checkSen === 0 ? pctOfBase(t.assetsSen, b) : null),
@@ -193,9 +144,6 @@ type PerfLike = {
 };
 export type PerfSummaryLike = { id?: string; kind: 'total' | 'category' | 'row' | 'net'; label: string; amountSen: number; pct: number | null; depth: number };
 
-/** The Performance P&L as lines: sales per group, cost per group, gross
-    profit per group (each with its total), then the summary from gross
-    profit to net — the same summary lines the single-period screen draws. */
 export const performanceLines = (r: PerfLike, summary: PerfSummaryLike[]): FlatLine[] => {
   const base = r.totals.salesSen > 0 ? r.totals.salesSen : null;
   const per = (key: string, title: string, pick: (g: PerfLike['groups'][number]) => number, totalSen: number, pctOf: (g: PerfLike['groups'][number]) => number | null, totalPct: number | null): FlatLine[] => [
@@ -217,10 +165,6 @@ type RpLike = {
   card: { takingsSen: number; transitSen: number };
 };
 
-/** The Cash Flow as lines, the Total column only: each top category as a
-    block, its tree, its own subtotal line; a running subtotal as a bold
-    line; then Cash Surplus / (Deficit), Balance b/f and Balance c/f last
-    (owner 2026-09-18: b/f and c/f at the foot). % of the side's total. */
 export const rpLines = (r: RpLike): FlatLine[] => {
   const t = r.totals;
   const out: FlatLine[] = [];
@@ -233,19 +177,13 @@ export const rpLines = (r: RpLike): FlatLine[] => {
   out.push(fixedLine('net:surplus', 'Cash Surplus / (Deficit)', 'net', t.receiptsTotalSen - t.paymentsTotalSen, null));
   out.push(fixedLine('bal:opening', 'Balance b/f', 'total', t.openingTotalSen, null));
   out.push(fixedLine('bal:closing', 'Balance c/f', 'net', t.closingTotalSen, null));
-  /* The card money the bank has not received (owner 2026-09-28): memo lines, so a
-     month whose bank statement is not in yet is never blank. */
   out.push(fixedLine('memo:card-takings', 'Card takings this period (swiped, not yet in the bank)', 'memo', r.card.takingsSen, null));
   out.push(fixedLine('memo:card-transit', 'Card money in transit at period end', 'memo', r.card.transitSen, null));
   return out;
 };
 
-/* ── The CSV ─────────────────────────────────────────────────────────────── */
-
 const csvCell = (s: string): string => (/[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
 
-/** The monthly table as CSV — the same lines and columns the screen shows,
-    amounts or %, indented by depth. */
 export const monthlyCsv = (title: string, columns: MonthColumn[], lines: MonthlyLine[], showPct: boolean, fmt: (sen: number) => string, fmtPct: (pct: number | null) => string): string => {
   const head = [title, ...columns.map((c) => c.label)];
   const rows = lines.map((l) => [

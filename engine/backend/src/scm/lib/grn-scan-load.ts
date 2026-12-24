@@ -1,14 +1,3 @@
-// ---------------------------------------------------------------------------
-// grn-scan-load — the DB reads behind the GR scan matcher, kept out of the pure
-// matcher (grn-scan-match.ts) so that stays unit-testable. Loads the OPEN,
-// receivable PO lines a scanned delivery order could clear, plus the supplier
-// SKU bindings that bridge the supplier's Article No / Barcode to our item code.
-//
-// Company-scoped: the caller passes the scan job's companyId. A null companyId
-// (legacy / cold-start) loads unscoped, matching how the rest of the scan
-// pipeline degrades — the convert core re-scopes and re-validates every pick.
-// ---------------------------------------------------------------------------
-
 import type { SupabaseClient as SupabaseClientGeneric } from '@supabase/supabase-js';
 import { isDocumentHeld } from './document-hold';
 import { paginateAll } from './paginate-all';
@@ -17,9 +6,6 @@ import type { OpenPoLine, SupplierSkuBinding } from './grn-scan-match';
 
 type SupabaseClient = SupabaseClientGeneric<any, any, any>;
 
-// The open+receivable PO lines in scope, with remaining qty computed. Held POs
-// are excluded here so the matcher never picks one (the convert core would
-// reject the whole batch with po_not_receivable if it did).
 export async function loadOpenPoLines(
   svc: SupabaseClient,
   companyId: number | null,
@@ -43,9 +29,9 @@ export async function loadOpenPoLines(
   };
   const out: OpenPoLine[] = [];
   for (const r of ((data ?? []) as unknown as Row[])) {
-    if (!r.po || isDocumentHeld(r.po)) continue; // held PO is not receivable
+    if (!r.po || isDocumentHeld(r.po)) continue;
     const remaining = (r.qty ?? 0) - (r.received_qty ?? 0);
-    if (remaining <= 0) continue; // nothing left to receive on this line
+    if (remaining <= 0) continue;
     out.push({
       poItemId: r.id,
       poId: r.purchase_order_id,
@@ -60,14 +46,10 @@ export async function loadOpenPoLines(
   return out;
 }
 
-// The supplier_material_bindings rows for the company: supplier SKU / AutoCount
-// code -> our item code. Only rows carrying a usable mapping are returned.
 export async function loadSupplierBindings(
   svc: SupabaseClient,
   companyId: number | null,
 ): Promise<SupplierSkuBinding[]> {
-  /* Paged: `.limit(20000)` never lifted the 1,000-row cap, and the company passed 2,200 bindings, so a scanned
-     delivery note could not match any supplier code past the 1,000th binding. */
   const { data, error } = await paginateAll((from, to) => {
     let q = svc
       .from('supplier_material_bindings')

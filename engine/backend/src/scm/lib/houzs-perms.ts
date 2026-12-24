@@ -26,29 +26,15 @@ import { isCostingDisplayEnabled, type CostingDisplayEnv } from './costing-enabl
 import type { AuthUser } from '../../services/auth';
 import type { Env, Variables } from '../env';
 
-/* Structural source of the stashed houzsUser — satisfied by the real Hono
-   context AND by mfg-sales-orders' SoCreateContext (the factored SO-create
-   core runs headless for the background scan job with a synthetic context).
-   Only `get('houzsUser')` is required; nothing else on the context is read. */
 type HouzsUserSource = { get(key: 'houzsUser'): Variables['houzsUser'] };
 
-/* canViewScmFinance ALSO reads the cost/margin DISPLAY switch off the worker
-   env, so its source is HouzsUserSource PLUS `env`. Kept as its own type rather
-   than widening HouzsUserSource — the headless SoCreateContext satisfies that
-   base type and reads nothing but get('houzsUser'), and only this one gate takes
-   on the env dependency. Every canViewScmFinance call site passes the real Hono
-   context, which carries both `get` and `env`. */
 type FinanceViewSource = HouzsUserSource & { env: CostingDisplayEnv };
 
-/** Read the REAL Houzs caller's granted permissions (Set fast path, array
- *  fallback). Returns an empty array when the bridge has not stashed them
- *  (defence-in-depth — every authed request should populate houzsUser). */
 function grantedFor(c: HouzsUserSource): ReadonlyArray<string> | ReadonlySet<string> {
   const hu = c.get('houzsUser');
   return hu?.permissions_set ?? hu?.permissions ?? [];
 }
 
-/** Inline check — true when the caller holds `perm` (or the `*` wildcard). */
 export function hasHouzsPerm(c: HouzsUserSource, perm: string): boolean {
   return hasPermission(grantedFor(c), perm);
 }
@@ -104,8 +90,6 @@ export function canViewAllSales(c: HouzsUserSource): boolean {
   if (hasHouzsPerm(c, 'scm.so.view_all')) return true;
   const hu = c.get('houzsUser');
   if (!hu) return false;
-  // isDirectorUser only reads position_name + permissions_set; feed it a
-  // minimal AuthUser-shaped object built from the stashed real caller.
   return isDirectorUser({
     position_name: hu.position_name ?? null,
     permissions_set: hu.permissions_set,
@@ -129,8 +113,6 @@ export function canViewAllSales(c: HouzsUserSource): boolean {
 export function isSalesCaller(c: HouzsUserSource): boolean {
   const hu = c.get('houzsUser');
   if (!hu) return false;
-  // isSalesUser reads position_name + department_name; feed it a minimal
-  // AuthUser-shaped object built from the stashed real caller.
   return isSalesUser({
     position_name: hu.position_name ?? null,
     department_name: hu.department_name ?? null,
@@ -259,8 +241,6 @@ export function canEditSku(c: HouzsUserSource): boolean {
   return canWriteScmConfig(c) || hasHouzsPerm(c, SKU_EDIT_KEY);
 }
 
-/** Hono middleware — 403s when the caller lacks `perm`. Mirrors
- *  middleware/auth.ts::requirePermission but reads from `houzsUser`. */
 export function requireHouzsPerm(perm: string): MiddlewareHandler<{ Bindings: Env; Variables: Variables }> {
   return async (c, next) => {
     if (!hasHouzsPerm(c, perm)) {

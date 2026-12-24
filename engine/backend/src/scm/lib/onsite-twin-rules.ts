@@ -1,6 +1,3 @@
-/* What an on-site twin still has to do, worked out from what it has already done, so a repeat finds nothing: a delivery
-   is confirmed, then marked Delivered, and the twin is asked both times; a press can also be retried. */
-
 type Qtys = ReadonlyMap<string, number>;
 
 export function addUp<T>(rows: readonly T[], key: (r: T) => string | null | undefined, qty: (r: T) => number): Map<string, number> {
@@ -12,11 +9,9 @@ export function addUp<T>(rows: readonly T[], key: (r: T) => string | null | unde
   return out;
 }
 
-/** A site receipt's proof of delivery: the photos of the goods, not the supplier's delivery order. */
 export const podKeysOfSitePhotos = (photos: ReadonlyArray<{ r2_key: string; kind: string }>): string[] =>
   photos.filter((p) => p.kind !== 'supplier_do').map((p) => p.r2_key);
 
-/** Receive a delivery's lines from their POs, less what receipts tied to this delivery already took. */
 export function receiptPicks(
   lines: ReadonlyArray<{ so_item_id: string; qty: number }>,
   poLines: ReadonlyArray<{ id: string; so_item_id: string; qty: number; received_qty: number | null }>,
@@ -38,8 +33,6 @@ export function receiptPicks(
   return picks;
 }
 
-/** What a posted receipt must still deliver. A draft delivery order is the plan for these goods: it is tied to the
-    receipt and left for staff to confirm with their photos, and only what no draft covers is raised. */
 export function deliveriesToRaise(
   received: Qtys,
   alreadyDelivered: Qtys,
@@ -58,8 +51,6 @@ export function deliveriesToRaise(
     }
     leftOf.set(soItemId, left);
   }
-  /* The planned drafts will deliver too, so what is left on the SO line is less them (a draft is not counted in
-     `remaining`): without this, a receipt bigger than the line raised a DO the database cap (0270) refuses. */
   for (const [soItemId, left] of leftOf) {
     const draftQty = drafts.filter((d) => d.soItemId === soItemId && planned.has(d.doId)).reduce((t, d) => t + d.qty, 0);
     const qty = Math.min(left, remaining(soItemId) - draftQty);
@@ -70,10 +61,6 @@ export function deliveriesToRaise(
 
 type HandlerAnswer = { status: number; json?: Record<string, unknown> };
 
-/** Marks a DO the twin just raised as Delivered. A site receipt's DO was raised as a draft for this receipt only, so one
-    that cannot be delivered (the database cap, migration 0270, refused it) is withdrawn rather than left behind as a
-    stray draft: cancelled, not deleted, so its AutoCount entry and audit trail close the usual way, and untied from the
-    receipt. The problem is reported either way. */
 export async function deliverOrWithdraw(
   io: { deliver: () => Promise<HandlerAnswer>; withdraw: () => Promise<HandlerAnswer>; untie: () => PromiseLike<unknown> },
   siteReceipt: boolean,

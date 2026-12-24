@@ -1,6 +1,3 @@
-/* PoPriceReference — the purchase order's price shown beside the invoice price
-   (owner 2026-09-14: 「能直接看到这个 PI 的价钱，以及之前在 PO 里的价钱是多少」).
-   Information only: it never blocks and never asks. */
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, test } from 'vitest';
 import { PoPriceReference } from './PoPriceReference';

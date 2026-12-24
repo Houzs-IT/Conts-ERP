@@ -1,27 +1,5 @@
-// Code-shipped, team-wide column layouts for the Delivery Planning board.
-//
-// Unlike the per-user named layouts (mig 0239) and the single per-company
-// default, these are read-only presets that ship in the build and show FIRST
-// in every user's Columns > Layout picker, for both companies, with nothing to
-// set up. They are the four working views the owner defined in his 2026-09-24
-// column pass (one Excel tab per layout, his own column order):
-//
-//   Delivery Date     — admin confirms/reschedules the delivery date.
-//   Delivery Details  — after scheduling: crew, lorry, times.
-//   SG Order          — Singapore 3PL (adds Ship-out; no local crew).
-//   EM Order          — East Malaysia 3PL (ESB sea leg + BS last mile).
-//
-// Each preset is a full column ORDER plus the HIDDEN set; a picked layout is
-// COPIED into the user's live arrangement (DataGrid.applyGridPreset), so it is
-// a starting point they can still adjust. `order` lists every board column so
-// hidden ones keep their place in the drawer; keep both in sync with the board.
-
 import type { LayoutSeed, StoredLayout } from "../../../lib/tableLayouts";
 
-/** Full column order shared by Delivery Date / Delivery Details / SG Order —
- *  status -> who/what/worth -> dates + amend -> house/address -> remarks/docs ->
- *  send status, then the default-hidden crew / cross-border tail. EM Order pulls
- *  the shipping legs up next to the dates, so it carries its own order. */
 const BASE_ORDER: readonly string[] = [
   "delivery_message_status", "row_type", "company_code", "so_doc_no", "do",
   "so_date", "so_ref", "branding", "debtor_name", "phone", "region",
@@ -38,8 +16,6 @@ const BASE_ORDER: readonly string[] = [
   "bs_remarks", "ctn",
 ];
 
-/** EM Order — the two 3PL legs (ESB sea freight, BS last mile) sit right after
- *  the delivery dates; amend/house/crew fall to the hidden tail. */
 const EM_ORDER: readonly string[] = [
   "delivery_message_status", "row_type", "company_code", "so_doc_no", "do",
   "so_date", "so_ref", "branding", "debtor_name", "phone", "region",

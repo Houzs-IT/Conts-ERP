@@ -26,7 +26,6 @@ export type RenoLineKind = 'ITEM' | 'CHILD' | 'DETAIL' | 'TEXT';
 export const RENO_LINE_KINDS: readonly RenoLineKind[] = ['ITEM', 'CHILD', 'DETAIL', 'TEXT'];
 export const PRICED_KINDS: readonly RenoLineKind[] = ['ITEM', 'CHILD'];
 
-/** Integer division rounded half away from zero (so -2.5 sen -> -3, 2.5 -> 3). */
 export function roundDiv(numerator: number, denominator: number): number {
   if (!Number.isFinite(numerator) || !Number.isFinite(denominator) || denominator === 0) return NaN;
   const sign = Math.sign(numerator) * Math.sign(denominator);
@@ -35,7 +34,6 @@ export function roundDiv(numerator: number, denominator: number): number {
   return sign * Math.floor((n * 2 + d) / (d * 2));
 }
 
-/** "42.6" -> 42600. Blank -> null. Negative, more than 3 decimals or junk -> NaN. */
 export function parseMeasureMilli(input: string | number | null | undefined): number | null {
   if (input === null || input === undefined) return null;
   const s = String(input).trim();
@@ -45,14 +43,12 @@ export function parseMeasureMilli(input: string | number | null | undefined): nu
   return Number(whole) * MEASURE_SCALE + Number((frac + '000').slice(0, 3));
 }
 
-/** 42600 -> "42.6", 20000 -> "20", 10380 -> "10.38". */
 export function formatMeasure(milli: number): string {
   const whole = Math.trunc(milli / MEASURE_SCALE);
   const frac = String(Math.abs(milli % MEASURE_SCALE)).padStart(3, '0').replace(/0+$/, '');
   return frac ? `${whole}.${frac}` : String(whole);
 }
 
-/** 149100 -> "1,491.00"; -4000 -> "-40.00". */
 export function formatRm(sen: number, opts: { grouping?: boolean; trimZeros?: boolean } = {}): string {
   const neg = sen < 0;
   const abs = Math.abs(Math.round(sen));
@@ -76,11 +72,8 @@ export interface MoneyLine {
 }
 
 export interface LineAmounts {
-  /** List amount before the line discount (what format 3 prints as Amount). */
   baseSen: number;
-  /** What the customer pays for this line. */
   netSen: number;
-  /** base - net: line discount, FOC, or the override's difference. */
   discountSen: number;
   overridden: boolean;
   priced: boolean;
@@ -128,15 +121,11 @@ export function soMirrorRow(l: MoneyLine, opts: { inLumpSum?: boolean } = {}): S
   return { qty: l.qty, unit_price_sen: l.unitPriceSen, discount_sen: l.qty * l.unitPriceSen - a.netSen, total_sen: a.netSen, description2: null, uom };
 }
 
-/** What a line costs us (PO amount): cost is per the same unit as the rate,
-    so a measured line costs measure x unit cost. Lump-sum section lines keep
-    their own cost: the PO still buys them. */
 export function lineCostSen(l: Pick<MoneyLine, 'kind' | 'qty' | 'measureMilli'> & { unitCostSen: number }): number {
   if (!isPricedKind(l.kind)) return 0;
   return l.measureMilli !== null ? roundDiv(l.measureMilli * l.unitCostSen, MEASURE_SCALE) : l.qty * l.unitCostSen;
 }
 
-/** What the Qty column prints: "42.6FT", "LS", "1 SET", "FULL UNIT", "3". */
 export function qtyLabel(l: Pick<MoneyLine, 'qty' | 'measureMilli' | 'measureUom' | 'uom'>): string {
   const uom = String(l.measureUom ?? l.uom ?? '').toUpperCase();
   if (l.measureMilli !== null && l.measureMilli !== undefined) return `${formatMeasure(l.measureMilli)}${uomPrintLabel(uom || 'FT')}`;
@@ -152,14 +141,10 @@ export interface TotalsSection {
 }
 
 export interface DocTotals {
-  /** Sum of list amounts (format 3's TOTAL). Lump-sum sections count at their price. */
   listSen: number;
-  /** Sum of what is charged per line, before the document discount. */
   netSen: number;
   docDiscountSen: number;
-  /** What the customer pays: net - document discount. */
   finalSen: number;
-  /** list - final: format 3's DISCOUNT row. */
   totalDiscountSen: number;
   overriddenLines: number;
 }
@@ -202,21 +187,15 @@ export function instalmentPctError(rows: InstalmentPct[]): string | null {
 }
 
 export interface NextInstalmentInput {
-  /** The whole schedule, any order. */
   instalments: InstalmentPct[];
-  /** The instalment being billed: must be the lowest one not yet billed. */
   seq: number;
-  /** Contract sum after every approved VO. */
   revisedContractSen: number;
-  /** Sum of everything already billed on this contract (credit notes negative). */
   billedSen: number;
 }
 
 export interface NextInstalmentResult {
   cumBp: number;
-  /** Cumulative amount that should have been billed after this instalment. */
   targetSen: number;
-  /** What this instalment bills now; negative means a credit note. */
   amountSen: number;
   isLast: boolean;
 }
@@ -239,8 +218,6 @@ export function nextInstalmentAmount(p: NextInstalmentInput): NextInstalmentResu
   return { cumBp, targetSen, amountSen, isLast };
 }
 
-/** What an instalment may bill: at least what keeps the running total at the schedule's (`amountSen` of
-    nextInstalmentAmount), at most the rest of the contract. */
 export function instalmentBillRange(n: NextInstalmentResult, revisedContractSen: number, billedSen: number): { minSen: number; maxSen: number } {
   return { minSen: n.amountSen, maxSen: Math.max(n.amountSen, revisedContractSen - billedSen) };
 }
@@ -280,7 +257,6 @@ export function instalmentBeforeGoLive(targetSen: number, billedBeforeGoLiveSen:
   return billedBeforeGoLiveSen > 0 && targetSen <= billedBeforeGoLiveSen;
 }
 
-/** A PO instalment's amount: percentage of the PO total, the last one taking the remainder. */
 export function poInstalmentAmounts(pcts: number[], poTotalSen: number): number[] {
   let used = 0;
   return pcts.map((bp, i) => {

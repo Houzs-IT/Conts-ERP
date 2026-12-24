@@ -1,31 +1,3 @@
-// The Sales Order list's SECOND-LEVEL filters — one model, four readers.
-//
-// Owner 2026-09-14: the status list is the FIRST filter; below it the user adds
-// rows of [field][operator + value] that combine with AND (Created By is me,
-// Salesperson, SO No from..to, Processing / Delivery / Created date with
-// presets, Venue, Balance, ...).
-//
-// This file is the whole contract, and it has two byte-identical homes:
-//   backend/src/scm/shared/so-list-filter-model.ts   (the list endpoint's parser)
-//   frontend/src/vendor/shared/so-list-filter-model.ts (URL state, phone sheet,
-//                                                       desktop filter bar)
-// frontend/src/vendor/shared/so-list-filter-model.canonical.test.ts fails the
-// moment they differ, so the server can never refuse a row the UI builds, and a
-// shared link parses the same on every surface.
-//
-// WIRE FORMAT: one repeated `f` query param per row, `field:op` or
-// `field:op:value`. The value is everything after the second colon, so a name
-// containing ":" survives. Ranges are `from~to` with either end optional.
-// Money is ringgit text ("2500.50"); the server converts to whole sen.
-//
-// LINE-LEVEL FIELDS. Warehouse, Item category and Pending amendment are facts
-// about an order's LINES or its amendments while the list reads a header view.
-// The server answers them with three computed fields
-// (migrations-pg 20260914T1600_scm_so_list_line_filter_fields.sql), so they
-// filter the page, the totals and the counts like any header column.
-// Branding reads the HEADER column; an order whose header says NONE / blank and
-// whose list label is derived from its first line is not matched by it.
-
 export const SO_FILTER_PARAM = 'f';
 export const SO_FILTER_MAX_ROWS = 12;
 const MAX_TEXT = 80;
@@ -62,7 +34,6 @@ export interface SoFilterFieldDef {
   kind: SoFilterKind;
   ops: readonly SoFilterOp[];
   choices?: readonly SoFilterChoice[];
-  /** One plain sentence shown under the field in the picker. */
   hint?: string;
 }
 
@@ -75,7 +46,6 @@ export const SO_FILTER_GROUP_LABELS: Record<SoFilterGroup, string> = {
 
 const DATE_OPS = ['preset', 'between', 'on', 'before', 'after'] as const;
 
-/* The line buckets the list itself uses (the list handler's normCategory). */
 const SO_CATEGORY_CHOICES: readonly SoFilterChoice[] = [
   { value: 'sofa', label: 'Sofa' },
   { value: 'bedframe', label: 'Bedframe' },
@@ -83,7 +53,6 @@ const SO_CATEGORY_CHOICES: readonly SoFilterChoice[] = [
   { value: 'accessory', label: 'Accessory' },
 ];
 
-/** An Item category choice as the bucket the server's computed field holds. */
 export function soCategoryBucket(choice: string): string | null {
   return SO_CATEGORY_CHOICES.some((c) => c.value === choice) ? choice.toUpperCase() : null;
 }
@@ -181,7 +150,6 @@ const MONEY_RE = /^-?\d{1,9}(\.\d{1,2})?$/;
 const DOC_NO_RE = /^[A-Za-z0-9\-/_. ]*$/;
 const hasControlChar = (s: string): boolean => [...s].some((ch) => ch.charCodeAt(0) < 32);
 
-/** Is `s` a real calendar date written yyyy-mm-dd? */
 export function soIsYmd(s: string): boolean {
   const m = YMD_RE.exec(s);
   if (!m) return false;
@@ -195,7 +163,6 @@ function splitRange(value: string): [string, string] | null {
   return [value.slice(0, i).trim(), value.slice(i + 1).trim()];
 }
 
-/** Whole sen from ringgit text, or null when it is not a money amount. */
 export function soMoneyToSen(v: string): number | null {
   const t = v.trim();
   if (!MONEY_RE.test(t)) return null;
@@ -253,7 +220,6 @@ function validValue(def: SoFilterFieldDef, op: SoFilterOp, value: string): boole
   }
 }
 
-/** Parse ONE `f` value. Null when the field, operator or value is not valid. */
 export function parseSoListFilter(raw: string): SoListFilter | null {
   if (typeof raw !== 'string' || raw.length > 300) return null;
   const a = raw.indexOf(':');
@@ -268,8 +234,6 @@ export function parseSoListFilter(raw: string): SoListFilter | null {
   return { field: def.key, op, value };
 }
 
-/** Parse every `f` value, in order. Anything invalid — or past the row cap — is
- *  returned in `invalid` verbatim so the server can refuse it by name. */
 export function parseSoListFilters(raw: readonly string[]): { filters: SoListFilter[]; invalid: string[] } {
   const filters: SoListFilter[] = [];
   const invalid: string[] = [];
@@ -289,20 +253,16 @@ export function serializeSoListFilters(filters: readonly SoListFilter[]): string
   return filters.map(serializeSoListFilter);
 }
 
-/** A new, not-yet-filled row for `field`, on the field's first operator. */
 export function soFilterDefaultRow(field: SoFilterFieldKey): SoListFilter {
   const def = soFilterField(field);
   const op = def ? def.ops[0] : 'is';
   return { field, op, value: op === 'preset' ? 'this_week' : '' };
 }
 
-/** True when the row would pass the server's validation as it stands. */
 export function soFilterIsComplete(f: SoListFilter): boolean {
   return parseSoListFilter(serializeSoListFilter(f)) !== null;
 }
 
-/** Today's date in Kuala Lumpur, yyyy-mm-dd. The server runs in UTC; an order
- *  "due today" means today where the business is. */
 export function soTodayYmd(now: Date, timeZone = 'Asia/Kuala_Lumpur'): string {
   const parts = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(now);
   const get = (t: string) => parts.find((p) => p.type === t)?.value ?? '';
@@ -324,8 +284,6 @@ function monthRange(ymd: string, offset: number): { from: string; to: string } {
   return { from: first.toISOString().slice(0, 10), to: last.toISOString().slice(0, 10) };
 }
 
-/** The inclusive date window a preset names, relative to `todayYmd`. Weeks start
- *  on Monday. */
 export function soDatePresetRange(preset: SoDatePreset, todayYmd: string): { from: string; to: string } {
   const m = YMD_RE.exec(todayYmd);
   const dow = m ? new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))).getUTCDay() : 1;
@@ -344,7 +302,6 @@ export function soDatePresetRange(preset: SoDatePreset, todayYmd: string): { fro
   }
 }
 
-/** A date filter as an inclusive window with either end open. */
 export function soDateFilterWindow(f: SoListFilter, todayYmd: string): { from: string | null; to: string | null } {
   if (f.op === 'preset') return soDatePresetRange(f.value as SoDatePreset, todayYmd);
   if (f.op === 'on') return { from: f.value, to: f.value };
@@ -354,7 +311,6 @@ export function soDateFilterWindow(f: SoListFilter, todayYmd: string): { from: s
   return { from: r[0] || null, to: r[1] || null };
 }
 
-/** A range value's two ends ('' when open). */
 export function soRangeEnds(value: string): [string, string] {
   return splitRange(value) ?? ['', ''];
 }
@@ -372,8 +328,6 @@ export interface SoFilterLabels {
   warehouse: (warehouseId: string) => string;
 }
 
-/** The words a filter row shows for its operator + value. `labels` resolves a
- *  staff or warehouse uuid to a display name. */
 export function soFilterSummary(f: SoListFilter, labels: SoFilterLabels): string {
   const def = soFilterField(f.field);
   if (!def || !soFilterIsComplete(f)) return 'Choose…';

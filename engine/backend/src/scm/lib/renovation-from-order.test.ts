@@ -1,12 +1,3 @@
-/* An ordinary sales order turned into a renovation contract. Pinned here, without a database:
-     • the order's lines by area, in the order's own area order, each tied to its sales order line and reading as the
-       contracts made from a quotation do; the contract comes to the order's total to the sen, discounts included;
-     • what AutoCount booked is worked out from what it collected, what the customer still owed at go-live and the balance
-       on its advance account, and gives the contract's baseline: the ledger then posts only the difference;
-     • an order signed before go-live that AutoCount never booked takes a baseline of 0, so its whole price posts on the
-       go-live day;
-     • what happens to each payment, and everything that stops the order from being turned.
-   The SQL itself runs on a throwaway database in scripts/api-checks/renovation-turn-order.mjs. */
 import { describe, expect, test } from 'vitest';
 import { lineAmounts } from '../shared/renovation-money';
 import {
@@ -82,7 +73,6 @@ describe('what AutoCount had on the job', () => {
     expect(f).toEqual({ receivedSen: 200_000, owedSen: 1_800_000, bookedSen: 2_000_000, advanceSen: 1_800_000, incomeSen: 200_000 });
     const seed = contractSeed(f, '2026-11-27', '2026-11-17');
     expect(seed).toEqual({ goliveContractSen: 2_000_000, billedBeforeGoliveSen: 200_000, autocountReceivedSen: 200_000 });
-    /* The order is 1,000.00 more than AutoCount booked: only that posts. */
     expect(contractPosts(2_100_000, seed, '2026-11-27', '2026-11-17')).toEqual({ how: 'difference', amountSen: 100_000, date: '2026-11-27' });
     expect(contractPosts(2_000_000, seed, '2026-11-27', '2026-11-17').how).toBe('nothing');
   });

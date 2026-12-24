@@ -1,17 +1,3 @@
-/* The slip-date window, as the THREE keying surfaces apply it (owner 2026-09-23:
-   a transaction slip may not be dated more than 14 days back).
-
-   The window itself is pinned on the shared module
-   (backend/src/scm/shared/payment-slip-date.test.ts, whose byte-identical twin
-   this side imports). What is pinned HERE is the part the rule must not know:
-   who is exempt, which rows are not keyed slips at all, and that each surface
-   actually bounds its own date field — desktop, phone and the two New SO forms,
-   because one surface enforcing it and another not is this repo's oldest bug
-   class.
-
-   Source-slice assertions for the fields, the idiom permissionDivergence.test.ts
-   uses: these gates sit inline in components far too large to render for one
-   attribute, and what must not drift is which rule each field reads. */
 import { describe, expect, test } from "vitest";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -54,22 +40,15 @@ describe("every surface that keys a payment date bounds its own field", () => {
   for (const [name, rel] of surfaces) {
     test(`${name} reads the shared window and bounds the picker`, () => {
       const text = src(rel);
-      // Non-vacuous: the file still renders a payment date field.
       expect(text).toContain("paymentSlipDateWindow");
       expect(text).toMatch(/min=\{may\w*[Bb]ackdate\w*\s*\?\s*undefined\s*:\s*slipWindow\.min\}/);
       expect(text).toMatch(/max=\{may\w*[Bb]ackdate\w*\s*\?\s*undefined\s*:\s*slipWindow\.max\}/);
-      // Quote style differs by file; the KEY is what must not drift.
       expect(text).toMatch(/can\w*\(\s*["']scm\.payment\.backdate["']\s*\)/);
     });
   }
 
 });
 
-/* The server's refusal has to REACH the operator. humanApiError drops a reason
-   that reads like internals and falls back to the status line ("Some of the
-   details weren't accepted"), which would hide the one fact that lets someone
-   act — which date is the earliest. An uncurated code like this one depends
-   entirely on the sentence staying plain, so it is pinned. */
 describe("the server's refusal survives the client's error filter", () => {
   test("the too-old sentence renders verbatim, not as the generic 400 line", () => {
     const body = JSON.stringify({

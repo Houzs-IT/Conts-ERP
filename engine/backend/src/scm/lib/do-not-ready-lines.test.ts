@@ -6,11 +6,6 @@ import {
   type SoLineReadinessRow,
 } from './do-not-ready-lines';
 
-/* BUG-59 (Azza, HC-SO-009191 -> HC-DO-2610-095): a DO was cut from SO lines
-   whose Stock read PENDING, with no dialog. The short-stock pre-flight only
-   asks whether the warehouse holds the SKU, never whether THIS order's line has
-   stock set aside. */
-
 const row = (over: Partial<SoLineReadinessRow>): SoLineReadinessRow => ({
   id: 'li-1',
   doc_no: 'HC-SO-009191',
@@ -62,8 +57,6 @@ describe('notReadyLines', () => {
   });
 });
 
-/* A thenable PostgREST stand-in: every builder call returns itself, awaiting it
-   yields the table's rows. Records the filters so company scope is checked. */
 function fakeSb(tables: Record<string, Array<Record<string, unknown>> | Error>) {
   const calls: Array<{ table: string; op: string; args: unknown[] }> = [];
   const sb = {

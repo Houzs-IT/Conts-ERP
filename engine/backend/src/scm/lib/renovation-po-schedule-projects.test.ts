@@ -3,7 +3,6 @@ import { readPoSchedule, recordPoPayment } from './renovation-po-schedule';
 import type { RenoDb } from './renovation-db';
 import type { RenoActor } from './renovation-quotation';
 
-/* A PO for two projects (chew, 16 Dec 2026): RM 300 for project 7 and RM 100 for project 8, its last 25% kept until handover. */
 type Line = { project_id: number | null; line_total_sen: number | null };
 const TWO: Line[] = [{ project_id: 7, line_total_sen: 30_000 }, { project_id: null, line_total_sen: 0 }, { project_id: 8, line_total_sen: 10_000 }];
 

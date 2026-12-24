@@ -1,54 +1,6 @@
-// ---------------------------------------------------------------------------
-// delivery-rate-card.ts — PURE delivery-cost calculator. Fleet Module C.
-//
-// computeDeliveryCost(card, facts) turns a carrier's configured rate card + a
-// drop/trip's delivery facts into an ITEMISED cost breakdown. PURE and
-// unit-tested — no DB, no clock, no I/O — so a card's arithmetic is deterministic
-// and defensible against a 3PL's invoice.
-//
-// The rule dimensions are the owner's exact ones (see migration 0207):
-//   - POSITIONAL_TIER  price of the 1st / 2nd / 3rd+ charging unit (set or item)
-//   - OVERAGE          a cap N per drop; each unit beyond N is a flat surcharge
-//                      (it CAPS the tier ladder — beyond-cap units price at the
-//                      overage rate, not the top tier)
-//   - SOFA_BRACKET     a sofa priced by its compartment count band (one bracket
-//                      per sofa; additive across sofas)
-//   - OUTSTATION       a destination-zone surcharge (reuse the A1 classifier for
-//                      the zone)
-//   - DISPOSE / SETUP / DISMANTLE  occurrence charges (rate x count)
-//   - SERVICE / PICKUP / INSPECTION / TRANSFER  the owner's order-type charges,
-//      own rate each (rate x count)
-// plus the card-level min-charge / cap / rounding envelope.
-//
-// SEPARATION OF CONCERNS. The charging units the positional tiers count over
-// (setCount / itemCount) EXCLUDE sofas — a sofa is priced only by its compartment
-// bracket, exactly as the owner's worked example prices "1st set + 2nd set + sofa
-// 3-comp" (the sofa is not a third set). The caller derives the facts; this
-// module only prices them.
-// ---------------------------------------------------------------------------
-
-/** The card-level dimensions the calculator needs (a subset of the stored card). */
 export interface RateCardSpec {
-  /** Price by ITEM or by SET (set = frame + mattress). Selects which fact the
-   *  positional tiers count over. */
   basis: 'ITEM' | 'SET';
-  /**
-   * WHAT THE TIER LADDER COUNTS (mig 0244). Owner, 2026-08-02, describing all
-   * three modes as "how much per X":
-   *
-   *   UNIT     — sets or items, per `basis`. The only behaviour this
-   *              calculator ever had; it simply had no name, so every card
-   *              said DROP or CUSTOMER while the code counted sets regardless.
-   *   DROP     — delivery orders. "一张 DO 多少钱" — five drops at RM100 is
-   *              RM500, whatever each drop contains.
-   *   CUSTOMER — distinct (customer + address) that day. The second drop to the
-   *              same doorstep continues down the ladder instead of restarting
-   *              at the first-item price.
-   *   TRIP     — 1. "我 assign 给你一个 trip 就是多少钱" — one trip is one
-   *              charging unit, so tier 1 is the flat trip price.
-   */
   aggregation?: AggregationUnit;
-  /** Optional envelope applied to the summed cost. */
   minChargeSen?: number | null;
   capSen?: number | null;
   rounding?: 'NONE' | 'NEAREST_10C' | 'NEAREST_RM' | null;
@@ -71,45 +23,20 @@ export type RateRuleType =
 
 export interface RateRuleSpec {
   ruleType: RateRuleType;
-  /** POSITIONAL_TIER: the 1-based position (3 = "3rd and beyond"). OVERAGE: the
-   *  cap N (max units/drop before the overage rate kicks in). */
   tierPosition?: number | null;
-  /** SOFA_BRACKET: compartment band [min, max]; max null = open-ended "min+". */
   bracketMin?: number | null;
   bracketMax?: number | null;
-  /** OUTSTATION: destination area zone this surcharge applies to. */
   zone?: string | null;
-  /** The price, integer sen. */
   amountSen: number;
 }
 
-/** A drop/trip's delivery facts. The caller derives these; the tiers count over
- *  setCount (basis SET) or itemCount (basis ITEM), which EXCLUDE sofas. */
 export interface DeliveryFacts {
-  /** Charging units when basis === 'SET' (sofas excluded — priced by bracket). */
   setCount?: number | null;
-  /** Charging units when basis === 'ITEM' (sofas excluded — priced by bracket). */
   itemCount?: number | null;
-  /** One entry per sofa: its compartment count. Each maps to one SOFA_BRACKET. */
   sofaCompartments?: readonly number[] | null;
-  /** Delivery orders on this trip. Read when aggregation is DROP. */
   dropCount?: number | null;
-  /** Distinct (customer + address) on this trip. Read when aggregation is
-   *  CUSTOMER — two drops to one doorstep are ONE customer, which is the whole
-   *  point of that mode. */
   customerCount?: number | null;
-  /** Destination area zone (from the A1 classifier) for the outstation surcharge. */
   destinationZone?: string | null;
-  /**
-   * EVERY zone this trip touches, when it touches more than one.
-   *
-   * Owner, 2026-08-02: "如果是多区行程的话，不是按每个 drop 算，它一定是以最远的
-   * 地方来看... 柔佛 500、马六甲 300，那我肯定是算柔佛 500，不可能再算近的，只是算
-   * 一次而已". One surcharge, for the FARTHEST place.
-   *
-   * When given, it wins over destinationZone. When absent, destinationZone is
-   * used unchanged — the single-drop case is unaffected.
-   */
   destinationZones?: readonly (string | null | undefined)[] | null;
   disposeCount?: number | null;
   setupCount?: number | null;
@@ -124,13 +51,11 @@ export interface CostLine {
   ruleType: RateRuleType | 'MIN_CHARGE' | 'CAP' | 'ROUNDING';
   label: string;
   amountSen: number;
-  /** Optional structured detail (unit index, zone, compartment band, count). */
   detail?: Record<string, unknown>;
 }
 
 export interface CostBreakdown {
   totalSen: number;
-  /** The sum BEFORE the min/cap/rounding envelope — the raw priced lines. */
   subtotalSen: number;
   lines: CostLine[];
 }
@@ -141,8 +66,6 @@ function intOf(v: number | null | undefined): number {
   return Math.floor(n);
 }
 
-/** The positional tier amount for the Nth unit: the greatest-position tier whose
- *  position is <= n (so tier 3 prices the 3rd unit and every unit beyond). */
 function tierAmountForPosition(tiers: readonly RateRuleSpec[], n: number): RateRuleSpec | null {
   let best: RateRuleSpec | null = null;
   for (const t of tiers) {
@@ -168,9 +91,6 @@ export function chargingUnitCount(
 ): number {
   switch (card.aggregation) {
     case 'TRIP':
-      /* One trip IS the charging unit, so tier 1 is the flat trip price and
-         nothing about the load changes it. A trip that carried nothing still
-         costs a trip. */
       return 1;
     case 'DROP':
       return intOf(facts.dropCount);
@@ -228,14 +148,11 @@ export function farthestZone(
     if (!z) continue;
     const rule = rules.find((r) => r.ruleType === ruleType && String(r.zone ?? '').toUpperCase() === z);
     const amount = rule ? intOf(rule.amountSen) : 0;
-    /* Ties keep the FIRST seen so the result is deterministic — the whole point
-       is that the same trip must not reconcile differently on a re-run. */
     if (!best || amount > best.amount) best = { zone: z, amount };
   }
   return best ? best.zone : null;
 }
 
-/** How the caller is pricing: one DROP, or a whole TRIP. */
 export interface CostOptions {
   /**
    * Include the FIXED per-trip outstation fee (OUTSTATION_TRIP rules).
@@ -252,22 +169,12 @@ export interface CostOptions {
   perTrip?: boolean;
 }
 
-/**
- * Price a drop/trip against a rate card. PURE.
- *
- * Order of the itemised lines: charging-unit tiers (+ overage) → sofa brackets →
- * outstation → dispose → setup → dismantle → service/pickup/inspection/transfer
- * → the per-trip outstation fee when pricing a trip, then the min/cap/rounding
- * envelope. The returned `subtotalSen` is the sum of the priced lines before
- * the envelope; `totalSen` is after it.
- */
 export function computeDeliveryCost(card: RateCardSpec, facts: DeliveryFacts, opts: CostOptions = {}): CostBreakdown {
   const lines: CostLine[] = [];
   const rules = card.rules ?? [];
 
   const rulesOf = (t: RateRuleType) => rules.filter((r) => r.ruleType === t);
 
-  // ── Charging-unit positional tiers (+ cap/overage) ────────────────────────
   const unitCount = chargingUnitCount(card, facts);
   const tiers = rulesOf('POSITIONAL_TIER');
   const overage = rulesOf('OVERAGE')[0] ?? null;
@@ -295,7 +202,6 @@ export function computeDeliveryCost(card: RateCardSpec, facts: DeliveryFacts, op
     }
   }
 
-  // ── Sofa compartment brackets (one per sofa, additive) ────────────────────
   const sofaBrackets = rulesOf('SOFA_BRACKET');
   for (const comp of facts.sofaCompartments ?? []) {
     const c = intOf(comp);
@@ -316,11 +222,6 @@ export function computeDeliveryCost(card: RateCardSpec, facts: DeliveryFacts, op
     }
   }
 
-  // ── Outstation destination-zone surcharge — ONCE, for the FARTHEST zone ───
-  // The reconcile used to hand over whichever zone came FIRST out of the
-  // query, which is not the first stop on the route — it is arbitrary, so the
-  // same trip could reconcile differently on a re-run. A Melaka->Johor trip
-  // could be charged Melaka's RM300 when the lorry went to Johor.
   const farZone = farthestZone(rules, 'OUTSTATION', facts);
   if (farZone) {
     const os = rulesOf('OUTSTATION').find((r) => String(r.zone ?? '').toUpperCase() === farZone);
@@ -334,7 +235,6 @@ export function computeDeliveryCost(card: RateCardSpec, facts: DeliveryFacts, op
     }
   }
 
-  // ── Occurrence charges (rate x count) ─────────────────────────────────────
   const occurrence: Array<[RateRuleType, number, string]> = [
     ['DISPOSE', intOf(facts.disposeCount), 'Dispose'],
     ['SETUP', intOf(facts.setupCount), 'Setup'],
@@ -357,7 +257,6 @@ export function computeDeliveryCost(card: RateCardSpec, facts: DeliveryFacts, op
     });
   }
 
-  // ── The fixed per-TRIP outstation fee (once per trip, not per drop) ───────
   if (opts.perTrip) {
     const tripZone = farthestZone(rules, 'OUTSTATION_TRIP', facts);
     const tripFee = tripOutstationFeeSen(rules, tripZone);
@@ -371,7 +270,6 @@ export function computeDeliveryCost(card: RateCardSpec, facts: DeliveryFacts, op
     }
   }
 
-  // ── Subtotal → min / cap / rounding envelope ──────────────────────────────
   const subtotalSen = lines.reduce((s, l) => s + l.amountSen, 0);
   let total = subtotalSen;
 

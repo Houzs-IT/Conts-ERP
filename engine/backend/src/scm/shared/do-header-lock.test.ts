@@ -1,14 +1,8 @@
-// The Delivery Order header lock rule (owner ruling 2026-09-14) — one module the
-// server's PATCH and both screens read. These pin the rule itself; the route
-// behaviour is pinned in routes/doHeaderFieldLock.test.ts.
 import { describe, expect, it } from 'vitest';
 import {
   DO_HEADER_OPEN_COLS, DO_HEADER_LOCK_COLS, DO_HEADER_LOCK_BODY_KEYS,
   doHeaderLocked, doLockedHeaderChanges, isDoHeaderKeyLocked, sameDoHeaderValue, stripLockedDoHeaderKeys,
 } from './do-header-lock';
-
-// The exhaustive partition against the route's own PATCH map is
-// tests/doHeaderLockPartition.test.ts (it reads the route file from disk).
 
 describe('the owner ruling 2026-09-14, as data', () => {
   it('locks customer, address, contact and commercial fields', () => {

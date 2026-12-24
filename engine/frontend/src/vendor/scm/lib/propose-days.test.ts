@@ -2,11 +2,6 @@ import { describe, expect, test } from 'vitest';
 import { groupProposalsByDay } from './propose-days';
 import type { PackProposal } from './delivery-zones-queries';
 
-/* The date page's proposal view (owner 2026-08-07/08: dates first, lorries
- * later). The packer still answers in lorry-days; this fold must present DAY ->
- * orders only. What is worth pinning: the lorry fields are dropped, sets and
- * revenue sum per day-group, and the ordering is deterministic. */
-
 const p = (over: Partial<PackProposal>): PackProposal => ({
   ref: 'SO-1',
   zone: 'KL',
@@ -39,7 +34,6 @@ describe('groupProposalsByDay — day cards with no lorry dimension', () => {
       p({ ref: 'SO-2', lorryId: 'b', plate: 'BBB' }),
     ]);
     expect(days).toHaveLength(1);
-    /* No lorry field survives the fold, on the day or on its orders. */
     for (const day of days) {
       expect(day).not.toHaveProperty('lorryId');
       expect(day).not.toHaveProperty('plate');

@@ -1,10 +1,6 @@
 import type { CSSProperties } from 'react';
 import styles from './Skeleton.module.css';
 
-// ---------------------------------------------------------------------------
-// Base — single shimmer rectangle. Width/height accept number (px) or string.
-// ---------------------------------------------------------------------------
-
 interface SkeletonProps {
   w?: number | string;
   h?: number | string;
@@ -24,10 +20,6 @@ export const Skeleton = ({ w, h, rounded = false, className, style }: SkeletonPr
   />
 );
 
-// ---------------------------------------------------------------------------
-// Text lines — last line shortened for natural rhythm.
-// ---------------------------------------------------------------------------
-
 interface SkeletonTextProps {
   lines?: number;
   lineHeight?: number;
@@ -45,10 +37,6 @@ export const SkeletonText = ({ lines = 3, lineHeight = 12 }: SkeletonTextProps) 
   </div>
 );
 
-// ---------------------------------------------------------------------------
-// Card — title + body + button row
-// ---------------------------------------------------------------------------
-
 export const SkeletonCard = () => (
   <div className={styles.card}>
     <Skeleton h={16} w="45%" />
@@ -59,10 +47,6 @@ export const SkeletonCard = () => (
     </div>
   </div>
 );
-
-// ---------------------------------------------------------------------------
-// Table — header row + N data rows
-// ---------------------------------------------------------------------------
 
 interface SkeletonTableProps {
   rows?: number;
@@ -90,18 +74,12 @@ export const SkeletonTable = ({ rows = 5, cols = 4 }: SkeletonTableProps) => (
   </div>
 );
 
-// ---------------------------------------------------------------------------
-// Table rows — <tr>/<td> based so they drop straight into a real <tbody>
-// (e.g. DataGrid's loading state). `cols` should match the grid's column count.
-// ---------------------------------------------------------------------------
-
 export const SkeletonRows = ({ cols, rows = 10 }: { cols: number; rows?: number }) => (
   <>
     {Array.from({ length: rows }).map((_, r) => (
       <tr key={r} aria-hidden="true">
         {Array.from({ length: Math.max(cols, 1) }).map((_, c) => (
           <td key={c} style={{ padding: '6px 10px' }}>
-            {/* Vary widths a little so it reads as data, not a flat grid. */}
             <Skeleton h={12} w={c === 0 ? 16 : `${55 + ((r * 7 + c * 13) % 40)}%`} />
           </td>
         ))}
@@ -109,10 +87,6 @@ export const SkeletonRows = ({ cols, rows = 10 }: { cols: number; rows?: number 
     ))}
   </>
 );
-
-// ---------------------------------------------------------------------------
-// Detail page — top bar + 2 cards. Used as Suspense fallback.
-// ---------------------------------------------------------------------------
 
 export const SkeletonDetailPage = () => (
   <div className={styles.page}>

@@ -1,24 +1,3 @@
-// ----------------------------------------------------------------------------
-// Purchase Consignment Return query hooks — a faithful clone of the Purchase
-// Return hooks in flow-queries.ts, repointed at the parallel backend route
-// mounted at `/purchase-consignment-returns` (which mirrors `/purchase-returns`
-// 1:1: same create body, same detail shape, same header + line item endpoints).
-//
-// Numbering on the backend is `PCT-…`. The request/response shapes are kept
-// identical to the PR hooks so the cloned PurchaseConsignmentReturnNew /
-// PurchaseConsignmentReturnDetail / PurchaseConsignmentReturns pages render
-// exactly like the PR ones with only the endpoint + query key swapped.
-//
-// Query key namespace: ['pc-return'] (+ '-detail') so purchase-consignment
-// cache invalidation never collides with the PR cache.
-//
-// ── HOUZS VENDOR NOTES ──────────────────────────────────────────────────────
-//   - All reads/writes route through the vendored authedFetch (→ /api/scm/...),
-//     NOT 2990's supabase REST. The supabase import is dropped (it was unused by
-//     these hooks anyway — every call already went through authedFetch).
-//   - serviceNotify is the vendored dialog bridge (in-app notify, no window.*).
-// ----------------------------------------------------------------------------
-
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { serviceNotify } from './dialog-service';
 import { authedFetch } from './authed-fetch';
@@ -27,7 +6,6 @@ import { idempotentInit } from '../../../lib/idempotency';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
 import { useDocByRef, type DocRefSpec } from '../../../lib/docRef';
 
-/* ── List ────────────────────────────────────────────────────────────── */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const usePurchaseConsignmentReturns = (status?: string) => useQuery({
   queryKey: ['pc-return', 'list', status ?? 'all'],
@@ -37,7 +15,6 @@ export const usePurchaseConsignmentReturns = (status?: string) => useQuery({
   retryDelay: 800,
 });
 
-/* ── Detail ──────────────────────────────────────────────────────────── */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type PurchaseConsignmentReturnDetail = { purchaseReturn: any; items: any[] };
 export const PURCHASE_CONSIGNMENT_RETURN_REF: DocRefSpec<PurchaseConsignmentReturnDetail> = {
@@ -50,7 +27,6 @@ export const PURCHASE_CONSIGNMENT_RETURN_REF: DocRefSpec<PurchaseConsignmentRetu
 };
 export const usePurchaseConsignmentReturnDetail = (ref: string | null) => useDocByRef(PURCHASE_CONSIGNMENT_RETURN_REF, ref);
 
-/* ── Returnable PC Receive lines (From-Receive multi-picker) ──────────── */
 export type ReturnablePcReceiveLine = {
   receiveItemId: string;
   pcReceiveId: string;
@@ -79,7 +55,6 @@ export const useReturnablePcReceiveLines = () => useQuery({
   retry: retryUnlessClientError,
 });
 
-/* ── Create + post ───────────────────────────────────────────────────── */
 /* `idempotencyKey` is OPTIONAL and must be destructured OUT of the body — the
    rest-spread would otherwise post it as a return field. Pass one per return
    intent (see lib/idempotency.ts): the middleware replays the first response —
@@ -122,7 +97,6 @@ export const useCancelPurchaseConsignmentReturn = () => {
   });
 };
 
-/* ── Header update ───────────────────────────────────────────────────── */
 export const useUpdatePurchaseConsignmentReturnHeader = () => {
   const qc = useQueryClient();
   return useMutation({
@@ -140,7 +114,6 @@ export const useUpdatePurchaseConsignmentReturnHeader = () => {
   });
 };
 
-/* ── Line items ──────────────────────────────────────────────────────── */
 export const useUpdatePurchaseConsignmentReturnItem = () => {
   const qc = useQueryClient();
   return useMutation({

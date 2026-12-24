@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { readPoSchedule } from './renovation-po-schedule';
 import type { RenoDb } from './renovation-db';
 
-/* The PO was raised at RM 1,000 (stored 300 / 700), then amended to RM 2,000. */
 const db = {
   q: async (sql: string) => {
     if (/from scm\.purchase_orders po/.test(sql)) return [{ id: 'p', po_number: 'PO-1', status: 'SUBMITTED', total_sen: 200_000, supplier_id: 's', supplier_name: 'S', line_count: 1, open_lines: 1, project_id: null }];

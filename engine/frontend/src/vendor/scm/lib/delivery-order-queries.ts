@@ -1,23 +1,3 @@
-// Vendored SLICE of apps/backend/src/lib/flow-queries.ts — ONLY the
-// Delivery-Order (mfg) read / detail / status / item hooks the
-// vendored DO list / new / from-so / detail pages use. The SI / DR hooks that
-// share the same source module are intentionally NOT vendored here.
-//
-// HOUZS VENDOR NOTES:
-//   - All reads/writes route through the vendored authedFetch (→ /api/scm/...),
-//     NOT 2990's supabase REST. The 409 short-stock "ship anyway?" prompt and
-//     the sofa whole-set hard-block live inside authedFetch, so the DO create /
-//     item mutations get them for free (mirrors the source).
-//   - serviceNotify (the non-React error toast bridge) maps to the vendored
-//     dialog-service serviceNotify.
-//   - The source's releaseSoSideQueries cross-invalidation (SO list/detail +
-//     the deliverable-so-lines picker) is preserved verbatim so a released qty
-//     immediately re-appears in the SO-side menus.
-//   - useMfgSalesOrderDetail + useSalesOrderPayments are NOT re-defined here:
-//     the New-DO prefill imports them, but they already live in the vendored
-//     sales-order-queries module — re-exported below so the page's single
-//     import site keeps working.
-
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { authedFetch } from './authed-fetch';
 import { idempotentInit } from '../../../lib/idempotency';
@@ -27,11 +7,8 @@ import { invalidateSoLists } from './sales-order-queries';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
 import { useDocByRef, type DocRefSpec } from '../../../lib/docRef';
 
-// Re-export the SO-side prefill hooks the New-DO page pulls from this module in
-// the source (they live in the vendored SO slice — single source of truth).
 export { useMfgSalesOrderDetail, useSalesOrderPayments } from './sales-order-queries';
 
-/* ── Deliverable SO lines (line-level partial-delivery picker) ───────────── */
 export type DeliverableSoLine = {
   soItemId: string;
   docNo: string;
@@ -50,14 +27,11 @@ export type DeliverableSoLine = {
   delivered: number;
   returned: number;
   remaining: number;
-  /** The order's raw reference pair (resolve with soRefOfCamelStamp). */
   soRef?: string | null;
   soCustomerSoNo?: string | null;
-  /** Null when the line's stock is READY (BUG-59). */
   notReady: { status: 'PARTIAL' | 'PENDING'; reason: string } | null;
 };
 
-/** The DO list's Customer Name funnel choices: the DOs' own distinct names, under the list's scope (audit 20 Nov 2026). */
 export const useDoCustomerNames = () => useQuery({
   queryKey: ['mfg-delivery-orders', 'customer-names'],
   queryFn: () => authedFetch<{ names: string[] }>(`/delivery-orders-mfg/customer-names`).then((r) => r.names),
@@ -74,8 +48,6 @@ export const useDeliverableSoLines = () => useQuery({
   retry: retryUnlessClientError,
 });
 
-/** One page of the DO-from-SO picker (backend lib/deliverable-so-page.ts): whole orders, newest first, only lines
-    with something left to deliver, searched on the server (audit 20 Nov 2026). */
 export type DeliverableSoPage = { lines: DeliverableSoLine[]; nextCursor: string | null; pageSize: number };
 
 export const DELIVERABLE_SO_PAGE_SIZE = 100;
@@ -93,14 +65,11 @@ export const useDeliverableSoLinesPaged = (q: string, opts: { enabled?: boolean 
   initialPageParam: null as string | null,
   queryFn: ({ pageParam, signal }) => authedFetch<DeliverableSoPage>(deliverableSoPageUrl(q, pageParam), { signal }),
   getNextPageParam: (last) => last.nextCursor,
-  /* A new search keeps the last list on screen until its answer arrives, instead of flashing empty. */
   placeholderData: (prev) => prev,
   staleTime: 30_000,
-  /* A failed page is shown with a Try again button, not silently re-sent. */
   retry: false,
 });
 
-/** The deliverable lines of the given orders only (the "Deliver" button on an SO): the server reads just those. */
 export const useDeliverableSoLinesForDocs = (docNos: readonly string[]) => useQuery({
   queryKey: ['mfg-delivery-orders', 'deliverable-so-lines', 'docs', [...docNos].sort().join(',')],
   enabled: docNos.length > 0,
@@ -160,10 +129,6 @@ export const useSoConvertHeader = (docNo: string | null) => useQuery({
   retryDelay: 800,
 });
 
-/* Remaining deliverable lines scoped to ONE Sales Order — feeds the SO-linked
-   DO Detail "Add Line" picker so it can only add the SO's still-undelivered
-   lines (qty capped to remaining), matching the line-level convert picker.
-   Disabled when the DO has no parent SO (ad-hoc DO keeps the free add). */
 export const useDeliverableSoLinesForDoc = (docNo: string | null) => useQuery({
   queryKey: ['mfg-delivery-orders', 'deliverable-so-lines', docNo],
   enabled: !!docNo,
@@ -174,23 +139,6 @@ export const useDeliverableSoLinesForDoc = (docNo: string | null) => useQuery({
   retry: retryUnlessClientError,
 });
 
-/* ── SO → DO conversion source (Create-DO prefill) ────────────────────────
-   The header fields a Delivery Order copies off its source Sales Order.
-
-   WHY NOT useMfgSalesOrderDetail, which this page used to call. That endpoint
-   (GET /mfg-sales-orders/:docNo) is wrapped in scopeToCompany. A MIRRORED SO
-   carries company_id = 2 ("2990-" doc prefix, stamped by so-mirror.ts), so read
-   while the active company is HOUZS it answers 404 — and the prefill effect bailed
-   on `!so` with no error path, leaving EVERY header field blank while the
-   "Converted from <doc>" badge and the document-flow strip, both derived from the
-   ?fromSo= query STRING rather than from this fetch, kept rendering the linkage.
-   Blank document, perfect linkage. That was the bug.
-
-   /so-source/:docNo is the converter's OWN read: same columns, same mapping and
-   the same cross-company reach as POST /from-sos, which has always loaded the
-   source SO this way ("a 2990 SO may be converted while browsing as Houzs").
-   `missing` names the fields the SOURCE genuinely lacks, so the form can say so
-   instead of showing an empty box that looks like a fresh document. */
 export type SoConversionSource = {
   soDocNo: string | null;
   companyId: number | null;
@@ -231,21 +179,10 @@ export const useSoConversionSource = (docNo: string | null) => useQuery({
   retry: 1,
 });
 
-/* ── DO (mfg) ─────────────────────────────────────────────────────────── */
-
-/* Any DO write that changes a delivered qty (create / cancel / add-line /
-   qty-change / delete-line) moves the SO line's live remaining-to-deliver. The
-   SO list's "still has undelivered" flag (which shows/hides the Issue-DO menu)
-   and the SO-scoped convert pickers read off that number, so they must refetch
-   too — otherwise a released qty looks stuck and the menu stays hidden until a
-   hard refresh. Mirrors the explicit refetch useConvertSoLinesToDo already does. */
 const releaseSoSideQueries = (qc: ReturnType<typeof useQueryClient>) => {
-  // Both list keys: the "still has undelivered" flag above lives on the V2 paged
-  // list, which is a sibling key of ['mfg-sales-orders'], not nested under it.
   invalidateSoLists(qc);
   qc.invalidateQueries({ queryKey: ['mfg-sales-order-detail'] });
   qc.invalidateQueries({ queryKey: ['mfg-delivery-orders', 'deliverable-so-lines'], refetchType: 'all' });
-  // A confirmed DO (create or line change on a shipped DO) moves stock too.
   void qc.invalidateQueries({ queryKey: ['inventory'] });
 };
 
@@ -257,28 +194,14 @@ export const useMfgDeliveryOrders = (status?: string) => useQuery({
   retryDelay: 800,
 });
 
-// Opt-in server-side pagination + search + sort + status-counts (mirrors
-// useMfgSalesOrdersPaged). Sending `page` switches the /delivery-orders-mfg
-// endpoint into its paginated contract ({ deliveryOrders, total, page,
-// pageSize, statusCounts }); the legacy useMfgDeliveryOrders above (no page)
-// still returns the historical unpaginated list.
-// `status` here is the RESOLVED delivery_orders.status DB value (UPPERCASE) —
-// the caller maps its compressed filter-pill bucket to a DB status first, and
-// passes undefined for multi-status buckets the single-status filter can't
-// express (open/in_transit/delivered), so those show all rows still counted.
-/** The Delivery Order list's filter as query parameters, no paging: the list
- *  request and the list's export (do-list-export.ts) send exactly these. */
 export function doListSearchParams(f: { from?: string; to?: string; status?: string; type?: string; q?: string; sort?: string; debtorNames?: string[]; currencies?: string[] }): URLSearchParams {
   const usp = new URLSearchParams();
   if (f.status) usp.set('status', f.status);
   if (f.type) usp.set('type', f.type);
-  /* The DO Date column's date filter, run by the server (Houzs 3e6d15825). */
   if (f.from) usp.set('from', f.from);
   if (f.to) usp.set('to', f.to);
   if (f.q && f.q.trim()) usp.set('q', f.q.trim());
   if (f.sort) usp.set('sort', f.sort);
-  // Server-filterable column funnels (owner 2026-09-16): Customer Name /
-  // Currency, JSON arrays (a customer name may contain a comma).
   if (f.debtorNames && f.debtorNames.length) usp.set('debtorNames', JSON.stringify(f.debtorNames));
   if (f.currencies && f.currencies.length) usp.set('currencies', JSON.stringify(f.currencies));
   return usp;
@@ -330,54 +253,19 @@ export const useCreateMfgDeliveryOrder = () => {
     onSuccess: (made, vars) => {
       qc.invalidateQueries({ queryKey: ['mfg-delivery-orders'] });
       releaseSoSideQueries(qc);
-      /* asDraft lands a plan; anything else is confirmed on create and raises its receipt. */
       if (vars.asDraft !== true) afterOnsiteConfirm('do', made.id, () => { void qc.invalidateQueries({ queryKey: ['grns'] }); });
     },
   });
 };
 
-/* PROOF OF DELIVERY, as the status write's own payload.
-
-   This type is the fix for a divergence that looked like four careless call
-   sites and was actually ONE missing parameter. A delivery order can be closed
-   from five screens; until 2026-08-21 exactly one of them — the driver's POD
-   screen — attached the customer's signature and the GPS fix, and it did so by
-   BYPASSING this hook with a raw authedFetch, because the hook was declared
-   `{ id, status }` and posted `JSON.stringify({ status })`. Evidence could not
-   travel through it. So the bypass was not sloppiness; it was the only way to
-   send a signature at all, and every screen that used the hook properly filed
-   a delivery with no customer-side proof and said nothing about it.
-
-   Widening the type is therefore the whole repair. A second bypass would have
-   made three implementations of one PATCH — the duplication class this repo
-   keeps closing — so the capability moves INTO the shared home instead.
-
-   Every field is OPTIONAL and absent means absent. The backend writes each
-   column only `if present` (delivery-orders-mfg.ts, patchDeliveryOrderStatusHandler),
-   precisely so a plain status change never blanks a POD already on the row;
-   sending `''` or `null` here would defeat that guard from the client side.
-   `JSON.stringify` drops `undefined`, so a partially-captured POD serialises to
-   exactly the fields that were captured.
-
-   NOT a validation surface. Range-checking lives on the server, which
-   deliberately DROPS an out-of-range fix rather than refusing the write — "a
-   bad sensor reading must never be the reason a driver cannot close a
-   delivery". The client must not be stricter than that. */
 export type DoDeliveryEvidence = {
-  /** Customer signature, base64 PNG data URL → `delivery_orders.signature_data`. */
   signatureData?: string;
-  /** R2 key of the delivery photo → `delivery_orders.pod_r2_key`. */
   podKey?: string;
-  /** Every POD photo (the first is also podKey) → `delivery_orders.pod_photo_keys`. */
   podKeys?: string[];
-  /** Where it was signed (mig 0249). Written server-side as a PAIR or not at all. */
   podLat?: number;
   podLng?: number;
-  /** Radius in metres — what tells a street GPS fix from an indoor wifi guess. */
   podAccuracyM?: number;
-  /** The READING's own time, which can be minutes older than `delivered_at`. */
   podLocatedAt?: string;
-  /** Conts office "Mark delivered": the day the goods arrived (YYYY-MM-DD) → `delivered_at`. */
   deliveredOn?: string;
 };
 
@@ -403,10 +291,7 @@ export const useUpdateMfgDeliveryOrderStatus = () => {
 function refreshAfterDoStatus(qc: ReturnType<typeof useQueryClient>, id: string) {
   void qc.invalidateQueries({ queryKey: ['mfg-delivery-orders'] });
   void qc.invalidateQueries({ queryKey: ['mfg-delivery-order-detail', id] });
-  /* A status advance into a shipped state deducts inventory — refresh
-     the inventory queries so the on-hand drilldown reflects the OUT. */
   void qc.invalidateQueries({ queryKey: ['inventory'] });
-  /* CANCEL releases the delivered qty back to the SO. */
   releaseSoSideQueries(qc);
 }
 
@@ -422,8 +307,6 @@ export const useCancelMfgDeliveryOrder = () => {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ id, reason }: { id: string; reason: string }) =>
-      /* `movementErrors` is in-band: the cancel stands when returning the stock
-         partly failed, and the caller must say so rather than claim it is back. */
       authedFetch<{ deliveryOrder: { id: string; status: string }; movementErrors?: string[] }>(`/delivery-orders-mfg/${id}/status`, {
         method: 'PATCH', body: JSON.stringify({ status: 'CANCELLED', reason }),
       }),
@@ -445,8 +328,6 @@ export const useRevertMfgDeliveryOrder = () => {
         method: 'POST', body: JSON.stringify({ toStatus, reason }),
       }),
     onSuccess: (_, vars) => {
-      // void — same fire-and-forget invalidation the sibling status hook does;
-      // marked so this new hook adds no floating promise to the file's ratchet.
       void qc.invalidateQueries({ queryKey: ['mfg-delivery-orders'] });
       void qc.invalidateQueries({ queryKey: ['mfg-delivery-order-detail', vars.id] });
       void qc.invalidateQueries({ queryKey: ['inventory'] });
@@ -458,9 +339,6 @@ export const useRevertMfgDeliveryOrder = () => {
   });
 };
 
-/* DO header PATCH — editable SO-style fields (debtor / salesperson / address /
-   dates / driver / emergency contact / venue). Mirrors
-   useUpdateMfgSalesOrderHeader. */
 export const useUpdateMfgDeliveryOrderHeader = () => {
   const qc = useQueryClient();
   return useMutation({
@@ -475,8 +353,6 @@ export const useUpdateMfgDeliveryOrderHeader = () => {
   });
 };
 
-/* DO line-item CRUD — mirrors the SO item hooks. Each mutation recomputes the
-   DO totals server-side, so we invalidate both the detail + list. */
 export const useAddMfgDeliveryOrderItem = () => {
   const qc = useQueryClient();
   return useMutation({

@@ -1,21 +1,3 @@
-// ----------------------------------------------------------------------------
-// FabricsTable — shared 5-column fabrics editor.
-//
-// Used by:
-//   1. /fabric-tracking standalone page
-//   2. Products → Maintenance → Fabrics sub-tab
-//
-// Columns: Fabric Code · Description · Supplier Code (editable) · Sofa Tier
-// (cycle PRICE_1/2/3 on click) · Bedframe Tier (cycle on click) · Curtain Tier
-// (cycle on click).
-//
-// DataGrid conversion (owner request 2026-06-12): the plain <table> is now
-// the shared DataGrid (sort / per-column filter / column show-hide /
-// reorder / persisted layout). The click-to-edit cells (Series /
-// Description / Supplier Code), tier cycle buttons and per-row delete are
-// self-contained components and ride inside the column accessors unchanged.
-// ----------------------------------------------------------------------------
-
 import { useState } from 'react';
 import { Check, X, Trash2 } from 'lucide-react';
 import {
@@ -36,11 +18,6 @@ import { DataGridCompat, type GridColumn } from '../../../components/DataGridCom
 import { useConfirm } from './ConfirmDialog';
 import styles from '../../../pages/scm-v2/FabricTracking.module.css';
 
-/* Commander 2026-05-27 (Fix 6): only Price 1 and Price 2 in use today.
-   Cycle collapses to a 2-state toggle; PRICE_3 in the schema stays so
-   historical rows still render, but new clicks never produce a PRICE_3.
-   When a legacy PRICE_3 row IS encountered we cycle it forward to PRICE_1
-   on the next click so commander can clean those up by tapping through. */
 const TIER_NEXT: Record<FabricTier, FabricTier> = {
   PRICE_1: 'PRICE_2',
   PRICE_2: 'PRICE_1',
@@ -50,8 +27,6 @@ const TIER_NEXT: Record<FabricTier, FabricTier> = {
 const tierShort = (t: FabricTier | null): string =>
   t ? `Price ${t.replace('PRICE_', '')}` : '—';
 
-/* Tier cycle button — hooks live in a real component (NOT a column accessor
-   closure) so the rules of hooks hold inside the DataGrid render. */
 const TierCell = ({ row, field, tier }: {
   row: FabricTrackingRow; field: FabricTierField; tier: FabricTier | null;
 }) => {
@@ -63,8 +38,6 @@ const TierCell = ({ row, field, tier }: {
     <button
       type="button"
       className={styles.tierPicker}
-      /* Commander 2026-06-15 — confirm before changing the tier (no 裸奔); the
-         tier drives the fabric's price, so a stray click must not commit. */
       onClick={async () => {
         if (await askConfirm({
           title: 'Change tier?',
@@ -81,11 +54,6 @@ const TierCell = ({ row, field, tier }: {
   );
 };
 
-/* Migration 0167 — ACTIVE toggle (owner spec 2026-06-12). Click-to-toggle.
-   Inactive = hidden from NEW-entry fabric pickers (SO/CO variant selects,
-   scan-SO catalog); existing documents keep displaying the code.
-   Owner 2026-06-22 — render the normal green "Active" style the other lists
-   use (Maintenance pools) instead of an orange Yes/No pill. */
 const ActiveCell = ({ row }: { row: FabricTrackingRow }) => {
   const update = useUpdateFabricActive();
   const askConfirm = useConfirm();
@@ -94,7 +62,6 @@ const ActiveCell = ({ row }: { row: FabricTrackingRow }) => {
     <button
       type="button"
       className={styles.activeToggle}
-      /* Commander 2026-06-15 — confirm before toggling active (no 裸奔). */
       onClick={async () => {
         if (await askConfirm({
           title: isActive ? 'Deactivate fabric?' : 'Reactivate fabric?',
@@ -185,8 +152,6 @@ const DeleteCell = ({ row }: { row: FabricTrackingRow }) => {
   );
 };
 
-/* Column spec lives at module scope — accessors only render self-contained
-   cell components, so the array is stable and the DataGrid memo hits. */
 const sofaTier = (r: FabricTrackingRow): FabricTier | null => r.sofa_price_tier ?? r.price_tier;
 const bedTier = (r: FabricTrackingRow): FabricTier | null => r.bedframe_price_tier ?? r.price_tier;
 const curtainTier = (fabric: FabricTrackingRow): FabricTier | null => fabric.curtain_price_tier;
@@ -197,11 +162,6 @@ const FABRIC_COLUMNS: GridColumn<FabricTrackingRow>[] = [
     label: 'Code',
     width: 150,
     accessor: (r) => <span className={styles.codeChip}>{r.fabric_code}</span>,
-    // fabric_code is OUR internal code (e.g. BF-01); the supplier's EXTERNAL
-    // code (e.g. PC151-01) has its own "Supplier Code" column below. Owner
-    // 2026-07-24 restored that column once the two codes were confirmed to be
-    // different things. Both stay searchable from here so a lookup by either
-    // code resolves.
     searchValue: (r) => `${r.fabric_code} ${r.supplier_code ?? ''}`,
     filterValue: (r) => r.fabric_code,
     sortFn: (a, b) => (a.fabric_code ?? '').localeCompare(b.fabric_code ?? ''),
@@ -225,9 +185,6 @@ const FABRIC_COLUMNS: GridColumn<FabricTrackingRow>[] = [
     sortFn: (a, b) => (a.fabric_description ?? '').localeCompare(b.fabric_description ?? ''),
   },
   {
-    // Owner 2026-07-24 — restored. The supplier's own code for this fabric
-    // (e.g. PC151-01), distinct from our internal fabric_code (BF-01). Shown so
-    // POs tell the supplier which fabric we mean; editable inline.
     key: 'supplierCode',
     label: 'Supplier Code',
     width: 160,
@@ -302,15 +259,12 @@ export const FabricsTable = ({
   rows: FabricTrackingRow[];
   isLoading: boolean;
   error: unknown;
-  /** Legacy "N of N records" header toggle — the DataGrid's own status line
-      now shows the row count, so this prop is accepted but unused. */
   showHeader?: boolean;
 }) => (
   <>
     {error && !isLoading && (
       <div className={styles.bannerWarn}>
         <strong>Failed to load fabrics.</strong>{' '}
-        {/* authedFetch already humanised `message`; fallback for a non-Error throw. */}
         {error instanceof Error ? error.message : 'Something went wrong.'}
       </div>
     )}
@@ -329,7 +283,6 @@ export const FabricsTable = ({
   </>
 );
 
-/* PR #38 — Click-to-edit Description cell. Same UX as the Series cell. */
 const DescriptionCell = ({ id, value }: { id: string; value: string }) => {
   const update = useUpdateFabricDescription();
   const [editing, setEditing] = useState(false);
@@ -387,8 +340,6 @@ const DescriptionCell = ({ id, value }: { id: string; value: string }) => {
   );
 };
 
-/* Migration 0063 — Click-to-edit Series cell. Same UX as Description /
-   Supplier Code. Click chip → input → Enter saves, Esc cancels, blur saves. */
 const SeriesCell = ({ id, value }: { id: string; value: string }) => {
   const update = useUpdateFabricSeries();
   const [editing, setEditing] = useState(false);
@@ -443,10 +394,6 @@ const SeriesCell = ({ id, value }: { id: string; value: string }) => {
   );
 };
 
-/* Owner 2026-07-24 — Click-to-edit Supplier Code cell, restored after the
-   2026-06-22 removal. supplier_code is the supplier's OWN code for this fabric
-   (e.g. PC151-01), distinct from our internal fabric_code (BF-01). Same UX as
-   Description / Series: click chip → input → Enter saves, Esc cancels. */
 const SupplierCodeCell = ({ id, value }: { id: string; value: string }) => {
   const update = useUpdateFabricSupplierCode();
   const [editing, setEditing] = useState(false);

@@ -1,5 +1,3 @@
-// D23 (save-integrity, 22 Nov 2026): the money creates that had no Idempotency-Key now send one, and a form that
-// opens inside a list page gets a fresh key set each time it opens.
 import { renderHook, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';

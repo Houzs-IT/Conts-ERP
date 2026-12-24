@@ -57,9 +57,6 @@
 
 import { isMirroredDocNo } from './companyScope';
 
-/** PostgREST `.in()` caps out on URL length. An SO's line count is small (the
- *  widest live order is a handful of rows), but chunk anyway so a pathological
- *  order can't blow the query string. Mirrors so-converted-po.ts. */
 const IN_CHUNK = 200;
 
 function chunk<T>(arr: T[], size: number): T[][] {
@@ -87,11 +84,11 @@ export async function soPoLocked(
       .from('mfg_sales_order_items')
       .select('id')
       .eq('doc_no', docNo);
-    if (lineErr) return true; // fail closed
+    if (lineErr) return true;
     const itemIds = ((lineRows ?? []) as Array<{ id: string | null }>)
       .map((r) => r.id)
       .filter((id): id is string => Boolean(id));
-    if (itemIds.length === 0) return false; // no lines → nothing can be bought
+    if (itemIds.length === 0) return false;
 
     const poIds = new Set<string>();
     for (const part of chunk(itemIds, IN_CHUNK)) {
@@ -100,30 +97,26 @@ export async function soPoLocked(
         .select('purchase_order_id')
         .in('so_item_id', part)
         .not('purchase_order_id', 'is', null);
-      if (error) return true; // fail closed
+      if (error) return true;
       for (const r of (data ?? []) as Array<{ purchase_order_id: string | null }>) {
         if (r.purchase_order_id) poIds.add(r.purchase_order_id);
       }
     }
     if (poIds.size === 0) return false;
 
-    /* Status filtered app-side (not `.neq('status','CANCELLED')`) for the same
-       reason so-converted-po.ts does it: a schema without the column would make
-       a server-side predicate silently widen the set, and here that would mean
-       a cancelled PO keeping an SO locked forever. */
     for (const part of chunk([...poIds], IN_CHUNK)) {
       const { data, error } = await sb
         .from('purchase_orders')
         .select('id, status')
         .in('id', part);
-      if (error) return true; // fail closed
+      if (error) return true;
       for (const p of (data ?? []) as Array<{ status: string | null }>) {
         if ((p.status ?? '').toUpperCase() !== 'CANCELLED') return true;
       }
     }
     return false;
   } catch {
-    return true; // fail closed
+    return true;
   }
 }
 

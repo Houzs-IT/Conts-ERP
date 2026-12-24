@@ -1,15 +1,3 @@
-/**
- * SpecialOrders — the ONE shared special-order editor (owner 2026-07-20 unify).
- *
- * Pins the invariants that make a special order flow SO -> PO -> DO -> GRN
- * without being re-entered:
- *   1. a legacy singular `variants.special` still reads as a checked pick;
- *   2. toggling writes the canonical `variants.specials` ARRAY (+ specialLabels)
- *      and NEVER the singular key — so every doc emits one payload shape;
- *   3. the "Custom / other" free text carries through as extraAddonNote;
- *   4. a source-linked doc (PO/GRN) is read-only until Override is pressed, so
- *      the parent's special order is shown + carried, not silently re-typed.
- */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -56,10 +44,6 @@ describe('SpecialOrders', () => {
     expect(onPatch).toHaveBeenCalledWith({ extraAddonNote: 'X' });
   });
 
-  /* Owner's choice 甲, 2026-09-03 — an option recovered from an AutoCount slip is
-     SHOWN so the factory can build it, and is not a pick: it lives in its own
-     variants key that no pricing path reads, so it can never move the imported
-     document's money. See backend/tests/specialsRecordedNeverPriced.test.ts. */
   it('a recorded-only option shows ticked and locked, and emits no patch', async () => {
     const user = userEvent.setup();
     const onPatch = vi.fn();
@@ -86,20 +70,6 @@ describe('SpecialOrders', () => {
   });
 });
 
-/*
- * A CATALOGUE WE DO NOT HAVE CANNOT CALL ANYTHING RETIRED.
- *
- * The cost documents (PO / GRN / PI / purchase return) render this block for
- * categories they carry no add-on pool for — mattress, accessory, dining —
- * because the owner asked on 2026-09-10 that a custom pillow's colour and an SP
- * mattress's size be visible and editable there, not only on the Sales Order.
- * With an empty `options` list every carried pick used to fall into the
- * "retired — untick to remove" branch, which tells the buyer that what the
- * factory is building is dead and invites them to delete it.
- *
- * The picks must still SHOW — hiding them would be worse than mislabelling
- * them — so they render read-only under their own caption.
- */
 describe('SpecialOrders with no add-on pool', () => {
   it('does not call a carried pick retired when it has no catalogue to judge it against', () => {
     render(<SpecialOrders options={[]} variants={{ specials: ['HB_FULL'] }} onPatch={() => {}} showPrices={false} open />);
