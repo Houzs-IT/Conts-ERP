@@ -281,7 +281,7 @@ export function explainError(args: { text?: unknown }): HelpAnswer {
   const direct = ERRORS.filter(e => tl.includes(e.match.toLowerCase()) || e.match.toLowerCase().includes(tl)).sort((a, b) => b.match.length - a.match.length);
   if (direct.length) return { matched: true, value: { errors: direct.slice(0, 2).map(out) } };
   const hits = rank(t, ERRORS.map(e => ({ ...e, title: e.match, keywords: [...(e.keywords ?? [])] })));
-  if (!hits.length || hits[0].score < 2) return { matched: false, value: { noMatch: 'This message is not in the error list yet. Tell your supervisor or IT Support what you were doing when it appeared.', hint: 'Check the exact wording (a screenshot helps).' } };
+  if (!hits.length || hits[0].score < 2) return { matched: false, value: { noMatch: 'This message is not in the error list yet. Tell your supervisor or IT Support what you were doing when it appeared.', hint: 'Check the exact wording (a screenshot helps).', alsoTry: 'If the problem is that a number the AI gave disagrees with the number the person sees in the ERP, call report_wrong_answer {question, mcp_value, staff_value}: it files an IT request with both numbers.' } };
   return { matched: true, value: { errors: hits.slice(0, 2).map(h => out(h.item)), note: 'Closest known messages: compare the wording.' } };
 }
 

@@ -227,3 +227,16 @@ normal and 10 high actions.
 | `functions/_lib/mcpChange.ts` | propose, confirm, approve, run |
 | `functions/api/ai-connector/approvals/` | the approval page's own routes |
 | `src/pages/AiApprovals.tsx` | the approval page, on the desk and on the phone |
+
+## Reporting a wrong number (`report_wrong_answer`)
+
+When a number a person sees in the ERP disagrees with the number the AI gave, the AI calls `report_wrong_answer` with the
+question and both numbers. It files one IT Support request and changes nothing in the ERP, so it has no confirm step.
+Who reported it comes from the sign-in, never from the AI. The same report twice in a Malaysia day returns the first
+request; a person may file 20 in 24 hours. Without the hub settings (`IT_HUB_URL`, `IT_HUB_API_KEY`) it says IT must set
+the hub key and records the attempt.
+
+Migration 0536 adds `mcp_feedback` (one row per report) and four call-log fields: `question_redacted`, `metric_ids`,
+`error_class` and `client_version`. Tokens, emails, IC, phone and account numbers and amounts are removed from the
+question before it is stored; a name typed into a question or search is not. The text is cleared after 180 days by the
+daily job. Until 0536 is applied the log is written as before and the tool says it is not set up yet.

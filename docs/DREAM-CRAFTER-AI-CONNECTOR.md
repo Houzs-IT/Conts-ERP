@@ -363,3 +363,10 @@ Tests are in `engine/backend/src/conts/mcp/*.test.ts` (light suite).
   the real-Postgres race `tests-pg/mcpAtomicLimits.pg.test.ts` (30 parallel calls or registrations one below a
   limit: exactly one passes; the sliding minute; 3,000 across Malaysia midnight; a retried registration). The engine
   CI runs it against a postgres:16 service.
+
+## Reporting a wrong number (`report_wrong_answer`)
+
+Same tool and rules as Property OS (`docs/AI-CONNECTOR.md`), with its own table and call-log fields (migration 0537). The
+engine Worker needs its own `IT_HUB_URL` and secret `IT_HUB_API_KEY`; until IT sets both, the tool says so and records the
+attempt. Apply 0537 before publishing the engine: its call log writes the new fields without checking for them (the
+engine deploy already stops while a migration is pending).
