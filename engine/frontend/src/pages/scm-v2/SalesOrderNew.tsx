@@ -142,7 +142,7 @@ import {
 import { useStartingTerms } from '../../lib/renovation/paymentTerms';
 import { contractNotice, type ContractOutcome } from '../../conts/newContract';
 import { parseBedrooms } from '../../vendor/shared/renovation-property';
-import { IrQuoteNotice } from '../../conts/IrQuoteNotice';
+import { IrQuoteNotice, NoSkuNote } from '../../conts/IrQuoteNotice';
 import { blockWith, irQuoteApi, keepQuotedPrice, seedFromIrQuote, unmatchedProblems } from '../../conts/irQuote';
 import { headerFromParty } from '../renovation/QuotationCustomerCard';
 import { QuotationCards, QuotationNotices } from './renovationQuotationChrome';
@@ -2212,6 +2212,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
                      (never free-text). Only while the line is still unpicked. */
                   searchHint={!line.itemCode ? irUnmatched[line.rid] ?? (meta?.rawText || undefined) : undefined}
                 />
+                {!line.itemCode.trim() && irUnmatched[line.rid] && <NoSkuNote quoted={irUnmatched[line.rid]!} />}
               </div>
             );
   };
