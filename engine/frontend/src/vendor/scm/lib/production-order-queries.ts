@@ -193,6 +193,7 @@ export type OutstandingSoItem = {
   soRef?: string | null;
   soCustomerSoNo?: string | null;
   /** The order's project (scm.mfg_sales_orders.project_id -> public.projects), as the PO picker reads it. */
+  projectId?: number | null;
   projectCode?: string | null;
   projectName?: string | null;
 };
@@ -442,6 +443,7 @@ export function useCreateProductionOrder() {
       productionTimeDays?: string;
       productionTimeHours?: string;
       planStart?: string;
+      projectId?: number;
       /** Over-convert override (owner 2026-07-24). SO-sourced lines are capped at
           the source SO line's remaining qty (409 qty_exceeds_remaining); set this
           after the operator confirms to raise a Production Order beyond what the SO still needs.

@@ -45,6 +45,8 @@ import { useMfgProducts, useMaintenanceConfig, useSpecialAddons, mfgCategoryLabe
 import { activeOptions, maintPickerValues, fmtMoneySen } from '@2990s/shared';
 import { useFabricTrackings, fabricOptionLabel } from '../../vendor/scm/lib/fabric-queries';
 import { poMissingOptionLabels } from '../../conts/flowRules';
+import { lineProjectOf, projectFromLines, type LineProject } from '../../conts/poProject';
+import { ProjectPicker } from '../../conts/Pickers';
 import { useWarehouses } from '../../vendor/scm/lib/inventory-queries';
 import { sortByText, sortByNumeric, byText } from '../../vendor/scm/lib/sort-options';
 import {
@@ -125,6 +127,7 @@ type DraftLine = {
   soItemId?: string | null;
   /** Conts — the options the source SO line carried, so the confirm gate asks for no more (conts/flowRules.ts). */
   soVariants?: Record<string, unknown>;
+  project?: LineProject | null;
 };
 
 const newLine = (): DraftLine => ({
@@ -161,9 +164,11 @@ export const ProductionOrderNew = () => {
   const [notes, setNotes]             = useState<string>('');
   const [planStart, setPlanStart] = useState<string>("");
   const [productionTimeHours, setProductionTimeHours] = useState<string>('');
+  const [projectId, setProjectId] = useState<number | null>(null);
 
   // ── Items state ─────────────────────────────────────────────────────
   const [lines, setLines] = useState<DraftLine[]>([newLine()]);
+  const linesProject = projectFromLines(lines);
 
   /* Commander 2026-05-29 (BUG 2) — in-app result dialog. Used to surface the
      "一张 Production Order 只能一个 supplier" guard when From-SO picks belong to a different
@@ -306,7 +311,7 @@ export const ProductionOrderNew = () => {
      loaded, which is when a From-SO return is applied (below). */
   const draftValue = {
     supplierId, poDate, expectedAt, supplierDeliveryDate2, supplierDeliveryDate3, supplierDeliveryDate4,
-    purchaseLocationId, notes, planStart, productionTimeHours, lines,
+    purchaseLocationId, notes, planStart, productionTimeHours, projectId, lines,
   };
   const draft = useFormDraft('production-order-new', 'new', draftValue, {
     enabled: !suppliers.isLoading,
@@ -326,6 +331,7 @@ export const ProductionOrderNew = () => {
     setSupplierId(v.supplierId); setPoDate(v.poDate); setExpectedAt(v.expectedAt);
     setSupplierDeliveryDate2(v.supplierDeliveryDate2); setSupplierDeliveryDate3(v.supplierDeliveryDate3); setSupplierDeliveryDate4(v.supplierDeliveryDate4);
     setPurchaseLocationId(v.purchaseLocationId); setNotes(v.notes); setPlanStart(v.planStart); setProductionTimeHours(v.productionTimeHours);
+    setProjectId(v.projectId ?? null);
     if (Array.isArray(v.lines) && v.lines.length > 0) {
       setLines(v.lines);
       restoredLines.current = v.lines;
@@ -440,6 +446,7 @@ export const ProductionOrderNew = () => {
       // create call can increment its po_qty_picked (drops it from the picker).
       soItemId: p.soItemId,
       soVariants: p.soItemId ? ((p.variants ?? {}) as Record<string, unknown>) : undefined,
+      project: lineProjectOf(p),
     }));
     // Replace the initial blank line if the form is still empty; else append.
     setLines((prev) => (prev.some((l) => l.itemCode.trim()) ? [...prev, ...mapped] : mapped));
@@ -493,7 +500,7 @@ export const ProductionOrderNew = () => {
        once it's been read so a fresh /new visit (no draft) starts blank. */
     const draft = readScmHandoff<{
       supplierId?: string; poDate?: string; expectedAt?: string;
-      purchaseLocationId?: string; notes?: string; lines?: DraftLine[];
+      purchaseLocationId?: string; projectId?: number | null; notes?: string; lines?: DraftLine[];
     }>('proNewDraft');
     removeScmHandoff('proNewDraft');
 
@@ -505,6 +512,7 @@ export const ProductionOrderNew = () => {
         if (draft.poDate)             setPoDate(draft.poDate);
         if (draft.expectedAt)         setExpectedAt(draft.expectedAt);
         if (draft.purchaseLocationId) setPurchaseLocationId(draft.purchaseLocationId);
+        if (draft.projectId != null)  setProjectId(draft.projectId);
         if (draft.notes)              setNotes(draft.notes);
         if (Array.isArray(draft.lines) && draft.lines.length) setLines(draft.lines);
       }
@@ -521,7 +529,7 @@ export const ProductionOrderNew = () => {
      what's already here instead of resetting the form. */
   const goToFromSo = () => {
     if (!writeScmHandoff('proNewDraft', {
-      supplierId, poDate, expectedAt, purchaseLocationId, notes, lines,
+      supplierId, poDate, expectedAt, purchaseLocationId, projectId, notes, lines,
     })) {
       notify({ title: 'Unable to continue', body: 'This browser could not safely store the current Production Order draft. Nothing was discarded; free some browser storage and try again.', tone: 'error' });
       return;
@@ -737,6 +745,7 @@ export const ProductionOrderNew = () => {
       notes: notes || undefined,
       productionTimeHours: productionTimeHours || undefined,
       planStart: planStart || undefined,
+      projectId: linesProject ? undefined : projectId ?? undefined,
       purchaseLocationId,
       items,
       asDraft,
@@ -915,6 +924,15 @@ export const ProductionOrderNew = () => {
               <DateField fullWidth value={planStart} onChange={(iso) => setPlanStart(iso)} className={styles.fieldInput}/>
             </label>
 
+            <div className={styles.field}>
+              <span className={styles.fieldLabel}>Project</span>
+              {linesProject
+                ? <input type="text" readOnly aria-label="Project" value={linesProject.project.label} className={styles.fieldInput} />
+                : <ProjectPicker list="productionOrders" value={projectId} onChange={setProjectId} inputClass={styles.fieldInput} placeholder="Project name, customer or code" />}
+              <span style={{ fontSize: 'var(--fs-11)', color: 'var(--fg-muted)' }}>
+                {linesProject ? `From the ${linesProject.from}.` : 'The whole order is for this project.'}
+              </span>
+            </div>
             <label className={styles.field}>
               <span className={`${styles.fieldLabel} ${styles.fieldLabelReq}`}>Ship-to warehouse <span className={styles.req}>*</span></span>
               <select
@@ -932,7 +950,7 @@ export const ProductionOrderNew = () => {
                 Default ship-to warehouse for every line; each line can override below.
               </span>
             </label>
-            <label className={styles.field}>
+            <label className={`${styles.field} ${styles.fieldFull}`}>
               <span className={styles.fieldLabel}>Notes</span>
               <textarea
                 value={notes}
