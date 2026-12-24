@@ -33,8 +33,6 @@ HTMLDialogElement.prototype.close = function close(this: HTMLDialogElement) {
 const row = (key: string, name: string, enabled: boolean, isHighRisk = false) => ({ key, label: name, name, changes: `${name} changes.`, needs: "projects.write", isHighRisk, enabled });
 const ACTIONS = {
   enabled: false,
-  perDay: 30,
-  perDayHigh: 10,
   confirmMinutes: 10,
   list: [row("mcp.write.renovation", "Renovation projects", true), row("mcp.write.sales", "Sales", false), row("mcp.write.high", "High-risk actions", false, true)],
 };

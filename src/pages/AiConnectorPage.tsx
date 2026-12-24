@@ -23,7 +23,7 @@ type Overview = {
   actions?: ActionsState;
   writeActions?: { ready: boolean; list: { key: string; label: string; enabled: boolean }[] };
   writeCatalog?: { ready: boolean; high: boolean; modules: { key: string; label: string; enabled: boolean; normal: number; high: number }[] };
-  limits?: { perMinute: number; perDay: number };
+  limits?: { perMinute: number };
   tools?: { name: string; title: string }[];
   stats: { connectedPeople: number; callsToday: number; refusedToday: number; waiting: number };
   requests: (Person & { id: string; reason: string; createdAt: string | null })[];
@@ -237,7 +237,7 @@ function AdminView({ ov, reload }: { ov: Overview; reload: () => void }) {
       {ov.limits && (
         <Section title="Limits" sub="Fixed for everyone; the admin leak check is not counted.">
           <p className="m-0 text-copy text-ink">
-            Each person can make up to {ov.limits.perMinute} lookups a minute and {ov.limits.perDay} a day. Over that, their AI app is told to wait a minute, or that the daily limit is reached, until it frees up.
+            Each person can make up to {ov.limits.perMinute} lookups a minute, so an AI app stuck in a loop is stopped. Over that, it is told to wait a minute. There is no daily limit.
           </p>
           {ov.tools && ov.tools.length > 0 && (
             <p className="m-0 text-meta text-muted-ink">What a connected AI app can use: {ov.tools.map(t => t.title).join(' · ')}.</p>
