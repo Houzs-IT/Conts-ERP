@@ -4,7 +4,8 @@
 //   PS   a share of the income: supplier PROFIT SHARING, the month's last day, Dr 652-0000 / Cr 400-0000;
 //   LT   a rent, for units on a long-term contract, let on to a tenant or for our own use: supplier LONG TERM RENTAL, the
 //        1st of the next month ("对，算 12 月"), Dr 651-0000 / Cr 400-0000.
-// Both sides name the unit. A payment voucher pays them like any other bill ("我还钱才是开voucher").
+// Both sides name the unit. Paid on the Unit report pays them, a voucher line for a line ("我还钱才是开voucher";
+// owner-payments.ts).
 //
 // Beside each stands one entry for the month's O2 (source OWO). It moves every credit and charge from that cost to where
 // it belongs (owner-o2.ts), so 652-0000 and 651-0000 keep what the contracts give:
@@ -14,8 +15,8 @@
 // Property OS sends the month whole (functions/_lib/ownerLedger.ts) after a Make final or when asked on the Unit report.
 // What already says the same is left alone. Otherwise the invoice keeps its number, and its entry is reversed on its own
 // day and posted again, so the month moves by the difference. A unit whose statement waits (unlocked, not final again)
-// keeps its line: unlocking moves nothing. A kind is refused, with nothing of it written, when its total would fall below
-// what is paid, or when somebody keyed the same bill by hand.
+// keeps its line: unlocking moves nothing. A kind is refused, with nothing of it written, when a unit already paid would
+// be owed another amount, or when somebody keyed the same bill by hand.
 // October 2026 and before are in AutoCount.
 // ----------------------------------------------------------------------------
 import { reverseJournal } from '../acc/engine';
@@ -27,6 +28,7 @@ import { chunkIn } from '../scm/lib/paginate-all';
 import { fmtSen } from '../scm/shared/format';
 import { OWED_FOR_BILLS } from './owner-bills';
 import { bookedAtEntry, RENT_ACCOUNT, SHARE_ACCOUNT, sortO2, type O2Item, type O2Part, type SortedO2 } from './owner-o2';
+import { ownerLineKey, unitsPaid } from './owner-vouchers';
 import { book, bookedEntries, saysTheSame, takeBack, type BookedEntry, type PlannedEntry } from './planned-entries';
 import type { Staff } from './staff-identity';
 
@@ -50,6 +52,8 @@ const KINDS: Record<OwnerKind, { supplier: string; account: string; what: string
 const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 /** "PS NOV26", "LT DEC26": the bill's name, as finance writes it on the bank transfer. */
 const refOf = (kind: OwnerKind, day: string): string => `${kind} ${MONTHS[Number(day.slice(5, 7)) - 1]}${day.slice(2, 4)}`;
+/** The same, of a report month: its rents are the next month's. */
+export const ownersRef = (kind: OwnerKind, month: string): string => refOf(kind, KINDS[kind].day(month));
 
 type InvoiceLine = { statementId: string | null; unitId: string; amountSen: number };
 type Supplier = { id: string; code: string | null; name: string | null; control_account?: string | null };
@@ -65,7 +69,7 @@ export type KindPlan = {
 };
 
 const total = (lines: ReadonlyArray<{ amountSen: number }>): number => lines.reduce((n, l) => n + l.amountSen, 0);
-const keyOf = (l: InvoiceLine): string => `${l.unitId}|${l.statementId ?? ''}|${l.amountSen}`;
+const keyOf = (l: InvoiceLine): string => `${ownerLineKey(l)}|${l.amountSen}`;
 const sameLines = (a: readonly InvoiceLine[], b: readonly InvoiceLine[]): boolean => a.map(keyOf).sort().join() === b.map(keyOf).sort().join();
 
 /** One unit's O2 moved off the share or the rent (`account`) it is in: a line each, and the unit's own on that account. */
@@ -95,8 +99,20 @@ async function invoiceOf(db: any, companyId: number, month: string, kind: OwnerK
   };
 }
 
+async function supplierOf(db: any, companyId: number, kind: OwnerKind): Promise<Supplier | null> {
+  const { data, error } = await db.from('suppliers').select('id, code, name, control_account').eq('company_id', companyId).eq('code', KINDS[kind].supplier).maybeSingle();
+  if (error) throw new Error(`suppliers: ${error.message}`);
+  return data ?? null;
+}
+
+/** What a month owes owners of a kind, for paying it: the bill's name, its supplier and the invoice, if recorded. */
+export async function ownersBill(db: any, companyId: number, month: string, kind: OwnerKind): Promise<{ ref: string; what: string; supplier: Supplier | null; invoice: KindPlan['had'] }> {
+  const [supplier, invoice] = await Promise.all([supplierOf(db, companyId, kind), invoiceOf(db, companyId, month, kind)]);
+  return { ref: ownersRef(kind, month), what: KINDS[kind].what, supplier, invoice };
+}
+
 /** Units by id, as the ledger names them: building and unit. Throws on one the system does not hold. */
-async function unitNames(db: any, ids: string[]): Promise<Map<string, string>> {
+export async function unitNames(db: any, ids: string[]): Promise<Map<string, string>> {
   const r = await chunkIn<Record<string, any>>([...new Set(ids)], (part, f, t) => db.schema('public').from('conts_units').select('id, building, unit_number, unit_code').in('id', part).order('id').range(f, t));
   if (r.error) throw new Error(`units: ${r.error.message}`);
   const names = new Map(r.data.map((u) => [String(u.id), `${u.building ?? ''} ${u.unit_code || u.unit_number || ''}`.trim() || String(u.id)]));
@@ -129,10 +145,8 @@ export async function planOwnerMonth(db: any, companyId: number, m: OwnerMonth):
     ];
     const wantO2 = o2Lines.length ? { docNo: `${OWNER_O2_SOURCE}-${m.month}-${kind}`, entryDate: day, narration: `O2 of ${ref}, on the accounts it belongs to`, lines: o2Lines } : null;
 
-    const { data: supplier, error } = await db.from('suppliers').select('id, code, name, control_account').eq('company_id', companyId).eq('code', k.supplier).maybeSingle();
-    if (error) throw new Error(`suppliers: ${error.message}`);
     const plan: KindPlan = {
-      month: m.month, kind, ref, day, supplier: supplier ?? null, had, want, hadO2, wantO2, refused: null,
+      month: m.month, kind, ref, day, supplier: await supplierOf(db, companyId, kind), had, want, hadO2, wantO2, refused: null,
       sameInvoice: sameLines(had?.lines ?? [], want), sameO2: wantO2 && hadO2 ? saysTheSame(wantO2, hadO2) : !wantO2 && !hadO2,
     };
     plan.refused = plan.sameInvoice ? null : await refusalOf(db, companyId, plan);
@@ -144,7 +158,13 @@ export async function planOwnerMonth(db: any, companyId: number, m: OwnerMonth):
 /** Why a kind's invoice cannot be made or changed, or null. */
 async function refusalOf(db: any, companyId: number, p: KindPlan): Promise<string | null> {
   if (!p.supplier) return `Supplier ${KINDS[p.kind].supplier} is not on the supplier list.`;
-  if (p.had) return total(p.want) < p.had.paidSen ? `${p.had.no} has ${fmtSen(p.had.paidSen)} paid already, and ${p.ref} now comes to ${fmtSen(total(p.want))}. Cancel that payment first.` : null;
+  if (p.had) {
+    const want = new Map(p.want.map((l) => [ownerLineKey(l), l.amountSen]));
+    const moved = [...await unitsPaid(db, companyId, p.month, p.kind)].find(([line, paid]) => want.get(line) !== paid.amountSen)?.[1];
+    if (!moved) return total(p.want) < p.had.paidSen ? `${p.had.no} has ${fmtSen(p.had.paidSen)} paid already, and ${p.ref} now comes to ${fmtSen(total(p.want))}. Cancel that payment first.` : null;
+    const name = (await unitNames(db, [moved.unitId])).get(moved.unitId), now = want.get(ownerLineKey(moved));
+    return `${moved.pvNumber} pays ${name} ${fmtSen(moved.amountSen)} for ${p.ref}, and it now comes to ${now == null ? 'nothing' : fmtSen(now)}. Cancel that voucher first.`;
+  }
   const dup = await findDuplicateSupplierBill(db, 'ap_invoices', { companyId, supplierId: p.supplier.id, ref: p.ref, excludeId: null, quotation: false });
   if (!dup.ok) throw new Error(`owners' invoice: ${dup.reason}`);
   return dup.duplicate ? `${dup.duplicate.invoiceNumber} was keyed by hand for ${p.ref}. Cancel it first, so the month is owed once.` : null;

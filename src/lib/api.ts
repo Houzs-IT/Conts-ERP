@@ -124,7 +124,7 @@ export const isAbort = (e: unknown): boolean =>
  *  (deductions). And every form that creates a record, where a second copy is as bad as a second payment: a
  *  reservation, a block, a cleaning job, a maintenance job, a receipt or payment request (claims), an owner, a unit, a
  *  contract, a guest. The server honours the key on every write (functions/api/_middleware.ts, once()). */
-const ONCE = /^\/(reservations(\/[^/]+\/payments(\/[^/]+)?)?|payouts(\/run)?|statements\/(generate|finalise|send|[^/]+\/adjust)|expenses(\/utilities)?|credit-notes(\/[^/]+)?|guest-documents(\/[^/]+\/void)?|owners(\/[^/]+\/adjustments(\/[^/]+)?)?|payment-vouchers(\/[^/]+)?|blocks|housekeeping\/tasks|maintenance\/issues|claims\/(receipts|requests)|units|contracts|guests)$/;
+const ONCE = /^\/(reservations(\/[^/]+\/payments(\/[^/]+)?)?|payouts(\/run)?|statements\/(generate|finalise|send|owner-payments|[^/]+\/adjust)|expenses(\/utilities)?|credit-notes(\/[^/]+)?|guest-documents(\/[^/]+\/void)?|owners(\/[^/]+\/adjustments(\/[^/]+)?)?|payment-vouchers(\/[^/]+)?|blocks|housekeeping\/tasks|maintenance\/issues|claims\/(receipts|requests)|units|contracts|guests)$/;
 
 /** What a write says, to tell a second send of the same write from a new one. A form with files (a receipt) is told by
  *  its fields and each file's name, size and date. */

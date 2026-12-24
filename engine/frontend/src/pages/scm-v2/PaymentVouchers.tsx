@@ -743,13 +743,14 @@ export const PaymentVouchers = () => {
           const menu: Array<{ label?: string; onClick?: () => void; danger?: boolean; divider?: true }> = [
             { label: 'View', onClick: () => navigate(`/scm/payment-vouchers/${r.id}`) },
           ];
-          if (r.status === 'DRAFT') {
+          /* A voucher Paid made on the Unit report is cancelled and paid again, never edited or copied. */
+          if (r.status === 'DRAFT' && !r.owner_month) {
             menu.push({ label: 'Edit', onClick: () => navigate(`/scm/payment-vouchers/${r.id}?edit=1`) });
           }
           /* Copy as new (the owner, 2026-09-03: 我 right click 就能直接 copy) —
              any status, cancelled included: the CONTENT is the template, the
              identity is fresh. An AP Payment copies to an AP Payment. */
-          menu.push({
+          if (!r.owner_month) menu.push({
             label: 'Copy as new',
             onClick: () => navigate(`/scm/payment-vouchers/new?copyFrom=${r.id}${(r as Record<string, unknown>).purpose === 'SUPPLIER_PAYMENT' ? '&type=ap' : (r as Record<string, unknown>).purpose === 'CUSTOMER_REFUND' ? '&type=refund' : ''}`),
           });

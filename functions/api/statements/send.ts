@@ -4,6 +4,7 @@ import { requireSession } from '../../_lib/auth';
 import { notify } from '../../_lib/notify';
 import { auditMany } from '../../_lib/history';
 import { bankAccountsReady, extraLast4Sql } from '../../_lib/ownerBank';
+import { statementsPaidBy } from '../../_lib/ownersOwed';
 
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
@@ -44,7 +45,9 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       WHERE s.id IN (SELECT jsonb_array_elements_text(?::text::jsonb))`, ids);
     const byId = new Map(info.map(x => [x.id, x]));
     // A sent statement gets its payout row straight away. With no bank details on file it starts as failed, so finance sees it.
-    const payouts = sendable.map(r => byId.get(r.id)).filter((p): p is NonNullable<typeof p> => !!p && !p.has_payout).map(p => {
+    // None for one a payment voucher pays (Paid on the Unit report): its money has gone.
+    const paidBy = await statementsPaidBy(env, sendable.map(r => r.id));
+    const payouts = sendable.map(r => byId.get(r.id)).filter((p): p is NonNullable<typeof p> => !!p && !p.has_payout && !paidBy.has(p.id)).map(p => {
       const last4 = p.bank_account_last4 || p.extra_last4;
       return {
         id: crypto.randomUUID(), statement_id: p.id, owner_id: p.owner_id, amount: p.net_payout, state: last4 ? 'pending' : 'failed',

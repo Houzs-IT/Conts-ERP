@@ -5,16 +5,22 @@
  *  - A month's final statements are what we owe for the month ("应该先记欠账，然后payment还钱"): two AP invoices, one of the
  *    owners' shares and one of the rents, a line for each unit ("开一张list 全部"), recorded after Make final or from the
  *    Unit report (recordOwners; engine: conts/owner-invoices.ts). October 2026 and before are in AutoCount.
+ *  - The units ticked as paid there pay those bills, in one voucher of each ("我还钱才是开voucher"; payOwners; engine:
+ *    conts/owner-payments.ts). Which are paid is read from the books (ownersOwed), never kept here.
  *
  *  Both lists go whole every time and the engine works out what to write, so a call sent twice, or missed and sent later,
  *  leaves the books the same. A draft statement is sent as waiting, which keeps what the books have: unlocking a final
  *  statement moves nothing until it is final again. */
-import { type Env, all, audit, fail, json } from './db';
+import { type Env, all, audit, fail, json, one } from './db';
 import type { Session } from './auth';
+import { can } from './access';
 import { forwardClaims } from './claimsForward';
 import { contractTypes } from './contractTypes';
+import { auditMany } from './history';
+import { unitLabel } from './lockGuards';
 import { computeMonth, loadUnits, termsFor, unitForMonth, type Query } from './ownerStatement';
-import { scmEngineConfigured } from './scmEngine';
+import { ownersOwed, type PaidBy } from './ownersOwed';
+import { scmEngineConfigured, writeAsPerson } from './scmEngine';
 import { asTrading, nonRentalUnits, reportGroupOf, secondListings } from './unitReport';
 
 export const OWNERS_OWED_FROM = '2026-11';
@@ -193,19 +199,85 @@ export async function recordOwners(env: Env, session: Session, month: string, un
   return { ok: true, data: kinds };
 }
 
-export interface OwnersInBooks { month: string; kinds: Standing[]; billsLeft: number; waiting: number; leftOff: OwnersMonth['leftOff'] }
+/** A bank a voucher can be paid from (engine: conts/owner-vouchers.ts). */
+export interface PayingBank { code: string; name: string; isDefault: boolean }
+/** A unit on a month's bills to owners. `sen`: what the books owe, null when it is not in them yet. `dueSen`: what its
+ *  final statement says now, null when that is a draft or owes nothing any more. */
+export interface OwedUnit { kind: OwedKind; statementId: string | null; unitId: string; sen: number | null; dueSen: number | null; paidBy: PaidBy | null }
+export interface OwnersInBooks {
+  month: string; kinds: Standing[]; billsLeft: number; waiting: number; leftOff: OwnersMonth['leftOff'];
+  units: OwedUnit[]; banks: PayingBank[]; may: { record: boolean; pay: boolean; approve: boolean };
+}
+
+/** Who may see how a month's owners stand in the books, record them, and pay them. Paid makes payment vouchers, which the
+ *  Ledger's level allows: Edit makes them, Full approves them (engine/backend/src/conts/ledger-access.ts). */
+export const mayOwners = (s: Session) => {
+  const write = can(s, 'finance', 'edit'), record = write && can(s, 'makeFinal', 'edit');
+  return { see: can(s, 'finance', 'view') && (can(s, 'makeFinal', 'edit') || can(s, 'ledger', 'view')), record, pay: write && can(s, 'ledger', 'edit'), approve: write && can(s, 'ledger', 'full') };
+};
+
+const lineKey = (l: { kind: OwedKind; statementId: string | null; unitId: string }): string => `${l.kind}|${l.statementId ?? ''}|${l.unitId}`;
 
 /** How a month's owners stand in the books, for the Unit report: nothing is written. */
 export async function ownersInBooks(env: Env, session: Session, month: string): Promise<Response> {
   const [{ leftOff, ...body }, credits] = await Promise.all([ownersMonth(env, month), ownerCredits(env)]);
   const until = Date.now();
-  const [m, b] = await Promise.all([
-    ask<{ kinds: Standing[] }>(env, session, '/owner-ledger/month', { ...body, check: true }, until),
+  const [m, b, owed] = await Promise.all([
+    ask<{ kinds: Standing[]; banks?: PayingBank[] }>(env, session, '/owner-ledger/month', { ...body, check: true }, until),
     ask<{ left: number }>(env, session, '/owner-ledger/bills', { credits, check: true }, until),
+    ownersOwed(env, month),
   ]);
   if (!m.ok) return m.res;
   if (!b.ok) return b.res;
-  return json({ month, kinds: m.data.kinds, billsLeft: b.data.left, waiting: body.waitingStatements.length, leftOff } satisfies OwnersInBooks);
+  const due = new Map(body.lines.map(l => [lineKey(l), l])), inBooks = new Set(owed.map(lineKey));
+  const units: OwedUnit[] = [
+    ...owed.map(u => ({ ...u, dueSen: due.get(lineKey(u))?.payoutSen ?? null })),
+    ...body.lines.filter(l => !inBooks.has(lineKey(l))).map(l => ({ kind: l.kind, statementId: l.statementId, unitId: l.unitId, sen: null, dueSen: l.payoutSen, paidBy: null })),
+  ];
+  const { see: _, ...may } = mayOwners(session);
+  return json({ month, kinds: m.data.kinds, billsLeft: b.data.left, waiting: body.waitingStatements.length, leftOff, units, banks: m.data.banks ?? [], may } satisfies OwnersInBooks);
+}
+
+/* ------------------------------------------------------------------ paying them --------------------------------- */
+
+export interface OwnersPayment { month: string; paidOn: string; bank: string | null; units: { kind: OwedKind; statementId: string | null; unitId: string; amountSen: number }[] }
+/** The voucher of a kind, as the engine made it (conts/owner-payments.ts). */
+export interface OwnersVoucher { kind: OwedKind; ref: string; id: string; pvNumber: string; units: number; totalSen: number; posted: boolean; problem: string | null }
+
+/** Paid on the Unit report: the ticked units in one voucher of each kind, as the person who pressed it. Each must be on a
+ *  final statement for exactly this amount; the engine then checks the same of its bill, and that nothing pays it yet.
+ *  All of them or none. */
+export async function payOwners(env: Env, session: Session, p: OwnersPayment): Promise<Response> {
+  const due = new Map((await ownersMonth(env, p.month)).lines.map(l => [lineKey(l), l.payoutSen]));
+  const off = p.units.find(u => due.get(lineKey(u)) !== u.amountSen);
+  if (off) {
+    return fail('CHANGED', `Nothing was recorded: ${await unitLabel(env, off.unitId)} ${due.has(lineKey(off))
+      ? 'was made final for another amount since. Press Record in the books first, then pay it.' : 'is not on a final statement for this month.'}`, 409);
+  }
+  /* The older way to pay a statement (functions/api/payouts): one under way or done has sent this money already. */
+  const statements = JSON.stringify([...new Set(p.units.flatMap(u => u.statementId ?? []))]);
+  const sent = await one<{ statement_id: string; state: string }>(env, `SELECT statement_id, state FROM payouts
+    WHERE statement_id IN (SELECT jsonb_array_elements_text(?::text::jsonb)) AND state IN ('processing', 'paid') ORDER BY statement_id LIMIT 1`, statements);
+  if (sent) {
+    return fail('CONFLICT', `Nothing was recorded: the payout of ${await unitLabel(env, p.units.find(u => u.statementId === sent.statement_id)!.unitId)}'s statement ${sent.state === 'paid' ? 'is paid already' : 'is being transferred'}, on Payouts.`, 409);
+  }
+  const res = await writeAsPerson(env, session, 'payment-vouchers/owners', p, 60_000);
+  if (!res.ok) return res;
+  const { vouchers } = await res.clone().json<{ vouchers: OwnersVoucher[] }>();
+  await dropPayouts(env, session, statements, vouchers.map(v => v.pvNumber).join(', '));
+  await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'owner_ledger.pay', entityTable: 'owner_ledger', entityId: p.month,
+    after: { paidOn: p.paidOn, ...Object.fromEntries(vouchers.map(v => [v.ref, { voucher: v.pvNumber, units: v.units, total: v.totalSen, posted: v.posted }])) } });
+  return res;
+}
+
+/** The payouts still to be sent of statements a voucher now pays: cancelled, so that nobody sends the money again. The
+ *  payment is recorded by now, so one that cannot be is only logged: a payout run and Payouts' Paid ask the books too. */
+async function dropPayouts(env: Env, session: Session, statements: string, vouchers: string): Promise<void> {
+  try {
+    const gone = await all<{ id: string }>(env, `UPDATE payouts SET state = 'cancelled', failure_reason = ?
+      WHERE statement_id IN (SELECT jsonb_array_elements_text(?::text::jsonb)) AND state IN ('pending', 'failed') RETURNING id`, `Paid on the Unit report: ${vouchers}`, statements);
+    if (gone.length) await auditMany(env, gone.map(y => ({ actorId: session.userId, actorLabel: session.fullName, action: 'payout.cancel', entityTable: 'payouts', entityId: y.id, after: { state: 'cancelled', reason: `Paid on the Unit report: ${vouchers}` } })));
+  } catch (e) { console.error('[owner-ledger] payouts not cancelled:', e); }
 }
 
 /* ------------------------------------------------------------------ after a change ------------------------------ */

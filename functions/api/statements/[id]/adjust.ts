@@ -1,5 +1,6 @@
 import { type Env, one, run, json, fail, audit, mytToday } from '../../../_lib/db';
 import { requireSession } from '../../../_lib/auth';
+import { statementPaidBy } from '../../../_lib/ownersOwed';
 import { checkSen, invalid, type Fields } from '../../../_lib/validate';
 
 /** POST /api/statements/:id/adjust { label, amount }
@@ -7,7 +8,7 @@ import { checkSen, invalid, type Fields } from '../../../_lib/validate';
  *  amount is integer sen — positive adds to the owner's payout, negative deducts.
  *
  *  Only a statement that is still editable can be adjusted: provisional or finalised.
- *  A sent or paid statement is frozen and must be superseded, not edited (api.md §7).
+ *  A sent or paid statement is frozen and must be superseded, not edited (api.md §7); so is one a payment voucher pays.
  *  The stored gross / fee / expenses are never touched — an adjustment is its own line,
  *  so net_payout = gross − fee − expenses + Σ(adjustment lines) stays exact and auditable.
  *
@@ -28,11 +29,13 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   checkSen(fields, 'amount', b?.amount, { label: 'Amount', required: true, min: Number.MIN_SAFE_INTEGER });
   const bad = invalid(fields); if (bad) return bad;
 
-  const st = await one<any>(env, 'SELECT id, state, gross_booking_value, management_fee, expenses_total, adjustments_total, net_payout FROM owner_statements WHERE id = ?', id);
+  const st = await one<any>(env, 'SELECT id, state, period_start, gross_booking_value, management_fee, expenses_total, adjustments_total, net_payout FROM owner_statements WHERE id = ?', id);
   if (!st) return fail('NOT_FOUND', 'That statement no longer exists.', 404);
   if (st.state === 'sent' || st.state === 'paid') {
     return fail('STATEMENT_LOCKED', 'This statement has already been sent and cannot be edited, only superseded by a new period.', 409);
   }
+  const paidBy = await statementPaidBy(env, id, String(st.period_start).slice(0, 7));
+  if (paidBy) return fail('STATEMENT_LOCKED', `${paidBy.no} pays this statement, so it cannot be edited. Add the amount to a later month instead.`, 409);
 
   const nextOrder = await one<{ n: number }>(env, 'SELECT COALESCE(MAX(sort_order), 0) + 1 AS n FROM statement_lines WHERE statement_id = ?', id);
   await run(env, `
