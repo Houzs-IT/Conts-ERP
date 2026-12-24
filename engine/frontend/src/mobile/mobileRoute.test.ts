@@ -100,6 +100,19 @@ describe("resolveMobileRoute", () => {
       .toEqual({ t: "locked", label: "Sales Orders" });
   });
 
+  it("opens one record by its address, and locks it when its list is locked", () => {
+    const recordId = "11111111-1111-4111-8111-111111111111";
+    const known = [...ALL, { to: "/assr", label: "Service Case" }];
+    expect(resolveMobileRoute(`/scm/purchase-orders/${recordId}`, known, known))
+      .toEqual({ t: "record-detail", list: "/scm/purchase-orders", label: "Purchase Orders", id: recordId });
+    expect(resolveMobileRoute("/projects/7", known, known)).toEqual({ t: "project", projectId: 7 });
+    expect(resolveMobileRoute("/renovation/projects/7#tasks", known, known)).toEqual({ t: "project", projectId: 7 });
+    expect(resolveMobileRoute("/assr/9", known, known)).toEqual({ t: "service-case", caseId: 9 });
+    expect(resolveMobileRoute(`/scm/purchase-orders/${recordId}`, [], known)).toEqual({ t: "locked", label: "Purchase Orders" });
+    expect(resolveMobileRoute("/projects/7", [], known)).toEqual({ t: "locked", label: "Projects" });
+    expect(resolveMobileRoute("/assr/9", [], known)).toEqual({ t: "locked", label: "Service Case" });
+  });
+
   it("uses Members as the default for a bare /team URL", () => {
     expect(resolveMobileRoute("/team", ALL, ALL))
       .toEqual({ t: "menu", to: "/team?tab=members", label: "Members" });

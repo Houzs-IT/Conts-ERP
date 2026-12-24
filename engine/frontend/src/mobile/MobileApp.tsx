@@ -1,6 +1,6 @@
 import { lazy, useEffect, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import { canOperateDeliveryOrders, canDriverCompleteDelivery, canOperateSalesInvoices, canOperateGoodsReceipts, canOperatePurchaseOrders, canViewFairReport, isSalesDirectorUser } from "../auth/salesAccess";
 import { memberEditFormFor, memberInviteFormFor } from "./member-invite-form";
@@ -47,6 +47,7 @@ const MobileDoHeaderEdit = lazy(() => import("./MobileDoHeaderEdit").then((m) =>
 const MobileNewSO = lazy(() => import("./MobileNewSO").then((m) => ({ default: m.MobileNewSO })));
 const MobileCalendar = lazy(() => import("./MobileCalendar").then((m) => ({ default: m.MobileCalendar })));
 const MobileSearch = lazy(() => import("./MobileSearch").then((m) => ({ default: m.MobileSearch })));
+const MobileSearchedRecord = lazy(() => import("./MobileSearchedRecord").then((m) => ({ default: m.MobileSearchedRecord })));
 const MobileInbox = lazy(() => import("./MobileInbox").then((m) => ({ default: m.MobileInbox })));
 const MobileServiceCase = lazy(() => import("./MobileServiceCase").then((m) => ({ default: m.MobileServiceCase })));
 const MobileRenovationDocs = lazy(() => import("./MobileRenovationDocs").then((m) => ({ default: m.MobileRenovationDocs })));
@@ -129,6 +130,7 @@ type Screen =
   | { t: "grn-scan"; key: string; title: string }
   | { t: "module"; key: string; title: string }
   | { t: "module-detail"; key: string; row: any; title: string }
+  | { t: "searched-record"; key: "products" | "members"; recordId: string; title: string }
   | { t: "stock-transfer-new"; key: string; row: any; title: string }
   | { t: "module-form"; key: string; mode: "new" | "edit"; row?: any }
   /* Delivery Order header edit (owner 2026-09-12 parity). Its own screen, not the
@@ -151,7 +153,7 @@ type Screen =
      desktop Racks & Bins page at the same URL is the edit surface. Rack
      CREATE stays on MobileModuleList's FORM_RACK, unchanged. */
   | { t: "racks" }
-  | { t: "service"; startNew?: boolean }
+  | { t: "service"; startNew?: boolean; caseId?: number }
   /* Conts: quotations and the other renovation sales documents; the address picks the screen inside it. */
   | { t: "renovation-docs" }
   | { t: "delivery-planning"; completedDoNumber?: string | null }
@@ -236,6 +238,12 @@ function initialScreenFor(route: MobileRoute): Screen {
       return { t: "so-detail", docNo: route.docNo };
     case "production-detail":
       return { t: "production-detail", id: route.id };
+    case "record-detail":
+      return { t: "module-detail", key: ROUTE_TO_CONFIG[route.list], row: { id: route.id }, title: route.label };
+    case "project":
+      return { t: "pms", projectId: route.projectId };
+    case "service-case":
+      return { t: "service", caseId: route.caseId };
     case "locked":
       return { t: "locked", label: route.label };
     case "desktop-only":
@@ -587,6 +595,7 @@ export function MobileApp() {
 
 function MobileAppInner() {
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const { user, can, pageAccess, logout } = useAuth();
   const notify = useNotify();
   const qc = useQueryClient();
@@ -632,6 +641,7 @@ function MobileAppInner() {
   const canOrders = allowed("/scm/sales-orders");
   const canService = allowed("/assr");
   const canCalendar = pageAccess("projects.calendar") !== "none";
+  const canOpenProject = allowed("/projects") && pageAccess("projects.list") !== "none";
   // Land on the first tab the user can actually open (falls back to Profile) so
   // no one starts on a locked screen.
   const firstTab: Tab = canOrders ? "orders" : canService ? "service" : canCalendar ? "calendar" : "profile";
@@ -660,11 +670,9 @@ function MobileAppInner() {
   const visibleDestinations = [...menuGroups.flatMap((g) => g.items), ...profileOrgItems];
   const allKnownDestinations = [...MOBILE_MENU_GROUPS.flatMap((g) => g.items), ...PROFILE_ORG_ITEMS];
 
-  /* URL → screen, ONCE at mount. The mobile shell has no router and does not
-     write to the URL as the user moves, so this is deliberately an initial
-     resolution and not a two-way sync: adding history syncing would change what
-     every already-working mobile screen does, which this fix must not. What it
-     buys is that a typed, bookmarked, notification or shared link either lands
+  /* URL → screen, at mount and whenever a link changes the path. The shell does
+     not write most of its own moves to the URL, so this is not a two-way sync.
+     What it buys is that a typed, bookmarked, notification or shared link either lands
      on the RIGHT screen or says so plainly — instead of silently rendering the
      Sales Orders list under, say, /scm/purchase-orders. */
   const routeNow = () => resolveMobileRoute(
@@ -707,13 +715,14 @@ function MobileAppInner() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [screen, setScreen] = useState<Screen>(() => screenFor(initialRoute));
   /* Conts only: inside Property OS the menu is Property OS's. It changes the address without reloading
-     (conts/embed.ts), so here, and only here, the address is followed after mount as well. */
+     (conts/embed.ts), so here, and only here, every address change is followed, not only a new path. */
   const followMenu = useRef<() => void>(() => {});
   followMenu.current = () => {
     const route = routeNow();
+    const target = screenFor(route);
     setMenuOpen(false);
-    setTab(tabFor(route));
-    setScreen(screenFor(route));
+    if (CONTS_EMBEDDED || (target.t === "tab" && route.t !== "home")) setTab(tabFor(route));
+    setScreen(target);
   };
   useEffect(() => {
     if (!CONTS_EMBEDDED) return;
@@ -721,16 +730,22 @@ function MobileAppInner() {
     window.addEventListener("popstate", follow);
     return () => window.removeEventListener("popstate", follow);
   }, []);
+  const followedPathname = useRef(pathname);
+  useEffect(() => {
+    if (CONTS_EMBEDDED || followedPathname.current === pathname) return;
+    followedPathname.current = pathname;
+    followMenu.current();
+  }, [pathname]);
   /* The crash-reset key for the overlay boundaries. Mobile navigation lives in
      `screen`, never in the URL, so the desktop shell's pathname key is useless
      here — serialise the state itself, which is a small discriminated union. */
   const screenKey = JSON.stringify(screen);
-  // Conts: "back" returns to the screen Property OS's menu is on, not to this app's own first tab.
-  const back = () => setScreen(CONTS_EMBEDDED ? screenFor(routeNow()) : { t: "tab" });
   const leaveUrlDeadEnd = () => {
     navigate("/", { replace: true });
     setScreen({ t: "tab" });
   };
+  // Conts: "back" returns to the screen Property OS's menu is on, not to this app's own first tab.
+  const back = () => (CONTS_EMBEDDED ? setScreen(screenFor(routeNow())) : leaveUrlDeadEnd());
 
   /* Relationship-Map node navigation (MobileRelationshipMap, opened from the
      SO / module detail screens). `can` runs the SAME fail-closed `allowed()`
@@ -759,6 +774,17 @@ function MobileAppInner() {
   // nonce lets a repeat jump to the SAME month re-fire the calendar's effects.
   const [calJump, setCalJump] = useState<{ year: number; month: number; projectId: number; nonce: number } | null>(null);
 
+  const canOpenSearchHit = (nav: SearchNav): boolean => {
+    switch (nav.kind) {
+      case "sales_order": return canOrders;
+      case "project": return canOpenProject || (canCalendar && !!nav.date);
+      case "assr_case": return canService;
+      case "module": return flowNav.can(nav);
+      case "product": return allowed("/scm/products");
+      case "user": return allowed("/team?tab=directory");
+    }
+  };
+
   // Route a typed search hit onto the right mobile screen.
   const onSearchNavigate = (nav: SearchNav) => {
     switch (nav.kind) {
@@ -769,7 +795,7 @@ function MobileAppInner() {
         // undated one falls back to opening the project in PMS.
         const iso = (nav.date ?? "").slice(0, 10);
         const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
-        if (m) {
+        if (m && canCalendar) {
           setCalJump({ year: Number(m[1]), month: Number(m[2]) - 1, projectId: nav.projectId, nonce: Date.now() });
           setTab("calendar");
           return setScreen({ t: "tab" });
@@ -777,15 +803,13 @@ function MobileAppInner() {
         return setScreen({ t: "pms", projectId: nav.projectId });
       }
       case "assr_case":
-        return setScreen({ t: "service" });
+        return setScreen({ t: "service", caseId: Number(nav.id) });
+      case "module":
+        return flowNav.open(nav);
       case "product":
-        return MODULE_CONFIGS["products"]
-          ? setScreen({ t: "module", key: "products", title: "Products & Maintenance" })
-          : setScreen({ t: "tab" });
+        return setScreen({ t: "searched-record", key: "products", recordId: nav.id, title: "Products & Maintenance" });
       case "user":
-        return MODULE_CONFIGS["members"]
-          ? setScreen({ t: "module", key: "members", title: "Members" })
-          : setScreen({ t: "tab" });
+        return setScreen({ t: "searched-record", key: "members", recordId: nav.id, title: "Members" });
     }
   };
 
@@ -820,6 +844,12 @@ function MobileAppInner() {
   const openRoute = (to: string, label: string) => {
     setMenuOpen(false);
     const target = destinationScreen(to, label);
+    if (target.t === "renovation-docs") {
+      navigate(to);
+    } else if (!CONTS_EMBEDDED && pathname !== "/") {
+      followedPathname.current = "/";
+      navigate("/", { replace: true });
+    }
     // The Orders destination is a bottom TAB, not an overlay screen.
     if (target.t === "orders-tab") { setTab("orders"); setScreen({ t: "tab" }); return; }
     setScreen(target);
@@ -846,7 +876,7 @@ function MobileAppInner() {
   // components, so the chosen element is returned under a single crash+Suspense
   // boundary (full-screen fallback — an overlay owns the whole viewport anyway).
   let overlay: ReactNode = null;
-  if (screen.t === "search") overlay = <MobileSearch onBack={back} onNavigate={onSearchNavigate} />;
+  if (screen.t === "search") overlay = <MobileSearch onBack={back} canOpen={canOpenSearchHit} onNavigate={onSearchNavigate} />;
   else if (screen.t === "so-detail") overlay = <MobileSODetail docNo={screen.docNo} onBack={back} onEdit={(d) => setScreen({ t: "new-so", mode: "edit", docNo: d })} onAddLine={(d) => setScreen({ t: "new-so", mode: "edit", docNo: d, addLine: true })} flowNav={flowNav} onConvert={(convertFrom) => setScreen({ t: "new-so", mode: "new", convertFrom })} />;
   else if (screen.t === "production-detail") overlay = <MobileProductionOrder id={screen.id} onBack={back} />;
   else if (screen.t === "draft-delivery") overlay = <MobileDraftDelivery onBack={back} />;
@@ -1011,7 +1041,6 @@ function MobileAppInner() {
     overlay = <MobileStockTransferNew onBack={backToCard} onCreated={backToCard} />;
   }
   else if (screen.t === "module-detail") {
-    const doNo = screen.key === "delivery-orders-mfg" ? (screen.row?.do_number ?? screen.row?.doNumber) : null;
     /* POD records a delivery's arrival (signature + photo; it does NOT move
        stock — the OUT fired at LOADED). Office operators reach it via the same
        canOperateDeliveryOrders helper as the other DO controls; a DRIVER reaches
@@ -1020,7 +1049,7 @@ function MobileAppInner() {
        SERVER enforces a driver may complete only their OWN dispatched job, so
        this only decides whether the entry SHOWS. */
     const canPod =
-      !!doNo &&
+      screen.key === "delivery-orders-mfg" &&
       (canOperateDeliveryOrders(user, can, pageAccess) || canDriverCompleteDelivery(user));
     overlay = <MobileModuleDetail moduleKey={screen.key} row={screen.row} title={screen.title}
       onBack={() => setScreen({ t: "module", key: screen.key, title: screen.title })}
@@ -1029,9 +1058,18 @@ function MobileAppInner() {
         : canOperateDeliveryOrders(user, can, pageAccess) && screen.row?.id
           ? () => setScreen({ t: "do-edit", key: screen.key, row: screen.row, title: screen.title })
           : undefined}
-      onPOD={canPod ? () => setScreen({ t: "pod", docNo: String(doNo) }) : undefined}
+      onPOD={canPod ? (deliveryOrderNo) => setScreen({ t: "pod", docNo: deliveryOrderNo }) : undefined}
       flowNav={flowNav}
       onOpenPoAmendment={(amendment) => setScreen({ t: "po-amendment-detail", id: amendment.id })} />;
+  }
+  else if (screen.t === "searched-record") {
+    const backToList = () => setScreen({ t: "module", key: screen.key, title: screen.title });
+    overlay = <MobileSearchedRecord moduleKey={screen.key} recordId={screen.recordId} title={screen.title} onBack={backToList}>
+      {(row) => <MobileModuleDetail moduleKey={screen.key} row={row} title={screen.title} onBack={backToList}
+        onEdit={() => setScreen({ t: "module-form", key: screen.key, mode: "edit", row })}
+        flowNav={flowNav}
+        onOpenPoAmendment={(amendment) => setScreen({ t: "po-amendment-detail", id: amendment.id })} />}
+    </MobileSearchedRecord>;
   }
   else if (screen.t === "module-form") {
     const cfg = MODULE_CONFIGS[screen.key];
@@ -1066,14 +1104,14 @@ function MobileAppInner() {
   }
   else if (screen.t === "mileage-capture") overlay = <MobileMileageCapture onBack={back} />;
   else if (screen.t === "renovation-docs") overlay = <MobileRenovationDocs onBack={back} />;
-  else if (screen.t === "service") overlay = <MobileServiceCase onBack={back} startNew={screen.startNew} />;
+  else if (screen.t === "service") overlay = <MobileServiceCase key={screen.caseId ?? "list"} onBack={back} startNew={screen.startNew} initialCaseId={screen.caseId} />;
   else if (screen.t === "delivery-planning") overlay = <MobileDeliveryPlanning onBack={back} completedDoNumber={screen.completedDoNumber ?? null} onOpen={(doc) => setScreen({ t: "so-detail", docNo: doc })} onPod={(doNumber) => setScreen({ t: "pod", docNo: doNumber, from: "delivery-planning" })} />;
-  else if (screen.t === "pms") overlay = <MobileProjectsEntry onBack={back} initialProjectId={screen.projectId} initialView={screen.view} exhibition={() => <MobilePMS onBack={back} initialProjectId={screen.projectId} />} />;
+  else if (screen.t === "pms") overlay = <MobileProjectsEntry key={screen.projectId ?? "list"} onBack={back} initialProjectId={screen.projectId} initialView={screen.view} exhibition={() => <MobilePMS onBack={back} initialProjectId={screen.projectId} />} />;
   else if (screen.t === "mail") overlay = <MobileMailCenter onBack={back} />;
   else if (screen.t === "roles") overlay = can("roles.read") ? <MobileRoles onBack={back} /> : <TabLocked title="Roles" />;
   else if (screen.t === "titles") overlay = can("users.read") ? <MobileTitles onBack={back} /> : <TabLocked title="Titles" />;
   else if (screen.t === "announcements") overlay = <MobileAnnouncements onBack={back} />;
-  else if (screen.t === "inbox") overlay = <MobileInbox onBack={back} onOpen={(n) => { const doc = (n as { doc_no?: string }).doc_no; if (doc) setScreen({ t: "so-detail", docNo: doc }); }} />;
+  else if (screen.t === "inbox") overlay = <MobileInbox onBack={back} onOpen={canOpenProject ? (notification) => setScreen({ t: "pms", projectId: notification.project_id }) : undefined} />;
   else if (screen.t === "locked") overlay = <UrlLocked label={screen.label} onHome={leaveUrlDeadEnd} />;
   else if (screen.t === "desktop-only") overlay = <DesktopOnly path={screen.path} onHome={leaveUrlDeadEnd} />;
   else if (screen.t === "not-found") overlay = <MobileNotFound path={screen.path} onHome={leaveUrlDeadEnd} />;

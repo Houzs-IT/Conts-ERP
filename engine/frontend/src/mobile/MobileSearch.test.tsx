@@ -4,10 +4,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 /* MobileSearch — the phone's global search palette.
  *
  * The rule these tests pin: EVERY hit the server returns is accounted for on
- * screen. The phone lists only the five record types it has a screen for
- * (TYPE_ORDER); the five SCM documents — purchase order, GRN, delivery order,
- * sales invoice, purchase invoice — are desktop-only and used to be dropped
- * silently. Dropped silently is the defect: the "No matches" line is gated on
+ * screen. The five SCM documents (purchase order, GRN, delivery order, sales
+ * invoice, purchase invoice) used to be dropped silently.
+ * Dropped silently is the defect: the "No matches" line is gated on
  * the RAW hit count, so a search for a DO number returned hits, suppressed the
  * empty state, filtered every hit out, and rendered a BLANK screen. */
 
@@ -37,7 +36,7 @@ vi.mock("../lib/globalSearch", () => ({
   useGlobalSearchResults: () => searchResult.current,
 }));
 
-import { MobileSearch } from "./MobileSearch";
+import { MobileSearch, type SearchNav } from "./MobileSearch";
 
 afterEach(cleanup);
 
@@ -45,9 +44,11 @@ function hit(type: string, id: string, title: string): Hit {
   return { type, id, title, subtitle: "Acme Sdn Bhd", date: "2026-08-14" };
 }
 
-function show(hits: Hit[], term = "DO-2607") {
+function show(hits: Hit[], term = "DO-2607", canOpen = true) {
+  const onNavigate = vi.fn<(nav: SearchNav) => void>();
   searchResult.current = { term, hits, loading: false, error: null, degradedNotice: null };
-  render(<MobileSearch onBack={() => {}} onNavigate={() => {}} />);
+  render(<MobileSearch onBack={() => {}} canOpen={() => canOpen} onNavigate={onNavigate} />);
+  return onNavigate;
 }
 
 /* HighlightedText wraps the matched keyword in its own <mark>, so a doc number
@@ -58,26 +59,17 @@ function title(docNo: string): HTMLElement {
     return el.textContent === docNo;
   });
 }
-function queryTitle(docNo: string): HTMLElement | null {
-  return screen.queryByText((_t, el) => {
-    if (!el || el.tagName !== "SPAN") return false;
-    return el.textContent === docNo;
-  });
-}
 
 describe("MobileSearch accounts for every hit", () => {
-  it("renders SCM documents the phone cannot open instead of dropping them", () => {
+  it("shows documents this position may not open, says so, and offers no tap", () => {
     show([
-      hit("delivery_order", "DO-2607-005", "DO-2607-005"),
-      hit("grn", "GRN-2607-001", "GRN-2607-001"),
-    ]);
+      hit("delivery_order", "do-uuid", "DO-2607-005"),
+      hit("grn", "grn-uuid", "GRN-2607-001"),
+    ], "DO-2607", false);
 
-    // The information must reach the screen: the operator searched a DO number
-    // and it exists.
-    expect(title("DO-2607-005")).toBeTruthy();
-    expect(title("GRN-2607-001")).toBeTruthy();
-    // And it must say why it cannot be opened here, rather than look broken.
-    expect(screen.getAllByText(/desktop/i).length).toBeGreaterThan(0);
+    expect(title("DO-2607-005").closest("button")).toBeNull();
+    expect(title("GRN-2607-001").closest("button")).toBeNull();
+    expect(screen.getAllByText("Your position can't open this")).toHaveLength(2);
   });
 
   it("never renders an empty screen when the server returned hits", () => {
@@ -89,20 +81,16 @@ describe("MobileSearch accounts for every hit", () => {
     expect(body.trim().length).toBeGreaterThan(0);
   });
 
-  it("does not offer a dead tap: an SCM hit is not a button", () => {
-    const onNavigate = vi.fn();
-    searchResult.current = {
-      term: "DO-2607",
-      hits: [hit("delivery_order", "DO-2607-005", "DO-2607-005")],
-      loading: false,
-      error: null,
-      degradedNotice: null,
-    };
-    render(<MobileSearch onBack={() => {}} onNavigate={onNavigate} />);
-
-    expect(queryTitle("DO-2607-005")).toBeTruthy();
-    expect(queryTitle("DO-2607-005")!.closest("button")).toBeNull();
-    expect(onNavigate).not.toHaveBeenCalled();
+  it.each([
+    ["purchase_order", "mfg-purchase-orders"],
+    ["grn", "grns"],
+    ["delivery_order", "delivery-orders-mfg"],
+    ["sales_invoice", "sales-invoices"],
+    ["purchase_invoice", "purchase-invoices"],
+  ])("opens a %s hit in its own detail screen", (type, moduleKey) => {
+    const onNavigate = show([hit(type, "record-uuid", "DOC-1")]);
+    title("DOC-1").closest("button")?.click();
+    expect(onNavigate).toHaveBeenCalledWith({ kind: "module", moduleKey, id: "record-uuid" });
   });
 
   it("still shows the honest empty state when there are genuinely no hits", () => {
@@ -110,19 +98,9 @@ describe("MobileSearch accounts for every hit", () => {
     expect(screen.getByText(/No matches for "zzzz"/)).toBeTruthy();
   });
 
-  it("keeps routing the five types the phone does own", () => {
-    const onNavigate = vi.fn();
-    searchResult.current = {
-      term: "SO-2608",
-      hits: [hit("sales_order", "SO-2608-001", "SO-2608-001")],
-      loading: false,
-      error: null,
-      degradedNotice: null,
-    };
-    render(<MobileSearch onBack={() => {}} onNavigate={onNavigate} />);
-    const card = title("SO-2608-001").closest("button");
-    expect(card).toBeTruthy();
-    card!.click();
+  it("keeps routing sales orders by document number", () => {
+    const onNavigate = show([hit("sales_order", "SO-2608-001", "SO-2608-001")], "SO-2608");
+    title("SO-2608-001").closest("button")?.click();
     expect(onNavigate).toHaveBeenCalledWith({ kind: "sales_order", docNo: "SO-2608-001" });
   });
 });
