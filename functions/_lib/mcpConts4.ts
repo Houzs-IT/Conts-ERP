@@ -9,7 +9,7 @@
  *
  * Pure, so it is unit-tested (src/lib/mcpConts4.test.mjs).
  */
-import { rm, pctChange, prevMonth, monthEnd, validRange, kpiFigures } from './mcpQuick';
+import { rm, pctChange, prevMonth, monthEnd, validRange, kpiFigures, kpiChange, RUNNING_NOTE } from './mcpQuick';
 import { addDays, daysBetween, rowsOf } from './mcpMore';
 
 type Obj = Record<string, unknown>;
@@ -31,6 +31,8 @@ export type PeriodName = typeof PERIODS[number];
 export interface Period {
   period: PeriodName; label: string; from: string; to: string; days: number; inProgress: boolean;
   previous: { label: string; from: string; to: string };
+  /** While the period runs: the same number of days of the one before, for records that carry their own date. */
+  previousToDate?: { label: string; from: string; to: string };
   /** Set when the period is one calendar month / quarter / year (the endpoints that take those). */
   month?: string; quarter?: string; year?: string;
   prevMonth?: string; prevQuarter?: string; prevYear?: string;
@@ -44,7 +46,10 @@ const quarterRange = (y: number, q: number) => ({ from: `${y}-${String(q * 3 - 2
 const prevQ = (y: number, q: number) => (q === 1 ? { y: y - 1, q: 4 } : { y, q: q - 1 });
 
 function build(p: Omit<Period, 'days' | 'inProgress'>, today: string): Period {
-  return { ...p, days: daysBetween(p.from, p.to) + 1, inProgress: p.from <= today && today <= p.to };
+  const inProgress = p.from <= today && today <= p.to;
+  const same = inProgress ? addDays(p.previous.from, daysBetween(p.from, today)) : '';
+  const to = same < p.previous.to ? same : p.previous.to;
+  return { ...p, days: daysBetween(p.from, p.to) + 1, inProgress, ...(inProgress ? { previousToDate: { label: `${p.previous.from} to ${to}`, from: p.previous.from, to } } : {}) };
 }
 
 function monthPeriod(ym: string, today: string, name: PeriodName): Period {
@@ -103,7 +108,9 @@ export function portfolioPeriods(p: Period): { cur: string; prev: string } | nul
   return null;
 }
 
-const periodOut = (p: Period) => ({ period: p.period, label: p.label, from: p.from, to: p.to, ...(p.inProgress ? { inProgress: true } : {}), comparedWith: p.previous });
+const periodOut = (p: Period) => ({ period: p.period, label: p.label, from: p.from, to: p.to, ...(p.inProgress ? { inProgress: true } : {}), comparedWith: p.previous, ...(p.inProgress ? { comparisonNote: RUNNING_NOTE } : {}) });
+/** The same, for figures taken from records with their own date: compared with the same days of the period before. */
+const periodToDateOut = (p: Period) => ({ ...periodOut({ ...p, inProgress: false, previous: p.previousToDate ?? p.previous }), ...(p.inProgress ? { inProgress: true, comparisonNote: 'This period is not finished: it is compared with the same number of days of the period before.' } : {}) });
 
 /* ---------- unit_overview: /api/search?kind=unit + /api/units/detail + /api/lettings?unitId + /api/reservations?todo=unpaid ---------- */
 
@@ -221,8 +228,8 @@ export function summariseRevenue(p: Period, cur: unknown, prev: unknown, kpis: u
   const change: Obj = {};
   if (b) {
     change.occupancyPoints = Math.round((t.occupancyPct - b.occupancyPct) * 10) / 10;
-    change.nightsPct = pctChange(t.nights, b.nights);
-    if (money) for (const k of ['revenueRm', 'adrRm', 'revparRm'] as const) change[k.replace(/Rm$/, 'Pct')] = pctChange(num((t as Obj)[k]), num((b as Obj)[k]));
+    if (!p.inProgress) change.nightsPct = pctChange(t.nights, b.nights);
+    if (money) for (const k of p.inProgress ? (['adrRm', 'revparRm'] as const) : (['revenueRm', 'adrRm', 'revparRm'] as const)) change[k.replace(/Rm$/, 'Pct')] = pctChange(num((t as Obj)[k]), num((b as Obj)[k]));
   }
   const dash = kpis ? kpiFigures(kpis) : null;
   return {
@@ -359,7 +366,7 @@ export function summariseChannelMix(p: Period, per: { channel: string; reply: un
       channel: MIX_CHANNELS[r.channel] ?? r.channel, bookings: r.bookings, bookingsSharePct: pct(r.bookings, allBookings), nights: r.nights,
       avgLengthOfStayNights: r.bookings ? Math.round((r.nights / r.bookings) * 10) / 10 : 0,
       ...(money ? { guestTotalRm: rm(r.gross), guestTotalSharePct: pct(r.gross, allGross), adrRm: r.nights ? rm(r.gross / r.nights) : 0 } : {}),
-      ...(prev ? { previousBookings: before.get(r.channel) ?? 0, bookingsChangePct: pctChange(r.bookings, before.get(r.channel) ?? 0) } : {}),
+      ...(prev ? { previousBookings: before.get(r.channel) ?? 0, ...(p.inProgress ? {} : { bookingsChangePct: pctChange(r.bookings, before.get(r.channel) ?? 0) }) } : {}),
     })),
     ...(dashChannels ? { dashboardIncomeByChannel: arr(obj(dashChannels).channels).map(c => ({ channel: str(c.label ?? c.key), sharePct: num(c.share), incomeRm: rm(c.revenue) })) } : {}),
   };
@@ -412,7 +419,7 @@ export function summariseReviews(p: Period, origin: string, inPeriod: unknown, p
   const prevRows = prev ? rowsOf(prev) : [];
   const bad = rows.filter(x => num(x.rating) <= badMax);
   return {
-    ...periodOut(p),
+    ...periodToDateOut(p),
     note: `Guest reviews dated in the period, all channels, ratings out of 5 (Booking.com's 10-point score halved). Bad = ${badMax} stars or fewer.${rows.length < total ? ` Averages are over the newest ${rows.length} of ${total}.` : ''}`,
     reviews: total,
     averageRating: avg(rows),
@@ -537,9 +544,7 @@ export function summariseContsReport(p: Period, i: ContsReportInput) {
   };
   if (i.kpis) {
     const now = kpiFigures(i.kpis), before = i.prevKpis ? kpiFigures(i.prevKpis) : null;
-    const change: Obj = {};
-    if (before) for (const [k, v] of Object.entries(now)) if (k in before && k !== 'activeUnits') change[k] = k === 'occupancyPct' ? Math.round((v - before[k]) * 10) / 10 : pctChange(v, before[k]);
-    out.headline = { thisPeriod: now, previous: before, change: before ? change : null };
+    out.headline = { thisPeriod: now, previous: before, change: before ? kpiChange(now, before, p.inProgress) : null };
   }
   if (i.perf) {
     const r = summariseRevenue(p, i.perf, i.prevPerf ?? null, null);
@@ -561,11 +566,11 @@ export function summariseContsReport(p: Period, i: ContsReportInput) {
     out.ownerStatements = { statements: num(s.total), guestTotalRm: rm(t.gross), operatorShareRm: rm(t.fee), expensesRm: rm(t.expenses), netPayoutToOwnersRm: rm(t.net) };
   } else if (i.statementsAll) {
     const now = statementMonths(i.statementsAll, p.from, p.to), before = statementMonths(i.statementsAll, p.previous.from, p.previous.to);
-    out.ownerStatements = { ...now, previous: before, netPayoutChangePct: pctChange(now.netPayoutToOwnersRm, before.netPayoutToOwnersRm) };
+    out.ownerStatements = { ...now, previous: before, ...(p.inProgress ? {} : { netPayoutChangePct: pctChange(now.netPayoutToOwnersRm, before.netPayoutToOwnersRm) }) };
   }
   if (i.reservations) {
     const now = resTotals(i.reservations), before = i.prevReservations ? resTotals(i.prevReservations) : null;
-    out.reservations = { ...now, ...(before ? { previous: before, reservationsChangePct: pctChange(now.reservations, before.reservations), nightsChangePct: pctChange(now.nights, before.nights) } : {}) };
+    out.reservations = { ...now, ...(before ? { previous: before, ...(p.inProgress && p.year ? { comparedWith: 'the same days of last year' } : {}), ...(p.inProgress && !p.year ? {} : { reservationsChangePct: pctChange(now.reservations, before.reservations), nightsChangePct: pctChange(now.nights, before.nights) }) } : {}) };
   }
   return out;
 }
@@ -581,13 +586,14 @@ export function summariseDreamCrafterReport(p: Period, origin: string, sales: un
     for (const r of xs) per.set(str(r[who]) || 'Unknown', (per.get(str(r[who]) || 'Unknown') ?? 0) + num(r.totalSen));
     return { invoices: xs.length, totalRm: rm(xs.reduce((s, r) => s + num(r.totalSen), 0)), paidRm: rm(xs.reduce((s, r) => s + num(r.paidSen), 0)), stillOpenRm: rm(xs.reduce((s, r) => s + num(r.outstandingSen), 0)), top: [...per.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([name, sen]) => ({ name, totalRm: rm(sen) })) };
   };
-  const out: Obj = { company: COMPANIES.dream_crafter, ...periodOut(p), note: 'Dream Crafter invoices dated in the period (cancelled left out), against the period before. Money in RM.' };
+  const then = p.previousToDate ?? p.previous;
+  const out: Obj = { company: COMPANIES.dream_crafter, ...periodToDateOut(p), note: 'Dream Crafter invoices dated in the period (cancelled left out), against the period before. Money in RM.' };
   if (sales) {
-    const rows = rowsOf(sales), now = fig(rows, p.from, p.to, 'customerName'), before = fig(rows, p.previous.from, p.previous.to, 'customerName');
+    const rows = rowsOf(sales), now = fig(rows, p.from, p.to, 'customerName'), before = fig(rows, then.from, then.to, 'customerName');
     out.sales = { ...now, previous: { invoices: before.invoices, totalRm: before.totalRm }, changePct: pctChange(now.totalRm, before.totalRm), link: `${origin}/sales/invoices` };
   }
   if (purchases) {
-    const rows = rowsOf(purchases), now = fig(rows, p.from, p.to, 'supplierName'), before = fig(rows, p.previous.from, p.previous.to, 'supplierName');
+    const rows = rowsOf(purchases), now = fig(rows, p.from, p.to, 'supplierName'), before = fig(rows, then.from, then.to, 'supplierName');
     out.purchases = { ...now, previous: { invoices: before.invoices, totalRm: before.totalRm }, changePct: pctChange(now.totalRm, before.totalRm), link: `${origin}/procurement/purchase-invoices` };
   }
   if (sales && purchases) out.grossDifferenceRm = Math.round((num(obj(out.sales).totalRm) - num(obj(out.purchases).totalRm)) * 100) / 100;

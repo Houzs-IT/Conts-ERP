@@ -60,6 +60,20 @@ export function validRange(from: unknown, to: unknown): { from: string; to: stri
 
 /* ---------- business_summary: /api/dashboard/kpis (month and the one before) + /api/dashboard/channels ---------- */
 
+/** Rates that can be compared while a period is still running. Everything else is a total, which only grows: against a
+ *  finished period its % change reads as a fall that did not happen (drill, 25 Dec 2026), so none is given. */
+const RATES = new Set(['occupancyPct', 'adrRm', 'revparRm']);
+export const RUNNING_NOTE = 'This period is not finished and the one before it is complete, so totals carry no % change. Do not work one out from the two totals.';
+/** Each figure against the period before: occupancy in points, money in percent; rates only while the period runs. */
+export function kpiChange(now: Record<string, number>, before: Record<string, number>, running: boolean): Record<string, number | null> {
+  const change: Record<string, number | null> = {};
+  for (const [k, v] of Object.entries(now)) {
+    if (!(k in before) || k === 'activeUnits' || (running && !RATES.has(k))) continue;
+    change[k] = k === 'occupancyPct' ? Math.round((v - before[k]) * 10) / 10 : pctChange(v, before[k]);
+  }
+  return change;
+}
+
 const KPI_NAMES: Record<string, string> = {
   accommodation_revenue: 'reservationIncomeRm', income_per_unit: 'incomePerUnitRm', adr: 'adrRm', revpar: 'revparRm', net_owner_payout: 'ownerPayoutEstimateRm',
 };
@@ -85,9 +99,8 @@ export function kpiFigures(kpisReply: unknown): Record<string, number> {
 export function summariseBusiness(month: string, today: string, cur: unknown, prev: unknown, channels: unknown) {
   const now = kpiFigures(cur);
   const before = prev ? kpiFigures(prev) : null;
-  const change: Record<string, number | null> = {};
-  if (before) for (const [k, v] of Object.entries(now)) if (k in before && k !== 'activeUnits') change[k] = k === 'occupancyPct' ? Math.round((v - before[k]) * 10) / 10 : pctChange(v, before[k]);
   const inProgress = month === today.slice(0, 7);
+  const change = before ? kpiChange(now, before, inProgress) : {};
   const money = 'reservationIncomeRm' in now;
   // Live test, 14 Dec 2026: the owners' payout read as more than double the income. They are on different bases: the
   // income is the month to date over rental units without rent to rent; the payout is the statement engine's whole
@@ -110,6 +123,7 @@ export function summariseBusiness(month: string, today: string, cur: unknown, pr
     previousMonth: before ? { month: prevMonth(month), ...before } : null,
     // Occupancy change in percentage points; money changes in percent.
     change: before ? change : null,
+    ...(before && inProgress ? { comparisonNote: RUNNING_NOTE } : {}),
     byChannel: arr(obj(channels).channels).map(c => ({ channel: String(c.label ?? c.key ?? ''), sharePct: num(c.share), incomeRm: rm(c.revenue) })),
   };
 }
