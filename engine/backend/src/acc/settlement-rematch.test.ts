@@ -1,15 +1,3 @@
-// Deciding a merchant's open report lines again (acc/settlement-rematch).
-// Owner 2026-10-21: 「全部做，Pinelabs=AEON，Public=PBB」 — the reports already
-// uploaded are matched again under the new names (已经上传的报告也重新对一次).
-//
-// What is pinned:
-//   • an open line whose sale was keyed under the merchant's other name is now
-//     matched, with its link written;
-//   • a stored link to the wrong payment is released and the right one taken
-//     (PBB 16/09 RM 4,000, ref 213017: RM 3,500 keyed PBB vs RM 4,000 keyed Public);
-//   • confirmed and set-aside lines are never touched;
-//   • a payment one report takes is gone for the next;
-//   • a second run changes nothing.
 import { describe, expect, it } from 'vitest';
 import { fakeSb, type Row } from '../scm/lib/fake-postgrest';
 import { rematchOpenLines } from './settlement-rematch';
@@ -69,11 +57,9 @@ describe('matching a merchant\'s open lines again', () => {
     expect(r).toEqual({ ok: true, acquirerCode: 'AEON', reports: 2, lines: 2, matched: 1, newlyMatched: 1, released: 0, failed: [] });
     expect(rowOf(sb, 11)).toMatchObject({ bucket: 'MATCHED', match_reason: 'ref', notes: 'Reference 090666 matches SO-A' });
     expect(linksOf(sb, 11)).toEqual(['pA']);
-    /* Confirmed: the ledger's. Set aside: a person's decision. */
     expect(rowOf(sb, 12)).toMatchObject({ bucket: 'MATCHED', confirmed_at: '2026-10-21T03:55:00Z' });
     expect(linksOf(sb, 12)).toEqual(['pC']);
     expect(rowOf(sb, 13).bucket).toBe('IGNORED');
-    /* pA was taken by the first report, so the second only offers what is left. */
     expect(rowOf(sb, 21).bucket).toBe('NEEDS_CONFIRM');
     expect(linksOf(sb, 21)).toEqual([]);
   });
@@ -103,7 +89,6 @@ describe('matching a merchant\'s open lines again', () => {
     const before = JSON.stringify([sb.tables.acc_settlement_rows, sb.tables.acc_settlement_matches]);
     expect(await rematchOpenLines(sb, 1, 'AEON')).toMatchObject({ ok: true, newlyMatched: 0, released: 0, matched: 1 });
     expect(await rematchOpenLines(sb, 1, 'PBB')).toMatchObject({ ok: true, newlyMatched: 0, released: 0, matched: 1 });
-    /* Same answers, same links; only the update stamps could differ, and none were written. */
     expect(JSON.stringify([sb.tables.acc_settlement_rows, sb.tables.acc_settlement_matches])).toBe(before);
   });
 

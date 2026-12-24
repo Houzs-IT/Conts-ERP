@@ -1,6 +1,3 @@
-/* E-invoice settings and outbox routes (plan 2026-10-30-renovation-einvoice-ready.md Task 6). Pinned: reading is for
-   whoever has the Ledger (the router's guard); saving needs the post key; SST stays refused; the outbox lists rows with
-   counts by status; "Re-check all" prepares the open rows again. */
 import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
 import { fakeSb, type Row } from '../scm/lib/fake-postgrest';

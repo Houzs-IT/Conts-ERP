@@ -1,11 +1,3 @@
-// E-invoice settings and outbox (plan 2026-10-30-renovation-einvoice-ready.md Task 6). Mounted under /accounting, so
-// the Ledger guard stands in front; saving and "Re-check all" need the post key, as the ledger settings do.
-//   GET  /accounting/einvoice/settings          the settings, what the seller still lacks, the tax types
-//   PUT  /accounting/einvoice/settings          save (400 invalid_setting with the field and message)
-//   GET  /accounting/einvoice/outbox?status=    the rows, newest first, with counts by status
-//   GET  /accounting/einvoice/outbox/:id        one row with its payload
-//   POST /accounting/einvoice/outbox/refresh    prepare again the rows the last settings save left stale, a batch at a time
-// Nothing here sends anything to LHDN.
 import { hasHouzsPerm } from '../scm/lib/houzs-perms';
 import { requireActiveCompanyId } from '../scm/lib/companyScope';
 import { paginateAll } from '../scm/lib/paginate-all';
@@ -17,7 +9,6 @@ type Ctx = any;
 const NO_PERM = { error: "You don't have permission to change the e-invoice settings." };
 const canWrite = (c: Ctx) => hasHouzsPerm(c, 'scm.payment_voucher.post');
 const STATUSES: OutboxStatus[] = ['NOT_READY', 'READY', 'SUBMITTED', 'VALID', 'REJECTED', 'CANCELLED'];
-/** Rows one request prepares again: each is several reads and writes, and a request has a ceiling. */
 const BATCH = 50;
 
 const view = (s: EInvoiceSettings) => ({ ...s, sellerMissing: sellerMissing(s), taxTypes: TAX_TYPES });
@@ -34,13 +25,11 @@ export const einvoiceSettingsGet = async (c: Ctx): Promise<Response> => {
 
 const SELLER_KEYS: Array<keyof EInvoiceSeller> = ['tin', 'brn', 'sstNo', 'msicCode', 'activityDesc', 'address1', 'address2', 'city', 'postcode', 'stateCode', 'phone', 'email'];
 
-/** The body as settings, or null when it is not shaped like them. */
 function settingsOf(b: any): EInvoiceSettings | null {
   if (!b || typeof b !== 'object') return null;
   const str = (v: unknown) => (typeof v === 'string' ? v.trim() : null);
   if (typeof b.active !== 'boolean' || typeof b.sstEnabled !== 'boolean') return null;
   const classificationCode = str(b.classificationCode); const taxType = str(b.taxType); const tpl = str(b.renoDescriptionTemplate);
-  /* An older screen sends no The Conts wording: it keeps the built-in one. */
   const tplConts = str(b.renoDescriptionTemplateConts ?? DEFAULT_RENO_DESCRIPTION_CONTS);
   if (classificationCode == null || taxType == null || tpl == null || tplConts == null || !b.seller || typeof b.seller !== 'object') return null;
   const seller = {} as EInvoiceSeller;
@@ -67,8 +56,6 @@ export const einvoiceSettingsPut = async (c: Ctx): Promise<Response> => {
   if (!saved.ok) {
     return saved.field ? c.json({ error: 'invalid_setting', field: saved.field, message: saved.message }, 400) : c.json({ error: 'save_failed', reason: saved.message }, 500);
   }
-  /* The seller's details and the codes are in every payload: the waiting rows are prepared again, a batch now and
-     the rest by "Re-check all". A failure here never turns the save into an error. */
   let recheckRemaining: number | null = null;
   try { recheckRemaining = (await refreshStale(sb, co.companyId, BATCH)).remaining; } catch (err) {
     /* eslint-disable-next-line no-console */

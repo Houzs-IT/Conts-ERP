@@ -1,15 +1,3 @@
-// What this file pins — a DuitNow QR line on a merchant report (owner
-// 2026-11-09: 这个hlbb merchant 的0000PP 是qr direct 去bank 的，不算卡机的):
-//   • its sale is the ONLINE payment the till keyed for it, never card money —
-//     offered by the loader, found by "Find the sale", and the only kind its
-//     confirm accepts;
-//   • linking it books NOTHING: no fee, no move between clearing accounts, no
-//     bank stamped on the payment — the sale already put the money in the bank;
-//   • a card line still takes card money only;
-//   • taking the link back releases the payment and reverses nothing;
-//   • the report owes nothing through the acquirer's clearing account, so the
-//     bank's QR credit can never be booked against it as a card payout.
-
 import { describe, it, expect } from 'vitest';
 import { fakeSb, type Row } from '../scm/lib/fake-postgrest';
 import {
@@ -28,8 +16,6 @@ const HLB: Row = {
   date_tolerance_days: 7, column_map: null, is_active: true,
 };
 
-/* 2990's 00005992284_20261101.CSV: 31/10 RM 3,240 and 01/11 RM 100, both QR —
-   and, for the mixing case, a card line of another report. */
 const QR_ROW: Row = {
   id: 857, batch_id: 389, company_id: 2, acquirer_code: 'HLB', line_no: 23,
   txn_date: '2026-10-31', ref: null, gross_sen: 324000, fee_sen: 0, net_sen: 324000,
@@ -49,9 +35,7 @@ const QR_BATCH: Row = {
 };
 
 const PAYMENTS: Row[] = [
-  /* The QR sale, keyed Online with the QR's own code. */
   { id: 'jenny', so_doc_no: '2990-SO-2611-041', company_id: 2, paid_at: '2026-11-07', amount_sen: 324000, approval_code: '20261031HLBBMYKLA30OQR77370349', method: 'transfer', merchant_provider: null, account_sheet: 'Bank transfer' },
-  /* The old guess: a card instalment keyed with no bank. */
   { id: 'how', so_doc_no: '2990-SO-2611-042', company_id: 2, paid_at: '2026-11-07', amount_sen: 324000, approval_code: '078120', method: 'installment', merchant_provider: null, account_sheet: 'Card terminal' },
   { id: 'cash', so_doc_no: '2990-SO-2611-050', company_id: 2, paid_at: '2026-11-01', amount_sen: 10000, approval_code: null, method: 'cash', merchant_provider: null, account_sheet: 'Cash' },
   { id: 'small', so_doc_no: '2990-SO-2611-051', company_id: 2, paid_at: '2026-11-01', amount_sen: 10000, approval_code: null, method: 'transfer', merchant_provider: null, account_sheet: 'Bank transfer' },
@@ -181,12 +165,6 @@ describe('postBatchReceipt — a QR report is never paid out through the clearin
   });
 });
 
-/* Owner 2026-11-09, on Find the sale for a QR line listing 73 Online payments,
-   61 of them long matched on the bank statement: 「为什么我按find the sales 还有
-   这么多？」 → 做, and 「已经match 的就不应该出现」. A transfer whose entry a
-   bank line already holds is that customer's own money on the statement — it
-   cannot be a QR's. A match row left on an OPEN line (docs/bugs/0802) holds
-   nothing. */
 describe('a transfer already matched on the bank statement is never offered to a QR line', () => {
   const BANKED: Record<string, Row[]> = {
     journal_entries: [

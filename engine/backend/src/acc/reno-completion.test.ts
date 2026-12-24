@@ -1,8 +1,3 @@
-/* Renovation completion % for management (plan docs/superpowers/plans/2026-10-31-renovation-completion-dashboard.md
-   Task 3; SOP 4.2.1). Never posted. Pinned: the SOP's own example month by month; the 99% cap before handover; over
-   budget and loss flags; a VO moves only the month it lands in; reversed cost nets out; the difference is invoiced −
-   earned; an old contract without its cost before go-live is flagged; what AutoCount had taken of a contract before
-   go-live counts as invoiced by the sales order page's rule, and moves no later month. */
 import { describe, expect, it } from 'vitest';
 import { fakeSb, type Row } from '../scm/lib/fake-postgrest';
 import { completionOf, contractCompletions } from './reno-completion';
@@ -47,7 +42,6 @@ function world(over: Record<string, Row[]> = {}) {
     mfg_sales_order_items: [item('a', 10_000_000, 6_500_000, '2026-11-03')],
     journal_entries: [
       { id: 'je1', company_id: CO, entry_date: '2026-11-10', posted: true },
-      // je3 reversed je2: the books count neither side (acc/reversal-pairs)
       { id: 'je2', company_id: CO, entry_date: '2026-11-20', posted: true, reversed: true, reversed_by_je: 'je3' },
       { id: 'je3', company_id: CO, entry_date: '2026-11-25', posted: true, reversed_by_je: 'je2' },
     ],
@@ -56,7 +50,6 @@ function world(over: Record<string, Row[]> = {}) {
       { id: 'l2', company_id: CO, journal_entry_id: 'je1', account_code: '405-0000', debit_sen: 0, credit_sen: 2_000_000, project_id: null },
       { id: 'l3', company_id: CO, journal_entry_id: 'je2', account_code: '620-0010', debit_sen: 500_000, credit_sen: 0, project_id: 7 },
       { id: 'l4', company_id: CO, journal_entry_id: 'je3', account_code: '620-0010', debit_sen: 0, credit_sen: 500_000, project_id: 7 },
-      // a deposit to a supplier (an asset) is not cost
       { id: 'l5', company_id: CO, journal_entry_id: 'je1', account_code: '160-0000', debit_sen: 900_000, credit_sen: 0, project_id: 7 },
     ],
     sales_invoices: [{ id: 'si1', company_id: CO, so_doc_no: SO, invoice_date: '2026-11-05', total_sen: 5_000_000, status: 'SENT' }],
@@ -145,9 +138,7 @@ describe('renovationForPeriod', () => {
   it('earned and invoiced are the change over the period; cost is the period booking by account', async () => {
     const { renovationForPeriod } = await import('./reno-completion');
     const r = await renovationForPeriod(world(), CO, '2026-11-01', '2026-11-30');
-    /* Nov: cost 2,000,000 to date (the 500,000 reversed within the month), earned 3,076,923; invoiced 5,000,000; signed 3 Nov. */
     expect(r).toEqual({ earnedSen: 3_076_923, invoicedSen: 5_000_000, contracts: 1, costByAccount: { '620-0010': 2_000_000 } });
-    /* The months add up to the range. */
     const q = await renovationForPeriod(world(), CO, '2026-11-01', '2026-12-31');
     expect(q.earnedSen).toBe(r.earnedSen + (await renovationForPeriod(world(), CO, '2026-12-01', '2026-12-31')).earnedSen);
     const dec = await renovationForPeriod(world(), CO, '2026-12-01', '2026-12-31');
@@ -155,11 +146,7 @@ describe('renovationForPeriod', () => {
   });
 });
 
-/* What AutoCount had taken of a contract before go-live (acc/reno-paid-before-golive billedBeforeGoLiveOf; 21 Dec 2026):
-   a contract whose figure is blank is one AutoCount had finished, yet it showed 0.00 invoiced here while the sales order
-   counted the whole of it. */
 describe('a contract AutoCount had billed before go-live', () => {
-  /* Signed in October, before the ledger starts on 1 Nov: RM 100,000, nothing invoiced here. */
   const carried = (contract: Row, over: Record<string, Row[]> = {}) => world({
     reno_so_contracts: [{ so_doc_no: SO, company_id: CO, project_id: 7, doc_date: '2026-10-12', golive_contract_sen: 10_000_000, billed_before_golive_sen: null, golive_cost_sen: 1_000_000, ...contract }],
     mfg_sales_order_items: [item('a', 10_000_000, 6_500_000, '2026-10-12')],
@@ -172,13 +159,11 @@ describe('a contract AutoCount had billed before go-live', () => {
     expect((await at(carried({}))).invoicedSen).toBe(10_000_000);
     expect((await at(carried({ billed_before_golive_sen: 4_000_000 }))).invoicedSen).toBe(4_000_000);
     expect((await at(carried({ billed_before_golive_sen: 0 }))).invoicedSen).toBe(0);
-    /* AutoCount never had it: nothing before go-live. */
     expect((await at(carried({ golive_contract_sen: null }))).invoicedSen).toBe(0);
   });
 
   it('reads the same for one contract as for all of them, and asks for the amount at go-live', async () => {
     expect((await contractCompletions(carried({}), CO, '2026-11-30', [SO]))[0]!.invoicedSen).toBe(10_000_000);
-    /* A read that left the column out would be back to 0.00 with no error: with the column gone, both must fail. */
     const without = () => fakeSb(carried({}).tables, { reno_so_contracts: ['golive_contract_sen'] });
     await expect(contractCompletions(without(), CO, '2026-11-30')).rejects.toThrow(/contracts/);
     await expect(contractCompletions(without(), CO, '2026-11-30', [SO])).rejects.toThrow(/contracts/);
@@ -203,7 +188,6 @@ describe('a contract AutoCount had billed before go-live', () => {
       expect(blank).toEqual(await renovationForPeriod(carried({ billed_before_golive_sen: 0 }), CO, from, to));
       expect(blank.invoicedSen).toBe(0);
     }
-    /* October, when it was signed, is the one that carries it; what was earned is the work's alone. */
     const oct = await renovationForPeriod(carried({}), CO, '2026-10-01', '2026-10-31');
     const octNone = await renovationForPeriod(carried({ billed_before_golive_sen: 0 }), CO, '2026-10-01', '2026-10-31');
     expect([oct.invoicedSen, octNone.invoicedSen]).toEqual([10_000_000, 0]);
@@ -211,10 +195,7 @@ describe('a contract AutoCount had billed before go-live', () => {
   });
 });
 
-/* The expected-cost review (plan 2026-11-02-renovation-expected-cost-review.md Task 1; SOP 4.2.1 实际和预计有差):
-   a change counts from its own day, on top of the lines, so an earlier month never moves and a later VO still adds. */
 describe('expected cost changes', () => {
-  /* Cost to date 5,500,000 against RM 65,000 expected: the SOP's November. */
   const reviewed = (over: Record<string, Row[]> = {}) => world({
     journal_entry_lines: [
       { id: 'l1', company_id: CO, journal_entry_id: 'je1', account_code: '620-0010', debit_sen: 5_500_000, credit_sen: 0, project_id: 7 },

@@ -1,52 +1,12 @@
-// ----------------------------------------------------------------------------
-// acc/bank-parse-pdf — a bank's MONTHLY STATEMENT PDF, read into the same
-// shape the CSV reader hands over (docs/bugs/0869).
-//
-// Owner, 2026-09-14, after Maybank's own Account Activity export turned out
-// to omit two June credits that the monthly statement PDF printed: 我觉得可以
-// pdf，就也支持 csv，也支持 pdf. The statement PDF is the bank's own paper —
-// every movement of the month, the balance it opened at and the balance it
-// closed at — so a month read off it needs no typed month-end figure
-// (bank-month rule 4) and no export to be complete.
-//
-// WHAT ARRIVES. The browser does the extraction (pdf.js, lib/pdf-text.ts):
-// every piece of text on every page with the x/y it was drawn at, grouped
-// into lines by y and ordered by x. Nothing is interpreted there — the
-// bank-specific reading lives HERE, on the server, the way the CSV column
-// maps do, so a layout rule cannot exist in two spellings.
-//
-// MAYBANK (SME FIRST ACCOUNT-I, "URUSNIAGA AKAUN / ACCOUNT TRANSACTIONS"):
-//   ENTRY DATE  VALUE DATE  TRANSACTION DESCRIPTION  TRANSACTION AMOUNT  STATEMENT BALANCE
-//   BEGINNING BALANCE                                                     1,876.20
-//   03/08       CR/CARD SALES MN 32649964 D            6,820.80+          8,697.00
-//   05/08       TRANSFER FR A/C                        7,379.25-          1,317.75
-//               ENG SUI HOR *            ← continuation lines: no date, no amount
-//               Transfer
-//   ...
-//   ENDING BALANCE :                                                     44,059.61
-// The entry date carries no year; the header's STATEMENT DATE (dd/mm/yy)
-// does. The amount's sign is a suffix: + in, - out. The page header repeats on
-// every page; rows may continue on the next page; ENDING BALANCE ends them.
-// The file prints no transaction reference.
-//
-// A bank with no PDF layout here is refused by name — the CSV export still
-// works for it — rather than guessed at.
-// ----------------------------------------------------------------------------
-
 import type { BankLine, BankParseResult } from './bank-parse';
 
 export type PdfCell = { x: number; t: string };
 export type PdfLine = { y: number; cells: PdfCell[] };
 export type PdfPage = { lines: PdfLine[] };
-/** What the browser sends: the marker, then the pages. */
 export type PdfStatement = { kind: typeof PDF_TEXT_KIND; pages: PdfPage[] };
 
 export const PDF_TEXT_KIND = 'houzs-pdf-text/1';
 
-/** The upload body's `content` when the file was a PDF — JSON in this shape,
-    or null when it is not (a CSV, or a PDF extraction this reader does not
-    know). Shape-checked cell by cell: a page that is not a page is refused
-    here, not three functions later. */
 export function readPdfContent(content: string): PdfStatement | null {
   let parsed: unknown;
   try { parsed = JSON.parse(content); } catch { return null; }
@@ -69,23 +29,19 @@ export function readPdfContent(content: string): PdfStatement | null {
       }
       lines.push({ y: l.y, cells: [...cells].sort((a, b) => a.x - b.x) });
     }
-    /* Top of the page first: pdf.js measures y upwards from the bottom. */
     pages.push({ lines: [...lines].sort((a, b) => b.y - a.y) });
   }
   return { kind: PDF_TEXT_KIND, pages };
 }
 
-/** Every digit on every page, for the account-number check the upload makes. */
 export const pdfDigits = (pdf: PdfStatement): string =>
   pdf.pages.map((p) => p.lines.map((l) => l.cells.map((c) => c.t).join(' ')).join(' ')).join(' ').replace(/\D/g, '');
 
-/** The banks this file can read a statement PDF for, by bank code. */
 export const PDF_LAYOUTS: ReadonlySet<string> = new Set(['MBB']);
 
 const rm = (sen: number) =>
   `RM ${(sen / 100).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-/** "6,820.80" → 682080, ".50" → 50; null when it is not money. */
 const senOf = (raw: string): number | null => {
   const s = raw.replace(/,/g, '').trim();
   if (!/^\d*\.\d{2}$/.test(s)) return null;
@@ -95,11 +51,6 @@ const senOf = (raw: string): number | null => {
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
-/**
- * Read a statement PDF for one bank. `statementMonth` (YYYY-MM, the
- * operator's Year-and-month box) is the fallback for a file whose header
- * carries no statement date; the file's own date wins when it prints one.
- */
 export function parsePdfStatement(p: { bankCode: string; pdf: PdfStatement; statementMonth: string | null }): BankParseResult {
   const bank = p.bankCode.trim().toUpperCase();
   if (bank === 'MBB') return parseMaybank(p.pdf, p.statementMonth);
@@ -109,30 +60,19 @@ export function parsePdfStatement(p: { bankCode: string; pdf: PdfStatement; stat
   };
 }
 
-/* ── Maybank ─────────────────────────────────────────────────────────────── */
-
 const MBB = {
-  /** The entry date sits at the left edge; the description starts past it. */
   dateMaxX: 70,
   descFromX: 90,
   descToX: 320,
-  /** The running balance is the rightmost figure. */
   balanceFromX: 400,
 };
 
 const DATE_DDMM = /^(\d{2})\/(\d{2})$/;
 const DATE_DDMMYY = /^(\d{2})\/(\d{2})\/(\d{2})$/;
-/* An amount under RM 1 prints with no leading zero: the DuitNow service charge
-   is ".50-", its refund ".50+" (Houzs 564418610346, September 2026 — nineteen
-   such rows went unread and the walk missed by RM 8.45). */
 const SIGNED_MONEY = /^((?:\d[\d,]*)?\.\d{2})([+-])$/;
 const MONEY = /^(?:\d[\d,]*)?\.\d{2}$/;
 
 function parseMaybank(pdf: PdfStatement, statementMonth: string | null): BankParseResult {
-  /* THE YEAR. The rows print dd/mm; the header prints the statement date
-     dd/mm/yy. That date is the month's last day, so its month is the month
-     the rows belong to — except a row from the month before, which a
-     statement opening on the 1st never carries but a rollover would. */
   let year: number | null = null;
   let month: number | null = null;
   for (const page of pdf.pages) {
@@ -155,22 +95,16 @@ function parseMaybank(pdf: PdfStatement, statementMonth: string | null): BankPar
   let openingBalanceSen: number | null = null;
   let closingBalanceSen: number | null = null;
   let ended = false;
-  /* The row a continuation line belongs to; none after a row left out. */
   let current: BankLine | null = null;
   let skipped = 0;
 
   for (const page of pdf.pages) {
     if (ended) break;
-    /* The page header repeats above the table on every page; rows start once
-       the column headings, or the beginning balance, have gone by. */
     let inTable = false;
     for (const line of page.lines) {
       const texts = line.cells.map((c) => c.t.trim());
       const joined = texts.join(' ');
       const balanceCell = [...line.cells].reverse().find((c) => c.x >= MBB.balanceFromX && MONEY.test(c.t.trim()));
-      /* The balance rows carry a FIGURE. The page footer prints "LEDGER
-         BALANCE = ENDING BALANCE - UNCLEARED CHEQUES" under every page's
-         table, and those words alone must neither open nor end the reading. */
       if (/ENTRY DATE/.test(joined) || (/BEGINNING BALANCE/.test(joined) && balanceCell)) inTable = true;
       if (!inTable) continue;
       if (/BEGINNING BALANCE/.test(joined) && balanceCell) {
@@ -195,8 +129,6 @@ function parseMaybank(pdf: PdfStatement, statementMonth: string | null): BankPar
         const dd = Number(dateHit[1]);
         const mm = Number(dateHit[2]);
         if (mm < 1 || mm > 12 || dd < 1 || dd > 31) return { ok: false, reason: `Line ${lines.length + 1}: "${first!.t}" is not a day.` };
-        /* A zero-amount row ("ACTIVATE ACCOUNT .00+") is not a movement — left
-           out and counted, as the CSV reader does. */
         if (magnitude === 0) { skipped += 1; current = null; continue; }
         current = {
           lineNo: lines.length + 1,
@@ -209,9 +141,6 @@ function parseMaybank(pdf: PdfStatement, statementMonth: string | null): BankPar
         lines.push(current);
         continue;
       }
-      /* A continuation line: the rest of the description of the row above
-         (the payer's name, "Transfer", the bank's own tag). Only text inside
-         the description column, with no date and no figure, counts. */
       if (!dateHit && !amountCell && !balanceCell && description && current
         && line.cells.every((c) => c.x >= MBB.descFromX && c.x < MBB.descToX)) {
         current.description = `${current.description} ${description}`.trim();
@@ -239,8 +168,6 @@ function parseMaybank(pdf: PdfStatement, statementMonth: string | null): BankPar
     .map((l, i) => ({ ...l, lineNo: i + 1 }));
   const inSen = ordered.filter((l) => l.amountSen > 0).reduce((s, l) => s + l.amountSen, 0);
   const outSen = ordered.filter((l) => l.amountSen < 0).reduce((s, l) => s - l.amountSen, 0);
-  /* A quiet month prints its balances and no row: the statement stands for
-     the whole month it is dated in (docs/bugs/0794). */
   const monthFrom = `${year}-${pad(month)}-01`;
   const monthTo = `${year}-${pad(month)}-${pad(new Date(Date.UTC(year, month, 0)).getUTCDate())}`;
   return {

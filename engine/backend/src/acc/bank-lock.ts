@@ -37,10 +37,8 @@
 // posted into those dates from anywhere else in the system.
 // ----------------------------------------------------------------------------
 
-/** A lock as it is stored, as far as deciding anything cares. */
 export type MonthLock = {
   accountCode: string;
-  /** The month, as YYYY-MM. */
   month: string;
   lockedBy: string | null;
   lockedAt: string;
@@ -52,30 +50,20 @@ export type MonthLock = {
   wasComplete: boolean;
 };
 
-/** What the month looks like at the moment somebody asks to close it. */
 export type LockRequest = {
   accountCode: string;
   month: string;
-  /** Movements still undecided. Anything above zero refuses. */
   openCount: number;
-  /** Movements the month has at all. Zero is the ordinary quiet month, not a
-      refusal (docs/bugs/0794) — what a close needs is a STATEMENT. */
   lineCount: number;
   /** Files filed for the month. Closing a month no file speaks for is closing
       nothing, and is refused so an empty month cannot be used to make a
       claim. */
   statementCount: number;
-  /** The books, allowing for the outstanding items, plus what is on the bank
-      and not in the books — and the bank's printed closing it must reach.
-      Null when no file printed one. */
   computedClosingSen: number;
   closingStatementSen: number | null;
   unexplainedSen: number | null;
-  /** Did the walk reach the bank's closing? */
   tallies: boolean;
-  /** Did the server's own identity check hold? */
   consistent: boolean;
-  /** Covered end to end by the files uploaded? */
   complete: boolean;
 };
 
@@ -163,11 +151,6 @@ export function mayLockMonth(req: LockRequest): LockVerdict {
   return { ok: true };
 }
 
-/**
- * The refusal a guarded write returns. One sentence, naming the month, who
- * closed it and when — "locked" on its own tells an operator nothing about what
- * to do next.
- */
 export function lockedRefusal(lock: MonthLock, what: string): { error: string; message: string } {
   const who = lock.lockedBy ?? 'somebody';
   const when = lock.lockedAt.slice(0, 10);
@@ -179,11 +162,8 @@ export function lockedRefusal(lock: MonthLock, what: string): { error: string; m
   };
 }
 
-/** The month a date falls in, as the lock table keys it. */
 export const lockMonthOf = (iso: string): string => iso.slice(0, 7);
 
-/** A YYYY-MM as the DATE the table stores (its first day). */
 export const monthAsDate = (month: string): string => `${month}-01`;
 
-/** And back again, from whatever shape the column returns. */
 export const monthFromDate = (value: string): string => value.slice(0, 7);

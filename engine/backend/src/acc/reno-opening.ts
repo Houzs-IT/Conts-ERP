@@ -1,25 +1,3 @@
-// Renovation contracts signed before the ledger start, seeded at go-live (finance, chew 30 Oct 2026; spec
-// docs/superpowers/specs/2026-10-30-renovation-revenue-einvoice-design.md 7.3, 7.5; plan
-// 2026-10-30-renovation-revenue-ledger.md Task 8).
-//
-// Finance uploads one row per old contract: its SO, its customer account (AutoCount's, one per project), its advance
-// sub-account (a child of 480-0000 / 481-0000) and what AutoCount invoiced on it before go-live. The preview names
-// every row's problems; Apply writes all rows or none:
-//   • mfg_sales_orders.debtor_code                      the project's customer;
-//   • reno_so_contracts.advance_account_code            the project's advance sub-account;
-//   • reno_so_contracts.billed_before_golive_sen        the waterfall treats it as already filled (acc/reno-ledger); 0 or
-//                                                       blank in the file is "not given" (null, migration 0510): the
-//                                                       contract reads as billed whole;
-//   • reno_so_contracts.golive_contract_sen             the contract amount the opening balances carry (set once), so
-//                                                       a VO after go-live posts only its difference (RVO).
-// It posts nothing: the opening balances carry the money.
-//
-// Guards: the advance account cannot change once this contract has posted to the one it has, nor the customer once
-// it has posted lines naming the old customer as party (its RCON / RVO / RCAN journals, the invoices and credit notes
-// allocated on it, the payments on the order and its invoices); and the go-live amount cannot change once revenue has
-// been allocated from it. The generic SO header edit cannot change a renovation SO's customer at all (the renovation
-// write fence), so this import is the one place it changes after conversion.
-
 import { paginateAll } from '../scm/lib/paginate-all';
 import { loadLedgerSettings } from './ledger-settings';
 import { renoGoLiveDay } from './go-live';
@@ -31,29 +9,20 @@ import type { RenoDb } from '../scm/lib/renovation-db';
 /* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client, untyped as everywhere in acc/ */
 type Sb = any;
 
-/** `costBeforeGoLiveSen`: what AutoCount's project expense record shows spent on the contract before go-live (chew,
-    31 Oct 2026), for the completion % (acc/reno-completion). Null = not given: what the contract holds stays. */
 export type RenoOpeningRow = { soDocNo: string; debtorCode: string; advanceAccountCode: string; billedBeforeGoLiveSen: number; costBeforeGoLiveSen?: number | null };
 export type RenoOpeningPreviewRow = RenoOpeningRow & {
   problems: string[];
-  /** The contract as it stands (live SO rows without RENO-CREDIT); null when the SO is unknown. */
   contractSen: number | null;
-  /** The contract at go-live: contractSen less the VOs approved or dated on or after the ledger start. It becomes the
-      baseline (golive_contract_sen) the first time the contract is seeded; those VOs then post as RVO. */
   goLiveContractSen: number | null;
-  /** What the contract holds now, so finance sees what changes. */
   current: { debtorCode: string | null; advanceAccountCode: string | null; billedBeforeGoLiveSen: number; costBeforeGoLiveSen: number | null } | null;
 };
 
-/** The customer controls a renovation project's customer may sit under. */
 const CUSTOMER_CONTROLS = ['301', '302', '303'];
 const ADVANCE_PARENTS = Object.values(ADVANCE_PARENT).map((p) => p.code);
 const CHUNK = 200;
 
-/** A timestamp's day in Malaysia (UTC+8), the day the ledger dates by. */
 const mytDay = (ts: string): string => new Date(new Date(ts).getTime() + 8 * 3_600_000).toISOString().slice(0, 10);
 
-/** Runs `f` in one SQL transaction (the renovation routes' inRenoTx): a throw rolls every write back. */
 export type RenoOpeningTx = <T>(f: (db: RenoDb) => Promise<T>) => Promise<T>;
 
 const errText = (e: unknown): string => (e as { message?: string } | null)?.message ?? String(e);
@@ -68,8 +37,6 @@ async function readIn<T>(sb: Sb, table: string, cols: string, column: string, va
   return out;
 }
 
-/** The live (not reversed) journals this contract has posted: its own (RCON / RVO / RCAN), the documents allocated on
-    it (invoices, credit notes), and the payments on the order and on its invoices (SOPAY / SIPAY). */
 async function contractJournalIds(sb: Sb, companyId: number, soDocNo: string, allocDocs: string[]): Promise<string[]> {
   const own = new RegExp(`^${soDocNo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(-\\d+)?$`);
   const { data: mine, error } = await sb.from('journal_entries').select('id, source_doc_no, reversed')
@@ -95,7 +62,6 @@ async function contractJournalIds(sb: Sb, companyId: number, soDocNo: string, al
   return [...new Set(ids)];
 }
 
-/** Whether any of `ids` has a line on `account`, or (with `party`) a customer line naming that party. */
 async function anyLine(sb: Sb, ids: string[], match: { account: string } | { party: string }): Promise<boolean> {
   if (ids.length === 0) return false;
   const lines = await readIn<{ id: string }>(sb, 'journal_entry_lines', 'id', 'journal_entry_id', ids,
@@ -103,7 +69,6 @@ async function anyLine(sb: Sb, ids: string[], match: { account: string } | { par
   return lines.length > 0;
 }
 
-/** Check every row (see the header). Never writes. */
 export async function previewRenoOpening(sb: Sb, companyId: number, input: RenoOpeningRow[]): Promise<{ ok: true; rows: RenoOpeningPreviewRow[] } | { ok: false; error: string }> {
   const rows = input.map((r) => ({
     soDocNo: r.soDocNo.trim(),
@@ -136,8 +101,6 @@ export async function previewRenoOpening(sb: Sb, companyId: number, input: RenoO
     const accounts = await readIn<{ account_code: string; parent_code: string | null; is_active: boolean | null }>(
       sb, 'accounts', 'account_code, parent_code, is_active', 'account_code', accountCodes, byCompany);
     const children = await readIn<{ parent_code: string }>(sb, 'accounts', 'parent_code', 'parent_code', accountCodes, byCompany);
-    /* AutoCount files a project's account under its month (480-0000 > 480-0009 ACCRUAL SALES - SEP'26 > 480-B003): a
-       grandchild of the advance parent is as good as a child. */
     const parentCodes = [...new Set(accounts.map((x) => String(x.parent_code ?? '')).filter((c) => c && !ADVANCE_PARENTS.includes(c)))];
     const parents = await readIn<{ account_code: string; parent_code: string | null }>(sb, 'accounts', 'account_code, parent_code', 'account_code', parentCodes, byCompany);
     const grandOf = new Map(parents.map((x) => [x.account_code, String(x.parent_code ?? '')]));
@@ -174,7 +137,6 @@ export async function previewRenoOpening(sb: Sb, companyId: number, input: RenoO
       const contractSen = so
         ? items.filter((i) => i.doc_no === r.soDocNo && i.cancelled !== true && i.item_code !== 'RENO-CREDIT').reduce((s, i) => s + Number(i.total_sen ?? 0), 0)
         : null;
-      /* The contract at go-live: today's less the VOs approved or dated on or after go-live (they post as RVO). */
       const afterStart = goLive
         ? vos.filter((v) => v.so_doc_no === r.soDocNo && v.status === 'APPROVED'
           && ((v.doc_date != null && String(v.doc_date).slice(0, 10) >= goLive) || (v.approved_at != null && mytDay(v.approved_at) >= goLive)))
@@ -221,8 +183,6 @@ export async function previewRenoOpening(sb: Sb, companyId: number, input: RenoO
       if (!Number.isInteger(r.billedBeforeGoLiveSen) || r.billedBeforeGoLiveSen < 0) {
         problems.push('The amount invoiced before go-live must be a plain RM figure, zero or more.');
       } else if (goLiveContractSen != null && r.billedBeforeGoLiveSen > goLiveContractSen) {
-        /* Against the contract at go-live: an omission VO approved since (D BRIGHTON, 18 Nov 2026) lowers today's
-           contract but not what was rightly invoiced before go-live. */
         problems.push(`${fmtSen(r.billedBeforeGoLiveSen)} invoiced before go-live is more than the contract at go-live (${fmtSen(goLiveContractSen)}).`);
       }
 
@@ -258,8 +218,6 @@ export async function previewRenoOpening(sb: Sb, companyId: number, input: RenoO
   }
 }
 
-/** Write every row, or none (see the header): every row is checked first, then all are written in ONE SQL transaction
-    (`runTx`), so any failure rolls back every row. Posts nothing. `runTx` null = no database connection: nothing. */
 export async function applyRenoOpening(sb: Sb, companyId: number, input: RenoOpeningRow[], runTx: RenoOpeningTx | null): Promise<
   { ok: true; applied: number } | { ok: false; status: 'problems'; rows: RenoOpeningPreviewRow[] } | { ok: false; status: 'failed'; error: string }
 > {

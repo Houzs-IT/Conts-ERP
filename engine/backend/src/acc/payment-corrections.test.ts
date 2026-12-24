@@ -1,11 +1,3 @@
-/* The Finance corrections report, decided without a database.
- *
- * Owner 2026-09-10: a report of every payment correction made on the amend
- * right, with the reason typed at the time and what it did to the ledger. The
- * route reads `mfg_so_audit_log`; this file pins what each row MEANS and what
- * the summary cards add up to — including the two ways a row can be missing
- * a half (a never-booked payment reverses nothing; a delete books nothing).
- */
 import { describe, expect, it } from 'vitest';
 import {
   AMEND_SOURCE, KEY_HOLDER_REASON_REQUIRED, LEDGER_FIELD, LEDGER_REVERSAL_FIELD, REASON_REQUIRED, SLIP_FIELD,
@@ -32,10 +24,6 @@ const audit = (over: Partial<CorrectionAuditRow> = {}): CorrectionAuditRow => ({
 const customers = new Map<string, string | null>([['2990-SO-2606-043', 'Wong li way']]);
 
 describe('ledgerFieldChange', () => {
-  /* `ledger` says what replaced what — the ORIGINAL entry and the one booked
-     in its place. The contra that did the voiding is its own change, because
-     a reader who sees only "0099 → 0100" takes 0099 for the entry that was
-     reversed, when 0099 IS the reversal (owner, 2026-09-10: 不明白). */
   it('names the original → the new entry, and the contra beside it', () => {
     expect(ledgerFieldChange({ originalJeNo: 'JE-47', contraJeNo: 'JE-99', jeNo: 'JE-100' })).toEqual([
       { field: LEDGER_FIELD, from: 'JE-47', to: 'JE-100' },
@@ -55,7 +43,6 @@ describe('ledgerFieldChange', () => {
       .toEqual([{ field: LEDGER_FIELD, from: null, to: 'JE-100' }]);
   });
 
-  /* An audit row must not claim the books moved when they did not. */
   it('writes nothing when the ledger was not touched', () => {
     expect(ledgerFieldChange({ originalJeNo: null, contraJeNo: null, jeNo: null })).toEqual([]);
   });
@@ -68,9 +55,6 @@ describe('the constants the routes and the report share', () => {
     expect(REASON_REQUIRED.reason).not.toMatch(/[{}]|\bnull\b|reason_required/);
   });
 
-  /* The holder's refusal is shown to the operator, so it must survive the
-     client's sentence filter (under 200 characters, docs/bugs/0821) and say
-     where the action will be listed. */
   it("the holder's refusal is one plain sentence under the client's ceiling, naming the report", () => {
     expect(KEY_HOLDER_REASON_REQUIRED.error).toBe('reason_required');
     expect(KEY_HOLDER_REASON_REQUIRED.reason.length).toBeLessThan(200);
@@ -91,9 +75,6 @@ describe('paymentCorrectionsReport', () => {
     });
   });
 
-  /* The one row written before the contra had its own change (2026-09-10,
-     2990-SO-2606-043): `ledger` carried the CONTRA as `from`. It must read as
-     what it is — a reversal with the original unknown — never as an original. */
   it('reads a legacy row, where the contra rode in `from`, as contra-only', () => {
     const { rows } = paymentCorrectionsReport([audit({
       field_changes: [{ field: 'amountSen', from: 30_800, to: 30_700 }, { field: LEDGER_FIELD, from: '2990-JE-2606-0099', to: '2990-JE-2606-0100' }],
@@ -164,10 +145,10 @@ describe('paymentCorrectionsReport', () => {
 
   it('the summary adds up edits, deletes, and the net money moved', () => {
     const { summary } = paymentCorrectionsReport([
-      audit({ id: 'a' }),                                                          // +100
-      audit({ id: 'b', field_changes: [{ field: 'amountSen', from: 240_000, to: 200_000 }] }), // −40,000
-      audit({ id: 'c', field_changes: [{ field: 'method', from: 'cash', to: 'transfer' }] }),  // no amount
-      audit({ id: 'd', action: 'DELETE_PAYMENT', field_changes: [{ field: 'amountSen', from: 50_000, to: null }] }), // −50,000
+      audit({ id: 'a' }),
+      audit({ id: 'b', field_changes: [{ field: 'amountSen', from: 240_000, to: 200_000 }] }),
+      audit({ id: 'c', field_changes: [{ field: 'method', from: 'cash', to: 'transfer' }] }),
+      audit({ id: 'd', action: 'DELETE_PAYMENT', field_changes: [{ field: 'amountSen', from: 50_000, to: null }] }),
     ], customers);
     expect(summary).toEqual({
       corrections: 4, added: 0, edited: 3, deleted: 1, proof: 0,
@@ -181,10 +162,6 @@ describe('paymentCorrectionsReport', () => {
   });
 });
 
-/* EVERY payment action by a role holding the right (owner 2026-09-14,
-   docs/bugs/0888): an add and a proof attach are rows of their own kind, a row
-   from before the rule carries no reason and says so, and each row names who
-   FIRST recorded the payment it concerns. */
 const added = (over: Partial<CorrectionAuditRow> = {}): CorrectionAuditRow => audit({
   id: 'add-1', action: 'ADD_PAYMENT', note: 'Balance collected on delivery',
   field_changes: [
@@ -226,9 +203,9 @@ describe('the kinds a row can be', () => {
 
   it('the summary adds an add, an edit, a delete and a proof up separately, and nets the money', () => {
     const { summary } = paymentCorrectionsReport([
-      added({ id: 'a' }),                                                                                        // +150,000
-      audit({ id: 'b' }),                                                                                        // +100
-      audit({ id: 'c', action: 'DELETE_PAYMENT', field_changes: [{ field: 'amountSen', from: 50_000, to: null }] }), // −50,000
+      added({ id: 'a' }),
+      audit({ id: 'b' }),
+      audit({ id: 'c', action: 'DELETE_PAYMENT', field_changes: [{ field: 'amountSen', from: 50_000, to: null }] }),
       audit({ id: 'd', field_changes: [{ field: SLIP_FIELD, from: null, to: 'k' }] }),
     ], customers);
     expect(summary).toEqual({
@@ -239,10 +216,6 @@ describe('the kinds a row can be', () => {
 });
 
 describe('a row from before the rule', () => {
-  /* The owner's own two adds of 2026-09-14, recorded before this shipped: a
-     role that holds the right today, a row nothing asked a reason for. Listed,
-     marked, and its own note — "Payment proof attached" on a proof row — is
-     NOT presented as a reason. */
   it('carries no reason, says it predates the rule, and does not pass its own note off as one', () => {
     const { rows } = paymentCorrectionsReport([
       added({ id: 'early', source: 'web', note: null }),
@@ -270,8 +243,6 @@ describe('who first recorded the payment', () => {
     expect(rows[0]).toMatchObject({ recordedBy: 'Rachael', recordedOn: '2026-08-29T06:00:00Z' });
   });
 
-  /* The scan job's ADD row snapshots no actor ("Auto: payment recorded from
-     scanned receipt"); the person is the collector named on the payment. */
   it('an ADD row that names nobody defers to the collector on the payment row, keeping the ADD row\'s day', () => {
     const { rows } = paymentCorrectionsReport([audit()], customers, lookup({
       addsByPayment: new Map([['pay-1', { by: null, on: '2026-08-29T06:00:00Z' }]]),
@@ -292,16 +263,11 @@ describe('who first recorded the payment', () => {
     expect(rows[0]).toMatchObject({ recordedBy: null, recordedOn: null });
   });
 
-  /* The corrections written before payments were tagged — the owner's nine of
-     2026-09-10 to 2026-09-14 — carry no id. The order's own ADD rows are the
-     only trail: one add before the correction is that payment; two adds are
-     told apart by the amount the correction started from; two that cannot be
-     told apart stay blank, because naming the wrong salesperson is worse. */
   it('an untagged correction on an order with exactly one earlier add names that add', () => {
     const { rows } = paymentCorrectionsReport([audit({ payment_id: null })], customers, lookup({
       addsByDoc: new Map([['2990-SO-2606-043', [
         { by: 'Rachael', on: '2026-08-29T06:00:00Z', amountSen: 199_000 },
-        { by: 'Later', on: '2026-09-11T06:00:00Z', amountSen: 10 }, // after the correction: not this one
+        { by: 'Later', on: '2026-09-11T06:00:00Z', amountSen: 10 },
       ]]]),
     }));
     expect(rows[0]).toMatchObject({ recordedBy: 'Rachael', recordedOn: '2026-08-29T06:00:00Z' });

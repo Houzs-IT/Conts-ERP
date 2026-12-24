@@ -1,6 +1,3 @@
-// A customer account's tax identity for e-invoice (plan 2026-10-30-renovation-einvoice-ready.md Task 2): TIN, ID type
-// and number, SST number, on scm.debtors. Individuals without a TIN give their MyKad number; the e-invoice then
-// carries LHDN's general TIN (acc/einvoice-build.ts).
 import { looksLikeTin } from './einvoice-settings';
 
 export const ID_TYPES = ['NRIC', 'BRN', 'PASSPORT', 'ARMY'] as const;
@@ -10,12 +7,10 @@ type Refusal = { ok: false; error: 'invalid_tin' | 'invalid_id_type' | 'invalid_
 
 const text = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
 
-/** The ID number as stored: MyKad without dashes, everything else upper-case without spaces. Null when it is not one. */
 export function normaliseIdNumber(type: IdType, raw: string): string | null {
   const v = raw.toUpperCase().replace(/\s+/g, '');
   if (type === 'NRIC') { const d = v.replace(/-/g, ''); return /^\d{12}$/.test(d) ? d : null; }
   if (type === 'BRN') {
-    /* The new 12-digit number wins when SSM's printed form carries both: 201901000005 (1312525-A). */
     const twelve = /(^|\D)(\d{12})(\D|$)/.exec(v);
     if (twelve) return twelve[2];
     return /^[A-Z]{0,3}\d{4,10}-?[A-Z]{1,3}$/.test(v) ? v : null;
@@ -23,8 +18,6 @@ export function normaliseIdNumber(type: IdType, raw: string): string | null {
   return /^[A-Z0-9-]{4,20}$/.test(v) ? v : null;
 }
 
-/** The columns a create/patch body sets (only the keys it sends), or why it is refused. `current` is what the account
-    holds now, for a body that sends only a number or only a type. */
 export function taxIdentityPatch(
   body: Record<string, unknown>,
   current: { idType: string | null; idNumber: string | null },
@@ -54,7 +47,6 @@ export function taxIdentityPatch(
       patch.id_number = n;
     }
   }
-  /* A new type alone re-checks the number the account already holds. */
   if (body.idType !== undefined && body.idNumber === undefined && type && current.idNumber) {
     const n = normaliseIdNumber(type, current.idNumber);
     if (!n) return { ok: false, error: 'invalid_id_number', message: `The ID number on this account is not a ${type} number. Change the number too.` };

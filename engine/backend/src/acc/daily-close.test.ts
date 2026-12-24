@@ -1,8 +1,3 @@
-// The daily cashup's decisions: buckets follow the drawer (cash / transfer /
-// per-acquirer), imported rows are never part of a day's takings, a short
-// drawer books the loss THE DAY it happened, an over drawer books the reverse,
-// zero difference books nothing, and confirming twice books once.
-
 import { describe, it, expect } from 'vitest';
 import { fakeSb, type Row } from '../scm/lib/fake-postgrest';
 import { bucketPayments, systemTakings, postCashOverShort } from './daily-close';
@@ -23,7 +18,6 @@ describe('bucketPayments — the drawer view', () => {
       { method: 'merchant', merchant_provider: 'GHL', amount_sen: 7 },
       { method: 'merchant', merchant_provider: null, amount_sen: 9 },
       { method: 'imported', merchant_provider: null, amount_sen: 99999 },
-      /* Money moved from a cancelled order never passed the till (docs/bugs/0927). */
       { method: 'converted', merchant_provider: null, amount_sen: 77777 },
     ]);
     expect(buckets.get('cash')).toBe(150);

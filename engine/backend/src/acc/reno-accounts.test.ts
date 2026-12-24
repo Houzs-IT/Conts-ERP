@@ -1,6 +1,3 @@
-// Renovation line accounts (spec 2.4): a line books to its sub-category's account, falling back to its category
-// group's; a group with neither refuses by name — never a silent default (the group_unbound rule).
-
 import { describe, expect, test } from 'vitest';
 import { fakeSb } from '../scm/lib/fake-postgrest';
 import { resolveLineAccounts } from './reno-accounts';
@@ -17,7 +14,6 @@ describe('resolveLineAccounts', () => {
       acc_item_group_accounts: [groupRow('BUILTIN', '502-0050', '602-0050')],
       acc_sub_category_accounts: [
         { company_id: 2, sub_category_code: 'TV_CABINET', sales_account: '502-0010', purchase_account: '602-0010' },
-        /* Another company's binding never leaks in. */
         { company_id: 1, sub_category_code: 'STUDY_TABLE', sales_account: '999-0001', purchase_account: '999-0002' },
       ],
     });

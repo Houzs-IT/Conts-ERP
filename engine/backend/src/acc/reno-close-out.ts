@@ -17,10 +17,8 @@ export const RENOVATION_DEPOSIT_ACCOUNT = '330-0040';
 
 export interface CloseOutInput {
   allInstalmentsBilled: boolean; notInvoicedSen: number; notReceivedSen: number;
-  /** A contract with no project cannot be checked for its suppliers or its deposit. */
   hasProject: boolean;
   owedToSuppliersSen: number; orderedNotBilledSen: number;
-  /** False when the contract was signed before the ledger start and no opening deposits are in the books. */
   depositKnown: boolean; depositLeftSen: number;
   hasAdvanceAccount: boolean; advanceLeftSen: number;
 }

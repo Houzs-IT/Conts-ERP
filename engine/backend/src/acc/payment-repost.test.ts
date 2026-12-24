@@ -1,28 +1,3 @@
-/* Editing a payment must move its journal entry with it.
- *
- * `PATCH /:docNo/payments/:id` has never touched the ledger — it writes the
- * row, recomputes the invoice, queues an AutoCount edit and stops. Step 1
- * (docs/bugs/0774) made the resulting divergence visible; this is step 2,
- * which stops it happening: reverse the old entry and book a fresh one, the
- * pattern general receipts already use.
- *
- * Two decisions are pinned here and neither is obvious.
- *
- * WHICH EDITS MOVE THE BOOKS. Only four of a payment's fields reach the
- * ledger: the amount, the date, the method (it picks the debit account) and
- * the acquirer behind a card payment (it picks WHICH transit account). An
- * approval code, an account sheet, a collector, an installment term — none of
- * them change a single line, and re-posting for those would churn the ledger
- * and spend a JE number for nothing.
- *
- * WHERE THE CONTRA IS DATED. On the ORIGINAL entry's date, not today. An edit
- * is a correction of a mistake made that day, not a new event — so the wrong
- * entry and its reversal must net to zero in the month they were made. Dated
- * today instead, a corrected RM 1,990 would leave that money standing in one
- * month's bank column and a matching negative in another, which is exactly
- * what the bank reconciliation this work exists to serve cannot absorb.
- * (DELETE is deliberately left alone: removing a payment IS an event today.)
- */
 import { describe, it, expect } from 'vitest';
 import { fakeSb, type Row } from '../scm/lib/fake-postgrest';
 import { ledgerBearingChange, repostSoPaymentEdit, type PaymentLedgerFacts } from './payment-repost';
@@ -57,19 +32,14 @@ const world = () => fakeSb({
     { company_id: 1, code: 'MBB', display_name: 'MBB', transit_account_code: '888-0000', is_active: true },
     { company_id: 1, code: 'PBB', display_name: 'PBB', transit_account_code: '999-0000', is_active: true },
   ],
-  /* The customer's own account: one with none is refused, never guessed onto the AR rule (chew, 29 Oct 2026). */
   debtors: [{ company_id: 1, code: 'cust-1', control_account: DEFAULT_ROLE_CODES.AR }],
   mfg_sales_orders: [SO],
   mfg_sales_order_payments: [PAY()],
-  /* Finance confirmed the payment onto 310-0020 (Conts, SOP 4.2): an unconfirmed one posts nothing, so nothing to
-     re-post; a confirmed one re-posts onto the bank finance chose. */
   acc_official_receipts: [{ id: 'or-1', company_id: 1, payment_source: 'SOPAY', payment_id: 'pay-1', status: 'FORMAL', channel_account_code: '310-0020' }],
   journal_entries: [],
   journal_entry_lines: [],
 });
 
-/* The state every re-post test starts from: the payment already booked once,
-   the way the sales panel books it. */
 const booked = async () => {
   const sb = world();
   const out = await postSoPayment(sb, PAY() as unknown as SoPaymentRow);
@@ -101,8 +71,6 @@ describe('ledgerBearingChange — which edits move the books', () => {
   });
 
   it('an acquirer on a method that does not use one is not a ledger change', () => {
-    /* cash and transfer never reach transitFor, so the provider cannot pick an
-       account — and the route nulls it out anyway. */
     expect(ledgerBearingChange(facts(), facts({ merchantProvider: 'MBB' }))).toEqual([]);
   });
 
@@ -138,21 +106,16 @@ describe('repostSoPaymentEdit — the entry follows the payment', () => {
       after: PAY({ amount_sen: 199_100 }) as unknown as SoPaymentRow,
     });
     expect(out).toMatchObject({ ok: true, status: 'reposted', moved: ['amount'] });
-    /* Both numbers come back, because the audit row will carry them: the
-       contra that voided the old entry and the entry booked in its place. */
     const contraNo = sb.tables.journal_entries.find((j: Row) => String(j.source_type).endsWith('_REVERSAL'))!.je_no;
     const originalNo = sb.tables.journal_entries.find((j: Row) => j.source_type === 'SOPAY' && j.reversed)!.je_no;
     expect(out).toMatchObject({ originalJeNo: originalNo, contraJeNo: contraNo, jeNo: active(sb)[0].je_no });
     expect(originalNo).not.toBe(contraNo);
 
-    /* Exactly one entry still speaks for this payment, and it says the new
-       figure. The old one is reversed, not deleted. */
     const live = active(sb);
     expect(live).toHaveLength(1);
     expect(live[0].total_debit_sen).toBe(199_100);
     expect(sb.tables.journal_entries.filter((j: Row) => j.reversed)).toHaveLength(1);
 
-    /* Still the bank finance confirmed the cash onto. */
     const lines = sb.tables.journal_entry_lines.filter((l: Row) => l.journal_entry_id === live[0].id);
     expect(lines[0]).toMatchObject({ account_code: '310-0020', debit_sen: 199_100 });
     expect(lines[1]).toMatchObject({ account_code: DEFAULT_ROLE_CODES.AR, credit_sen: 199_100 });
@@ -198,7 +161,6 @@ describe('repostSoPaymentEdit — the entry follows the payment', () => {
     expect(lines[1]).toMatchObject({ account_code: DEFAULT_ROLE_CODES.AR, credit_sen: 199_000 });
   });
 
-  /* Cash and transfer both land in the bank finance chose; a card lands in its acquirer's transit. */
   it('a corrected METHOD moves the money to the account that method debits', async () => {
     const sb = await booked();
     const out = await repostSoPaymentEdit(sb, {
@@ -213,7 +175,6 @@ describe('repostSoPaymentEdit — the entry follows the payment', () => {
 
   it('a corrected ACQUIRER moves the money to that acquirer\'s own transit account', async () => {
     const sb = await booked();
-    /* First make it a card payment on MBB, then correct the bank to PBB. */
     await repostSoPaymentEdit(sb, {
       before: facts(),
       after: PAY({ method: 'merchant', merchant_provider: 'MBB' }) as unknown as SoPaymentRow,
@@ -259,12 +220,6 @@ describe('repostSoPaymentEdit — the entry follows the payment', () => {
     expect(sb.tables.journal_entries).toHaveLength(0);
   });
 
-  /* THE STATE THAT MUST NEVER HAPPEN: the old entry reversed and no new one
-     written, silently. It CAN happen — a chart change can make the new method's
-     account unpostable between the two steps — so it must come back as a
-     refusal the caller can log, not as an ok. The payment then has no active
-     entry, which is the Self-check unbooked card's finding and the backfill's
-     to heal. */
   it('a re-post the gate refuses comes back as a refusal, naming the reason', async () => {
     const sb = await booked();
     for (const a of sb.tables.accounts) if (a.account_code === '310-0020') a.is_active = false;

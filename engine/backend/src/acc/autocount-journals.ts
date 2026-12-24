@@ -1,10 +1,3 @@
-// Conts only (not part of Houzs's code): the books kept in AutoCount after the ledger start, brought in as journals
-// (chew, 17 Nov 2026: "先按笔导入分录"). One AutoCount document (its Doc No: OR-, HPV-, PI-, I-, JV-, CN-) is one
-// journal, dated as AutoCount had it, source ACJ, its number the AutoCount number, so the same document is booked once
-// however often it is sent. AutoCount names a customer or supplier by its own account (301-M144, 400-H006); here that is
-// the party's control (its debtor's control, its supplier's control) with the party kept on the line, as every document
-// of the ledger posts. A code the chart has is the chart's (405-0001 is an account, not a supplier). The lines arrive
-// with their department, unit and project already worked out from AutoCount's project (the caller's mapping).
 import { postJournal, reverseJournal } from './engine';
 import { apControlOf, isDepartment, resolveRoles } from './rules';
 import type { RuleLine } from './rules';
@@ -27,7 +20,6 @@ const text = (v: unknown): string => (typeof v === 'string' || typeof v === 'num
 const isDay = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v);
 const sen = (v: unknown): number => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : -1);
 
-/** Books AutoCount's documents as journals, each on its own: one refused does not stop the rest. */
 export async function importAutocountJournals(sb: Db, companyId: number, docs: AutocountJournal[]): Promise<AutocountResult> {
   const out: AutocountResult = { posted: 0, already: 0, errors: [] };
   const [chart, debtors, suppliers, roles] = await Promise.all([
@@ -45,7 +37,6 @@ export async function importAutocountJournals(sb: Db, companyId: number, docs: A
   const debtorOf = new Map(((debtors.data ?? []) as Array<{ code: string; name: string; control_account: string }>).map((d) => [d.code.toUpperCase(), d]));
   const supplierOf = new Map(((suppliers.data ?? []) as Array<{ code: string; name: string; control_account: string | null }>).map((s) => [String(s.code).trim().toUpperCase(), s]));
 
-  /** The ledger's line for AutoCount's account: the chart's own, else the party's control with the party on it. */
   const lineFor = (l: AutocountLine): RuleLine | string => {
     const code = text(l.accountCode).toUpperCase();
     const dr = sen(l.debitSen), cr = sen(l.creditSen);

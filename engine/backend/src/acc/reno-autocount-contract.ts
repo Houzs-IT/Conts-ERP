@@ -1,24 +1,3 @@
-// ----------------------------------------------------------------------------
-// Conts only: a renovation contract AutoCount booked before go-live and entered again in the ERP after it (chew,
-// 3 Dec 2026: "先做一张").
-//
-// Six ASTRUM contracts signed in July and August were opened again as sales orders on 27 Nov - 1 Dec, from Jin Ni's
-// quotations. Their order date is the day they were entered, so the ledger signed each as a new contract (RCON) while
-// AutoCount's opening balances already carry it: the project's advance on its own 48x account (481-A023 ASTRUM R-54-16)
-// and the customer under AutoCount's code (301-M138). Each was in the books twice. This hands one back to AutoCount's
-// figures, and the order stays as it is (chew: "对我来说他们补录的是SO"):
-//   1. its contract journals (RCON, RVO) are reversed, each contra on the original's own day, so each month reads right;
-//   2. the contract takes AutoCount's advance account, the contract as it stands as its go-live baseline (acc/reno-ledger
-//      then reads it as seeded at go-live: it never signs it again, and a later VO posts only its difference, RVO), and
-//      what AutoCount invoiced on it before go-live (the invoices from now on carry on after it);
-//   3. AutoCount's customer code is merged into the order's (acc/debtor-merge): its opening invoice and ledger move to
-//      the order's customer, and the AutoCount code is switched off. The order keeps its customer code, name and date.
-//
-// Refused when an ERP invoice or credit note has already moved revenue on the contract: that one is finance's to work
-// out. A dry run says what would happen and changes nothing. Every step can run again: a reversed journal is skipped,
-// the contract fields are set to the same values, and a merged code has nothing left to move.
-// ----------------------------------------------------------------------------
-
 import { reverseJournal } from './engine';
 import { CONTRACT_CHANGED, CONTRACT_SIGNED, contractPostedSen } from './reno-ledger';
 import { ADVANCE_PARENT } from './reno-advance-account';
@@ -30,23 +9,17 @@ import { fmtSen } from '../scm/shared/format';
 type Sb = any;
 
 const ADVANCE_PARENTS = Object.values(ADVANCE_PARENT).map((p) => p.code);
-/** The renovation customers' controls (301, 302 and 303), as acc/reno-opening checks them. */
 const CUSTOMER_CONTROLS = ['301', '302', '303'];
-/** Revenue moved by the ERP's own documents: an invoice, a credit note, a bill's credit (acc/reno-ledger allocations). */
 const ERP_REVENUE = ['SI', 'CN', 'BILL_CN'];
 
 export type AutocountContractInput = { soDocNo: string; autocountDebtorCode: string; advanceAccountCode: string; billedBeforeGoLiveSen: number };
-/** One of the contract's own journals still counting in the books, with what it put on the advance account. */
 export type ContractJournal = { jeId: string; jeNo: string; sourceType: string; sourceDocNo: string; entryDate: string; advanceSen: number };
 export type AutocountContractPreview = {
   soDocNo: string;
   customer: { code: string; name: string | null };
-  /** The contract as it stands (its live lines). */
   contractSen: number;
   current: { advanceAccountCode: string | null; goLiveContractSen: number | null; billedBeforeGoLiveSen: number };
-  /** The journals reversed, each on its own day. */
   reverse: ContractJournal[];
-  /** AutoCount's code into the order's; null when they are the same code. */
   merge: DebtorMerge | null;
   problems: string[];
 };
@@ -54,7 +27,6 @@ export type AutocountContractPreview = {
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const msg = (e: unknown): string => (e && typeof e === 'object' && 'message' in e ? String((e as { message: unknown }).message) : String(e));
 
-/** The contract's own journals (RCON = the SO, RVO = the SO + "-n") that still count: not reversed. */
 async function liveContractJournals(sb: Sb, companyId: number, soDocNo: string): Promise<Array<{ id: string; je_no: string; source_type: string; source_doc_no: string; entry_date: string }>> {
   const { data, error } = await sb.from('journal_entries').select('id, je_no, source_type, source_doc_no, entry_date, reversed')
     .eq('company_id', companyId).in('source_type', [CONTRACT_SIGNED, CONTRACT_CHANGED]).like('source_doc_no', `${soDocNo}%`);
@@ -168,9 +140,6 @@ export type AutocountContractResult =
   | { ok: false; status: 'problems'; preview: AutocountContractPreview }
   | { ok: false; status: 'failed'; error: string };
 
-/** Reverses the contract's journals, seeds it with AutoCount's figures and merges AutoCount's customer code into the
-    order's (see the header). Stops at the first step that fails, saying what was done before it; running it again
-    carries on from there. */
 export async function applyAutocountContract(sb: Sb, companyId: number, input: AutocountContractInput): Promise<AutocountContractResult> {
   const p = await previewAutocountContract(sb, companyId, input);
   if (!p.ok) return { ok: false, status: 'failed', error: p.error };

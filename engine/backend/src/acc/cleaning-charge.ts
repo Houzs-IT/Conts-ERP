@@ -26,30 +26,21 @@ import { paginateAll } from '../scm/lib/paginate-all';
 type Ctx = any;
 
 const DAY = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
-/** The longest period asked for at once: the page asks for a year at most. */
 export const MAX_DAYS = 400;
-/** The cleans' names as the office knows them (functions/_lib/cleaningBilling.ts KIND_NAME). */
 const KIND_LABEL: Record<string, string> = { turnover: 'Basic clean', deep_clean: 'Deep clean', light_clean: 'Light clean' };
 const KIND_ORDER = ['turnover', 'deep_clean', 'light_clean'];
-/** The channel of an owner's own stay (pos.reservations.channel). */
 export const OWNER_STAY = 'owner_stay';
 
-/** A finished clean as public.conts_cleaning_jobs gives it. Money in sen. */
 export type ChargeJob = { id?: string; kind: string; unit_id: string | null; cleaner_pay: number | string | null; stay_channel: string | null };
 export type ChargeKind = { kind: string; label: string; cleans: number; chargeSen: number };
 export type CleaningCharge = {
   from: string; to: string;
-  /** What Rental pays Cleaning for the period's cleans, and how many cleans that is. */
   chargeSen: number; cleans: number;
-  /** The same, by the type of clean: Basic clean first, then Deep, then Light. */
   kinds: ChargeKind[];
-  /** Cleans on a unit with no internal cost: not counted. */
   noCost: number;
-  /** Cleans after an owner's own stay: the owner's, not counted. */
   ownerStay: number;
 };
 
-/** The period's cleans as Rental's charge to Cleaning. Pure. */
 export function chargeOf(jobs: readonly ChargeJob[]): Omit<CleaningCharge, 'from' | 'to'> {
   const kinds = new Map<string, ChargeKind>();
   let noCost = 0;
@@ -72,7 +63,6 @@ export function chargeOf(jobs: readonly ChargeJob[]): Omit<CleaningCharge, 'from
   };
 }
 
-/** The finished cleans whose own day is in [from, to]. */
 export async function cleansIn(sb: any, from: string, to: string): Promise<ChargeJob[]> {
   const r = await paginateAll((f: number, t: number) => sb.schema('public').from('conts_cleaning_jobs')
     .select('id, kind, unit_id, cleaner_pay, stay_channel')
@@ -85,17 +75,14 @@ export async function cleaningCharge(sb: any, from: string, to: string): Promise
   return { from, to, ...chargeOf(await cleansIn(sb, from, to)) };
 }
 
-/** Whole days from `from` to `to`, both counted. */
 const daysIn = (from: string, to: string): number => (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000 + 1;
 
-/** What is wrong with a period asked for, in words; null when it can be read. */
 export function periodProblem(from: string, to: string): string | null {
   if (!DAY.test(from) || !DAY.test(to) || from > to) return 'from and to must be YYYY-MM-DD, from on or before to.';
   return daysIn(from, to) > MAX_DAYS ? `Ask for ${MAX_DAYS} days at most.` : null;
 }
 
 export const cleaningChargeHandler = async (c: Ctx): Promise<Response> => {
-  /* A P&L figure: the statements' own key, as the P&L. */
   if (!canReadBooks(c)) return c.json({ error: "You don't have permission to read the financial statements." }, 403);
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);

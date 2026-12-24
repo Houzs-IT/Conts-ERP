@@ -45,19 +45,15 @@ export type RenoPostResult =
   | { ok: true; status: 'posted' | 'already_posted' | 'nothing' | 'before_ledger_start'; jeNo?: string; deltaSen?: number; reason?: string }
   | { ok: false; status: string; reason?: string };
 
-/** Source types of the contract's own postings: the signing, then each change. */
 export const CONTRACT_SIGNED = 'RCON';
 export const CONTRACT_CHANGED = 'RVO';
 export const CONTRACT_CANCELLED = 'RCAN';
 
-/** Allocation source types: what moved revenue, and so which counter leg it took. */
 export const ALLOC_OPENING = 'OPENING';
 export const ALLOC_INVOICE = 'SI';
 export const ALLOC_CREDIT = 'CN';
 export const ALLOC_BILL_CREDIT = 'BILL_CN';
 
-/** The contract as it stands: its live SO rows, without the RENO-CREDIT rows a credit note adds (a credit note posts
-    its own journal against revenue; it does not move the advance). */
 export async function contractPostedSen(sb: Sb, soDocNo: string, companyId?: number): Promise<number> {
   const { data, error } = await paginateAll((from, to) => {
     let q = sb.from('mfg_sales_order_items').select('id, item_code, total_sen, cancelled').eq('doc_no', soDocNo);
@@ -72,7 +68,6 @@ export async function contractPostedSen(sb: Sb, soDocNo: string, companyId?: num
 
 type JeRow = { id: string; source_type: string; source_doc_no: string; reversed: boolean | null };
 
-/** The contract's RCON / RVO journals (active and reversed). */
 async function contractJournals(sb: Sb, companyId: number, soDocNo: string): Promise<{ ok: true; rows: JeRow[] } | { ok: false; error: string }> {
   const { data, error } = await sb.from('journal_entries').select('id, source_type, source_doc_no, reversed')
     .eq('company_id', companyId).in('source_type', [CONTRACT_SIGNED, CONTRACT_CHANGED]).like('source_doc_no', `${soDocNo}%`);
@@ -102,7 +97,6 @@ async function customerOf(sb: Sb, companyId: number, debtorCode: string): Promis
 }
 
 type Ctx = {
-  /** Signed before the ledger start and seeded at go-live: its baseline counts as posted; it never posts RCON. */
   golive: boolean; ledgerStart: string | null;
   advance: string; control: string; debtorCode: string; partyName: string | null; soDate: string; status: string;
   contractSen: number; postedSen: number; jes: JeRow[]; active: JeRow[];
@@ -112,7 +106,6 @@ type CtxResult =
   | ({ ok: true; beforeStart: false } & Ctx)
   | { ok: false; status: string; reason: string };
 
-/** Everything a posting needs: the contract, its accounts, what it stands at and what is already posted. */
 async function loadContractCtx(sb: Sb, companyId: number, soDocNo: string): Promise<CtxResult> {
   const { data: so, error: soErr } = await sb.from('mfg_sales_orders').select('doc_no, so_kind, so_date, debtor_code, status')
     .eq('company_id', companyId).eq('doc_no', soDocNo).maybeSingle();
@@ -136,8 +129,6 @@ async function loadContractCtx(sb: Sb, companyId: number, soDocNo: string): Prom
   if (!jes.ok) return { ok: false, status: 'load_failed', reason: jes.error };
   const signedInLedger = jes.rows.some((r) => !r.reversed && r.source_type === CONTRACT_SIGNED);
   const baseline = contract?.golive_contract_sen == null ? null : Number(contract.golive_contract_sen);
-  /* A go-live baseline means AutoCount's figures carry the contract, whatever its order date: a contract AutoCount
-     booked but entered again after go-live is handed back that way (acc/reno-autocount-contract; chew, 3 Dec 2026). */
   const golive = !signedInLedger && (baseline != null || (gl.day ? signed < gl.day : isBeforeLedgerStart(signed, ls.settings)));
   const goLiveDay = gl.day ?? ls.settings.ledgerStartDate ?? null;
   if (golive && baseline == null) {
@@ -175,9 +166,6 @@ export type ContractPostingState =
   | { ok: true; status: 'in_step' | 'under_posted'; contractSen: number; postedSen: number; uncleared?: number }
   | { ok: false; status: string; reason: string };
 
-/** Whether the ledger carries the contract as it stands (finance's "Post contract" shows when it does not). A
-    cancelled contract is in step only when its advance sub-account's balance is 0 (`uncleared` = what is left),
-    contracts signed before the ledger start included (their opening balance sits on the advance). */
 export async function contractPostingState(sb: Sb, p: { companyId: number; soDocNo: string }): Promise<ContractPostingState> {
   const ctx = await loadContractCtx(sb, p.companyId, p.soDocNo);
   if (!ctx.ok) return ctx;
@@ -192,10 +180,6 @@ export async function contractPostingState(sb: Sb, p: { companyId: number; soDoc
   return { ok: true, status: ctx.contractSen === ctx.postedSen ? 'in_step' : 'under_posted', ...base };
 }
 
-/** Post the contract's change since its last posting (see the header). `date` is the document date of the change:
-    the contract date at signing, the VO's date after; null (finance posting again) = the contract date for the first
-    posting, today after. Two changes racing for one number: the one answered
-    already_posted reads again and posts what remains under the next number (once). */
 export async function postContractChange(sb: Sb, p: { companyId: number; soDocNo: string; date: string | null; actor: string | null }): Promise<RenoPostResult> {
   const { companyId, soDocNo } = p;
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -222,8 +206,6 @@ export async function postContractChange(sb: Sb, p: { companyId: number; soDocNo
       ? [{ ...customer, debitSen: amount, creditSen: 0 }, { accountCode: ctx.advance, debitSen: 0, creditSen: amount }]
       : [{ accountCode: ctx.advance, debitSen: amount, creditSen: 0 }, { ...customer, debitSen: 0, creditSen: amount }];
     let entryDate = p.date ?? (first ? ctx.soDate : todayMyt());
-    /* A seeded old contract's VO dated before go-live but applied after the seeding: the baseline does not carry
-       it, so it posts on the ledger start. */
     if (ctx.golive && ctx.ledgerStart && entryDate < ctx.ledgerStart) entryDate = ctx.ledgerStart;
     const r = await postJournal(sb, {
       companyId,
@@ -241,8 +223,6 @@ export async function postContractChange(sb: Sb, p: { companyId: number; soDocNo
   return { ok: true, status: 'already_posted' };
 }
 
-/* ── Revenue: invoices and credit notes ─────────────────────────────────────────────────────────────────────────── */
-
 type AllocRow = { id: string; source_type: string; source_doc_no: string; line_key: string; account_code: string; amount_sen: number };
 
 async function readAllocations(sb: Sb, companyId: number, soDocNo: string): Promise<{ ok: true; rows: AllocRow[] } | { ok: false; error: string }> {
@@ -258,8 +238,6 @@ type RevenueCtx = {
   lines: ContractRevenueLine[]; accountOf: (l: ContractRevenueLine) => string; allocs: AllocRow[];
 };
 
-/** What a revenue event needs: the contract's accounts and team, its lines with their revenue accounts, and its allocations.
-    A line whose product has no group, or whose sub-category and group have no sales account, refuses by name. */
 async function loadRevenueCtx(sb: Sb, companyId: number, soDocNo: string): Promise<{ ok: true; ctx: RevenueCtx } | { ok: false; status: string; reason: string }> {
   const { data: so, error: soErr } = await sb.from('mfg_sales_orders').select('doc_no, so_kind, debtor_code, status')
     .eq('company_id', companyId).eq('doc_no', soDocNo).maybeSingle();
@@ -378,7 +356,6 @@ async function postRevenueEvent(sb: Sb, p: {
   }
 
   const already = new Map<string, number>();
-  /* Per line, what sits on each account (insertion order), for give-backs. */
   const booked = new Map<string, Map<string, number>>();
   for (const a of ctx.allocs) {
     if (isMine(a)) continue;
@@ -407,7 +384,6 @@ async function postRevenueEvent(sb: Sb, p: {
   } catch (err) {
     return { ok: false, status: 'post_failed', reason: `${p.soDocNo}: ${err instanceof Error ? err.message : String(err)}` };
   }
-  /* In the contract's line order (then lines no longer on it). */
   const order = [...ctx.lines.map((l) => l.key), ...[...delta.keys()].filter((k) => !bindingOf.has(k))];
   const moves: Move[] = [];
   for (const key of order) {
@@ -442,7 +418,6 @@ async function postRevenueEvent(sb: Sb, p: {
   const r = await postJournal(sb, { companyId: p.companyId, entryDate: p.date, sourceType: p.journalSource, sourceDocNo: p.docNo, narration: p.narration, lines });
   if (!r.ok) return { ok: false, status: r.status, reason: r.reason ?? r.status };
 
-  /* What this event allocated, replacing any stale rows of its own (a journal reversed by hand, posted again). */
   if (r.status === 'posted' || mine.length === 0) {
     if (mine.length > 0) {
       const { error } = await sb.from('reno_revenue_allocations').delete().in('id', mine.map((a) => a.id));
@@ -468,7 +443,6 @@ async function postRevenueEvent(sb: Sb, p: {
   return { ok: true, status: r.status === 'already_posted' ? 'already_posted' : 'posted', jeNo: r.jeNo, jeId: r.jeId };
 }
 
-/** A renovation invoice: Dr the contract's advance sub-account / Cr revenue by the waterfall (source SI). */
 export async function postRenovationInvoice(sb: Sb, si: {
   companyId: number; soDocNo: string; invoiceNumber: string; invoiceDate: string; totalSen: number; debtorName: string | null;
 }): Promise<RevenueEventResult> {
@@ -479,8 +453,6 @@ export async function postRenovationInvoice(sb: Sb, si: {
   });
 }
 
-/** Which renovation credit a credit note is, if any: a contract credit (creditContract) or a negative instalment
-    (billInstalment). Anything else posts as an ordinary note. */
 export async function renovationCreditKind(sb: Sb, companyId: number, noteId: string): Promise<{ ok: true; kind: 'contract' | 'instalment' | null } | { ok: false; reason: string }> {
   const [cc, bill] = await Promise.all([
     sb.from('reno_contract_credits').select('id').eq('company_id', companyId).eq('credit_note_id', noteId).limit(1),
@@ -495,9 +467,6 @@ export async function renovationCreditKind(sb: Sb, companyId: number, noteId: st
 
 type NoteLineRow = { company_id: number; note_id: string; line_no: number; description: string | null; account_code: string; amount_sen: number };
 
-/** A renovation credit note: Dr revenue (given back from the last tier filled) / Cr the customer control for a
-    contract credit, or Cr the advance for a negative instalment (source CN, doc = the note number). On a fresh posting
-    the note's own lines are rewritten to the revenue accounts it debited, when every one of them is a debit. */
 export async function postRenovationCredit(sb: Sb, p: {
   companyId: number; kind: 'contract' | 'instalment';
   note: { id: string; note_number: string; note_date: string; so_doc_no: string; total_sen: number; party_name?: string | null; reason?: string | null };
@@ -512,14 +481,11 @@ export async function postRenovationCredit(sb: Sb, p: {
   return r;
 }
 
-/** Best-effort: the journal is the record; the lines only tell the reader where it went. Never leaves a note with
-    no lines — a failed insert puts the old lines back. */
 async function rewriteNoteLines(sb: Sb, companyId: number, n: { id: string; note_number: string; reason?: string | null }, jeId: string): Promise<void> {
   const { data: jl, error: jErr } = await sb.from('journal_entry_lines').select('account_code, debit_sen, credit_sen').eq('journal_entry_id', jeId);
   if (jErr) return;
   const all = (jl ?? []) as Array<{ account_code: string; debit_sen: number; credit_sen: number }>;
   const debits = all.filter((l) => Number(l.debit_sen) > 0);
-  /* Only when the counter leg is the one credit: the note's lines become the revenue debits. */
   if (all.filter((l) => Number(l.credit_sen) > 0).length !== 1 || debits.length === 0) return;
   const { data: oldData, error: oErr } = await sb.from('acc_credit_note_lines').select('company_id, note_id, line_no, description, account_code, amount_sen')
     .eq('company_id', companyId).eq('note_id', n.id);
@@ -538,7 +504,6 @@ async function rewriteNoteLines(sb: Sb, companyId: number, n: { id: string; note
   }
 }
 
-/** The SO header roll-up from its live lines (the REST twin of renovation-so recomputeSoHeader). */
 async function recomputeSoHeaderRest(sb: Sb, companyId: number, soDocNo: string): Promise<void> {
   const { data: items, error } = await paginateAll((from, to) => sb.from('mfg_sales_order_items').select('id, total_sen, line_cost_sen, cancelled')
     .eq('company_id', companyId).eq('doc_no', soDocNo).order('id').range(from, to));
@@ -556,9 +521,6 @@ async function recomputeSoHeaderRest(sb: Sb, companyId: number, soDocNo: string)
   if (upErr) console.error(`[reno-ledger] ${soDocNo} header not recomputed:`, upErr.message);
 }
 
-/** Cancelling a credit note takes its revenue allocation away (its journal is reversed by the caller); a contract
-    credit's RENO-CREDIT row is cancelled too, so the contract stands at its amount again; a cancelled contract is
-    cleared again. Best-effort, logged. */
 export async function releaseRenovationCredit(sb: Sb, p: { companyId: number; noteId: string; noteNumber: string; soDocNo?: string | null }): Promise<void> {
   const { error } = await sb.from('reno_revenue_allocations').delete().eq('company_id', p.companyId)
     .in('source_type', [ALLOC_CREDIT, ALLOC_BILL_CREDIT]).eq('source_doc_no', p.noteNumber);
@@ -575,7 +537,6 @@ export async function releaseRenovationCredit(sb: Sb, p: { companyId: number; no
   if (so) await reclearIfCancelled(sb, p.companyId, so);
 }
 
-/** A cancelled invoice gives its tiers back: its allocations go (the caller reversed its journal). */
 export async function releaseInvoiceAllocations(sb: Sb, invoiceNumber: string, companyId: number | null): Promise<{ ok: true; soDocNo: string | null } | { ok: false; reason: string }> {
   const scoped = (q: Sb) => (companyId != null ? q.eq('company_id', companyId) : q);
   const { data, error: rErr } = await scoped(sb.from('reno_revenue_allocations').select('so_doc_no').eq('source_type', ALLOC_INVOICE).eq('source_doc_no', invoiceNumber));
@@ -586,10 +547,6 @@ export async function releaseInvoiceAllocations(sb: Sb, invoiceNumber: string, c
   return error ? { ok: false, reason: error.message } : { ok: true, soDocNo: rows[0].so_doc_no };
 }
 
-/* ── Cancel contract ────────────────────────────────────────────────────────────────────────────────────────────── */
-
-/** The live ledger balance of one account in one company (credit − debit): posted, not reversed, not a contra —
-    the rule the balance views use. The OPENING journal counts like any other. */
 async function accountBalance(sb: Sb, companyId: number, accountCode: string): Promise<{ ok: true; sen: number } | { ok: false; status: string; reason: string }> {
   const { data, error } = await paginateAll((from, to) => sb.from('journal_entry_lines').select('journal_entry_id, debit_sen, credit_sen')
     .eq('account_code', accountCode).order('journal_entry_id').range(from, to));
@@ -612,7 +569,6 @@ type CancelCtx = {
   rcan: Array<{ source_doc_no: string; reversed: boolean | null }>;
 };
 
-/** A contract's clearing state, whenever it was signed: its advance account's balance and its RCAN journals. */
 async function loadCancelCtx(sb: Sb, companyId: number, soDocNo: string): Promise<({ ok: true } & CancelCtx) | { ok: false; status: string; reason: string }> {
   const { data: so, error: soErr } = await sb.from('mfg_sales_orders').select('doc_no, so_kind, debtor_code, status')
     .eq('company_id', companyId).eq('doc_no', soDocNo).maybeSingle();
@@ -673,8 +629,6 @@ export async function postContractCancel(sb: Sb, p: { companyId: number; soDocNo
   return { ok: true, status: 'already_posted' };
 }
 
-/** After a posting or reversal that touched a contract's advance: when the contract is cancelled, clear it again.
-    Best-effort, logged — finance's "Post contract" retries. */
 export async function reclearIfCancelled(sb: Sb, companyId: number, soDocNo: string): Promise<void> {
   try {
     const { data: so } = await sb.from('mfg_sales_orders').select('status, so_kind').eq('company_id', companyId).eq('doc_no', soDocNo).maybeSingle();

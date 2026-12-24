@@ -75,8 +75,6 @@ const log = (...args: unknown[]): void => {
   console.error('[acc/deposit-invoices]', ...args);
 };
 
-/* ── The switch ──────────────────────────────────────────────────────────── */
-
 export async function loadDepositInvoiceSettings(
   sb: Db,
   companyId: number,
@@ -113,15 +111,12 @@ export async function saveDepositInvoiceSettings(
   return { ok: true };
 }
 
-/* ── Is one due? ─────────────────────────────────────────────────────────── */
-
 /* not_confirmed: finance has not confirmed the money yet (its official receipt is not FORMAL — SOP 4.2).
    renovation: a renovation contract never takes deposit invoices (chew, 21 Nov 2026). Its money is billed by
    instalment invoices and held as an advance until revenue is recognised (acc/reno-ledger), so a deposit invoice
    would count the same money as a sale twice the day a company's switch is turned on. */
 export type NotDueWhy = 'switched_off' | 'before_start' | 'no_date' | 'no_amount' | 'invoice_exists' | 'order_not_live' | 'not_confirmed' | 'renovation';
 
-/** A renovation contract (so_kind RENOVATION): never due a deposit invoice (NotDueWhy 'renovation'). */
 export const isRenovationOrder = (order: { so_kind?: string | null } | null | undefined): boolean =>
   String(order?.so_kind ?? '').toUpperCase() === 'RENOVATION';
 
@@ -137,7 +132,6 @@ const NOT_AN_ORDER = SO_NOT_AN_ORDER;
 export async function depositInvoiceDue(
   sb: Db,
   p: { companyId: number; soDocNo: string; paidAt: string | null | undefined; amountSen: number },
-  /* The switch, when the caller has already read it (issueDepositInvoice reads it first, as its cheapest gate). */
   loaded?: DepositInvoiceSettings,
 ): Promise<{ ok: true; due: true; date: string } | { ok: true; due: false; why: NotDueWhy } | { ok: false; reason: string }> {
   const amount = Number(p.amountSen);
@@ -160,8 +154,6 @@ export async function depositInvoiceDue(
   if (live) return { ok: true, due: false, why: 'invoice_exists' };
   return { ok: true, due: true, date };
 }
-
-/* ── Issue ───────────────────────────────────────────────────────────────── */
 
 export type IssueInput = {
   paymentId: string;
@@ -198,15 +190,12 @@ const activeFor = async (sb: Db, paymentId: string): Promise<{ row: DepositInvoi
 export async function issueDepositInvoice(
   sb: Db,
   p: IssueInput,
-  /* The caller has just read that no invoice stands for this payment (the edit hook). */
   knownNone = false,
 ): Promise<IssueResult> {
   const paymentId = String(p.paymentId).trim();
   const soDocNo = String(p.soDocNo).trim();
   if (!paymentId || !soDocNo) return { ok: false, status: 'read_failed', reason: 'payment id and order are required' };
 
-  /* The order carries the company and the customer — the same read the
-     payment's own posting makes (acc/payments), the same party code. */
   const [existing, { data: so, error: soErr }] = await Promise.all([
     knownNone ? Promise.resolve({ row: null, error: null }) : activeFor(sb, paymentId),
     sb.from('mfg_sales_orders')
@@ -224,7 +213,6 @@ export async function issueDepositInvoice(
   const companyId = order.company_id ?? null;
   if (companyId == null) return { ok: false, status: 'no_company', reason: `${soDocNo} carries no company` };
 
-  /* The switch first: it is one row, and a company with it off (Conts today) stops here. */
   const st = await loadDepositInvoiceSettings(sb, companyId);
   if (!st.ok) return { ok: false, status: 'read_failed', reason: st.reason };
   if (!st.settings.enabled) return { ok: true, status: 'not_due', why: 'switched_off' };
@@ -272,9 +260,6 @@ export async function issueDepositInvoice(
     const msg = String(error.message ?? '');
     const clash = String(error.code ?? '') === '23505' || /duplicate key/i.test(msg);
     if (!clash) return { ok: false, status: 'insert_failed', reason: msg };
-    /* A clash on the PAYMENT is a concurrent birth of the same invoice: read
-       it back rather than mint beside it. A clash on the number is the
-       counter racing; the next loop mints again. */
     if (/payment/i.test(msg)) {
       const again = await activeFor(sb, paymentId);
       if (again.error) return { ok: false, status: 'read_failed', reason: `invoice exists but could not be read back: ${again.error}` };
@@ -292,9 +277,6 @@ export async function issueDepositInvoice(
   };
 }
 
-/** Post one issued invoice's journal (Dr AR party / Cr DEPOSIT_INCOME) through
-    the one gate — keyed (DI, di_number), so a second post echoes — and record
-    the number on the invoice. */
 export async function postDepositInvoice(
   sb: Db,
   di: { id: string; companyId: number; diNumber: string; soDocNo: string; partyCode: string | null; partyName: string | null; amountSen: number; invoiceDate: string },
@@ -317,17 +299,12 @@ export async function postDepositInvoice(
   return { ok: true, jeNo: r.jeNo, status: r.status === 'already_posted' ? 'already_posted' : 'posted' };
 }
 
-/* ── Cancel ──────────────────────────────────────────────────────────────── */
-
 export type CancelResult =
   | { ok: true; status: 'cancelled'; diNumber: string; contraJeNo: string | null }
   | { ok: true; status: 'already_cancelled'; diNumber: string }
   | { ok: false; status: 'noted'; reason: string }
   | { ok: false; status: 'not_found' | 'read_failed' | 'reversal_failed' | 'update_failed'; reason: string };
 
-/** The credit notes standing against an invoice: the one that closed it
-    (`credit_note_id` — the final invoice's close-out, or a refund in full) and
-    any partial refund or conversion note naming it. */
 export async function notesAgainst(
   sb: Db, companyId: number, di: Pick<DepositInvoiceRow, 'di_number' | 'credit_note_id'>,
 ): Promise<{ ok: true; numbers: string[] } | { ok: false; reason: string }> {
@@ -336,7 +313,6 @@ export async function notesAgainst(
     const { data, error } = await sb.from('acc_credit_notes')
       .select('note_number').eq('company_id', companyId).eq('id', di.credit_note_id).maybeSingle();
     if (error) return { ok: false, reason: `closing note: ${error.message}` };
-    /* Linked is noted, even when the note cannot be read: the link is the fact. */
     numbers.push(String((data as { note_number?: string } | null)?.note_number ?? di.credit_note_id));
   }
   const partial = await refundedByInvoice(sb, companyId, [di.di_number]);
@@ -394,10 +370,6 @@ export async function cancelDepositInvoice(
   return { ok: true, status: 'cancelled', diNumber: di.di_number, contraJeNo };
 }
 
-/* ── The hooks the payment row calls (best-effort, never throw) ──────────── */
-
-/** After a payment row is born: issue its invoice when one is due. `row` is
-    the inserted payment (id, so_doc_no, paid_at, amount_sen, method). */
 export async function issueDepositInvoiceBestEffort(sb: Db, row: Record<string, unknown> | null | undefined, where: string): Promise<void> {
   if (!row) return;
   try {
@@ -449,7 +421,6 @@ export async function reissueDepositInvoiceBestEffort(
   }
 }
 
-/** After a payment is deleted: its standing invoice is cancelled by contra. */
 export async function cancelDepositInvoiceForPaymentBestEffort(
   sb: Db,
   p: { paymentId: string; reason: string; actor?: string | null },
@@ -466,13 +437,8 @@ export async function cancelDepositInvoiceForPaymentBestEffort(
   }
 }
 
-/* ── The backlog: payments due an invoice that have none ─────────────────── */
-
 export type MissingPayment = { id: string; so_doc_no: string; paid_at: string | null; amount_sen: number; method: string | null; created_by: string | null };
 
-/** The company's payments dated on or after the start that are due a deposit
-    invoice and have no standing one — what turning the switch on with a past
-    start date leaves behind, and what a hook hiccup skipped. */
 export async function missingDepositInvoices(
   sb: Db,
   companyId: number,
@@ -492,7 +458,6 @@ export async function missingDepositInvoices(
   });
   if (payErr) return { ok: false, reason: `payments: ${payErr.message}` };
   const dated = ((pays ?? []) as MissingPayment[]).filter((p) => dayOf(p.paid_at) != null && Number(p.amount_sen) > 0);
-  /* Only money finance has confirmed is owed its invoice (SOP 4.2). */
   const confirmed = await confirmedPaymentIds(sb, companyId, 'SOPAY', dated.filter((p) => awaitsConfirmation(p.method, p.amount_sen)).map((p) => String(p.id)));
   if (!confirmed.ok) return { ok: false, reason: `receipts: ${confirmed.reason}` };
   const candidates = dated.filter((p) => !awaitsConfirmation(p.method, p.amount_sen) || confirmed.ids.has(String(p.id)));
@@ -507,8 +472,6 @@ export async function missingDepositInvoices(
   if (diErr) return { ok: false, reason: `deposit invoices: ${diErr.message}` };
   const have = new Set(((dis ?? []) as Array<{ payment_id: string }>).map((d) => String(d.payment_id)));
 
-  /* The orders that already carry a live invoice, and the orders that are
-     no orders (draft, cancelled). */
   const docNos = [...new Set(candidates.map((p) => p.so_doc_no))];
   const invoiced = new Set<string>();
   const notLive = new Set<string>();
@@ -521,7 +484,6 @@ export async function missingDepositInvoices(
   if (orders.error) return { ok: false, reason: `orders: ${orders.error.message}` };
   if (sis.error) return { ok: false, reason: `order invoices: ${sis.error.message}` };
   for (const r of orders.data) {
-    /* A renovation contract is never due one (NotDueWhy 'renovation'): left out of the backlog too. */
     if (NOT_AN_ORDER.has(String(r.status ?? '').toUpperCase()) || isRenovationOrder(r)) notLive.add(String(r.doc_no));
   }
   for (const r of sis.data) if (absorbsOrderDeposit(r.status)) invoiced.add(String(r.so_doc_no));
@@ -531,9 +493,6 @@ export async function missingDepositInvoices(
   };
 }
 
-/** Issue every missing invoice, in payment-date order so the numbers follow
-    the money. Each payment answers for itself; one refusal does not stop
-    the rest. */
 export async function issueMissingDepositInvoices(
   sb: Db,
   companyId: number,
@@ -553,8 +512,6 @@ export async function issueMissingDepositInvoices(
   }
   return { ok: true, issued, skipped };
 }
-
-/* ── The close-out: one credit note per deposit invoice at the final invoice ─ */
 
 type NoteRow = Record<string, any>;
 
@@ -637,7 +594,6 @@ export async function applyDepositInvoicesToInvoice(
   return { ok: true, applied, skipped };
 }
 
-/** The hook the revenue posting calls (best-effort): never throws. */
 export async function applyDepositInvoicesBestEffort(
   sb: Db,
   p: { companyId: number | null; siId: string; siNumber: string; soDocNo: string | null; invoiceDate: string; actor: string | null },
@@ -682,7 +638,6 @@ export async function releaseDepositInvoicesFromInvoice(
   return { ok: true, released };
 }
 
-/** The hook the invoice cancel calls (best-effort): never throws. */
 export async function releaseDepositInvoicesBestEffort(sb: Db, p: { companyId: number | null; siId: string; siNumber: string; actor: string | null }): Promise<void> {
   if (p.companyId == null) return;
   try {

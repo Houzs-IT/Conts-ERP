@@ -1,24 +1,10 @@
-/* Where a bank charge may go, and the charge kept off a CREDIT.
-
-   Two kinds of charge share this: the one the bank deducts from a payment
-   ADVICE day (acc/payout-charge, Public Bank's RM 324, docs/bugs/0787) and the
-   one an acquirer keeps off a bank credit when it sends no advice at all
-   (GHL's RM 54, owner 2026-09-30). Both book Dr <the chosen expense> / Cr the
-   acquirer's transit under source SETTLECHARGE, and both ask the same four
-   questions of the account. A leaf module on purpose: the receipt poster
-   (acc/settlement) and the advice poster both read it, and neither imports
-   the other through here. */
-
 import { postJournal, reverseJournal } from './engine';
 import type { postSoPayment } from './payments';
 
-/* Borrowed from the poster rather than spelled out again — a new file's lint
-   ceiling is zero, and a second name for the same client would be worse. */
 type Db = Parameters<typeof postSoPayment>[0];
 
 export const CHARGE_SOURCE = 'SETTLECHARGE';
 
-/** The reason the account was refused — one sentence, shown as it is. */
 export type BadAccount = { ok: false; status: 'bad_account'; reason: string };
 
 /**
@@ -54,13 +40,10 @@ export async function checkExpenseLeaf(
    calls these — a credit and the charge kept off it are booked, and undone,
    together. */
 
-/** The journal key of the charge kept off one credit. */
 export const receiptChargeKey = (receiptId: number): string => `${CHARGE_SOURCE}-R${receiptId}`;
 
 export type ReceiptChargeInput = { amountSen: number; accountCode: string; note: string };
 
-/** What a kept charge must be before anything is written: said what it is for,
-    a positive amount, and an expense leaf of this company. */
 export async function checkReceiptCharge(
   sb: Db, companyId: number, input: ReceiptChargeInput,
 ): Promise<{ ok: true; charge: ReceiptChargeInput } | { ok: false; status: string; reason: string }> {
@@ -78,7 +61,6 @@ export async function checkReceiptCharge(
   return { ok: true, charge: { amountSen, accountCode, note } };
 }
 
-/** Book the charge kept off one credit: Dr the chosen expense / Cr the acquirer's transit. */
 export async function postReceiptCharge(
   sb: Db, companyId: number,
   p: { receiptId: number; acquirerCode: string; transitAccountCode: string; settledOn: string; receivedOn: string; charge: ReceiptChargeInput },
@@ -98,8 +80,6 @@ export async function postReceiptCharge(
   return { ok: true, jeNo: posted.jeNo, jeId: posted.jeId };
 }
 
-/** Take the charge kept off one credit back out: the contra sits on the
-    charge's own day, so the pair nets to zero in the month it was booked. */
 export async function undoReceiptCharge(
   sb: Db, companyId: number, receiptId: number,
 ): Promise<{ ok: true } | { ok: false; status: string; reason: string }> {

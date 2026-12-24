@@ -1,44 +1,3 @@
-// ----------------------------------------------------------------------------
-// journal-refs — what a journal entry IS, in the words a person recognises
-// (owner 2026-09-15, docs/bugs/0918, on the bank reconciliation's outstanding
-// list: 我需要看到 customer name，然后 source 改成 reference 吧，就是 or number, pv
-// number 等等 … so number 我还是需要). An entry's source is a system word and
-// a key ("SOPAY · 0bb232ad-…"); its REFERENCE is the document a person holds
-// and its WHO is the customer, the payee or the merchant. Resolved here for a
-// batch of entries, in a handful of reads, so every screen that lists
-// entries (the bank reconciliation, the general ledger) names them the same
-// way.
-//
-//   SOPAY / SIPAY   the payment's official receipt number when one exists,
-//                   and ALWAYS the sales order number (OR · SO); who = the
-//                   order's customer
-//   SOCONV          money moved from a cancelled order (docs/bugs/0927): the
-//                   new order, and the cancelled one it came from
-//   PV              the voucher number; who = the payee
-//   PI / API        the invoice number; who = the supplier
-//   RCT / ODR       the receipt number; who = the debtor
-//   SETTLEBANK      "<acquirer> payout dd/mm/yyyy" off the settlement receipt;
-//                   who = the acquirer
-//   anything else   the source document number as it is; who = the party, or
-//                   the entry's note
-// A reversal (…_REVERSAL) reads as its original does.
-//
-// The general ledger (docs/bugs/0924) prints the same knowledge as two
-// AutoCount columns, Ref. 1 and Ref. 2 — `doc` and `doc2` here:
-//
-//   SOPAY / SIPAY   doc = the receipt number, or the order when there is none
-//                   yet; doc2 = the order (blank when doc already is)
-//   PV              doc = the voucher number; doc2 = what a refund refunds
-//   PI / API        doc = the invoice number; doc2 = the supplier's own ref
-//   SI / DI / CN    doc = the document number; doc2 = its sales order
-//   SETTLE(MOVE)    doc = "<acquirer> settlement dd/mm/yyyy"; doc2 = the
-//                   merchant's transaction ref
-//   SETTLEBANK      doc = "<acquirer> payout dd/mm/yyyy"; doc2 = the bank ref
-//   SETTLECHARGE    doc = "<acquirer> charge dd/mm/yyyy"
-//   STOCKADJ        doc = "Stock mm/yyyy"
-//   MANUAL          nothing — the narration says what it is
-// ----------------------------------------------------------------------------
-
 import { fmtDate } from '../scm/shared/format';
 
 export type JournalRefSource = {
@@ -52,9 +11,7 @@ export type JournalRefSource = {
 export type JournalRef = {
   reference: string | null;
   who: string | null;
-  /** Ref. 1 — the document number a person files the entry under. */
   doc: string | null;
-  /** Ref. 2 — the second handle: the order, the supplier's ref, the bank ref. */
   doc2: string | null;
 };
 
@@ -69,13 +26,11 @@ const chunks = <T>(xs: T[]): T[][] => {
 
 const baseTypeOf = (t: string | null): string => String(t ?? '').replace(/_REVERSAL$/, '');
 
-/** "Stock 07/2026" off a STOCKADJ key (STOCKADJ-<company>-<yyyy>-<mm>, or STOCKADJ-REV-…). */
 export const stockMonthLabel = (doc: string): string => {
   const m = /(\d{4})-(\d{2})$/.exec(doc);
   return m ? `Stock ${m[2]}/${m[1]}` : doc;
 };
 
-/** Read one lookup table in chunks and fold it into a map. */
 async function lookup(sb: Db, companyId: number, table: string, keyCol: string, cols: string, keys: string[], label: string): Promise<{ ok: true; rows: Map<string, Record<string, unknown>> } | { ok: false; reason: string }> {
   const rows = new Map<string, Record<string, unknown>>();
   for (const ks of chunks(keys)) {
@@ -88,19 +43,11 @@ async function lookup(sb: Db, companyId: number, table: string, keyCol: string, 
 
 const str = (v: unknown): string | null => (v == null || v === '' ? null : String(v));
 
-/**
- * Resolve the reference, the who and the two document handles of every
- * entry given, keyed by je_no. Reads only what the entries call for — the
- * payments, orders, receipts, invoices and settlement rows they name — and
- * answers for the rest without a read. An entry the reads cannot place keeps
- * its source document number.
- */
 export async function resolveJournalRefs(sb: Db, companyId: number, entries: JournalRefSource[]): Promise<{ ok: true; refs: Map<string, JournalRef> } | { ok: false; reason: string }> {
   const refs = new Map<string, JournalRef>();
   const docsOf = (types: string[]): string[] =>
     [...new Set(entries.filter((e) => types.includes(baseTypeOf(e.sourceType)) && e.sourceDocNo).map((e) => String(e.sourceDocNo)))];
 
-  /* ── Sales-order payments: the payment → its order and its receipt ─────── */
   const paymentIds = docsOf(['SOPAY', 'SIPAY', 'SOCONV']);
   const orderOfPayment = new Map<string, string>();
   const movedFrom = new Map<string, string>();
@@ -124,7 +71,6 @@ export async function resolveJournalRefs(sb: Db, companyId: number, entries: Jou
     for (const o of (Array.isArray(data) ? data : []) as Array<{ doc_no: string; debtor_name: string | null }>) customerOfOrder.set(String(o.doc_no), String(o.debtor_name ?? ''));
   }
 
-  /* ── Documents with a second handle: the supplier's ref, the order ─────── */
   const pis = await lookup(sb, companyId, 'purchase_invoices', 'invoice_number', 'invoice_number, supplier_invoice_ref', docsOf(['PI']), 'purchase invoices');
   if (!pis.ok) return pis;
   const apis = await lookup(sb, companyId, 'ap_invoices', 'invoice_number', 'invoice_number, supplier_invoice_ref', docsOf(['API']), 'AP invoices');
@@ -138,7 +84,6 @@ export async function resolveJournalRefs(sb: Db, companyId: number, entries: Jou
   const pvs = await lookup(sb, companyId, 'payment_vouchers', 'pv_number', 'pv_number, payee_name, refund_source_doc_no', docsOf(['PV']), 'vouchers');
   if (!pvs.ok) return pvs;
 
-  /* ── Settlements: the row → its day and ref; the receipt → its day and bank ref; the batch → its acquirer ── */
   const settleKeys = docsOf(['SETTLE', 'SETTLEMOVE']);
   const rowIds = [...new Set(settleKeys.map((k) => Number(k.split('-')[1])).filter((n) => Number.isInteger(n)))];
   const settleRows = new Map<number, { txn_date: string | null; ref: string | null; acquirer_code: string | null }>();
@@ -194,7 +139,6 @@ export async function resolveJournalRefs(sb: Db, companyId: number, entries: Jou
       const or = receiptOfPayment.get(doc) ?? null;
       ref = {
         reference: so ? (or ? `${or} · ${so}` : so) : (or ?? doc),
-        /* The order's customer; failing that the party, failing that the note. */
         who: (so ? customerOfOrder.get(so) : null) || party || note,
         doc: or ?? so ?? doc,
         doc2: or ? so : null,
@@ -238,7 +182,6 @@ export async function resolveJournalRefs(sb: Db, companyId: number, entries: Jou
   return { ok: true, refs };
 }
 
-/** The entries with their reference and who written on — what a list prints. */
 export async function withJournalRefs<T extends JournalRefSource>(sb: Db, companyId: number, entries: T[]): Promise<{ ok: true; entries: Array<T & JournalRef> } | { ok: false; reason: string }> {
   const r = await resolveJournalRefs(sb, companyId, entries);
   if (!r.ok) return r;

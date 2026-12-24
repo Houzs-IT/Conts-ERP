@@ -1,14 +1,9 @@
-// A renovation contract's advance sub-account (spec 2.1, 2.5): a child of 480-0000 (Dream Crafter, renovation) or
-// 481-0000 (The Conts, inhouse renovation), coded parent prefix + the project's first letter + the next running number,
-// named after the project. No parent in the chart refuses by name — never a guess.
-
 import { describe, expect, test } from 'vitest';
 import { RenoError } from '../scm/lib/renovation-db';
 import { openAdvanceAccountSql, projectLetter } from './reno-advance-account';
 
 type Acc = { company_id: number; account_code: string; account_name: string; account_type: string; parent_code: string | null; section: string | null; is_active: boolean };
 
-/* The SQL the function sends, answered from memory. */
 const fakeDb = (accounts: Acc[]) => ({
   accounts,
   async q<T>(text: string, params: readonly unknown[] = []): Promise<T[]> {
@@ -41,7 +36,6 @@ describe('openAdvanceAccountSql', () => {
       parent_code: '481-0000', account_name: 'SKYLINE D-25-13', account_type: 'LIABILITY', section: 'CURRENT LIABILITIES', is_active: true,
     });
 
-    /* Renovation (Dream Crafter) under 480; its own series. */
     expect(await openAdvanceAccountSql(db, 1, { kind: 'RENOVATION', projectName: 'skyline b-1-2' })).toBe('480-S021');
   });
 
@@ -71,7 +65,6 @@ describe('openAdvanceAccountSql', () => {
     expect(db.accounts.find((a) => a.account_code === '480-T005')?.account_name).toBe('THE HIPSTER C10-05 MS IRIS');
     expect(await openAdvanceAccountSql(db, 1, { kind: 'RENOVATION', projectName: 'so-trofi a-3-1' })).toBe('480-T006');
     expect(db.accounts.find((a) => a.account_code === '480-T006')?.account_name).toBe('trofi a-3-1');
-    /* Only a leading "SO" followed by a dash: SOHO is a name. */
     expect(await openAdvanceAccountSql(db, 1, { kind: 'RENOVATION', projectName: 'SOHO SUITES' })).toBe('480-S001');
   });
 

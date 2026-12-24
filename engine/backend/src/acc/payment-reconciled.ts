@@ -35,22 +35,12 @@ import {
 } from '../scm/shared/so-field-policy';
 import { postSoPayment } from './payments';
 
-/** The permission Finance holds to correct a payment after the day it was
-    keyed. Named here so the two routes and any later surface spell it once. */
 export const SO_PAYMENT_AMEND = 'scm.so_payment.amend';
 
-/** The permission that lets a slip be dated outside the 14-day window
-    (scm/shared/payment-slip-date). Same reason as the key above: the three
-    write paths and the capability registry spell it once. */
 export const SO_PAYMENT_BACKDATE = 'scm.payment.backdate';
 
-/** What the audit row says when that right was exercised and the write owed no
-    reason of its own — so "why is this dated three weeks back" has an answer in
-    the SO's own history, not only in a permission table. */
 export const SLIP_DATE_OVERRIDE_NOTE = 'Slip date outside the 14-day window, recorded on the backdate right.';
 
-/* Borrowed from the poster rather than spelled out again — a new file's lint
-   ceiling is zero, and a second name for the same client would be worse. */
 type Db = Parameters<typeof postSoPayment>[0];
 
 export type PaymentReconciliation =
@@ -65,9 +55,6 @@ export async function paymentReconciliation(
   paymentId: string,
   source: 'SOPAY' | 'SIPAY' = 'SOPAY',
 ): Promise<PaymentReconciliation> {
-  /* 1. THE MERCHANT REPORT. First because it is the cheapest, the most exact
-        (the table's unique index is on the payment itself) and the only one
-        that answers for a payment with no ledger entry at all. */
   const { data: matched, error: matchErr } = await sb.from('acc_settlement_matches')
     .select('settlement_row_id, created_at')
     .eq('company_id', companyId)
@@ -111,14 +98,8 @@ export async function paymentReconciliation(
   if (jeErr) return { ok: false, reason: `entry read: ${jeErr.message}` };
   const live = ((jes ?? []) as Array<{ id: string; je_no: string; entry_date: string | null; reversed: boolean | null }>)
     .find((r) => !r.reversed);
-  /* No live entry: nothing for a bank statement or a month lock to have closed
-     over. Not reconciled — and the unbooked Self-check card is the one that
-     speaks for this state, not this function. */
   if (!live) return { ok: true, by: null };
 
-  /* 3. THE BANK STATEMENT. Keyed by je_no, which is what the matches table
-        carries — see its own column comment for why it is the number and not
-        the uuid. */
   const { data: claimed, error: claimErr } = await sb.from('acc_bank_statement_matches')
     .select('je_no')
     .eq('company_id', companyId)
@@ -157,22 +138,11 @@ export const RECONCILIATION_UNREADABLE =
   'Could not check whether this payment has already been reconciled, so nothing was changed. '
   + 'Try again in a moment, and tell IT if it keeps happening.';
 
-/**
- * The whole answer to "may this payment still be changed", reconciliation
- * included — the shape both the PATCH and the DELETE ask for.
- *
- * ONE call rather than "load the reconciliation, then call the predicate",
- * because those two steps have to stay in step and a route that did only the
- * first half would read as if it had checked. The predicate itself
- * (`paymentRowMutable`) remains the only place the RULE lives; this only feeds
- * it the fact it cannot fetch for itself.
- */
 export async function paymentMayChange(
   sb: Db,
   p: {
     companyId: number;
     paymentId: string;
-    /** The MY calendar day the ROW was keyed — never the date on the document. */
     createdDateMyt: string;
     todayDateMyt: string;
     soIsDraft: boolean;

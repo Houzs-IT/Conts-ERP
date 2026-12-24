@@ -12,9 +12,7 @@ export const AUTOCOUNT_RECEIVED_MAX_ROWS = 500;
 export interface AutocountReceivedRow { soDocNo: string; receivedSen: number | null }
 export interface AutocountReceivedPreviewRow extends AutocountReceivedRow {
   problems: string[];
-  /** What the contract holds now (null: not given). */
   currentSen: number | null;
-  /** A renovation contract holds the figure; else so_autocount_received. */
   contract?: boolean;
 }
 
@@ -56,7 +54,6 @@ export async function previewAutocountReceived(sb: Sb, companyId: number, rows: 
   };
 }
 
-/** Writes every row or none: a row with a problem stops the lot. */
 export async function applyAutocountReceived(sb: Sb, companyId: number, rows: readonly AutocountReceivedRow[], by: string | null = null): Promise<
   { ok: true; applied: number } | { ok: false; status: 'problems'; rows: AutocountReceivedPreviewRow[] } | { ok: false; status: 'error'; error: string }
 > {

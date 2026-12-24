@@ -1,12 +1,3 @@
-// What this file pins — the four rules 系统3 got wrong:
-//   1. ONLY a unique reference may auto-match. No unique ref (or an acquirer
-//      whose 决定4 config is still blank) ⇒ every line waits for a human.
-//   2. The date tolerance comes from the config row, not from a literal in the
-//      code (系统3's document said 3 days, its code said 7).
-//   3. One settlement can cover several orders — the pairs that add up are
-//      pointed at, not left for the operator to find.
-//   4. Money already cleared by another line is never offered again.
-
 import { describe, it, expect } from 'vitest';
 import { matchStatement, recordedNotArrived, listOnce, UNTAGGED_LIST, type PaymentCandidate, type MatchConfig } from './settlement-match';
 import type { ParsedRow } from './settlement-parse';
@@ -51,8 +42,6 @@ describe('the unique reference is the only automatic path', () => {
     expect(d.bucket).toBe('NEEDS_CONFIRM');
   });
 
-  /* Two payments of the same amount on the same day is a QUESTION. Ticking one
-     of them for him would be the system guessing with his money. */
   it('two payments on the same amount and date are offered but never pre-ticked', () => {
     const [d] = matchStatement(cfg(), [row({ ref: 'ZZZ' })], [
       pay({ approvalCode: 'A9' }),
@@ -69,26 +58,17 @@ describe('the unique reference is the only automatic path', () => {
     expect(d.candidates).toHaveLength(2);
   });
 
-  /* The owner cannot guarantee the approval code was typed correctly (2026-08-18:
-     我没办法确定 authorised code salesperson 一定填对), so a reference that hits
-     nothing must not become 'no payment recorded' — it falls through to amount
-     and date, and when there is exactly ONE the system offers it, pre-ticked,
-     for a human to confirm. Offered, never taken. */
   it('a reference that matches nothing falls through to amount+date, and the single answer is offered', () => {
     const [d] = matchStatement(cfg(), [row({ ref: 'ZZZ' })], [pay({ approvalCode: 'A9' })]);
     expect(d.bucket).toBe('NEEDS_CONFIRM');
     expect(d.matchReason).toBe('amount+date');
     expect(d.suggested.map((p) => p.docNo)).toEqual(['SO-2608-001']);
-    expect(d.matched).toHaveLength(0);            // suggested is not taken
+    expect(d.matched).toHaveLength(0);
     expect(d.clue).toMatch(/Reference ZZZ matched nothing/);
     expect(d.clue).toMatch(/Check it and confirm/);
   });
 });
 
-/* Owner 2026-10-21: 同一个 approval code 但金额不一样时，不自动配，改成让你自己
-   选. PBB's 16/09 RM 4,000 line was auto-matched to the RM 3,500 payment that
-   carried its code — the only one the screen could see — and the confirm,
-   which needs the line made to the sen, refused it at every "Confirm all". */
 describe('one payment carrying the reference, but for a different amount', () => {
   it('is never taken by itself: offered first, with the payments that could make the line, nothing ticked', () => {
     const [d] = matchStatement(cfg(), [row({ ref: '213017', grossSen: 400000 })], [
@@ -101,8 +81,6 @@ describe('one payment carrying the reference, but for a different amount', () =>
     expect(d.matchReason).toBe('ref');
     expect(d.matched).toEqual([]);
     expect(d.suggested).toEqual([]);
-    /* The code's own payment first, then the exact amount, then the rest; the
-       one outside the window is not offered. */
     expect(d.candidates.map((p) => p.id)).toEqual(['p97', 'x2', 'x1']);
     expect(d.comboHints).toEqual([['p97', 'x1']]);
     expect(d.clue).toBe('Reference 213017 is on HC-SO-2609-097, but for RM 3,500.00 — this line is RM 4,000.00. Pick the payment(s) that make it.');
@@ -114,8 +92,6 @@ describe('one payment carrying the reference, but for a different amount', () =>
       row({ lineNo: 2, ref: '555', grossSen: 350000 }),
     ], [pay({ id: 'p97', approvalCode: '213017', amountSen: 350000 })]);
     expect(ds[0]!.bucket).toBe('NEEDS_CONFIRM');
-    /* The second line has no code match; the payment is still unclaimed, so the
-       amount+date path can still offer it. */
     expect(ds[1]!.candidates.map((p) => p.id)).toEqual(['p97']);
   });
 });
@@ -174,8 +150,6 @@ describe('watchlist 1 — recorded, not arrived', () => {
     expect(list[0].ageDays).toBe(27);
   });
 
-  /* docs/bugs/0688 — the same untagged instalment, in every acquirer's pool,
-     was four rows and four times the money on the watch screens. */
   it('an untagged payment is listed once, under no acquirer; a tagged one keeps its acquirer', () => {
     const listed = new Set<string>();
     const untagged = pay({ id: 'u1', merchantProvider: null });
@@ -187,9 +161,6 @@ describe('watchlist 1 — recorded, not arrived', () => {
   });
 });
 
-/* 顾客可能刷一次卡，但是还两个单 (owner, 2026-08-20). Two was always suggested;
-   three worked only if the operator found it himself, because the hint looked
-   for pairs and nothing else. Both are the same act. */
 describe('one swipe settling several orders', () => {
   const pay = (id: string, sen: number): PaymentCandidate =>
     ({ source: 'SOPAY', id, docNo: `SO-${id}`, paidOn: '2026-08-01', amountSen: sen, approvalCode: null, customerName: null });
@@ -218,8 +189,6 @@ describe('one swipe settling several orders', () => {
     expect(line(123456).comboHints).toEqual([]);
   });
 
-  /* A screen offering more possibilities than a person can weigh is not
-     helping, so the list is capped rather than exhaustive. */
   it('stops at five suggestions', () => {
     const many = Array.from({ length: 10 }, (_, i) => pay(`p${i}`, 10000));
     const d = matchStatement(
@@ -232,9 +201,6 @@ describe('one swipe settling several orders', () => {
   });
 });
 
-/* A set that adds up ONE way is an answer whatever its size — the pre-tick used
-   to require exactly two documents, so a customer settling three orders with one
-   swipe was found and then not offered. */
 describe('pre-ticking the set that adds up', () => {
   const pay = (id: string, sen: number): PaymentCandidate =>
     ({ source: 'SOPAY', id, docNo: `SO-${id}`, paidOn: '2026-08-01', amountSen: sen, approvalCode: null, customerName: null });
@@ -257,8 +223,6 @@ describe('pre-ticking the set that adds up', () => {
     expect(d.clue).toMatch(/add up to it exactly/);
   });
 
-  /* Two ways to make the amount is a question. Nothing is ticked, and the
-     screen says how many ways there are rather than picking one. */
   it('ticks nothing when the amount can be made two ways', () => {
     const d = decide(100000, [pay('a', 60000), pay('b', 40000), pay('c', 60000), pay('d', 40000)]);
     expect(d.suggested).toEqual([]);
@@ -266,12 +230,6 @@ describe('pre-ticking the set that adds up', () => {
   });
 });
 
-/* 多张 so 那边放的 approval code 都一样，然后加起来金额是对的上卡机报告的，你不能
-   自动核对吗 (owner, 2026-08-20). He is right: one reference shared by several
-   payments that add up to the line exactly is one swipe the till split across
-   documents — the strongest evidence this module ever gets, and it used to be
-   sent to a human as "pick the right one", asking him to choose between things
-   that are not alternatives. */
 describe('one swipe, one reference, several documents', () => {
   const pay = (id: string, sen: number, code: string | null): PaymentCandidate =>
     ({ source: 'SOPAY', id, docNo: `SO-${id}`, paidOn: '2026-08-01', amountSen: sen, approvalCode: code, customerName: null });
@@ -297,10 +255,6 @@ describe('one swipe, one reference, several documents', () => {
     expect(d.matched).toHaveLength(3);
   });
 
-  /* The owner, when this used to insist that ALL of them add up: 这个情况当他对
-     的上卡机报告的数额也不应该出现不是? He is right. The usual cause of an extra
-     payment wearing this reference is a code mis-keyed onto an unrelated sale,
-     and the documents that add up ARE the swipe. */
   it('takes the ones that add up and leaves the odd one out, saying so', () => {
     const d = decide(125000, [pay('a', 80000, 'A123'), pay('b', 45000, 'A123'), pay('c', 30000, 'A123')]);
     expect(d.bucket).toBe('MATCHED');
@@ -308,8 +262,6 @@ describe('one swipe, one reference, several documents', () => {
     expect(d.clue).toMatch(/1 other payment\(s\) carry this reference and are not part of it — they stay open/);
   });
 
-  /* And the one left behind is not swept away: it is unsettled, so it shows on
-     the watchlist, which is exactly where a mis-keyed code should surface. */
   it('leaves the odd one unclaimed, so the watchlist can carry it', () => {
     const pool = [pay('a', 80000, 'A123'), pay('b', 45000, 'A123'), pay('c', 30000, 'A123')];
     const d = decide(125000, pool);
@@ -317,15 +269,12 @@ describe('one swipe, one reference, several documents', () => {
     expect(recordedNotArrived(pool, taken, '2026-08-05').map((p) => p.id)).toEqual(['c']);
   });
 
-  /* One payment among them making the amount by itself is still one way. */
   it('takes a single payment when that is what adds up', () => {
     const d = decide(125000, [pay('a', 125000, 'A123'), pay('b', 30000, 'A123')]);
     expect(d.bucket).toBe('MATCHED');
     expect(d.matched.map((p) => p.id)).toEqual(['a']);
   });
 
-  /* TWO ways to make it is a question no evidence here can answer: 700 + 550
-     + 550 against a line of 1,250 — which 550 was on the swipe? */
   it('asks when the amount can be made two ways', () => {
     const d = decide(125000, [pay('a', 70000, 'A123'), pay('b', 55000, 'A123'), pay('c', 55000, 'A123')]);
     expect(d.bucket).toBe('NEEDS_CONFIRM');
@@ -338,8 +287,6 @@ describe('one swipe, one reference, several documents', () => {
     expect(d.clue).toMatch(/no combination of them makes RM 1,250\.00 \(they come to RM 1,100\.00\)/);
   });
 
-  /* The claim is on all of them: a second line of the same file must not take
-     a payment this one already used. */
   it('claims every payment it took', () => {
     const ds = matchStatement(
       { code: 'MBB', has_unique_ref: true, date_tolerance_days: 3 },
@@ -354,8 +301,6 @@ describe('one swipe, one reference, several documents', () => {
     expect(ds[1]!.bucket).not.toBe('MATCHED');
   });
 
-  /* An acquirer that sends no unique reference may never auto-match, whatever
-     the till happened to key in — the brief forbids it outright. */
   it('never auto-matches for an acquirer with no unique reference', () => {
     const d = matchStatement(
       { code: 'GHL', has_unique_ref: false, date_tolerance_days: 3 },
@@ -367,10 +312,6 @@ describe('one swipe, one reference, several documents', () => {
   });
 });
 
-/* 他可能不止两张单加起来，可能超过两张 (owner, 2026-08-20). There is no ceiling
-   on how many documents one swipe covers, so there must be none in the matcher
-   either — a cap would fail silently, telling the operator to "pick the right
-   one" and giving him no reason why. */
 describe('a swipe covering many documents', () => {
   const pay = (id: string, sen: number, code: string | null = 'A123'): PaymentCandidate =>
     ({ source: 'SOPAY', id, docNo: `SO-${id}`, paidOn: '2026-08-01', amountSen: sen, approvalCode: code, customerName: null });
@@ -395,7 +336,6 @@ describe('a swipe covering many documents', () => {
     expect(d.matched).toHaveLength(10);
   });
 
-  /* And still finds the subset when one of many carries a mis-keyed code. */
   it('picks five out of six when the sixth is not part of it', () => {
     const d = byRef(150000, [
       pay('a', 10000), pay('b', 20000), pay('c', 30000),
@@ -406,8 +346,6 @@ describe('a swipe covering many documents', () => {
     expect(d.clue).toMatch(/1 other payment\(s\)/);
   });
 
-  /* The amount-only path is deliberately shallower — see the comment on
-     exactPairs — but it reaches well past two. */
   it('hints at five documents when the code matched nothing', () => {
     const d = matchStatement(
       { code: 'GHL', has_unique_ref: false, date_tolerance_days: 3 },
@@ -415,24 +353,9 @@ describe('a swipe covering many documents', () => {
       [pay('a', 10000, null), pay('b', 20000, null), pay('c', 30000, null), pay('d', 40000, null), pay('e', 50000, null)],
       new Set<string>(),
     )[0]!;
-    /* Largest first — that branch offers the window sorted by amount, which is
-       the order a person reads a list of candidates in. */
     expect([...(d.suggested ?? [])].map((p) => p.id).sort()).toEqual(['a', 'b', 'c', 'd', 'e']);
   });
 });
-
-/* ── A REFERENCE FAR FROM THE DAY ─────────────────────────────────────────────
-   Owner, 2026-09-09, on four PBB lines the screen called "No payment recorded
-   near …": each one HAD its payment in the ERP, carrying the identical approval
-   code and the identical amount, keyed five to eleven days after the swipe
-   because the sale was written up late. PBB's tolerance is three days, so the
-   payment was never loaded and the reference was never even looked at.
-
-   The loader now fetches a reference whatever its date (acc/settlement). What
-   is pinned here is what the MATCHER does with the distance: it offers the
-   payment rather than taking it, because a reference matching across two weeks
-   is also the shape of a code mis-keyed onto a later sale — and this is the one
-   path that books money without a human. */
 
 describe('a reference that matches outside the date window', () => {
   const far = (days: number) => matchStatement(
@@ -447,7 +370,6 @@ describe('a reference that matches outside the date window', () => {
     expect(d.bucket).toBe('NEEDS_CONFIRM');
     expect(d.matched).toEqual([]);
     expect(d.candidates.map((p) => p.id)).toEqual(['late']);
-    /* Pre-ticked: the evidence is strong, the decision is still his. */
     expect(d.suggested.map((p) => p.id)).toEqual(['late']);
   });
 
@@ -459,7 +381,6 @@ describe('a reference that matches outside the date window', () => {
     expect(d.clue).toMatch(/outside the 3-day window/);
   });
 
-  /* Inside the window nothing changes — the ordinary auto-match still stands. */
   it('inside the window it is still taken automatically', () => {
     const [d] = far(2);
     expect(d.bucket).toBe('MATCHED');
@@ -472,8 +393,6 @@ describe('a reference that matches outside the date window', () => {
     expect(far(4)[0]!.bucket).toBe('NEEDS_CONFIRM');
   });
 
-  /* A far reference is not claimed, so the SAME payment stays available to a
-     line that matches it properly. Taking it would settle the wrong line. */
   it('does not claim the payment away from a nearer line', () => {
     const ds = matchStatement(
       cfg({ date_tolerance_days: 3 }),
@@ -483,18 +402,11 @@ describe('a reference that matches outside the date window', () => {
     );
     expect(ds[0]!.bucket).toBe('NEEDS_CONFIRM');
     expect(ds[0]!.suggested.map((p) => p.id)).toEqual(['one']);
-    /* The line it really belongs to still auto-matches. */
     expect(ds[1]!.bucket).toBe('MATCHED');
     expect(ds[1]!.matched.map((p) => p.id)).toEqual(['one']);
   });
 });
 
-/* A DuitNow QR line (owner 2026-11-09: 这个hlbb merchant 的0000PP 是qr direct
-   去bank 的，不算卡机的). Its money went straight to the bank, so the sale behind
-   it was keyed Online, never Merchant. 2990's 31/10 RM 3,240 QR line was
-   "the system's guess" HOW YEE WEN — a card instalment keyed with no bank on
-   07/11 — while the QR sale itself, Jenny's, sat keyed Online with the QR's
-   own code and the matcher never looked at Online money. */
 describe('a QR line is matched to the Online sale, never to card money', () => {
   const qrLine = (over: Partial<ParsedRow> = {}): ParsedRow =>
     row({ lineNo: 23, txnDate: '2026-10-31', ref: null, grossSen: 324000, feeSen: 0, netSen: 324000, channel: 'QR', ...over });
@@ -551,10 +463,6 @@ describe('a QR line is matched to the Online sale, never to card money', () => {
     expect(d!.suggested.map((p) => p.id).sort()).toEqual(['a', 'b']);
   });
 
-  /* 2990's 31/10 RM 3,500 QR line, on production after #5449: four Online
-     payments of four different orders and customers in the window happened to
-     add up to it, and were pre-ticked. One QR scan is ONE payer — a set across
-     customers is arithmetic, not a payment. */
   it('Online payments of different customers that happen to add up are not offered', () => {
     const [d] = matchStatement(hlb, [qrLine({ grossSen: 350000, netSen: 350000 })], [], new Set(), [
       pay({ id: 'w', docNo: '2990-SO-2608-040', paidOn: '2026-10-29', amountSen: 100000, customerName: 'Wong' }),

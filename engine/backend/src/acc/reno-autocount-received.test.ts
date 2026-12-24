@@ -2,8 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { fakeSb } from '../scm/lib/fake-postgrest';
 import { applyAutocountReceived, previewAutocountReceived } from './reno-autocount-received';
 
-/* chew, 30 Nov 2026 ("那8张补"): AutoCount's collection is set on a renovation contract, or on any other live order of the
-   company in so_autocount_received; never on a cancelled order or another company's. */
 const world = () => fakeSb({
   mfg_sales_orders: [
     { doc_no: 'TC-SO-2611-044', company_id: 1, status: 'RENO_CONFIRMED' },
@@ -25,7 +23,6 @@ describe('AutoCount collection per order', () => {
     expect(sb.tables.so_autocount_received[0]).toMatchObject({ so_doc_no: 'TC-SO-2611-052', company_id: 1, received_sen: 204_990, set_by: 'Chew' });
     const again = await previewAutocountReceived(sb, 1, [{ soDocNo: 'TC-SO-2611-052', receivedSen: 204_990 }]);
     expect(again.ok && again.rows[0]!.currentSen).toBe(204_990);
-    /* Blank takes it back. */
     expect(await applyAutocountReceived(sb, 1, [{ soDocNo: 'TC-SO-2611-052', receivedSen: null }])).toEqual({ ok: true, applied: 1 });
     expect(sb.tables.so_autocount_received).toHaveLength(0);
   });

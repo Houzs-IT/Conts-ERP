@@ -1,29 +1,3 @@
-// ----------------------------------------------------------------------------
-// acc/payments — customer payments into the ledger, through the one gate.
-//
-// The sales side already records payments well (2,703 rows, RM 9.34M at the
-// time this module landed) — what it never did is book them. This module owns
-// that booking: Dr cash/bank/acquirer-transit, Cr AR, per the rules table.
-//
-// Idempotent per payment ROW: source_type 'SOPAY'/'SIPAY', source_doc_no = the
-// payment row's uuid. The engine's guard fails closed and the database's
-// acc_je_one_active_source index refuses a duplicate ACTIVE posting outright,
-// so the insert hook, the backfill endpoint and any retry can all run against
-// the same row without double-booking a sen.
-//
-// What is deliberately NOT posted:
-//   • method = 'imported' — migration-era rows; AutoCount's book already
-//     carries that money (the same seam as migrated_no_stock documents).
-//   • zero/negative amounts — a refund is a different document, not a
-//     negative receipt.
-//   • a payment finance has not confirmed yet (Conts, chew 29 Oct 2026; SOP
-//     4.2/4.5): money counts as received only once finance has checked the
-//     bank, i.e. its official receipt is FORMAL. Until then the poster answers
-//     'waiting_confirmation' and writes nothing; acc/receipt-confirm posts it
-//     the moment the receipt is formalised. Cash and transfer then debit the
-//     bank finance chose (the receipt's channel account, else BANK_DEFAULT).
-// ----------------------------------------------------------------------------
-
 import { postJournal, reverseJournal, rewriteDraftJournal, validateJournal, type PostJournalInput, type PostJournalResult, type ReverseJournalResult } from './engine';
 import { resolveRoles, customerPaymentLines, orderMoneyTransferLines, settlementDepartments, type RuleLine } from './rules';
 import { debtorControl, noCustomerAccountReason, resolveDebtorRoles } from '../conts/parties';
@@ -51,9 +25,7 @@ export type SoPaymentRow = {
   merchant_provider: string | null;
   amount_sen: number;
   company_id: number | null;
-  /** A converted row (method `converted`): the cancelled order it moved money from (docs/bugs/0927). */
   converted_from_so_doc_no?: string | null;
-  /** When the row was keyed — for a converted row, the day the money was moved, which dates the transfer; the row keeps the ORIGINAL paid_at. */
   created_at?: string | null;
 };
 
@@ -65,7 +37,6 @@ export type SoPaymentRow = {
    bank the money landed in. Card money is not drafted: merchant reconciliation confirms it. */
 export const DRAFT_SOURCE = { SOPAY: 'SOPAY_DRAFT', SIPAY: 'SIPAY_DRAFT' } as const;
 const CARD_METHODS = new Set(['merchant', 'installment']);
-/** Is a draft entry made for this payment while it waits? */
 export const draftsWhileWaiting = (method: string | null | undefined, amountSen: unknown): boolean =>
   awaitsConfirmation(method, amountSen) && !CARD_METHODS.has(String(method ?? ''));
 
@@ -85,35 +56,24 @@ async function writePaymentEntry(sb: any, source: 'SOPAY' | 'SIPAY', input: Post
   if (held) {
     const r = await rewriteDraftJournal(sb, held.id, { ...input, sourceType, postNow: !draft });
     if (r && !(r.ok && r.status === 'already_posted')) return r;
-    /* Not reusable, or the payment posted elsewhere meanwhile: the draft goes. */
     await discardDraftEntry(sb, source, paymentId);
     if (r) return r;
   }
   return postJournal(sb, { ...input, sourceType, postNow: !draft });
 }
 
-/** The method of a row that moved money from a cancelled order (docs/bugs/0927). */
 export const CONVERTED_METHOD = 'converted';
-/** The transfer's own source type — one entry per converted row, keyed on the row's id like SOPAY. */
 export const CONVERT_SOURCE = 'SOCONV';
 
 export type PostPaymentResult =
   | { ok: true; status: 'posted' | 'already_posted'; jeNo: string; jeId: string }
-  /** The DRAFT entry of money still waiting for the bank (draft: true): written, booking nothing. */
   | { ok: true; status: 'drafted'; jeNo: string; jeId: string }
-  /** draft: true on money no draft is made for (card money, a credit applied, an amount of nothing). */
   | { ok: true; status: 'skipped_no_draft' }
-  /** skipped_before_ledger_start: dated before the books start (Conts) — in the opening balances. */
   | { ok: true; status: 'skipped_imported' | 'skipped_zero' | 'skipped_before_ledger_start' }
-  /** Finance has not confirmed the money yet (its receipt is not FORMAL): nothing written, a normal wait. */
   | { ok: true; status: 'waiting_confirmation' }
-  /** The dry run's answer: the gate would take it, with these lines (docs/bugs/0652). */
   | { ok: true; status: 'would_post'; entryDate: string; lines: RuleLine[] }
   | { ok: false; status: string; reason?: string };
 
-/** Resolve the acquirer's transit account by the DISPLAY name the sales panel
-    stores (brief §2.13: same row for screen and ledger). Unmapped or unreadable
-    → null, and the caller books to the generic EDC transit LOUDLY. */
 async function transitFor(
   sb: any,
   companyId: number | null,
@@ -180,9 +140,6 @@ async function confirmedMoney(
   return { ok: true, bank: conf.channelAccountCode, legacy: conf.legacy || !conf.confirmed };
 }
 
-/** The debit account a confirmed cash / transfer payment books: the bank
-    finance chose, BANK_DEFAULT when none was named; a legacy posting keeps the
-    old rule (no bank passed). */
 const moneyAccountOf = (money: { bank: string | null; legacy: boolean }, bankDefault: string): string | null =>
   money.legacy ? null : (money.bank || bankDefault);
 
@@ -222,7 +179,6 @@ export async function postSoPayment(sb: any, p: SoPaymentRow, opts: { dryRun?: b
   const customerName = order?.debtor_name ?? null;
   const customerCode = customerPartyCode(order?.debtor_code, order?.customer_id);
 
-  /* Conts: the customer's own control (scm.debtors); a customer with none waits for finance, never the AR rule. */
   const dr = await resolveDebtorRoles(sb, companyId, customerCode);
   if (!dr.ok) return dr.noAccount ? noAccountResult(sb, companyId, entryDate, dr.error) : { ok: false, status: 'post_failed', reason: dr.error };
   const roles = dr.roles;
@@ -245,9 +201,6 @@ export async function postSoPayment(sb: any, p: SoPaymentRow, opts: { dryRun?: b
       customerName,
     }, amountSen),
   };
-  /* DRY RUN (docs/bugs/0652): "would this post, and if not, why?" — answered
-     by the gate's own checks with nothing written. The hook itself only ever
-     logged its refusals to the console, so this is the diagnosis it never had. */
   if (opts.dryRun) {
     const v = await validateJournal(sb, input);
     if (!v.ok) return { ok: false, status: v.status, reason: v.reason };
@@ -263,8 +216,6 @@ export async function postSoPayment(sb: any, p: SoPaymentRow, opts: { dryRun?: b
   return { ok: false, status: r.status, reason: r.reason };
 }
 
-/** The order's customer, the way every AR leg names them (docs/bugs/0655): the
-    company, the name, and the party code by the one rule. */
 async function orderCustomer(sb: any, docNo: string): Promise<{ ok: true; companyId: number | null; code: string | null; name: string | null } | { ok: false; reason: string }> {
   const { data, error } = await sb
     .from('mfg_sales_orders')
@@ -277,12 +228,6 @@ async function orderCustomer(sb: any, docNo: string): Promise<{ ok: true; compan
   return { ok: true, companyId: o.company_id ?? null, code: customerPartyCode(o.debtor_code, o.customer_id), name: o.debtor_name ?? null };
 }
 
-/**
- * A converted row's entry: Dr AR of the cancelled order's customer / Cr AR of
- * the new order's customer, dated the day the money was moved (docs/bugs/0927).
- * Keyed (SOCONV, the converted row's id), so a retry echoes. The row names
- * the cancelled order; that order names the customer released.
- */
 async function postConvertedPayment(sb: any, p: SoPaymentRow, opts: { dryRun?: boolean }): Promise<PostPaymentResult> {
   const amountSen = Number(p.amount_sen);
   if (!Number.isInteger(amountSen) || amountSen <= 0) return { ok: true, status: 'skipped_zero' };
@@ -292,16 +237,12 @@ async function postConvertedPayment(sb: any, p: SoPaymentRow, opts: { dryRun?: b
   if (!from.ok) return { ok: false, status: 'so_read_failed', reason: from.reason };
   if (!to.ok) return { ok: false, status: 'so_read_failed', reason: to.reason };
   const companyId = to.companyId ?? p.company_id ?? null;
-  /* The transfer is dated the day it was made; a converted row keeps the
-     original paid_at for the screen, so the entry date rides beside it. */
   const entryDate = (p.created_at ? mytDateOf(p.created_at) : null) ?? paymentDate(p.paid_at);
   if (!entryDate) return { ok: false, status: 'bad_paid_at', reason: `converted payment ${p.id} has no usable date` };
   const roles = await resolveRoles(sb, companyId);
-  /* Conts: each customer's own control — the money leaves one and lands on the other. */
   const [fromCtl, toCtl] = await Promise.all([debtorControl(sb, companyId, from.code), debtorControl(sb, companyId, to.code)]);
   if (!fromCtl.ok) return { ok: false, status: 'post_failed', reason: fromCtl.error };
   if (!toCtl.ok) return { ok: false, status: 'post_failed', reason: toCtl.error };
-  /* Never guessed onto the AR rule: a customer with no account waits for finance (chew, 29 Oct 2026). */
   if (!fromCtl.control) return noAccountResult(sb, companyId, entryDate, noCustomerAccountReason(from.code));
   if (!toCtl.control) return noAccountResult(sb, companyId, entryDate, noCustomerAccountReason(to.code));
   const input = {
@@ -397,8 +338,6 @@ export async function postSiPayment(sb: any, p: SiPaymentRow, opts: { draft?: bo
   const transit = p.method === 'merchant' || p.method === 'installment'
     ? await transitFor(sb, companyId, p.merchant_provider)
     : null;
-  /* Conts: it comes off the departments the invoice was debited in (acc/rules siLines), so the aging and the trial
-     balance of one department net out as it is paid: cleaning billed to an outside client is Rental's. */
   const { data: items, error: itemsErr } = await sb.from('sales_invoice_items').select('item_group, line_total_sen').eq('sales_invoice_id', p.sales_invoice_id);
   if (itemsErr) return { ok: false, status: 'si_read_failed', reason: `lines: ${itemsErr.message}` };
   const departments = settlementDepartments(amountSen, [{
@@ -435,19 +374,16 @@ export async function postSiPayment(sb: any, p: SiPaymentRow, opts: { draft?: bo
    post it. Batched and idempotent: safe to call repeatedly until `remaining`
    is zero; a row that fails is reported, not retried in-loop, and does not
    stop the batch (§2.14: the failure list IS the output). */
-/** One candidate's verdict in a backfill run — real or dry (docs/bugs/0652). */
 export type BackfillRow = { id: string; docNo: string; paidOn: string; method: string; amountSen: number; status: string; reason?: string };
 
 export async function backfillSoPayments(
   sb: any,
   batchLimit = 200,
-  /** dryRun: put each candidate through the gate's checks and report; write nothing. */
   opts: { dryRun?: boolean } = {},
 ): Promise<{
   ok: boolean; dryRun: boolean; scanned: number; posted: number; wouldPost: number; skipped: number;
   failed: Array<{ id: string; status: string; reason?: string }>; rows: BackfillRow[]; remaining: number; reason?: string;
 }> {
-  // Every payment id that already carries an ACTIVE entry.
   const postedIds = new Set<string>();
   {
     let from = 0;
@@ -467,7 +403,6 @@ export async function backfillSoPayments(
     }
   }
 
-  // Candidate payment rows, oldest first — a deterministic, resumable order.
   const candidates: SoPaymentRow[] = [];
   {
     let from = 0;
@@ -519,7 +454,6 @@ export async function backfillSoPayments(
   };
 }
 
-/** Void the ledger entry for a DELETED SI payment row. Idempotent. */
 export async function reverseSiPayment(
   sb: any,
   paymentId: string,
@@ -532,10 +466,6 @@ export async function reverseSiPayment(
   });
 }
 
-/** Book every not-yet-booked payment of ONE invoice. The quick-pay route's
-    insert does not return the new row, so its hook (and the normal route's)
-    posts by convergence instead: the engine's idempotency makes already-booked
-    rows no-op, so this is also a per-invoice self-heal. */
 export async function postUnpostedSiPayments(
   sb: any,
   salesInvoiceId: string,
@@ -590,14 +520,10 @@ export type UnbookedPayment = {
   method: string;
 };
 
-/** What the payment tables hold when NOTHING has ever booked — the same
-    three skips as the poster (imported, zero, undated), so the figure is the
-    money the hook should have moved and did not. */
 export type NeverBooked = { count: number; totalSen: number; firstPaidOn: string | null; lastPaidOn: string | null };
 
 async function neverBookedSummary(sb: any, companyId: number): Promise<{ ok: true; summary: NeverBooked } | { ok: false; reason: string }> {
   const summary: NeverBooked = { count: 0, totalSen: 0, firstPaidOn: null, lastPaidOn: null };
-  /* Only money finance has confirmed was due to book (acc/receipts). */
   const confirmed = new Set<string>();
   {
     let from = 0;
@@ -656,8 +582,6 @@ export async function unbookedPayments(
   | { ok: true; since: string | null; rows: UnbookedPayment[]; totalSen: number; neverBooked?: NeverBooked }
   | { ok: false; reason: string }
 > {
-  /* Every payment id that already carries an ACTIVE entry, and the earliest
-     date any of them was booked on. One read serves both. */
   const booked = new Set<string>();
   let since: string | null = null;
   {
@@ -667,7 +591,6 @@ export async function unbookedPayments(
       const { data, error } = await sb.from('journal_entries')
         .select('source_doc_no, entry_date, reversed, source_type')
         .eq('company_id', companyId)
-        /* A converted row's entry is the transfer (docs/bugs/0927) — booked, by its own name. */
         .in('source_type', ['SOPAY', 'SIPAY', CONVERT_SOURCE])
         .range(from, from + page - 1);
       if (error) return { ok: false, reason: `journal scan: ${error.message}` };
@@ -683,11 +606,6 @@ export async function unbookedPayments(
     }
   }
 
-  /* No payment has EVER been booked here, so there is no boundary to draw and
-     every payment would be listed. Report the STATE instead of the list — with
-     how much money that state is holding (docs/bugs/0652: a company whose hook
-     had refused every payment read as "all of them" on the card, because
-     nothing had ever booked and so there was "no period to check"). */
   if (since == null) {
     const nb = await neverBookedSummary(sb, companyId);
     if (!nb.ok) return { ok: false, reason: nb.reason };
@@ -736,17 +654,10 @@ export async function unbookedPayments(
   if (!siConfirmed.ok) return { ok: false, reason: `receipts: ${siConfirmed.reason}` };
   take('SIPAY', siRows, (r) => String(r.sales_invoice_id ?? ''), siConfirmed.ids);
 
-  /* Oldest first: the one that has been wrong longest is the one to chase. */
   rows.sort((a, b) => a.paidOn.localeCompare(b.paidOn));
   return { ok: true, since, rows, totalSen: rows.reduce((s, r) => s + r.amountSen, 0) };
 }
 
-/* ── A payment that no longer says what its entry says ──────────────────────
-   The reads behind acc/payment-drift's decision. Both payment tables are
-   PAGED in full rather than bounded by a date: the date is one of the things
-   that can have been edited, so a window would hide exactly the row it was
-   looking for. Only ACTIVE (posted, not reversed) SOPAY/SIPAY entries count —
-   a reversed one has already been superseded and says nothing about today. */
 export async function paymentEntryDisagreements(
   sb: any,
   companyId: number,
@@ -781,8 +692,6 @@ export async function paymentEntryDisagreements(
       from += page;
     }
   }
-  /* Nothing has been booked here, so nothing can disagree. Skipping the two
-     table scans in that case keeps a fresh company cheap. */
   if (entries.length === 0) return { ok: true, rows: [], scanned: 0 };
 
   const payments: PaymentFact[] = [];
