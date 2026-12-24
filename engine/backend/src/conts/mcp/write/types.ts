@@ -36,6 +36,9 @@ export interface CatalogEntry {
   /** The body keys the route reads. strict: only these keys may be sent; otherwise they are what the route is known to
    *  read and the route's own validation decides the rest. */
   body: { keys: string[]; strict: boolean };
+  /** Fields that hold another record's id (a driver, a lorry): where its name is read, so the card names it, and an id
+   *  that is not there is refused before anything is proposed. */
+  ids?: Readonly<Record<string, IdField>>;
   /** The GET pattern that reads the record "before" (and after), its params in the same order; null when none. */
   read: string | null;
   /** Why an excluded route is never offered. */
@@ -68,6 +71,16 @@ export interface KeepLines {
   pinned?: { keys: readonly string[]; beforeKeys?: readonly string[] };
   /** A sent line whose value here is zero (or missing) is skipped by the handler: refused as a dropped line. */
   nonZero?: string;
+}
+export interface IdField {
+  /** The GET that lists them; with "{id}" in it, the GET that opens one. */
+  from: string;
+  /** What it is, in plain words ("driver"). */
+  what: string;
+  /** The keys that make its name, joined with a space. */
+  name: readonly string[];
+  /** The id and the name on the record read before, when it holds them under other keys. */
+  before?: readonly [id: string, name: string];
 }
 export interface DeleteOnlyWhen {
   /** A dotted path in the record read before ("journalEntry.posted"). */

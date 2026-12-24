@@ -8,7 +8,7 @@ import { catalogCounts, parsePattern, writeRoutesOf, type PatternSeg } from "../
 import type { CatalogEntry, DeleteScan, Gate, WriteMethod } from "../write/types";
 import { DELETE_PLACE_ALLOW, DELETE_ROUTE_ALLOW } from "./delete-overrides";
 import { moduleOf, WRITE_MODULES } from "./modules";
-import { CONTS_READ_OVERRIDES, CONTS_TIER_RULES } from "./rules";
+import { CONTS_BODY_FIELDS, CONTS_READ_OVERRIDES, CONTS_TIER_RULES } from "./rules";
 import { WRAPPER_BODIES } from "./wrappers";
 
 type RouteRow = { method: string; path: string; handler: unknown };
@@ -193,7 +193,8 @@ export function buildCatalog(routes: readonly RouteRow[], gate: unknown, deletes
     let id = entryId(w.method, w.path);
     for (let n = 2; ids.has(id); n++) id = `${entryId(w.method, w.path)}_${n}`;
     ids.add(id);
-    const strict = WRAPPER_BODIES[id] as readonly string[] | undefined;
+    const fields = CONTS_BODY_FIELDS[`${w.method} ${w.path}`] as (typeof CONTS_BODY_FIELDS)[string] | undefined;
+    const strict = (WRAPPER_BODIES[id] as readonly string[] | undefined) ?? fields?.keys;
     out.push({
       id,
       method: w.method,
@@ -204,6 +205,7 @@ export function buildCatalog(routes: readonly RouteRow[], gate: unknown, deletes
       permission: preAuth ? "none (outside the staff sign-in)" : words.length ? words.join(" + ") : "signed-in staff (the route checks the rest)",
       gates: preAuth ? [] : gates,
       body: strict ? { keys: [...strict].sort(), strict: true } : { keys: bodyKeysOf(sources), strict: false },
+      ...(fields?.ids ? { ids: fields.ids } : {}),
       read: preAuth ? null : (CONTS_READ_OVERRIDES[`${w.method} ${w.path}`] ?? readRouteFor(w.path, gets)),
       ...(reason ? { reason } : tier === "excluded" ? { reason: "excluded" } : {}),
       ...(scan ? { deletesRows: { tables: scan.tables, soft: scan.soft, ...(verdict?.allowed ? { allowed: verdict.why } : {}) } } : {}),

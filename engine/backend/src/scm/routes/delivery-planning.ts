@@ -86,6 +86,7 @@ import { activeCompanyId, scopeToCompany, scopeToAllowedCompanies, companyCodeMa
 /* Service-Case rows on this board are company-scoped (owner ruling 2026-08-21).
    Both statements live in ONE module, with the reasoning, so the predicate is
    assertable and cannot be re-derived by hand here. */
+import { scheduleReadHandler } from './delivery-schedule-read';
 import { assrBoardUnionSql, assrOpenCaseGuardSql, ASSR_BOARD_LEGS } from '../lib/assr-board-scope';
 import { recordSoAudit, type FieldChange } from '../lib/so-audit';
 import { advanceSoGeneration } from '../lib/so-generation';
@@ -1884,6 +1885,8 @@ deliveryPlanning.get('/:docNo/lines', async (c) => {
 });
 
 deliveryPlanning.get('/do/:doRef/pod', doPodContextHandler);
+/* What it is scheduled as now, read before PATCH /:type/:id/schedule by the AI connector (delivery-schedule-read.ts). */
+deliveryPlanning.get('/:type/:id/schedule', scheduleReadHandler);
 
 /* Region match: ALL → everything; else a configured region code → orders whose
    region set (customer-state buckets) includes it. validCodes is the active

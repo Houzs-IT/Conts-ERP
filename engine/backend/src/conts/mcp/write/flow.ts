@@ -18,7 +18,7 @@
 //
 // Pure apart from the adapter (./types.ts), so the whole path is unit-tested with a stand-in app.
 import { catalogCounts, checkBody, fillByPosition, fillPattern, parsePattern } from "./catalog";
-import { beforeFingerprint, fieldChanges, type ChangeKind, type FieldChange } from "./diff";
+import { beforeFingerprint, comparedKeys, fieldChanges, namedChanges, type ChangeKind, type FieldChange } from "./diff";
 import { NO_DELETE_REASON, isDeleteAction, isDeleteRoute, keepLinesRefusal } from "./classify";
 import { DAILY_WRITE_LIMIT, dailyLimitRefusal } from "./limits";
 import { grantWritePermit } from "./permit";
@@ -183,7 +183,9 @@ export async function proposeChange<P extends WritePerson>(ad: WriteAdapter<P>, 
   if (lines) return refuse(`Not done: ${lines}. Make this change in ${ad.systemName} directly.`, 403, `${tgt} ${filled.path}`, "drops a line");
   const body = checked.body;
   const bodyText = body === null ? null : JSON.stringify(body);
-  const changes = fieldChanges(kind, before, body);
+  const named = await namedChanges(e, before, body, fieldChanges(kind, before, body), (path) => ad.readAs(caller.person, path));
+  if (!named.ok) return refuse(named.error, 400, `${tgt} ${filled.path}`, "unknown id");
+  const changes = named.changes;
   // Security review round 2, item B: every value is shown in full, here and on the in-app approval screen; one too
   // large or not readable as text is refused, never cut.
   const unshowable = unshowableValue(changes);
@@ -195,7 +197,7 @@ export async function proposeChange<P extends WritePerson>(ad: WriteAdapter<P>, 
   }
   await insertPending(
     ad.db,
-    { id, userId: caller.person.id, tokenId: caller.tokenId, clientId: caller.clientId, appName: caller.appName ?? null, actionId: e.id, tier: e.tier, method: e.method, path: filled.path, body: bodyText, before: beforeText, beforeHash: await beforeFingerprint(before, body), summary: e.summary },
+    { id, userId: caller.person.id, tokenId: caller.tokenId, clientId: caller.clientId, appName: caller.appName ?? null, actionId: e.id, tier: e.tier, method: e.method, path: filled.path, body: bodyText, before: beforeText, beforeHash: await beforeFingerprint(before, comparedKeys(e, body)), summary: e.summary },
     ad.now(),
   );
   return answer(true, 200, {
@@ -273,7 +275,7 @@ async function runClaimed<P extends WritePerson>(ad: WriteAdapter<P>, person: P,
   if (readPath) {
     const r = await ad.readAs(person, readPath);
     fresh = r.ok ? r.value : null;
-    const nowHash = r.ok ? await beforeFingerprint(r.value, body) : `unreadable:${r.status}`;
+    const nowHash = r.ok ? await beforeFingerprint(r.value, comparedKeys(e, body)) : `unreadable:${r.status}`;
     if (nowHash !== row.beforeHash) {
       await recordOutcome(ad.db, row.id, "stale", null, "before changed since the proposal");
       await releaseDailyPlace(ad.db, person.id, tier, now);
