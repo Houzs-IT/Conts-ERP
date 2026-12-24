@@ -7,7 +7,7 @@
  * stripping). The only writes are confirm_action's, through the ERP's own endpoints as the person, fenced by the
  * write catalog entry a single-use permit names (mcpCatalog.ts, mcpActions.ts, mcpInner.ts, functions/api/_middleware.ts).
  */
-import { seesFrom, serverFault } from './mcpRedact';
+import { SEES_NOTHING, type Sees, redactForRole, seesFrom, serverFault } from './mcpRedact';
 import { type Env, audit } from './db';
 import { sessionState } from './auth';
 import { accessFor, levelAt, refusalFor } from './access';
@@ -27,6 +27,7 @@ import { confirmWrite, proposeWrite, runMailReply, type WriteDeps } from './mcpW
 import { OUTSIDE_APPROVAL_NOTE, RELAYED_REASON, approvalReplyText, catalogEntry, fenceAdmits, payloadTextRefusal, switchRefusal } from './mcpCatalog';
 import { CHANGE_TOOL_NAMES, confirmChange, runChangeTool, type ChangeDeps, type ChangeOutcome } from './mcpChange';
 import { BAD_PART, filePart, partArg, safeName, type FileItem } from './mcpFileParts';
+import { dryRun } from './mcpPreview';
 import { TEXT_TOO_LARGE, scrubTextFile } from './mcpGetDocument';
 
 /** A tool's content: text, or a file itself (mcpFileParts.ts): an image item, or a resource with its bytes as a blob. */
@@ -53,13 +54,23 @@ const enc = encodeURIComponent;
 
 /** One request through the API in-process as the person (mcpDispatch.ts). A write carries the action id the middleware
  *  needs a permit for; nothing else can make one. */
-async function inner(c: ToolCtx, method: string, path: string, o: { body?: unknown; actionId?: string } = {}): Promise<Response> {
+async function inner(c: ToolCtx, method: string, path: string, o: { body?: unknown; actionId?: string; env?: Env } = {}): Promise<Response> {
   const headers: Record<string, string> = {
     authorization: `Bearer ${c.token}`, [MCP_INNER_HEADER]: mcpInnerSecret(), accept: 'application/json', 'user-agent': 'Conts AI Connector',
   };
   if (o.actionId) { headers[MCP_ACTION_HEADER] = o.actionId; headers['idempotency-key'] = `mcp-${o.actionId}`; }
   if (o.body !== undefined) headers['content-type'] = 'application/json';
-  return dispatchRequest(new Request(c.origin + path, { method, headers, body: o.body === undefined ? undefined : JSON.stringify(o.body) }), c.env, c.waitUntil);
+  // A dry run (mcpPreview.ts) passes its own env, the rolled-back transaction, and keeps no work for after the answer.
+  return dispatchRequest(new Request(c.origin + path, { method, headers, body: o.body === undefined ? undefined : JSON.stringify(o.body) }), o.env ?? c.env, o.env ? () => {} : c.waitUntil);
+}
+
+/** What the person sees (mcpRedact.ts seesFrom); levels that cannot be read see nothing extra. */
+export async function seesOf(c: ToolCtx): Promise<Sees> {
+  const gate = gateFor(c.env, c.id.user.id);
+  try {
+    const [f, g] = await Promise.all([gate.level('finance'), gate.level('guests')]);
+    return seesFrom(c.id.user.role, f, g);
+  } catch (e) { console.error('AI Connector: levels could not be read; masking', e); return SEES_NOTHING; }
 }
 
 /** Who a named action runs as, and how: the connector (its token, a single-use permit per call) or, for an action
@@ -337,6 +348,16 @@ export function changeDeps(c: ToolCtx): ChangeDeps {
     },
     audit: row => audit(c.env, { actorId: uid, actorLabel: c.id.user.fullName, ...row, source: 'ai_connector' }),
     origin: c.origin,
+    // The same permit and in-process call as the write, in a transaction that is rolled back. The rows are masked for
+    // the person's role as every read is; the key is of the rows as they are.
+    preview: async (req, commitKey) => {
+      const r = await dryRun(c.env, env => {
+        const actionId = `preview-${crypto.randomUUID()}`;
+        grantActionPermit(actionId, { userId: uid, entryId: req.entryId, method: req.method, path: req.path });
+        return inner(c, req.method, req.path, { body: req.body, actionId, env });
+      }, commitKey);
+      return r.ok ? { ...r, changes: redactForRole(r.changes, await seesOf(c), req.path).value as typeof r.changes } : r;
+    },
   };
 }
 
