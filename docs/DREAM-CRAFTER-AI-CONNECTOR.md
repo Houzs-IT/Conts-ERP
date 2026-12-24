@@ -78,7 +78,7 @@ count is refused.
 | `fetch` | One record by an id that `search` returned. |
 | `get_document` | One record by its exact number or code. It returns: the key data; a link to the page on Property OS; the list of the record's files (the document's own files, its lines' files, a project's document files, a service case's photos, a product's photos); and the server printout where there is one. |
 | `get_file` | One listed file, by its `fileId`. The record is re-opened as the person first, and only a file that is still on its list is served. |
-| `list_modules`, `list_endpoints`, `erp_get` | Any readable GET endpoint, optionally with `fields` and `all_pages`. |
+| `list_modules`, `list_endpoints`, `erp_get` | Any readable GET endpoint, optionally with `fields` and `all_pages`. `all_pages` stops at 2,000 rows or 40 pages (The Conts connector: 5,000 rows or 50 pages) and says so when it stopped early. |
 | `how_to`, `where_is`, `explain_screen`, `show_me` | Help over the engine's own screens. |
 | `get_pdf` | A document's PDF by its number (see Live-test fixes). |
 | `list_write_actions`, `propose_change`, `confirm_action`, `cancel_action` and the quick actions | Changes, confirm first (above). |

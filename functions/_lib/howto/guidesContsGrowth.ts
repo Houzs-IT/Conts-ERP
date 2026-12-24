@@ -180,4 +180,49 @@ export const GUIDES: HowToGuide[] = [
     related: ['reply-mail-center'],
     contact: 'Finance.',
   },
+
+  // ─────────────────────────────────────────────────────────────────
+  {
+    id: 'staff-leaves',
+    title: 'Someone resigned: close their account',
+    keywords: [
+      'resigned', 'resign', 'staff left', 'staff leaving', 'last day', 'close account', 'switch off account', 'disable account', 'deactivate user', 'remove access', 'ex staff',
+      '离职', '辞职', '辞工', '停用账号', '关闭账号', '关掉账号', '关账号', '停掉账号', '取消权限',
+      'berhenti kerja', 'letak jawatan', 'tutup akaun', 'staf berhenti',
+    ],
+    module: 'System',
+    companies: ['conts', 'dream_crafter'],
+    purpose: 'Stop a person who left from signing in, without losing their records.',
+    prerequisites: ['Their last working day.', 'Who takes over their open jobs, reservations and approvals.'],
+    who: 'Management, for office accounts. HR and operations, for cleaners and technicians.',
+    // functions/api/users/[id].ts PATCH {isActive}; the AI Connector never changes accounts (mcpCatalog)
+    permission: ['PATCH /api/users/x', 'area:users:full'],
+    page: '/system/users',
+    sidebar: 'SYSTEM > Users and roles',
+    steps: [
+      { do: 'Office staff: open SYSTEM > Users and roles and find the person.', check: 'The name and the email: two people can have the same name.' },
+      { do: 'Open their row menu, click "Switch off account" and confirm with "Switch off".', highlight: 'Switch off account', then: 'They are signed out at once on every device and cannot sign in. Nothing is deleted.' },
+      {
+        do: 'Cleaner, technician or anyone on the employee list: open HR > Employees, the "Employee Master" tab, click "Edit" on their row and set the status to "Resigned".',
+        page: '/hr/employees',
+        fields: [{ label: 'Last working day', required: true, value: 'The last day they work; payroll goes by it.', example: "'2026-12-31'" }],
+        check: 'This keeps the record but does not stop their sign-in.',
+      },
+      { do: 'On the same row click "Switch off".', page: '/hr/employees', then: 'Their app sign-in stops and no new jobs can go to them. Jobs already assigned stay with them: give those to someone else.' },
+    ],
+    checkBefore: ['It is the right person.', 'Their open work has a new person.'],
+    result: 'The person shows as switched off and cannot sign in. Their history and records stay.',
+    warnings: [
+      'This closes The Conts ERP only. They may still have an account in other company systems (Houzs ERP, HRIS, company email, WhatsApp): ask IT Support to close each one.',
+      'The AI cannot open or close an account. A person does it on these screens.',
+    ],
+    undo: 'Users and roles: "Switch account back on". Employees: "Switch on". Their old password still works.',
+    commonMistakes: [
+      { mistake: 'Setting the status to "Resigned" and stopping there.', fix: 'The sign-in still works until you also click "Switch off".' },
+      { mistake: 'Resetting the password instead.', fix: 'Switch the account off: that also signs them out everywhere.' },
+    ],
+    workedExample: "Office staff member 'Lina' leaves on 31 December: that evening, Users and roles > Lina > Switch off account > Switch off. Then ask IT Support to close Lina's other accounts.",
+    related: ['hand-in-claim'],
+    contact: 'Management, or IT Support for the other systems.',
+  },
 ];
