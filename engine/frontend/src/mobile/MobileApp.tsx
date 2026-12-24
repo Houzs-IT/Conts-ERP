@@ -2,6 +2,7 @@ import { lazy, useEffect, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
+import { NotificationsProvider } from "../hooks/useNotifications";
 import { canOperateDeliveryOrders, canDriverCompleteDelivery, canOperateSalesInvoices, canOperateGoodsReceipts, canOperatePurchaseOrders, canViewFairReport, isSalesDirectorUser } from "../auth/salesAccess";
 import { memberEditFormFor, memberInviteFormFor } from "./member-invite-form";
 import { capability, type CapabilityKey } from "../auth/capabilities";
@@ -585,7 +586,9 @@ export function MobileApp() {
             {/* Conts: inside Property OS there is nothing to install; it is one screen of that system. */}
             {!CONTS_EMBEDDED && <IosInstallGuide />}
             {!CONTS_EMBEDDED && <AndroidInstallGuide />}
-            <MobileAppInner />
+            <NotificationsProvider>
+              <MobileAppInner />
+            </NotificationsProvider>
           </ChoiceProvider>
         </PromptProvider>
       </ConfirmProvider>

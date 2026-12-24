@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { NotificationItem } from "../hooks/useNotifications";
@@ -69,5 +71,12 @@ describe("MobileInbox rows open their record", () => {
     render(<MobileInbox />);
 
     expect(rowButton("Alpha Residence").disabled).toBe(true);
+  });
+});
+
+describe("MobileInbox feed", () => {
+  it("is loaded by the phone shell, which never renders the desktop App", () => {
+    const phoneShell = readFileSync(join(process.cwd(), "src/mobile/MobileApp.tsx"), "utf8");
+    expect(phoneShell).toMatch(/<NotificationsProvider>\s*<MobileAppInner \/>\s*<\/NotificationsProvider>/);
   });
 });
