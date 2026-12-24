@@ -11,6 +11,7 @@ import { settlementRowDetail } from './accounting-settlement';
 
 export const accountingRecordReads = new Hono<{ Bindings: Env; Variables: Variables }>();
 // Signed in on these two reads only: a '*' here would run once more for every /accounting route.
-for (const p of ['/bank/lines/:id', '/settlement/rows/:id']) accountingRecordReads.use(p, supabaseAuth);
+accountingRecordReads.use('/bank/lines/:id', supabaseAuth);
+accountingRecordReads.use('/settlement/rows/:id', supabaseAuth);
 accountingRecordReads.get('/bank/lines/:id', bankLineDetail);
 accountingRecordReads.get('/settlement/rows/:id', settlementRowDetail);
