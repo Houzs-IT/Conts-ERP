@@ -50,6 +50,7 @@ const ACTION: Record<string, string> = {
   'contract.create': 'created the contract', 'contract.update': 'edited the contract', 'contract.renew': 'started a new contract', 'contract.extend': 'extended the contract',
   'statement.generate': 'generated the statement', 'statement.finalise': 'marked the statement final', 'statement.send': 'sent the statement', 'statement.adjust': 'adjusted the statement',
   'owner_ledger.record': 'recorded what owners are owed in the books',
+  'owner_ledger.pay': 'recorded owners as paid',
   'payout.create': 'created the owner payout', 'payout.run': 'started an owner payout run', 'payout.processing': 'marked it processing', 'payout.paid': 'marked it paid', 'payout.failed': 'marked it failed',
   'expense.create': 'recorded the expense', 'expense.update': 'edited the expense', 'expense.delete': 'deleted the expense',
   'task.assign': 'assigned the cleaning job', 'task.assign_cleaner': 'assigned the cleaning job', 'task.start': 'started the cleaning job', 'task.complete': 'finished the cleaning job',

@@ -274,7 +274,7 @@ export const useUploadBankStatement = () => {
         periodFrom: string; periodTo: string; inSen: number; outSen: number;
         openingBalanceSen: number | null; closingBalanceSen: number | null;
         kinds: Record<string, number>;
-      }>('/accounting/bank/statements', { method: 'POST', body: JSON.stringify(body) }),
+      } & LeftForYou>('/accounting/bank/statements', { method: 'POST', body: JSON.stringify(body) }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['bank-statements'] });
       void qc.invalidateQueries({ queryKey: ['finance-todo'] });
@@ -591,13 +591,18 @@ export type BankMonthLock = {
   wasComplete: boolean;
 };
 
+/* What the matching that runs by itself left for a person, in the server's words: a receipt or a payout the books
+   refused, an owners' voucher with only some of its units on the bank. */
+type LeftForYou = { receiptsLeft?: string[]; bookingComLeft?: string[]; ownersLeft?: string[] };
+export const leftForYou = (r: LeftForYou): string[] => [...(r.receiptsLeft ?? []), ...(r.bookingComLeft ?? []), ...(r.ownersLeft ?? [])];
+
 /* The obvious matches — one same-amount entry the bank names — run over a
    statement uploaded before the rule existed (docs/bugs/0814). */
 export const useAutoMatchStatement = () => {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: number) =>
-      authedFetch<{ ok: boolean; matched: number; jeNos: string[]; contraPairs: number }>(
+      authedFetch<{ ok: boolean; matched: number; jeNos: string[]; contraPairs: number } & LeftForYou>(
         `/accounting/bank/statements/${id}/auto-match`, { method: 'POST', body: '{}' },
       ),
     onSuccess: () => invalidateAfterBankPosting(qc),

@@ -107,7 +107,8 @@ vi.mock('../../vendor/scm/lib/accounting-queries', async (importOriginal) => ({
    the provider here, so the hook is a spy. */
 vi.mock('../../vendor/scm/components/NotifyDialog', () => ({ useNotify: () => vi.fn() }));
 
-vi.mock('./bank-queries', () => ({
+vi.mock('./bank-queries', async (importOriginal) => ({
+  leftForYou: (await importOriginal<typeof import('./bank-queries')>()).leftForYou,
   useBankMonths: () => ({ data: { months: state.months }, isLoading: false }),
   useBankMonth: () => ({
     data: {
@@ -290,6 +291,18 @@ describe('what is still to decide, on the month', () => {
     expect(await screen.findByText(/3 matched — JE-1, JE-2, JE-3; 1 pair the bank reversed left out/)).toBeTruthy();
     /* The voucher a line names is the rule too (owner 2026-11-10). */
     expect(screen.getByText(/carry a voucher's number/)).toBeTruthy();
+  });
+
+  test('what it left for a person is said, once each', async () => {
+    setUp();
+    const short = 'PV-TEST-1 pays 3 units and the bank shows 1 of them, so it is not matched yet.';
+    state.autoMatch
+      .mockResolvedValueOnce({ ok: true, matched: 0, jeNos: [], contraPairs: 0, receiptsLeft: ['OR-TEST-1: another amount.'], ownersLeft: [short] })
+      .mockResolvedValueOnce({ ok: true, matched: 0, jeNos: [], contraPairs: 0, ownersLeft: [short] });
+    openMonth();
+    fireEvent.click(screen.getByText('Match the obvious ones now'));
+    expect(await screen.findAllByText(short)).toHaveLength(1);
+    expect(screen.getByText('OR-TEST-1: another amount.')).toBeTruthy();
   });
 
   test('a file the server refuses is named, and the others still run', async () => {

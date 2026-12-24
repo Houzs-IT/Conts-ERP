@@ -5,6 +5,9 @@
 //     is there with its rent. One below zero and one we only manage are left off. Unlock final sends nothing.
 //   - /api/statements/owner-ledger says how the month stands and records it: with Make final's power only. The books'
 //     own words come back when they refuse, and are asked again while busy.
+//   - Paid (/api/statements/owner-payments) sends the ticked units to the engine as the person who pressed it, each for
+//     exactly what its final statement says. A unit that a payment voucher pays counts as paid: its statement cannot go
+//     back to draft or be edited, and it is owed again once the voucher is cancelled.
 // Not in CI. Needs a fresh local database (harness.mjs), DB_URL pointing at it, and the site started with these in
 // .dev.vars, which point it at the stand-in for the engine that this file serves:
 //   SCM_ENGINE_API="http://127.0.0.1:8791"  SCM_ENGINE_SITE="http://127.0.0.1:8791"  SCM_ENGINE_SSO_SECRET="not-a-real-secret"
@@ -19,21 +22,32 @@ const db = async (text, ...values) => {
   try { return await c.unsafe(text, values); } finally { await c.end({ timeout: 5 }); }
 };
 const NOV = '2026-11', now = new Date().toISOString();
+const SIGN_ON = '/api/conts-sso', PAY = '/api/scm/payment-vouchers/owners', SIGN_OUT = '/api/auth/logout';
 
-/* The books: every call kept, and answered as the engine does (engine/backend/src/conts/owner-ledger-routes.ts). `say`
-   answers instead once it is set, for one call at a time. */
+/* The books: every call kept, and answered as the engine does (engine/backend/src/conts/owner-ledger-routes.ts and
+   owner-payments.ts). `say` answers instead once it is set, for one call at a time. */
 const calls = [];
 const say = [];
+const BANKS = [{ code: 'CHECK-BANK', name: 'CHECK BANK', isDefault: true }];
 const standing = (kind, body) => {
   const lines = body.lines.filter(l => l.kind === kind);
   return { kind, ref: `${kind} CHECK`, day: '2026-11-30', state: lines.length ? 'recorded' : 'none', invoice: null, units: lines.length, totalSen: lines.reduce((n, l) => n + l.payoutSen, 0), message: null };
 };
+const answer = {
+  '/bills': () => ({ booked: 0, takenBack: 0, left: 0 }),
+  '/month': body => ({ month: body.month, kinds: ['PS', 'LT'].map(k => standing(k, body)), ...(body.check ? { banks: BANKS } : {}) }),
+  [SIGN_ON]: () => ({ token: 'check-token' }),
+  [PAY]: body => ({ month: body.month, vouchers: [{ kind: 'PS', ref: 'PS CHECK', id: 'old-pv', pvNumber: 'CHECK-PV-1', units: body.units.length, totalSen: body.units.reduce((n, u) => n + u.amountSen, 0), posted: true, problem: null }] }),
+  [SIGN_OUT]: () => ({ ok: true }),
+};
 const books = createServer(async (req, res) => {
   const chunks = [];
   for await (const c of req) chunks.push(c);
-  const path = req.url.replace('/api/claims-forward/owner-ledger', ''), body = JSON.parse(Buffer.concat(chunks).toString());
-  calls.push({ path, body });
-  const [status, json] = say.shift() ?? [200, path === '/bills' ? { booked: 0, takenBack: 0, left: 0 } : { month: body.month, kinds: ['PS', 'LT'].map(k => standing(k, body)) }];
+  const path = req.url.replace('/api/claims-forward/owner-ledger', ''), body = JSON.parse(Buffer.concat(chunks).toString() || '{}');
+  // Anything else the site asks the engine for (a page left open, say) is not part of this check.
+  if (!answer[path]) return res.writeHead(404, { 'content-type': 'application/json' }).end('{}');
+  calls.push({ path, body, as: req.headers.authorization ?? null });
+  const [status, json] = say.shift() ?? [200, answer[path](body)];
   res.writeHead(status, { 'content-type': 'application/json' });
   res.end(JSON.stringify(json));
 }).listen(8791, '127.0.0.1');
@@ -61,6 +75,10 @@ const dropAll = async () => {
     await db(`DELETE FROM owners WHERE id = $1`, o);
   }
   await db(`DELETE FROM properties WHERE id = 'old-prop'`);
+  await db(`DELETE FROM scm.payment_vouchers WHERE pv_number = 'CHECK-PV-1'`);
+  await db(`DELETE FROM scm.ap_invoices WHERE invoice_number LIKE 'CHECK-OWNERS-%'`);
+  await db(`DELETE FROM scm.suppliers WHERE code = 'CHECK-OWNERS'`);
+  await db(`DELETE FROM scm.accounts WHERE account_code = 'CHECK-BANK'`);
 };
 await dropAll();
 await db(`INSERT INTO properties (id, name, address_line, city, state, created_at, updated_at) VALUES ('old-prop', 'Ledger Court', 'Check', 'Check', 'Check', $1, $1)`, now);
@@ -126,10 +144,12 @@ check('it says how the month stands, and what is left off', read.status === 200 
   && JSON.stringify(read.json.leftOff.filter(l => mine([l.unitId]).length).map(l => [l.unitId, l.why]).sort()) === JSON.stringify([[BELOW, 'below_zero'], [MANAGED, 'managed']]), read.text);
 check('nothing is written by looking', calls.slice(-2).every(c => c.body.check === true));
 check('before November 2026 is in AutoCount', (await call('GET', '/api/statements/owner-ledger?month=2026-10')).status === 422);
-for (const method of ['GET', 'POST']) {
-  const r = await call(method, `/api/statements/owner-ledger${method === 'GET' ? `?month=${NOV}` : ''}`, method === 'POST' ? { month: NOV } : undefined, 'finance_admin');
-  check(`${method} needs Make final's power`, r.status === 403, r.text);
-}
+const asFinance = await call('GET', `/api/statements/owner-ledger?month=${NOV}`, undefined, 'finance_admin');
+check('who sees the Ledger sees it, and is told what they may do', asFinance.status === 200 && asFinance.json.may.record === false, asFinance.text);
+const without = await call('POST', '/api/statements/owner-ledger', { month: NOV }, 'finance_admin');
+check("recording needs Make final's power", without.status === 403, without.text);
+const outside = await call('GET', `/api/statements/owner-ledger?month=${NOV}`, undefined, 'housekeeper');
+check('nobody else sees it', outside.status === 403, outside.text);
 
 say.push([409, { error: 'busy', message: 'Busy.' }]);
 from = calls.length;
@@ -141,11 +161,100 @@ say.push([200, { booked: 0, takenBack: 0, left: 0 }], [409, { error: 'not_booked
 const no = await call('POST', '/api/statements/owner-ledger', { month: NOV });
 check("the books' reason comes back", no.status === 409 && /the period is closed/.test(no.text), no.text);
 
+/* ---- paid ---- */
+const owed = lines(month).find(l => l[1] === SHARE)[2], LEASED = 64700;
+/* The month's two bills, as the engine keeps them. */
+const [supplier] = await db(`INSERT INTO scm.suppliers (company_id, code, name) VALUES (1, 'CHECK-OWNERS', 'Check') RETURNING id`);
+await db(`INSERT INTO scm.accounts (company_id, account_code, account_name, account_type) VALUES (1, 'CHECK-BANK', 'Check', 'ASSET')`);
+for (const [kind, unitId, statementId, amount] of [['PS', SHARE, ids[0], owed], ['LT', LEASE, null, LEASED]]) {
+  const [bill] = await db(`INSERT INTO scm.ap_invoices (company_id, invoice_number, supplier_id, invoice_date, total_sen, owner_month, owner_kind)
+    VALUES (1, $1, $5, '2026-11-30', $2, $3, $4) RETURNING id`, `CHECK-OWNERS-${kind}`, amount, NOV, kind, supplier.id);
+  await db(`INSERT INTO scm.ap_invoice_lines (company_id, invoice_id, line_no, debit_account_code, amount_sen, unit_id, owner_statement_id) VALUES (1, $1, 1, 'CHECK-BANK', $2, $3, $4)`, bill.id, amount, unitId, statementId);
+}
+const inBooks = async () => (await call('GET', `/api/statements/owner-ledger?month=${NOV}`)).json;
+const unitsOf = b => b.units.filter(u => mine([u.unitId]).length).map(u => [u.kind, u.unitId, u.statementId, u.sen, u.dueSen, u.paidBy]).sort();
+let owing = await inBooks();
+check('the Unit report reads what the books owe each unit, the banks, and what the person may do', JSON.stringify([unitsOf(owing), owing.banks, owing.may])
+  === JSON.stringify([[['LT', LEASE, null, LEASED, LEASED, null], ['PS', SHARE, ids[0], owed, owed, null]], BANKS, { record: true, pay: true, approve: true }]), JSON.stringify([unitsOf(owing), owing.banks, owing.may]));
+
+const paidOn = `${NOV}-28`, share = { kind: 'PS', statementId: ids[0], unitId: SHARE, amountSen: owed }, leased = { kind: 'LT', statementId: null, unitId: LEASE, amountSen: LEASED };
+const pay = (over, role) => call('POST', '/api/statements/owner-payments', { month: NOV, paidOn, bank: 'CHECK-BANK', units: [share, leased], ...over }, role);
+from = calls.length;
+for (const [what, over, status, said] of [
+  ['before November 2026', { month: '2026-10' }, 422, /AutoCount/], ['with no day', { paidOn: '' }, 422, /day it was paid/], ['with nothing ticked', { units: [] }, 422, /Tick the units/],
+  ['for nothing', { units: [{ ...share, amountSen: 0 }] }, 422, /more than nothing/], ['for another amount', { units: [{ ...share, amountSen: owed + 1 }] }, 409, /made final for another amount/],
+  ['of a unit with nothing final', { units: [leased, { kind: 'PS', statementId: ids[1], unitId: BELOW, amountSen: 500 }] }, 409, /not on a final statement/],
+]) { const r = await pay(over); check(`Paid ${what} is refused`, r.status === status && said.test(r.text), r.text); }
+const noRight = await pay({}, 'operations_manager');
+check("Paid needs Edit on the Ledger", noRight.status === 403, noRight.text);
+check('none of them reached the books', calls.slice(from).every(c => c.path !== PAY && c.path !== SIGN_ON), JSON.stringify(calls.slice(from).map(c => c.path)));
+
+/* The older payouts: one under way has the money already; one still to be sent is dropped once Paid has recorded it. */
+const payout = (id, state) => db(`INSERT INTO payouts (id, statement_id, owner_id, amount, currency, state, method, bank_last4, created_at)
+  SELECT $1, id, owner_id, 100, 'MYR', $2, 'bank_transfer', '0000', '2026-12-01T00:00:00Z' FROM owner_statements WHERE id = $3`, id, state, ids[0]);
+const payoutState = async id => (await db(`SELECT state FROM payouts WHERE id = $1`, id))[0]?.state;
+await db(`DELETE FROM payouts WHERE id LIKE 'check-pay-%'`);
+await payout('check-pay-1', 'processing');
+from = calls.length;
+const sending = await pay({});
+check('Paid is refused while a payout of the statement is being transferred', sending.status === 409 && /being transferred, on Payouts/.test(sending.text) && calls.length === from, sending.text);
+await db(`UPDATE payouts SET state = 'pending' WHERE id = 'check-pay-1'`);
+
+from = calls.length;
+const paid = await pay({});
+const went = calls.slice(from);
+check('Paid goes to the engine as the person, once, and signs out', paid.status === 200 && went.map(c => c.path).join() === [SIGN_ON, PAY, SIGN_OUT].join() && went[0].body.once === true
+  && went[1].as === 'Bearer check-token' && went[2].as === 'Bearer check-token', `${paid.text} ${JSON.stringify(went.map(c => [c.path, c.as]))}`);
+const who = JSON.parse(Buffer.from(went[0].body.assertion.split('.')[0], 'base64url').toString());
+check('and says who pressed it, with their Ledger level', who.email === 'management@theconts.com' && who.access.ledger === 'full', JSON.stringify(who));
+check('with the ticked units, the day and the bank', JSON.stringify(went[1].body) === JSON.stringify({ month: NOV, paidOn, bank: 'CHECK-BANK', units: [share, leased] }), JSON.stringify(went[1].body));
+check('a payout not sent yet is cancelled', (await payoutState('check-pay-1')) === 'cancelled', await payoutState('check-pay-1'));
+const [payLog] = await db(`SELECT after_state FROM audit_log WHERE action = 'owner_ledger.pay' AND entity_id = $1 ORDER BY occurred_at DESC LIMIT 1`, NOV);
+check('it is in the history', JSON.stringify(JSON.parse(payLog?.after_state ?? '{}')) === JSON.stringify({ paidOn, 'PS CHECK': { voucher: 'CHECK-PV-1', units: 2, total: owed + LEASED, posted: true } }), JSON.stringify(payLog));
+say.push([200, { token: 'check-token' }], [409, { error: 'not_booked', message: 'Nothing was recorded. Check: already on a voucher.' }]);
+const twice = await pay({});
+check("the books' reason comes back", twice.status === 409 && /already on a voucher/.test(twice.text), twice.text);
+say.push([403, { error: 'Account is disabled' }]);
+const shut = await pay({});
+check("a person the engine does not sign on is told so", shut.status === 403 && /disabled/.test(shut.text), shut.text);
+
+/* The voucher as the engine makes it: waiting to be approved, then in the ledger, then cancelled. */
+const [pv] = await db(`INSERT INTO scm.payment_vouchers (company_id, pv_number, voucher_date, payee_name, credit_account_code, total_sen, status, owner_month, owner_kind)
+  VALUES (1, 'CHECK-PV-1', $1, 'Check', 'CHECK-BANK', $2, 'DRAFT', $3, 'PS') RETURNING id`, paidOn, owed, NOV);
+await db(`INSERT INTO scm.payment_voucher_lines (company_id, pv_id, line_no, description, debit_account_code, amount_sen, unit_id, owner_statement_id) VALUES (1, $1, 1, 'Check', 'CHECK-BANK', $2, $3, $4)`, pv.id, owed, SHARE, ids[0]);
+const paidBy = async () => unitsOf(await inBooks()).find(u => u[1] === SHARE)[5];
+const unlock = () => call('POST', '/api/statements/unlock-final', { statementId: ids[0], reason: 'Check' });
+const adjust = () => call('POST', `/api/statements/${ids[0]}/adjust`, { label: 'Check', amount: 100 });
+const stateNow = async () => (await db(`SELECT state FROM owner_statements WHERE id = $1`, ids[0]))[0].state;
+check('a voucher waiting to be approved shows as such', JSON.stringify(await paidBy()) === JSON.stringify({ no: 'CHECK-PV-1', on: paidOn, posted: false }), JSON.stringify(await paidBy()));
+const early = await unlock(), edited = await adjust();
+check('its statement can be neither unlocked nor edited', early.status === 409 && /CHECK-PV-1 pays this statement and waits/.test(early.text) && edited.status === 409 && /CHECK-PV-1 pays/.test(edited.text), `${early.text} ${edited.text}`);
+await db(`UPDATE scm.payment_vouchers SET status = 'POSTED' WHERE id = $1`, pv.id);
+await payout('check-pay-2', 'pending');
+const markPaid = await call('PATCH', '/api/payouts', { id: 'check-pay-2', state: 'paid' });
+const runIt = await call('POST', '/api/payouts/run', { payoutIds: ['check-pay-2'] });
+check('a payout of a statement a voucher pays is neither run nor marked paid', markPaid.status === 409 && /CHECK-PV-1 pays this statement/.test(markPaid.text) && runIt.status >= 400 && (await payoutState('check-pay-2')) === 'pending', `${markPaid.text} ${runIt.text}`);
+await db(`DELETE FROM payouts WHERE id LIKE 'check-pay-%'`);
+const after = await unlock();
+check('in the ledger it is paid: Unlock final keeps the statement, with nothing to post', (await paidBy()).posted === true && after.status === 200 && after.json.outcome === 'paid' && after.json.posted.length === 0 && (await stateNow()) === 'finalised', after.text);
+await db(`UPDATE scm.payment_vouchers SET status = 'CANCELLED' WHERE id = $1`, pv.id);
+check('cancelled, the unit is owed again', (await paidBy()) === null);
+
+/* Its difference went to a later month while it was paid: with the voucher cancelled since, it stays final. */
+await db(`INSERT INTO owner_adjustments (id, owner_id, unit_id, kind, amount, description, occurred_on, reference, state, source, created_at, updated_at)
+  SELECT 'check-sent-on', owner_id, $2, 'credit', 5000, 'Check', '2027-01-01', 'final-unlock:' || id, 'open', 'stage_lock', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z' FROM owner_statements WHERE id = $1`, ids[0], SHARE);
+const kept = await unlock();
+check('cancelled after its difference was sent on: Unlock final keeps the statement', kept.json?.outcome === 'paid' && (await stateNow()) === 'finalised', kept.text);
+await db(`DELETE FROM owner_adjustments WHERE reference = 'final-unlock:' || $1`, ids[0]);
+
 await quiet();
 from = calls.length;
-await call('POST', '/api/statements/unlock-final', { statementId: ids[0], reason: 'Check' });
+const back = await unlock();
+check('and its statement goes back to draft', back.json?.outcome === 'draft' && (await stateNow()) === 'provisional', back.text);
 await quiet();
 check('Unlock final sends nothing', calls.length === from, calls.length - from);
+owing = await inBooks();
+check('the books keep owing it until it is final again', JSON.stringify(unitsOf(owing).find(u => u[1] === SHARE)) === JSON.stringify(['PS', SHARE, ids[0], owed, null, null]), JSON.stringify(unitsOf(owing)));
 
 for (const stage of ['o2', 'misc', 'additional', 'utilities']) await call('POST', '/api/owner-close/unlock', { month: NOV, stage, unitIds: units });
 from = calls.length;

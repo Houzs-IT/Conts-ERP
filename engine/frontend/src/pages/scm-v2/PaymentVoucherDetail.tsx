@@ -242,6 +242,9 @@ export const PaymentVoucherDetail = () => {
   useOpenPrintPreviewFromUrl(print.openPreview, !!pv);
 
   const isDraft = pv?.status === 'DRAFT';
+  /* Made by Paid on the Unit report (chew, 23 Dec 2026): its lines are what each unit was owed, so it is cancelled and
+     paid again, never edited or copied. */
+  const paysOwners = Boolean(pv?.owner_month);
   const [isEditing, setIsEditing] = useState(() => searchParams.get('edit') === '1');
   /* F3 / Ctrl+S = Save while editing (owner 2026-09-08: 像 autocount 按 f3).
      A hook, so it sits above the loading return; onSave is defined below
@@ -290,8 +293,8 @@ export const PaymentVoucherDetail = () => {
   const linePays = paysOfSaved(lines, detailQ.data?.lineSources);
   const paying = paidByLines(linePays);
 
-  // A POSTED/CANCELLED voucher can never enter edit mode.
-  useEffect(() => { if (!isDraft && isEditing) setIsEditing(false); }, [isDraft, isEditing]);
+  // A POSTED/CANCELLED voucher can never enter edit mode, nor one that pays owners.
+  useEffect(() => { if ((!isDraft || paysOwners) && isEditing) setIsEditing(false); }, [isDraft, paysOwners, isEditing]);
   // The in-page edit toggle leaves the URL alone, so an automatic stale-chunk
   // reload (lib/chunkActionRecovery) would not see it without this.
   useUnsavedWork(isEditing);
@@ -668,7 +671,7 @@ export const PaymentVoucherDetail = () => {
             </Button>
             {/* Copy as new (owner 2026-09-03): content as template, identity
                 fresh — any status, the New page does the pre-fill. */}
-            {canWrite && (
+            {canWrite && !paysOwners && (
               <Button variant="ghost" size="md"
                 onClick={() => navigate(`/scm/payment-vouchers/new?copyFrom=${String(pv.id)}${pv.purpose === 'SUPPLIER_PAYMENT' ? '&type=ap' : ''}`)}>
                 <Copy {...ICON} /> Copy as new
@@ -690,7 +693,7 @@ export const PaymentVoucherDetail = () => {
                 )}
                 {/* Editable until APPROVAL — a prepared voucher still takes corrections (owner: prepare 还可以改), and a
                     checked one too (chew, 2 Dec 2026: 在checked 的时候还能改); it stays checked. */}
-                {isDraft && canWrite && !isApprovedPv && (
+                {isDraft && canWrite && !isApprovedPv && !paysOwners && (
                   <Button variant="ghost" size="md" onClick={() => setIsEditing(true)} disabled={busy}>
                     <Pencil {...ICON} /> Edit
                   </Button>
@@ -785,6 +788,11 @@ export const PaymentVoucherDetail = () => {
       <section className={styles.card}>
         <div className={styles.cardHeader}><h2 className={styles.cardTitle}>Header</h2></div>
         <div className={styles.cardBody}>
+          {paysOwners && (
+            <p style={{ margin: '0 0 var(--space-3)', fontSize: 'var(--fs-13)', color: 'var(--fg-muted)' }}>
+              Made by Paid on the Unit report of {String(pv.owner_month)}: a line for each unit. To change it, cancel it: its units are then owed again and can be paid again there.
+            </p>
+          )}
           {!isEditing ? (
             <div className={styles.formGrid2}>
               <InfoCell label={isRefundPv ? 'Customer' : 'Payee'} value={pv.payee_name} />
