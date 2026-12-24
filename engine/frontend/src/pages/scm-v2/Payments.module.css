@@ -349,6 +349,14 @@
   font-weight: 700;
 }
 
+.slipContent {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  min-width: 0;
+}
+
 /* Slip-upload button icon spinner — while a receipt is being OCR-scanned the
    SlipUploadField swaps its upload icon for a spinning loader of the SAME size,
    so nothing in the narrow Slip column shifts. No extra element, no label. */
