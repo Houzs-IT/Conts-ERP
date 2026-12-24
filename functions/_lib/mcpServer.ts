@@ -59,6 +59,7 @@ import { CONTS4_TOOLS, runConts4Tool } from './mcpConts4Tools';
 import { GET_DOCUMENT_TOOLS, runGetDocumentTool } from './mcpGetDocumentTools';
 import { AUDIT_TRAIL_TOOLS, runAuditTrailTool } from './mcpAuditTrailTool';
 import { HOWTO_TOOLS, SCREEN_TOOLS, SHOW_ME_TOOLS, runHowtoTool } from './mcpHowtoTools';
+import { BAD_MONTH, argRefusal } from './mcpArgs';
 import { LIMIT_UNKNOWN_TEXT, RATE_LIMITED_STATUS, rateDecision, todayStays } from './mcpMore';
 import {
   FETCH_SPECS, PROMPTS, PROMPT_TOOLS, docTitle, findById, monthEnd, myToday, normaliseMonth, parseFetchId, pickFields, prevMonth, promptText,
@@ -399,9 +400,11 @@ async function callTool(request: Request, env: Env, waitUntil: (p: Promise<unkno
     // Round 4c P1: a read tool hidden from this person's tools/list answers "no access" when called directly (the same
     // gate the list uses). Action tools keep their own plain refusals (switched off, the ERP's permission).
     const hidden = !over && !ACTION_NAMES.has(name) && TOOLS.some(t => t.name === name) && !(await (await toolAccess(env, id))(name));
-    const key = over || hidden ? null : cacheKey(id.user.id, id.user.role, name, args);
+    // An argument the tool does not take is refused, never dropped: after the limit and the access check, so neither changes.
+    const wrong = over || hidden ? null : argRefusal(TOOLS, name, args);
+    const key = over || hidden || wrong ? null : cacheKey(id.user.id, id.user.role, name, args);
     const cached = key ? answerCache.get(key) : null;
-    const acted = over || hidden || cached ? null : (await runMoreTool(name, args, ctx)) ?? (await runConts4Tool(name, args, ctx)) ?? (await runHowtoTool(name, args, ctx)) ?? (await runActionTool(name, args, ctx)) ?? (await runGetDocumentTool(name, args, ctx)) ?? (await runAuditTrailTool(name, args, ctx));
+    const acted = over || hidden || wrong || cached ? null : (await runMoreTool(name, args, ctx)) ?? (await runConts4Tool(name, args, ctx)) ?? (await runHowtoTool(name, args, ctx)) ?? (await runActionTool(name, args, ctx)) ?? (await runGetDocumentTool(name, args, ctx)) ?? (await runAuditTrailTool(name, args, ctx));
     if (over) {
       result = text(over, true);
       status = RATE_LIMITED_STATUS;
@@ -410,6 +413,11 @@ async function callTool(request: Request, env: Env, waitUntil: (p: Promise<unkno
       result = text(noAccessText(name), true);
       status = 403;
       note = 'no access';
+      target = name;
+    } else if (wrong) {
+      result = text(wrong, true);
+      status = 400;
+      note = 'unknown argument';
       target = name;
     } else if (cached) {
       ({ result, target } = cached);
@@ -442,12 +450,15 @@ async function callTool(request: Request, env: Env, waitUntil: (p: Promise<unkno
     } else if (name === 'business_summary') {
       const today = myToday();
       const month = normaliseMonth(args.month, today);
-      target = `business:${month}`;
+      target = `business:${month ?? 'bad month'}`;
+      if (!month) { result = text(BAD_MONTH, true); status = 400; }
+      else {
       const [cur, prev, ch] = await Promise.all([
         read('/api/dashboard/kpis', { period: month }), read('/api/dashboard/kpis', { period: prevMonth(month) }), read('/api/dashboard/channels', { period: month }),
       ]);
       // Only the month itself must open; the comparison and the channel split are extras.
       ({ result, status, note } = quickResult(() => summariseBusiness(month, today, cur.ok ? cur.value : null, prev.ok ? prev.value : null, ch.ok ? ch.value : null), [cur]));
+      }
     } else if (name === 'reservations_summary') {
       const today = myToday();
       const range = validRange(args.from ?? `${today.slice(0, 7)}-01`, args.to ?? monthEnd(today.slice(0, 7)));
@@ -497,11 +508,14 @@ async function callTool(request: Request, env: Env, waitUntil: (p: Promise<unkno
         if (!r.ok) { result = text(r.message, true); status = r.status; note = r.note; }
         else if (!doc) { result = text('That record was not found, or your account cannot see it.', true); status = 404; }
         else {
-          let body = JSON.stringify(doc);
-          if (body.length > MAX_RESULT_CHARS) body = body.slice(0, MAX_RESULT_CHARS);
+          const full = JSON.stringify(doc);
+          const cut = full.length > MAX_RESULT_CHARS;
+          // A record too large for one reply says so inside the text and beside it (drill, 25 Dec 2026).
+          const body = cut ? `${full.slice(0, MAX_RESULT_CHARS)}\n[Cut: ${MAX_RESULT_CHARS} of ${full.length} characters shown. This is not the whole record; read the part you need with erp_get and fields.]` : full;
           result = text(JSON.stringify({
             id: `${f.kind}:${f.rowId}`, title: docTitle(f.kind, doc), text: body, url: originOf(request) + spec.page(f.rowId),
             metadata: { kind: f.kind, source: r.target, fieldsRemoved: r.removed },
+            ...(cut ? { truncated: true, shownCharacters: MAX_RESULT_CHARS, fullCharacters: full.length } : {}),
           }));
         }
       }

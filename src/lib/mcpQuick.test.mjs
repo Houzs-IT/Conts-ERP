@@ -19,7 +19,9 @@ test('money, percent, months and ranges', () => {
   assert.equal(Q.pctChange(5, 0), null);
   assert.equal(Q.myToday(new Date('2026-11-25T17:00:00Z')), '2026-11-26'); // Malaysia is UTC+8
   assert.equal(Q.normaliseMonth('2026-10', '2026-11-25'), '2026-10');
-  assert.equal(Q.normaliseMonth('2026-13', '2026-11-25'), '2026-11');
+  assert.equal(Q.normaliseMonth('2026-13', '2026-11-25'), null);
+  assert.equal(Q.normaliseMonth('November 2026', '2026-11-25'), null);
+  assert.equal(Q.normaliseMonth('  ', '2026-11-25'), '2026-11');
   assert.equal(Q.normaliseMonth(undefined, '2026-11-25'), '2026-11');
   assert.equal(Q.prevMonth('2026-01'), '2025-12');
   assert.equal(Q.prevMonth('2026-11'), '2026-10');

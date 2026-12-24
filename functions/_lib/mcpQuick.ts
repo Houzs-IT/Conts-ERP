@@ -32,10 +32,11 @@ export function myToday(now: Date = new Date()): string {
   return new Date(now.getTime() + 8 * 3600_000).toISOString().slice(0, 10);
 }
 
-/** "YYYY-MM", defaulting to the current Malaysia month. */
-export function normaliseMonth(raw: unknown, today: string): string {
+/** "YYYY-MM"; the current Malaysia month when none was given; null when one was given that cannot be read, so the tool
+ *  refuses it instead of answering with this month's figures (drill, 25 Dec 2026). */
+export function normaliseMonth(raw: unknown, today: string): string | null {
   const s = String(raw ?? '').trim();
-  return MONTH.test(s) ? s : today.slice(0, 7);
+  return s ? (MONTH.test(s) ? s : null) : today.slice(0, 7);
 }
 
 /** The month before "YYYY-MM". */

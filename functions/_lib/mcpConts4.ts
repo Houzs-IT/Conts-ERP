@@ -71,6 +71,13 @@ export function resolvePeriod(a: Record<string, unknown>, today: string, fallbac
   const name: string = raw || (hasRange ? 'custom' : MONTH_RE.test(month) ? 'month' : QUARTER_RE.test(quarter) ? 'quarter' : /^\d{4}$/.test(year) ? 'year' : fallback);
   if (!(PERIODS as readonly string[]).includes(name)) return { error: `period must be one of: ${PERIODS.join(', ')}.` };
   const p = name as PeriodName;
+  // A month, quarter or year that was given but cannot be read is refused, never replaced by the current one (drill, 25
+  // Dec 2026). The same for one that the chosen period would leave out.
+  if (month && !MONTH_RE.test(month)) return { error: 'Give month as YYYY-MM, for example 2026-11.' };
+  if (quarter && !QUARTER_RE.test(quarter)) return { error: 'Give quarter as YYYY-qN, for example 2026-q3.' };
+  if (year && !/^\d{4}$/.test(year)) return { error: 'Give year as YYYY, for example 2026.' };
+  const unused = [['month', month, 'month'], ['quarter', quarter, 'quarter'], ['year', month.startsWith(year) || quarter.startsWith(year) ? '' : year, 'year'], ['from and to', hasRange ? 'x' : '', 'custom']].find(([, v, own]) => v && own !== p);
+  if (unused) return { error: `period ${p} does not use ${unused[0]}. Give period ${unused[2]}, or leave ${unused[0]} out.` };
   if (p === 'today') {
     const y = addDays(today, -1);
     return build({ period: p, label: today, from: today, to: today, previous: { label: y, from: y, to: y } }, today);
