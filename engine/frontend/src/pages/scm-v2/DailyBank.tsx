@@ -1,13 +1,3 @@
-// ----------------------------------------------------------------------------
-// Daily Bank — "today, where is the money, and how much can actually move"
-// (accounting module phase 2B; brief §3.6, owner decision 2b).
-//
-// Reads one live endpoint (/accounting/daily-bank) computed from the ledger —
-// no cache, so this board, the Trial Balance and the GL can never disagree.
-// Get Image draws the board onto a canvas (no DOM capture dependency) and
-// copies a PNG to the clipboard for WhatsApp, with a download fallback.
-// ----------------------------------------------------------------------------
-
 import { useEffect, useMemo, useState } from 'react';
 import { Calendar, Camera, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useDailyBank, useDailyClose, useSaveDailyClose, useConfirmDailyClose, type DailyBankBoard } from './accounting-phase1-queries';
@@ -60,7 +50,6 @@ export const DailyBank = () => {
     try {
       const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
       if (!blob) throw new Error('no blob');
-      // Clipboard first — the owner pastes straight into WhatsApp.
       if ('write' in navigator.clipboard && typeof ClipboardItem !== 'undefined') {
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
         setShot('copied');
@@ -130,8 +119,6 @@ export const DailyBank = () => {
             <div style={{ fontSize: 'var(--fs-24, 24px)', fontWeight: 700 }}>{fmt(totals.totalTransitSen)}</div>
           </div>
           <div>
-            {/* Checked vouchers awaiting the second yes — daily bank 的
-                pending 就是第一层的checked (owner, 2026-09-02). */}
             <div className={styles.subtitle}>Checked, awaiting approval</div>
             <div style={{ fontSize: 'var(--fs-24, 24px)', fontWeight: 700 }}>{fmt(totals.pendingApprovalSen)}</div>
           </div>
@@ -196,8 +183,6 @@ export const DailyBank = () => {
   );
 };
 
-/* ── The PNG the owner sends to WhatsApp — drawn, not captured ─────────────── */
-
 const drawBoard = (b: DailyBankBoard): HTMLCanvasElement => {
   const W = 720;
   const P = 28;
@@ -206,7 +191,7 @@ const drawBoard = (b: DailyBankBoard): HTMLCanvasElement => {
     6 + b.blocks.reduce((s, bl) => s + 2 + bl.receipts.length + bl.payouts.length, 0) + b.transit.length + 3;
   const H = P * 2 + rows * lineH;
   const canvas = document.createElement('canvas');
-  const scale = 2; // crisp on phone screens
+  const scale = 2;
   canvas.width = W * scale;
   canvas.height = H * scale;
   const ctx = canvas.getContext('2d')!;
@@ -260,8 +245,6 @@ const drawBoard = (b: DailyBankBoard): HTMLCanvasElement => {
   return canvas;
 };
 
-/* ── The daily close (cashup) — count the drawer against the system ────────── */
-
 const DailyCloseView = ({ date }: { date: string }) => {
   const q = useDailyClose(date);
   const saveM = useSaveDailyClose();
@@ -269,7 +252,6 @@ const DailyCloseView = ({ date }: { date: string }) => {
   const rows = useMemo(() => q.data?.rows ?? [], [q.data]);
   const [counts, setCounts] = useState<Record<string, string>>({});
 
-  // Re-seed the inputs whenever the day (or its saved counts) change.
   useEffect(() => {
     const seed: Record<string, string> = {};
     for (const r of rows) seed[r.bucket] = r.countedSen == null ? '' : (r.countedSen / 100).toFixed(2);

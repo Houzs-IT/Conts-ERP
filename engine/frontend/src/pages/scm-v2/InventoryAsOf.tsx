@@ -1,15 +1,3 @@
-// ----------------------------------------------------------------------------
-// InventoryAsOf — the 选日期 photograph (GL redesign item 5), in its OWN file
-// because Inventory.tsx sits one line under its size ceiling.
-//
-// AsOfSection wraps the live product view: with no date it renders the date
-// bar plus its children (the live planning list untouched); with a date it
-// swaps the children for that day's photograph — per product, qty and value
-// replayed on the BUSINESS date by GET /inventory/valuation (the same engine
-// the month-end close reads, so the two can never disagree), with category
-// subtotal chips and totals that are sums of exactly what is on screen.
-// ----------------------------------------------------------------------------
-
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { fmtSen, fmtQty } from '@2990s/shared';
@@ -26,8 +14,6 @@ const soft: React.CSSProperties = { fontSize: 'var(--fs-13)', color: 'var(--text
 
 type AsOfRow = { item_code: string; product_name: string | null; category: string | null; qty: number; value_sen: number };
 
-/** Rows → per-category subtotal lines, largest value first. Exported for its
-    test: the subtotals must always sum back to the grand total. */
 export const categorySubtotals = (rows: AsOfRow[]): Array<{ category: string; qty: number; valueSen: number }> => {
   const at = new Map<string, { qty: number; valueSen: number }>();
   for (const r of rows) {
@@ -82,8 +68,6 @@ const AsOfView = ({ asOf, category, search }: { asOf: string; category: string; 
     ),
     staleTime: 60_000,
   });
-  /* The rows the table shows after its own funnels: the cards and chips sum
-     THOSE, so every figure on screen adds up to the list under it. */
   const [shown, setShown] = useState<AsOfRow[] | null>(null);
   if (q.isLoading) return <div style={soft}>Replaying {asOf}…</div>;
   if (q.isError || !q.data) return <div style={{ fontSize: 'var(--fs-13)', color: 'var(--c-danger, #a33)' }}>The {asOf} snapshot did not load. Pick the date again to retry.</div>;

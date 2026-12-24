@@ -1,6 +1,3 @@
-// A link to one journal entry (?entry=JE-…, from the bank reconciliation; finance, 22 Dec 2026): the page searches its day
-// for the number and opens that entry's card, once.
-
 import type { ReactNode } from 'react';
 import { cleanup, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';

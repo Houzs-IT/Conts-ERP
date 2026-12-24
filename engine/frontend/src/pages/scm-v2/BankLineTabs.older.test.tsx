@@ -1,10 +1,3 @@
-// Older vouchers on "Not on the bank yet" (owner 2026-12-18). HLB November 2026,
-// lines 35 and 44: U Mobile RM 72.10 twice on 02/11 for Skyline C10-13, paid on
-// AutoCount's HPV-2610-360 (JE-2610-0715, 23/10/2026) — RM 144.20 for October and
-// November together. The month's list starts at the first statement, so the
-// voucher could not be ticked. Pinned: it is found by a search, ticked, and the
-// bar at the foot sends both lines against it once the totals agree.
-
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, test, vi } from 'vitest';
@@ -72,7 +65,6 @@ describe('older vouchers', () => {
   });
 
   test('two RM 72.10 lines and the RM 144.20 voucher agree, and are sent as one group', () => {
-    /* Both tabs under one provider, as a month keeps it mounted across tabs. */
     render(
       <MemoryRouter>
         <ReconcilePickProvider lines={[L35, L44]} entries={[HPV360, HPV303]}>
@@ -87,7 +79,6 @@ describe('older vouchers', () => {
     fireEvent.click(screen.getByLabelText('Older entry JE-2610-0715 for the picked movements'));
     const bar = screen.getByRole('region', { name: 'Match the ticked movements and entries' });
     expect(within(bar).getByText('The totals agree.')).toBeTruthy();
-    /* Still listed once the search is cleared — a ticked voucher stays in view. */
     fireEvent.change(screen.getByLabelText('Search older vouchers'), { target: { value: '' } });
     expect(screen.getByText('JE-2610-0715')).toBeTruthy();
     fireEvent.click(within(bar).getByRole('button', { name: /These are that entry/ }));
@@ -95,7 +86,6 @@ describe('older vouchers', () => {
   });
 });
 
-/* Money in a receipt is waiting for (finance, 21 Dec 2026): never "No entry" — a person picks the receipt. */
 describe('a credit with a waiting receipt', () => {
   test('sits under To choose, not No entry', async () => {
     const { bankLineTab } = await import('./BankLineTabs');

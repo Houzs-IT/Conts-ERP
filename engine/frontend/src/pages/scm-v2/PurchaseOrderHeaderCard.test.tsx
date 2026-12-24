@@ -1,8 +1,6 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-// The New PO header's Project (chew, 16 Dec 2026: "开manual po的时候要可以连接project,就是选project"). Pinned: it is on
-// every New PO, not only one from a petty cash receipt, and a project the lines bring cannot be chosen over.
 const { useProjectOptions } = vi.hoisted(() => ({
   useProjectOptions: vi.fn(() => ({ isLoading: false, data: { projects: [
     { id: 7, code: 'RN-2612-007', name: 'BLOSSOM A-12-3', customer_name: 'MS LEE', contract_status: null, planned_handover_date: null, handed_over_at: null, created_at: '2026-12-01', done: false, funding: 'customer' },

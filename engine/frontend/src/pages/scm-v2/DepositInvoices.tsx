@@ -82,8 +82,6 @@ export const DepositInvoices = () => {
   const [printError, setPrintError] = useState<string | null>(null);
   const toggle = (id: string) => setTicked((p) => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });
 
-  /* The ticked invoices as ONE document in LIST order, a page each (owner
-     2026-09-12: 要批量打印; docs/bugs/0834). Each row with its order's sheet (address, brand, standing). */
   const printTicked = async (action: PdfAction) => {
     const targets = rows.filter((d) => ticked.has(d.id));
     if (targets.length === 0 || printing) return;
@@ -146,8 +144,6 @@ export const DepositInvoices = () => {
   );
 };
 
-/* The per-company switch and its start day, with the backlog the start day
-   leaves behind. Saved as a pair: switching on needs a day. */
 const SwitchCard = () => {
   const q = useDepositInvoiceSettings();
   const save = useSaveDepositInvoiceSettings();
@@ -237,7 +233,6 @@ const InvoiceDetail = ({ id, onClose }: { id: string; onClose: () => void }) => 
   const noted = inv ? Boolean(inv.credit_note_id) || (inv.refund_notes ?? []).some((n) => n.status !== 'CANCELLED') : false;
   const [printing, setPrinting] = useState(false);
   const [printError, setPrintError] = useState<string | null>(null);
-  /* A cancelled invoice prints too — as void, with its reason (docs/bugs/0834). */
   const printOne = async () => {
     if (!inv || printing) return;
     setPrinting(true); setPrintError(null);
@@ -245,7 +240,6 @@ const InvoiceDetail = ({ id, onClose }: { id: string; onClose: () => void }) => 
       const [{ generateDepositInvoicePdf }, sheets] = await Promise.all([
         import('../../vendor/scm/lib/deposit-invoice-pdf'), printableDepositInvoices([inv]),
       ]);
-      /* One row in, one sheet out (printableDepositInvoices maps the rows it is given). */
       await generateDepositInvoicePdf(sheets[0]!, { action: 'print' });
     } catch (e) { setPrintError(errText(e)); } finally { setPrinting(false); }
   };

@@ -1,21 +1,3 @@
-// ----------------------------------------------------------------------------
-// ConsignmentReturnFromNote — LINE-LEVEL, QUANTITY-BASED Consignment Note →
-// Consignment Return picker. Faithful clone of DeliveryReturnFromDo.tsx, on the
-// consignment side: the operator picks individual Consignment Note LINES, each
-// with a return qty 1..remaining (and a condition). A note line can be returned
-// across SEVERAL Consignment Returns until its remaining (delivered − returned,
-// derived LIVE by the server) reaches 0.
-//
-// A debtor-lock keeps the merge clean: once one line is ticked, lines of a
-// DIFFERENT debtor grey out — a return is for ONE debtor.
-//
-// Continue stashes the picked lines (carrying each line's noteItemId + condition)
-// to the scoped SCM handoff store and opens the normal New Consignment
-// Return form prefilled for review (?fromPicks=1). No stock moves until Create.
-//
-// Routing: /scm/consignment-returns/from-note.
-// ----------------------------------------------------------------------------
-
 import { useMemo, useState, type CSSProperties } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { writeScmHandoff } from '../../lib/scmHandoffStorage';
@@ -342,22 +324,6 @@ export const ConsignmentReturnFromNote = () => {
         toolbar={toolbar}
         groupBanner={false}
         isLoading={linesQ.isLoading}
-        /* A failed read must NEVER render as the sentence below. "We couldn't
-           load the lines" and "there are no lines left to do" are opposite
-           facts, and the operator acts on the second one by walking away from
-           work that is still outstanding.
-
-           NEITHER MAY AN EMPTY ONE (owner 2026-08-17). This screen used to
-           report an empty result as a finished job — "every line has been
-           fully ...". An empty result is only ever evidence that THE QUERY
-           FOUND NOTHING: the read is scoped to the active company and
-           scopeToCompany FAILS CLOSED (scm/lib/companyScope.ts ->
-           .in('company_id', []) returns [] with error: null), PostgREST
-           truncates at db-max-rows without saying so, and a swallowed read
-           error is shaped identically to an empty one. The same claim was
-           removed from the from-PO picker in #2367 and reintroduced five
-           commits later, which is why backend/scripts/check-empty-state-claims.mjs
-           now gates it instead of a comment asking nicely. */
         emptyMessage={linesQ.isError
           ? "We couldn't load the outstanding lines, so this list is incomplete. That is not the same as there being none left — please refresh and try again."
           : "This search came back with no returnable Consignment Note lines. That is not the same as everything having been returned — the list only covers the company you are working in, and lines it cannot see look identical to lines that are done. Open the consignment note and check its balance before treating this as nothing left to return."}

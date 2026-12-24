@@ -1,21 +1,3 @@
-// ----------------------------------------------------------------------------
-// FinanceDashboard — /scm/finance-dashboard (owner 2026-09-21: the Hookka
-// Dashboard, trading edition — P&L, performance P&L, Cost structure by
-// product group, cash flow; 两个都可以，做). Read-only cards: the statements'
-// ACTUALS (petrol bars) beside the Forecast P&L's TARGETS (red dashed line),
-// a figures table under every chart. Every figure comes from ONE read,
-// GET /accounting/dashboard, whose actuals are the report routes' own
-// builders — the P&L, the Cash Flow, the Performance P&L and the balance
-// sheet — so a card can never disagree with its report. The page writes
-// nothing.
-//
-// The rules the Porting Guide learned the hard way: a forecast % divides by
-// FORECAST revenue and an actual % by ACTUAL revenue, the vs Forecast row
-// compares percentage POINTS; a period not finished wears " *" and the
-// legend says why a small figure is not a fall; a period without a
-// forecast draws no line (null, never 0); a tooltip carries the RM and the
-// % share; the closing stock of the open month is provisional and says so.
-// ----------------------------------------------------------------------------
 import { Fragment, useMemo, useState } from 'react';
 import { Button } from '@2990s/design-system';
 import { PageHeader } from '../../components/Layout';
@@ -41,23 +23,15 @@ const tabBtn = (active: boolean): React.CSSProperties => ({
   padding: '3px 10px', fontSize: 'var(--fs-12)', borderRadius: 'var(--radius-sm, 4px)', cursor: 'pointer',
   border: '1px solid var(--c-line, rgba(34,31,32,0.2))', background: active ? 'var(--c-ink, #221f20)' : 'transparent', color: active ? 'var(--c-cream, #fff)' : 'inherit',
 });
-/** The chart's dress (owner 2026-09-22: 跟 app 的 petrol 主题, then 我不要黑色):
-    the theme's own Theme C values (vendor/design-system/tokens.css), as hex
-    because SVG presentation attributes take no var(). The ledger's ACTUAL is
-    petrol, the app's primary — money in and the assets wear it too; the
-    orders' PERFORMANCE is the secondary blue, and the product groups stack in
-    blues, amber, sage and greys so none of them wears the actual's petrol;
-    the forecast stays red so the target jumps out; one colour a group across
-    every card, Bedding = mattress + bedframe. */
-const PETROL = '#16695f';   // --fg-accent (--c-orange, Theme C primary)
-const FOREST = '#2F5D4F';   // --c-secondary-a
-const BLUE = '#1F3A8A';     // --c-secondary-b
+const PETROL = '#16695f';
+const FOREST = '#2F5D4F';
+const BLUE = '#1F3A8A';
 const SKY = '#7FA3C9';
-const AMBER = '#B76B00';    // --c-warn
+const AMBER = '#B76B00';
 const SAGE = '#7FA58A';
-const SOFT = '#9aa093';     // --fg-soft
+const SOFT = '#9aa093';
 const MIST = '#c8ccc3';
-const RED = '#B8331F';      // --c-festive-b
+const RED = '#B8331F';
 const ACTUAL = PETROL;
 const IN = PETROL;
 const OUT = AMBER;
@@ -68,19 +42,14 @@ const GROUP_COLORS: Record<string, string> = {
 };
 const colorOf = (key: string): string => GROUP_COLORS[key] ?? MIST;
 
-/** A %, one decimal, null with nothing to divide by. */
 const pct1 = (part: number, whole: number): number | null => (whole !== 0 ? Math.round((part / whole) * 1000) / 10 : null);
 const fmtPct = (p: number | null | undefined): string => (p == null ? '—' : `${p.toFixed(1)}%`);
 const fmtRatio = (r: number | null | undefined): string => (r == null ? '—' : r.toFixed(2));
 const fmtPp = (pp: number | null): string => (pp == null ? '—' : `${pp > 0 ? '+' : ''}${pp.toFixed(1)} pp`);
 const fmtSigned = (sen: number | null): string => (sen == null ? '—' : sen === 0 ? '0.00' : `${sen > 0 ? '+' : ''}${fmtSenPlain(sen)}`);
 const fmtOrDash = (sen: number | null | undefined): string => (sen == null ? '—' : fmtSenPlain(sen));
-/** The period's label as the cards print it — " *" on one not finished. */
 const labelOf = (p: DashboardPeriod): string => (p.partial ? `${p.label} *` : p.label);
 
-/* ── The pieces every card shares ────────────────────────────────────────── */
-
-/** A Show pill (owner 2026-09-22: 我要这样的按钮，而不是打勾): a bordered button with the series' colour swatch, pressed = on the chart, dimmed when off. */
 const pillBtn = (on: boolean): React.CSSProperties => ({
   display: 'inline-flex', alignItems: 'center', gap: 5, padding: '2px 8px', fontSize: 'var(--fs-11)', borderRadius: 'var(--radius-sm, 4px)', cursor: 'pointer', font: 'inherit',
   border: '1px solid var(--border-weak, #e3e1da)', background: on ? 'var(--c-paper, #fff)' : 'var(--c-surface-2, #f0ece9)', color: on ? 'inherit' : 'var(--fg-muted)',
@@ -113,7 +82,6 @@ const Tabs = ({ options, value, onChange }: { options: Array<{ key: string; labe
 );
 
 type TableRow = { id: string; label: string; cells: string[]; tone?: Array<'good' | 'bad' | null>; strong?: boolean };
-/** The figures under a chart: one column per period, a row per line the card names. */
 const FiguresTable = ({ periods, rows, ariaLabel }: { periods: DashboardPeriod[]; rows: TableRow[]; ariaLabel: string }) => (
   <div style={{ overflowX: 'auto', marginTop: 'var(--space-2)' }}>
     <table aria-label={ariaLabel} style={{ borderCollapse: 'collapse', width: '100%' }}>
@@ -149,8 +117,6 @@ const CardShell = ({ title, controls, children }: { title: string; controls?: Re
   </section>
 );
 
-/* ── 1 · Income Statement ────────────────────────────────────────────────── */
-
 type Metric = { key: string; label: string; of: (f: DashboardFigures) => number; higherIsBetter: boolean };
 const METRICS: Metric[] = [
   { key: 'revenue', label: 'Revenue', of: (f) => f.salesSen, higherIsBetter: true },
@@ -166,7 +132,6 @@ const IncomeStatementCard = ({ periods }: { periods: DashboardPeriod[] }) => {
   const metric = METRICS.find((m) => m.key === metricKey) ?? METRICS[0]!;
   const actual = periods.map((p) => (p.actual ? metric.of(p.actual) : null));
   const forecast = periods.map((p) => (p.forecast ? metric.of(p.forecast) : null));
-  /* A forecast % is of FORECAST revenue, an actual % of ACTUAL revenue — never mixed. */
   const actualPct = periods.map((p) => (p.actual ? pct1(metric.of(p.actual), p.actual.salesSen) : null));
   const forecastPct = periods.map((p) => (p.forecast ? pct1(metric.of(p.forecast), p.forecast.salesSen) : null));
   const gap = periods.map((_, i) => (actual[i] != null && forecast[i] != null ? actual[i]! - forecast[i]! : null));
@@ -195,14 +160,10 @@ const IncomeStatementCard = ({ periods }: { periods: DashboardPeriod[] }) => {
   );
 };
 
-/* ── 2 · Performance vs forecast, per product group ─────────────────────── */
-
 type CompareMetric = 'sales' | 'gp' | 'gpPct';
 const COMPARE_METRICS: Array<{ key: CompareMetric; label: string }> = [{ key: 'sales', label: 'Sales' }, { key: 'gp', label: 'Gross profit' }, { key: 'gpPct', label: 'GP %' }];
-/** The Performance P&L's blue beside the ledger's petrol. */
 const PERF = BLUE;
 const fmtSignedPct = (p: number | null): string => (p == null ? '—' : `${p > 0 ? '+' : ''}${p.toFixed(1)}%`);
-/** (a − b) ÷ |b| in %, one decimal; null without both sides or with nothing to divide by. */
 const gapPct = (a: number | null, b: number | null): number | null => (a == null || b == null || b === 0 ? null : Math.round(((a - b) / Math.abs(b)) * 1000) / 10);
 const gapSen = (a: number | null, b: number | null): number | null => (a == null || b == null ? null : a - b);
 const toneUp = (g: number | null): 'good' | 'bad' | null => (g == null || g === 0 ? null : g > 0 ? 'good' : 'bad');
@@ -234,7 +195,6 @@ const PerformanceCard = ({ periods, groups }: { periods: DashboardPeriod[]; grou
   const perfOf = (g: CompareGroup): number | null => (metric === 'sales' ? g.performanceSalesSen : metric === 'gp' ? g.performanceGpSen : g.performanceGpPct);
   const fmtMetric = (v: number | null): string => (metric === 'gpPct' ? fmtPct(v) : fmtOrDash(v));
 
-  /* The bars: the performance side stacks the groups on All (sales and gross profit — a % does not stack). */
   const perfBars: ChartSeries[] = groupKey === 'all' && metric !== 'gpPct'
     ? present.map((g) => ({
       key: g.key, label: g.label, color: colorOf(g.key), stack: 'performance',
@@ -278,7 +238,6 @@ const PerformanceCard = ({ periods, groups }: { periods: DashboardPeriod[]; grou
         { id: 'forecast-gp-pct', label: 'Forecast GP %', cells: forecastGpPct.map(fmtPct) },
         { id: 'gp-pct-vs-forecast', label: 'vs Forecast (pp)', cells: periods.map((_, i) => fmtPp(perfGpPct[i] != null && forecastGpPct[i] != null ? Math.round((perfGpPct[i]! - forecastGpPct[i]!) * 10) / 10 : null)), tone: periods.map((_, i) => toneUp(perfGpPct[i] != null && forecastGpPct[i] != null ? perfGpPct[i]! - forecastGpPct[i]! : null)) },
       ];
-  /* On All, one row per group for the metric's performance side. */
   const groupRows: TableRow[] = groupKey === 'all'
     ? present.map((g) => ({ id: `${g.key}-performance`, label: `${g.label} — performance ${metricLabel.toLowerCase()}`, cells: periods.map((p) => { const x = groupOf(p, g.key); return x ? fmtMetric(perfOf(x)) : '—'; }) }))
     : [];
@@ -294,8 +253,6 @@ const PerformanceCard = ({ periods, groups }: { periods: DashboardPeriod[]; grou
   );
 };
 
-/* ── 3 · Cost structure by product group ────────────────────────────────── */
-
 type Measure = 'spend' | 'purchase' | 'closingStock';
 const MEASURES: Array<{ key: Measure; label: string }> = [{ key: 'spend', label: 'Spend' }, { key: 'purchase', label: 'Purchase' }, { key: 'closingStock', label: 'Closing stock' }];
 const measureOf = (g: CostStructureGroup, m: Measure): number => (m === 'spend' ? g.spendSen : m === 'purchase' ? g.purchaseSen : g.closingStockSen);
@@ -310,7 +267,6 @@ const CostStructureCard = ({ periods, groups }: { periods: DashboardPeriod[]; gr
     key: g.key, label: g.label, color: colorOf(g.key),
     values: periods.map((p) => (p.costStructure ? measureOf(groupOf(p, g.key) ?? { key: g.key, label: g.label, spendSen: 0, purchaseSen: 0, closingStockSen: 0 }, measure) : null)),
   }));
-  /* The forecast's purchase per group — the Forecast P&L's cost of sales through each group's purchase accounts, the compare's own reading (#4206) — summed over the groups on the chart, so the line follows the pills: one group on, that group's forecast; all on, the groups' total (owner 2026-09-22: 做2). Null where the period has no forecast; Service is no cost group, so its purchase account stays out here as it does in the bars. */
   const forecastPurchase = periods.map((p) => {
     if (!p.compare || onGroups.length === 0) return null;
     let sum = 0; let any = false;
@@ -340,8 +296,6 @@ const CostStructureCard = ({ periods, groups }: { periods: DashboardPeriod[]; gr
   );
 };
 
-/* ── 4 · Cash Flow ───────────────────────────────────────────────────────── */
-
 const CASH_TABS = [{ key: 'in', label: 'In' }, { key: 'out', label: 'Out' }, { key: 'net', label: 'Net' }];
 const topCategories = (tree: LaidNode[]): LaidNode[] => tree.filter((n) => n.kind === 'category' || n.kind === 'unassigned' || n.kind === 'subtotal');
 
@@ -351,7 +305,6 @@ const CashFlowCard = ({ periods }: { periods: DashboardPeriod[] }) => {
   const pick = (p: DashboardPeriod): number | null => (p.cashFlow ? (tab === 'in' ? p.cashFlow.inSen : tab === 'out' ? p.cashFlow.outSen : p.cashFlow.netSen) : null);
   const color = tab === 'in' ? IN : tab === 'out' ? OUT : NET;
   const bars: ChartSeries[] = [{ key: tab, label: `Cash ${tab}`, color, values: periods.map(pick) }];
-  /* Detail: the Cash Flow tree's top categories, one row each, in the order they first appear. */
   const labels: string[] = [];
   for (const p of periods) for (const n of topCategories(p.cashFlow?.tree ?? [])) if (!labels.includes(n.label)) labels.push(n.label);
   const rows: TableRow[] = [
@@ -372,8 +325,6 @@ const CashFlowCard = ({ periods }: { periods: DashboardPeriod[] }) => {
     </CardShell>
   );
 };
-
-/* ── 5 · Balance Sheet ───────────────────────────────────────────────────── */
 
 const BalanceSheetCard = ({ periods }: { periods: DashboardPeriod[] }) => {
   const bars: ChartSeries[] = [
@@ -399,8 +350,6 @@ const BalanceSheetCard = ({ periods }: { periods: DashboardPeriod[] }) => {
   );
 };
 
-/* ── 6 · Financial Ratios ────────────────────────────────────────────────── */
-
 type RatioDef = { key: string; label: string; unit: 'pct' | 'ratio'; of: (p: DashboardPeriod) => number | null };
 const RATIOS: RatioDef[] = [
   { key: 'gross-margin', label: 'Gross Margin', unit: 'pct', of: (p) => p.ratios.grossMarginPct },
@@ -425,8 +374,6 @@ const RatiosCard = ({ periods }: { periods: DashboardPeriod[] }) => {
     </CardShell>
   );
 };
-
-/* ── The page ────────────────────────────────────────────────────────────── */
 
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 

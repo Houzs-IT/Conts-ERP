@@ -1,15 +1,3 @@
-// ----------------------------------------------------------------------------
-// ReportLayoutTree — a Finance report's block drawn on its layout (owner
-// 2026-09-14, docs/bugs/0911: 我想要有 level，父子 account 分层 … P&L 那边不是每个
-// expense 都有 percentage). Category rows carry their subtotal, every row its
-// % of the report's base, and the L1..Ln buttons open the tree to a depth —
-// L1 is the categories alone, All is every account. Signs follow the four
-// reports' one rule (fmtSenPlain — no RM, owner 2026-09-19): plain, parentheses
-// only where credits beat debits. Receipts & Payments (docs/bugs/0912) draws the same rows with a
-// figure per money column before the total, in its own money dress, and a
-// figure that opens the entries behind it.
-// ----------------------------------------------------------------------------
-
 import { Fragment, useEffect, useState } from 'react';
 import type { Department } from '../../conts/department';
 import { fmtSenPlain } from '../../vendor/shared/format';
@@ -18,12 +6,8 @@ import { AccountLinesRow } from './AccountLinesRow';
 
 export type Level = number | 'all';
 
-/** What a person has opened by hand on a tree: categories opened or closed
-    past the level, accounts whose lines are shown. The level buttons set the
-    whole tree at once, so a new level clears both. */
 export type ReportTree = {
   open: Record<string, boolean>;
-  /** Flip a folder from what it shows now (the level decides that until a hand does). */
   toggle: (id: string, openNow: boolean) => void;
   drilled: Record<string, boolean>;
   toggleDrill: (id: string) => void;
@@ -41,18 +25,15 @@ export const useReportTree = (level: Level): ReportTree => {
   };
 };
 
-/** The period an account's lines are read for when its row is opened. */
 export type DrillPeriod = { from: string; to: string; department?: Department | '' };
 
 const chevronBtn: React.CSSProperties = { background: 'none', border: 'none', padding: '0 4px 0 0', cursor: 'pointer', font: 'inherit', color: 'var(--text-soft, #8a8578)', width: 18, display: 'inline-block', textAlign: 'left' };
 
-/** A figure clicked: the node (a line or a whole category) and the column, null for the total. */
 export type LaidPick = (node: LaidNode, column: string | null) => void;
 
 const soft: React.CSSProperties = { fontSize: 'var(--fs-13)', color: 'var(--text-soft, #8a8578)' };
 const right: React.CSSProperties = { padding: '2px 10px', textAlign: 'right', whiteSpace: 'nowrap' };
 
-/** L1 … Ln + All. Nothing to choose when the tree is one level deep. */
 export const LevelButtons = ({ depth, level, onLevel }: { depth: number; level: Level; onLevel: (l: Level) => void }) => {
   if (depth < 2) return null;
   const btn = (active: boolean): React.CSSProperties => ({
@@ -76,14 +57,9 @@ const weightOf = (kind: LaidNode['kind']): React.CSSProperties =>
 
 const pickBtn: React.CSSProperties = { background: 'none', border: 'none', padding: 0, cursor: 'pointer', font: 'inherit', color: 'inherit', textDecoration: 'underline dotted' };
 
-/** The rows of a block, indented by depth; a category's children show while
-    the level reaches them, its subtotal stands either way. With `columns`
-    every row prints a figure per column before its total; `fmt` is the
-    report's own money dress; `onPick` makes a figure open its entries. */
 export const LaidRows = ({ nodes, level, depth = 1, columns, fmt = fmtSenPlain, onPick, activeId, tree, drill }: {
   nodes: LaidNode[]; level: Level; depth?: number;
   columns?: string[]; fmt?: (sen: number) => string; onPick?: LaidPick; activeId?: string | null;
-  /** Hand-opened categories and accounts; with `drill`, an account's name opens its lines for the period. */
   tree?: ReportTree; drill?: DrillPeriod;
 }) => (
   <>
@@ -122,10 +98,8 @@ export const LaidRows = ({ nodes, level, depth = 1, columns, fmt = fmtSenPlain, 
   </>
 );
 
-/** A titled block with its rows and its total line. */
 export const LaidBlock = ({ title, nodes, level, totalLabel, totalSen, baseSen, onPick, tree, drill }: {
   title: string; nodes: LaidNode[]; level: Level; totalLabel: string; totalSen: number; baseSen: number | null;
-  /** A figure opens its entries — the general ledger on the node's accounts. */
   onPick?: LaidPick;
   tree?: ReportTree; drill?: DrillPeriod;
 }) => (
@@ -141,7 +115,6 @@ export const LaidBlock = ({ title, nodes, level, totalLabel, totalSen, baseSen, 
   </>
 );
 
-/** A bold figure line (gross profit, net) with its % of the base. */
 export const LaidTotalRow = ({ label, amountSen, baseSen, strong = false }: { label: string; amountSen: number; baseSen: number | null; strong?: boolean }) => (
   <tr style={{ borderTop: '2px solid var(--c-ink, #221f20)' }}>
     <td style={{ padding: strong ? '8px 10px' : '6px 10px', fontWeight: 700 }}>{label}</td>

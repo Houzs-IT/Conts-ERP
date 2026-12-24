@@ -1,7 +1,3 @@
-/* One Sales Order page (owner, 4 Nov 2026): view and edit are the same screen. The page is MOUNTED on its real route
- * under a real QueryClient; only the detail read is faked. The test that matters is that Edit does not swap the page:
- * the same mount switches its sections, the URL says so, and nothing the view does not need goes out.
- */
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
@@ -119,7 +115,6 @@ describe("one Sales Order page", () => {
     expect((screen.getByDisplayValue("Ada Tan") as HTMLInputElement).disabled).toBe(false);
     expect(screen.getByTestId("card-line-1")).toBeTruthy();
     expect(screen.getAllByText("Order total").length).toBeGreaterThan(0);
-    /* The same node: Edit did not remount the page around it. */
     expect(screen.getByTestId("payments")).toBe(payments);
   });
 

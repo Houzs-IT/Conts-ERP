@@ -1,11 +1,7 @@
-// The lists behind Unmatched payments (ported from Houzs). Every rule lives on the server (backend
-// acc/unmatched-payments, acc/unmatched-bank-lines); this is transport only.
-
 import { useQuery } from '@tanstack/react-query';
 import { authedFetch } from '../../vendor/scm/lib/authed-fetch';
 import { retryUnlessClientError } from '../../lib/retryPolicy';
 
-/** Where an unmatched customer payment is stuck. */
 export type UnmatchedState =
   | 'CARD_NOT_REPORTED'
   | 'CARD_TO_CONFIRM'
@@ -24,7 +20,6 @@ export type UnmatchedPayment = {
   paidOn: string;
   method: string;
   kind: 'card' | 'transfer' | 'cash';
-  /** card: the bank it was keyed with; transfer: its sub-type. */
   channel: string | null;
   amountSen: number;
   reference: string | null;
@@ -47,7 +42,6 @@ export type UnmatchedBankLine = {
   month: string;
   description: string;
   reference: string | null;
-  /** Signed: positive is money in. */
   amountSen: number;
   what: BankLineWhat;
   kind: string;
@@ -60,7 +54,6 @@ export type UnmatchedBankLine = {
 
 type Window<T> = { from: string; to: string; rows: T[] };
 
-/** `enabled` false while the dates cannot make a window (From after To). */
 export const useUnmatchedPayments = (from: string, to: string, enabled = true) => useQuery({
   queryKey: ['unmatched-payments', from, to],
   queryFn: () => authedFetch<Window<UnmatchedPayment>>(`/accounting/unmatched-payments?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),

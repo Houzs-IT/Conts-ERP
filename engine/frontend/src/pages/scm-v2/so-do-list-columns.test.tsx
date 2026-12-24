@@ -1,7 +1,3 @@
-/* The Sales Order and Delivery Order grids' export cells: one row per line,
- * money in RINGGIT (never sen), dates as dates, and no money on a delivery
- * order line (owner 2026-09-15). The file is built by the same DataTable
- * function the Export button runs (buildLineExportMatrix). */
 import { describe, expect, test, vi } from "vitest";
 import { buildLineExportMatrix } from "../../components/dataTableLineExport";
 import { doLineColumns, financeColumns, moneyColumn, soLineColumns } from "./so-do-list-columns";

@@ -1,8 +1,3 @@
-/* The Self-check card for money that never reached the ledger (docs/bugs/0652).
-   Pinned: a company where NOTHING has ever booked but payments exist reads red
-   ("none, ever", with the money), not green; the Why? button asks the backfill
-   endpoint in dry-run mode and prints each payment's verdict and reason. */
-
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, test, vi } from 'vitest';

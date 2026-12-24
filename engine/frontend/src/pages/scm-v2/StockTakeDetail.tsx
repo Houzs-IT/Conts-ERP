@@ -1,33 +1,3 @@
-// ----------------------------------------------------------------------------
-// StockTakeDetail — at /inventory/stock-takes/:id (PR — Inv PR5).
-//
-// OPEN: edit counted_qty per line, Save → PATCH /lines, Post → flips to
-// POSTED and writes one ADJUSTMENT movement per non-zero-variance line.
-// POSTED/CANCELLED: read-only with variance summary.
-// PR-DRAFT-removal (2026-05-27): DRAFT renamed to OPEN. Stock takes keep
-// an editable working state because the commander has to enter counted_qty
-// per line BEFORE posting; "OPEN" makes the intent clearer.
-//
-// Round 1 (owner 2026-10-06): ASSIGNEES (several) are a record, editable with
-// the notes while OPEN, and do not gate Post; Add line for stock the sheet
-// does not list; RM gain/loss from the server's per-line cost estimate; the
-// column header stays on screen while scrolling (sticky).
-//
-// Phase 1 (owner-approved 2026-08-08, mig 0270):
-//   • MODEL view (default): lines grouped by product code via the pure fold
-//     in stock-take-grouping.ts — "CODY · 12 lines · system 3" expands to its
-//     variant lines; "All zero" fills a group with 0. Flat view stays.
-//   • BLIND: when viewer.blindActive the server strips system_qty/variance,
-//     so the two columns (and Match/Fill-all) disappear entirely.
-//   • Every counted cell shows WHO counted it and WHEN (counted_by/_at).
-//
-// HOUZS VENDOR — verbatim from apps/backend/src/pages/StockTakeDetail.tsx.
-// Import boundary only: react-router → react-router-dom; Skeleton/ConfirmDialog/
-// NotifyDialog/StatusPill ← vendored; take hooks ← vendored stock-queries;
-// fmtDateOrDash + buildVariantSummary via @2990s/shared; css colocated.
-// Back/Close → list, Delete → /scm/stock-takes.
-// ----------------------------------------------------------------------------
-
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useDocNumberInAddress } from '../../lib/docRef';
@@ -78,25 +48,20 @@ const scopeLabel = (scopeType: string, scopeValue: string | null): string => {
   return scopeType;
 };
 
-// Local row state: counted_qty as string so empty input = null, not 0.
 type LineDraft = {
   id: string;
   itemCode: string;
   productName: string | null;
   variantLabel: string | null;
-  /* null while the server strips it (blind take, non-supervisor viewer). */
   systemQty: number | null;
-  countedQtyInput: string;   // '' means uncounted
+  countedQtyInput: string;
   notes: string;
   origCountedQty: number | null;
   origNotes: string;
-  /* WHO/WHEN this cell was counted (mig 0270) — display-only here. */
   countedBy: string | null;
   countedAt: string | null;
-  /* Round 1: unit cost (sen) the post would value a variance at; null = none. */
   estUnitCostSen: number | null;
   addedOnCount: boolean;
-  /* Round 2: where the counter found the goods (moved there at post). */
   rackId: string | null;
   origRackId: string | null;
 };
@@ -126,14 +91,11 @@ const parseCounted = (s: string): number | null => {
   return n;
 };
 
-/* The RM a line's variance is worth, in sen; null when there is no variance
-   to show or no cost to value it at. */
 const valueOf = (d: LineDraft): number | null => {
   const v = varianceOf(d);
   return v == null || d.estUnitCostSen == null ? null : v * d.estUnitCostSen;
 };
 
-/* null = "no variance to show": uncounted, OR system qty hidden (blind). */
 const varianceOf = (d: LineDraft): number | null => {
   const c = parseCounted(d.countedQtyInput);
   if (c == null || d.systemQty == null) return null;
@@ -144,8 +106,6 @@ export const StockTakeDetail = () => {
   const { id: docRef } = useParams<{ id: string }>();
   const navigate = useNavigate();
 
-  /* History drawer. Stable close handler so the memoized panel does not
-     re-render on every count keystroke. */
   const [historyOpen, setHistoryOpen] = useState(false);
   const closeHistory = useCallback(() => setHistoryOpen(false), []);
 
@@ -164,18 +124,13 @@ export const StockTakeDetail = () => {
   const [lines,  setLines]  = useState<LineDraft[]>([]);
   const [search, setSearch] = useState<string>('');
   const [dirty,  setDirty]  = useState<boolean>(false);
-  /* Model view is the DEFAULT — variant-heavy categories are why it exists.
-     Flat is the toggle (owner phase 1). */
   const [view, setView] = useState<'model' | 'flat'>('model');
-  /* Expanded model groups (multi-line groups start collapsed to one header). */
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
-  /* Header edit (round 1): assignees + notes while OPEN. */
   const updateHeader = useUpdateStockTakeHeader();
   const pickableStaff = usePickableStaff();
   const [editingHeader, setEditingHeader] = useState(false);
   const [draftAssignees, setDraftAssignees] = useState<string[]>([]);
   const [draftNotes, setDraftNotes] = useState('');
-  /* Round 2: racks of this take's warehouse + the paper-sheet reader. */
   const racksQ = useStockTakeRacks(id ?? null);
   const rackLabel = useCallback((rid: string | null) => {
     if (!rid) return '—';
@@ -204,20 +159,15 @@ export const StockTakeDetail = () => {
   }, [detail.data]);
 
   const status: StockTakeStatus | undefined = detail.data?.take.status;
-  const isDraft  = status === 'OPEN';      // local var name kept for diff minimization; refers to OPEN state
+  const isDraft  = status === 'OPEN';
   const isPosted = status === 'POSTED';
 
-  /* Server-decided viewer facts (backend GET /:id). The fallback only matters
-     against an older worker that omits `viewer` — behave exactly as before
-     this phase (no blind, buttons enabled; the backend still enforces). */
   const viewer = detail.data?.viewer ?? { isAssignee: true, canSupervise: true, blindActive: false };
   const blindActive = viewer.blindActive;
   /* Owner 2026-10-06: the assignees are a record of who counted, not a gate —
      anyone who can open the take can post it (a big variance still needs a
      supervisor, enforced by the server). */
 
-  /* id → name for assignee + per-cell counted-by (same idiom as the Stock
-     Adjustments "Performed By" column — never render a uuid). */
   const { actorNameOf } = useStaffLookup();
 
   const filteredLines = useMemo(() => {
@@ -230,10 +180,8 @@ export const StockTakeDetail = () => {
     );
   }, [lines, search]);
 
-  /* Model groups over the FILTERED lines — search narrows, then groups. */
   const groups = useMemo(() => groupByModel(filteredLines), [filteredLines]);
 
-  // ── Aggregates ───────────────────────────────────────────────────────
   const totals = useMemo(() => {
     let counted = 0;
     let uncounted = 0;
@@ -244,16 +192,13 @@ export const StockTakeDetail = () => {
     let valueNegSen = 0;
     let uncostedVarianceLines = 0;
     for (const l of lines) {
-      /* Counted-ness is judged on the ENTRY, not the variance — on a blind
-         take variance is unknowable here, but "how many cells are done" must
-         still be right. */
       const c = parseCounted(l.countedQtyInput);
       if (c == null) { uncounted += 1; continue; }
       counted += 1;
       const v = varianceOf(l);
-      if (v == null) continue; // blind — variance unknown to this viewer
+      if (v == null) continue;
       if (v > 0) variancePos += v;
-      if (v < 0) varianceNeg += v;       // negative number
+      if (v < 0) varianceNeg += v;
       if (v !== 0) nonZeroVarianceLines += 1;
       const val = valueOf(l);
       if (v !== 0 && val == null) uncostedVarianceLines += 1;
@@ -271,22 +216,6 @@ export const StockTakeDetail = () => {
     };
   }, [lines]);
 
-  /* ── Print ──────────────────────────────────────────────────────────────
-     This document had no print handler at all until now, on any surface.
-     (A fabricated owner quote was attached here and has been removed — see
-     row-menus.ts for the provenance note.)
-
-     The SERVER rows, not the local drafts: a count that has not been saved is
-     not yet part of the record, and a printed sheet that carries typed-but-
-     unsaved numbers is a document nobody can reconcile against the take.
-
-     BLIND NEEDS NO SPECIAL CASE HERE. The server has already stripped
-     `system_qty` / `variance` from this payload for a non-supervising viewer,
-     so the generator has nothing to leak and prints a count sheet instead.
-
-     "Print now" goes through the PDF (action: 'print') and never
-     window.print(): index.css's @media print block hides `body *`, so printing
-     this page directly yields a blank sheet. */
   const deliverPrintPdf = (action: PdfAction) => {
     const d = detail.data;
     if (!d) return;
@@ -294,8 +223,6 @@ export const StockTakeDetail = () => {
       .then(({ generateStockTakePdf }) => generateStockTakePdf(
         {
           ...d.take,
-          /* Resolved here, never inside the PDF lib — `assignee_staff_id` is a
-             uuid and a uuid never reaches a person. */
           assignee_name: stockTakeAssignees(d.take).map((x) => actorNameOf(x)).join(', ') || null,
         },
         d.lines,
@@ -309,7 +236,6 @@ export const StockTakeDetail = () => {
   };
   const print = usePrintPreview(deliverPrintPdf);
 
-  /* 2990-0014: the same server rows as the PDF, as a workbook. */
   const exportExcel = () => {
     const d = detail.data;
     if (!d) return;
@@ -333,11 +259,8 @@ export const StockTakeDetail = () => {
         tone: 'error',
       }));
   };
-  /* The list's right-click Print navigates here with ?print=1 — same contract
-     every other document's row menu uses. */
   useOpenPrintPreviewFromUrl(print.openPreview, !!detail.data);
 
-  // ── Local edit helpers ───────────────────────────────────────────────
   const setLine = (id: string, patch: Partial<LineDraft>) => {
     setLines((cur) => cur.map((l) => (l.id === id ? { ...l, ...patch } : l)));
     setDirty(true);
@@ -362,9 +285,6 @@ export const StockTakeDetail = () => {
     setDirty(true);
   };
 
-  /* One-click "all zero for this group" (phase 1): the common truth for a
-     variant-heavy model is "none of these are physically here". Local draft
-     only — Save persists, so a slip is undoable. */
   const zeroGroup = (itemCode: string) => {
     setLines((cur) => cur.map((l) =>
       l.itemCode === itemCode ? { ...l, countedQtyInput: '0' } : l,
@@ -381,10 +301,8 @@ export const StockTakeDetail = () => {
     });
   };
 
-  // ── Mutations ────────────────────────────────────────────────────────
   const onSave = () => {
     if (!id) return;
-    // Build diff payload — only lines whose counted or notes changed.
     const changed = lines.filter((l) => {
       const parsedCounted = parseCounted(l.countedQtyInput);
       return parsedCounted !== l.origCountedQty || l.notes !== l.origNotes || l.rackId !== l.origRackId;
@@ -506,7 +424,6 @@ export const StockTakeDetail = () => {
     });
   };
 
-  // ── Render ───────────────────────────────────────────────────────────
   if (detail.isPending) {
     return <SkeletonDetailPage />;
   }
@@ -533,15 +450,9 @@ export const StockTakeDetail = () => {
           <>
             {status && <StatusPill docType="stockTake" status={status} />}
             <div className={styles.actions}>
-              {/* History drawer toggle. Same header seat on every detail page,
-                  and unconditional: a cancelled or posted take is exactly when
-                  someone needs to see who changed what. */}
               <Button variant="ghost" size="md" onClick={() => setHistoryOpen(true)}>
                 <History {...ICON} /> History
               </Button>
-              {/* Unconditional, like History. An OPEN take prints as the count
-                  sheet somebody walks the aisles with; a POSTED one prints as
-                  the variance record. Both are wanted. */}
               <Button variant="ghost" size="md" onClick={print.openPreview}>
                 <Printer {...ICON} /> Print PDF
               </Button>
@@ -582,7 +493,6 @@ export const StockTakeDetail = () => {
         }
       />
 
-      {/* ── Header card ─────────────────────────────────────────────── */}
       <section className={styles.card}>
         <div className={styles.cardHeader}>
           <h2 className={styles.cardTitle}>Setup</h2>
@@ -642,7 +552,6 @@ export const StockTakeDetail = () => {
                 </div>
               )}
             </div>
-            {/* Phase 1 — accountability facts on the header. */}
             <div className={styles.field}>
               <span className={styles.fieldLabel}>Assignees</span>
               {editingHeader ? (
@@ -672,7 +581,6 @@ export const StockTakeDetail = () => {
         </div>
       </section>
 
-      {/* ── Variance Summary ────────────────────────────────────────── */}
       <section className={styles.card}>
         <div className={styles.cardHeader}>
           <h2 className={styles.cardTitle}>Variance summary</h2>
@@ -707,9 +615,6 @@ export const StockTakeDetail = () => {
                   value={`${totals.varianceNet > 0 ? '+' : ''}${fmtQty(totals.varianceNet)}`}
                   tone={totals.varianceNet > 0 ? 'positive' : totals.varianceNet < 0 ? 'negative' : 'muted'}
                 />
-                {/* Owner 2026-10-06: what the count is worth in money, at the
-                    cost the post would book it at. An estimate until posted —
-                    the post re-reads live stock. */}
                 <SummaryStat
                   label="+ Gain (RM)"
                   value={fmtSignedRM(totals.valuePosSen)}
@@ -736,10 +641,6 @@ export const StockTakeDetail = () => {
         </div>
       </section>
 
-      {/* ── Lines ───────────────────────────────────────────────────── */}
-      {/* overflow: clip, not the card's hidden — `hidden` makes the card a
-          scroll container, and a sticky header then sticks to a box that never
-          scrolls (owner 2026-10-06: the header must stay on screen). */}
       <section className={styles.card} style={{ overflow: 'clip' }}>
         <div className={styles.cardHeader}>
           <h2 className={styles.cardTitle}>
@@ -752,7 +653,6 @@ export const StockTakeDetail = () => {
             </span>
           </h2>
           <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center' }}>
-            {/* Model / flat toggle (phase 1) — model view is the default. */}
             <Button variant={view === 'model' ? 'secondary' : 'ghost'} size="sm" onClick={() => setView('model')}>
               <Rows3 size={14} strokeWidth={1.75} /> By model
             </Button>
@@ -779,8 +679,6 @@ export const StockTakeDetail = () => {
                     }}
                   />
                 </div>
-                {/* Meaningless on a blind take — there is no visible system qty
-                    to fill from (and the server strips the figure anyway). */}
                 {!blindActive && (
                   <Button variant="ghost" size="sm" onClick={matchAllToSystem}>
                     <Wand2 size={14} strokeWidth={1.75} /> Fill all to system
@@ -797,9 +695,6 @@ export const StockTakeDetail = () => {
                 <th style={{ width: '18%' }}>SKU</th>
                 <th>Name</th>
                 <th>Variant</th>
-                {/* Blind (phase 1): the two figures the counter must not see
-                    simply do not exist in this view — the server already
-                    stripped them from the payload. */}
                 {!blindActive && <th style={{ width: 110, textAlign: 'right' }}>System Qty</th>}
                 <th style={{ width: 130, textAlign: 'right' }}>Counted Qty</th>
                 <th style={{ width: 120 }}>Rack</th>
@@ -811,7 +706,6 @@ export const StockTakeDetail = () => {
             </thead>
             <tbody>
               {(() => {
-                /* SKU + Name + Variant + Counted + Counted By = 5 fixed. */
                 const colCount = 6 + (blindActive ? 0 : 3) + (isDraft ? 1 : 0);
                 if (filteredLines.length === 0) {
                   return (
@@ -848,8 +742,6 @@ export const StockTakeDetail = () => {
                       <td style={{ fontSize: 'var(--fs-13)' }}>
                         {ln.productName || <span className={styles.muted}>—</span>}
                       </td>
-                      {/* Variant bucket (migration 0183) — the (item_code,
-                          variant_key) this line counts. A plain SKU shows '—'. */}
                       <td style={{ fontSize: 'var(--fs-13)' }}>
                         {ln.variantLabel
                           ? <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-12)' }}>{ln.variantLabel}</span>
@@ -868,9 +760,6 @@ export const StockTakeDetail = () => {
                             inputMode="numeric"
                             aria-label={`Counted qty for ${ln.itemCode}`}
                             value={ln.countedQtyInput}
-                            /* Digits only: a text box has no spinner and no
-                               mouse-wheel change, the two ways a count got
-                               nudged by accident. */
                             onChange={(e) => setLine(ln.id, { countedQtyInput: e.target.value.replace(/[^0-9]/g, '') })}
                             placeholder="—"
                             className={styles.fieldInput}
@@ -887,7 +776,6 @@ export const StockTakeDetail = () => {
                           </span>
                         )}
                       </td>
-                      {/* Round 2: where the goods actually sit — moved there at post. */}
                       <td>
                         {isDraft && (racksQ.data ?? []).length > 0 ? (
                           <select
@@ -925,9 +813,6 @@ export const StockTakeDetail = () => {
                           </td>
                         );
                       })()}
-                      {/* WHO counted this cell (mig 0270) — stamped server-side
-                          on save; a just-typed, unsaved entry still shows the
-                          previous author until Save Counts round-trips. */}
                       <td style={{ fontSize: 'var(--fs-12)' }}
                           title={ln.countedAt ? fmtDateTime(ln.countedAt) : undefined}>
                         {ln.countedBy
@@ -955,8 +840,6 @@ export const StockTakeDetail = () => {
 
                 if (view === 'flat') return filteredLines.map((ln) => lineRow(ln, false));
 
-                /* MODEL view (default): one header row per multi-line model,
-                   collapsed until expanded; single-line models render plain. */
                 return groups.flatMap((g) => {
                   if (g.lines.length === 1) return [lineRow(g.lines[0], false)];
                   const isOpen = expanded.has(g.itemCode);
@@ -1090,8 +973,6 @@ export const StockTakeDetail = () => {
         />
       )}
 
-      {/* History drawer — portals to <body>, so its position here is only
-          about lifecycle, not layout. */}
       {historyOpen && (
         <EntityHistoryPanel
           entityType="STOCK_TAKE"
@@ -1114,9 +995,6 @@ export const StockTakeDetail = () => {
           { label: 'Scope', value: scopeLabel(t.scope_type, t.scope_value) },
           { label: 'Date', value: fmtDateOrDash(t.take_date) },
           { label: 'Lines', value: `${totals.counted} counted of ${totals.totalLines}` },
-          /* The card says what the sheet will say. On a blind take the
-             variance is exactly the number the counter must not see, so it
-             names the blind instead of printing a figure. */
           blindActive
             ? { label: 'Variance', value: 'Hidden — blind count' }
             : { label: 'Net variance', value: `${totals.varianceNet > 0 ? '+' : ''}${fmtQty(totals.varianceNet)}` },
@@ -1127,7 +1005,6 @@ export const StockTakeDetail = () => {
   );
 };
 
-// ── Small inline component for the variance summary cards ──────────────
 type SummaryTone = 'positive' | 'negative' | 'muted';
 const SummaryStat = (props: { label: string; value: string; tone?: SummaryTone }) => {
   const color =
@@ -1155,14 +1032,9 @@ const SummaryStat = (props: { label: string; value: string; tone?: SummaryTone }
   );
 };
 
-/* "+RM 1,234.00" / "−RM 56.00" / "RM 0.00" from sen. */
 const fmtSignedRM = (sen: number): string =>
   sen > 0 ? `+${fmtSen(sen)}` : sen < 0 ? `−${fmtSen(-sen)}` : fmtSen(0);
 
-/* Add line (owner 2026-10-06): stock found on the shelf that the sheet does not
-   list. Pick the SKU (and, for a SKU the business holds in variants, which
-   one), type the count, Add — it lands counted. Unsaved counts must be saved
-   first, because adding re-reads the take and would drop them. */
 function AddFoundLine({ takeId, dirty, onAdded }: { takeId: string; dirty: boolean; onAdded: () => void }) {
   const notify = useNotify();
   const products = useMfgProducts();

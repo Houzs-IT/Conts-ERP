@@ -1,6 +1,3 @@
-/* The VO list's four columns and its row dropdown (owner, 6 Nov 2026). The server sends only what the record holds; a
-   missing value shows as a dash and is never worked out here. */
-
 import { fmtDate, fmtSen } from '../../vendor/shared/format';
 import type { VoListDetail, VoListSide } from '../../vendor/scm/lib/so-amendment-queries';
 

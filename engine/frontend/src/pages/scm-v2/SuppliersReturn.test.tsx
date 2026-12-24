@@ -1,7 +1,3 @@
-// Conts (2026-10-26): coming back to the Suppliers list from a supplier lands where you left it.
-// "当我打开 creditor 去改 code 后，他就会跳回最开始的地方" — the page and the status, category and
-// search choices now live in the address (so Back returns to them), and the supplier you opened is
-// scrolled back into view.
 import { act, render, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';

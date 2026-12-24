@@ -1,6 +1,3 @@
-// MRP date columns (owner 2026-09-17) — Processing / SO / Delivery Date are
-// offered in the Columns drawer and render the SO row's earliest date on that
-// basis. Delivery Date is shown by default, the table's own order (4 Nov 2026).
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
@@ -21,7 +18,6 @@ const sofaSet = (): SofaSet => ({
 
 let mrpData: MrpResponse;
 
-// The MRP tabs follow the product catalog when the server sends one; these tests run the Houzs tabs (no catalog).
 vi.mock('../../vendor/scm/lib/renovation-catalog-queries', () => ({ useRenovationCatalog: () => ({ query: { data: undefined }, groups: [] }) }));
 vi.mock('../../vendor/scm/lib/mrp-queries', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../vendor/scm/lib/mrp-queries')>()),
@@ -51,7 +47,6 @@ const base = (over: Partial<MrpResponse>): MrpResponse => ({
 });
 
 describe('MRP date columns — selectable from the Columns drawer', () => {
-  // Column visibility is persisted per table (dt:hidden:mrp); start each test clean.
   beforeEach(() => { try { localStorage.clear(); } catch { /* jsdom */ } });
 
   test('the three dates are offered in the picker, and Delivery Date shows by default', () => {

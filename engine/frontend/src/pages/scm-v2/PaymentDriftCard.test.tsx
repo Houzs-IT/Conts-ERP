@@ -1,11 +1,3 @@
-/* The Self-check card for a payment that reached the ledger and then stopped
-   agreeing with it. Pinned: a clean answer over ZERO entries must not borrow
-   the words of a clean answer over four thousand — "nothing to compare" is a
-   different statement from "all of them agree", and the card that says the
-   second one over an empty ledger is telling the owner he is safe when nobody
-   has checked anything. Also pinned: both sides of every disagreement are on
-   screen, so the difference can be read without opening the entry. */
-
 import { render, screen } from '@testing-library/react';
 import { describe, expect, test } from 'vitest';
 

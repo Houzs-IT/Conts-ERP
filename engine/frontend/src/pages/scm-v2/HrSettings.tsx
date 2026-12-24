@@ -1,24 +1,3 @@
-// ----------------------------------------------------------------------------
-// HR Settings — who earns commission, at what rates, which items carry a fixed
-// per-unit bonus, and how the manager override is paid. Writes PATCH /config and
-// CRUD on /profiles + /item-kpi + /override-levels (all under /api/scm/hr, all
-// gated server-side on scm.hr.manage).
-//
-// EDIT -> SAVE, never naked edits (house rule): tier / showroom / active, every
-// rate, every item-KPI bonus and every override level buffer into a draft and
-// NOTHING persists until Save. The add rows and the delete button are explicit
-// single actions, so they commit directly — deletes behind an in-app confirm.
-//
-// The override MODE lives here rather than on the report because it is a rate
-// decision, not a reporting one: showroom mode pays a flat per-showroom
-// override, chain mode pays down the reporting line at the per-level rates in
-// the last section. They are alternatives — running both would pay a manager
-// twice on the same goods — so the page states which one is live.
-//
-// Page shell is Inventory's (PageHeader + space-y-4), not the vendored 2990
-// card slab — owner 2026-07-18.
-// ----------------------------------------------------------------------------
-
 import { useEffect, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { Button } from '../../components/Button';
@@ -42,10 +21,6 @@ const INPUT_CLASS =
 
 const SECTION_CLASS = 'space-y-2';
 const TABLE_WRAP_CLASS = 'overflow-x-auto rounded-md border border-border bg-surface';
-// Batch 4 skin (2026-07-29): the inline-edit tables stay exempt from
-// conversion, but their headers take the SO-sample DataTable spec so the whole
-// program reads as one system — surface-dim #e3e6e0, 10px/bold, brand tracking,
-// ink, 2px rule. Drives all three HrSettings tables.
 const THEAD_CLASS = 'border-b-2 border-border bg-surface-dim text-[10px] font-bold uppercase tracking-brand text-ink';
 
 const Label = ({ children }: { children: string }) => (
@@ -56,7 +31,6 @@ const SectionHeading = ({ children }: { children: string }) => (
   <h2 className="text-[14px] font-semibold text-ink">{children}</h2>
 );
 
-/** Integer bps -> a human percent, trailing zeros dropped. Display only. */
 const fmtPct = (bps: number) => `${(bps / 100).toFixed(2).replace(/\.?0+$/, '')}%`;
 
 /* A rate held as integer basis points, edited as a percent. The bps never
@@ -66,7 +40,6 @@ const RateField = ({
   label, bps, editable, onChange,
 }: { label: string; bps: number; editable: boolean; onChange: (bps: number) => void }) => {
   const [text, setText] = useState((bps / 100).toString());
-  // Resync when the server value moves under us (save, refetch, concurrent edit).
   useEffect(() => setText((bps / 100).toString()), [bps]);
   return (
     <label className="flex flex-col gap-1">
@@ -95,7 +68,6 @@ const RateField = ({
   );
 };
 
-/** A money threshold held as integer sen, edited as ringgit. */
 const SenField = ({
   label, centi, editable, onChange,
 }: { label: string; centi: number; editable: boolean; onChange: (centi: number) => void }) => {
@@ -111,7 +83,6 @@ const SenField = ({
         value={text}
         disabled={!editable}
         onChange={(e) => setText(e.target.value)}
-        // Blank is "unknown", not RM 0 — see RateField.
         onBlur={() => {
           const n = Number(text);
           if (text.trim() === '' || !Number.isFinite(n) || n < 0) {
@@ -151,7 +122,6 @@ const MinorUnitCell = ({
       step={step}
       value={text}
       onChange={(e) => setText(e.target.value)}
-      // Blank is "unknown", not zero — Number('') === 0 would stage a real edit.
       onBlur={() => {
         const n = Number(text);
         if (text.trim() === '' || !Number.isFinite(n) || n < 0) {
@@ -233,10 +203,6 @@ export const HrSettings = () => {
     setLevelDraft((prev) => ({ ...prev, [id]: { ...prev[id], ...patch } }));
   const stageCfg = (patch: HrConfigPatch) => setCfgDraft((prev) => ({ ...prev, ...patch }));
 
-  /* The mode as the page currently believes it (staged edit wins over server).
-     Drives the chain-only hints — the ladder section itself stays visible in
-     both modes, because you must be able to BUILD the ladder before the mode
-     that needs it can be selected. */
   const effectiveMode: HrOverrideMode = cfgDraft.overrideMode ?? cfg?.overrideMode ?? 'showroom';
   const activeLevelCount = levelRows.filter((l) => levelDraft[l.id]?.active ?? l.active).length;
 
@@ -271,9 +237,6 @@ export const HrSettings = () => {
       setCfgDraft({});
       setEditMode(false);
     } catch (e) {
-      /* The draft is deliberately NOT cleared and edit mode stays open: the
-         rates on screen are what the user meant to save, and silently dropping
-         them on a failed request would look like the save succeeded. */
       await notify({ title: 'Could not save', body: (e as Error)?.message, tone: 'error' });
     } finally {
       setSaving(false);
@@ -318,14 +281,9 @@ export const HrSettings = () => {
     const bonusSen = Math.round(Number(flagBonus) * 100);
     const chosen = flagRefs.map((ref) => ({
       ref,
-      // The label is what the owner reads back on the row. A ref with no picker
-      // entry means the list moved under us, so keep the raw ref rather than
-      // inventing a friendly name for something we could not resolve.
       label: refList.find((r) => r.ref === ref)?.label ?? ref,
     }));
 
-    /* Say the shape of what is about to happen BEFORE it happens. Three
-       selections = three rules, each paying the bonus on its own item. */
     if (chosen.length > 1) {
       const ok = await askConfirm({
         title: `Add ${chosen.length} separate ${flagType} rules?`,
@@ -340,17 +298,12 @@ export const HrSettings = () => {
       if (!ok) return;
     }
 
-    /* Created one at a time so a mid-way failure can name EXACTLY which rules
-       exist and which do not. Reporting "could not save" after two of three
-       landed would leave the owner to guess, and re-running would duplicate the
-       two that worked. */
     const added: string[] = [];
     for (const c of chosen) {
       try {
         await createItemKpi.mutateAsync({ flagType, ref: c.ref, label: c.label, bonusSen });
         added.push(c.label);
       } catch (e) {
-        // Everything from the one that failed onwards is still unsaved.
         const failed = chosen.slice(chosen.indexOf(c));
         await notify({
           title: added.length === 0 ? 'Could not add the bonus rule' : 'Only some rules were added',
@@ -358,12 +311,9 @@ export const HrSettings = () => {
             (added.length > 0
               ? `Added: ${added.join(', ')}.\nNot added: ${failed.map((x) => x.label).join(', ')}.\n\n`
               : '') +
-            // authed-fetch already ran the response through humanApiError and
-            // threw an Error carrying that plain sentence — do not re-wrap it.
             `${(e as Error)?.message ?? 'The system did not say why.'}\n\nPlease add the missing ones again — the rules listed as added are already saved, so do not re-add those.`,
           tone: 'error',
         });
-        // Keep the failures selected so the retry is one click, not a re-pick.
         setFlagRefs(failed.map((x) => x.ref));
         return;
       }
@@ -421,9 +371,6 @@ export const HrSettings = () => {
         }
       />
 
-      {/* A failed read must never look like an empty list — "no salespeople
-          configured" and "we could not ask" are different answers, and only one
-          of them means nobody gets paid. */}
       {config.isError && (
         <div className="rounded-md border border-err/40 bg-err/5 px-3 py-3 text-[13px] text-ink">
           {(config.error as Error)?.message || 'The commission rate settings could not be loaded.'}
@@ -445,7 +392,6 @@ export const HrSettings = () => {
         </div>
       )}
 
-      {/* 1 · Salespeople */}
       <section className={SECTION_CLASS}>
         <SectionHeading>Salespeople</SectionHeading>
         <div className={TABLE_WRAP_CLASS}>
@@ -558,10 +504,6 @@ export const HrSettings = () => {
                 <option key={s.id} value={s.id}>{s.name}</option>
               ))}
             </select>
-            {/* A salesperson CANNOT be added without a showroom (it is NOT NULL
-                on the profile), so an empty list is a dead end. Say which one it
-                is: "none set up yet" and "we could not ask" need different
-                actions from the owner, and neither is "the page is broken". */}
             {showrooms.length === 0 && !pickers.isLoading && (
               <span className="text-[11px] text-ink-secondary">
                 {pickers.isError
@@ -581,7 +523,6 @@ export const HrSettings = () => {
         </div>
       </section>
 
-      {/* 2 · Commission rates */}
       <section className={SECTION_CLASS}>
         <SectionHeading>Commission rates</SectionHeading>
         {cfg && (
@@ -661,7 +602,6 @@ export const HrSettings = () => {
         )}
       </section>
 
-      {/* 3 · Item KPIs */}
       <section className={SECTION_CLASS}>
         <SectionHeading>Item KPIs</SectionHeading>
         <div className={TABLE_WRAP_CLASS}>
@@ -756,9 +696,6 @@ export const HrSettings = () => {
             </label>
             <label className="flex min-w-[300px] flex-col gap-1">
               <Label>{flagType === 'category' ? 'Categories' : 'Items'}</Label>
-              {/* A real multi-select list, not a combo box: the owner is choosing
-                  how many rules to create, so how many are highlighted has to be
-                  visible at a glance. */}
               <select
                 multiple
                 size={Math.min(8, Math.max(4, refList.length))}
@@ -796,8 +733,6 @@ export const HrSettings = () => {
                 value={flagBonus}
                 onChange={(e) => setFlagBonus(e.target.value)}
               />
-              {/* The reason is SHOWN, never just used to grey the button out:
-                  a disabled Add with no explanation reads as a broken page. */}
               {flagBonus.trim() !== '' && bonusError && (
                 <span className="text-[11px] text-err">{bonusError}</span>
               )}
@@ -819,8 +754,6 @@ export const HrSettings = () => {
             </div>
           </div>
 
-          {/* The precedence rule, stated where the rule is created rather than
-              left for someone to discover from a payslip. */}
           {flagType === 'category' && (
             <p className="text-[12px] text-ink-secondary">
               A category rule pays on every product in that category. If a product also has its own
@@ -830,7 +763,6 @@ export const HrSettings = () => {
         </div>
       </section>
 
-      {/* 4 · Override levels (chain mode) */}
       <section className={SECTION_CLASS}>
         <SectionHeading>Override levels</SectionHeading>
         <p className="text-[12px] text-ink-secondary">

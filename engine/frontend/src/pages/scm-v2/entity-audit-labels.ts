@@ -14,8 +14,6 @@
 
 import type { AuditLabelDictionary } from '../../components/audit/audit-labels';
 
-/* ── Payment Voucher — routes/payment-vouchers.ts ─────────────────────────── */
-
 const PV_ACTIONS: Record<string, string> = {
   CREATE:  'Created voucher',
   UPDATE:  'Updated details',
@@ -50,11 +48,6 @@ export const PAYMENT_VOUCHER_AUDIT_LABELS: AuditLabelDictionary = {
   moneyFields: new Set(['totalSen', 'allocatedSen', 'postedTotalSen', 'appliedSen']),
 };
 
-/* ── GRN — routes/grns.ts ─────────────────────────────────────────────────── */
-
-/* Only POST and CANCEL are written today: the GRN create path records nothing,
-   so a receipt's history starts at the moment it was posted. The other verbs are
-   labelled anyway so a later write-side addition reads correctly on day one. */
 const GRN_ACTIONS: Record<string, string> = {
   CREATE:  'Created GRN',
   UPDATE:  'Updated details',
@@ -75,8 +68,6 @@ export const GRN_AUDIT_LABELS: AuditLabelDictionary = {
   moneyFields: new Set(['totalSen']),
 };
 
-/* ── Stock Take — routes/stock-takes.ts ───────────────────────────────────── */
-
 const STOCK_TAKE_ACTIONS: Record<string, string> = {
   CREATE:  'Created stock take',
   UPDATE:  'Updated counts',
@@ -91,23 +82,15 @@ const STOCK_TAKE_FIELDS: Record<string, string> = {
   movementsReversed: 'Movements reversed', netQtyReversed: 'Net qty reversed',
 };
 
-/* UPDATE and POST write one change per SKU, keyed by the product code (and by
-   the line UUID when the before-row lookup missed). Those keys are data, so they
-   must render verbatim. Every key the backend AUTHORS is lowerCamelCase, which
-   makes "not lowerCamelCase" a reliable test for "this is a code, not a field
-   name" — anything that looks authored still falls through to humaniseKey. */
 const stockTakeFieldLabel = (field: string): string | undefined => (
   /^[a-z][A-Za-z0-9]*$/.test(field) ? undefined : field
 );
 
-/* No moneyFields: every stock-take value is a counted quantity. */
 export const STOCK_TAKE_AUDIT_LABELS: AuditLabelDictionary = {
   actions: STOCK_TAKE_ACTIONS,
   fields: STOCK_TAKE_FIELDS,
   fallbackFieldLabel: stockTakeFieldLabel,
 };
-
-/* ── Stock Transfer — routes/stock-transfers.ts ───────────────────────────── */
 
 const STOCK_TRANSFER_ACTIONS: Record<string, string> = {
   CREATE:  'Created transfer',
@@ -125,28 +108,22 @@ const STOCK_TRANSFER_FIELDS: Record<string, string> = {
   movementsSkipped: 'Movements skipped', movementsFailed: 'Movements failed',
 };
 
-/* No moneyFields: totalQty and the movements* keys are counts. */
 export const STOCK_TRANSFER_AUDIT_LABELS: AuditLabelDictionary = {
   actions: STOCK_TRANSFER_ACTIONS,
   fields: STOCK_TRANSFER_FIELDS,
 };
-
-/* ── Stock Adjustment — routes/inventory-adjustments.ts ───────────────────── */
 
 const STOCK_ADJUSTMENT_ACTIONS: Record<string, string> = {
   CREATE: 'Created adjustment',
   UPDATE: 'Edited adjustment',
 };
 
-/* The single-line keys (itemCode, qtyDelta ...) are what adjustments recorded
-   before they became documents (BUG-66); their history still renders. */
 const STOCK_ADJUSTMENT_FIELDS: Record<string, string> = {
   warehouseId: 'Warehouse', lines: 'Lines', lineCount: 'Line count', netQty: 'Net qty',
   notes: 'Notes', itemCode: 'SKU', variantKey: 'Variant', batchNo: 'Batch',
   qtyDelta: 'Qty', reasonCode: 'Reason',
 };
 
-/* unitCostSen is money; the panel strips it for callers without finance. */
 export const STOCK_ADJUSTMENT_AUDIT_LABELS: AuditLabelDictionary = {
   actions: STOCK_ADJUSTMENT_ACTIONS,
   fields: { ...STOCK_ADJUSTMENT_FIELDS, unitCostSen: 'Unit cost' },

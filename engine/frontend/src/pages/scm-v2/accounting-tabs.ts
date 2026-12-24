@@ -1,11 +1,3 @@
-/* The Accounting page's tabs, as the URL names them (`/scm/accounting?tab=…`).
-   The Finance sidebar deep-links them — Books, Reports and Setup groups
-   (docs/bugs/0824) — so the set lives here, where the sidebar's test can read
-   it without loading the page. A tab the URL does not name falls back to the
-   page's own default. */
-/* Each tab's title, as the page header names it once the tab strip is gone
-   (owner 2026-09-12: 只靠侧栏就好，不然太乱了; docs/bugs/0841) — the Finance
-   sidebar is the one way in, and "Accounting · P&L" says where you are. */
 export const ACCOUNTING_TAB_TITLES = {
   coa: 'Chart of Accounts',
   groups: 'Item Groups',

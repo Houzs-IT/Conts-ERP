@@ -1,4 +1,3 @@
-/* Export PDF prints the document the order's own page prints: same generator, rooms and contract block, saved. */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({ calls: [] as unknown[][], order: [] as string[] }));

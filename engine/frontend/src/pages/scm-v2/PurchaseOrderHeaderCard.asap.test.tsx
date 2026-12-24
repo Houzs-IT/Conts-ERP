@@ -1,9 +1,6 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-// CONTS-0138 (Hub, 22 Dec 2026): Expected Delivery can be ASAP when the buyer
-// does not know the date yet. Ticked, the date input gives way to a read-only
-// ASAP; unticked, the date input is back, as before.
 vi.mock('../../conts/projectLimitQueries', () => ({
   useProjectOptions: () => ({ isLoading: false, data: { projects: [] } }),
   useUnitOptions: () => ({ data: undefined }),

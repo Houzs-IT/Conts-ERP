@@ -1,10 +1,3 @@
-/* The Performance P&L tab (owner 2026-09-12, docs/bugs/0835): a row per
-   group with sales, cost, gross profit and %; the summary from gross profit
-   through the computed operating expense (named for the account it stands
-   in for) and the booked expenses to net; the notes; the rate and account
-   saved from the strip; Excel and PDF off the same lines. The server half is
-   backend/tests/performanceReport.test.ts. */
-
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, test, vi } from 'vitest';
 import type { PerformanceReport } from '../../vendor/scm/lib/performance-report-queries';
@@ -37,8 +30,6 @@ const report: PerformanceReport = {
   otherExpensesSen: 4600000,
   netSen: -4408000, netPct: -842.8,
   settings: { rateBp: 1600, account: '900-O001' },
-  /* The account part on the tree (docs/bugs/0912): the computed operating
-     expense sits where 900-O001 sits — inside the owner's "Fixed costs". */
   layout: {
     stored: true, baseSen: 523000,
     otherIncome: [acc('590-0000', '590-0000 — RENT RECEIVED', 50000, 9.6)],
@@ -65,7 +56,6 @@ vi.mock('../../vendor/scm/lib/performance-report-queries', async (importOriginal
 vi.mock('../../vendor/scm/lib/performance-pnl-pdf', () => ({ generatePerformancePdf: pdfMock, downloadPerformanceXlsx: xlsxMock }));
 vi.mock('../../auth/AuthContext', () => ({ useAuth: () => ({ can: () => true }) }));
 vi.mock('./ReportLayoutEditor', () => ({ ReportLayoutEditor: () => <div role="dialog" aria-label="Layout · Performance P&L">editor</div> }));
-/* The monthly view has its own contract (MonthlyReport.test.tsx); here it only has to be reached. */
 vi.mock('./MonthlyReport', () => ({
   MonthlyReport: (p: { title: string; withCumulative: boolean }) => <div role="region" aria-label={`Monthly · ${p.title}`}>{p.withCumulative ? 'with 累计' : 'no 累计'}</div>,
   ByMonthButton: ({ on, onToggle }: { on: boolean; onToggle: () => void }) => <button type="button" aria-pressed={on} onClick={onToggle}>By month</button>,
@@ -92,15 +82,10 @@ describe('the Performance P&L tab', () => {
     expect(within(total).getByText('42.4%')).toBeTruthy();
     const opex = rows.find((r) => within(r).queryByText(/Operating expense/))!;
     expect(opex.textContent).toContain('16.00% of sales excluding service (5,000.00), in place of 900-O001 OPERATIING EXPENSE');
-    /* SIGNS (docs/bugs/0910): an expense prints plain, with its % of sales
-       in the GP % column; only a loss, or a line whose credits beat its
-       debits, wears parentheses. */
     expect(within(opex).getByText('800.00')).toBeTruthy();
     expect(within(opex).getByText('15.3%')).toBeTruthy();
-    expect(opex.querySelectorAll('td')).toHaveLength(3);   // label across the three group columns, then amount, then %
+    expect(opex.querySelectorAll('td')).toHaveLength(3);
     expect(opex.querySelector('td')!.getAttribute('colspan')).toBe('3');
-    /* LEVELS (docs/bugs/0912): the computed line sits INSIDE the owner's
-       category, two deep; the category carries its subtotal and %. */
     expect(opex.getAttribute('data-depth')).toBe('2');
     const fixed = rows.find((r) => within(r).queryByText('Fixed costs'))!;
     expect(fixed.getAttribute('data-summary')).toBe('category');
@@ -111,7 +96,6 @@ describe('the Performance P&L tab', () => {
     expect(within(rent).getByText('500.00')).toBeTruthy();
     expect(within(rent).getByText('9.6%')).toBeTruthy();
     expect(screen.getByText('Total other income (as booked)')).toBeTruthy();
-    /* The expenses total covers the tree — the computed line included. */
     const expenses = rows.find((r) => within(r).queryByText(/^Total expenses/))!;
     expect(expenses.textContent).toContain('operating expense at 16.00%');
     expect(within(expenses).getByText('46,800.00')).toBeTruthy();
@@ -162,11 +146,9 @@ describe('the Performance P&L tab', () => {
     fireEvent.click(screen.getByRole('button', { name: 'L1' }));
     expect(screen.queryByText(/^Operating expense — 16/)).toBeNull();
     expect(screen.queryByText('900-R048 — RENTAL OF SHOWROOM')).toBeNull();
-    /* The category keeps its subtotal while folded; the fixed lines stay. */
     expect(screen.getByText('Fixed costs').closest('tr')!.textContent).toContain('45,800.00');
     expect(screen.getByText('900-A014 — ADVERTISEMENT - SHOWROOM')).toBeTruthy();
     expect(screen.getByText('NET PERFORMANCE')).toBeTruthy();
-    /* At L1 the category still opens by its own chevron (owner: 按 Level 1 后我无法点开看子 account). */
     fireEvent.click(screen.getByRole('button', { name: 'Expand Fixed costs' }));
     expect(screen.getByText('900-R048 — RENTAL OF SHOWROOM')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Collapse Fixed costs' }));
@@ -183,7 +165,6 @@ describe('the Performance P&L tab', () => {
     fireEvent.click(screen.getByRole('button', { name: 'By month' }));
     expect(screen.getByRole('region', { name: 'Monthly · Performance P&L' }).textContent).toBe('with 累计');
     expect(screen.queryByText('NET PERFORMANCE')).toBeNull();
-    /* The settings strip stays — the rate applies to every month. */
     expect(screen.getByLabelText('Performance settings')).toBeTruthy();
   });
 

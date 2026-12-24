@@ -1,15 +1,3 @@
-// ----------------------------------------------------------------------------
-// Payment listing — the vouchers to pay, a line each, with what each is for and
-// the bank each pays into. Ported from Houzs (pages/scm-v2/PaymentListing.tsx)
-// onto the Conts voucher: the departments and projects of its lines, and the
-// payee's bank from the supplier, or from the claim it pays back.
-//
-// It opens on what is not posted yet (Prepared and Checked) dated up to today;
-// the reader picks the days, the stages, the payee and the account it is paid
-// from. Excel from the table's Export; Print prints the rows on screen.
-// Server: GET /payment-vouchers/listing (payment-vouchers-listing.ts).
-// ----------------------------------------------------------------------------
-
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Printer } from 'lucide-react';
@@ -25,7 +13,6 @@ import { fmtDate, fmtMoneySen, fmtSenPlain } from '../../vendor/shared/format';
 import { TAG } from '../../conts/voucherPurpose';
 import styles from './SalesOrderDetail.module.css';
 
-/* The four layers' words: a posted voucher reads Approved. */
 export const LISTING_STAGES: Array<{ key: PaymentListingStage; word: string }> = [
   { key: 'DRAFT', word: 'Draft' },
   { key: 'PREPARED', word: 'Prepared' },
@@ -37,7 +24,6 @@ const DEFAULT_STAGES: PaymentListingStage[] = ['PREPARED', 'CHECKED'];
 const stageWord = (s: PaymentListingStage): string => LISTING_STAGES.find((x) => x.key === s)?.word ?? s;
 
 const isForeign = (r: PaymentListingRow): boolean => String(r.currency ?? 'MYR').toUpperCase() !== 'MYR';
-/** What leaves the bank in ringgit: a voucher in another currency at its own rate. */
 export const ringgitSenOf = (r: PaymentListingRow): number =>
   Math.round(Number(r.total_sen ?? 0) * (isForeign(r) ? Number(r.exchange_rate) || 1 : 1));
 const payeeOf = (r: PaymentListingRow): string => r.payee_name || r.supplier?.name || '';
@@ -45,7 +31,6 @@ const departmentsOf = (r: PaymentListingRow): string =>
   (r.departments ?? []).map((d) => (d in TAG ? TAG[d as keyof typeof TAG] : d)).join(', ');
 const projectsOf = (r: PaymentListingRow): string => (r.projects ?? []).join(', ');
 
-/** The sentence on top of the printed listing: the days, the stages and the filters it was cut to. */
 export function listingSubtitle(f: { from: string; to: string; stages: PaymentListingStage[]; payee: string; payFrom: string }): string {
   const words = f.stages.map(stageWord);
   return [
@@ -56,7 +41,6 @@ export function listingSubtitle(f: { from: string; to: string; stages: PaymentLi
   ].filter(Boolean).join(' ');
 }
 
-/** A row as the paper prints it. */
 export const printedLine = (r: PaymentListingRow): PaymentListingLine => ({
   pvNumber: r.pv_number,
   voucherDate: r.voucher_date,
@@ -107,7 +91,6 @@ export const PaymentListing = () => {
     },
     { key: 'voucher_date', label: 'Date', render: (r) => fmtDate(r.voucher_date), getValue: (r) => r.voucher_date ?? '', exportFormat: 'date' },
     { key: 'payee', label: 'Payee', render: (r) => payeeOf(r) || '—', getValue: (r) => payeeOf(r) },
-    /* What is paid for, as the bills say it; the typed Remark rides hidden. */
     { key: 'description', label: 'Description', render: (r) => r.description_text?.trim() || '—', getValue: (r) => r.description_text?.trim() ?? '' },
     { key: 'remark', label: 'Remark', render: (r) => r.notes?.trim() || '—', getValue: (r) => r.notes?.trim() ?? '', defaultHidden: true },
     { key: 'department', label: 'Department', render: (r) => departmentsOf(r) || '—', getValue: (r) => departmentsOf(r) },

@@ -1,26 +1,3 @@
-// ----------------------------------------------------------------------------
-// PurchaseInvoiceFromGrn — GRN LINE → Purchase Invoice picker.
-//
-// A purchase invoice belongs to ONE goods-received note (purchase_invoices has
-// a single grn_id FK), so this picker locks to one note at a time: tick the
-// lines you want to bill from a single note, then Continue to the review
-// screen where you confirm prices/dates and click Create. Nothing is invoiced
-// until that final Create — this page only carries your picks forward.
-//
-// Lines from other notes are dimmed while one note is active; clear your picks
-// to switch notes. Each line is capped at its REMAINING quantity (accepted
-// minus already-invoiced minus returned), so a part-billed note still shows
-// only what is left to bill.
-//
-// Routing: /purchase-invoices/from-grn — full-page form so the chrome matches
-// GrnFromPo / PurchaseInvoiceNew.
-//
-// HOUZS VENDOR — verbatim from apps/backend/src/pages/PurchaseInvoiceFromGrn.tsx.
-// Import boundary only: react-router → react-router-dom; the outstanding-GRN
-// picker hook stays in suppliers-queries (vendor path); NotifyDialog → vendor;
-// nav repointed to /scm/purchase-invoices.
-// ----------------------------------------------------------------------------
-
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { writeScmHandoff } from '../../lib/scmHandoffStorage';
@@ -53,11 +30,6 @@ export const PurchaseInvoiceFromGrn = () => {
 
   const [picks, setPicks] = useState<Record<string, { picked: boolean; qty: number }>>({});
 
-  /* "Transfer to Purchase Invoice" on a GRN lands here with ?grnId=<id> so the operator sees
-     the note they were just looking at, not every outstanding note in the
-     company. The parameter was being constructed by both callers and dropped
-     here until 2026-08-16. No parameter → the full picker, which is what the
-     list toolbar's "From GRN" button wants. */
   const [searchParams, setSearchParams] = useSearchParams();
   const scope = useMemo(
     () => readConvertScope('grnToPi', searchParams, ['q']),
@@ -65,11 +37,6 @@ export const PurchaseInvoiceFromGrn = () => {
   );
 
 
-  /* Search (owner 2026-09-14) narrows what is SHOWN, nothing else. The supplier
-     and currency locks, the primary note and the Continue count still read
-     `items`, so a ticked line the search hides is still carried forward — the
-     hint under the box says so. `q` is in the URL like every list's search, so
-     Back from the review screen returns to the same narrowed list. */
   const query = searchParams.get('q') ?? '';
   const setQuery = (q: string) => {
     const next = new URLSearchParams(searchParams);
@@ -77,11 +44,6 @@ export const PurchaseInvoiceFromGrn = () => {
     setSearchParams(next, { replace: true });
   };
 
-  /* Audit 20 Nov 2026: this screen read every outstanding line of every billable note, even when it came from one
-     note's "Transfer to Purchase Invoice". Now:
-       - from given notes (?grnId=): the server reads only those notes (?grnIds=);
-       - the full picker: one page at a time (whole notes, newest number first), searched on the server, the next page
-         loaded when the list is scrolled to its end. */
   const scopedIds = useMemo(() => [...scope.keys], [scope.keys]);
   const scoped = scopedIds.length > 0;
   const [debouncedQuery, setDebouncedQuery] = useState(query.trim());
@@ -96,8 +58,6 @@ export const PurchaseInvoiceFromGrn = () => {
     ? { isLoading: scopedQ.isLoading, isError: scopedQ.isError, isFetching: scopedQ.isFetching, truncated: scopedQ.data?.truncated === true }
     : { isLoading: pagedQ.isLoading, isError: pagedQ.isError, isFetching: pagedQ.isFetching, truncated: false };
 
-  /* Every line this screen has shown, kept across pages and searches, so the supplier and currency locks and the
-     Continue still see a ticked line the search has moved away from. */
   const rowCache = useRef(new Map<string, OutstandingGrnItem>());
   const { items, known } = useMemo(() => {
     const src = scoped ? (scopedQ.data?.items ?? []) : (pagedQ.data?.pages ?? []).flatMap((p) => p.items);
@@ -111,10 +71,8 @@ export const PurchaseInvoiceFromGrn = () => {
     }
     return { items: out, known: [...rowCache.current.values()] };
   }, [scoped, scopedQ.data, pagedQ.data]);
-  /* Scoped, everything is loaded and searched here; the full picker was searched by the server. */
   const visibleItems = useMemo(() => (scoped ? filterOutstandingGrnLines(items, query) : items), [scoped, items, query]);
 
-  // Group by GRN doc no so the UI renders one card per GRN.
   const grouped = useMemo(() => {
     const byDoc = new Map<string, { meta: OutstandingGrnItem; lines: OutstandingGrnItem[] }>();
     for (const it of visibleItems) {
@@ -157,8 +115,6 @@ export const PurchaseInvoiceFromGrn = () => {
     return null;
   }, [picks, known]);
 
-  /* Notes this selection spans — drives the "billing N notes" hint + the
-     handoff so the review screen knows to load every one of them. */
   const pickedGrnIds = useMemo(() => {
     const set = new Set<string>();
     for (const it of known) {
@@ -169,8 +125,8 @@ export const PurchaseInvoiceFromGrn = () => {
   }, [picks, known]);
 
   const togglePick = (it: OutstandingGrnItem) => {
-    if (activeSupplierId && activeSupplierId !== it.supplierId) return; // one supplier per invoice
-    if (activeFxKey && activeFxKey !== fxKeyOf(it)) return;             // one currency + rate per invoice
+    if (activeSupplierId && activeSupplierId !== it.supplierId) return;
+    if (activeFxKey && activeFxKey !== fxKeyOf(it)) return;
     setPicks((s) => ({
       ...s,
       [it.grnItemId]: s[it.grnItemId]?.picked
@@ -191,10 +147,6 @@ export const PurchaseInvoiceFromGrn = () => {
 
   const clearAll = () => setPicks({});
 
-  /* Scoped entry pre-ticks the note's remaining lines at full quantity, so the
-     screen is a ready-to-review draft rather than a filtered list to re-tick by
-     hand. Copies GrnFromPo, the one convert that already worked. Nothing is
-     invoiced here — Continue only carries the picks to the New PI form. */
   const prefilled = useRef(false);
   useEffect(() => {
     if (prefilled.current) return;
@@ -220,7 +172,6 @@ export const PurchaseInvoiceFromGrn = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fxKeyOf is a pure formatter over the row already in `items`
   }, [items, itemsQ.isLoading, scope.keys]);
 
-  /* Load the next page when the line under the list comes into view. A failed page waits for the button. */
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
   const pageCount = pagedQ.data?.pages.length ?? 0;
   const nextPageFailed = pagedQ.isFetchNextPageError;
@@ -249,9 +200,6 @@ export const PurchaseInvoiceFromGrn = () => {
       notify({ title: 'Unable to continue', body: 'This browser could not safely store your picked lines. Your selection is still here; free some browser storage and try again.', tone: 'error' });
       return;
     }
-    /* grnId = the PRIMARY note (the review screen's header context); grnIds =
-       every note the picks span, so the review screen loads them all and the
-       created PI bills the lot as ONE invoice. */
     const extra = pickedGrnIds.length > 1 ? `&grnIds=${encodeURIComponent(pickedGrnIds.join(','))}` : '';
     navigate(`/scm/purchase-invoices/new?grnId=${encodeURIComponent(activeGrnId)}${extra}&fromPicks=1`);
   };
@@ -318,9 +266,6 @@ export const PurchaseInvoiceFromGrn = () => {
         <div style={{ padding: '0 var(--space-4)' }}>
           <UnrecognisedScopeNotice unknown={scope.unknown} />
         </div>
-        {/* The server reads every note that still has something to bill, up to a
-            runaway ceiling. When it stops there it says so, and so must the page:
-            a short list that looks whole is the silence this read used to have. */}
         {itemsQ.truncated && (
           <p role="alert" style={{ color: 'var(--c-burnt)', fontSize: 'var(--fs-12)', padding: '0 var(--space-4) var(--space-2)' }}>
             This list is not complete: the server stopped reading goods-received notes at its limit, so some notes with lines still to bill are missing here and from the search.

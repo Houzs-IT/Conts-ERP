@@ -1,25 +1,9 @@
-/* After a Stock Transfer or Stock Adjustment saves, the next step is offered
-   the way GRN and Purchase Invoice already offer it: open what was saved, or
-   start another (staff request 2026-09-14).
-
-   THE TRAP THIS PINS. StockTransferNew keeps one idempotency key per mount once a post lands
-   (lib/idempotency.ts). A "New stock transfer" that navigated to
-   /scm/stock-transfers/new from /scm/stock-transfers/new is a no-op for the
-   router: the page would not remount, the key would not rotate, and the
-   operator's SECOND, different transfer would go out under the FIRST one's key
-   — the server answers that with a replay of transfer #1 or a 409
-   idempotency_key_reused, and no second transfer is written. GrnNew.tsx carries
-   the long form of this warning. So "New" must remount the form: the test
-   posts twice across a "New" and asserts the two requests carry DIFFERENT
-   keys, with the real useIdempotencyKey (not a stub). */
-
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
 type TransferCall = { idempotencyKey?: string; fromWarehouseId: string; toWarehouseId: string; items: Array<{ itemCode: string; qty: number }> };
 const transferCalls: TransferCall[] = [];
-// One entry per posted adjustment DOCUMENT (BUG-66: one POST per Save).
 const adjustCalls: Array<{ warehouseId: string; lines: Array<{ itemCode: string; qty: number; reasonCode: string }> }> = [];
 
 vi.mock('../../auth/AuthContext', () => ({ useAuth: () => ({ user: { id: 1 }, can: () => false }) }));
@@ -100,8 +84,6 @@ describe('StockTransferNew — the next step after Post', () => {
     fireEvent.click(screen.getByRole('button', { name: /Post Transfer/ }));
   };
 
-  /* Post takes its key from the form's content first (lib/idempotency.ts contentKeyFor), so the request goes out a
-     tick after the click. */
   test('"New stock transfer" starts a blank form, and the second post carries a NEW idempotency key', async () => {
     draw();
     fillAndPost('3');
@@ -152,8 +134,6 @@ describe('StockAdjustmentNew — the next step after Save', () => {
     </MemoryRouter>,
   );
 
-  // Line-by-line (owner 2026-09-18): no Increase/Decrease toggle — a positive
-  // qty IS an increase, a negative qty a decrease. Type a signed number.
   const fillAndSave = (qty: string) => {
     fireEvent.change(select(/^Warehouse \*/), { target: { value: 'w1' } });
     fireEvent.change(screen.getByPlaceholderText('Type or pick a SKU code…'), { target: { value: 'CH-1' } });

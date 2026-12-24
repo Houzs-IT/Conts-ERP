@@ -1,14 +1,3 @@
-/* Owner 2026-09-24: 「当有 SO request cancel bill - 需要在 SO amendment 出现」.
- * A request to cancel a Sales Order now shows in the SO Amendment queue — on
- * the desktop grid and on the phone — with the approver's own buttons on the
- * row, so a signature does not cost a second screen.
- *
- * Rendered with the DATA hooks faked and the action flow REAL: what is asserted
- * is that the queue shows the request, that the buttons a person is shown match
- * what the server would let them do, and that pressing Approve as the final
- * signer signs the request AND runs the Sales Order's own cancel — the step a
- * second copy of this flow would be the one to forget. */
-
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -100,7 +89,6 @@ describe('desktop SO Amendment queue', () => {
     expect(row.textContent).toContain('Amy');
     expect(row.textContent).toContain('Customer no longer wants it');
     expect(row.textContent).toContain('Waiting for approval (0 of 0)');
-    // The amendment rows are untouched by the merge.
     expect(rowFor(container, 'HC-SO-000001').textContent).toContain('Purchaser');
   });
 

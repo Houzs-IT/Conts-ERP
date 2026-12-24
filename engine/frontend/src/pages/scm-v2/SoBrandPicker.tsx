@@ -1,5 +1,3 @@
-/* Which brand this sales order is under (owner, 5 Nov 2026). It saves when picked, and a contract's letterhead follows. */
-
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBrands } from "../../lib/renovation/api";
@@ -15,7 +13,6 @@ export function SoBrandPicker({ docNo }: { docNo: string }) {
   const [error, setError] = useState<string | null>(null);
   const rows = (brands.data?.brands ?? []).filter((b) => b.active);
 
-  /* The same read the order view already made, so Edit shows the brand at once instead of loading it again. */
   const info = useQuery({ queryKey: ["reno", "so-info", "so", docNo], queryFn: () => soInfoApi.so(docNo), staleTime: 30_000 });
   useEffect(() => {
     const r = info.data;
@@ -32,7 +29,6 @@ export function SoBrandPicker({ docNo }: { docNo: string }) {
     try {
       const r = await soInfoApi.saveBrand(docNo, Number(next));
       setValue(next);
-      /* The order view and its project show the new brand at once. */
       void qc.invalidateQueries({ queryKey: ["reno", "so-info", "so", docNo] });
       toast.success(`${docNo} is now under ${r.name}, and so is its project`);
     } catch (e) {

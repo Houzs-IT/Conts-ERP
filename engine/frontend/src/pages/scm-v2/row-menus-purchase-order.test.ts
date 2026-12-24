@@ -1,7 +1,3 @@
-/* HC-0149: the Purchase Order right-click menu offers Copy as new on every
-   status, in the first group, and hands the ROW to its handler (the list builds
-   `/scm/purchase-orders/new?copyFrom=<id>` from it). */
-
 import { describe, expect, test, vi } from "vitest";
 import type { RowMenuItem } from "../../lib/rowMenu";
 import { purchaseOrderRowMenu } from "./row-menus";

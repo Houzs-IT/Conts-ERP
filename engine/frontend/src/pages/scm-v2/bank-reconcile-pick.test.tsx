@@ -1,12 +1,3 @@
-// The ticks behind "These are that entry" (owner 2026-11-10, 2990 October: 这个情况不应该出现啊).
-// He had ticked the GHL payout (movement 1197), it was then matched and left the list,
-// but its tick stayed: unseen, not in the bar's totals, and still sent — so ticking
-// U Mobile's RM 72.10 and its PV, totals agreeing, was refused with "Movement 1197 is
-// already posted. Undo it first", and the red line stayed under the next pair he ticked.
-// Pinned: only what is still on the screen is ticked, counted and sent; a movement or
-// entry that comes back (an undo) comes back unticked; a refusal speaks only for the
-// ticks it was sent with.
-
 import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, test, vi } from 'vitest';
@@ -41,7 +32,6 @@ const GHL = line(1197, 277662, 'GHL CARD PAYOUT');
 const UMOBILE = line(1192, -7210, 'U MOBILE');
 const PV021 = entry('2990-JE-2610-0354', 7210);
 
-/* A tick box per movement and per entry, as the two tables draw them. */
 const Ticks = ({ lines, entries }: { lines: BankLine[]; entries: LedgerEntry[] }) => {
   const pick = useReconcilePick();
   return (
@@ -69,7 +59,6 @@ describe('a tick whose row has left the list', () => {
   test('is neither counted nor sent: only what is still on the screen is matched', () => {
     const { rerender } = render(<Month lines={[GHL, UMOBILE]} entries={[PV021]} />);
     tick('GHL CARD PAYOUT');
-    /* The payout is matched elsewhere and the month comes back without it. */
     rerender(<Month lines={[UMOBILE]} entries={[PV021]} />);
     expect(bar()).toBeNull();
     tick('U MOBILE');
@@ -98,7 +87,6 @@ describe('a refusal', () => {
     render(<Month lines={[UMOBILE]} entries={[PV021]} />);
     tick('U MOBILE');
     tick('2990-JE-2610-0354');
-    /* Nothing sent yet: an earlier refusal is not this pair's. */
     expect(screen.queryByText(/already posted/)).toBeNull();
     fireEvent.click(go());
     expect(screen.getByText('Movement 1192 is already posted. Undo it first.')).toBeTruthy();
@@ -107,9 +95,6 @@ describe('a refusal', () => {
   });
 });
 
-/* Owner 2026-11-10: 我希望这里也可以点开so, 点开后也可以返回这里. Opening an order leaves the
-   page, and the ticks lived only on it; they are noted as the order opens and given back
-   once, when the page comes back at the same address. */
 describe('the ticks, across a trip to an order and back', () => {
   const BANK = '/scm/bank-recon?account=310-0020&month=2026-10&tab=not-on-bank';
   const Trip = ({ ready = true, lines = [UMOBILE], entries = [PV021] }: { ready?: boolean; lines?: BankLine[]; entries?: LedgerEntry[] }) => (

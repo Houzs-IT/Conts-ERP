@@ -1,9 +1,3 @@
-/* The AR / AP aging from the books (ported from Houzs on 21 Nov 2026, drawn with the Conts Accounting parts). Pinned:
-   one row per customer with its balance; the tiles are the five columns, Unapplied and Total, and a tile filters the
-   rows; a row opens its bills and its unapplied money; the choices (accounts, department, basis) ask the server again;
-   the By bill view lists each open bill with its days overdue; the foot prints the books' figure and the difference,
-   the opening balance not split and the migrated bills apart; a failed read says so instead of showing nothing. */
-
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, test, vi } from 'vitest';

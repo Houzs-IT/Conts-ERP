@@ -28,7 +28,6 @@ describe("renovation SO instalments", () => {
     expect(instalmentRows(v).map((r) => r.paidSen)).toEqual([30_000, 30_000, 7_000, 0]);
   });
   it("AutoCount's collection on an order with no contract pays the first instalment; new money waits on the next (chew, 8 Dec 2026)", () => {
-    // TC-SO-2611-052: 10/50/35/5 of RM 20,499.00; RM 2,049.90 paid in AutoCount; RM 16,749.50 recorded, not confirmed.
     const amounts = [204_990, 1_024_950, 717_465, 102_495];
     const v = { ...view(0, 1_674_950), instalments: amounts.map((amountSen, k) => ({ id: `i${k + 1}`, seq: k + 1, label: "", pctBp: 0, amountSen, bill: null })) };
     const rows = instalmentRows(v, 204_990);
@@ -81,8 +80,6 @@ describe("an order with no instalment schedule", () => {
   });
 });
 
-/* Paid before go-live (chew, 23 Nov 2026): TC-SO-2603-004 read "Not paid" on all four instalments though AutoCount was
-   paid in full; the instalments AutoCount invoiced carry their share and what was paid on them there. */
 describe("an instalment AutoCount invoiced before go-live", () => {
   const before = (paid: [number, number]) => ({
     receivedSen: paid[0] + paid[1], orderPaidSen: 0, orderPoolSen: 0, paidBeforeGoLiveSen: paid[0] + paid[1], revisedContractSen: 100_000,
@@ -106,8 +103,6 @@ describe("an instalment AutoCount invoiced before go-live", () => {
   });
 });
 
-/* Finance, 9 Dec 2026: TC-SO-2610-012 paid its 1st and 2nd payments (RM 21,768.50) before go-live, but AutoCount had
-   invoiced only RM 6,598.50 of them: all of the 1st and RM 1,575 of the 2nd. The 3rd payment read "RM 1,575.00 paid". */
 describe("an instalment AutoCount invoiced only part of before go-live", () => {
   const view = {
     receivedSen: 2_176_850, orderPaidSen: 0, orderPoolSen: 0, paidBeforeGoLiveSen: 2_176_850, revisedContractSen: 3_349_000,

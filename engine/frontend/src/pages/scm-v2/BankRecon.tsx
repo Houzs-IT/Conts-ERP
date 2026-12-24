@@ -1,24 +1,3 @@
-// ----------------------------------------------------------------------------
-// BANK STATEMENT RECONCILIATION — what the BANK actually received against what
-// the merchants owe. Step two of settlement (brief §3.5 layer 3).
-//
-// Its own screen because it is its own job, on its own day, and the owner named
-// it himself: "就不能分成 merchant reconciliation, bank statement reconciliation
-// 吗？"
-//
-//   /scm/merchant-recon — the MERCHANT statement vs the ERP's payments (fees)
-//   here                — the BANK statement vs what those merchants owe
-//
-// Nothing on this screen touches the card-machine side, and nothing on that one
-// touches the bank. What links them is settlement-in-transit: reconciling takes
-// the fee out of it, and each credit recorded here takes the payout out of it.
-// One statement can be paid in several credits (owner: 我实际收到的钱可能是多笔
-// 的哦), so each credit is recorded on its own — date, amount, and its own entry.
-//
-// When layer 4 (bank reconciliation) lands, this is the screen the bank
-// statement feeds: the same rows, read from the file instead of typed.
-// ----------------------------------------------------------------------------
-
 import { rmFromText } from "../../lib/money";
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -45,10 +24,6 @@ import { DataTable, type Column } from '../../components/DataTable';
 import { fmtDate } from '../../vendor/shared/format';
 import { parseMoneyToSen } from '../../lib/money';
 
-/* The redesign (owner's Claude Design, batch 3): the page is "Bank statements"
-   — a card per account, its months, one month at a time — and the card-money
-   views it always carried sit beside it in a small switch, unchanged. The view
-   lives in the address (?view=), so To do and Daily Bank can link straight in. */
 type View = 'statements' | 'files' | 'money' | 'transit';
 const VIEWS: Array<[View, string]> = [
   ['statements', 'Statements'], ['files', 'Files'], ['money', 'Money to come in'], ['transit', 'Still with the merchants'],
@@ -63,9 +38,6 @@ export const BankRecon = () => {
     if (next === 'statements') p.delete('view'); else p.set('view', next);
     return p;
   });
-  /* The Upload drawer lives in the address (?upload=1) so To do can open it,
-     on the account asked for; once a file is read the page lands on that
-     account's month. */
   const uploading = params.get('upload') != null;
   const openUpload = () => setParams((prev) => { const p = new URLSearchParams(prev); p.set('upload', '1'); return p; });
   const closeUpload = (done: BankUploaded | null) => setParams((prev) => {
@@ -78,10 +50,6 @@ export const BankRecon = () => {
     <div className="space-y-4">
       <PageHeader eyebrow="Finance · Bank & cards" title="Bank statements" />
       <div className={look.row}>
-        {/* Public Bank's IBG advice is uploaded on Merchant reports only (owner
-            2026-09-12: bank statement reconciliation 的 payment advice 拿掉;
-            docs/bugs/0839) — two doors to one table read as two uploads. The
-            credit still matches itself here once every day of the advice agrees. */}
         <div role="tablist" aria-label="Bank statements views" className={look.views}>
           {VIEWS.map(([k, label]) => (
             <button key={k} type="button" role="tab" aria-selected={view === k}
@@ -99,8 +67,6 @@ export const BankRecon = () => {
     </div>
   );
 };
-
-/* ── The statements that are still owed money ─────────────────────────────── */
 
 const WaitingForMoney = () => {
   const batches = useSettlementBatches();
@@ -121,7 +87,6 @@ const WaitingForMoney = () => {
   const shown = showSettled ? [...owed, ...settled] : owed;
   const total = owed.reduce((s, b) => s + outstandingOf(b), 0);
 
-  /* ONE THING AT A TIME: working a statement replaces the list. */
   if (batchId != null) return <BatchReceipts batchId={batchId} onBack={() => setBatchId(null)} />;
 
   const toggleStatement = (id: number) =>
@@ -206,28 +171,12 @@ const WaitingForMoney = () => {
       </div>
 
       {batches.isLoading && <div style={{ fontSize: 'var(--fs-13)' }}>Loading…</div>}
-      {/* Spoken only over statements that were READ and summed: the list came
-          back, at least one reconciled statement is in it, and every one of
-          them reached zero outstanding. An empty or failed read renders
-          nothing — an absence is never evidence (owner 2026-08-17, the
-          empty-state rule). */}
       {batches.data && ready.length > 0 && owed.length === 0 && !showSettled && (
         <div style={{ fontSize: 'var(--fs-13)', color: good }}>
           Every merchant statement you have reconciled has been paid in full.
         </div>
       )}
 
-      {/* ONE ROW PER STATEMENT, and the transactions folded away.
-          The owner, twice: 不需要看那么多资料了吧。感觉重复很乱 — and then, on
-          what he actually does here: 从卡机那边 recon 完了，我应该是需要核对 net
-          的数据罢了哦.
-
-          That is the job in one sentence. He has a bank statement in his hand
-          showing a credit, and he is looking for the report whose NET is that
-          number. The transactions inside it were agreed at step 1 and are only
-          wanted when the number does NOT match — so they are one press away
-          rather than spread across the screen, and their query does not even
-          run until he asks. */}
       {shown.length > 0 && (
         <DataTable<SettlementBatch>
           tableId="bank-recon-statements"
@@ -249,19 +198,6 @@ const WaitingForMoney = () => {
 };
 
 
-/* ── One statement, one row ─────────────────────────────────────────────────
-   The owner asked for the transactions here (这里 pending bank statement
-   matching 的也显示 detail 哦), saw them, and then said what he actually does
-   with this screen: 从卡机那边 recon 完了，我应该是需要核对 net 的数据罢了哦.
-
-   Both are true, and they are not in conflict. He is holding a bank statement
-   and looking for the report whose NET is the credit he can see — that is a
-   money question, one row per report. The transactions behind it were agreed
-   at step 1 and are wanted only when the number does NOT match. So they are
-   folded away, and `useSettlementBatch(null)` means the query for them does
-   not run at all until he opens one. */
-
-/* The statement's transactions, read only once it is opened. */
 const StatementTransactions = ({ batchId }: { batchId: number }) => {
   const q = useSettlementBatch(batchId);
   const rows = q.data?.rows ?? [];
@@ -279,8 +215,6 @@ const StatementTransactions = ({ batchId }: { batchId: number }) => {
                 </thead>
                 <tbody>
                   {rows.map((r) => {
-                    /* One line settling several orders stacks inside its cell —
-                       the rare case, and the only honest shape for it. */
                     const links = r.linked;
                     const stack = (pick: (l: typeof links[number]) => React.ReactNode) => (
                       links.length === 0
@@ -304,8 +238,6 @@ const StatementTransactions = ({ batchId }: { batchId: number }) => {
   );
 };
 
-/* ── One statement: the credits banked against it, and the next one ───────── */
-
 const BatchReceipts = ({ batchId, onBack }: { batchId: number; onBack: () => void }) => {
   const q = useSettlementBatch(batchId);
   const receive = useMarkBatchReceived();
@@ -326,8 +258,6 @@ const BatchReceipts = ({ batchId, onBack }: { batchId: number; onBack: () => voi
   const bank = batch.receiving_bank ?? null;
 
   const send = () => {
-    /* Blank = the rest of it. The ordinary payout is one credit for the whole
-       statement, and nobody should retype a number the statement knows. */
     const parsed = parseMoneyToSen(amount, 'The amount of this credit', { allowNegative: true });
     if (!parsed.ok) { setAmountError(parsed.message); return; }
     setAmountError(null);
@@ -376,11 +306,6 @@ const BatchReceipts = ({ batchId, onBack }: { batchId: number; onBack: () => voi
         </table>
       )}
 
-      {/* WHICH BANK, named. The same merchant pays different companies into
-          different banks (owner: 例如pbb，在houzs 可能是maybank 收钱，但是在2990
-          是hong leong bank 收钱), and a wrong one is invisible until the bank
-          statement disagrees — so it is stated here, before the money is
-          recorded, not buried in a setup screen. */}
       {!done && bank && (
         <div style={{ fontSize: 'var(--fs-13)', color: bank.configured ? undefined : danger }}>
           {bank.configured
@@ -409,9 +334,6 @@ const BatchReceipts = ({ batchId, onBack }: { batchId: number; onBack: () => voi
         </div>
       )}
 
-      {/* The list already refuses to show an unreconciled report; this is the
-          same rule at the second gate, for a report that was opened and then
-          re-opened for edits on the other screen. */}
       {openLines > 0 && (
         <div style={{ fontSize: 'var(--fs-13)', color: danger }}>
           {openLines} line(s) on this report are back to undecided. Finish{' '}
@@ -436,14 +358,6 @@ const BatchReceipts = ({ batchId, onBack }: { batchId: number; onBack: () => voi
   );
 };
 
-/* ── Paid by the customer, not yet in the bank ─────────────────────────────
-   The owner asked for this in these words: he needs to see that a customer HAS
-   paid while the money has not arrived or been reconciled, in DETAIL, not as a
-   balance. It is the brief's 在途结算款账龄 (§3.7) and it is the readable form
-   of the 320-0000 balance — same money, named to the document. */
-
-/* Three states, because each one is somebody else's job: chase the acquirer,
-   finish the reconciling, or wait for the payout. */
 const IN_TRANSIT_STATE: Record<string, string> = {
   NOT_ON_A_STATEMENT: 'The acquirer has not reported it yet',
   MATCHED_NOT_POSTED: 'On a statement, waiting to be confirmed',
@@ -453,7 +367,6 @@ const IN_TRANSIT_STATE: Record<string, string> = {
 const AGE_BUCKETS: AgeBucket[] = ['0-7', '8-14', '15-30', 'over-30'];
 
 const TRANSIT_COLUMNS: Column<InTransitLine>[] = [
-  /* null = keyed in without a bank; listed once (docs/bugs/0688). */
   { key: 'acquirer', label: 'Acquirer', render: (l) => <span className={styles.codeChip}>{l.acquirerCode ?? 'Untagged'}</span>, getValue: (l) => l.acquirerCode ?? 'Untagged' },
   { key: 'document', label: 'Document', render: (l) => l.docNo, getValue: (l) => l.docNo },
   { key: 'paidOn', label: 'Customer paid on', render: (l) => fmtDate(l.paidOn), getValue: (l) => l.paidOn, exportFormat: 'date' },
@@ -512,7 +425,6 @@ const InTransitTab = () => {
         </button>
       </div>
 
-      {/* Ageing by acquirer — how long each one has been holding the money. */}
       {data && Object.keys(data.ageing).length > 0 && (
         <table style={table}>
           <thead>
@@ -529,8 +441,6 @@ const InTransitTab = () => {
                 <tr key={acq} style={rowLine}>
                   <td style={cell}><span className={styles.codeChip}>{acq}</span></td>
                   {AGE_BUCKETS.map((b) => {
-                    /* A bucket with nothing in it is simply absent from the
-                       server's tally, so this is a lookup, not a guaranteed key. */
                     const inBucket = buckets[b];
                     return (
                       <td key={b} style={{ ...num, color: b === 'over-30' && inBucket ? danger : undefined }}>

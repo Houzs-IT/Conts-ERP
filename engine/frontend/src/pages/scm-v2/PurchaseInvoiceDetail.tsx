@@ -1,39 +1,3 @@
-// ----------------------------------------------------------------------------
-// PurchaseInvoiceDetail — full-page route at /scm/purchase-invoices/:id.
-//
-// EXACT clone of PurchaseOrderDetail (the gold standard): a draft-style View →
-// Edit → Save/Back machine, Print PDF, Cancel. A Purchase Invoice is CONFIRMED
-// the moment it exists (no Draft lifecycle), so POSTED reads as "Confirmed".
-//
-//   1. Header: back button + Invoice# · supplier + status pill + actions
-//   2. Supplier card: editable supplier + supplier invoice ref + invoice date +
-//      due date + currency + notes (inputs in Edit, read-only InfoCells in View)
-//   3. Line items: in View a read-only table; in Edit a PoLineCard per line — the
-//      SAME rich editor as Create PI — plus a "+ add item" (PI is free-entry,
-//      grnId:null is first-class). The PI card HIDES the PO-only fields
-//      (per-line delivery, supplier-revised dates, ship-to, supplier SKU).
-//   4. Totals card: subtotal (live) + tax (stored) + total + read-only Paid +
-//      Balance (= total - paid). No payment-entry UI here.
-//
-// T12 (owner 2026-06-19) — Edit mode now drives one PoLineCard per line, the SAME
-// rich editor as Create (mirrors PurchaseOrderDetail). A line that descends from
-// a GRN (grn_item_id set) keeps its code + variants READ-ONLY (only qty/price
-// editable); a free-entry line (grn_item_id null) gets full Create-style editing.
-// The single top Save diffs each draft and add/update/deletes. The server 409s
-// over-invoicing past a GRN-linked qty → surfaced via notify.
-//
-// purchase_invoice_status enum: POSTED / PARTIALLY_PAID / PAID / CANCELLED.
-// POSTED → "Confirmed" (editable). isLocked = CANCELLED OR any payment recorded
-// (paid_sen > 0) — migration 0106.
-//
-// HOUZS VENDOR — verbatim from apps/backend/src/pages/PurchaseInvoiceDetail.tsx.
-// Import boundary only: react-router → react-router-dom; the PI hooks come from
-// the vendored purchase-invoice-queries (Houzs split them out of flow-queries);
-// suppliers + mfg-products + fabric + inventory queries + components + the
-// @2990s/shared(/mfg-pricing) imports resolve under ../../vendor/scm/* (the
-// @2990s ones verbatim); <Link>/navigate repointed to /scm/*.
-// ----------------------------------------------------------------------------
-
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import {
@@ -94,8 +58,6 @@ const fmtRm = (centi: number | null | undefined, currency = 'MYR'): string => {
   return fmtMoneySen(v, currency);
 };
 
-/* Draft state shapes (mirror PO #194). HeaderDraft mirrors the editable PI
-   header fields. */
 type HeaderDraft = {
   supplierId: string;
   supplierInvoiceRef: string;
@@ -122,20 +84,11 @@ type PiItemRow = Record<string, unknown> & {
   /* GRN-sourced lines carry the source GRN line id; identity + variants on those
      stay read-only (only qty/price editable). Free-entry lines have it null. */
   grn_item_id?: string | null;
-  /* #26 — the line's own purchase order, resolved by the detail GET. */
   source_po_id?: string | null;
   source_po_number?: string | null;
-  /* The PO price trail (mig 20260914T0200), served by the detail GET. */
   po_unit_price_sen?: number | null;
 };
 
-/* Whole-line edit (T12) — Edit mode drives one PoLineCard per line, the SAME rich
-   editor as Create. EditLine = the shared PoLineDraft + the persisted item id
-   (absent on a freshly-added blank card) + whether the line came from a GRN.
-   grnItemId is set on a line ADDED via "Transfer from GRN" (below) — it has no
-   itemId yet (never saved), but Save must still tell the server which GRN line
-   it bills; a line loaded from the server already carries this on the item row
-   itself, so draftFromItem doesn't need to set it (grnLinked alone locks it). */
 type EditLine = PoLineDraft & { itemId?: string; grnLinked?: boolean; grnItemId?: string };
 
 const headerSnapshot = (p: any): HeaderDraft => ({
@@ -147,8 +100,6 @@ const headerSnapshot = (p: any): HeaderDraft => ({
   notes:              p.notes ?? '',
 });
 
-/* Map a persisted PI line → an editable PoLineCard draft. A GRN-sourced line
-   (grn_item_id set) is flagged grnLinked so the card locks its identity. */
 const draftFromItem = (it: PiItemRow): EditLine => ({
   rid:            `i${it.id}`,
   itemId:         it.id,
@@ -168,10 +119,6 @@ const draftFromItem = (it: PiItemRow): EditLine => ({
   priceTouched:   true,
 });
 
-/* Map one picked outstanding GRN line → an editable PoLineCard draft, for
-   "Transfer from GRN" (addGrnLines below). Exported so the mapping itself —
-   the one non-trivial piece of this feature — has a test independent of the
-   page's many data hooks; see PurchaseInvoiceDetail.grnLine.test.ts. */
 export const grnItemToEditLine = (it: OutstandingGrnItem, qty: number): EditLine => ({
   rid:            `g${it.grnItemId}`,
   grnItemId:      it.grnItemId,
@@ -188,10 +135,6 @@ export const grnItemToEditLine = (it: OutstandingGrnItem, qty: number): EditLine
 
 export const PurchaseInvoiceDetail = () => {
   const { id: docRef } = useParams<{ id: string }>();
-  /* "Add line" from the detail page. At the TOP with the other hooks: this
-     editor returns early while the document loads, and a hook written below
-     that return is the rules-of-hooks violation the linter caught when this
-     was first pasted in per-file (docs/bugs/0853). */
   const addLineHandoff = useAddLineHandoff();
   const detail = usePurchaseInvoiceDetail(docRef ?? null);
   const id: string | undefined = detail.data?.purchaseInvoice?.id;
@@ -205,17 +148,9 @@ export const PurchaseInvoiceDetail = () => {
   const confirmPi = usePostPurchaseInvoice();
 
   const pi = detail.data?.purchaseInvoice ?? null;
-  /* Memoised so the edit-mode seed + cost-recompute effects don't re-fire on
-     every render (detail.data?.items is a fresh array each time otherwise). */
   const items = useMemo(() => (detail.data?.items ?? []) as PiItemRow[], [detail.data?.items]);
-  // OUR delivery order(s) this purchase covers (owner 2026-07-23 "要的") —
-  // server-resolved through the so_item_id chain; empty for stock POs.
   const customerDos = detail.data?.customerDos ?? [];
 
-  /* ── Whole-line editor data (T12) — the SAME lookups Create uses so PoLineCard
-     renders identically in Edit. Bindings come from the PI's supplier; allSkus is
-     the catalogue fallback; maint + fabrics drive the variant dropdowns;
-     specialsPools feeds the Special Orders checkboxes. */
   const piSupplierId = pi?.supplier_id ?? '';
   const supplierDetailQ = useSupplierDetail(piSupplierId || null);
   const bindings = useMemo(() => supplierDetailQ.data?.bindings ?? [], [supplierDetailQ.data?.bindings]);
@@ -238,26 +173,16 @@ export const PurchaseInvoiceDetail = () => {
       .filter((r) => r.active)
       .slice()
       .sort((a, b) => a.sortOrder - b.sortOrder || (a.code ?? '').localeCompare(b.code ?? ''));
-    // FULL rows feed the shared SpecialOrders block via PoLineCard (owner 2026-07-20).
     const pick = (cat: string) => rows.filter((r) => r.categories.includes(cat));
     return { bedframe: pick('BEDFRAME'), sofa: pick('SOFA') };
   }, [specialAddonsQ.data]);
 
-  /* code → category (lowercased) lookup, mirroring Create's categoryForCode. */
   const categoryForCode = (code: string): string | undefined =>
     allSkus.find((p) => p.code === code)?.category.toLowerCase();
 
-  /* View → Edit gate (mirror PO/GRN) — default read-only View; click Edit to
-     flip into draft mode. The PI list's right-click "Edit" lands here with
-     ?edit=1. */
   const [searchParams] = useSearchParams();
   const [isEditing, setIsEditing] = useState(() => searchParams.get('edit') === '1');
 
-  /* #194 draft buffers. headerDraft is null until the first header field is
-     touched (then seeded from the PI). Line edits are WHOLE-LINE drafts
-     (editLines), one PoLineCard per line. Existing lines carry their itemId; a
-     freshly-added blank card has none until Save inserts it. None of this
-     persists until the single top Save. */
   const [headerDraft, setHeaderDraft] = useState<HeaderDraft | null>(null);
   const [editLines, setEditLines] = useState<EditLine[]>([]);
   const [savingDraft, setSavingDraft] = useState(false);
@@ -270,8 +195,6 @@ export const PurchaseInvoiceDetail = () => {
   // banner; confirming flips DRAFT → POSTED (where AP/GL post + GRN consume run).
   const isDraft = (pi?.status as string) === 'DRAFT';
 
-  /* If the PI locks while we're in Edit mode (e.g. cancelled in another tab),
-     drop back to View + discard the draft. */
   useEffect(() => {
     if (isLocked && isEditing) {
       setIsEditing(false);
@@ -280,9 +203,6 @@ export const PurchaseInvoiceDetail = () => {
     }
   }, [isLocked, isEditing]);
 
-  /* Seed/clear the whole-line drafts (T12) — entering Edit populates a PoLineCard
-     draft for EVERY current line; leaving Edit wipes them. Re-seeds whenever the
-     underlying items change (e.g. after a Save re-fetch). */
   useEffect(() => {
     if (!isEditing) { setEditLines([]); return; }
     setEditLines(items.map(draftFromItem));
@@ -331,8 +251,6 @@ export const PurchaseInvoiceDetail = () => {
     return breakdown.unitPriceSen;
   };
 
-  /* Cost auto-recompute effect — re-price every non-touched, non-GRN-linked
-     editLine off the supplier matrix + maintenance surcharges. Gated to Edit. */
   useEffect(() => {
     if (!isEditing) return;
     setEditLines((prev) => {
@@ -349,28 +267,14 @@ export const PurchaseInvoiceDetail = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isEditing, bindings, fabrics, maint, editLines]);
 
-  /* HOOKS MUST ALL BE ABOVE THE GUARDS BELOW. usePrintPreview sat under them
-     until 2026-08-17, so the loading render called fewer hooks than the loaded
-     one and React threw #310 ("rendered more hooks than during the previous
-     render") the moment the query resolved — a blank "Something went wrong
-     loading this page." on every direct URL / refresh of a PI. Arriving from
-     the list hid it: react-query already had the detail cached, so the
-     isPending branch never rendered first. `deliverPrintPdf` therefore has to
-     tolerate a null pi; it can only ever be CALLED from the preview dialog,
-     which does not exist until the record has loaded. */
   const deliverPrintPdf = (action: PdfAction) => {
     if (!pi) return;
-    // PI PDF (AutoCount layout) — mirrors PO/GRN's print wiring its own
-    // purchase-invoice-pdf helper.
     return import('../../vendor/scm/lib/purchase-invoice-pdf').then(({ generatePurchaseInvoicePdf }) =>
       generatePurchaseInvoicePdf(pi, items as any, { action }),
     ).catch((e) => notify({ title: 'PDF generation failed', body: `${e instanceof Error ? e.message : 'Something went wrong.'}`, tone: 'error' }));
   };
   const print = usePrintPreview(deliverPrintPdf);
 
-  /* Transfer from GRN — state + derived sets for the picker (addGrnLines
-     below, past the guards, is a plain function so it's fine there; these
-     three are hooks and must stay above every early return in the file). */
   const [showGrnPicker, setShowGrnPicker] = useState(false);
   const linkedGrnItemIds = useMemo(
     () => new Set(editLines.map((l) => l.grnItemId).filter((x): x is string => Boolean(x))),
@@ -395,13 +299,7 @@ export const PurchaseInvoiceDetail = () => {
     );
   }
 
-  /* ── Draft helpers (pi is guaranteed non-null past the guards above) ── */
-  /* View shows the live server items; Edit drives editLines (one PoLineCard per
-     line). Deletes fire immediately server-side; only the field/variant edits
-     are buffered until the single top Save. */
   const visibleItems = items;
-  /* Totals — in Edit, sum the live editLines (incl. unsaved edits); in View, the
-     stored line totals. */
   const itemsSubtotal = isEditing
     ? editLines.reduce((s, d) => s + Math.max(0, d.qty * d.unitPriceSen - (d.discountSen ?? 0)), 0)
     : visibleItems.reduce((s, it) => s + (it.line_total_sen ?? (it.qty * it.unit_price_sen - (it.discount_sen ?? 0))), 0);
@@ -416,11 +314,9 @@ export const PurchaseInvoiceDetail = () => {
     setHeaderDraft((h) => ({ ...(h ?? headerSnapshot(pi)), [k]: v }));
   };
 
-  /* Patch one editLine by rid (mirrors Create's setLine). */
   const patchLine = (rid: string, patch: Partial<EditLine>) =>
     setEditLines((prev) => prev.map((l) => (l.rid === rid ? { ...l, ...patch } : l)));
 
-  /* Adopt a supplier binding into a line (mirrors Create's pickBinding). */
   const pickBinding = (rid: string, b: BindingRow) =>
     patchLine(rid, {
       bindingId:      b.id,
@@ -433,10 +329,6 @@ export const PurchaseInvoiceDetail = () => {
       priceTouched:   false,
     });
 
-  /* Patch one variant key + auto-compute bedframe Total Height (= Divan + Leg +
-     Gap, from vendor/shared/total-height.ts — the one home, no longer a copy of
-     Create's). Editing a variant re-arms the cost auto-recompute
-     (priceTouched ← false). */
   const setVariant = (rid: string, k: string, v: unknown) =>
     setEditLines((prev) => prev.map((l) => {
       if (l.rid !== rid) return l;
@@ -447,28 +339,15 @@ export const PurchaseInvoiceDetail = () => {
       return { ...l, variants, priceTouched: false };
     }));
 
-  /* Append a fresh blank PoLineCard (PI is free-entry — grn_item_id null).
-     Committed by the page-level Save. */
   const startAddLine = () =>
     setEditLines((prev) => [...prev, { ...emptyPoLine() }]);
   addLineHandoff.current = { enabled: isEditing && !isLocked, onTrigger: startAddLine };
 
-  /* Transfer from GRN (mirrors AutoCount's "Transfer From Goods Receive Note"
-     on an already-saved PI) — pulls more outstanding GRN lines onto THIS
-     invoice, alongside the free-entry "+ Add item" above. Each picked line
-     becomes a grnLinked draft; Save sends its grnItemId to POST /:id/items,
-     which already validates + caps + recomputes the GRN's invoiced_qty (T12's
-     endpoint was built for this, just never had a button). The two hooks this
-     needs (showGrnPicker, linkedGrnItemIds) live ABOVE the
-     isPending/isError guards below, with the rest of the page's hooks — not
-     here, past them, which is a rules-of-hooks violation ESLint caught. */
   const addGrnLines = (picked: Array<{ it: OutstandingGrnItem; qty: number }>) => {
     setEditLines((prev) => [...prev, ...picked.map(({ it, qty }) => grnItemToEditLine(it, qty))]);
     setShowGrnPicker(false);
   };
 
-  /* Remove a line. A persisted line fires the delete mutation immediately; a
-     never-saved blank card just drops from the draft array. */
   const removeLine = async (rid: string) => {
     const l = editLines.find((x) => x.rid === rid);
     if (!l) return;
@@ -492,15 +371,8 @@ export const PurchaseInvoiceDetail = () => {
     setIsEditing(true);
   };
 
-  /* Single Save (T12) — whole-line diff. For each draft:
-       · no itemId → ADD (full payload incl. variants / itemCode)
-       · itemId + changed any field → UPDATE (full payload)
-     Deletes already fired server-side in removeLine. Then commit the header (if
-     touched) and drop back to View. The server 409s over-invoicing a GRN-linked
-     line → surfaced via notify. */
   const handleSave = async () => {
     if (savingDraft) return;
-    // Guard: every line must reference a product before Save.
     const blankLine = editLines.find((d) => !d.itemCode.trim());
     if (blankLine) {
       notify({ title: 'Every line needs a product', body: 'Pick a product for each line, or remove the empty one before saving.', tone: 'error' });
@@ -514,8 +386,6 @@ export const PurchaseInvoiceDetail = () => {
       const byId = new Map(items.map((it) => [it.id, it]));
       for (const d of editLines) {
         if (!d.itemId) {
-          // New line — free-entry (grnItemId undefined) or GRN-transferred
-          // (set by addGrnLines above); the server caps/consumes either way.
           const added = await addItem.mutateAsync({
             id: pi.id,
             grnItemId:      d.grnItemId,
@@ -529,8 +399,6 @@ export const PurchaseInvoiceDetail = () => {
             itemGroup:      d.category,
             variants:       Object.keys(d.variants).length ? d.variants : undefined,
           });
-          /* D20 (#1126): the draft now names the saved line, so a Save pressed again after a later line failed
-             updates it instead of adding it a second time. */
           const addedId = (added.item as { id?: string } | undefined)?.id;
           if (addedId) patchLine(d.rid, { itemId: addedId });
           continue;
@@ -569,7 +437,6 @@ export const PurchaseInvoiceDetail = () => {
 
   return (
     <div className={styles.page}>
-      {/* ── Header ──────────────────────────────────────────────── */}
       <div className={styles.headerRow}>
         <div className={styles.titleBlock}>
           <Link to="/scm/purchase-invoices" className={styles.backBtn}>
@@ -584,13 +451,10 @@ export const PurchaseInvoiceDetail = () => {
           </div>
         </div>
         <div className={styles.actions}>
-          {/* Total KPI tile — tracks the live line items (incl. unsaved draft
-              edits) + stored tax. */}
           <div className={styles.totalRail}>
             <span className={styles.totalRailLabel}>Total</span>
             <span className={styles.totalRailValue}>{fmtRm(grandTotal, pi.currency)}</span>
           </div>
-          {/* A PI is Confirmed the moment it exists (no Draft/lifecycle). */}
           <StatusPill docType="pi" status={pi.status} />
           <RelationshipMapButton type="pi" id={id} />
           <Button variant="ghost" size="md" onClick={print.openPreview}>
@@ -629,11 +493,6 @@ export const PurchaseInvoiceDetail = () => {
               <span>{cancel.isPending ? 'Cancelling…' : 'Cancel'}</span>
             </Button>
           )}
-          {/* "Transfer from GRN" — mirrors AutoCount's own PI ribbon button.
-              Pulls more outstanding lines from this supplier's goods-received
-              notes onto this SAME saved invoice. Beside Save/Edit, not down in
-              the Line Items header, since it's a document-level action like
-              Cancel/Print, not a per-line one like "+ Add item". */}
           {isEditing && !isLocked && (
             <Button variant="ghost" size="md" onClick={() => setShowGrnPicker(true)} disabled={!piSupplierId}
               title={piSupplierId ? undefined : 'Pick a supplier first'}>
@@ -641,9 +500,6 @@ export const PurchaseInvoiceDetail = () => {
               <span>Transfer from GRN</span>
             </Button>
           )}
-          {/* View → Edit gate. Default View shows Edit (disabled while locked);
-              editing flips into draft mode and the button becomes the single
-              "Save" that commits the whole draft. Back (top-left) discards. */}
           {!isEditing ? (
             <Button variant="primary" size="md" onClick={enterEdit} disabled={isLocked}>
               <Pencil {...ICON} />
@@ -697,9 +553,6 @@ export const PurchaseInvoiceDetail = () => {
         </div>
       )}
 
-      {/* ── Supplier / ref / dates / currency / notes ───────────── */}
-      {/* In View the card renders read-only text; in Edit it shows inputs bound
-          to the draft (committed by the single top Save). */}
       <SupplierCard
         pi={pi}
         draft={headerView}
@@ -709,14 +562,9 @@ export const PurchaseInvoiceDetail = () => {
         customerDos={customerDos}
       />
 
-      {/* ── Line items ──────────────────────────────────────────── */}
       <section className={styles.card}>
         <header className={styles.cardHeader}>
           <h2 className={styles.cardTitle}>Line items ({isEditing ? editLines.length : visibleItems.length})</h2>
-          {/* T12 — Edit mode restores the Create UI: a "+ Add item" that appends a
-              blank PoLineCard (PI is free-entry). Hidden while the PI is locked.
-              "Transfer from GRN" sits in the top header toolbar beside Save,
-              not here — see the header actions block. */}
           {isEditing && !isLocked && (
             <Button variant="primary" size="sm" onClick={startAddLine}>
               <Plus {...ICON} />
@@ -726,21 +574,11 @@ export const PurchaseInvoiceDetail = () => {
         </header>
 
         {isEditing ? (
-          /* Whole-line inline edit (T12) — every line is a PoLineCard (the SAME
-             editor as Create), all editable at once. GRN-sourced lines keep their
-             identity + variants read-only (identityReadOnly); free-entry lines get
-             full editing. The PI card hides the PO-only fields (hidePoFields). The
-             ONE page-level Save diffs each draft and add/update/deletes. */
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)', padding: 'var(--space-3)' }}>
             {editLines.map((l, idx) => (
               <div key={l.rid}>
-              {/* #26 — which PO this line came from, above its editor. A new or
-                  free-entry line has none and shows nothing. */}
               {(() => {
                 const src = l.itemId ? items.find((it) => it.id === l.itemId) : undefined;
-                /* Beside the #26 PO link: the PO's price against the price being
-                   typed now (owner 2026-09-14). Reference only — Save is never
-                   gated on it. */
                 return src && (linePoLink(src) || src.grn_item_id) ? (
                   <div className={styles.muted} style={{ fontSize: 'var(--fs-12)', margin: '0 0 var(--space-1) var(--space-1)', display: 'flex', gap: 'var(--space-3)', alignItems: 'baseline', flexWrap: 'wrap' }}>
                     {linePoLink(src) && <span>From PO <LinePoRefLink line={src} /></span>}
@@ -818,15 +656,11 @@ export const PurchaseInvoiceDetail = () => {
         )}
       </section>
 
-      {/* ── Totals ────────────────────────────────────────────────── */}
       <section className={styles.card}>
         <header className={styles.cardHeader}>
           <h2 className={styles.cardTitle}>Totals</h2>
         </header>
         <div className={styles.cardBody}>
-          {/* Subtotal computed LIVE from the visible line items (incl. unsaved
-              draft edits); tax is the stored header value; total = subtotal +
-              tax. Paid + Balance are read-only (no payment-entry UI here). */}
           <div className={styles.totalsGrid}>
             <div className={styles.totalRow}>
               <span className={styles.totalLabel}>Subtotal</span>
@@ -865,29 +699,18 @@ export const PurchaseInvoiceDetail = () => {
   );
 };
 
-/* ════════════════════════════════════════════════════════════════════════
-   Supplier / header card — controlled by the page's draft (mirror PO/GRN).
-   In View it renders read-only InfoCells; in Edit it shows inputs bound to the
-   page draft (committed by the single top Save).
-   ════════════════════════════════════════════════════════════════════════ */
-
 const SupplierCard = ({
   pi, draft, onField, locked, isEditing = true, customerDos = [],
 }: {
   pi: any;
-  /** Draft header values (page-owned). In View these mirror the saved PI. */
   draft: HeaderDraft;
-  /** Update a single header field on the page draft. */
   onField: (k: keyof HeaderDraft, v: string) => void;
   locked: boolean;
-  /** View → Edit gate. When false the card renders read-only display text. */
   isEditing?: boolean;
-  /** OUR delivery order(s) this purchase covers (so_item_id chain). */
   customerDos?: Array<{ id: string; do_number: string }>;
 }) => {
   const suppliersQ = useSuppliers();
   const suppliers = suppliersQ.data ?? [];
-  // In Edit follow the draft's picked supplier; in View follow the saved PI.
   const supplierIdForDetail = isEditing ? (draft.supplierId || null) : (pi.supplier_id ?? null);
   const supplierDetail = useSupplierDetail(supplierIdForDetail);
   const supplier: SupplierRow | null = supplierDetail.data?.supplier ?? null;
@@ -899,7 +722,6 @@ const SupplierCard = ({
       </header>
       <div className={styles.cardBody}>
         {!isEditing ? (
-          /* View mode — read-only display text sourced from the saved PI. */
           <div
             style={{
               display: 'grid',
@@ -918,13 +740,8 @@ const SupplierCard = ({
             <InfoCell label="Supplier Invoice Ref" value={pi.supplier_invoice_ref || null} />
             <InfoCell label="Invoice Date" value={pi.invoice_date ? fmtDateOrDash(pi.invoice_date) : null} />
             <InfoCell label="Due Date" value={pi.due_date ? fmtDateOrDash(pi.due_date) : null} />
-            {/* Owner 2026-07-23: "PI need show Do number" — the source GRN and
-                the supplier's delivery-note (DO) ref recorded on it. Manual
-                PIs have no GRN, so both cells fall back to the dash. */}
             <InfoCell label={transferFromColumnLabel('grn')} value={pi.grn?.grn_number || null} />
             <InfoCell label="Supplier DO #" value={pi.grn?.delivery_note_ref || null} />
-            {/* Owner 2026-07-23 ("要的") — OUR delivery to the customer this
-                purchase covers. Dash for stock POs (no so_item linkage). */}
             <InfoCell label="Customer DO" value={customerDos.length ? customerDos.map((d) => d.do_number).join(', ') : null} />
             <div style={{ gridColumn: 'span 2' }}>
               <InfoCell label="Notes" value={pi.notes || null} />
@@ -952,8 +769,6 @@ const SupplierCard = ({
                 onChange={(e) => onField('currency', e.target.value)}>
                 <option value="MYR">MYR</option>
                 <option value="RMB">RMB</option>
-                {/* CNY — same currency as RMB under its ISO code; a purchase
-                    invoice raised against a CNY purchase order carries it. */}
                 <option value="CNY">CNY</option>
                 <option value="USD">USD</option>
                 <option value="SGD">SGD</option>
@@ -989,7 +804,6 @@ const SupplierCard = ({
         </div>
         )}
 
-        {/* Supplier-info auto-fill card. Read-only display from /suppliers/:id. */}
         {supplier && (
           <div
             style={{
@@ -1026,7 +840,6 @@ const SupplierCard = ({
   );
 };
 
-/* Read-only label/value cell for the supplier auto-fill card. */
 function InfoCell({ label, value }: { label: string; value: string | null | undefined }) {
   return (
     <div>
@@ -1041,17 +854,6 @@ function InfoCell({ label, value }: { label: string; value: string | null | unde
     </div>
   );
 }
-
-/* ════════════════════════════════════════════════════════════════════════
-   GrnLinePickerModal — "Transfer from GRN" on an already-saved PI. Same data
-   source as the create-time picker (PurchaseInvoiceFromGrn.tsx), locked to
-   THIS invoice's supplier + currency instead of letting the operator pick
-   any — a saved PI already has both fixed. Owner 2026-09-18: also locked to
-   THIS invoice's own item codes — a line for a SKU the invoice doesn't
-   already carry never shows, even if it's outstanding for the supplier.
-   Picks are handed straight to the caller's editLines (addGrnLines above),
-   not stashed through a handoff.
-   ════════════════════════════════════════════════════════════════════════ */
 
 /* The outstanding GRN lines a saved, editable PI may transfer in: this invoice's
    supplier and currency, minus lines already on it. It is deliberately NOT

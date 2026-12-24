@@ -1,16 +1,3 @@
-// MRP Sofa tab — the cover (皮套) rides visibly with the sofa, and the search
-// box narrows a long list. Both owner 2026-09-11.
-//
-// COVER: a sofa order's ACCESSORY shortage line must be pulled onto the sofa's
-// PO (po-grouping.ts), and the operator must SEE it. The page reads those lines
-// off `data.skus`; the Sofa tab therefore requests the FULL plan (no category
-// filter) so accessories are present — with `?category=SOFA` the engine drops
-// them and the pull-in matched nothing (the bug this fixes). These tests render
-// the page with an accessory shortage line on the same SO as a sofa module and
-// assert the rider row appears under that SO.
-//
-// SEARCH: a query narrows the rows in view (client-side) by code / description /
-// module / SO no / customer, and force-opens the match.
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, test, vi } from 'vitest';
@@ -29,7 +16,6 @@ const sofaSet = (soDocNo: string, soItemId: string, debtor: string): SofaSet => 
   suppliers: [SUPPLIER],
 });
 
-// An ACCESSORY shortage line on SO-COVER-1 — the cover that must ride with it.
 const coverSku = (): MrpSku => ({
   warehouseId: 'W1', warehouseCode: 'KL', warehouseName: 'KL WAREHOUSE',
   itemCode: 'PILLOW-1', variantKey: '', variantLabel: null,
@@ -48,7 +34,6 @@ const coverSku = (): MrpSku => ({
 
 let mrpData: MrpResponse;
 
-// The MRP tabs follow the product catalog when the server sends one; these tests run the Houzs tabs (no catalog).
 vi.mock('../../vendor/scm/lib/renovation-catalog-queries', () => ({ useRenovationCatalog: () => ({ query: { data: undefined }, groups: [] }) }));
 vi.mock('../../vendor/scm/lib/mrp-queries', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../vendor/scm/lib/mrp-queries')>()),
@@ -83,7 +68,6 @@ describe('MRP sofa tab — the cover rides visibly with the sofa', () => {
     render(<MemoryRouter><Mrp /></MemoryRouter>);
     fireEvent.click(screen.getByRole('button', { name: 'Expand' }));
 
-    // The rider row names the accessory and is tagged as one.
     const riderRow = screen.getAllByRole('row').find(
       (r) => /PILLOW-1/.test(String(r.textContent)) && r.querySelectorAll('tr').length === 0,
     );
@@ -91,17 +75,13 @@ describe('MRP sofa tab — the cover rides visibly with the sofa', () => {
     expect(within(riderRow!).getByText('Accessory')).toBeTruthy();
     expect(within(riderRow!).getByText('HOOKKA')).toBeTruthy();
 
-    // The default mode is Combined, so the caption says it rides on the sofa PO.
     expect(screen.getByText(/ride on the sofa PO/i)).toBeTruthy();
   });
 
   test('the accessory is NOT a standalone top-level SO row on the sofa tab', () => {
     mrpData = base({ sofaSets: [sofaSet('SO-COVER-1', 'si-sofa', 'CUST A')], skus: [coverSku()] });
     render(<MemoryRouter><Mrp /></MemoryRouter>);
-    // Before expanding, only the sofa SO's own L1 row exists; the accessory has
-    // no SO card of its own (the sofa tab renders from sofaSets).
     const soCells = screen.getAllByText('SO-COVER-1');
-    // Exactly one top-level code cell for the SO (the accessory doesn't add one).
     expect(soCells.length).toBe(1);
   });
 });
@@ -119,8 +99,6 @@ describe('MRP search — narrows the rows in view', () => {
     expect(screen.getAllByText('SO-COVER-1').length).toBeGreaterThan(0);
     expect(screen.getAllByText('SO-COVER-2').length).toBeGreaterThan(0);
 
-    // Force-opening the match repeats its SO no across child module rows, so
-    // assert presence with getAllByText and absence with queryByText.
     fireEvent.change(screen.getByPlaceholderText(/customer/i), { target: { value: 'SO-COVER-2' } });
     expect(screen.queryByText('SO-COVER-1')).toBeNull();
     expect(screen.getAllByText('SO-COVER-2').length).toBeGreaterThan(0);

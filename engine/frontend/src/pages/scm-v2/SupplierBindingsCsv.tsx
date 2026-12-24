@@ -1,12 +1,3 @@
-// ----------------------------------------------------------------------------
-// Supplier bindings — CSV / Excel export + import.
-//
-// Extracted from SupplierDetail.tsx (2026-09-17, B3) so the importer could grow
-// an auto-create path without pushing that file past its size ceiling. Exports
-// exportBindingsCsv + ImportBindingsDialog, plus the pure parsers/builders (used
-// by both the dialog and the unit test).
-// ----------------------------------------------------------------------------
-
 import { todayMyt } from '../../vendor/scm/lib/dates';
 import { fmtSen } from '../../vendor/shared/format';
 import { useMemo, useState } from 'react';
@@ -72,15 +63,11 @@ function csvCell(v: unknown): string {
   return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
-/** Sen → RM (2dp). Treat `0`/`null` as blank so the CSV doesn't write
- *  "0.00" into every cell that's never been filled. */
 function fmtRmCell(centi: number | null | undefined): string {
   if (centi == null || centi === 0) return '';
   return (centi / 100).toFixed(2);
 }
 
-/** Read centi from a parsed CSV cell. Empty string / "—" → null (skip).
- *  Anything else gets coerced through Number; non-finite → null. */
 function parseRmCell(raw: string | undefined): number | null {
   if (!raw) return null;
   const t = raw.trim();
@@ -90,9 +77,6 @@ function parseRmCell(raw: string | undefined): number | null {
   return Math.round(n * 100);
 }
 
-/** Classify a binding's underlying mfg_product so we know which optional
- *  matrix columns it should populate. Mirrors SupplierOverviewPanel.classify
- *  but returns the smaller set the CSV cares about. */
 function bindingKindForCsv(
   binding: BindingRow,
   productByCode: Map<string, MfgProductRow>,
@@ -104,7 +88,6 @@ function bindingKindForCsv(
   return 'other';
 }
 
-/** Long-format header — fixed column set regardless of the seat-height pool. */
 const BINDINGS_LONG_HEADER: readonly string[] = [
   'internal_code',
   'supplier_sku',
@@ -128,8 +111,6 @@ export function exportBindingsCsv(
     products.map((p) => [p.code, p]),
   );
 
-  // Tidy LONG format — one row per binding × price-point. Adding a seat-height
-  // adds rows, never columns, so the file shape is stable across pool edits.
   const lines: string[] = [BINDINGS_LONG_HEADER.map(csvCell).join(',')];
   const scalar = (b: BindingRow) => ({
     internal_code: b.item_code,
@@ -163,7 +144,6 @@ export function exportBindingsCsv(
           if (cell) { emit(b, 'sofa', h, t, cell); emitted += 1; }
         }
       }
-      // No prices set yet → still emit one anchor row so the binding round-trips.
       if (emitted === 0) emit(b, 'sofa', '', '', '');
     } else if (kind === 'bedframe') {
       const matrix = (b.price_matrix ?? {}) as BedframePriceMatrix;
@@ -174,12 +154,10 @@ export function exportBindingsCsv(
       }
       if (emitted === 0) emit(b, 'bedframe', '', '', '');
     } else {
-      // mattress / accessory / service — a single flat unit price.
       emit(b, 'other', '', '', fmtRmCell(b.unit_price_sen));
     }
   }
 
-  // BOM: without it Excel opens the file in the PC's codepage and KŌRI-style codes come out garbled (HC-0165).
   const blob = new Blob(['﻿' + lines.join('\n')], { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -193,9 +171,6 @@ export function exportBindingsCsv(
  *  try to be clever about UTF-8 BOM or CRLF / mixed line endings; commander's
  *  workflow is "Export → edit in Excel → save → Import" which produces
  *  comma-separated UTF-8 with quoted strings. */
-/** Read the first sheet of an uploaded Excel workbook (.xlsx/.xls) into rows of
- *  string cells — so an exported CSV that the operator edited and let Excel
- *  re-save as a workbook still imports. CSV stays on parseCsv below. */
 async function readXlsxGrid(file: File): Promise<string[][]> {
   const XLSX = await import('../../lib/xlsx-runtime');
   const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
@@ -230,7 +205,6 @@ function parseCsv(text: string): string[][] {
     if (ch === '\n') { row.push(cell); cell = ''; rows.push(row); row = []; continue; }
     cell += ch;
   }
-  // Flush trailing cell + row (no final newline).
   if (cell.length > 0 || row.length > 0) { row.push(cell); rows.push(row); }
   return rows.filter((r) => r.some((c) => c.trim().length > 0));
 }
@@ -245,9 +219,6 @@ export type ImportFormat = 'long' | 'wide';
 type AccumPatch = { binding: BindingRow; patch: Partial<NewBinding> };
 type CsvKind = 'sofa' | 'bedframe' | 'other';
 
-/** Sniff the format from the header. A `price_rm` column ⇒ the new long
- *  layout; any wide price column (`unit_price_rm` / `sofa_*` / `bedframe_*`)
- *  ⇒ the legacy wide matrix. Defaults to long (the current export). */
 export function detectImportFormat(header: string[]): ImportFormat {
   if (header.includes('price_rm')) return 'long';
   if (
@@ -265,9 +236,6 @@ function csvKindForProduct(product: MfgProductRow | undefined): CsvKind {
       : 'other';
 }
 
-/** Apply the shared scalar columns (supplier_sku / lead / moq / main) from one
- *  parsed row onto an accumulating patch. Diffs against the binding so no-op
- *  values aren't sent. Returns true if anything changed. */
 function applyScalarCols(
   r: string[],
   cols: { supSku: number; lead: number; moq: number; main: number },
@@ -304,8 +272,6 @@ function applyScalarCols(
   return changed;
 }
 
-/** WIDE parser — one row per binding, per-height matrix columns. Mirrors the
- *  legacy import exactly (kept for back-compat with previously-exported CSVs). */
 export function buildWidePatches(
   dataRows: string[][],
   header: string[],
@@ -391,7 +357,6 @@ export function buildWidePatches(
   return { patches, skippedUnknown, matched: matchedCodes.size };
 }
 
-/* Two price matrices hold the same prices, whatever order their keys are in. */
 function sameMatrix(a: unknown, b: unknown): boolean {
   const canon = (v: unknown): string => {
     if (v == null || typeof v !== 'object') return JSON.stringify(v ?? null);
@@ -402,10 +367,6 @@ function sameMatrix(a: unknown, b: unknown): boolean {
   return canon(a) === canon(b);
 }
 
-/** LONG parser — one row per binding × price-point. Multiple rows for the same
- *  internal_code merge: scalars take last non-blank; each row layers ONE matrix
- *  cell (sofa height×tier, or bedframe tier, or the flat unit price) onto the
- *  binding's current matrix. A blank price keeps the stored one. */
 export function buildLongPatches(
   dataRows: string[][],
   header: string[],
@@ -422,8 +383,6 @@ export function buildLongPatches(
   const scalarCols = { supSku: idx('supplier_sku'), lead: idx('lead_time_days'), moq: idx('moq'), main: idx('is_main_supplier') };
 
   const patches = new Map<string, AccumPatch>();
-  // Track the running merged matrix per binding so successive long rows layer
-  // onto the SAME object (not the binding's pristine matrix each time).
   const sofaMatrices = new Map<string, SofaPriceMatrix>();
   const bedMatrices = new Map<string, BedframePriceMatrix>();
   const sofaTouched = new Set<string>();
@@ -441,8 +400,6 @@ export function buildLongPatches(
     patches.set(binding.id, acc);
     applyScalarCols(r, scalarCols, binding, acc.patch);
 
-    // Prefer the row's own `category` column; fall back to the product's kind
-    // (lets a hand-written sheet omit category for non-matrix items).
     const catCell = colCategory >= 0 ? (r[colCategory] ?? '').trim().toLowerCase() : '';
     const kind: CsvKind =
       catCell === 'sofa' ? 'sofa'
@@ -466,8 +423,7 @@ export function buildLongPatches(
         bedMatrices.set(binding.id, m);
         bedTouched.add(binding.id);
       }
-      // tier blank → anchor row for an empty binding; nothing to layer.
-    } else { // sofa
+    } else {
       if (height && (tier === 'P1' || tier === 'P2' || tier === 'P3')) {
         const m = sofaMatrices.get(binding.id) ?? { ...((binding.price_matrix ?? {}) as SofaPriceMatrix) };
         const inner = { ...(m[height] ?? {}) } as { P1?: number; P2?: number; P3?: number };
@@ -479,7 +435,6 @@ export function buildLongPatches(
     }
   }
 
-  // Fold the merged matrices into each binding's patch (wholesale send).
   for (const id of sofaTouched) {
     const acc = patches.get(id);
     if (!acc) continue;
@@ -493,16 +448,12 @@ export function buildLongPatches(
     if (!sameMatrix(m, acc.binding.price_matrix)) acc.patch.priceMatrix = Object.keys(m).length === 0 ? null : m;
   }
 
-  // Drop bindings whose accumulated patch ended up empty (anchor-only rows).
   for (const [id, acc] of patches) {
     if (Object.keys(acc.patch).length === 0) patches.delete(id);
   }
   return { patches, skippedUnknown: skippedCodes.size, matched: matchedCodes.size };
 }
 
-/* A blank binding for an unknown code — the empty BASE the shared builders
-   layer a create's prices/sku onto, so the create parse reuses the exact same
-   money/matrix logic as the update parse (no second, divergent parser). */
 const NEW_ID_PREFIX = 'NEW::';
 function blankBinding(code: string, product: MfgProductRow | undefined): BindingRow {
   return {
@@ -529,12 +480,6 @@ function blankBinding(code: string, product: MfgProductRow | undefined): Binding
   };
 }
 
-/* B3 (2026-09-17) — build CREATE rows for internal_codes in the sheet that this
-   supplier is NOT yet bound to. Runs the SAME builder over a blank base binding
-   per unknown code, then converts the resulting patch to a NewBinding. A create
-   always carries a non-empty materialName + supplierSku (batch create requires
-   them): fall back to the catalogue name / composed sku, else the code itself.
-   Exported for the unit test. */
 export function buildCreates(
   dataRows: string[][],
   header: string[],
@@ -587,13 +532,11 @@ type ImportPreview = {
   format: ImportFormat;
   updates: { binding: BindingRow; patch: Partial<NewBinding> }[];
   creates: NewBinding[];
-  /* Bound codes in the file whose values already match: nothing is written. */
   unchanged: number;
 };
 
 const rmText = (sen: number | null | undefined) => (sen == null ? '(blank)' : fmtSen(sen));
 
-/* What one update changes, in plain words, old → new (TODO port item 10). */
 export function describeBindingPatch(binding: BindingRow, patch: Partial<NewBinding>): string[] {
   const out: string[] = [];
   if (patch.unitPriceSen !== undefined) out.push(`Price: ${rmText(binding.unit_price_sen)} → ${rmText(patch.unitPriceSen)}`);
@@ -639,8 +582,6 @@ export const ImportBindingsDialog = ({
 
   const fmtRm = (sen: number | undefined) => `RM ${((sen ?? 0) / 100).toFixed(2)}`;
 
-  // Parse + classify WITHOUT writing anything — money-sensitive, so the operator
-  // sees exactly what will be created and updated before committing.
   const doPreview = async () => {
     if (!file || parsing || running) return;
     setParsing(true);
@@ -653,7 +594,7 @@ export const ImportBindingsDialog = ({
         rows = await readXlsxGrid(file);
       } else {
         let text = await file.text();
-        if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1); // strip Excel UTF-8 BOM
+        if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
         rows = parseCsv(text);
       }
       if (rows.length < 2) { setSummary('File has no data rows.'); return; }
@@ -678,8 +619,6 @@ export const ImportBindingsDialog = ({
     try {
       let created = 0;
       let createFailed = 0;
-      // Auto-create the missing bindings via the company-scoped batch endpoint
-      // (it skips any code already bound and stamps the active company).
       if (preview.creates.length > 0) {
         try {
           const res = await batch.mutateAsync({ supplierId, bindings: preview.creates });

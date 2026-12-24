@@ -1,9 +1,3 @@
-/* The Sales Invoices grid's columns (si-list-columns.tsx).
- *
- * Owner 2026-09-15: amounts in an export read as raw sen (150000) — money
- * columns must export RINGGIT while the grid keeps sen for sort and funnel. And
- * 「默认跟我的data grid啊」: a fresh grid keeps the list's own columns; AutoCount's
- * columns wait in the chooser, hidden, with AutoCount's values. */
 import { describe, expect, it } from "vitest";
 import type { Column } from "../../components/DataTable";
 import { SI_AC_COLUMN_KEYS, type SiListLine } from "../../vendor/scm/lib/si-list-export";

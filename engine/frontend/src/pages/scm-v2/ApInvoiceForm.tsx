@@ -1,15 +1,3 @@
-// ----------------------------------------------------------------------------
-// ApInvoiceForm — the one form behind New, Edit and Copy of an AP invoice
-// (owner 2026-09-06, round 3: 都可以 — Insert adds a line and lands on it,
-// amounts read 1,800.00, a bill can be copied, and everything can be edited).
-//
-// It knows nothing about routes or modals: it takes initial values, hands
-// back the payload the routes want plus the scanned pages waiting to attach,
-// and the page decides whether that is a POST, a PATCH, or a re-post. The
-// scan (the voucher's own OCR) is offered on New and Copy — an edit of a
-// bill that exists keeps the bill's own paper.
-// ----------------------------------------------------------------------------
-
 import { useEffect, useRef, useState } from 'react';
 import { type Department } from '../../conts/department';
 import { nextLineSub, SubDepartmentSelect } from '../../conts/SubDepartmentSelect';
@@ -32,15 +20,9 @@ import { sortByText } from '../../vendor/scm/lib/sort-options';
 import { fmtSen } from '../../vendor/shared/format';
 import styles from './SalesOrderDetail.module.css';
 
-/* Conts: each line's department (finance phase 1, spec 3.5), required before saving. */
-/* Conts: and the project a cost belongs to (a renovation subcontractor's bill), blank for none — the renovation
-   completion % reads booked cost by project. */
-/* Conts (chew, 15 Nov 2026): the unit, and the payment request line a bill line came from (kept through every edit, so
-   the request follows its bill line by line); a bill may be a quotation booked before its formal invoice. */
 export type ApFormLine = { rid: number; description: string; debitAccountCode: string; amountSen: number; department: Department | ''; projectId?: number | null; subDepartmentId?: string | null; unitId?: string | null; sourceRequestLineId?: string | null };
 export type ApFormValues = { supplierId: string; supplierRef: string; invoiceDate: string; dueDate: string; description: string; lines: ApFormLine[]; provisional?: boolean };
 export type ApFormMode = 'new' | 'edit' | 'copy';
-/** What the routes take — POST / for new and copy, PATCH /:id for edit. */
 export type ApFormSubmit = {
   supplierId: string; supplierInvoiceRef?: string; invoiceDate: string; dueDate: string | null; notes?: string; provisional: boolean;
   lines: Array<{ description?: string; debitAccountCode: string; amountSen: number; department?: Department; projectId?: number | null; unitId?: string | null; sourceRequestLineId?: string | null }>;
@@ -69,23 +51,16 @@ export const toSubmit = (v: ApFormValues): ApFormSubmit => ({
     })),
 });
 
-/** The project every line shares, for the bill's own Project box: null when they differ or name none. */
 export const sharedProject = (lines: readonly ApFormLine[]): number | null => {
   const ids = [...new Set(lines.map((l) => l.projectId ?? null))];
   return ids.length === 1 ? ids[0] ?? null : null;
 };
 
-/* The reader's answer as form values — the supplier from the server's match,
-   the bill's number and dates, its lines under the REMEMBERED account only
-   (never a model guess); text the reader fills goes upper case (owner
-   2026-09-08). One home: the form's own Scan bill and the pile page's
-   hand-off (ApInvoices.tsx) both fill through here. */
 export const formFromExtraction = (ex: BillExtraction, match: { id: string } | null, memory: VendorMemory | null): Partial<ApFormValues> => {
   const account = memory?.debitAccountCode ?? '';
   const drafts: ApFormLine[] = ex.lines
     .filter((l): l is { description: string | null; amountSen: number } => l.amountSen != null && l.amountSen > 0)
     .map((l, i) => ({ rid: i + 1, description: upperFill(l.description) ?? '', debitAccountCode: account, amountSen: l.amountSen, department: '' as const }));
-  /* A bill with no readable lines still carries its total — one line. */
   if (drafts.length === 0 && ex.totalSen != null && ex.totalSen > 0) {
     drafts.push({ rid: 1, description: upperFill(ex.invoiceNumber ? `Bill ${ex.invoiceNumber}` : 'As per bill') ?? '', debitAccountCode: account, amountSen: ex.totalSen, department: '' });
   }
@@ -98,8 +73,6 @@ export const formFromExtraction = (ex: BillExtraction, match: { id: string } | n
   };
 };
 
-/* What the form says after a read — the same sentences whether the bill was
-   picked here or handed over from the pile. */
 export const scanNoteFor = (bill: { extraction: BillExtraction; supplierMatch: { name: string } | null; memory: VendorMemory | null }): string => [
   'Read — check every figure before saving.',
   bill.supplierMatch ? `Looks like supplier ${bill.supplierMatch.name}.` : 'No supplier matched the printed name — pick it yourself.',
@@ -118,9 +91,6 @@ const th: React.CSSProperties = {
 const td: React.CSSProperties = { padding: '6px 8px', verticalAlign: 'middle' };
 const right: React.CSSProperties = { textAlign: 'right', fontFamily: 'var(--font-mono)' };
 const iconBtn: React.CSSProperties = { border: 'none', background: 'none', cursor: 'pointer', color: 'var(--fg-muted)', padding: 2 };
-/* The line table's columns, in px; the person drags them wider or narrower (chew, 25 Nov 2026: description too small). */
-/* The line columns: each person drags them into their own order and widths, kept on their account (chew, 25 Nov 2026).
-   The defaults add up to 850 with the actions, which fits the New AP invoice window. */
 const LINE_COLS: readonly LineColumn[] = [
   { key: 'account', label: 'Account', width: 190 },
   { key: 'description', label: 'Description', width: 190 },
@@ -140,12 +110,8 @@ export const ApInvoiceForm = ({
   suppliers: Array<{ id: string; code: string; name: string }>;
   suppliersLoading?: boolean;
   lineAccounts: Account[];
-  /** A bill handed over from the pile page: its read pages, waiting to attach
-      on save, and the reader's sentence about it. */
   initialFiles?: PvFilePayload[];
   initialNote?: string | null;
-  /** Editing a bill already on the books: saving re-posts, and money paid
-      caps the total and pins the supplier — the same rules the route holds. */
   posted?: boolean;
   paidSen?: number;
   saving: boolean;
@@ -157,10 +123,7 @@ export const ApInvoiceForm = ({
   const patchLine = (rid: number, patch: Partial<ApFormLine>) =>
     setV((prev) => ({ ...prev, lines: prev.lines.map((l) => (l.rid === rid ? { ...l, ...patch } : l)) }));
   const nextRid = (lines: ApFormLine[]) => Math.max(0, ...lines.map((x) => x.rid)) + 1;
-  /* The bill's own project (chew, 18 Nov 2026: set it once and every line takes it): choosing it fills every line and
-     each line added after; a line may still name another. */
   const [billProject, setBillProject] = useState<number | null>(() => sharedProject(initial.lines));
-  /* Apply to all (chew, 30 Nov 2026): one account set on every line at once; a line may still be changed after. */
   const [billAccount, setBillAccount] = useState(() => {
     const codes = new Set(initial.lines.map((l) => l.debitAccountCode));
     return codes.size === 1 ? [...codes][0]! : '';
@@ -174,9 +137,6 @@ export const ApInvoiceForm = ({
     setV((prev) => ({ ...prev, lines: prev.lines.map((l) => ({ ...l, projectId: id })) }));
   };
 
-  /* Insert adds a line and LANDS on it (owner: 按 Ins 直接加然后直接跳到那一行);
-     Enter on an amount hops to the next line's account, adding one when
-     there is none. The landing happens after React has drawn the row. */
   const tableRef = useRef<HTMLTableElement>(null);
   const [landOn, setLandOn] = useState<number | null>(null);
   useEffect(() => {
@@ -185,8 +145,6 @@ export const ApInvoiceForm = ({
     el?.focus();
     setLandOn(null);
   }, [landOn, v.lines]);
-  /* A line goes at the end, or right below `afterRid` (chew, 25 Nov 2026: add a line between lines); it takes the
-     department of the line above it. */
   const addLine = (land: boolean, afterRid?: number) => {
     setV((prev) => {
       const rid = nextRid(prev.lines);
@@ -200,7 +158,6 @@ export const ApInvoiceForm = ({
       return { ...prev, lines };
     });
   };
-  /* The line the cursor is in: Insert adds the new line right below it. */
   const lineOfFocus = (target: EventTarget | null): number | undefined => {
     const tr = target instanceof Element ? target.closest('tr[data-line]') : null;
     const rid = tr ? Number(tr.getAttribute('data-line')) : NaN;
@@ -227,10 +184,7 @@ export const ApInvoiceForm = ({
   const extract = useExtractBills();
   const [scanNote, setScanNote] = useState<string | null>(initialNote ?? null);
   const [pendingFiles, setPendingFiles] = useState<PvFilePayload[]>(initialFiles ?? []);
-  /* 拖进来 upload (owner 2026-09-08): the scan row takes a dropped bill too. */
   const [dragOver, setDragOver] = useState(false);
-  /* F3 / Ctrl+S = the save button (owner 2026-09-08: 像 autocount 按 f3);
-     a form that is not ready ignores it, as the button would. */
   useSaveHotkey(() => { if (ready) void onSubmit(toSubmit(v), pendingFiles); }, !saving);
   const applyExtraction = (ex: BillExtraction, match: { id: string } | null, memory: VendorMemory | null) => {
     setV((prev) => ({ ...prev, ...formFromExtraction(ex, match, memory) }));
@@ -245,8 +199,6 @@ export const ApInvoiceForm = ({
       if (!bill) { setScanNote('The bill could not be read.'); return; }
       if (!bill.ok) { setScanNote(bill.reason); return; }
       applyExtraction(bill.extraction, bill.supplierMatch, bill.memory);
-      /* The LAST successful read wins, matching applyExtraction overwriting
-         the lines — this form reads ONE bill at a time. */
       setPendingFiles(files);
       setScanNote(scanNoteFor(bill));
     } catch (e) {
@@ -255,8 +207,6 @@ export const ApInvoiceForm = ({
   };
 
   const saveLabel = mode === 'edit' ? (posted ? 'Save & re-post' : 'Save changes') : 'Save as draft';
-  /* A quotation on the books, its formal invoice come (chew, 15 Nov 2026): the same bill is changed to match it — the
-     invoice's number and date (the date the expense is booked on, by default), its lines and amounts, more or less. */
   const wasQuotation = mode === 'edit' && initial.provisional === true;
   const refRef = useRef<HTMLInputElement>(null);
   const replaceWithInvoice = () => {
@@ -276,9 +226,6 @@ export const ApInvoiceForm = ({
             display: 'flex', gap: 'var(--space-3)', alignItems: 'center', flexWrap: 'wrap',
             padding: '6px 8px', borderRadius: 6, border: `1px dashed ${dragOver ? 'var(--c-orange)' : 'var(--border-weak, #e3e1da)'}`,
           }}>
-          {/* Scan bill — pick the bill's page(s); MULTI-SELECT = ONE BILL. A
-              pile of bills goes through the pile page ("Scan bills" on the
-              list), one AP invoice each. */}
           <label style={{ fontSize: 'var(--fs-12)', color: 'var(--c-orange)', cursor: 'pointer', fontWeight: 600, whiteSpace: 'nowrap' }}>
             📷 {extract.isPending ? 'Reading…' : 'Scan bill (OCR)'}
             <input type="file" multiple accept={PV_FILE_ACCEPT} aria-label="Scan bill files" style={{ display: 'none' }}
@@ -356,8 +303,6 @@ export const ApInvoiceForm = ({
         <span style={soft}>— booked now; replaced by the formal invoice when it comes (SOP 3.8)</span>
       </label>
 
-      {/* The lines, in the owner's order: account number, description, amount.
-          Insert anywhere in the table adds a line and lands on it. */}
       <div style={{ overflowX: 'auto' }}>
       <table ref={tableRef} style={{ width: cols.total + ACTIONS_W, minWidth: '100%', tableLayout: 'fixed', borderCollapse: 'collapse' }}
         onKeyDown={(e) => { if (e.key === 'Insert') { e.preventDefault(); addLine(true, lineOfFocus(e.target)); } }}>

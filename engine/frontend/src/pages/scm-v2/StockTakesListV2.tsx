@@ -1,9 +1,3 @@
-// StockTakesListV2 — Theme C redesign of the Stock Takes listing.
-// Physical-count reconciliation doc: OPEN (counting) → POSTED (variance
-// booked as ADJUSTMENT movements) → CANCELLED. Variance-forward framing
-// because the number that drives action is the delta between counted and
-// system qty.
-
 import { useMemo } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
@@ -37,14 +31,9 @@ import { stockTakeRowMenu } from "./row-menus";
 
 type StatusTab = "all" | "open" | "posted" | "cancelled";
 
-/* Code first, then name — the one warehouse rule (vendor/scm/lib/warehouse-label.ts). */
 const warehouseOf = (r: StockTakeRow): string =>
   warehouseLabel(r.warehouse) || r.warehouse_id || "—";
 
-/* The LABEL is NOT declared here. It comes from `vendor/scm/lib/status-pill.ts`,
-   the one canonical map — docs/modules/document-status-vocabulary.md §1. What
-   stays is what is genuinely this page's own: the tone palette (four names, not
-   status-pill's six) and the filter BUCKET. */
 const STATUS_OWN: Record<
   string,
   { tone: "success" | "warning" | "error" | "neutral"; bucket: StatusTab }
@@ -219,11 +208,6 @@ export function StockTakesListV2() {
   const goNew = () => navigate("/scm/stock-takes/new");
   const goInventory = () => navigate("/scm/inventory");
   const goDetail = (r: StockTakeRow) => navigate(`/scm/stock-takes/${r.id}`);
-  /* Print opens the detail page's preview via ?print=1 — the same contract the
-     other documents' row menus use, and it works because the detail page now
-     consumes the param (useOpenPrintPreviewFromUrl). It could not be rendered
-     from a list row in any case: the row carries a line COUNT and a variance
-     TOTAL, never the count sheet itself. */
   const goPrint = (r: StockTakeRow) => navigate(`/scm/stock-takes/${r.id}?print=1`);
   const doCancel = async (r: StockTakeRow) => {
     if (await askConfirm({
@@ -235,12 +219,6 @@ export function StockTakesListV2() {
     }
   };
 
-  /* Right-click (owner 2026-08-22). Cancel is the handler directly above, which
-     until now was written and called from nowhere. OPEN only, because that is
-     the only transition this route accepts — undoing a POSTED take is
-     /stock-takes/:id/reverse, a different action with different words, and it
-     stays on the detail page. Posting stays there too: the confirmation shows
-     the variance about to be booked, and the row carries no such number. */
   const takeContextMenu = stockTakeRowMenu<StockTakeRow>({
     open: goDetail,
     print: goPrint,
@@ -314,7 +292,6 @@ export function StockTakesListV2() {
       align: "right",
       getValue: (r) => r.variance_total ?? 0,
       render: (r) => {
-        /* null on a blind OPEN take for non-supervisors (server-stripped). */
         if (r.variance_total == null && r.blind === true) {
           return <span className="text-[12px] text-ink-muted">Hidden</span>;
         }

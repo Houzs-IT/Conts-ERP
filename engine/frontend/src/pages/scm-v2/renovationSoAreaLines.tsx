@@ -1,7 +1,3 @@
-/* Sales order detail, "By area" (owner, 24 Oct 2026). A renovation SO's lines grouped under their area (room)
-   headings with a subtotal per area, beside the existing "By item" table. Conts only: it shows only when the order
-   has rooms (renovation mode, mig 0112). The cells are the "By item" table's own column renderers, so the two views
-   cannot show a line differently. */
 import type { ReactElement, ReactNode } from "react";
 import { roomGroups, type SoPrintRooms } from "../../vendor/scm/lib/so-print-rooms";
 import { ToggleGroup } from "../../components/scm-v2/ToggleGroup";
@@ -20,7 +16,6 @@ export function SoLinesViewToggle({ view, onChange }: { view: SoLinesView; onCha
 
 interface AreaColumn<T> { key: string; label: string; align?: "left" | "right" | "center"; render?: (row: T) => ReactNode }
 
-/** The lines under area headings, a subtotal under each area. `columns` are the "By item" table's columns. */
 export function SoAreaLines<T extends { id: string; total_sen?: number | null }>({
   items, rooms, columns, money,
 }: {

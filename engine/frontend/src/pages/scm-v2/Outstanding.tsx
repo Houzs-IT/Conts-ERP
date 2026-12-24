@@ -1,14 +1,3 @@
-// ----------------------------------------------------------------------------
-// Outstanding — cross-module Outstanding dashboard (PR #45).
-//
-// Commander 2026-05-26: "8 个 module 全部都要能 filter 出来 Outstanding
-// 跟非 Outstanding 的部分. by date".
-//
-// One page with 8 tabs, each shows the outstanding (or completed) rows for
-// that module. Date range filter applies across all tabs. Top stat strip
-// shows counts + value per module from the /outstanding/summary endpoint.
-// ----------------------------------------------------------------------------
-
 import { todayMyt } from '../../vendor/scm/lib/dates';
 import { PO_ESTIMATE_DELIVERY_DATE_LABELS } from '../../vendor/scm/lib/po-line-export-columns';
 import { fmtSen } from '../../vendor/shared/format';
@@ -36,9 +25,6 @@ import { PageHeader } from '../../components/Layout';
 import { DateField } from "../../vendor/scm/components/DateField";
 
 const MODULES: { value: OutstandingModule; label: string; icon: React.ReactNode; route: (row: Record<string, unknown>) => string }[] = [
-  // HOUZS VENDOR — "Open →" deep-links repointed onto Houzs's /scm/* routes
-  // (same /api/scm backend). PO points at the vendored  detail; the other
-  // modules use their native Houzs SCM detail pages.
   { value: 'po',          label: 'PO',          icon: <ScrollText size={14} strokeWidth={1.75} />,    route: (r) => `/scm/purchase-orders/${r.id}` },
   { value: 'grn',         label: 'GRN',         icon: <PackagePlus size={14} strokeWidth={1.75} />,   route: (r) => `/scm/grns/${r.id}` },
   { value: 'pi',          label: 'PI',          icon: <Receipt size={14} strokeWidth={1.75} />,       route: (r) => `/scm/purchase-invoices/${r.id}` },
@@ -48,12 +34,8 @@ const MODULES: { value: OutstandingModule; label: string; icon: React.ReactNode;
   { value: 'si',          label: 'SI',          icon: <FileText size={14} strokeWidth={1.75} />,      route: (r) => `/scm/sales-invoices/${r.id}` },
 ];
 
-// Guarded centi→"RM …" — "—" for an absent/non-finite amount, never "RM NaN".
 const fmtRm = (centi: number | null | undefined): string => fmtSen(centi);
 
-/* The tab bar carries the seven money modules plus one extra: 'po-lines', the
-   line-level PO chasing list. It is NOT an OutstandingModule (no summary money
-   tile, cross-company, its own endpoint), so it rides a wider union here. */
 type OutstandingTab = OutstandingModule | 'po-lines';
 
 export const Outstanding = () => {
@@ -66,9 +48,6 @@ export const Outstanding = () => {
   const [activeModule, setActiveModule] = useState<OutstandingTab>('so');
 
   const summary = useOutstandingSummary({ from, to });
-  // The generic per-module hook only knows the seven money modules; when the
-  // chasing tab is active fall it back to 'po' (cached, cheap) and read the
-  // dedicated cross-company hook below instead.
   const genericModule: OutstandingModule = activeModule === 'po-lines' ? 'po' : activeModule;
   const rowsQ = useOutstanding(genericModule, { mode, from, to });
   const rows = rowsQ.data?.rows ?? [];
@@ -101,7 +80,6 @@ export const Outstanding = () => {
         }
       />
 
-      {/* Summary tiles — count + outstanding value per module, in selected date range */}
       <section style={{
         display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
         gap: 'var(--space-3)', marginTop: 'var(--space-3)',
@@ -112,9 +90,6 @@ export const Outstanding = () => {
           return (
             <button key={m.value} type="button"
               onClick={() => setActiveModule(m.value)}
-              /* Theme C selected-tile (owner 2026-07-25): like the SO page's
-                 active StatCard - white with a petrol border - instead of the
-                 2990 ink-filled block. */
               style={{
                 padding: 'var(--space-3) var(--space-4)',
                 background: 'rgb(var(--eng-surface))',
@@ -152,8 +127,6 @@ export const Outstanding = () => {
           );
         })}
 
-        {/* PO Chasing — line-level, cross-company (HOUZS + 2990). Not a money
-            module, so it carries a line count, not an outstanding value. */}
         <button type="button"
           onClick={() => setActiveModule('po-lines')}
           style={{
@@ -187,8 +160,6 @@ export const Outstanding = () => {
             : `${rows.length} ${activeModule.toUpperCase()} rows (${mode})`}
       </p>
 
-      {/* key= remounts the table per module — columns AND search reset with
-          the tab, so a PI search never filters the SO list. */}
       {isPoLines ? (
         <PoChasingView rows={poLinesRows} isLoading={poLinesQ.isLoading} />
       ) : (
@@ -217,19 +188,12 @@ const FilterChip = ({ label, active, onClick }: { label: string; active: boolean
     }}>{label}</button>
 );
 
-/* ── Batch 2: shared DataTable ───────────────────────────────────────────
-   Per-module column specs ported 1:1. Each module keeps its own tableId
-   (columns differ per module, so a shared layout would corrupt across
-   tabs). Money (centi) + qty columns sort numerically on the raw value via
-   getValue; date columns sort on the raw ISO string. */
 type OutRow = Record<string, unknown>;
 
 type ColSpec = {
   key: string;
   label: string;
   kind?: 'date' | 'money' | 'qty';
-  /** The date reads red once passed while this says the row is still open
-   *  (the Completed / All filters show closed rows too). */
   overdue?: (r: OutRow) => boolean;
 };
 
@@ -289,8 +253,6 @@ const MODULE_COLUMNS: Record<OutstandingModule, ColSpec[]> = {
        this column is what makes the smaller Outstanding readable instead of
        mysterious. */
     { key: 'so_deposit_applied_sen', label: 'SO deposit', kind: 'money' },
-    /* The customers' credit notes knocked off the invoice (backend si-credit-notes.ts) — netted off the
-       Outstanding by the same handler, shown so the smaller figure reads. */
     { key: 'credit_notes_sen', label: 'Credit notes', kind: 'money' },
     { key: 'outstanding_sen', label: 'Outstanding', kind: 'money' },
     { key: 'status',         label: 'Status' },
@@ -345,24 +307,16 @@ const ModuleTable = ({
     return cols;
   }, [module, config]);
 
-  /* Rows can lack a stable id for some modules — pre-compute a row key that
-     falls back to doc_no then the index (matches the legacy <tr key>). */
   const keyedRows: KeyedRow[] = useMemo(
     () => rows.map((r, i) => ({ ...r, __rk: String(r.id ?? r.doc_no ?? i) })),
     [rows],
   );
 
-  /* Loaded-only search across the module's visible columns — the page
-     filters (DataTable renders box + hint), same fields the old DataGrid's
-     built-in search matched. Component remounts per module (key= above), so
-     the term never leaks across tabs. */
   const [search, setSearch] = useState('');
   const visible = useMemo(() => {
     const term = search.trim().toLowerCase();
     if (!term) return keyedRows;
     const specs = MODULE_COLUMNS[module];
-    /* The SO / DO / SI rows also carry their order's customer reference
-       (stamped server-side), which the search matches without a column. */
     return keyedRows.filter((r) =>
       specs.some((spec) => cellText(spec, r).toLowerCase().includes(term))
       || soRefOfStamp(r as SoRefStamp).toLowerCase().includes(term),
@@ -388,13 +342,6 @@ const ModuleTable = ({
   );
 };
 
-/* ── PO Chasing — line-level, cross-company outstanding PO list ───────────────
-   The AutoCount "PO chasing list" shape: one row per outstanding PO line,
-   grouped by supplier, with a Detail (component lines) / By set toggle and an
-   Excel export. Reads the cross-company /outstanding/po-lines (HOUZS + 2990),
-   so it carries a Company column and an optional company filter the money tabs
-   don't have. Rolling sofa components into one "set" row is a heuristic — see
-   po-outstanding-rollup.ts. */
 type ChaseSpec = {
   key: string;
   label: string;
@@ -456,10 +403,6 @@ const PoChasingView = ({ rows, isLoading }: { rows: PoOutstandingLineRow[]; isLo
     { key: 'po_date',    label: 'Doc Date', kind: 'date', get: (r) => String(r.po_date ?? '') },
     { key: 'remaining_qty', label: 'Remaining Qty', align: 'right', kind: 'qty', get: (r) => Number(r.remaining_qty ?? 0) },
     { key: 'delivery_date', label: 'Delivery Date', kind: 'date', overdue: (r) => Number(r.remaining_qty ?? 0) > 0, get: (r) => String(r.delivery_date ?? '') },
-    // AutoCount's three supplier dates (UDF_EDate/2/3), in the positions the
-    // owner kept on 2026-09-12. The server resolves each one (line, else PO
-    // header) through the same rule as the PO line export; the names come from
-    // that rule too (po-line-export-columns.ts).
     ...PO_ESTIMATE_DELIVERY_DATE_LABELS.map((label, i) => {
       const key = `estimate_delivery_date_${i + 1}` as const;
       return { key, label, kind: 'date' as const, get: (r: PoOutstandingLineRow) => String(r[key] ?? '') };

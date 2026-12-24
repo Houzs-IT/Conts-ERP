@@ -1,11 +1,3 @@
-// ----------------------------------------------------------------------------
-// Month-end tab — the stock close's visible half (GL redesign item 4).
-// The close runs itself every night at 00:05 MYT; this screen is the owner's
-// window into it (他的原话: 我有没有办法可以看到你每天检查的成果): the live
-// stock value, every run's outcome — the quiet unchanged ones included — and
-// a manual Run for the impatient path.
-// ----------------------------------------------------------------------------
-
 import { useState } from 'react';
 import { fmtDateTime, fmtSen } from '../../vendor/shared/format';
 import { useStockClose, useRunStockClose, type StockCloseRun } from './accounting-phase1-queries';

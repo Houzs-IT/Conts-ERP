@@ -23,12 +23,8 @@ import {
   useCancelProductionOrder,
 } from "../../vendor/scm/lib/production-order-queries";
 
-/** Under 5 characters the server refuses it too (`reason_required`); the prompt
- *  says so first, so the refusal is never the first thing the buyer sees. */
 export const MIN_PO_CANCEL_REASON = 5;
 
-/** The prompt copy — exported so a screen running its own prompt says the same
- *  thing. The sentence that matters is the second: this DOES cancel it. */
 export const poCancelPrompt = (poNumber: string) => ({
   title: `Cancel Production Order ${poNumber}?`,
   body:
@@ -41,11 +37,6 @@ export const poCancelPrompt = (poNumber: string) => ({
     v.trim().length < MIN_PO_CANCEL_REASON ? "Say why in a few words — this is what the next person reads." : null,
 });
 
-/**
- * `{ cancelPo, isPending }` — `cancelPo(id, poNumber)` asks for the reason,
- * cancels, and reports either way. Resolves true when the Production Order was cancelled.
- * `id` is the Production Order's uuid (its route key), `poNumber` is only ever shown.
- */
 export function usePoCancelAction() {
   const prompt = usePrompt();
   const cancel = useCancelProductionOrder();
@@ -57,9 +48,6 @@ export function usePoCancelAction() {
       void serviceNotify({ title: `Production Order ${poNumber} cancelled`, body: done.warning ?? "It is cancelled." });
       return true;
     } catch (err) {
-      /* A refusal that reaches nobody is worse than a crash (CLAUDE.md). The
-         server's own words carry the reason — a GRN on the Production Order, a drop-ship
-         delivery already shipped, or a reason too short. */
       void serviceNotify({
         title: "Could not cancel this Production Order",
         body: err instanceof Error ? err.message : "Something went wrong with this production order.",

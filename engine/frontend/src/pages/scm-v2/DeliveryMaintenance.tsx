@@ -1,30 +1,3 @@
-// ----------------------------------------------------------------------------
-// Coverage & Fleet — regions, residence rules and the fleet registry, as ONE
-// page instead of three nav destinations.
-//
-// Owner, 2026-08-01: "Regions、Residentials 和 Fleet 其实是一个整体 — 这三个一个".
-// Those three, and ONLY those three. Delivery Zones and Carriers & Rates are
-// their own sidebar rows pointing at their own original pages: 2026-08-02, on
-// seeing all three parts stacked behind one nav row — "我要原本的UI" and
-// "delivery zones和carriers 根本都不需要dropdown啊 就那么少的info". A part that
-// holds one screen is a fold that folds nothing, and wrapping the original page
-// in it only hides the page.
-//
-// The sections fold because THIS page holds three full screens — the shape the
-// owner pointed at (screenshot, 2026-08-02) and the one Sales Order Maintenance
-// uses: chevron sections plus a jump row. Regions opens on arrival so the page
-// shows its content, not a table of contents.
-//
-// EACH SECTION IS THE EXISTING PAGE, EMBEDDED. Every one renders the same
-// component its standalone route renders, passing `embedded` so the page drops
-// its own PageHeader and nothing else changes. There is deliberately no second
-// copy: the old routes still work (deep links, anything bookmarked), and a fix
-// lands in both places at once. Duplicating them is how the two would drift.
-//
-// Route /scm/delivery-maintenance, nav "Maintenance > Coverage & Fleet" under
-// Transportation (Sidebar.tsx). Which sections are open lives in ?open=.
-// ----------------------------------------------------------------------------
-
 import { type ReactElement } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
@@ -57,12 +30,8 @@ const SECTIONS: Section[] = [
 const ALL_KEYS = SECTIONS.map((s) => s.key);
 
 export const DeliveryMaintenance = () => {
-  /* Regions open by default: landing on three closed chevrons is the "table of
-     contents instead of the page" the owner rejected. */
   const { isOpen, toggle, setAll, ensureOpen } = useOpenSections(['regions']);
 
-  /* Open a key that may be closed, THEN scroll to it. Scrolling first lands on
-     a collapsed header and reads as a link that did nothing. */
   const reveal = (key: string) => {
     ensureOpen(key);
     requestAnimationFrame(() => {
@@ -89,8 +58,6 @@ export const DeliveryMaintenance = () => {
         }
       />
 
-      {/* Jump row, the shape Sales Order Maintenance uses. Each entry OPENS its
-          section before scrolling, so it works from a fully collapsed page. */}
       <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border bg-surface p-1.5">
         {SECTIONS.map((s) => (
           <button

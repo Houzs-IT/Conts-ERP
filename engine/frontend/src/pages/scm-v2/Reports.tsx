@@ -1,38 +1,3 @@
-// ----------------------------------------------------------------------------
-// Reports — the standard P&L and Balance Sheet (GL redesign item 6).
-// Standard layout first, numbers over beauty: the owner iterates the 样板 with
-// us later (his call), so both tabs stay plain sections + rows + bold totals.
-// One source: /accounting/reports/* over v_gl_entries — these can never argue
-// with the Journal / GL / TB tabs beside them.
-//
-// SIGNS (owner 2026-09-14, docs/bugs/0910: expense 可以不用（）吗？因为本身就是费用
-// 除非他当月是 ct 大过 debit 才（）): every figure is the positive amount it is —
-// an expense is a cost, not a negative — and only a line whose credits beat
-// its debits in the period (a reversal, a closing-stock credit) prints in
-// parentheses; a loss is a negative net and reads the same way. The four
-// Finance reports share this rule through fmtSenPlain — 1,234.56, no RM, as the
-// Cash Flow reads (owner 2026-09-19: P&L 的 RM 前缀拿掉，和 cash flow 一样).
-//
-// LAYOUT (owner 2026-09-14, docs/bugs/0911: 我想要有 level，父子 account 分层 …
-// 我要能自己调动排版 … P&L 那边不是每个 expense 都有 percentage): the P&L draws each
-// block on the report's layout — the server lays the period's figures on the
-// owner's tree of categories (one tree, shared by every company, ticked per
-// company) — with a subtotal on every category, % of sales on every row, and
-// L1..Ln buttons to open the tree to a depth. The Layout button opens the
-// editor (ReportLayoutEditor) for whoever may read the statements. The
-// Balance Sheet draws the same way on its own tree (docs/bugs/0912), every
-// line's % of TOTAL ASSETS, both sides (owner: balance sheet 也需要).
-//
-// BY MONTH (docs/bugs/0916, owner: 能看每个月的): the By month button swaps
-// the single period for MonthlyReport — the same endpoint asked once per
-// column, 累计 leftmost then newest → oldest, a % toggle; the balance sheet's
-// columns are month-end balances and it has no cumulative column.
-//
-// EXPORTS (owner 2026-09-19: 我这页显示什么就要 export 什么 … finance 这里的 report
-// 都是要这样): Excel and PDF carry the statement AS SHOWN — the lines at the
-// level chosen, the same shades — through the shared report sheet.
-// ----------------------------------------------------------------------------
-
 import { useState } from 'react';
 import { fiscalYearStart, useLedgerSettings } from '../../conts/ledgerSettings';
 import { DepartmentSelect, departmentLabel, type Department } from '../../conts/department';
@@ -54,7 +19,6 @@ import { statementTable, type ReportSheet } from '../../vendor/scm/lib/report-sh
 import { downloadReportXlsx } from '../../vendor/scm/lib/report-sheet-xlsx';
 import { generateReportPdf } from '../../vendor/scm/lib/report-sheet-pdf';
 
-/** The Excel and PDF buttons a statement wears while one period is shown. */
 const ExportButtons = ({ sheet, fileBase }: { sheet: () => ReportSheet | null; fileBase: string }) => (
   <>
     <span style={{ flex: 1 }} />
@@ -81,8 +45,6 @@ type Line = { code: string; name: string; amountSen: number };
 const myt = (): string => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
 const monthStart = (): string => `${myt().slice(0, 7)}-01`;
 
-/** 点开看明细其实就是看 general ledger (owner 2026-09-14): a figure opens the
-    General Ledger on the node's accounts for the period (docs/bugs/0924). */
 const useOpenLedger = (from: () => string, to: () => string, department: () => Department | '' = () => '') => {
   const navigate = useNavigate();
   return (node: LaidNode) => {
@@ -91,33 +53,25 @@ const useOpenLedger = (from: () => string, to: () => string, department: () => D
   };
 };
 
-/* ── P&L ──────────────────────────────────────────────────────────────────── */
 type PnlLayout = {
   stored: boolean;
-  /** Sales of the period — what every % is of; null when nothing sold. */
   baseSen: number | null;
   tradingIncome: LaidNode[]; costOfSales: LaidNode[]; otherIncome: LaidNode[]; expenses: LaidNode[]; taxation: LaidNode[];
 };
 type PnlResponse = {
   tradingIncome: Line[]; costOfSales: Line[]; otherIncome: Line[]; expenses: Line[];
-  /** TAXATION section rows — a profit-before-tax line appears when any posted. */
   taxation?: Line[];
-  /** The closing stock is the stock engine's as of the last day (2026-09-21); provisional until the month-end close books it. */
   stock?: { closingProvisional: boolean; asOf: string };
-  /** The same figures on the report's layout. */
   layout: PnlLayout;
   totals: {
     tradingIncomeSen: number; costOfSalesSen: number; grossProfitSen: number; otherIncomeSen: number; expensesSen: number;
     profitBeforeTaxSen?: number; taxationSen?: number; netProfitSen: number;
   };
 };
-/* Conts: one department's P&L when one is chosen (finance phase 1, spec 3.5); none is the whole company. */
-/* And one of its sub-departments (SOP 1.1; chew 4 Nov 2026): the server takes the department from it. */
 const fetchPnl = (from: string, to: string, department: Department | '' = '', subDepartment = '') =>
   authedFetch<PnlResponse>(`/accounting/reports/pnl?from=${from}&to=${to}${department ? `&department=${department}` : ''}${subDepartment ? `&subDepartment=${encodeURIComponent(subDepartment)}` : ''}`);
 
 export const PnLTab = () => {
-  /* This fiscal year to date by default (spec 3.7); the year-end month comes from the ledger settings. */
   const ledger = useLedgerSettings();
   const fyEnd = ledger.data?.fiscalYearEndMonth ?? 8;
   const [fromPicked, setFrom] = useState<string | null>(null);
@@ -130,7 +84,6 @@ export const PnLTab = () => {
   const [subDepartment, setSubDepartment] = useState('');
   const subs = (useSubDepartments().data?.subDepartments ?? []).filter((s) => s.department === department);
   const subName = subs.find((s) => s.id === subDepartment)?.name ?? '';
-  /* Another department clears the sub-department. */
   const setDepartment = (d: Department | '') => { setDepartmentState(d); setSubDepartment(''); };
   const { can } = useAuth();
   const canArrange = can('scm.payment_voucher.post');
@@ -147,7 +100,6 @@ export const PnLTab = () => {
   const lay = q.data?.layout;
   const depth = lay ? Math.max(laidDepth(lay.tradingIncome), laidDepth(lay.costOfSales), laidDepth(lay.otherIncome), laidDepth(lay.expenses), laidDepth(lay.taxation)) : 0;
   const base = lay ? lay.baseSen : null;
-  /* Excel and PDF carry the statement as shown — the lines at this level (owner 2026-09-19). */
   const period = `${fmtDate(from)} – ${fmtDate(to)}`;
   const sheet = (): ReportSheet | null => (q.data && lay ? {
     title: 'P&L',
@@ -206,9 +158,6 @@ export const PnLTab = () => {
               <LaidTotalRow label="GROSS PROFIT" amountSen={q.data.totals.grossProfitSen} baseSen={base} />
               <LaidBlock title="Other income" nodes={lay.otherIncome} level={level} totalLabel="Total other income" totalSen={q.data.totals.otherIncomeSen} baseSen={base} onPick={openLedger} tree={tree} drill={drill} />
               <LaidBlock title="Expenses" nodes={lay.expenses} level={level} totalLabel="Total expenses" totalSen={q.data.totals.expensesSen} baseSen={base} onPick={openLedger} tree={tree} drill={drill} />
-              {/* The TAXATION section (AutoCount's own line) only when
-                  something posted there — the layout stays as the owner
-                  left it otherwise (版式先这样). */}
               {(q.data.taxation?.length ?? 0) > 0 && (
                 <>
                   <LaidTotalRow label="PROFIT BEFORE TAX" amountSen={q.data.totals.profitBeforeTaxSen ?? q.data.totals.netProfitSen} baseSen={base} />
@@ -224,22 +173,17 @@ export const PnLTab = () => {
   );
 };
 
-/* ── Balance sheet ────────────────────────────────────────────────────────── */
 type BsLayout = {
   stored: boolean;
-  /** Total assets — what every % is of, both sides; null when there are none. */
   baseSen: number | null;
   assets: LaidNode[]; liabilities: LaidNode[]; equity: LaidNode[];
 };
 type BsResponse = {
   assets: Line[]; liabilities: Line[]; equity: Line[];
-  /** The same figures on the report's layout. */
   layout: BsLayout;
-  /** earningsSen = retainedEarningsSen (before this fiscal year) + currentYearEarningsSen (spec 3.7). */
   totals: { assetsSen: number; liabilitiesSen: number; equitySen: number; earningsSen: number; retainedEarningsSen?: number; currentYearEarningsSen?: number; checkSen: number };
 };
 const fetchBalanceSheet = (asOf: string) => authedFetch<BsResponse>(`/accounting/reports/balance-sheet?asOf=${asOf}`);
-/** A month's column is the balance as at that month's END. */
 const fetchBsColumn = (col: MonthColumn) => fetchBalanceSheet(col.to);
 
 export const BalanceSheetTab = () => {
@@ -262,7 +206,6 @@ export const BalanceSheetTab = () => {
   const lay = q.data?.layout;
   const depth = lay ? Math.max(laidDepth(lay.assets), laidDepth(lay.liabilities), laidDepth(lay.equity)) : 0;
   const base = lay ? lay.baseSen : null;
-  /* Excel and PDF carry the statement as shown — the lines at this level (owner 2026-09-19). */
   const sheet = (): ReportSheet | null => (q.data && lay ? {
     title: 'Balance Sheet',
     subtitle: `As at ${fmtDate(asOf)} · % of total assets · ${lay.stored ? 'on the saved layout' : "on the chart's own tree"}${level === 'all' ? '' : ` · level ${level}`}`,
@@ -303,7 +246,6 @@ export const BalanceSheetTab = () => {
               <LaidBlock title="Assets" nodes={lay.assets} level={level} totalLabel="Total assets" totalSen={q.data.totals.assetsSen} baseSen={base} onPick={openLedger} tree={tree} drill={drill} />
               <LaidBlock title="Liabilities" nodes={lay.liabilities} level={level} totalLabel="Total liabilities" totalSen={q.data.totals.liabilitiesSen} baseSen={base} onPick={openLedger} tree={tree} drill={drill} />
               <LaidBlock title="Equity" nodes={lay.equity} level={level} totalLabel="Total equity" totalSen={q.data.totals.equitySen} baseSen={base} onPick={openLedger} tree={tree} drill={drill} />
-              {/* Earnings split at the fiscal year (spec 3.7): what earlier years kept, and this year's profit. */}
               {[
                 ['Retained earnings', q.data.totals.retainedEarningsSen ?? 0],
                 ['Profit this year', q.data.totals.currentYearEarningsSen ?? q.data.totals.earningsSen],

@@ -22,8 +22,6 @@
 import type { AuditLabelDictionary } from '../../components/audit/audit-labels';
 import { ADDRESS_LINE_1_LABEL, ADDRESS_LINE_2_LABEL } from '../../lib/addressLineCopy';
 
-/* Shared by all four: every document line carries the same commercial columns,
-   and spelling them out four times is how two of them end up disagreeing. */
 const LINE_FIELDS: Record<string, string> = {
   qty: 'Quantity', unitPriceSen: 'Unit price', discountSen: 'Discount',
   unitCostSen: 'Unit cost', lineTotalSen: 'Line total',
@@ -40,8 +38,6 @@ const LINE_MONEY = [
   'taxSen', 'lineCostSen', 'lineMarginSen',
 ];
 
-/* The customer-address block the delivery order and the sales invoice both
-   inherit from the sales order. */
 const CUSTOMER_FIELDS: Record<string, string> = {
   debtorCode: 'Customer code', debtorName: 'Customer', agent: 'Agent',
   salesLocation: 'Sales location', ref: 'Ref No.', poDocNo: 'Customer PO no',
@@ -58,11 +54,6 @@ const CUSTOMER_FIELDS: Record<string, string> = {
   emergencyContactRelationship: 'Emergency contact relationship',
 };
 
-/* ── Purchase Order — routes/mfg-purchase-orders.ts ───────────────────────── */
-
-/* SEND is the verb no other document here uses: it records that the PO was
-   EMAILED to its supplier, which is the one event in this log that leaves the
-   building. */
 const PO_ACTIONS: Record<string, string> = {
   CREATE:  'Created purchase order',
   UPDATE:  'Updated',
@@ -100,8 +91,6 @@ export const PRODUCTION_ORDER_AUDIT_LABELS: AuditLabelDictionary = {
   moneyFields: new Set([...LINE_MONEY, 'totalSen']),
 };
 
-/* ── Purchase Invoice — routes/purchase-invoices.ts ───────────────────────── */
-
 const PI_ACTIONS: Record<string, string> = {
   CREATE:  'Created purchase invoice',
   UPDATE:  'Updated',
@@ -118,9 +107,6 @@ const PI_FIELDS: Record<string, string> = {
   invoiceDate: 'Invoice date', dueDate: 'Due date',
   currency: 'Currency', exchangeRate: 'Exchange rate', notes: 'Remark',
   totalSen: 'Total', lineCount: 'Lines',
-  /* Written by the POST path, which records whether the AP/GL leg succeeded
-     separately from the status change — a post can move the invoice and still
-     fail to reach the ledger. */
   apPosted: 'Posted to AP ledger', reversalOk: 'AP reversal succeeded',
 };
 
@@ -129,8 +115,6 @@ export const PURCHASE_INVOICE_AUDIT_LABELS: AuditLabelDictionary = {
   fields: PI_FIELDS,
   moneyFields: new Set([...LINE_MONEY, 'totalSen']),
 };
-
-/* ── Sales Invoice — routes/sales-invoices.ts ─────────────────────────────── */
 
 const SI_ACTIONS: Record<string, string> = {
   CREATE:  'Created invoice',
@@ -155,17 +139,6 @@ export const SALES_INVOICE_AUDIT_LABELS: AuditLabelDictionary = {
   moneyFields: new Set([...LINE_MONEY, 'totalSen', 'paidSen', 'balanceSen']),
 };
 
-/* ── Delivery Order — routes/delivery-orders-mfg.ts ───────────────────────── */
-
-/* The DO keeps its own vocabulary — the owner's 2026-09-12 exception to the
-   SUBMITTED rename — so POST is labelled in the delivery order's words rather
-   than the shared ones.
-
-   THE WORD FOR THE STORED VALUE `DISPATCHED` IS "Loaded". The goods going ON
-   the lorry is not the lorry leaving; departure is the driver's next scan
-   (IN_TRANSIT). Settled 2026-08-26 and pinned tree-wide by
-   doDispatchedReadsLoaded.test.ts, which caught this dictionary's first draft
-   calling it "Dispatched". */
 const DO_ACTIONS: Record<string, string> = {
   CREATE:  'Created delivery order',
   UPDATE:  'Updated',

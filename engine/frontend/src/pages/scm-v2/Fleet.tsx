@@ -1,30 +1,3 @@
-// ----------------------------------------------------------------------------
-// Fleet — consolidated "Driver & Helper" portal. ONE page that merges the three
-// TMS fleet masters (Drivers · Helpers · Lorries) into a single place: three
-// stacked sections, each a header (title + count + "New …" button) over the
-// master's DataGrid and its own create drawer. The Lorry Capacity dashboard
-// stays a separate page.
-//
-// Each section is a small, self-contained component that REUSES the existing
-// query hooks (useDrivers/useHelpers/useLorries + create/update) and the exact
-// columns, In-house/Outsource handling, and Fleet filter from 2990 — nothing
-// about the CRUD or behaviour changed, only the layout (h1 → h2 section
-// headers) and the co-location on one page.
-//
-// The `x.camelCase ?? x.snake_case` reads below are DEAD on their camel half,
-// and the comment that used to sit here ("the pg driver camelCases result
-// cols") was false for Houzs — it is Hookka's rule, copied in with the 2990
-// port. Two independent reasons it cannot be true here: (1) Houzs deliberately
-// does NOT install the camelCase transform (backend/src/db/pg.ts:5-10 — "fix
-// the route, do not flip a global transform"; docs/UPGRADE-PLAN.md:105 lists
-// the map as Hookka-specific, do-not-copy); (2) these rows never touch the pg
-// driver anyway — they arrive over /api/scm/* from PostgREST, which returns the
-// snake_case column names named in each route's COLS (backend/src/scm/routes/
-// lorries.ts:20, drivers.ts:24, helpers.ts). The snake half is the ONLY half
-// that ever resolves. Left in place because `?? ` costs nothing and every
-// sibling SCM surface still carries the same shape; do not "restore" the claim.
-// ----------------------------------------------------------------------------
-
 import { rmFromText } from "../../lib/money";
 import { useCallback, useMemo, useState } from 'react';
 import { Plus, X } from 'lucide-react';
@@ -66,7 +39,6 @@ import { warehouseLabel } from '../../vendor/scm/lib/warehouse-label';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
-/** Snake-case reads with a dead camel fallback — see the header note. */
 const isInternalOf = (l: LorryRow) => (l.isInternal ?? l.is_internal) !== false;
 const warehouseIdOf = (l: LorryRow) => l.warehouseId ?? l.warehouse_id ?? null;
 const capM3Of = (l: LorryRow) => l.capacityM3 ?? l.capacity_m3 ?? null;
@@ -77,10 +49,6 @@ const fmtNum = (v: number | string | null): string => {
   const n = Number(v);
   return Number.isFinite(n) ? String(n) : '—';
 };
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Page — three stacked sections.
-// ─────────────────────────────────────────────────────────────────────────────
 
 export const Fleet = ({ embedded = false }: { embedded?: boolean } = {}) => {
   return (
@@ -100,10 +68,6 @@ export const Fleet = ({ embedded = false }: { embedded?: boolean } = {}) => {
   );
 };
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Drivers section (logic from the former Drivers.tsx).
-// ─────────────────────────────────────────────────────────────────────────────
-
 const DriversSection = () => {
   const [includeInactive, setIncludeInactive] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -111,11 +75,6 @@ const DriversSection = () => {
   const update = useUpdateDriver();
   const notify = useNotify();
 
-  /* This toggle used to fire and forget. When the server started refusing to
-     mark a 3PL's driver in-house (409 linked_to_carrier — the row would
-     otherwise carry in_house=true beside a live threepl_company_id), an
-     unhandled rejection meant the tick simply sprang back with no explanation.
-     Say why. */
   const updateMutate = useCallback<typeof update.mutate>((vars, opts) => {
     update.mutate(vars, {
       ...opts,
@@ -133,10 +92,6 @@ const DriversSection = () => {
     });
   }, [update, notify]);
 
-  /* Shared DataGrid columns — sort / per-column filter / column show-hide /
-     reorder / pin / persisted layout. The Active toggle stays an inline
-     checkbox; stopPropagation so it never reads as a row click. IC Number ships
-     default-hidden (low-value) — re-enable via the Columns popover. */
   const columns = useMemo<GridColumn<DriverRow>[]>(() => [
     {
       key: 'code',
@@ -174,15 +129,6 @@ const DriversSection = () => {
       accessor: (d) => d.vehicle ?? '—',
     },
     {
-      // EDITABLE, not a label. The retired /scm/drivers page (Drivers.tsx) grew
-      // an inline In-house/Outsource checkbox on 2026-07-01 (1521453) — three
-      // days AFTER this merged page was ported (2d57c45, 2026-06-28) — and the
-      // commit touched only that file, so this column stayed a read-only <span>
-      // and was the ONE thing the old page could do that Fleet could not. Ported
-      // here BEFORE unmounting it; the backend already accepted the write
-      // (scm/routes/drivers.ts:91 maps body.inHouse → in_house). Kept under the
-      // 'fleet' key so an existing dg-drivers saved layout still resolves it.
-      // stopPropagation so the toggle never reads as a row click.
       key: 'fleet',
       label: 'Fleet',
       width: 130,
@@ -314,10 +260,6 @@ const CreateDriverDrawer = ({ onClose }: { onClose: () => void }) => {
     </>
   );
 };
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Helpers section (logic from the former Helpers.tsx).
-// ─────────────────────────────────────────────────────────────────────────────
 
 const HelpersSection = () => {
   const [includeInactive, setIncludeInactive] = useState(false);
@@ -479,34 +421,22 @@ const CreateHelperDrawer = ({ onClose }: { onClose: () => void }) => {
   );
 };
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Lorries section (logic from the former Lorries.tsx — incl. the Fleet filter).
-// ─────────────────────────────────────────────────────────────────────────────
-
 const LorriesSection = () => {
   const [includeInactive, setIncludeInactive] = useState(false);
   const [fleet, setFleet] = useState<FleetFilter>('all');
   const [creating, setCreating] = useState(false);
-  /* The open lorry is held by ID, not by the row object: the row object is a
-     snapshot from the list query, so holding it would leave the detail showing
-     stale compliance dates after a save until the drawer was reopened. */
   const [openId, setOpenId] = useState<string | null>(null);
   const lorries = useLorries({ includeInactive, fleet });
   const warehouses = useWarehouses();
   const update = useUpdateLorry();
   const updateMutate = update.mutate;
 
-  /* Map warehouse id → code/name for the column display. */
   const whName = useMemo(() => {
     const m = new Map<string, string>();
     for (const w of warehouses.data ?? []) m.set(w.id, warehouseLabel(w) ?? "");
     return m;
   }, [warehouses.data]);
 
-  /* Re-resolved from the live list each render, so an edit in the detail is
-     reflected as soon as the lorries query is invalidated. Undefined once the
-     row leaves the filtered set (e.g. toggled inactive while open) — the drawer
-     then unmounts rather than showing a row that is no longer in the list. */
   const openLorry = useMemo(
     () => (openId ? (lorries.data ?? []).find((l) => l.id === openId) : undefined),
     [openId, lorries.data],
@@ -729,10 +659,6 @@ const CreateLorryDrawer = ({ onClose }: { onClose: () => void }) => {
     </>
   );
 };
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Shared text field (identical across all three drawers).
-// ─────────────────────────────────────────────────────────────────────────────
 
 const Field = ({
   label, value, onChange, placeholder,

@@ -1,5 +1,3 @@
-/* Photos of one SKU inside its drawer. Works and Service SKUs do not use
-   photos; for the other groups a photo is optional (owner, 20 Oct 2026). */
 import { PhotoGallery } from '../../../components/scm-v2/PhotoGallery';
 import { isCatalogGroup, categoryGroupOf } from '../../../vendor/shared/renovation-catalog';
 

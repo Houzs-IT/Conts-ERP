@@ -1,6 +1,3 @@
-/* Brands on Sales Order Maintenance (owner, 5 Nov 2026): the same brands and logo upload as Project Maintenance, here
-   because a sales order picks its brand. Logos print on that brand's documents. */
-
 import { useQuery } from "../../hooks/useQuery";
 import { api } from "../../api/client";
 import { BrandLogoCell, type BrandRow } from "../ProjectMaintenance";

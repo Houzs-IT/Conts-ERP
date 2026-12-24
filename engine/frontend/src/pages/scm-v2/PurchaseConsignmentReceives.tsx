@@ -1,21 +1,3 @@
-// ----------------------------------------------------------------------------
-// PurchaseConsignmentReceives — Purchase Consignment Receive list, cloned from
-// the polished Goods Received list (GoodsReceivedList.tsx). Same DataGrid UX:
-//   • double-click a row → open the detail page
-//   • right-click → context menu (View · Edit · Cancel)
-//   • click a row → drill-down with full line items
-//
-// Reuses the shared DataGrid + fmtDateOrDash + buildVariantSummary UNCHANGED;
-// only the queries are repointed at `/purchase-consignment-receives`
-// (pc-receive hooks) and navigation points at /purchase-consignment-receive.
-//
-// Dropped from the GRN clone (per scope): the From-PO header button + the
-// right-click transfer-to-Purchase-Invoice / Purchase-Return actions (consignment receiving doesn't feed
-// real purchase-invoice / purchase-return flows — the parallel Purchase
-// Consignment Return flow handles returns). The Transfer-From (PO) column is
-// relabelled to the source Purchase Consignment Order.
-// ----------------------------------------------------------------------------
-
 import { useMemo } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Plus } from 'lucide-react';
@@ -39,7 +21,6 @@ import { cancelledDocNoClass, cancelledRowClass } from '../../lib/scm';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
-// Colours + labels come from the canonical lib/status-pill map via <StatusPill>.
 const STATUS_CHIPS = ['all', 'POSTED', 'CLOSED', 'CANCELLED'] as const;
 
 const fmtMoney = (centi: number, currency = 'MYR'): string =>
@@ -65,13 +46,10 @@ const buildColumns = (): GridColumn<GrnRow>[] => [
     key: 'receive_number', label: 'Receive No.', width: 150, sortable: true,
     accessor: (g) => <span style={{ fontWeight: 700, color: 'var(--c-orange)', fontVariantNumeric: 'tabular-nums' }} className={cancelledDocNoClass(g.status)}>{g.receive_number}</span>,
     searchValue: (g) => g.receive_number,
-    /* Accessor is JSX → export the raw doc-no string or the cell exports blank. */
     exportValue: (g) => g.receive_number,
     sortFn: (a, b) => a.receive_number.localeCompare(b.receive_number),
   },
   {
-    // Owner 2026-07-24: supplier NAME and CODE are separate columns on every
-    // procurement table — code is no longer buried as the name's fallback.
     key: 'supplier', label: 'Supplier', width: 220, sortable: true, groupable: true,
     accessor: (g) => g.supplier?.name ?? '—',
     searchValue: (g) => g.supplier?.name ?? '',
@@ -92,7 +70,6 @@ const buildColumns = (): GridColumn<GrnRow>[] => [
     key: 'pc_number', label: transferFromColumnLabel('pco'), width: 160, sortable: true, groupable: true,
     accessor: (g) => <span style={{ fontWeight: 700, color: 'var(--c-orange)', fontVariantNumeric: 'tabular-nums' }}>{g.purchase_consignment_order?.pc_number ?? '—'}</span>,
     searchValue: (g) => g.purchase_consignment_order?.pc_number ?? '',
-    /* Accessor is JSX → export the source order doc-no string. */
     exportValue: (g) => g.purchase_consignment_order?.pc_number ?? '',
     groupValue: (g) => g.purchase_consignment_order?.pc_number ?? '(none)',
   },
@@ -116,7 +93,6 @@ const buildColumns = (): GridColumn<GrnRow>[] => [
       </span>
     ),
     searchValue: (g) => fmtMoney(Number(g.total_sen ?? 0), g.currency),
-    /* Accessor is JSX → export the NUMBER in ringgit so Excel can SUM it. */
     exportValue: (g) => Number(g.total_sen ?? 0) / 100,
     exportFormat: 'money',
     sortFn: (a, b) => Number(a.total_sen ?? 0) - Number(b.total_sen ?? 0),
@@ -125,14 +101,12 @@ const buildColumns = (): GridColumn<GrnRow>[] => [
     key: 'status', label: 'Status', width: 130, sortable: true, groupable: true,
     accessor: (g) => <StatusPill docType="grn" status={g.status} />,
     searchValue: (g) => statusLabel('grn', g.status),
-    /* Accessor is JSX → export the human status label, not blank. */
     exportValue: (g) => statusLabel('grn', g.status),
     groupValue: (g) => statusLabel('grn', g.status),
     sortFn: (a, b) => a.status.localeCompare(b.status),
   },
 ];
 
-/* ── Drill-down — per-line breakdown for one receive ── */
 type GrnItem = Record<string, unknown> & {
   id: string;
   item_code?: string | null;
@@ -314,7 +288,6 @@ export const PurchaseConsignmentReceives = () => {
         </div>
       )}
 
-      {/* The SO strip's own FilterPills slab (owner 2026-07-26). */}
       <FilterPills
         options={STATUS_CHIPS.map((s) => ({ value: s as string, label: s === 'all' ? 'All' : statusLabel('grn', s) }))}
         value={statusChip}

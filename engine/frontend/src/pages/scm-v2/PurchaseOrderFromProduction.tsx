@@ -1,12 +1,3 @@
-// ----------------------------------------------------------------------------
-// PurchaseOrderFromProduction: Purchase Orders > Transfer from Production Order (owner, 23 Nov 2026: "订原材料").
-// The raw materials of open production orders still to be bought, laid out like PurchaseOrderFromSo: tick lines,
-// optionally edit the pick qty (capped at what is still to order), then review them in the New Purchase Order form and
-// Save there (owner, 23 Nov 2026). One supplier per PO, as on Pick Sales Orders; the saved lines keep their material.
-//
-// Routing: /scm/purchase-orders/from-production.
-// ----------------------------------------------------------------------------
-
 import { useMemo, useState, type CSSProperties } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Save, X, CheckSquare, Square, Filter } from 'lucide-react';
@@ -32,7 +23,6 @@ const FILTER_INPUT: CSSProperties = {
   color: 'var(--c-ink)',
 };
 
-/* The server orders whole units (a PO line counts whole units), so the pick is capped at the rounded-up balance. */
 const capOf = (r: MaterialToOrder): number => Math.ceil(r.qtyToOrder);
 const projectOf = (r: MaterialToOrder): string => [r.projectCode, r.projectName].filter(Boolean).join(' · ');
 const supplierOf = (r: MaterialToOrder): string => r.mainSupplierCode ? `${r.mainSupplierCode}${r.mainSupplierName ? ` · ${r.mainSupplierName}` : ''}` : '';
@@ -72,7 +62,6 @@ export const PurchaseOrderFromProduction = () => {
     if (isRowLocked(r)) return;
     setPicks((s) => ({ ...s, [r.materialId]: { picked: qty > 0, qty } }));
   };
-  /* Ticks what the grid shows, on one supplier: the first bound supplier met, or the one already locked. */
   const selectAll = () => setPicks((s) => {
     const next = { ...s };
     const ids = new Set(Object.entries(next).flatMap(([id, v]) => (v?.picked ? [id] : [])));
@@ -181,8 +170,6 @@ export const PurchaseOrderFromProduction = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- accessors read only the pick state already in deps
   ], [picks, lockedSupplier]);
 
-  /* Review first (owner, 23 Nov 2026): the picks go to the New Purchase Order form, where supplier, price and dates can
-     change before Save, the same hand-over Pick Sales Orders makes. */
   const onSave = () => {
     if (pickedCount === 0) { setDialog({ title: 'Nothing picked', body: 'Tick at least one material first.' }); return; }
     const out: ProductionPick[] = picked.map(([id, v]) => ({ ...rowById.get(id)!, _pickQty: v.qty }));

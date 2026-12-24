@@ -1,9 +1,3 @@
-/* The Payment listing (ported from Houzs). Pinned: it opens on what is not posted yet (Prepared and Checked) dated up
-   to today; the stages are asked of the server, the payee and the account paid from narrow what came back; the
-   summary totals the ringgit (a voucher in another currency at its rate, its own amount shown under it); no stage asks
-   nothing; Print prints the rows on screen and says what it was cut to. The server's side is pinned in
-   backend/tests/paymentListing.test.ts. */
-
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, test, vi } from 'vitest';
@@ -56,7 +50,6 @@ describe('the Payment listing', () => {
       expect(within(row).getByText(cell)).toBeTruthy();
     }
     expect(within(screen.getByText('COB-2611-001').closest('tr')!).getByText('Rental, Company')).toBeTruthy();
-    /* RMB 1,000 at 0.65 leaves the bank as RM 650; its own amount stands under it. */
     const foreign = screen.getByText('COB-2611-002').closest('tr')!;
     expect(within(foreign).getByText('650.00')).toBeTruthy();
     expect(within(foreign).getByText(/RMB/)).toBeTruthy();

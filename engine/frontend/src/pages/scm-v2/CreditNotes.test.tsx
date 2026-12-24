@@ -1,12 +1,3 @@
-/* The Credit & Debit Notes page (docs/bugs/0827): the list with kind and
-   status filters; New note raises a draft with the customer's sales order or
-   name (a supplier for an SCN) and lines whose account may stay blank; a
-   note opens to its lines and posts or cancels; Print in the detail prints
-   the one note and ticked rows print as one document in list order
-   (docs/bugs/0834). A CN / SCN's detail carries its knock-off table: ticking
-   an invoice and saving sends the targets. The server half is
-   backend/tests/creditNotes.test.ts and creditNoteKnockOff.test.ts. */
-
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { ConfirmProvider } from '../../vendor/scm/components/ConfirmDialog';
@@ -41,7 +32,7 @@ const KNOCK_OFF = {
   totalSen: 50000, takenSen: 0, leftSen: 50000, posted: true,
 };
 
-vi.mock('../../components/doc-attachments/DocAttachments', () => ({ DocAttachments: () => null, LineFilesButton: () => null })); // has its own tests and API check
+vi.mock('../../components/doc-attachments/DocAttachments', () => ({ DocAttachments: () => null, LineFilesButton: () => null }));
 vi.mock('../../vendor/scm/lib/credit-note-pdf', () => ({ generateCreditNotePdf: pdfSingle, generateCreditNotesPdf: pdfBatch }));
 vi.mock('../../vendor/scm/lib/authed-fetch', async (importOriginal) => ({
   ...(await importOriginal() as object),
@@ -141,7 +132,6 @@ describe('the Credit & Debit Notes page', () => {
     expect((pdfSingle.mock.calls[0]?.[2] as (code: string) => string | null)('510-0000')).toBe('RETURN INWARDS');
     expect(pdfSingle.mock.calls[0]?.[3]).toEqual({ action: 'print' });
 
-    /* Ticked in the other order; printed in LIST order. */
     fireEvent.click(screen.getByLabelText('Tick 2990-SCN-2609-001'));
     fireEvent.click(screen.getByLabelText('Tick 2990-CN-2609-001'));
     expect(screen.getByText('2 ticked')).toBeTruthy();
@@ -153,7 +143,6 @@ describe('the Credit & Debit Notes page', () => {
     expect(pdfBatch.mock.calls[0]?.[2]).toEqual({ action: 'print' });
   });
 
-  /* PR #1126 deferred D19. Fails before the fix: the second Save created a second note. */
   test('a save whose post fails leaves a draft; Save again updates and posts that draft, never a second note', async () => {
     createMutate.mockClear(); updateMutate.mockClear(); postMutate.mockClear();
     postMutate.mockImplementationOnce(async () => { throw new Error('ledger busy'); });
@@ -181,7 +170,6 @@ describe('the Credit & Debit Notes page', () => {
     expect(within(table).getByText('2990-PI-2609-004')).toBeTruthy();
     fireEvent.click(within(table).getByLabelText('Knock off 2990-PI-2609-004'));
     fireEvent.click(within(dialog).getByText('Save knock-off'));
-    /* The credit reaches RM 500 of the RM 800 invoice. */
     expect(setAllocations.mock.calls[0]?.[0]).toEqual({ noteId: 'n2', targets: [{ kind: 'PI', id: 'pi-1', amountSen: 50000 }] });
   });
 });

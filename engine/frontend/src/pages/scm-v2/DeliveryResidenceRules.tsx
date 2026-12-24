@@ -1,22 +1,3 @@
-// ----------------------------------------------------------------------------
-// Delivery Residence Rules — owner-maintained CONFIG for the TMS scheduler's
-// per-residence delivery rules (migration 0196 / route
-// delivery-residence-rules.ts). One master editor: each residence / building
-// type (Condo / Landed / Apartment / Office / Shop / Other — the SO's
-// building_type values) with its service duration (shown in HOURS, stored as
-// minutes), optional no-delivery time windows, and the lift-booking /
-// registration access flags.
-//
-// The exact numbers are the OWNER's to set; the migration seeds sensible
-// defaults (~1.5h / 90 min for most, 1h / 60 min for Landed) and this page is
-// how the owner adjusts them later. The Phase 3 scheduler reads this table; it
-// is NOT wired to any scheduler here.
-//
-// Mirrors the Delivery Regions master pattern (DeliveryPlanningRegions.tsx): a
-// PageHeader + count + "New Type", the master's DataGrid with inline edit
-// buffers committed on blur / Enter, and a create drawer.
-// ----------------------------------------------------------------------------
-
 import { useMemo, useState } from 'react';
 import { Plus, X, Trash2, Save } from 'lucide-react';
 import { Button } from '@2990s/design-system';
@@ -38,12 +19,10 @@ import { PageHeader } from '../../components/Layout';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
-// The uncommitted per-row buffer. Duration is held as an HOURS string while
-// editing (what the operator types); it converts to minutes on commit.
 type RowEdit = Partial<{
   buildingType: string;
   durationHours: string;
-  earliestDeliveryTime: string; // "" means cleared → null
+  earliestDeliveryTime: string;
   latestDeliveryTime: string;
   notes: string;
 }>;
@@ -68,8 +47,6 @@ export const DeliveryResidenceRules = ({ embedded = false }: { embedded?: boolea
   const failNotify = (err: unknown) =>
     notify({ title: 'Update failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' });
 
-  // Commit the text/number buffer for a row (building type, duration, windows,
-  // notes). Toggles (flags / active) write immediately elsewhere, not here.
   const commitRow = (row: ResidenceRuleRow) => {
     const buf = edits[row.id];
     if (!buf) return;

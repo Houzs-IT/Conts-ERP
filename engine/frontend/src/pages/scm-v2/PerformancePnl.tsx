@@ -1,19 +1,3 @@
-// ----------------------------------------------------------------------------
-// PerformancePnl — the Performance P&L tab (owner 2026-09-12: 我还要多一份
-// performance P&L，就是 sales 和 COGS 的数额是根据 sales order 的，expense 其他
-// remain，但是 expense 的 operating 要根据 sales 的 16% 来算 … 分成 bedframe,
-// mattress, sofa, dining, accessory, service … 16% 要设计成可调 … 只取代 900-O001，
-// 然后在 performance P&L 要注明 … 放 finance report, CSV, PDF, 每组显示 gross
-// profit 和 %; docs/bugs/0835). The numbers come from
-// GET /accounting/reports/performance, computed live on every read; the rate
-// and the account it stands in for are the company's settings, edited here.
-// Excel and PDF export the tables AS SHOWN — the same lines the screen draws,
-// folded to the same level (owner 2026-09-19: 显示什么就 export 什么). The account part below the groups sits on the report's
-// own layout (docs/bugs/0912): categories with subtotals, L1..Ln buttons,
-// the Layout button for whoever may read the statements; the product-group
-// table above stays as it is.
-// ----------------------------------------------------------------------------
-
 import { Fragment, useState } from 'react';
 import { Download, Printer } from 'lucide-react';
 import { Button } from '@2990s/design-system';
@@ -63,8 +47,6 @@ export const PerformanceTab = () => {
   const { can } = useAuth();
   const canArrange = can('scm.payment_voucher.post');
   const treeDepth = r ? Math.max(laidDepth(r.layout.otherIncome), laidDepth(r.layout.expenses)) : 0;
-  /* By month: one request per column to the same endpoint; the lines are the
-     groups' sales, cost and gross profit, then the summary the screen draws. */
   const fetchColumn = (col: MonthColumn) => authedFetch<PerformanceReport>(performanceReportPath(col.from, col.to));
   const linesOf = (rep: PerformanceReport) => performanceLines(rep, performanceSummaryLines(rep));
 
@@ -133,7 +115,6 @@ export const PerformanceTab = () => {
                   <td style={{ ...td, ...num, color: g.gpSen < 0 ? danger : undefined }}>{fmtPerf(g.gpSen)}</td>
                   <td style={{ ...td, ...num }}>{fmtPerfPct(g.gpPct)}</td>
                 </tr>
-                {/* Memo (SOP 4.2.1): the books follow the invoices; the row above is the work done. */}
                 {g.key === 'renovation' && r.renovation && (
                   <>
                     <tr data-memo="invoiced" style={soft}>
@@ -155,13 +136,6 @@ export const PerformanceTab = () => {
                 <td style={{ ...td, ...num }}>{fmtPerf(r.totals.gpSen)}</td>
                 <td style={{ ...td, ...num }}>{fmtPerfPct(r.totals.gpPct)}</td>
               </tr>
-              {/* The summary sits in the SAME columns as the groups (owner
-                  2026-09-14, docs/bugs/0910: 弄整齐，expense 的 column 和 gp 同一排，
-                  percentage 也是): the amount under Gross profit, its % of sales
-                  under GP %. Expenses print plain; parentheses only for a line
-                  whose credits beat its debits, and for a loss. The account
-                  lines come off the report's tree, indented by depth and
-                  folded by the level chosen above (docs/bugs/0912). */}
               {(() => {
                 const all = performanceSummaryLines(r);
                 return linesVisible(all, level, tree.open).map((l) => {

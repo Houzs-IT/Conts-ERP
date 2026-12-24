@@ -1,11 +1,6 @@
-/* Group and sub-category chips for the renovation SKU Master (spec 2026-10-09
-   section 3). One row of the groups, and, once a group is picked, a row of
-   its sub-categories. Same pill look as the Houzs category chips. */
 import type { CatalogGroup } from '../../../vendor/shared/renovation-catalog';
 import { useRenovationCatalog } from '../../../vendor/scm/lib/renovation-catalog-queries';
 
-/* Phone: one row that scrolls sideways, the cut-off chip at the edge showing there is more,
-   instead of three wrapped rows pushing the list off the first screen. */
 const rowClass = 'flex gap-1.5 max-sm:overflow-x-auto max-sm:[scrollbar-width:none] max-sm:[&::-webkit-scrollbar]:hidden sm:flex-wrap';
 
 const chipClass = (active: boolean, small = false) =>

@@ -1,15 +1,3 @@
-/* The desktop twin of MobileNewSO.savedVenue.test.tsx: a venue already SAVED on
- * an order is what the editor shows (owner 2026-06-23: "never override a manual
- * or loaded pick"). The salesperson-default effect only checked venue_id, and a
- * saved venue usually has none (3,219 of 3,242 live orders on 2026-09-24), so
- * the default could replace it the moment it resolved. Dormant in production
- * only because those default ids (scm.venues) match nothing in useVenues();
- * here they do.
- *
- * Same harness as SalesOrderDetail.frozenLines.test.tsx: the editor MOUNTED on
- * its real route with ?edit=1, plus the venue master and the salesperson list so
- * a default can actually resolve.
- */
 import { cleanup, render } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -65,7 +53,6 @@ const DOC = "2990-SO-2609-014";
 
 const venue = (id: string, name: string) => ({ id, name, address: null, state: null, active: true, created_at: "2026-01-01", origin: "PROJECT", warehouseId: null });
 const VENUES = [venue("V-DEFAULT", "PJ SHOWROOM"), venue("107", "2990s PJ")];
-/* S1 is Scarlett's shape on production: a default venue of her own. */
 const STAFF = [{
   id: "S1", staffCode: "S1", name: "S1", role: "sales", showroomId: null, venueId: "V-DEFAULT", initials: "S1", color: "#000",
   active: true, userId: null, email: null, phone: null,

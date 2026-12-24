@@ -1,18 +1,3 @@
-// The payment-advice screen's render contract. What the advice MEANS is pinned
-// on the server (acc/payout-advice.test.ts, acc/pbb-advice.test.ts); what is
-// proved here is that the screen SAYS it:
-//
-//   • a ready advice says the credit will book itself, and against how many
-//     reports;
-//   • a blocked advice shows the server's ONE sentence verbatim, not a summary
-//     of it;
-//   • every day is on screen with BOTH numbers, so a difference is visible and
-//     not just named;
-//   • the upload sends each PDF as base64 under PBB — nobody is asked which
-//     acquirer, because only Public Bank sends one; several picked at once go
-//     up one by one, in order, each answered on its own line (docs/bugs/0839);
-//   • a refusal is the server's own sentence (§2.14).
-
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, test, vi } from 'vitest';
 import type { Payout } from './settlement-queries';
@@ -23,7 +8,6 @@ const uploadMutateAsync = vi.fn(async (body: { fileName: string }) => {
   return { ok: true, payoutId: 9, status: { netSen: 1189800, readyToReceive: true, blockedBy: null, days: [{}, {}] } };
 });
 
-/* One advice every day of which agrees, one blocked in all three ways. */
 const READY: Payout = {
   id: 1, acquirer_code: 'PBB', file_name: 'HOUZSCENTURY_IBG_100826.pdf',
   advice_date: '2026-08-10', payee_bank: 'MAYBANK ISLAMIC BERHAD', payee_account_no: '564418610346',
@@ -94,8 +78,6 @@ describe('an advice something is in the way of', () => {
     expect(screen.queryByText(/Ready — when the bank statement shows this RM 9,000\.00/)).toBeNull();
   });
 
-  /* BOTH numbers on the row, and their distance in the standing — a difference
-     he can see is one he can explain. */
   test('a day that differs carries the advice figure, the report figure and the gap', () => {
     render(<PayoutAdviceTab />);
     const row = screen.getByText('2026-08-15').closest('tr') as HTMLElement;
@@ -126,7 +108,6 @@ describe('uploading', () => {
     const file = new File(['%PDF-1.4 advice bytes'], 'HOUZSCENTURY_IBG_240826.pdf', { type: 'application/pdf' });
     fireEvent.change(screen.getByLabelText('Payment advice PDF'), { target: { files: [file] } });
 
-    /* FileReader hands the page its base64 asynchronously. */
     await waitFor(() => expect(button.disabled).toBe(false));
     fireEvent.click(button);
 
@@ -140,9 +121,6 @@ describe('uploading', () => {
     expect(await screen.findByText(/Read: RM 11,898\.00 across 2 settlement day\(s\)/)).toBeTruthy();
   });
 
-  /* Owner 2026-09-12: 要支持上传多份. Three picked together: each goes up on its
-     own, in the order picked; the one the server refuses says so on its own
-     line, and the other two still say what was read. */
   test('several picked at once go up one by one, each answered on its own line', async () => {
     uploadMutateAsync.mockClear();
     render(<PayoutAdviceTab />);
@@ -160,13 +138,6 @@ describe('uploading', () => {
   });
 });
 
-/* THE BANK CHARGE (owner 2026-09-10, docs/bugs/0787). A day the bank paid
-   LESS for than its report offers "Bank deducted a charge"; the ask starts on
-   the whole difference and the acquirer's fee account, lets Finance pick any
-   other, requires a note, and sends exactly those to the server. A day that
-   agrees because a charge was booked says so with the money and the account,
-   and offers Undo. A day the bank paid MORE for is not offered the button —
-   that is not a deduction. */
 describe('a day the bank paid less for than its report', () => {
   test('offers to book the difference as a charge, to the account Finance picks', () => {
     chargeMutate.mockReset();
@@ -179,7 +150,6 @@ describe('a day the bank paid less for than its report', () => {
     expect(account.value).toBe('900-T009');
     expect(screen.getByText('905-0000 · Stationery')).toBeTruthy();
 
-    /* Nothing goes without a note. */
     const book = screen.getByText('Book charge') as HTMLButtonElement;
     expect(book.disabled).toBe(true);
 

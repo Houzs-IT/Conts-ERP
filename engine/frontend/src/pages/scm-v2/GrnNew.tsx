@@ -1,31 +1,3 @@
-// ----------------------------------------------------------------------------
-// GrnNew — full-page Create Goods Receipt at /grns/new.
-//
-// Commander 2026-05-29: New GRN must work like New PO — land straight on a
-// fillable FORM (header + line items) you can complete directly. Three ways in:
-//
-//   1. Single PO dropdown (or ?poId= deep link from a PO detail "Receive
-//      Goods") → its outstanding lines load into the items grid.
-//   2. "From PO (multi)" picker (/grns/from-po) → multi-select PO lines across
-//      one supplier, stashed in the scoped `grnFromPoPicks` handoff, which this
-//      form reads ONCE on mount and loads as lines (supplier locked, header
-//      purchaseOrderId = first pick's PO id; each line keeps its own
-//      purchase_order_item_id so received_qty rolls up to every source PO).
-//   3. Manual / blank GRN — no PO at all: pick a supplier, search products,
-//      add line items by hand. Saves with purchaseOrderId:null + each item
-//      purchaseOrderItemId:null (server writes inventory-IN, skips PO rollup).
-//
-// POST /grns creates the row POSTED directly (rolls received_qty onto the PO +
-// writes inventory_movements inline). Adjust qty received/accepted/rejected per
-// line → Receive & Post.
-//
-// HOUZS VENDOR — verbatim from apps/backend/src/pages/GrnNew.tsx. Import boundary
-// only: react-router → react-router-dom; GRN create/post hooks → vendored
-// grn-queries; suppliers/mfg-products/inventory/warehouse/category-badges/dates +
-// the GrnFromPoPick type → ../../vendor/scm/* (the type stays colocated in
-// ./GrnFromPo); nav repointed to /scm/grns.
-// ----------------------------------------------------------------------------
-
 import { afterCreatePath, sourceDocPath } from "../../lib/returnToSource";
 import { todayMyt } from '../../vendor/scm/lib/dates';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -69,10 +41,6 @@ const fmtAmt = (centi: number | null | undefined): string =>
   ((centi ?? 0) / 100).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const fmtRm = (centi: number | null | undefined, currency = 'MYR'): string => fmtMoneySen(centi ?? 0, currency);
 
-/* Commander 2026-05-29 — "PO 那边根据 Category 会叫我填写我的 Variant，这个
-   (GRN) 怎么没有？" Manual GRN lines whose product is a bedframe/sofa now get
-   the SAME per-category variant editor as New PO / the PO Edit modal. Small
-   local copy of PurchaseOrderDetail's VariantSelect (not exported there). */
 const VariantSelect = ({
   label, options, value, onChange,
 }: {
@@ -85,7 +53,6 @@ const VariantSelect = ({
     <span className={styles.fieldLabel}>{label}</span>
     <span className={styles.selectWrap}>
       <select className={styles.fieldSelect} value={value} onChange={(e) => onChange(e.target.value)}>
-        {/* Empty option keeps the variant unset — blank label (no confusing dash). */}
         <option value=""></option>
         {options.map((o) => (
           <option key={o.value} value={o.value}>
@@ -104,31 +71,18 @@ type DraftLine = {
   materialKind:      string;
   itemCode:      string;
   materialName:      string;
-  /* Owner 2026-07-27 — the SUPPLIER's own code for this SKU: the PO line's
-     snapshot (single-PO / picks paths) or the binding's at pick time (manual
-     path). Render + create-payload fall back to the live supplier binding when
-     null (old PO lines predate the snapshot column — GRN-detail #1217 parity). */
   supplierSku:       string | null;
-  /* Commander 2026-05-29 — GRN must show WHAT is being received (carry the
-     PO line's category + variant selections, exactly like the PO shows). */
   itemGroup:         string | null;
   variants:          Record<string, unknown> | null;
-  /** Outstanding qty for PO-linked lines; for manual lines there's no cap so
-      this is null (the qty inputs go uncapped). */
   outstanding:       number | null;
   qtyReceived:       number;
   qtyAccepted:       number;
   qtyRejected:       number;
   unitPriceSen:    number;
   notes:             string;
-  /* Commander 2026-06-04 — optional per-line destination Rack (warehouse-scoped).
-     Persists to grn_items.rack_id when the create payload forwards rackId. */
   rackId:            string;
 };
 
-/* Stashed to sessionStorage before leaving for the From-PO-multi picker, so the
-   in-progress GRN draft (lines + header) survives the round trip AND the picker
-   can grey-out / cap PO lines this draft already holds (anti-double-pick). */
 type GrnNewDraft = {
   lines:            DraftLine[];
   picks:            GrnFromPoPick[] | null;
@@ -138,11 +92,7 @@ type GrnNewDraft = {
   warehouseId?:     string;
   selPoId?:         string;
   manualSupplierId?: string;
-  /* Landed-cost allocation (Phase 1-A) — freight "平摊" basis, survives the
-     From-PO picker round trip. */
   allocationMethod?: 'QTY' | 'VALUE' | 'CBM';
-  /* Multi-currency (Phase 1-A) — the manually-chosen currency for a GRN whose
-     currency isn't dictated by a source PO. */
   manualCurrency?:  string;
 };
 
@@ -151,39 +101,25 @@ export const GrnNew = () => {
   const notify = useNotify();
   const [params] = useSearchParams();
 
-  // ── From-PO-multi picks (Commander 2026-05-29) — read ONCE on mount.
-  //    When present, they drive the form: lines pre-loaded, supplier locked,
-  //    header purchaseOrderId = first pick's PO id. ────────────────────────
   const [picks, setPicks] = useState<GrnFromPoPick[] | null>(null);
   const pickSupplierId   = picks?.[0]?.supplierId ?? null;
   const pickSupplierName = picks?.[0]?.supplierName ?? picks?.[0]?.supplierCode ?? null;
   const pickPoId         = picks?.[0]?.poId ?? null;
   const hasPicks         = !!picks && picks.length > 0;
 
-  // Inline single-PO picker (drives the form when there are no picks).
   const [selPoId, setSelPoId] = useState<string>(params.get('poId') ?? '');
   const poListQ = usePurchaseOrders();
   const poQ     = usePurchaseOrderDetail(selPoId || null);
-  // The PO this receipt was raised from; null once the operator picks a different PO in the form.
   const backToPo = selPoId && selPoId === params.get('poId')
     ? sourceDocPath.purchaseOrder(selPoId)
     : sourceDocPath.purchaseOrder(params.get('backToPo'));
 
-  // Manual-mode supplier (Commander 2026-05-29 — blank GRN, no PO).
   const [manualSupplierId, setManualSupplierId] = useState<string>('');
   const suppliersQ = useSuppliers({ status: 'ACTIVE' });
 
-  // Commander 2026-05-29 — maintenance config drives the per-category variant
-  // editor on MANUAL bedframe/sofa lines (same dropdown pools as New PO / the
-  // PO Edit modal: divan/leg/total height, gap, special, seat size, fabric).
   const maintQ = useMaintenanceConfig('master');
   const maint  = maintQ.data?.data ?? null;
 
-  // Special Orders pool now comes from special_addons (Backend↔POS parity, Loo
-  // 2026-06-08), filtered by category. FULL rows feed the shared SpecialOrders
-  // block (owner 2026-07-20 unification) — a manual GRN line now gets the SAME
-  // multi-select + choices + Custom/other editor as the SO, writing
-  // variants.specials (array), not the legacy single-select variants.special.
   const specialAddonsQ = useSpecialAddons();
   const specialsPools = useMemo(() => {
     const rows = (specialAddonsQ.data ?? [])
@@ -241,60 +177,23 @@ export const GrnNew = () => {
   const idemKeys = useContentBoundIdempotencyKey();
   const post   = usePostGrn();
   const saving = create.isPending || post.isPending;
-  /* Replay detector for the residual above. authedFetch exposes no response
-     headers, but one mount + one key can only ever mint ONE GRN — so a second
-     successful submit answering the SAME id IS the middleware's verbatim replay.
-     The dialog then says so instead of "created": the silent branch was an
-     operator receiving a second identical batch, pressing Create on the stale
-     form, and being told the goods were received when nothing was written. */
   const lastCreatedIdRef = useRef<string | null>(null);
 
   const [receivedAt, setReceivedAt]           = useState<string>(() => todayMyt());
   const [deliveryNoteRef, setDeliveryNoteRef] = useState<string>('');
   const [notes, setNotes]                     = useState<string>('');
-  /* Landed-cost core (Phase 1-A) — MYR per 1 unit of the GRN currency, kept as a
-     string so the numeric input stays editable. Shown only for a foreign
-     currency; MYR receives 1:1. The rate converts the FIFO lot cost to MYR. */
   const [exchangeRate, setExchangeRate]       = useState<string>('1');
-  /* Track a manual rate edit so the currency-master auto-fill stops overwriting it. */
   const [rateTouched, setRateTouched]         = useState<boolean>(false);
-  /* Landed-cost allocation (Phase 1-A) — how a SERVICE-line freight charge
-     ("平摊" / transportation) is split across the goods lines into the FIFO lot
-     cost: QTY (default) | VALUE | CBM. Sent on create; the server allocates. */
   const [allocationMethod, setAllocationMethod] = useState<'QTY' | 'VALUE' | 'CBM'>('QTY');
-  /* Multi-currency (Phase 1-A) — the currency for a GRN NOT dictated by a source
-     PO (manual / from-picks). A PO-linked GRN locks to the PO's currency
-     (resolved below) and the server re-derives it, so this is ignored there. */
   const [manualCurrency, setManualCurrency]   = useState<string>('MYR');
   const [lines, setLines]                     = useState<DraftLine[]>([]);
-  /* Commander 2026-05-29 — New GRN must mirror New PO's header, including a
-     "Receive into" Warehouse picker (PO calls it Purchase Location). The chosen
-     warehouse threads into the create payload (warehouseId) → grns.ts sets it on
-     the header so the inventory-IN movement lands there. */
   const [warehouseId, setWarehouseId]         = useState<string>('');
   const warehousesQ = useWarehouses();
-  /* Commander 2026-06-04 — racks of the chosen "Receive into" warehouse, for the
-     optional per-line Rack picker. Racks are warehouse-scoped, so this re-queries
-     whenever the header warehouse changes; gated until a warehouse is chosen. */
   const racksQ = useRacks({ warehouseId: warehouseId || undefined });
   const racks = useMemo(() => racksQ.data?.racks ?? [], [racksQ.data?.racks]);
-  /* True once the on-mount From-PO picks restore has run (whether or not picks
-     were found). The warehouse-default effect MUST wait for this — otherwise it
-     races the async restore: on first render hasPicks is false simply because
-     the picks haven't loaded yet, and defaulting to warehousesQ.data[0] then
-     LOCKS the GRN to the wrong (first) warehouse, which the picks' real
-     warehouse can never override (the `if (warehouseId) return` guard blocks the
-     correction). This was the GRN-2605 "received into PG instead of SLGR" bug. */
   const [picksResolved, setPicksResolved]     = useState<boolean>(false);
   const [dialog, setDialog] = useState<{ title: string; body: string; goTo?: string; goLabel?: string } | null>(null);
 
-  // ── On mount: restore the stashed draft + merge the From-PO-multi picks.
-  //    Commander 2026-05-30 (anti-double-pick): leaving for the picker now
-  //    stashes the in-progress draft (grnNewDraft). On return we restore those
-  //    lines + header first, THEN append only the newly-picked PO lines that
-  //    aren't already in the draft (dedupe by purchase_order_item_id) — so the
-  //    same PO line can't be received twice across the round trip, and existing
-  //    edits aren't lost. Mirrors PurchaseOrderNew's restore-then-append. ─────
   const readPicksRef = useRef(false);
   useEffect(() => {
     if (readPicksRef.current) return;
@@ -302,15 +201,12 @@ export const GrnNew = () => {
 
     const newPicks = readScmHandoff<GrnFromPoPick[]>('grnFromPoPicks');
     if (!newPicks) {
-      // No round-trip picks → drop any stale stashed draft (e.g. the picker was
-      // cancelled, which navigates away) so a fresh New GRN starts clean.
       removeScmHandoff('grnNewDraft');
-      setPicksResolved(true); // no picks — release the warehouse-default effect
+      setPicksResolved(true);
       return;
     }
     removeScmHandoff('grnFromPoPicks');
 
-    // Restore the draft saved before we left for the picker (header + lines).
     const draft = readScmHandoff<GrnNewDraft>('grnNewDraft');
     removeScmHandoff('grnNewDraft');
 
@@ -325,7 +221,6 @@ export const GrnNew = () => {
       if (draft.manualCurrency) setManualCurrency(draft.manualCurrency);
     }
 
-    // Merge: restored draft lines + only the new picks not already drafted.
     const baseLines = (draft?.lines ?? []) as DraftLine[];
     const seen = new Set(baseLines.map((l) => l.purchaseOrderItemId).filter(Boolean) as string[]);
     const pickLines: DraftLine[] = newPicks
@@ -349,27 +244,17 @@ export const GrnNew = () => {
       }));
     setLines([...baseLines, ...pickLines]);
 
-    // Picks state drives the supplier lock + header PO — union of draft + new
-    // (deduped by PO line id).
     const pickMap = new Map<string, GrnFromPoPick>();
     for (const p of (draft?.picks ?? [])) pickMap.set(p.poItemId, p);
     for (const p of newPicks) pickMap.set(p.poItemId, p);
     const union = [...pickMap.values()];
     if (union.length) setPicks(union);
-    // Picks restore is done — now the warehouse-default effect may run, and it
-    // will see the picks' real warehouse (warehouseLocationId) before falling
-    // back to the first warehouse.
     setPicksResolved(true);
   }, []);
 
-  // Load lines from the selected single PO (only outstanding qty > 0). Skipped
-  // when From-PO-multi picks already populated the form.
   useEffect(() => {
     if (hasPicks) return;
     if (!selPoId) {
-      // Manual mode — seed ONE blank starter line so a LINE 1 card shows
-      // immediately (matches New PO). Never clobber existing lines (picks /
-      // hand-added) — only seed when empty.
       setLines((prev) => prev.length > 0 ? prev : [{
         rid:                 `m${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         purchaseOrderItemId: null,
@@ -419,9 +304,6 @@ export const GrnNew = () => {
     setLines((prev) => prev.map((l) => (l.rid === rid ? { ...l, ...patch } : l)));
   const dropLine = (rid: string) => setLines((prev) => prev.filter((l) => l.rid !== rid));
 
-  // ── Leave for the From-PO-multi picker, stashing the in-progress draft so it
-  //    survives the round trip + the picker can exclude lines already drafted
-  //    here (anti-double-pick). Mirrors PurchaseOrderNew's goToFromSo. ────────
   const goToFromPo = () => {
     const draft: GrnNewDraft = {
       lines, picks, receivedAt, deliveryNoteRef, notes, warehouseId,
@@ -438,7 +320,6 @@ export const GrnNew = () => {
     () => lines.reduce((s, l) => s + l.qtyReceived * l.unitPriceSen, 0),
     [lines],
   );
-  // Freight/service lines are charges, not units received.
   const totalQty = lines
     .filter((l) => l.itemCode.trim() && !isServiceLine({ itemGroup: l.itemGroup, itemCode: l.itemCode }))
     .reduce((s, l) => s + l.qtyReceived, 0);
@@ -456,7 +337,7 @@ export const GrnNew = () => {
       .reduce((s, l) => s + l.qtyReceived * l.unitPriceSen, 0);
     const basisOf = (l: DraftLine): number => {
       if (allocationMethod === 'VALUE') return l.qtyReceived * l.unitPriceSen;
-      if (allocationMethod === 'CBM') return l.qtyReceived; // volume unknown client-side → qty proxy
+      if (allocationMethod === 'CBM') return l.qtyReceived;
       return l.qtyReceived;
     };
     let sumBasis = goods.reduce((s, l) => s + basisOf(l), 0);
@@ -475,13 +356,9 @@ export const GrnNew = () => {
     return { chargePool, allocByRid };
   }, [lines, allocationMethod]);
 
-  // ── Mode + resolved supplier / header PO. ──────────────────────────────
-  // Manual mode = no picks AND no single PO chosen. Then the operator picks a
-  // supplier + adds lines by hand.
   const po       = poQ.data?.purchaseOrder;
   const isManual = !hasPicks && !selPoId;
 
-  // The effective supplier id + display name for the save + header card.
   const supplierId =
     hasPicks   ? pickSupplierId
     : po       ? po.supplier_id
@@ -492,15 +369,7 @@ export const GrnNew = () => {
     : po       ? (po.supplier?.name ?? po.supplier?.code ?? null)
     : isManual ? ((suppliersQ.data ?? []).find((s) => s.id === manualSupplierId)?.name ?? null)
     : null;
-  // Header PO id: picks → first pick's PO; single-PO → that PO; manual → null.
   const headerPoId = hasPicks ? pickPoId : (po?.id ?? null);
-  /* Owner 2026-09-10 — the free "Add another item" affordance is no longer
-     manual-only. A from-PO-picks / single-PO GRN can also receive an EXTRA item
-     the PO never ordered (a supplier freebie, a sample) in the SAME create step,
-     instead of saving first and adding it on the detail page. The server's
-     unlinked-PO guard still refuses a hand-added line whose material IS on the
-     header PO. Gated on a resolved supplier so the binding-aware picker has one;
-     manual mode keeps showing it even before a supplier is chosen. */
   const canAddManualLine = isManual || !!supplierId;
   /* Multi-currency (Phase 1-A) — a PO-linked GRN inherits (and the server
      re-derives) the source PO's currency, so the picker is LOCKED to it; a
@@ -508,13 +377,8 @@ export const GrnNew = () => {
   const poCurrency     = (po?.currency as string | undefined) ?? null;
   const currencyLocked = !!poCurrency;
   const currency       = poCurrency ?? manualCurrency;
-  /* Landed-cost core (Phase 1-A) — show the Exchange rate field + MYR previews
-     only for a foreign-currency receipt. An MYR GRN posts 1:1 (rate 1), so the
-     lot cost / COGS are unchanged (strict no-op). */
   const isForeign  = String(currency).toUpperCase() !== 'MYR';
   const rateNum    = resolveFxRate(exchangeRate);
-  /* Auto-fill the rate from the currencies MASTER when the GRN settles on a
-     foreign currency (still editable). MYR resets to 1; a manual edit wins. */
   const currenciesQ = useActiveCurrencies();
   useEffect(() => {
     if (!isForeign) { setExchangeRate('1'); setRateTouched(false); return; }
@@ -522,18 +386,8 @@ export const GrnNew = () => {
     setExchangeRate(String(rateFor(currenciesQ.data, String(currency).toUpperCase())));
   }, [isForeign, currency, currenciesQ.data, rateTouched]);
 
-  // Commander 2026-05-29 — make the MANUAL item picker supplier-binding-aware,
-  // exactly like New PO. Once a supplier is chosen the per-line Item Code
-  // datalist lists THAT supplier's bound SKUs (item_code + name + price);
-  // picking one fills name + unit price + itemGroup from the binding. When no
-  // supplier is set yet we fall back to the free useMfgProducts search below.
   const supplierDetailQ = useSupplierDetail(supplierId);
   const bindings        = useMemo(() => supplierDetailQ.data?.bindings ?? [], [supplierDetailQ.data?.bindings]);
-  /* Owner 2026-07-27 — per-line Supplier SKU, snapshot-first (the PO line's /
-     binding-pick's code on the DraftLine), else the LIVE binding for this
-     supplier + internal code (#1217 GRN-detail parity — covers PO lines raised
-     before the snapshot column). Null when neither resolves; shown as '—' and
-     omitted from the create payload. */
   const skuByMaterialCode = useMemo(() => skuMapFromBindings(bindings), [bindings]);
   const supplierSkuOf = (l: DraftLine): string | null => {
     const code = supplierCodeFor(
@@ -542,73 +396,33 @@ export const GrnNew = () => {
     );
     return code === '—' ? null : code;
   };
-  /* Commander 2026-05-29 — the resolved supplier object (same source PO uses)
-     so the GRN header can auto-fill Name + Address + the Contact · Phone ·
-     Email · Terms · Currency info bar, exactly like New PO. */
   const supplier        = supplierDetailQ.data?.supplier ?? null;
 
-  /* Default the Warehouse picker sensibly: prefer the source PO's purchase
-     location (so receiving against a PO lands where the PO expected), else the
-     first warehouse. Only seeds when the picker is still blank — never clobbers
-     a manual choice. */
   useEffect(() => {
     if (warehouseId) return;
-    // CRITICAL ordering guard — do nothing until the on-mount picks restore has
-    // run. Before that hasPicks is false only because the async restore is still
-    // pending; defaulting to warehousesQ.data[0] now would lock the GRN to the
-    // wrong (first) warehouse and the picks' real warehouse could never win.
     if (!picksResolved) return;
-    // In the from-PO picks flow no single PO is selected (selPoId is unset, so
-    // `po` is undefined). The picked lines all share one warehouse — honour it
-    // first, so the GRN receives into the PO's warehouse instead of silently
-    // defaulting to the first warehouse in the list.
     const pickLoc = hasPicks
       ? (picks?.find((p) => p.warehouseLocationId)?.warehouseLocationId ?? null)
       : null;
     const poLoc = (po as { purchase_location_id?: string | null } | undefined)?.purchase_location_id ?? null;
-    // Owner 2026-07-15 (2990 parity): when neither the picks nor the PO resolve a
-    // warehouse, default to the is_default warehouse — NEVER warehousesQ.data[0],
-    // which is the China/transit warehouse by code-sort and silently receives stock
-    // into the wrong place (real MY warehouse still shows the shortage in MRP).
     const safeDefault = warehousesQ.data?.find((w) => w.is_default)?.id ?? warehousesQ.data?.[0]?.id ?? '';
     const fallback = pickLoc ?? poLoc ?? safeDefault;
     if (fallback) setWarehouseId(fallback);
   }, [warehouseId, picksResolved, hasPicks, picks, po, warehousesQ.data]);
 
-  // ── Manual product search (gated by min query length, mirrors PO form). ──
-  // Commander 2026-05-29 — the single top "ADD ITEM" box is gone. Each MANUAL
-  // line now carries its own inline Item Code picker (PO parity). The search
-  // query is shared: only one line input is focused at a time, so a single
-  // gated query feeds whichever line's datalist is active.
   const [productQuery, setProductQuery] = useState<string>('');
-  /* Perf — debounce the datalist search so a fast typist fires one
-     /mfg-products request per pause, not per keystroke. Native <datalist>
-     renders <option>s directly, so no render cap is needed — only the refetch. */
   const debouncedProductQuery = useDebouncedValue(productQuery, 250);
   const productsQ = useMfgProducts({
     search: debouncedProductQuery,
-    // The catalogue search fires only when someone types >=2 chars, which only
-    // happens in a MANUAL line's item-code picker — so it stays dormant in a
-    // pure PO receipt without gating on isManual (which used to suppress it for
-    // a manual line added beside PO picks).
     enabled: debouncedProductQuery.trim().length >= 2,
   });
 
-  // Commander 2026-05-29 — supplier-bound picks carry no category on the
-  // binding row, so (mirroring New PO's `allSkus`/`categoryForCode`) we pull
-  // the full catalogue to resolve a bound SKU's itemGroup. Fires only when a
-  // supplier is set AND a manual line actually exists (in any mode), so a
-  // PO-sourced receipt with no hand-added line never pays for the lookup.
-  /* Also for a renovation contract's lines (item_group RENOVATION, kept for accounting): their pill shows the SKU's
-     own category instead (owner run, 1 Nov 2026). */
   const allSkusQ = useMfgProducts({ enabled: (!!supplierId && lines.some((l) => l.purchaseOrderItemId === null)) || lines.some((l) => l.itemGroup?.toUpperCase() === 'RENOVATION') });
   const categoryForCode = (code: string): string | undefined => {
     const sku = (allSkusQ.data ?? []).find((p) => p.code === code);
     return sku?.category ? sku.category.toLowerCase() : undefined;
   };
 
-  // Append a fresh, empty MANUAL line (the per-line picker fills it in). Used by
-  // the dashed "Add another item" button at the bottom of the items card.
   const addEmptyManualLine = () => {
     setLines((prev) => [...prev, {
       rid:                 `m${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -629,25 +443,16 @@ export const GrnNew = () => {
     }]);
   };
 
-  // Pick / type an internal SKU on a manual line → fill code + name + itemGroup
-  // (category drives the variant editor below, exactly like the PO line picker).
   const pickItemForLine = (rid: string, code: string) => {
     const sku = (productsQ.data ?? []).find((p) => p.code === code);
     setLine(rid, {
       itemCode: code,
       materialName: sku?.name ?? code,
-      // Catalogue pick carries no supplier code — clear any stale one; the
-      // render/payload fall back to the live binding for this supplier+code.
       supplierSku:  null,
       itemGroup:    sku?.category ? sku.category.toLowerCase() : null,
     });
   };
 
-  // Commander 2026-05-29 — supplier-bound pick (New PO parity): when a supplier
-  // is chosen and the typed/picked code matches one of THAT supplier's
-  // bindings, fill name + UNIT PRICE (from the binding) + itemGroup + the
-  // supplier's own SKU (owner 2026-07-27). Category is resolved from the full
-  // catalogue (categoryForCode) since bindings carry no category.
   const pickBindingForLine = (rid: string, b: typeof bindings[number]) => {
     setLine(rid, {
       itemCode:   b.item_code,
@@ -661,9 +466,6 @@ export const GrnNew = () => {
   const canSave = !!supplierId && lines.length > 0 &&
     lines.every((l) => l.qtyReceived >= 0);
 
-  // asDraft=true saves the GRN as a DRAFT (no stock IN, no PO rollup) for later
-  // review + Confirm on the detail page. asDraft=false (default) creates then
-  // immediately confirms (the historical "Receive & Post" behaviour).
   const onSave = async (asDraft = false) => {
     if (!supplierId) {
       setDialog({ title: 'Pick a supplier', body: hasPicks
@@ -671,7 +473,6 @@ export const GrnNew = () => {
         : 'Choose the PO you are receiving against, or pick a supplier for a manual receipt.' });
       return;
     }
-    // Drop the blank starter line(s) — only real items (with a code) are saved.
     const realLines = lines.filter((l) => l.itemCode.trim());
     if (realLines.length === 0) {
       setDialog({ title: 'Add at least one item', body: 'Pick at least one SKU to receive.' });
@@ -685,12 +486,7 @@ export const GrnNew = () => {
       const payload = {
         purchaseOrderId: headerPoId,
         supplierId,
-        // Draft/Confirmed — when true the server lands the GRN at DRAFT and
-        // commits nothing until it's confirmed on the detail page.
         asDraft,
-        // Commander 2026-05-29 — chosen "Receive into" warehouse (PO parity).
-        // grns.ts persists it on the header (falls back to the default warehouse
-        // when omitted) so the inventory-IN movement lands in the right place.
         warehouseId:     warehouseId || undefined,
         receivedAt,
         deliveryNoteRef: deliveryNoteRef || undefined,
@@ -701,44 +497,26 @@ export const GrnNew = () => {
            server-side, so a manual MYR receipt is unaffected (no-op). */
         currency,
         exchangeRate:    isForeign ? rateNum : 1,
-        // Landed-cost allocation (Phase 1-A) — the freight "平摊" basis.
         allocationMethod,
         items: realLines.map((l) => ({
           purchaseOrderItemId: l.purchaseOrderItemId,
           materialKind:        l.materialKind,
           itemCode:        l.itemCode,
           materialName:        l.materialName,
-          // Owner 2026-07-27 — persist the supplier's own code exactly as the
-          // form showed it (snapshot-first, else live binding) so the GRN line
-          // reconciles against the supplier's delivery note (grn_items.supplier_sku).
           supplierSku:         supplierSkuOf(l) ?? undefined,
           qtyReceived:         l.qtyReceived,
-          // Commander 2026-05-29 — GRN only captures received qty; accepted
-          // follows received (rejected 0) so the existing API + inventory
-          // rollup keep working with the simplified single-qty UI.
           qtyAccepted:         l.qtyReceived,
           qtyRejected:         0,
           unitPriceSen:      l.unitPriceSen,
           notes:               l.notes || undefined,
-          // Commander 2026-05-29 — persist the line's category + variant
-          // selections (manual bedframe/sofa lines pick these below; PO-sourced
-          // lines carry them through) so the GRN/inventory reflect WHAT was received.
           itemGroup:           l.itemGroup,
           variants:            l.variants,
-          // Commander 2026-06-04 — optional destination rack (warehouse-scoped).
-          // grns.ts reads it.rackId and writes grn_items.rack_id. Empty = no rack.
           rackId:              l.rackId || undefined,
         })),
       };
       const sent = await sendWithContentKey(idemKeys, payload, () => serviceConfirm(unansweredSaveQuestion('goods receipt', 'Procurement > Goods Receipts')), (idempotencyKey) => create.mutateAsync({ ...payload, idempotencyKey }));
       if (!sent.sent) return;
       const createRes = sent.value;
-      // Non-draft → confirm immediately (the historical Receive & Post). A draft
-      // is left at DRAFT for review; the detail page's Confirm runs the commit.
-      /* Same mount, same key, same id back = the middleware replayed the earlier
-         201; nothing new was written. Post still runs (idempotent, and it is the
-         recovery path when the first submit's post half failed), but the dialog
-         must not say "created". */
       const isReplay = lastCreatedIdRef.current === createRes.id;
       lastCreatedIdRef.current = createRes.id;
       if (!asDraft) await post.mutateAsync(createRes.id);
@@ -751,14 +529,6 @@ export const GrnNew = () => {
         });
         return;
       }
-      /* THE ACCOUNTS MAY HAVE IT WITHOUT ALL OF IT. A goods receipt raised
-         from a purchase order is TRANSFERRED into AutoCount, and the transfer
-         route applies a narrower set of header fields than an edit does — so
-         the book can hold this receipt with no supplier delivery-note number
-         and no date of its own. Shown through the shared frame rather than
-         folded into the dialog below: what counts as "the accounts did not get
-         it" and how it is worded must not be re-decided per screen
-         (ac-not-sent.tsx's own header). Never blocks; the goods are received. */
       await notifyAcNotSent(notify, createRes, 'Goods receipt');
       setDialog({
         title: `Goods Receipt ${createRes.grnNumber} ${asDraft ? 'saved as draft' : 'created'}`,
@@ -780,15 +550,12 @@ export const GrnNew = () => {
         title={`New Goods Receipt${po?.po_number ? ` · ${po.po_number}` : ''}`}
         actions={
           <div className={styles.actions}>
-            {/* Bulk / multi-PO picker that FEEDS this form. */}
             <Button variant="ghost" size="md" onClick={goToFromPo}>
               <ArrowRightLeft {...ICON} /> From Purchase Order
             </Button>
             <Button variant="ghost" size="md" onClick={() => navigate('/scm/grns')}>
               <X {...ICON} /> Cancel
             </Button>
-            {/* Save as Draft — lands the GRN at DRAFT (no stock IN, no PO rollup)
-                for later review + Confirm. */}
             <Button variant="ghost" size="md" onClick={() => onSave(true)} disabled={saving}>
               <Save {...ICON} />
               {saving ? 'Saving…' : 'Save as Draft'}
@@ -801,13 +568,10 @@ export const GrnNew = () => {
         }
       />
 
-      {/* Header card — PO picker is inline so you stay on the form. */}
       <section className={styles.card}>
         <div className={styles.cardHeader}><h2 className={styles.cardTitle}>Header</h2></div>
         <div className={styles.cardBody}>
           <div className={styles.formGrid2}>
-            {/* Receive-against picker. Hidden when From-PO-multi picks drive the
-                form (supplier + PO are locked to the picks). */}
             {hasPicks ? (
               <label className={styles.field}>
                 <span className={styles.fieldLabel}>Receiving from PO picks</span>
@@ -845,7 +609,6 @@ export const GrnNew = () => {
               <input type="text" readOnly value="(assigned on Save)" className={styles.fieldInput} style={{ background: 'var(--c-cream)', color: 'var(--fg-muted)' }} />
             </label>
 
-            {/* Supplier — locked from picks / PO, or a manual <select>. */}
             <label className={styles.field}>
               <span className={`${styles.fieldLabel} ${styles.fieldLabelReq}`}>Supplier <span className={styles.req}>*</span>{hasPicks ? ' (from picks)' : ''}</span>
               {isManual ? (
@@ -861,8 +624,6 @@ export const GrnNew = () => {
                 <input type="text" readOnly value={supplierName ?? '(auto-filled from PO)'} className={styles.fieldInput} style={{ background: 'var(--c-cream)', color: 'var(--fg-muted)' }} />
               )}
             </label>
-            {/* Commander 2026-05-29 — Name + Address auto-fill once a supplier is
-                resolved (manual / from PO / from picks), mirroring New PO. */}
             <label className={styles.field}>
               <span className={styles.fieldLabel}>Name</span>
               <input
@@ -887,8 +648,6 @@ export const GrnNew = () => {
                 rows={3}
               />
             </label>
-            {/* Receive into — Warehouse picker (PO's Purchase Location equivalent).
-                Threads into the create payload → inventory-IN lands here. */}
             <label className={styles.field}>
               <span className={styles.fieldLabel}>Receive into *</span>
               <SearchableSelect
@@ -918,10 +677,6 @@ export const GrnNew = () => {
               <textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Receiving notes — visible on the GRN detail page" className={styles.fieldInput} rows={2} style={{ resize: 'vertical', minHeight: 60 }} />
             </label>
 
-            {/* Multi-currency + landed cost (Phase 1-A). Currency defaults to MYR
-                (a strict no-op — the rate field stays hidden); a foreign currency
-                reveals the auto-filled, editable exchange rate. A PO-linked GRN
-                locks the currency to its source PO. */}
             <CurrencySelect
               currency={currency}
               onCurrencyChange={setManualCurrency}
@@ -931,9 +686,6 @@ export const GrnNew = () => {
               rateHint={<>≈ {fmtRm(Math.round(subtotalSen * rateNum), 'MYR')} recorded as inventory cost</>}
               styles={styles}
             />
-            {/* Landed-cost allocation — choose how a SERVICE-line freight charge
-                ("平摊" / transportation) is spread across the goods lines into
-                their FIFO lot cost. Always selectable so it's set before posting. */}
             <label className={styles.field}>
               <span className={styles.fieldLabel}>Charge allocation</span>
               <span className={styles.selectWrap}>
@@ -956,7 +708,6 @@ export const GrnNew = () => {
             </label>
           </div>
 
-          {/* Read-only supplier-info bar — same markup/classes as New PO. */}
           {supplier && (
             <div style={{
               marginTop: 'var(--space-3)',
@@ -980,7 +731,6 @@ export const GrnNew = () => {
         </div>
       </section>
 
-      {/* Items card */}
       <section className={styles.card}>
         <div className={styles.cardHeader}>
           <h2 className={styles.cardTitle}>Items</h2>
@@ -1005,10 +755,6 @@ export const GrnNew = () => {
                 : lines.length === 0
                   ? 'Manual receipt — pick a supplier above, then add items below'
                   : `${lines.length} line${lines.length === 1 ? '' : 's'} · subtotal ${fmtRm(subtotalSen, currency)}`}
-            {/* Commander 2026-05-29 — same supplier-binding hint New PO shows:
-                once a supplier is chosen the manual picker filters to that
-                supplier's bound SKUs (or falls back to the full catalogue when
-                the supplier has no bindings yet). */}
             {isManual && supplierId && (
               <span style={{ display: 'block', marginTop: 2, color: 'var(--c-burnt)' }}>
                 {bindings.length > 0
@@ -1027,42 +773,18 @@ export const GrnNew = () => {
               <button type="button" onClick={goToFromPo} style={{ background: 'none', border: 'none', color: 'var(--c-orange)', cursor: 'pointer', padding: 0, font: 'inherit' }}>From Purchase Order</button>.
             </p>
           ) : (
-            /* Card-per-line layout — Commander 2026-05-29: "PO 跟 GRN 界面要一样".
-               Mirrors PurchaseOrderNew's ITEMS: each line is a bordered card with
-               LINE N + category pill + line value + remove at top, an inline item
-               picker (manual) / read-only code (PO-sourced), description, the
-               per-category variant editor, then a fields row. */
             lines.map((l, idx) => {
               const lineValueSen = l.qtyReceived * l.unitPriceSen;
               const variantSummary = buildVariantSummary(l.itemGroup, l.variants);
-              /* Landed-cost allocation (Phase 1-A) — this goods line's share of the
-                 freight pool + its landed unit cost (base + per-unit freight),
-                 shown only when there's a charge to spread. Service lines get 0. */
               const lineIsSvc = isServiceLine({ itemGroup: l.itemGroup, itemCode: l.itemCode });
               const lineAllocSen = allocPreview.allocByRid.get(l.rid) ?? 0;
               const landedUnitSen = l.unitPriceSen + (l.qtyReceived > 0 ? Math.round(lineAllocSen / l.qtyReceived) : 0);
-              // Manual lines have no outstanding cap — qty inputs go uncapped.
               const cap = l.outstanding;
               const isManualLine = l.purchaseOrderItemId === null;
-              // Commander 2026-05-29 — editable variant section only for MANUAL
-              // lines (purchaseOrderItemId === null) that are bedframe/sofa, once
-              // the maintenance pools are loaded. PO-sourced lines keep their
-              // read-only summary (their variants came from the PO).
               const showVariantEditor =
                 isManualLine &&
                 (l.itemGroup === 'bedframe' || l.itemGroup === 'sofa') &&
                 !!maint;
-              /* THE SPECIAL ORDER, for the categories with no variant grid.
-                 Owner 2026-09-10: 「POGR 是不是也是要能看得到这些数据？…全部都是
-                 要带过去的哦」 — a custom pillow's colour and an SP mattress's
-                 size reach the supplier's PDF already (description2 carries the
-                 SPECIAL segment for every category) but were invisible on every
-                 cost document, because each one gates its editor on bedframe or
-                 sofa. One rule, shared: vendor/scm/lib/special-order-surface.ts.
-                 Empty pool on purpose — this document carries no catalogue for
-                 those categories, and choosing WHAT to build is the sales
-                 order's job. SpecialOrders no longer calls a carried pick
-                 "retired" when it has no pool to judge it against. */
               const specialSurface = specialOrderSurface({
                 category: l.itemGroup ?? '',
                 hasItemCode: Boolean(l.itemCode),
@@ -1071,7 +793,6 @@ export const GrnNew = () => {
               const setVariant = (key: string, value: string) =>
                 setLine(l.rid, { variants: (() => {
                   const variants: Record<string, unknown> = { ...(l.variants ?? {}), [key]: value };
-                  // Auto-compute bedframe Total Height = Divan + Leg + Gap.
                   if (isTotalHeightCategory(l.itemGroup) && isTotalHeightPart(key)) {
                     variants.totalHeight = computeTotalHeight(l.itemGroup, variants);
                   }
@@ -1091,7 +812,6 @@ export const GrnNew = () => {
                     gap: 'var(--space-3)',
                   }}
                 >
-                  {/* Card header — LINE N · category pill · line value · remove */}
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--space-3)' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
                       <span style={{
@@ -1108,14 +828,11 @@ export const GrnNew = () => {
                     <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}>
                       <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
                         <span className={styles.previewPrice}>{fmtRm(lineValueSen, currency)}</span>
-                        {/* Landed-cost core — MYR cost preview for a foreign GRN. */}
                         {isForeign && (
                           <span style={{ fontSize: 'var(--fs-11)', color: 'var(--fg-muted)' }}>
                             ≈ {fmtRm(Math.round(lineValueSen * rateNum), 'MYR')}
                           </span>
                         )}
-                        {/* Landed-cost allocation — +freight & landed unit cost, on
-                            goods lines only when there's a charge pool. */}
                         {allocPreview.chargePool > 0 && !lineIsSvc && (
                           <span style={{ fontSize: 'var(--fs-11)', color: 'var(--c-accent, #8a6d3b)', marginTop: 2 }}>
                             +{fmtRm(lineAllocSen, currency)} freight · landed {fmtRm(landedUnitSen, currency)}/unit
@@ -1140,9 +857,6 @@ export const GrnNew = () => {
                     </div>
                   </div>
 
-                  {/* Identity row — Item Code (Internal) + Supplier SKU +
-                      Description (owner 2026-07-27: the supplier's code must
-                      show on the receiving line, PO/GRN-detail parity). */}
                   <div className={styles.formGrid3}>
                     <label className={styles.field}>
                       <span className={styles.fieldLabel}>Item Code (Internal)</span>
@@ -1155,21 +869,12 @@ export const GrnNew = () => {
                             onChange={(e) => {
                               const code = e.target.value;
                               setProductQuery(code);
-                              // Commander 2026-05-29 — supplier-binding-aware
-                              // pick (New PO parity). When a supplier is chosen
-                              // and the code matches one of its bindings, fill
-                              // name + unit price + itemGroup from the binding.
                               const bound = supplierId
                                 ? bindings.find((b) => b.item_code === code)
                                 : undefined;
                               if (bound) { pickBindingForLine(l.rid, bound); return; }
-                              // No supplier (or no binding for this code) → fall
-                              // back to the full SKU search match.
                               const match = (productsQ.data ?? []).find((p) => p.code === code);
                               if (match) { pickItemForLine(l.rid, code); return; }
-                              // Free typing — keep what's typed so the field
-                              // stays editable; a stale supplier code must not
-                              // outlive the pick it belonged to.
                               setLine(l.rid, { itemCode: code, supplierSku: null });
                             }}
                             placeholder={supplierId && bindings.length > 0
@@ -1179,9 +884,6 @@ export const GrnNew = () => {
                             style={{ fontFamily: 'var(--font-mono)' }}
                           />
                           <datalist id={`grn-products-${l.rid}`}>
-                            {/* Supplier chosen + has bindings → list THAT
-                                supplier's bound SKUs (New PO parity). Else fall
-                                back to the gated full-catalogue search. */}
                             {supplierId && bindings.length > 0
                               ? sortByText(bindings).map((b) => (
                                   <option key={b.id} value={b.item_code}>
@@ -1203,9 +905,6 @@ export const GrnNew = () => {
                         />
                       )}
                     </label>
-                    {/* The SUPPLIER's own code beside ours — the pair the
-                        receiver reconciles against the delivery note. Read-only;
-                        snapshot-first, else the live binding (supplierSkuOf). */}
                     <label className={styles.field}>
                       <span className={styles.fieldLabel}>Supplier SKU</span>
                       <input
@@ -1230,16 +929,10 @@ export const GrnNew = () => {
                     </label>
                   </div>
 
-                  {/* PO-sourced lines: read-only variant summary (variants came
-                      from the PO). Manual lines get the editable variant block. */}
                   {!isManualLine && variantSummary && (
                     <div style={{ fontSize: 'var(--fs-12)', color: 'var(--fg-muted)' }}>{variantSummary}</div>
                   )}
 
-                  {/* Per-category VARIANT EDITOR for MANUAL bedframe/sofa lines —
-                      Commander 2026-05-29: mirrors New PO / the PO Edit modal so
-                      the receiver specifies divan/leg/total height, gap, special,
-                      seat size + fabric. Same variant keys the PO/SO store. */}
                   {specialSurface.block && (
                     <div style={{ marginTop: 'var(--space-2)' }}>
                       <SpecialOrders
@@ -1274,9 +967,6 @@ export const GrnNew = () => {
                           <VariantSelect label="Leg Height" options={activeOptions(maint!.legHeights, String(l.variants?.legHeight ?? ''))}
                             value={String(l.variants?.legHeight ?? '')}
                             onChange={(v) => setVariant('legHeight', v)} />
-                          {/* Total Heights removed — auto-computed from Divan +
-                              Leg + Gap (see setVariant). Special Orders moved to
-                              the shared block below (owner 2026-07-20). */}
                         </div>
                       ) : (
                         <div className={styles.formGrid4}>
@@ -1295,9 +985,6 @@ export const GrnNew = () => {
                           </label>
                         </div>
                       )}
-                      {/* Special Orders — shared editor (owner 2026-07-20). A
-                          manual GRN line is not parent-linked, so it is directly
-                          editable and writes variants.specials (array). */}
                       <div style={{ marginTop: 'var(--space-2)' }}>
                         <SpecialOrders
                           options={l.itemGroup === 'bedframe' ? specialsPools.bedframe : specialsPools.sofa}
@@ -1309,11 +996,6 @@ export const GrnNew = () => {
                     </div>
                   )}
 
-                  {/* Fields row — Outstanding · Received · Unit Price · Line Value.
-                      Commander 2026-05-29: GRN only needs the RECEIVED qty.
-                      Accepted/Rejected are gone from the UI — internally accepted
-                      tracks received (rejected 0) so the inventory rollup is intact.
-                      (Outstanding is read-only / PO lines only; manual lines "—".) */}
                   <div className={styles.formGrid4}>
                     <label className={styles.field}>
                       <span className={styles.fieldLabel}>Outstanding</span>
@@ -1331,16 +1013,12 @@ export const GrnNew = () => {
                         onChange={(e) => {
                           let v = Math.max(0, Number(e.target.value) || 0);
                           if (cap != null) v = Math.min(cap, v);
-                          // Accepted follows received (rejected 0) — kept in sync so
-                          // the create payload + inventory rollup stay correct.
                           setLine(l.rid, { qtyReceived: v, qtyAccepted: v, qtyRejected: 0 });
                         }}
                         className={styles.fieldInput} style={{ textAlign: 'right' }} />
                     </label>
                     <label className={styles.field}>
                       <span className={styles.fieldLabel}>Unit Price ({currency})</span>
-                      {/* Editable unit price — carried from the PO / manual entry,
-                          adjustable at receiving time (Commander 2026-05-29). */}
                       <MoneyInput bare valueSen={l.unitPriceSen}
                         onCommit={(sen) => setLine(l.rid, { unitPriceSen: sen ?? 0 })}
                         inputClassName={styles.fieldInput} selectOnFocus />
@@ -1355,11 +1033,6 @@ export const GrnNew = () => {
                         style={{ textAlign: 'right', fontFamily: 'var(--font-mono)', background: 'var(--c-cream)', color: 'var(--fg-muted)' }}
                       />
                     </label>
-                    {/* Commander 2026-06-04 — optional destination Rack. Racks are
-                        warehouse-scoped, so the options come from the header
-                        "Receive into" warehouse. Disabled (with a hint) until a
-                        warehouse is chosen; shows "No racks…" when the warehouse
-                        has none. Empty value = "— No rack —". */}
                     <label className={styles.field}>
                       <span className={styles.fieldLabel}>Rack</span>
                       <span className={styles.selectWrap}>
@@ -1393,9 +1066,6 @@ export const GrnNew = () => {
             })
           )}
 
-          {/* "Add another item" — a hand-added extra line. Shown in every mode
-              now (owner 2026-09-10): manual, from-PO-picks, and single-PO, so an
-              item the PO never ordered can be received in the same create step. */}
           {canAddManualLine && (
             <AddLineButton variant="block" onClick={addEmptyManualLine} />
           )}
@@ -1403,9 +1073,6 @@ export const GrnNew = () => {
         </div>
       </section>
 
-      {/* Line Summary — one row per line + Total Quantity / Total Amount, so the
-          receiver can check the whole GRN at a glance (AutoCount-style footer).
-          lg:pr-32 clears the fixed FAB cluster. */}
       <div className="lg:pr-32" style={{ display: 'flex', justifyContent: 'flex-end' }}>
         <section className={styles.card} style={{ maxWidth: 640, width: '100%' }}>
           <div className={styles.cardHeader}>
@@ -1443,7 +1110,6 @@ export const GrnNew = () => {
                 </tr>
               </tfoot>
             </table>
-            {/* Landed-cost core — MYR inventory cost for a foreign GRN. */}
             {isForeign && (
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 'var(--fs-13)', color: 'var(--fg-muted)', marginTop: 'var(--space-2)' }}>
                 <span>Inventory cost (MYR)</span>

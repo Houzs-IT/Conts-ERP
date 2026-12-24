@@ -1,28 +1,3 @@
-// ----------------------------------------------------------------------------
-// Lorry Capacity — STAGE 5B (final) of the Delivery / TMS module.
-//
-// The fleet performance dashboard. For a date range (Last / This / Next month,
-// or a Custom from–to) and a fleet filter (All / In-house / Outsourced) it shows
-// a summary metric-card row + a per-lorry metric table replicating the owner's
-// Houzs "Lorry Capacity" page: Work Days · Repair Days (editable) · Available
-// Days · Utilisation · Total Trips · Delivery Days · Deliveries · Orders/Trip ·
-// Setup/Dismantle · Pickups · Services · Delivery Revenue · Revenue/Order ·
-// Revenue/Trip. The header reports the working-day count (Mon–Sat) in range.
-//
-// All metrics + the working-day count are computed server-side (GET
-// /lorry-capacity); this page renders them and drives the two inline edits:
-// the In-house checkbox (PATCH …/in-house) and the Repair Days number (PUT
-// …/repair-days, which writes a single dashboard-managed maintenance window for
-// the queried range). Range + fleet live in the URL (useSearchParams) so a
-// link / refresh keeps the view.
-//
-// Style: app design system (2026-07-16 reskin) — shared <PageHeader>, <StatCard>
-// KPI tiles and Tailwind "Ink & Petrol" tokens; only the dense metric table
-// keeps a CSS module. Utilisation is tinted (low → red-ish, healthy → green-ish),
-// like Houzs. Money is integer cents from the API → fmtSen for the RM display.
-// Every number is rounded.
-// ----------------------------------------------------------------------------
-
 import { useMemo, useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { fmtSen, fmtDate } from '@2990s/shared';
@@ -41,12 +16,9 @@ import { useNotify } from '../../vendor/scm/components/NotifyDialog';
 import styles from './LorryCapacity.module.css';
 import { DateField } from "../../vendor/scm/components/DateField";
 
-/* Custom-range date field — the design-system input slab. */
 const DATE_INPUT =
   'h-[30px] rounded-md border border-border bg-surface px-2 text-[12px] text-ink outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/20';
 
-/* Segmented control — the FilterPills / ViewToggle slab from the reference
-   list pages (PurchaseOrdersListV2). Replaces the bespoke `.segment` pill. */
 function SegmentedControl<T extends string>({
   options, value, onChange, label,
 }: {
@@ -81,10 +53,6 @@ function SegmentedControl<T extends string>({
   );
 }
 
-/* ── Range presets ──────────────────────────────────────────────────────────
-   Compute a {from,to} ISO range (YYYY-MM-DD, UTC-anchored so it matches the
-   server's calendar-day math) for a named preset. 'custom' is driven by the URL
-   from/to params directly. */
 type RangePreset = 'last' | 'this' | 'next' | 'custom';
 
 function isoUTC(y: number, mZeroBased: number, d: number): string {
@@ -94,7 +62,7 @@ function monthRange(offset: number): { from: string; to: string } {
   const now = new Date();
   const y = now.getUTCFullYear();
   const m = now.getUTCMonth() + offset;
-  return { from: isoUTC(y, m, 1), to: isoUTC(y, m + 1, 0) };  // day 0 of next month = last day of this
+  return { from: isoUTC(y, m, 1), to: isoUTC(y, m + 1, 0) };
 }
 function rangeForPreset(preset: RangePreset, custom: { from: string; to: string }): { from: string; to: string } {
   if (preset === 'last') return monthRange(-1);
@@ -116,7 +84,6 @@ const FLEET_TABS: Array<{ key: FleetFilter; label: string }> = [
   { key: 'outsourced', label: 'Outsourced' },
 ];
 
-/* Display helpers — all null-safe ("—"). */
 const dash = '—';
 function numOrDash(n: number | null | undefined, dp = 0): string {
   if (n == null || !Number.isFinite(n)) return dash;
@@ -131,7 +98,6 @@ function centiOrDash(centi: number | null | undefined): string {
   return fmtSen(centi);
 }
 
-/* Utilisation tint class — low (<60%) red, mid (<90%) burnt, else green. */
 function utilClass(frac: number | null): string {
   if (frac == null) return styles.utilMid!;
   if (frac < 0.6) return styles.utilLow!;
@@ -148,7 +114,6 @@ export const LorryCapacity = () => {
   const fleetParam = (params.get('fleet') as FleetFilter) ?? 'all';
   const fleet: FleetFilter = FLEET_TABS.some((f) => f.key === fleetParam) ? fleetParam : 'all';
 
-  /* Custom range from the URL, defaulting to this-month when first switching. */
   const thisMonth = monthRange(0);
   const customFrom = params.get('from') || thisMonth.from;
   const customTo = params.get('to') || thisMonth.to;
@@ -182,8 +147,6 @@ export const LorryCapacity = () => {
   const totals = data?.totals;
   const workingDays = data?.workingDays ?? 0;
 
-  /* Sample-parity search (owner 2026-07-25: every table = the SO table):
-     client-side over the loaded fleet — plate or type. */
   const [search, setSearch] = useState('');
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -193,12 +156,6 @@ export const LorryCapacity = () => {
     );
   }, [rows, search]);
 
-  /* The 16 metric columns, DataTable-shaped: getValue powers sort / funnel
-     filter / CSV export on every column (#1200 contract); the two INTERACTIVE
-     cells (In-house toggle, Repair Days editor) keep their exact mutation
-     semantics inside render. The old hand-rolled <tfoot> "Fleet total" row is
-     gone on purpose — every one of its values already sits in the StatCard
-     strip above, and DataTable has no footer concept. */
   const columns = useMemo<Column<LorryCapacityRow>[]>(() => [
     {
       key: 'plate', label: 'Lorry', width: '140px',
@@ -267,7 +224,6 @@ export const LorryCapacity = () => {
 
   return (
     <div>
-      {/* ── Header — shared PageHeader (full-bleed, design-system) ─── */}
       <PageHeader
         dense
         eyebrow="Delivery · TMS"
@@ -275,7 +231,6 @@ export const LorryCapacity = () => {
         description={`Working days Mon–Sat · ${workingDays} in range · ${fmtDate(from)} – ${fmtDate(to)}`}
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            {/* Date-range segment */}
             <SegmentedControl
               label="Date range"
               options={RANGE_TABS}
@@ -289,7 +244,6 @@ export const LorryCapacity = () => {
                 <DateField fullWidth className={DATE_INPUT} value={customTo} min={customFrom} onChange={(iso) => setCustom('to', iso)}/>
               </div>
             )}
-            {/* Fleet segment */}
             <SegmentedControl
               label="Fleet"
               options={FLEET_TABS}
@@ -307,7 +261,6 @@ export const LorryCapacity = () => {
         </div>
       )}
 
-      {/* Summary metric tiles */}
       <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
         <StatCard label="Lorries" value={numOrDash(totals?.lorries)} />
         <StatCard label="Total Trips" value={numOrDash(totals?.total_trips)} />
@@ -319,9 +272,6 @@ export const LorryCapacity = () => {
         <StatCard label="Revenue/Trip" value={centiOrDash(totals?.revenue_per_trip_sen)} />
       </div>
 
-      {/* Per-lorry metric table — the shared DataTable (owner 2026-07-25:
-          every table = the SO sample). Sort / funnel filters / Columns drawer /
-          CSV export / frozen header all come from the component. */}
       <DataTable<LorryCapacityRow>
         tableId="lorry-capacity"
         exportName="lorry-capacity"
@@ -342,9 +292,6 @@ export const LorryCapacity = () => {
   );
 };
 
-/* Repair Days cell — locally controlled so typing doesn't thrash the query;
-   commits on blur / Enter only when the value changed (same contract as the
-   old hand-rolled row). */
 const RepairDaysCell = ({
   lorry, onSetRepair,
 }: {
@@ -352,7 +299,6 @@ const RepairDaysCell = ({
   onSetRepair: (days: number) => void;
 }) => {
   const [repair, setRepair] = useState(String(lorry.repair_days));
-  // Keep the local field in sync if the server value changes (range / fleet flip).
   useEffect(() => { setRepair(String(lorry.repair_days)); }, [lorry.repair_days]);
 
   const commitRepair = () => {

@@ -5,8 +5,6 @@ import type { Instalment, TermTemplate } from "../../lib/renovation/api";
 import { useStartingTerms } from "../../lib/renovation/paymentTerms";
 import { PaymentTermPicker } from "./renovationSoInstalments";
 
-/* The payment terms of a new renovation order (owner, 21 Dec 2026). The terms are kept per brand with no default for
-   every brand, as finance set them: the page used to show no terms at all then, and orders were saved without any. */
 const term = (id: string, name: string, brandId: number | null, isDefault: boolean, ...bps: number[]): TermTemplate => ({
   id, kind: "CUSTOMER", name, brandId, isDefault, active: true,
   lines: bps.map((pctBp, i) => ({ seq: i + 1, label: `Stage ${i + 1}`, pctBp, description: "", stageCode: null, trigger: "stage_start", payableOn: null })),

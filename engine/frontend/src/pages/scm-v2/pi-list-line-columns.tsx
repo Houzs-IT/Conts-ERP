@@ -1,12 +1,3 @@
-/* The Purchase Invoices grid's LINE columns (owner 2026-09-15: "exactly like
- * AutoCount — one row per line, the columns I choose").
- *
- * On screen each is compact per invoice (components/dataTableLineCells.tsx, the
- * one renderer every line-exporting list shares); in the export each line gets
- * its own row and cell. Labels are AutoCount's Purchase Invoice Detail Listing
- * captions (PI_LABELS). Values arrive spelled the AutoCount way from the server
- * (lib/pi-export-rows.ts). Money is sen on screen, ringgit in the file. */
-
 import { fmtSen } from "@2990s/shared";
 import type { Column } from "../../components/DataTable";
 import { LineValuesCell, lineSumColumn, lineTextColumn } from "../../components/dataTableLineCells";
@@ -15,8 +6,6 @@ import type { PiPoPriceSummary } from "../../vendor/scm/lib/pi-list-po-price";
 
 export type PiGridRow = { id: string; lines?: PiListLine[] };
 
-/** The invoice's lines at our PO prices. A line the PO never priced has no share
- *  in it, so a part-count says so rather than reading as the whole invoice. */
 export function PoAmountCell({ summary }: { summary: PiPoPriceSummary | undefined }) {
   if (!summary) return <span className="text-[12px] text-ink-muted">…</span>;
   if (summary.comparableLines === 0) return <span className="text-[12px] text-ink-muted">No PO price</span>;
@@ -46,7 +35,6 @@ export function piLineColumns<T extends PiGridRow>(): Record<string, Column<T, P
     lineValue: (_r, l) => senToRinggit(pick(l), 4),
     exportFormat: "rate",
   });
-  /* AutoCount's columns that hold no value in this ERP: blank cells, AutoCount's shape. */
   const blank = (key: string, label: string) => text(key, label, () => null, { width: "90px" });
 
   return {
@@ -57,9 +45,6 @@ export function piLineColumns<T extends PiGridRow>(): Record<string, Column<T, P
     location: text("location", L.location, (l) => l.location, { width: "90px" }),
     proj_no: blank("proj_no", L.projNo),
     qty: lineSumColumn<T, PiListLine>({ key: "qty", label: L.qty, linesOf, pick: (l) => l.qty, exportFormat: "number" }),
-    /* The two prices side by side on screen (owner 2026-11-04). The file keeps
-       AutoCount's "Unit Price", and PO Price has no export value of its own: the
-       export's PO column is po_unit_price. A PO price of 0 means never priced. */
     po_price: {
       key: "po_price",
       label: "PO Price",
@@ -71,7 +56,6 @@ export function piLineColumns<T extends PiGridRow>(): Record<string, Column<T, P
     line_total: money("line_total", L.lineTotal, (l) => l.line_total_sen),
     tax_code: blank("tax_code", L.taxCode),
     line_tax: blank("line_tax", L.lineTax),
-    /* No line tax in this ERP: Total (Ex) and Total (Inc) are the line total. */
     total_ex: money("total_ex", L.totalEx, (l) => l.line_total_sen),
     total_inc: money("total_inc", L.totalInc, (l) => l.line_total_sen),
     desc2: blank("desc2", L.desc2),

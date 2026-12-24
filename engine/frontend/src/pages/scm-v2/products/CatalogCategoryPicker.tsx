@@ -1,8 +1,3 @@
-/* Group + sub-category picker for one SKU. The sub-category list follows the
-   group; changing the group clears a sub-category that does not belong to it.
-   A legacy Houzs category (SOFA, ...) is shown as its group with its implied
-   sub-category, and is only rewritten if the user picks something else.
-   A hidden group or sub-category is offered only to the SKU that already has it. */
 import type { CatalogGroup } from '../../../vendor/shared/renovation-catalog';
 import { useRenovationCatalog } from '../../../vendor/scm/lib/renovation-catalog-queries';
 import styles from '../Products.module.css';

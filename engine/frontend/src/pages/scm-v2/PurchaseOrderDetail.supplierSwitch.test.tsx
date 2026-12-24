@@ -1,11 +1,3 @@
-/* HC-0207 — HC-PO-2611-048 was raised on 400-D002 EADECO, which has no binding
- * for DUNLOPILLO OTHOREST GENERASI 3.0 20CM MATT (S), so the line saved at RM 0.
- * Switching the supplier to 400-D001 Dunlopillo in Edit left it at RM 0: the
- * lines priced off the SAVED supplier's bindings, and an existing line enters
- * Edit with its price locked. Mounts the real page with its data hooks faked;
- * the line PATCH is the seam asserted.
- *
- * Also here, for the same mounted page: a line's own project (chew, 16 Dec 2026: "per item line 可能多个project呢？"). */
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -30,7 +22,6 @@ const h = vi.hoisted(() => ({
     }
     return this.supplierDetails.get(id);
   },
-  /* One object for every render: a fresh items array re-fires the page's edit seed forever. */
   detail: {
     data: {
       purchaseOrder: {

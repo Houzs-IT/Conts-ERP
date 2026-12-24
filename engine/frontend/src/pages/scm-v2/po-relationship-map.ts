@@ -1,27 +1,3 @@
-// po-relationship-map — the ONE builder for the Purchase Order's 5-node
-// Relationship Map, the purchase-side sibling of so-relationship-map.ts /
-// sales-doc-relationship-map.ts. Every node is read from the LIVE
-// `/document-flow` graph (the same company-scoped source every other map
-// uses), never a hand-built literal chain. Chain, from the PO's perspective
-// (owner 2026-07-27 — "PO 页要有 relation map"):
-//   Sales Order ▶ Purchase Order (current) ▶ GRN, then billing follows
-//   receipt: Purchase Invoice ▶ Purchase Return.
-//
-// ANCHORED traversal, not the family-wide slots the sales maps use: the graph
-// resolves the whole document family off the root SO(s), which can hold
-// SIBLING POs (one SO covered by several buys) — and a sibling's GRN must not
-// paint THIS PO's GRN node done while its own receipt progress sits at 0. So
-// the GRN / PI / PR nodes are walked along the graph's edges from this PO's
-// anchor key (po:{id} ▶ grn ▶ pi/pr), which are the real FKs
-// (grns.purchase_order_id, purchase_invoices.grn_id, purchase_returns.grn_id).
-//
-// The Sales Order node is the anchor resolution itself (rootSos ARE this PO's
-// source SOs — resolved through purchase_order_items.so_item_id). A PO raised
-// before the MRP-linked flow (2026-07-09) carries no so_item_id, so the graph
-// resolves no root — for those the node falls back to the SO doc numbers the
-// PO's own "From SOs: …" note records, which is the authoritative raise-time
-// record, not a guess (same ruling as document-flow's note-linked PO nodes).
-
 import { useCallback, useMemo } from 'react';
 import { useOpenDocInTab } from '../../lib/openDocInTab';
 import { useAuth } from '../../auth/AuthContext';
@@ -37,19 +13,6 @@ export type PoRelationshipHeader = {
   notes?: string | null;
 };
 
-/* The source SO doc numbers a PO's provenance note records.
- *
- * This was a hand-maintained twin of the backend's parser, with a comment
- * pointing at the writer and asking the reader to keep the two in step. As of
- * 2026-08-18 it is the SAME MODULE, mirrored into the frontend tree the way
- * every other shared rule here is (vendor/shared, refereed by
- * backend/scripts/check-shared-mirrors.mjs plus a byte-identity test).
- *
- * That matters more here than almost anywhere else: this node is the ONLY
- * place a pre-MRP PO's source Sales Order appears on screen, so a parser that
- * had learned the new label and forgotten the old one would not error — it
- * would quietly render an empty Sales Order node for every PO raised before
- * the rename. The shared module accepts both eras; see its comment. */
 export const parsePoNoteSos = parseProvenanceNote;
 
 const docCell = (labels: string[], plural: string, emptyDoc: string) =>
@@ -59,13 +22,6 @@ const docCell = (labels: string[], plural: string, emptyDoc: string) =>
       ? labels[0]!
       : `${labels.length} ${plural}`;
 
-/** Pure node builder for the PO chain (exported for unit tests). `soLabels`
- *  merges the graph's root-SO nodes with the note fallback (the hook does the
- *  merge); grn/pi/pr are the edge-walked nodes off THIS PO's anchor.
- *  `floatingSos` ("soft until DO, hard from DO") are the SO doc numbers the
- *  live MRP allocation currently pairs this PO with (coverage source 'mrp') —
- *  shown, never stored: the slot floats (dashed, "~") when nothing stored
- *  backs it, and a stored raise-link always paints the slot solid. */
 export function buildPoChainNodes(
   header: PoRelationshipHeader,
   soLabels: string[],
@@ -88,7 +44,6 @@ export function buildPoChainNodes(
         : nodes.length === 1
           ? 'Tap to open'
           : 'Tap to list';
-  // A floating SO that is ALSO stored (another SKU's raise-link) shows once.
   const floatOnly = floatingSos.filter((d) => !soLabels.includes(d));
   const allSo = [...soLabels, ...floatOnly];
   const purelyFloating = soLabels.length === 0 && floatOnly.length > 0;
@@ -108,8 +63,6 @@ export function buildPoChainNodes(
               : allSo.length === 1
                 ? 'Tap to open'
                 : 'Tap to list',
-      // Only a STORED link paints the slot done/green; a floating pairing is
-      // a live fact, not a record — it renders dashed via `float`.
       state: soLabels.length > 0 ? 'done' : 'pending',
       actionable: allSo.length > 0,
       float: purelyFloating,
@@ -146,15 +99,9 @@ export function usePoRelationshipMap(header: PoRelationshipHeader | null): {
   onNodeClick: (n: ChainNode) => boolean;
   amendments: AmendmentChip[];
   onAmendmentClick: (a: AmendmentChip) => boolean;
-  /* How this PO's SO hop is paired — 'floating' when any live MRP pairing
-     exists, 'provenance' when only stored raise-links do, null when neither.
-     The modal restyles the SO↔PO connector from it. */
   pairing: { kind: PairingKind } | null;
 } & DocChoiceApi {
   const notify = useNotify();
-  /* Several documents in one slot open a chooser whose every row clicks through
-     (2026-08-03) — naming them and pointing at a list the doc no cannot be
-     searched in left the operator copying numbers by hand. */
   const openDoc = useOpenDocInTab();
   const { choice, openChoice, closeChoice, pickChoice } = useDocChoice();
   const { can, pageAccess } = useAuth();
@@ -162,17 +109,9 @@ export function usePoRelationshipMap(header: PoRelationshipHeader | null): {
   const poId = header?.id ?? null;
   const flow = useDocumentFlow('po', poId);
 
-  /* FLOATING pre-DO pairing ("soft until DO, hard from DO") — the SO doc
-     numbers the live MRP allocation currently assigns this PO to, read from
-     the SAME usePoSoCoverage query key the PO list drill-down and every other
-     coverage reader use. Common path = react-query cache hit; cold path = the
-     one normal coverage fetch. NEVER a new endpoint, never a computeMrp call
-     added to document-flow (owner constraint: zero new backend load). */
   const cov = usePoSoCoverage('po', poId);
   const floatingSos = useMemo(() => floatingSoDocNos(cov.data), [cov.data]);
 
-  /* Edge-walk off this PO's anchor (see header comment): its own GRNs, then
-     the invoices / returns those GRNs carry. */
   const { soNodes, grnNodes, piNodes, prNodes } = useMemo(() => {
     const nodes: FlowNode[] = flow.data?.nodes ?? [];
     const edges: FlowEdge[] = flow.data?.edges ?? [];
@@ -190,8 +129,6 @@ export function usePoRelationshipMap(header: PoRelationshipHeader | null): {
     };
   }, [flow.data, poId]);
 
-  /* Note fallback fires only when the flow has LOADED and resolved no root SO
-     (pre-MRP PO) — a linked PO never shows note tokens over real nodes. */
   const flowLoaded = !flow.isLoading && flow.data != null;
   const noteSos = useMemo(
     () => (flowLoaded && soNodes.length === 0 ? parsePoNoteSos(header?.notes) : []),
@@ -201,8 +138,6 @@ export function usePoRelationshipMap(header: PoRelationshipHeader | null): {
     () => (soNodes.length > 0 ? soNodes.map((n) => n.label) : noteSos),
     [soNodes, noteSos],
   );
-  // Floating SOs no stored link already names (a stored raise-link always
-  // paints the slot solid; the pairing HOP can still float — see `pairing`).
   const floatOnlySos = useMemo(
     () => floatingSos.filter((d) => !soLabels.includes(d)),
     [floatingSos, soLabels],
@@ -217,17 +152,6 @@ export function usePoRelationshipMap(header: PoRelationshipHeader | null): {
     [floatingSos, soLabels],
   );
 
-  /* Amendments branch off this PO — BOTH kinds (owner 2026-07-27, "这个应该有
-     amendment SO 怎么没有?"):
-       · SO amendments off this PO's source SO — a pending SO revision is the
-         reason this PO must be re-approved, so it belongs on the PO map; the
-         graph already returns them (document-flow resolves them for the root
-         SO regardless of anchor type). Chip → /scm/amendments/:id.
-       · direct PO amendments on this PO (poAmendments spans sibling POs, so
-         keep this PO's own). Chip → /scm/po-amendments/:id.
-     The kind is carried in an id PREFIX ("so:" / "po:") so the one click
-     handler routes to the right job card; both detail routes are gated on
-     areas this PO page's viewer already holds. */
   const amendments: AmendmentChip[] = useMemo(() => {
     const so = (flow.data?.amendments ?? []).map((a) => ({
       id: `so:${a.id}`,
@@ -288,9 +212,6 @@ export function usePoRelationshipMap(header: PoRelationshipHeader | null): {
           });
           return false;
         }
-        /* Stored rows first (graph so-nodes navigate by doc_no — their id;
-           note tokens are the doc numbers verbatim), then the floating
-           pairings, each row saying what it is — live, never a stored link. */
         const storedRows = soNodes.length > 0
           ? soNodes.map((so) => ({ id: so.id, label: so.label, sub: so.status as string | null }))
           : noteSos.map((doc) => ({ id: doc, label: doc, sub: null as string | null }));
@@ -302,10 +223,6 @@ export function usePoRelationshipMap(header: PoRelationshipHeader | null): {
           openDoc(`/scm/sales-orders/${encodeURIComponent(rows[0]!.id)}`);
           return true;
         }
-        /* Several SOs, one slot. The SO list searches its own refs, not a PO
-           number, so "go find them" landed nowhere — each SO is a row that opens
-           it. Graph so-nodes and note tokens are both doc numbers, so both route
-           the same way. */
         openChoice({
           title: floatRows.length === 0
             ? 'Raised from more than one sales order'

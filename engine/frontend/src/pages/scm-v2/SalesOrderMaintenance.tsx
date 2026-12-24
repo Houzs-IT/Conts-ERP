@@ -1,21 +1,3 @@
-// ----------------------------------------------------------------------------
-// SalesOrderMaintenance — single-purpose page that owns the State → Warehouse
-// mapping CRUD + the States/Cities/Postcodes CRUD that drives the SO module's
-// cascading customer-address dropdowns.
-//
-// History: this content lived inside Settings → "Localities" tab (added in
-// PR #158 + PR #160). Commander 2026-05-27 moved it out — "我觉得 localities
-// 搬过去 salesorder 那边开一个 button 好像 salesorder maintenance" — because
-// the data is only consumed by the Sales Order module (Customer Card cascading
-// dropdowns + auto-suggest of Sales Location from dispatch warehouse) and
-// doesn't belong in the generic Settings tab.
-//
-// Entry points:
-//   - Toolbar button on /mfg-sales-orders (Maintenance button)
-//   - Sidebar B2B Sales → SO Maintenance
-//   - Direct URL /mfg-sales-orders/maintenance
-// ----------------------------------------------------------------------------
-
 import { SoBrandsSection } from './SoBrandsSection';
 import { LetterheadsSection, PaymentTermsSection } from '../renovation/RenovationSettings';
 import { PackageTemplatesSection } from '../renovation/QuotationTemplates';
@@ -31,8 +13,6 @@ import { useAuth as useHouzsAuth } from '../../auth/AuthContext';
 import { useToast } from '../../vendor/scm/components/Toast';
 import { useNotify } from '../../vendor/scm/components/NotifyDialog';
 import { useConfirm } from '../../vendor/scm/components/ConfirmDialog';
-/* Venues are maintained centrally in Project Maintenance; this section is a
-   read-only view sourced from /api/projects/venues. */
 import { useVenues, type VenueRow } from '../../vendor/scm/lib/venues-queries';
 import { DataTable } from '../../components/DataTable';
 import {
@@ -40,14 +20,7 @@ import {
   useUpsertStateWarehouseMapping,
   useDeleteStateWarehouseMapping,
 } from '../../vendor/scm/lib/state-warehouse-queries';
-/* useCreateWarehouse / useUpdateWarehouse / useDeleteWarehouse dropped —
-   warehouse master CRUD belongs at Inventory → Warehouses. The L2 view
-   only READS the warehouse list. */
 import { useWarehouses } from '../../vendor/scm/lib/inventory-queries';
-/* Per-state → delivery-region(s) mapping. The region MASTER buckets are edited
-   in Delivery Regions; here each state row picks which bucket(s) it falls under
-   (a state can map to MANY regions). Both hooks were vendored-in but unused —
-   the queries comment flags this as "drives the SO Maintenance multi-select". */
 import {
   useDeliveryPlanningRegions,
   useStateDeliveryRegions,
@@ -71,8 +44,6 @@ import {
 import { parseInstallmentMonths } from '../../vendor/scm/components/PaymentsTable';
 import styles from './SalesOrderMaintenance.module.css';
 
-/* One section per tab, like the Property OS settings page: the tab shows only
-   that section. The tab lives in ?tab= so a link or a reload keeps it. */
 const SECTION_TABS = [
   'venues', 'geo', 'brands', 'package-templates', 'payment-terms', 'letterheads', 'dropdowns', 'handover',
 ] as const;
@@ -156,24 +127,6 @@ export const SalesOrderMaintenance = () => {
   );
 };
 
-/* ──────────────────────────────────────────────────────────────────────────
-   LoadError — a reference list that FAILED to load must say so.
-
-   This page reads seven lists and renders every one through `?? []`. That
-   fallback is fine for the render path (the mapper needs an array) but it is
-   NOT an answer to "did the load fail": a 403 on the warehouse list rendered as
-   an empty Warehouse dropdown, which reads as "there are no warehouses" — the
-   operator has no way to tell a refusal from an empty table, and the owner spent
-   a session believing the reference data was gone. So every section pairs its
-   `?? []` render with an explicit isError banner.
-
-   `err.message` is ALREADY plain language: authedFetch runs every non-ok
-   response through humanApiError (the house helper) before throwing, so a 403
-   arrives here as "You don't have permission to do that." and a 500 as "The
-   system hit a problem…". Nothing is re-mapped here — re-mapping it would be the
-   second copy of that rule.
-   ────────────────────────────────────────────────────────────────────────── */
-
 const LoadError = ({ what, error }: { what: string; error: unknown }) => (
   <div
     role="alert"
@@ -183,12 +136,6 @@ const LoadError = ({ what, error }: { what: string; error: unknown }) => (
     {error instanceof Error ? error.message : 'Please try again.'}
   </div>
 );
-
-/* ──────────────────────────────────────────────────────────────────────────
-   Maintenance body — formerly LocalitiesTab in Settings.tsx.
-   - Top: State → Warehouse mapping CRUD (state_warehouse_mappings table)
-   - Bottom: Geo registry — Country L1 → State L2 → City L3 drill-down
-     (replaces the old flat 2933-row States/Cities/Postcodes table). */
 
 const SectionPanel = ({ children }: { children: ReactNode }) => (
   <section className="rounded-lg border border-border bg-surface px-4 py-4">{children}</section>
@@ -216,18 +163,8 @@ const MaintenanceBody = ({ canEdit, activeTab }: { canEdit: boolean; activeTab: 
     return m;
   }, [mappings.data]);
 
-  /* Task #120 — Optimistic mirror of the warehouse-per-state selection.
-     Root cause of the "我选了 warehouse 可是没有反应" bug: the <select> was
-     fully controlled by mappings.data, which only refreshes after the
-     mutation's onSuccess invalidates the query. During the in-flight
-     window the select snapped back to the prior value, so commander
-     perceived no reaction. The local override below applies the new
-     value immediately on change, then falls back to the persisted value
-     once the query refetches. The pendingState set guards each state
-     row so notes saves don't reset other rows' visible selections. */
   const [pendingByState, setPendingByState] = useState<Map<string, string | null>>(new Map());
   useEffect(() => {
-    // Once the persisted mapping matches our optimistic value, drop the override.
     if (pendingByState.size === 0) return;
     const next = new Map(pendingByState);
     let changed = false;
@@ -241,11 +178,6 @@ const MaintenanceBody = ({ canEdit, activeTab }: { canEdit: boolean; activeTab: 
     if (changed) setPendingByState(next);
   }, [mappedByState, pendingByState]);
 
-  /* Per-state → delivery-region(s) mapping (the REGION column beside Warehouse).
-     regionMasters = the bucket list the multi-select offers; stateRegions = the
-     current per-state region-code set (keyed by state NAME). Same optimistic
-     mirror pattern as the warehouse select: apply the chosen set immediately,
-     drop the override once the persisted map catches up. */
   const regionMasters = useDeliveryPlanningRegions();
   const stateRegions = useStateDeliveryRegions();
   const setStateRegions = useSetStateDeliveryRegions();
@@ -263,7 +195,6 @@ const MaintenanceBody = ({ canEdit, activeTab }: { canEdit: boolean; activeTab: 
     let changed = false;
     for (const [state, optimistic] of pendingRegionsByState) {
       const persisted = regionCodesByState.get(state) ?? [];
-      // Order-independent set compare — persisted matches our optimistic pick.
       const same = persisted.length === optimistic.length
         && [...persisted].sort().join('\0') === [...optimistic].sort().join('\0');
       if (same) { next.delete(state); changed = true; }
@@ -271,10 +202,6 @@ const MaintenanceBody = ({ canEdit, activeTab }: { canEdit: boolean; activeTab: 
     if (changed) setPendingRegionsByState(next);
   }, [regionCodesByState, pendingRegionsByState]);
 
-  /* Commander 2026-05-27: 4-level drill-down — Country L1 → State L2 →
-     City L3 → Postcode L4. State L2 also exposes an inline Country edit
-     cell so a state can be moved to a different country in one shot
-     (bulk PATCH on every locality under that state). */
   const [geoView, setGeoView]                 = useState<'country' | 'state' | 'city' | 'postcode'>('country');
   const [selectedCountry, setSelectedCountry] = useState<string>('');
   const [selectedState,   setSelectedState]   = useState<string>('');
@@ -285,8 +212,6 @@ const MaintenanceBody = ({ canEdit, activeTab }: { canEdit: boolean; activeTab: 
   const [newPostcode, setNewPostcode] = useState('');
   const [newCountry, setNewCountry] = useState('');
 
-  /* Group localities by (country) → (country, state) for the L1 + L2 stat
-     tiles, computed once per data refresh. */
   const localityGroups = useMemo(() => {
     const rows = localities.data ?? [];
     const byCountry = new Map<string, {
@@ -326,19 +251,13 @@ const MaintenanceBody = ({ canEdit, activeTab }: { canEdit: boolean; activeTab: 
     };
   }, [localities.data]);
 
-  /* All localities matching (selectedCountry, selectedState). */
   const stateLocalities: LocalityRow[] = useMemo(() => {
     if (!selectedCountry || !selectedState) return [];
     return (localities.data ?? [])
       .filter((r) => (r.country || 'Malaysia') === selectedCountry && r.state === selectedState);
   }, [localities.data, selectedCountry, selectedState]);
 
-  /* L3 = distinct cities under selectedState, with postcode count badge. */
   const citiesInState = useMemo(() => {
-    /* Per-city aggregate: postcode count + the single warehouseId that
-       all postcodes under the city share. If postcodes diverge (mixed),
-       the city's warehouseId is null and the UI shows a "(mixed)"
-       indicator — commander's bulk-stamp edit normalises them. */
     const byCity = new Map<string, {
       city: string;
       postcodeCount: number;
@@ -361,7 +280,6 @@ const MaintenanceBody = ({ canEdit, activeTab }: { canEdit: boolean; activeTab: 
     return Array.from(byCity.values()).sort((a, b) => (a.city ?? '').localeCompare(b.city ?? ''));
   }, [stateLocalities]);
 
-  /* L4 = postcodes under (selectedState, selectedCity) — the actual leaf rows. */
   const postcodeRows: LocalityRow[] = useMemo(() => {
     if (!selectedCity) return [];
     return stateLocalities
@@ -370,11 +288,6 @@ const MaintenanceBody = ({ canEdit, activeTab }: { canEdit: boolean; activeTab: 
   }, [stateLocalities, selectedCity]);
 
   const addLocality = () => {
-    /* L4 (postcode view) locks country + state + city; only Postcode
-       input is shown. L3 (city view) locks country + state; user enters
-       City + Postcode. Lower levels currently can't add (commander adds
-       a new state by opening a new state row at L2 — out of scope for
-       this PR; for now Malaysia's 16 states are seeded). */
     const lockedCountry   = geoView !== 'country' && selectedCountry ? selectedCountry : '';
     const lockedState     = (geoView === 'city' || geoView === 'postcode') && selectedState ? selectedState : '';
     const lockedCity      = geoView === 'postcode' && selectedCity ? selectedCity : '';
@@ -401,9 +314,6 @@ const MaintenanceBody = ({ canEdit, activeTab }: { canEdit: boolean; activeTab: 
     });
   };
 
-  /* Bulk-stamp every locality under (state, city) with the same
-     warehouse_id. Commander 2026-05-27: "manually 换那个 cities 是要 under
-     什么 warehouse 可是全部 postcode 都是跟着一起换 因为上级已经混改了". */
   const setCityWarehouse = async (state: string, city: string, warehouseId: string | null) => {
     const rows = stateLocalities.filter((r) => r.city === city && r.id);
     if (rows.length === 0) return;
@@ -419,11 +329,6 @@ const MaintenanceBody = ({ canEdit, activeTab }: { canEdit: boolean; activeTab: 
     }
   };
 
-  /* Move every locality under a state to a new country in one shot.
-     Commander 2026-05-27: "然后我这些 state 要怎样换 country？包过 state".
-     Done client-side via parallel PATCHes — for a typical state (~150
-     postcodes) this is a few-hundred-ms hit, acceptable for an admin
-     action. If perf becomes an issue, add a bulk endpoint later. */
   const moveStateToCountry = async (state: string, fromCountry: string, toCountry: string) => {
     const trimmed = toCountry.trim();
     if (!trimmed || trimmed === fromCountry) return;
@@ -444,7 +349,6 @@ const MaintenanceBody = ({ canEdit, activeTab }: { canEdit: boolean; activeTab: 
     }
   };
 
-  /* Navigation helpers — keep view state self-consistent. */
   const goToCountry      = () => { setGeoView('country'); setSelectedCountry(''); setSelectedState(''); setSelectedCity(''); };
   const goToState        = () => { setGeoView('state');   setSelectedState(''); setSelectedCity(''); };
   const goToCity         = () => { setGeoView('city');    setSelectedCity(''); };
@@ -454,41 +358,15 @@ const MaintenanceBody = ({ canEdit, activeTab }: { canEdit: boolean; activeTab: 
 
   return (
     <div className="space-y-4">
-      {/* ── Venues CRUD (Migration 0086) ───────────────────────────────
-          Parallel-to-warehouses master list. Sales-side staff get a
-          venue_id; every POS-created SO is stamped with the salesperson's
-          venue for venue-level reporting. */}
       {activeTab === 'venues' && (
         <SectionPanel>
           <VenuesSection canEdit={canEdit} />
         </SectionPanel>
       )}
 
-      {/* ── Unified Geo + Warehouse drill-down (Commander 2026-05-27) ──
-          Commander folded the separate State→Warehouse table and the Geo
-          registry into ONE table: "添加多一个 column 给我选择 country 然后
-          可以 assign 这个 state under 什么 warehouse 然后双击点进去可以
-          看到全部 cities 再双击点进去可以看到全部 postcode 同时这每个
-          layer 都有 create 的功能".
-
-          L1 default — Country list (with state/city/postcode counts)
-                 double-click → drill
-          L2  — States in country, columns: State / Country / Warehouse /
-                 Notes / Cities / Postcodes
-                 double-click row → drill into cities
-          L3  — Cities in state, columns: City / Postcodes count
-                 double-click row → drill into postcodes
-          L4  — Postcodes in city, columns: Postcode / delete
-
-          Each level also has its own Add form at the bottom. */}
       {activeTab === 'geo' && (
       <SectionPanel>
 
-      {/* Warehouse master lives at Inventory → Warehouses — commander
-          2026-05-27 "这个 warehouse 是 inventory 那边 create 的 这边 create 不到
-          的". The note used to be a code comment nobody on the page could read,
-          so the operator was told nothing about WHERE to go; it is now a link,
-          for the same reason the Venues notice below is one. */}
       <div className={styles.banner}>
         Warehouses are maintained in{' '}
         <Link to="/scm/warehouses" className="font-semibold text-primary underline underline-offset-2">
@@ -498,9 +376,6 @@ const MaintenanceBody = ({ canEdit, activeTab }: { canEdit: boolean; activeTab: 
         deactivate a warehouse there.
       </div>
 
-      {/* A refused / failed reference read must not render as an empty picker —
-          see LoadError above. These three back the Warehouse and Region columns
-          of the state table. */}
       {localities.isError  && <LoadError what="the geo list"        error={localities.error} />}
       {warehouses.isError  && <LoadError what="the warehouse list"  error={warehouses.error} />}
       {regionMasters.isError && <LoadError what="the delivery regions" error={regionMasters.error} />}
@@ -519,7 +394,6 @@ const MaintenanceBody = ({ canEdit, activeTab }: { canEdit: boolean; activeTab: 
         {geoView === 'postcode' && 'Leaf level — edit / delete + add new postcodes here.'}
       </div>
 
-      {/* Breadcrumb */}
       {geoView !== 'country' && (
         <div className={styles.filterBar}>
           <button type="button" className={styles.editBtn} onClick={goToCountry}>
@@ -545,7 +419,6 @@ const MaintenanceBody = ({ canEdit, activeTab }: { canEdit: boolean; activeTab: 
         </div>
       )}
 
-      {/* L1 — Country list */}
       {geoView === 'country' && (
         <div className={styles.geoTable}>
           {localities.isLoading ? (
@@ -571,11 +444,6 @@ const MaintenanceBody = ({ canEdit, activeTab }: { canEdit: boolean; activeTab: 
         </div>
       )}
 
-      {/* L1 — Add Country form. Commander 2026-05-27: "add a country
-          should be only country dont need state and code and city". One
-          input. Backend seeds a placeholder locality (state/city/postcode
-          all '—') so the country shows up in L1; commander drills into
-          L2 to add real states. */}
       {geoView === 'country' && canEdit && (
         <div className={styles.addRowCard}>
           <div className={styles.addRowEyebrow}>Add a country</div>
@@ -607,7 +475,6 @@ const MaintenanceBody = ({ canEdit, activeTab }: { canEdit: boolean; activeTab: 
         </div>
       )}
 
-      {/* L2 — States in selected country, integrated with warehouse + notes */}
       {geoView === 'state' && (
         <div className={styles.geoTable}>
           {(() => {
@@ -661,11 +528,6 @@ const MaintenanceBody = ({ canEdit, activeTab }: { canEdit: boolean; activeTab: 
                         </td>
                         <td onDoubleClick={(e) => e.stopPropagation()}>
                           {(() => {
-                            /* Multi-select: a state can fall under several region
-                               buckets. Native <select multiple> keeps the same
-                               styles.input look as the Warehouse select while
-                               allowing a multi-pick. Optimistic mirror via
-                               pendingRegionsByState (mirrors displayWarehouseId). */
                             const displayRegionCodes = pendingRegionsByState.has(s.state)
                               ? pendingRegionsByState.get(s.state) ?? []
                               : regionCodesByState.get(s.state) ?? [];
@@ -695,7 +557,6 @@ const MaintenanceBody = ({ canEdit, activeTab }: { canEdit: boolean; activeTab: 
                                         `${s.state} → ${regionCodes.length ? regionCodes.join(', ') : 'no region'}`,
                                       ),
                                       onError: (err) => {
-                                        // Roll back the optimistic pick on failure.
                                         setPendingRegionsByState((m) => {
                                           const next = new Map(m);
                                           next.set(s.state, prev);
@@ -810,12 +671,6 @@ const MaintenanceBody = ({ canEdit, activeTab }: { canEdit: boolean; activeTab: 
         </div>
       )}
 
-      {/* L2 — Add State form. Commander 2026-05-27: "add state is to choose
-          under which country and under which warehouse no more cities and
-          postcode". Only inputs the user provides are State name, Code,
-          Warehouse. We seed a placeholder my_localities row with city
-          '—' / postcode '—' so the state appears in L2's localityGroups
-          aggregation; commander drills in via L3 to add real cities. */}
       {geoView === 'state' && canEdit && (
         <div className={styles.addRowCard}>
           <div className={styles.addRowEyebrow}>Add a state in {selectedCountry} — pick its default warehouse</div>
@@ -827,7 +682,7 @@ const MaintenanceBody = ({ canEdit, activeTab }: { canEdit: boolean; activeTab: 
               value={newStateCode} onChange={(e) => setNewStateCode(e.target.value)} />
             <select
               className={styles.input}
-              value={newCountry /* repurposed as the new-state warehouseId picker */}
+              value={newCountry }
               onChange={(e) => setNewCountry(e.target.value)}
               aria-label="Default warehouse for this state"
             >
@@ -842,14 +697,12 @@ const MaintenanceBody = ({ canEdit, activeTab }: { canEdit: boolean; activeTab: 
               onClick={async () => {
                 const state = newState.trim();
                 const stateCode = newStateCode.trim().toUpperCase();
-                const whId = newCountry.trim();  // repurposed; '' = no default
+                const whId = newCountry.trim();
                 if (!state || !stateCode) {
                   notify({ title: 'State name and code are required.', tone: 'error' });
                   return;
                 }
                 try {
-                  /* Seed placeholder locality so L2 picks up the new state.
-                     Commander adds real cities/postcodes by drilling into L3. */
                   await createLoc.mutateAsync({
                     state, stateCode, city: '—', postcode: '—',
                     country: selectedCountry || 'Malaysia',
@@ -875,9 +728,6 @@ const MaintenanceBody = ({ canEdit, activeTab }: { canEdit: boolean; activeTab: 
         </div>
       )}
 
-      {/* L3 — Cities. Warehouse column lets commander override the state-
-          level default per city. Bulk-stamps all postcodes under the city
-          when changed. Empty value means "follow state". */}
       {geoView === 'city' && (
         <div className={styles.geoTable}>
           {citiesInState.length === 0 ? (
@@ -914,23 +764,16 @@ const MaintenanceBody = ({ canEdit, activeTab }: { canEdit: boolean; activeTab: 
                                 disabled={updateLoc.isPending}
                                 onChange={(e) => {
                                   const v = e.target.value;
-                                  if (v === '__mixed__') return; // sentinel
+                                  if (v === '__mixed__') return;
                                   setCityWarehouse(selectedState, c.city, v || null);
                                 }}
                               >
                                 {c.mixed && <option value="__mixed__">(mixed)</option>}
-                                {/* Empty value = inherit state. Display the
-                                    inherited warehouse name directly, no
-                                    "— follow state (...)" decoration. */}
                                 <option value="">{stateWhLabel}</option>
                                 {sortByText((warehouses.data ?? []).filter((w) => w.is_active)).map((w) => (
                                   <option key={w.id} value={w.id}>{w.code}</option>
                                 ))}
                               </select>
-                              {/* "Inherits:" hint dropped — commander
-                                  2026-05-27 "this direct show selangor
-                                  warehouse dont be 复杂". Inherited value
-                                  is already displayed in the select. */}
                             </>
                           ) : (
                             c.mixed ? '(mixed)' : (
@@ -951,7 +794,6 @@ const MaintenanceBody = ({ canEdit, activeTab }: { canEdit: boolean; activeTab: 
         </div>
       )}
 
-      {/* L3 — Add City form */}
       {geoView === 'city' && canEdit && (
         <div className={styles.addRowCard}>
           <div className={styles.addRowEyebrow}>Add a city in {selectedState}, {selectedCountry} (seeds first postcode)</div>
@@ -968,7 +810,6 @@ const MaintenanceBody = ({ canEdit, activeTab }: { canEdit: boolean; activeTab: 
         </div>
       )}
 
-      {/* L4 — Postcodes leaf */}
       {geoView === 'postcode' && (
         <div className={styles.geoTable}>
           {postcodeRows.length === 0 ? (
@@ -1016,7 +857,6 @@ const MaintenanceBody = ({ canEdit, activeTab }: { canEdit: boolean; activeTab: 
         </div>
       )}
 
-      {/* L4 — Add Postcode */}
       {geoView === 'postcode' && canEdit && (
         <div className={styles.addRowCard}>
           <div className={styles.addRowEyebrow}>
@@ -1032,17 +872,6 @@ const MaintenanceBody = ({ canEdit, activeTab }: { canEdit: boolean; activeTab: 
         </div>
       )}
 
-      {/* Warehouse master CRUD lives at Inventory → Warehouses, not here.
-          Commander 2026-05-27: "这个 warehouse 是 inventory 那边 create 的
-          这边 create 不到的 inventory 开了直接 sync 过来". The L2 state row
-          above reads the live warehouse list via useWarehouses() so any
-          add/edit done in Inventory shows up here automatically. */}
-
-      {/* ── Dropdowns CRUD (Task #118) ─────────────────────────────────
-          One mini-table per category. Backed by so_dropdown_options
-          (migration 0081) — replaces the four hardcoded TS consts that
-          used to drive customer type / building type / relationship /
-          payment method dropdowns. */}
       </SectionPanel>
       )}
 
@@ -1052,20 +881,10 @@ const MaintenanceBody = ({ canEdit, activeTab }: { canEdit: boolean; activeTab: 
       {activeTab === 'letterheads' && <SectionPanel><LetterheadsSection /></SectionPanel>}
       {activeTab === 'dropdowns' && <SectionPanel><DropdownsSection canEdit={canEdit} /></SectionPanel>}
 
-      {/* Salesperson handover (owner 2026-08-17, on a resignation). The page only
-          lets activeTab be 'handover' for someone holding the permission the API
-          enforces, so a maintainer who may not re-attribute orders never sees a
-          tool that would 403. */}
       {activeTab === 'handover' && <SectionPanel><SalespersonHandover /></SectionPanel>}
     </div>
   );
 };
-
-/* ──────────────────────────────────────────────────────────────────────────
-   Dropdowns section — 4 collapsible sub-cards (one per category) backed
-   by so_dropdown_options. Each card renders a mini-table with edit-in-
-   place rows + an "+ Add option" affordance inline at the bottom.
-   ────────────────────────────────────────────────────────────────────── */
 
 const DROPDOWN_CARDS: Array<{ category: SoDropdownCategory; title: string; help: string }> = [
   {
@@ -1092,8 +911,6 @@ const DROPDOWN_CARDS: Array<{ category: SoDropdownCategory; title: string; help:
           'wired to order logic, so they can\'t be removed, turned off, or ' +
           'added to; the Value column is the fixed key each app maps on.',
   },
-  /* Task #122 (cascade) — three L2 buckets that show up under Merchant
-     and Online, edited the same way as the L1 list above. */
   {
     category: 'payment_merchant',
     title:    'Payment Merchant (Bank)',
@@ -1115,20 +932,8 @@ const DROPDOWN_CARDS: Array<{ category: SoDropdownCategory; title: string; help:
               'Method=Installment. One-off (no installment) / 3 / 6 / 12 / 24 / ' +
               '36 months. Stored as the term in months on the payment row.',
   },
-  /* Venues are NOT in this editable so_dropdown_options list. Houzs sources
-     venues centrally from Project Maintenance (PMS, /api/projects/venues) and
-     the SO venue picker is locked to the salesperson's staff.venue_id — the
-     so_dropdown_options category='venue' was never read by any picker. The
-     read-only PMS venue list is rendered above by <VenuesSection>; the
-     duplicate editable "VENUE" card was removed so venues have a single
-     source of truth. */
 ];
 
-/* Renovation mode (Conts, 14 Oct 2026): the renovation sales order form has no
-   Customer Type pick list in use, no Building Type (the property type list in
-   Project Maintenance replaces it) and no Emergency Contact, so their lists are
-   hidden here. Hidden, not deleted: the rows and Houzs's screens are untouched.
-   Every payment list stays exactly as it is. */
 const RENO_HIDDEN_DROPDOWNS: ReadonlySet<SoDropdownCategory> = new Set<SoDropdownCategory>(['customer_type', 'building_type', 'relationship']);
 
 const DropdownsSection = ({ canEdit }: { canEdit: boolean }) => {
@@ -1187,12 +992,6 @@ const DropdownCategoryCard = ({
   rows:     SoDropdownOption[];
   canEdit:  boolean;
 }) => {
-  /* Owner 2026-07-19: "可不可以把 default 关着". Every category card starts
-     COLLAPSED so the page opens as a short list of section headers instead of a
-     scroll-tower — PAYMENT METHOD was the odd one out only because this default
-     was `true` for all of them and it happened to be the card he landed on.
-     Expand/collapse is not persisted anywhere (no localStorage, no URL param),
-     so this is purely the initial default; a user's clicks behave as before. */
   const [expanded, setExpanded] = useState(false);
   const notify = useNotify();
   const askConfirm = useConfirm();
@@ -1201,11 +1000,9 @@ const DropdownCategoryCard = ({
   const updateOpt = useUpdateSoDropdownOption();
   const deleteOpt = useDeleteSoDropdownOption();
 
-  // Add-row state (sort_order is auto-appended to end — no input field)
   const [newValue, setNewValue]    = useState('');
   const [newLabel, setNewLabel]    = useState('');
 
-  // Per-row edit buffers (uncommitted edits) — keyed by id.
   const [edits, setEdits] = useState<Record<string, Partial<{ value: string; label: string; sortOrder: number }>>>({});
 
   const commitRow = (row: SoDropdownOption) => {
@@ -1216,7 +1013,6 @@ const DropdownCategoryCard = ({
     if (buf.label     !== undefined && buf.label     !== row.label)     patch.label     = buf.label;
     if (buf.sortOrder !== undefined && buf.sortOrder !== row.sortOrder) patch.sortOrder = buf.sortOrder;
     if (Object.keys(patch).length === 1) {
-      // no real change — just clear the buffer
       setEdits((e) => { const next = { ...e }; delete next[row.id]; return next; });
       return;
     }
@@ -1280,10 +1076,6 @@ const DropdownCategoryCard = ({
     if (fromIndex >= 0 && toIndex >= 0) void moveRow(fromIndex, toIndex);
   };
 
-  /* Where a new row lands, only at create time. A new installment plan goes in
-     by month count, so "5 months" sits between 3 and 6; plans with no month
-     count (One-off) sort first. A new bank goes in A to Z by its label. The
-     arrows still move rows by hand afterwards; other lists append as before. */
   const findInsertIndex = (value: string, label: string): number | null => {
     let insertIndex = -1;
     if (category === 'installment_plan') {
@@ -1303,9 +1095,6 @@ const DropdownCategoryCard = ({
       void notify({ title: 'Both Value and Label are required.', tone: 'error' });
       return;
     }
-    /* Auto-append: new row gets sort_order = max(existing) + 1 so it
-       lands at the bottom. Commander hid the Sort field — order is
-       managed by add sequence, not by manual numbers. */
     const maxSort = rows.reduce((m, r) => Math.max(m, r.sortOrder), 0);
     const insertIndex = findInsertIndex(value, label);
     const sortOrder = insertIndex === null ? maxSort + 1 : insertIndex + 1;
@@ -1324,8 +1113,6 @@ const DropdownCategoryCard = ({
 
   return (
     <div className={styles.tableCard}>
-      {/* Collapsible category header — mono uppercase eyebrow on a surface-2
-          strip, matching the .table thead / add-row eyebrow rhythm. */}
       <button
         type="button"
         onClick={() => setExpanded((v) => !v)}
@@ -1356,21 +1143,12 @@ const DropdownCategoryCard = ({
                   {canEdit && <th className={styles.handleCell} aria-label="Drag to reorder" />}
                   <th style={{ width: '30%' }}>Value</th>
                   <th style={{ width: '50%' }}>Label</th>
-                  {/* Sort column hidden — commander 2026-05-27 "sort 1/2
-                      meaning? 不需要把？". Display order still follows
-                      sort_order ASC, but new rows auto-append (handled in
-                      addRow below) so users never type sort numbers. */}
                   <th style={{ width: 80 }}>Active</th>
                   {canEdit && <th className={styles.actionsCell} aria-label="actions" />}
                 </tr>
               </thead>
               <tbody>
                 {orderedRows.map((row, rowIndex) => {
-                  /* 2026-06-06 payment-method unify — the four core method
-                     rows are a locked set: label + order editable, value /
-                     active / delete blocked (the API mirrors this with a
-                     409). Controls stay visible so the reason is
-                     discoverable, not hidden. */
                   const lockedRow = isCorePaymentMethodRow(category, row.value);
                   const lockHint =
                     'Core payment method — wired to order logic. Rename or reorder it; it can\'t be removed or turned off.';
@@ -1520,8 +1298,6 @@ const DropdownCategoryCard = ({
             </div>
           )}
 
-          {/* 2026-06-06 payment-method unify — no Add for the locked
-              category; a hint explains why instead of hiding silently. */}
           {category === 'payment_method' && (
             <div
               className={`flex items-center gap-2 bg-surface-2 px-4 py-3 text-[11.5px] text-ink-muted${
@@ -1538,8 +1314,6 @@ const DropdownCategoryCard = ({
             </div>
           )}
           {canEdit && category !== 'payment_method' && (
-            /* Sort input removed — commander 2026-05-27. New rows auto-append
-               to the end (sort_order = rows.length + 1). */
             <div
               className={`grid grid-cols-[1fr_1.5fr_auto] gap-2 bg-surface-2 px-4 py-3${
                 rows.length > 0 ? ' border-t border-border-subtle' : ''
@@ -1573,30 +1347,11 @@ const DropdownCategoryCard = ({
   );
 };
 
-/* ════════════════════════════════════════════════════════════════════════
-   VenuesSection — Migration 0086 venues CRUD, lives above the Geo drill.
-   Code/Name/Address/Active pattern (commander spec). Soft-delete only;
-   historical SO.venue_id keeps resolving when the venue is reactivated.
-   ════════════════════════════════════════════════════════════════════════ */
-
-// Venues are now maintained CENTRALLY in Houzs's Project Maintenance / PMS
-// (sourced via /api/projects/venues). This SCM section is READ-ONLY — it shows
-// the venues the SO/CO pickers resolve against, and points editors at Project
-// Maintenance for any add / rename / deactivate. `canEdit` is unused now (kept
-// in the prop signature so the call site doesn't change).
 const VenuesSection = (_props: { canEdit: boolean }) => {
   const venues = useVenues();
 
   return (
     <section className={styles.anchor}>
-      {/* Venue mastering genuinely lives in Project Maintenance
-          (routes/projects.ts /venues; VenueManager in ProjectMaintenance.tsx) —
-          ONE source of truth, deliberately not duplicated here. But "maintained
-          in Project Maintenance" with no way to get there is a dead end: the
-          operator is told the control exists and not where. The link makes the
-          notice actionable. Project Maintenance is its own page-access gate
-          (projects.maintenance = full), so this may land a user on Forbidden —
-          that is the honest answer, and better than silence. */}
       <div className={styles.banner} style={{ marginBottom: 10 }}>
         Venues come from two places. Exhibition venues are maintained in{' '}
         <Link
@@ -1620,9 +1375,6 @@ const VenuesSection = (_props: { canEdit: boolean }) => {
           { key: 'name', label: 'Name', getValue: (v) => v.name, render: (v) => <strong className="font-semibold text-ink">{v.name}</strong> },
           {
             key: 'origin', label: 'Origin', getValue: (v) => (v.origin === 'SHOWROOM' ? 'Showroom' : 'Exhibition'),
-            /* Its own column, not folded into the name, so the owner can tell a
-               showroom from an exhibition venue at a glance: they are maintained
-               in different places and mean different things in the fair P&L. */
             render: (v) => (
               <span
                 className={`inline-flex items-center rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider ${
@@ -1656,9 +1408,4 @@ const VenuesSection = (_props: { canEdit: boolean }) => {
     </section>
   );
 };
-
-/* thStyle / tdStyle / emptyStyle / inputStyle constants — removed with the
-   Ink & Petrol restyle. VenuesSection now composes with .table + .empty
-   from SalesOrderMaintenance.module.css (see the sectionHead + venuesCard
-   pattern in that file). */
 

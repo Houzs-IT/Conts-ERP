@@ -1,23 +1,3 @@
-// ----------------------------------------------------------------------------
-// OfficialReceipts — /scm/official-receipts, the OR book (GL redesign item 9b).
-// Every customer payment's OFFICIAL RECEIPT document lives here: the drafts
-// waiting for their money to be confirmed and the formal run per channel.
-// Distinct from /scm/receipts (这个月收了什么钱 money-in list) — that page is
-// about the ledger, this one is about the paper. Buttons per row — Print
-// (DRAFT prints with the watermark) and, on a draft, Confirm received —
-// finance's alone (scm.payment_voucher.post; SOP 4.2/4.5, 29 Oct 2026): the
-// salesperson records the payment, finance checks the bank statement, picks
-// the bank the money landed in (the default bank first) and confirms. Only
-// then is the money received: the receipt goes formal, the payment posts and
-// the project limit counts it. Waiting for confirmation lists the drafts.
-//
-// Opens on THIS MONTH (owner 2026-09-16: or 我如何查看 amount 是对的): every
-// receipt whose payment day falls in it, oldest first, a total under the
-// list, and the month's CHECK above it — the customer payments that arrived
-// against the receipts, the difference, and every row behind a difference (a
-// payment with no receipt, a receipt whose amount is not its payment's, a
-// receipt whose payment is gone). "Any month" is the newest 100, as before.
-// ----------------------------------------------------------------------------
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -42,19 +22,15 @@ type ReceiptRow = ReceiptPdfData & {
   payment_id: string;
   channel_account_code: string | null;
   created_at: string;
-  /** The instalment invoice a renovation receipt is for (migration 0358); null = the order alone. */
   sales_invoice_id?: string | null;
   invoice_no?: string | null;
 };
 
-/** A renovation payment ahead of its invoice (spec 7.6): the next instalment, at the amount the bill route expects. */
 type BillNext = { soDocNo: string; instalmentId: string; seq: number; label: string; amountSen: number; receivedSen: number; billedSen: number };
-/** What the confirm answers: the receipt number, and what posted (or why not). */
 type ConfirmResult = { ok: boolean; orNumber: string; already?: boolean; posting?: { status: string; jeNo?: string; reason?: string }; billNext?: BillNext };
 type BillAnswer = { kind: string; invoiceNumber?: string; amountSen: number; posting?: { status: string; reason?: string } };
 type ConfirmBanks = { defaultCode: string; banks: Array<{ code: string; name: string }> };
 
-/** The confirm's answer in one sentence for the dialog. */
 export const confirmedSentence = (r: ConfirmResult): string => {
   const p = r.posting;
   const posted = !p ? ''
@@ -73,9 +49,7 @@ export type ReceiptsCheck = {
   orphans: Array<{ orNumber: string; docNo: string | null; paidAt: string; amountSen: number }>;
 };
 
-/** Today's month in Malaysia, the way the payment rows are dated. */
 export const mytMonth = (): string => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 7);
-/** "2026-06" → "06/2026". */
 export const monthWord = (m: string): string => (/^\d{4}-\d{2}$/.test(m) ? `${m.slice(5)}/${m.slice(0, 4)}` : m);
 
 const methodLabel = (m: string | null): string => {
@@ -99,19 +73,15 @@ const btn = (primary?: boolean, disabled?: boolean): React.CSSProperties => ({
 export const OfficialReceipts = () => {
   const qc = useQueryClient();
   const { can } = useAuth();
-  /* Confirming money is finance's (SOP 4.2): the salesperson records, finance checks the bank. */
   const canConfirm = can('scm.payment_voucher.post');
   const chooseBank = useChooseBank();
   const choose = useChoice();
   const notify = useNotify();
-  /* ?status=DRAFT (Finance's To do: payments to confirm) opens on the drafts of any month. */
   const [searchParams] = useSearchParams();
   const askedDrafts = searchParams.get('status') === 'DRAFT';
   const [status, setStatus] = useState<'' | 'DRAFT' | 'FORMAL'>(askedDrafts ? 'DRAFT' : '');
-  /* '' = any month: the newest 100 receipts. */
   const [month, setMonth] = useState<string>(askedDrafts ? '' : mytMonth());
   const [filesFor, setFilesFor] = useState<ReceiptRow | null>(null);
-  /* Print opens the app's one Print preview, as every other document does (owner, 3 Nov 2026). */
   const [printFor, setPrintFor] = useState<ReceiptRow | null>(null);
   const listPath = `/accounting/receipts${[status ? `status=${status}` : '', month ? `month=${month}` : ''].filter(Boolean).map((p, i) => (i === 0 ? `?${p}` : `&${p}`)).join('')}`;
   const q = useQuery({
@@ -164,7 +134,6 @@ export const OfficialReceipts = () => {
       void notify({ title: 'Not billed', body: (e as { message?: string } | null)?.message ?? 'The instalment was not billed. Bill it from the contract.' });
     }
   };
-  /* Which bank did the money land in? The default bank first. */
   const confirmReceived = async (r: ReceiptRow) => {
     const list: ConfirmBanks | undefined = banks.data ?? await qc.fetchQuery({ queryKey: ['official-receipts-banks'], queryFn: () => authedFetch<ConfirmBanks>('/accounting/receipts/banks') });
     if (!list) return;
@@ -175,7 +144,6 @@ export const OfficialReceipts = () => {
     formalise.mutate({ id: r.id, accountCode: code });
   };
   const rows = useMemo(() => q.data?.receipts ?? [], [q.data]);
-  /* The rows on screen after the table's own funnels: the total adds up THOSE. */
   const [shown, setShown] = useState<ReceiptRow[]>([]);
   const totalSen = shown.reduce((s, r) => s + Number(r.amount_sen), 0);
   const columns = useMemo<Column<ReceiptRow>[]>(() => [

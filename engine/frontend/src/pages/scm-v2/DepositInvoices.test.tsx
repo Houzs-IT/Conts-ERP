@@ -1,9 +1,3 @@
-/* The Deposit Invoices page (docs/bugs/0828): the switch line and the
-   backlog button, the list with its filters, one invoice with its payment,
-   cancel behind a reason, post again; Print in the detail prints the one
-   invoice and ticked rows print as one document in list order
-   (docs/bugs/0834). The server half is backend/tests/depositInvoices.test.ts. */
-
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, test, vi } from 'vitest';
@@ -15,7 +9,6 @@ const ROWS: DepositInvoice[] = [
     party_code: 'cust-larding', party_name: 'Larding Chen', invoice_date: '2026-09-05', amount_sen: 100000, method: 'cash',
     status: 'ISSUED', je_no: '2990-JE-2609-0011', credit_note_id: null, cancel_reason: null,
     created_at: '2026-09-05T00:00:00Z', created_by: 'u-1', cancelled_at: null, cancelled_by: null,
-    /* Part of it refunded (docs/bugs/0860): the list says so, the detail names the note and the voucher. */
     refunded_sen: 40000,
     refund_notes: [{ note_number: '2990-CN-2609-009', total_sen: 40000, status: 'POSTED', note_date: '2026-09-12', pv_number: '2990-CRF-2609-001' }],
   },
@@ -41,7 +34,7 @@ const postMutate = vi.fn();
 const lastList = { value: '' };
 const pdfSingle = vi.fn(async (..._args: unknown[]) => {});
 const pdfBatch = vi.fn(async (..._args: unknown[]) => {});
-vi.mock('../../components/doc-attachments/DocAttachments', () => ({ DocAttachments: () => null, LineFilesButton: () => null })); // has its own tests and API check
+vi.mock('../../components/doc-attachments/DocAttachments', () => ({ DocAttachments: () => null, LineFilesButton: () => null }));
 vi.mock('../../vendor/scm/lib/deposit-invoice-pdf', () => ({ generateDepositInvoicePdf: pdfSingle, generateDepositInvoicesPdf: pdfBatch }));
 
 vi.mock('../../vendor/scm/lib/deposit-invoice-queries', async (importOriginal) => ({
@@ -97,7 +90,7 @@ describe('the Deposit Invoices page', () => {
     const card = screen.getByLabelText('Deposit invoice switch');
     expect(within(card).getByText(/2 delivered orders still without a final invoice/)).toBeTruthy();
     const btn = within(card).getByText('Invoice them now') as HTMLButtonElement;
-    expect(btn.disabled).toBe(true);                       // 3 deposit invoices still to issue
+    expect(btn.disabled).toBe(true);
     settings.value = { ...settings.value, missingCount: 0 };
     render(<MemoryRouter><DepositInvoices /></MemoryRouter>);
     const btns = screen.getAllByText('Invoice them now') as HTMLButtonElement[];
@@ -148,7 +141,6 @@ describe('the Deposit Invoices page', () => {
     expect(pdfSingle.mock.calls[0]?.[0]).toMatchObject({ di_number: '2990-DI-2609-002', status: 'CANCELLED', so_doc_no: '2990-SO-2609-002', method: 'merchant' });
     expect(pdfSingle.mock.calls[0]?.[1]).toEqual({ action: 'print' });
 
-    /* Ticked in the other order; printed in LIST order. */
     fireEvent.click(screen.getByLabelText('Tick 2990-DI-2609-002'));
     fireEvent.click(screen.getByLabelText('Tick 2990-DI-2609-001'));
     expect(screen.getByText('2 ticked')).toBeTruthy();
@@ -160,9 +152,6 @@ describe('the Deposit Invoices page', () => {
   });
 });
 
-/* A refund on a deposit invoice is a credit note against it, whole or in
-   part (docs/bugs/0860): the list says how much came off, the detail names
-   the note and the refund voucher. */
 describe('what a refund took off an invoice', () => {
   test('the list says how much was refunded; the detail names the note and the voucher', () => {
     render(<MemoryRouter><DepositInvoices /></MemoryRouter>);

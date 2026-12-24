@@ -1,5 +1,3 @@
-/* A deposit's quotation is booked at the whole quotation (finance, 7 Dec 2026: three GL Glass quotations were booked at
- * the 50% deposit alone, so their balance could not be asked for). The total is in the note the request form writes. */
 import { describe, expect, test } from "vitest";
 import { depositQuoteAmounts, quoteTotalOfNote } from "./ApInvoices";
 

@@ -69,8 +69,6 @@ const myt = (): string => new Date(Date.now() + 8 * 3600_000).toISOString().slic
 
 const fmtRm = (sen: number | null | undefined): string => fmtSen(sen ?? 0);
 
-/* The receipt's place in the four layers, chip-style (the PV vocabulary:
-   POSTED shows as Approved — document-status-vocabulary.md's exception). */
 const receiptStage = (r: DebtorReceipt): string => {
   if (r.status === 'CANCELLED') return 'Cancelled';
   if (r.status === 'POSTED') return 'Approved';
@@ -79,9 +77,6 @@ const receiptStage = (r: DebtorReceipt): string => {
   return 'Draft';
 };
 
-/** The form's values from a bill: an EDIT keeps everything, a COPY keeps the
-    description and lines and starts the paper afresh — today's date, a new
-    number on post. */
 const fromBill = (b: DebtorBill, copy: boolean): BillFormValues => ({
   billDate: copy ? myt() : b.bill_date,
   notes: b.notes ?? '',
@@ -103,10 +98,7 @@ export const OtherDebtors = () => {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const detailQ = useDebtorDetail(selectedId);
   const accountsQ = useAccounts();
-  /* The whole chart goes in: a header whose children are all retired is still
-     a header (docs/bugs/0693). */
   const accounts = useMemo<Account[]>(() => postableAccounts(accountsQ.data?.accounts ?? []), [accountsQ.data]);
-  /* The chart's name for a line's account — what a line left blank prints as. */
   const accountNameOf = useMemo(() => {
     const names = new Map((accountsQ.data?.accounts ?? []).map((a) => [a.account_code, a.account_name]));
     return (code: string): string | null => names.get(code) ?? null;
@@ -121,9 +113,6 @@ export const OtherDebtors = () => {
   const createReceipt = useCreateDebtorReceipt();
   const receiptAction = useDebtorReceiptAction();
 
-  /* The debtor's own data — New and Edit share one pop-out form (2026-09-21:
-     他要填的资料就和 supplier 的一样). Every box is sent: a blank on Edit clears
-     the field, which the server stores as NULL. */
   const [partyForm, setPartyForm] = useState<'new' | 'edit' | null>(null);
   const savePartyForm = async (values: DebtorPartyValues) => {
     const body = debtorPartyBody(values);
@@ -140,8 +129,6 @@ export const OtherDebtors = () => {
     }
   };
 
-  /* The bill form — New, Edit, Copy — in its own pop-out (owner: 开 bill 时决定
-     account 就行了; and, 2026-09-06, everything editable, copyable). */
   const [billForm, setBillForm] = useState<BillFormState | null>(null);
   const billKeys = useContentBoundIdempotencyKeyFor(billForm);
   const openNewBill = () => setBillForm({ mode: 'new', initial: emptyBillForm() });
@@ -173,7 +160,6 @@ export const OtherDebtors = () => {
     }
   };
 
-  /* New-receipt card — AP-Payment shape: tick = full, type = partial. */
   const [receipting, setReceipting] = useState(false);
   const receiptKeys = useContentBoundIdempotencyKeyFor(receipting);
   const [receiptBank, setReceiptBank] = useState('');
@@ -301,7 +287,6 @@ export const OtherDebtors = () => {
           </div>
           <div className={styles.cardBody} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
 
-            {/* The party's data as the invoice's BILL TO will print it. */}
             <div style={{ fontSize: 'var(--fs-13)', color: 'var(--fg-muted)', display: 'flex', flexDirection: 'column', gap: 2 }}>
               {partyAddressLines(detail.debtor).map((line, i) => <span key={i}>{line}</span>)}
               {(() => {

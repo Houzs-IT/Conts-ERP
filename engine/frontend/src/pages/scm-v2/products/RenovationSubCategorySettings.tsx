@@ -1,11 +1,3 @@
-/* Catalog settings for the renovation SKU Master. Groups tab: rename, reorder and
-   hide the groups (a new one needs its accounts, so it is added under Accounting >
-   Item Groups). Sub-categories tab: add, rename, reorder and hide the
-   sub-categories of a group. The site-trade services filed under Service (aircon
-   install, cleaning, project management) stay fixed. A Works sub-category is a site trade.
-   Hide, not delete: SKUs and documents keep the code, and a hidden one still
-   shows on the SKU that has it. Rules are checked server-side
-   (backend scm/routes/renovation-catalog-settings.ts). */
 import { useState } from 'react';
 import { ArrowDown, ArrowUp, Eye, EyeOff, Plus, X } from 'lucide-react';
 import { Button } from '../../../components/Button';
@@ -13,7 +5,6 @@ import { isFixedSub, subCategoriesOf, type CatalogGroup, type SubCategoryDef } f
 import { useAddSubCategory, useRenovationCatalog, useUpdateGroup, useUpdateSubCategory, type CatalogGroupRow } from '../../../vendor/scm/lib/renovation-catalog-queries';
 import styles from '../Products.module.css';
 
-/* 40px: a finger-sized target on a phone (the shared iconBtn is 22px). */
 const rowBtn = `${styles.iconBtn} min-h-[40px] min-w-[40px] items-center justify-center`;
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : 'Could not save.');
@@ -65,7 +56,6 @@ export function RenovationSubCategorySettings({ initialGroup, onClose }: { initi
     void patchGroup(g.code, { label: next }).catch(() => {});
   };
 
-  /* Renumber the whole list on a move: groups added under Item Groups may share an order number. */
   const moveGroup = async (i: number, dir: -1 | 1) => {
     if (i + dir < 0 || i + dir >= groups.length) return;
     const next = [...groups];

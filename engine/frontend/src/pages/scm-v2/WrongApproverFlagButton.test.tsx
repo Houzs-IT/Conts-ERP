@@ -1,10 +1,3 @@
-/* "This is not mine to approve" — the APPROVER passing a request to the other
-   desk (owner 2026-09-17, option B). It first shipped as a checkbox in the
-   requester's submit dialog, where nobody can judge it. Pinned: only someone who
-   can sign a still-REQUESTED lane row is offered it, once; the note is required
-   and is what gets sent; the ask names the desk it goes to; and a refusal from
-   the server (a change the PO must follow) is shown in the server's own words. */
-
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 
@@ -25,7 +18,6 @@ vi.mock('../../vendor/scm/components/PromptDialog', () => ({
 vi.mock('../../vendor/scm/components/NotifyDialog', () => ({
   useNotify: () => async (n: { title: string; body?: string; tone?: string }) => { state.notices.push(n); },
 }));
-// Not a super admin: the admin's "change approver" stays hidden in these tests.
 vi.mock('../../auth/AuthContext', () => ({ useAuth: () => ({ can: () => false }) }));
 vi.mock('../../vendor/scm/lib/so-amendment-queries', () => ({
   useChangeAmendmentLane: () => ({ isPending: false, mutateAsync: async () => {} }),

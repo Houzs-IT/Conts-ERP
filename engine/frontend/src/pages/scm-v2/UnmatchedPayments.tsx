@@ -1,17 +1,3 @@
-// ----------------------------------------------------------------------------
-// UnmatchedPayments — money not matched yet, two lists under one date range.
-// Ported from Houzs (pages/scm-v2/UnmatchedPayments.tsx) and cut to Conts:
-//   Payments   — a customer payment finance has not confirmed yet (a card waits
-//                for Merchant recon), or confirmed and not matched to a bank
-//                statement line yet (Bank recon);
-//   Bank lines — a bank statement line, money in or out, that no entry in the
-//                books is matched to and nobody has set aside.
-// Houzs' merchant report lines list, its DuitNow QR money and its "previous
-// records" are not Conts concepts and are left out. Each list exports what it
-// shows to Excel (the table's Export) or prints it (PDF); every row links the
-// screen that unsticks it. The rules are the server's.
-// ----------------------------------------------------------------------------
-
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { FileText } from 'lucide-react';
@@ -38,7 +24,6 @@ const ABOUT: Record<ListKey, string> = {
     + 'for its merchant report, and other money in or out — each with the entries of the same amount it could be.',
 };
 
-/** Where each payment is stuck, in words, and the screen that unsticks it. */
 export const STATE_WORDS: Record<UnmatchedState, { label: string; to: string; go: string }> = {
   WAITING_CONFIRMATION: { label: 'Waiting for finance to confirm', to: '/scm/official-receipts', go: 'Official receipts' },
   CARD_NOT_REPORTED: { label: 'Card: no merchant report has it yet', to: '/scm/merchant-recon', go: 'Merchant recon' },
@@ -118,7 +103,6 @@ const chipsOf = <T,>(rows: readonly T[], sen: (r: T) => number, defs: ReadonlyAr
   }).filter((c) => c.n > 0),
 ];
 
-/** The cells a printed list carries: what each column exports, as text. */
 const printedCells = <T,>(rows: readonly T[], cols: Column<T>[]): string[][] => rows.map((r) => cols.map((c) => {
   if (c.key === 'amount') return fmtSenPlain(Number(c.getValue?.(r) ?? 0));
   if (c.exportFormat === 'date') return fmtDate(String(c.getValue?.(r) ?? ''));
@@ -156,7 +140,6 @@ export const UnmatchedPayments = () => {
     bank: Math.max(0, ...(bank ?? []).map((r) => r.ageDays)),
   };
 
-  /* What each table shows after its own filters, for its PDF. Told on every render, read on a press. */
   const seen = useRef<{ payments: UnmatchedPayment[] | null; bank: UnmatchedBankLine[] | null }>({ payments: null, bank: null });
   const seenPayments = useCallback((r: UnmatchedPayment[]) => { seen.current.payments = r; }, []);
   const seenBank = useCallback((r: UnmatchedBankLine[]) => { seen.current.bank = r; }, []);

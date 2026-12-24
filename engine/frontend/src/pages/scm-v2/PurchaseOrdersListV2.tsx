@@ -1,11 +1,3 @@
-// PurchaseOrdersListV2 — Theme C redesign of the Purchase Orders listing.
-// Twin of the SO/DO/SI/DR listing V2 template, but flipped for the procurement
-// side of the ERP: money moves OUT to suppliers, and the star of the show is
-// what's still on order + committed but not yet received.
-//
-// Route: /scm/purchase-orders (App.tsx flips ScmPurchaseOrdersV2 here).
-// Data: usePurchaseOrders (vendored suppliers-queries slice).
-
 import { todayMyt } from '../../vendor/scm/lib/dates';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { funnelTicked } from "../../hooks/useServerColumnFunnels";
@@ -93,15 +85,8 @@ import { useStaffLookup } from "../../hooks/useStaffLookup";
 import { purchaseOrderPrintChain } from "../../lib/printChain";
 import { renoInfoFor } from "../../lib/printDocumentPdf";
 
-/** As many POs as one claim takes (backend conts/po-claims.ts). */
 const MAX_CLAIM_POS = 50;
 
-// ─── Types ──────────────────────────────────────────────────────────────────
-
-// Filter-pill buckets. Five map 1:1 onto a raw purchase_orders.status;
-// "outstanding" is a ROLL-UP over open + partial (raised, not yet fully
-// received) — the pill twin of the Outstanding stat card. Because it overlaps,
-// the pill counts no longer sum to All; that is intended.
 type StatusTab =
   | "all"
   | "outstanding"
@@ -112,8 +97,6 @@ type StatusTab =
   | "cancelled"
   | "on_hold";
 
-// ─── Helpers ────────────────────────────────────────────────────────────────
-
 const fmtRm = (centi: number): string => fmtSen(centi);
 
 const supplierNameOf = (r: PoHeaderRow): string =>
@@ -121,34 +104,18 @@ const supplierNameOf = (r: PoHeaderRow): string =>
 
 const supplierCodeOf = (r: PoHeaderRow): string => r.supplier?.code || "—";
 
-/* Items summary for the list column + Excel export (owner 2026-08-05) — the
-   list embed already carries (item_code, qty) per line; render the same
-   compact "CODE×qty · CODE×qty" the expansion details. */
 const itemsSummaryOf = (r: PoHeaderRow): string =>
   (r.items ?? []).map((it) => `${it.item_code}×${it.qty}`).join(" · ");
 
-/* Purchase Location display — the ONE warehouse rule, code first then name
-   (vendor/scm/lib/warehouse-label.ts). This column printed the NAME first and
-   the grid truncated it to "BALAKONG WAREHO…", while the same page's PDF
-   export already printed the CODE — one page, two answers for one warehouse. */
 const locationOf = (r: PoHeaderRow): string =>
   warehouseLabel(r.purchase_location) ?? "";
 
-/* Supplier-SKU summary (owner 2026-08-05) — the SUPPLIER's own codes, aligned
-   with the Items column line-for-line ("—" holds the slot for an unbound
-   line so the two columns stay readable side by side). */
 const supplierSkusOf = (r: PoHeaderRow): string =>
   (r.items ?? []).map((it) => it.supplier_sku?.trim() || "—").join(" · ");
 
-// Committed value = total_sen (subtotal + tax); the PO's face value.
 const totalOf = (r: PoHeaderRow): number =>
   r.total_sen ?? r.subtotal_sen ?? 0;
 
-// The line export prints these same words (PO_STATUS_WORDS in
-// po-line-export-columns.ts, refereed against this map by its canonical test).
-// PO lifecycle: DRAFT → SUBMITTED → PARTIALLY_RECEIVED → RECEIVED, plus
-// CANCELLED. Bucket them for the pills; the raw status still surfaces in
-// the row Badge.
 const STATUS_TONE: Record<
   string,
   { tone: "success" | "warning" | "error" | "neutral"; label: string; bucket: StatusTab }
@@ -158,9 +125,6 @@ const STATUS_TONE: Record<
   PARTIALLY_RECEIVED: { tone: "warning", label: "Partially received", bucket: "partial" },
   RECEIVED:           { tone: "success", label: "Received",           bucket: "received" },
   CANCELLED:          { tone: "error",   label: "Cancelled",          bucket: "cancelled" },
-  /* ON_HOLD (mig 0318, owner 2026-08-21) — the REVERSIBLE stop the purchase
-     side never had. A held PO is not receivable: grns.ts filters receivable
-     POs through an allow-list, so the block needs no code here. */
   ON_HOLD:            { tone: "warning", label: "On Hold",            bucket: "on_hold" },
 };
 
@@ -173,11 +137,6 @@ const statusFor = (
     bucket: "open",
   };
 
-// ─── GRN No cell ────────────────────────────────────────────────────────────
-
-/* A worker predating 2026-07-31 sends bare doc-number strings; the current one
-   sends { id, grnNumber }. Normalise both, and let `id` stay null for the old
-   shape — a chip with nowhere to go should not pretend to be a link. */
 const grnRefsOf = (
   raw: PoHeaderRow["transfer_to_grns"]
 ): Array<{ id: string | null; grnNumber: string; receivedAt: string | null }> =>
@@ -187,14 +146,6 @@ const grnRefsOf = (
       : { id: g.id, grnNumber: g.grnNumber, receivedAt: g.receivedAt ?? null }
   );
 
-/* The Goods Received doc(s) this PO was received into. Styled as the sibling of
-   AssignedSoCell one column over — same chip, same one-per-line stacking — so
-   the two "where did this PO go" columns read as one pair. A PO with nothing
-   received yet is the normal case, not a gap: it shows a dash.
-
-   Every GRN is listed. A partially-received PO having more than one GRN is the
-   whole point of the column — 2990-PO-2606-024 has two, and showing one of them
-   plus a "+1" is exactly the view that let its second receipt go unnoticed. */
 function GrnNoCell({
   grns,
   onOpenGrn,
@@ -204,10 +155,6 @@ function GrnNoCell({
 }) {
   const list = grnRefsOf(grns);
   if (list.length === 0) return <span className="text-[12px] text-ink-muted">—</span>;
-  /* font-docno — IBM Plex Sans, the brand face #1445 gave the primary doc-number
-     columns. Owner 2026-08-01 ruled it applies to the CHIPS too, so every
-     doc-number chip in DocumentLinesExpansion (Assigned SO, Delivered, Source PO)
-     moved with this one. Dates and eyebrow labels stay on font-mono. */
   const chip =
     "w-fit rounded border border-border-subtle bg-surface-2 px-1.5 py-0.5 font-docno text-[11px] font-semibold text-accent-ink";
   return (
@@ -236,9 +183,6 @@ function GrnNoCell({
   );
 }
 
-/* HC-0179: the received date of each GRN in the GRN No column, one per line in
-   the same order. Each line sits in the chip's own box (transparent border, same
-   padding) so a date lines up with its GRN when the two columns are adjacent. */
 function GrnDateCell({ grns }: { grns: PoHeaderRow["transfer_to_grns"] }) {
   const list = grnRefsOf(grns);
   if (list.length === 0) return <span className="text-[12px] text-ink-muted">—</span>;
@@ -256,8 +200,6 @@ function GrnDateCell({ grns }: { grns: PoHeaderRow["transfer_to_grns"] }) {
   );
 }
 
-// ─── Split-menu dropdown ───────────────────────────────────────────────────
-
 function SplitDropdown({
   onFromSo,
   onFromProduction,
@@ -265,9 +207,7 @@ function SplitDropdown({
   onDuplicate,
 }: {
   onFromSo: () => void;
-  /** Absent when the user may not run production orders: /material-pos is gated on that area. */
   onFromProduction: (() => void) | null;
-  /** Absent when the user may not edit purchase orders — the item is not offered. */
   onImport: (() => void) | null;
   onDuplicate: () => void;
 }) {
@@ -367,8 +307,6 @@ function ViewToggle({
   );
 }
 
-// ─── Cards grid ────────────────────────────────────────────────────────────
-
 function CardsGrid({ rows, onOpen }: { rows: PoHeaderRow[]; onOpen: (r: PoHeaderRow) => void }) {
   if (rows.length === 0) {
     return (
@@ -430,8 +368,6 @@ function CardsGrid({ rows, onOpen }: { rows: PoHeaderRow[]; onOpen: (r: PoHeader
   );
 }
 
-// ─── Detail drawer ─────────────────────────────────────────────────────────
-
 function DetailDrawer({
   row,
   onClose,
@@ -456,8 +392,6 @@ function DetailDrawer({
   const open = !!row;
   const st = row ? statusFor(row.status) : null;
   const total = row ? totalOf(row) : 0;
-  /* SO→PO drift (owner 2026-07-27) — surface the pending SO change in the peek
-     drawer too, not only the full page. Actionable pre-receipt only. */
   const showDrift =
     row?.status === "SUBMITTED" || row?.status === "PARTIALLY_RECEIVED";
   const driftCount = showDrift ? items.filter((l) => l.so_drift).length : 0;
@@ -570,9 +504,6 @@ function DetailDrawer({
                   </div>
                 )}
                 {items.map((l) => {
-                  // #1110 (variant summary in the item cell) + #1108 (Ord/Rcv/Bal
-                  // fulfillment cols) merged: a PO drawer needs both the fabric/
-                  // colour line AND the received-vs-ordered progress.
                   const { primary, secondary } = orderLineIdentity({
                     code: l.item_code,
                     description: l.description || l.material_name,
@@ -763,27 +694,15 @@ function TotalRow({ k, v, strong }: { k: string; v: string; strong?: boolean }) 
   );
 }
 
-// Table column key → backend sort-whitelist column. PO backend whitelist is
-// { po_date, po_number, status, total_sen }; only `total` differs from its
-// backend name. Non-whitelisted columns (supplier / expected) carry `disableSort`.
 const SORT_COL_MAP: Record<string, string> = {
   total: "total_sen",
 };
 
-// ─── Row drill-down (DataTable `expandable`) ──────────────────────────────────
-// Inline per-line breakdown for one PO, rendered under its parent row when the
-// chevron is toggled. Lazy-fetches via the SAME usePurchaseOrderDetail hook the
-// drawer uses — TanStack caches it, so expanding a row the drawer already opened
-// (or re-expanding) is instant. Group + item code/variant + Qty (ordered) +
-// Amount, via the shared DocumentLinesExpansion. A PO is a purchase-side doc
-// with no MRP coverage on its lines, so the SO/DO-only Stock + Incoming PO
-// columns are correctly absent.
 function PoLinesExpansion({ id }: { id: string }) {
   const navigate = useNavigate();
   const detailQ = usePurchaseOrderDetail(id);
   const covQ = usePoSoCoverage("po", id);
   const byCode = originsByCode(covQ.data);
-  // PR-3: the parallel stored-origin "bought for" slot, per SKU.
   const provByCode = provenanceByCode(covQ.data);
   const linkedSkus = storedLinkSkus(covQ.data);
   const deliveredMap = deliveredByCode(covQ.data);
@@ -820,8 +739,6 @@ function PoLinesExpansion({ id }: { id: string }) {
   );
 }
 
-// ─── Main page ──────────────────────────────────────────────────────────────
-
 export function PurchaseOrdersListV2() {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
@@ -839,25 +756,11 @@ export function PurchaseOrdersListV2() {
 
   const [selected, setSelected] = useState<PoHeaderRow | null>(null);
   const [sort, setSort] = useState<string | undefined>(undefined);
-  // Multi-select → batch-convert N POs into one GRN. State is owned here (the
-  // DataTable `selection` prop only renders the checkboxes + reports toggles).
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [printingDocs, setPrintingDocs] = useState(false);
-  /* The SERVER-FILTERABLE column funnels, reported by DataTable's
-     onColFiltersChange and pushed into the list query so pagination runs over
-     the filtered set (owner 2026-09-16): Creditor Name (the "supplier" column),
-     Creditor Code, Currency, Doc Date. Every other funnel (line-level: Item Code,
-     Description, Location, Item Group, Delivery Date, Remaining/Qty/…, SO Doc No;
-     and the MRP-derived Assigned SO / Delivered) stays
-     client-side on the loaded page — those columns are line- or MRP-level and
-     the list query cannot express them cheaply. */
   const [serverFunnels, setServerFunnels] = useState<{ creditorNames?: string[]; creditorCodes?: string[]; currencies?: string[]; docDates?: string[]; from?: string; to?: string }>({});
   const { requestTerm: debouncedSearch } = useDebouncedSearchTerm(search);
 
-  // Send the active tab's BUCKET NAME as `status`; the backend resolves each
-  // bucket to the raw status it covers (open→SUBMITTED, partial→PARTIALLY_RECEIVED,
-  // received→RECEIVED, draft/cancelled 1:1, outstanding→SUBMITTED +
-  // PARTIALLY_RECEIVED). `all` omits the filter.
   const apiStatus = status === "all" ? undefined : status;
 
   const { data, isLoading, isFetching, isPlaceholderData, error, refetch } = usePurchaseOrdersPaged({
@@ -868,8 +771,6 @@ export function PurchaseOrdersListV2() {
     sort,
     ...serverFunnels,
   });
-  /* The server-filtered funnels list and count EVERY matching order, so an
-     option's count before the click equals the rows after it (DEV-13). */
   const facets = usePoListFacets({ status: apiStatus, q: debouncedSearch, ...serverFunnels }).data?.facets;
   const searchTransition = useSearchResultTransition({
     inputTerm: search,
@@ -880,25 +781,15 @@ export function PurchaseOrdersListV2() {
     hasError: Boolean(error),
   });
   const listLoading = isLoading || searchTransition.isSearching;
-  // The list below is replaced by a pending panel while a search is in flight,
-  // and these tiles summarise the SAME payload - so a settled-looking "RM 0.00"
-  // (or the PREVIOUS term's money under a placeholder page) would outlive the
-  // rows it describes. Same flag SearchScopeHint already uses for its count.
   const statsPending =
     isLoading || isPlaceholderData || Boolean(error) || searchTransition.resultsAreStale;
-  // Conts: a failed load says so on the cards, with Retry, instead of "Loading…" for ever.
   const statsFail = { failed: Boolean(error), onRetry: () => void refetch() };
   const { cancelPo } = usePoCancelAction();
   const holdAction = useHoldAction("po");
 
-  // Server already filtered + sorted this page — render verbatim. The MRP-derived
-  // columns (Assigned SO / Delivered) arrive from the deferred enrichment endpoint
-  // a beat later and are merged in here, so opening the list no longer waits on a
-  // company-wide computeMrp (perf/po-grn-list-mrp-off-load).
   const serverRows = (data?.purchaseOrders ?? []) as PoHeaderRow[];
   const rows = useEnrichedPoListRows(serverRows, !listLoading);
   const total = data?.total ?? 0;
-  /* Each tab's money, server-summed over the same rows as its count (TODO item 5). */
   const tabMoney: Record<string, number> = data?.statusMoneySen ?? {};
   const counts = data?.statusCounts ?? {
     all: 0,
@@ -911,14 +802,8 @@ export function PurchaseOrdersListV2() {
     on_hold: 0,
   };
 
-  /* The rows the TABLE is actually showing — the page rows minus whatever the
-     per-column funnels are hiding. This page is where the problem was found
-     (owner 2026-08-12); the rationale, and why the "is a funnel active" test
-     compares LENGTH rather than array identity, now live once in the hook. */
   const visible = useVisibleRows(rows);
 
-  // Money-out KPIs sum the rows ON SCREEN (the paginated contract has no
-  // full-set money sums), so the cards and the table can never disagree.
   const money = useMemo(() => {
     let committed = 0;
     let outstanding = 0;
@@ -926,7 +811,6 @@ export function PurchaseOrdersListV2() {
     for (const r of visible.rows) {
       const t = totalOf(r);
       const b = statusFor(r.status).bucket;
-      /* Click sweep G20: a cancelled PO commits nothing (the header read RM 200 above the ALL chip). */
       if (b === "cancelled") continue;
       committed += t;
       if (b === "open" || b === "partial") outstanding += t;
@@ -941,10 +825,6 @@ export function PurchaseOrdersListV2() {
     else next.set("page", String(p));
     setParams(next, { replace: true });
   };
-  /* DataTable reports its funnel state here; we lift the SERVER-FILTERABLE ones
-     into the list query. A changed server funnel restarts at page 1 (mirrors
-     setSortAndReset), but the FIRST report — the funnel DataTable restored from
-     storage on mount — must not clobber a deep-linked ?page=. */
   const funnelSyncedRef = useRef(false);
   const serverFunnelSigRef = useRef("");
   const onColFiltersChange = (colFilters: Record<string, string[] | undefined>) => {
@@ -1009,10 +889,6 @@ export function PurchaseOrdersListV2() {
     ]);
   };
 
-  /* The ONE Export (owner 2026-09-15): every order the list's tab + search +
-     sort (and server-filterable funnels) match — not the page on screen — one
-     row per line, with the grid's visible columns, funnels and sort (DataTable
-     `exportLines`). The filter is the one the list request is built from. */
   const exportFilters = { status: apiStatus, q: debouncedSearch, sort, ...serverFunnels };
   const exportLines = {
     fetchRows: (need: { exportKeys: string[]; filterKeys: string[] }) => fetchPoExportRows<PoGridRow>(exportFilters, need),
@@ -1026,9 +902,6 @@ export function PurchaseOrdersListV2() {
   const goNewPo = () => navigate("/scm/purchase-orders/new");
   const goFromSo = () => navigate("/scm/purchase-orders/from-so");
   const goFromProduction = () => navigate("/scm/purchase-orders/from-production");
-  /* `?import=1` opens the PO line import (owner 2026-09-15). The menu item used to
-     navigate here with nothing reading the param
-     (docs/bugs/0921-the-purchase-order-list-s-import-from-file-opened-nothing.md). URL is state, so a reload keeps the dialog open. */
   const { can, pageAccess } = useHouzsAuth();
   const mayImportLines = canOperatePurchaseOrders(can, pageAccess);
   const mayRunProduction = canOperateProductionOrders(can, pageAccess);
@@ -1049,13 +922,9 @@ export function PurchaseOrdersListV2() {
   const goEdit = (r: PoHeaderRow) => navigate(`/scm/purchase-orders/${r.id}?edit=1`);
   const printDocument = usePrintDocument();
   const goFullPage = (r: PoHeaderRow) => navigate(`/scm/purchase-orders/${r.id}`);
-  // Transfer to Goods Received routes to the reviewable From-PO picker pre-scoped to this
-  // PO (?poId=<id>); the picker pre-ticks the PO's outstanding lines so the
-  // operator reviews a ready draft and only Save creates the GRN.
   const goGrnFromPo = (r: PoHeaderRow) =>
     navigate(convertToLink('poToGrn', r.id));
 
-  // ── Multi-select bulk convert ──────────────────────────────────────────────
   const toggleSelect = (id: string) =>
     setSelectedIds((s) => {
       const next = new Set(s);
@@ -1071,8 +940,6 @@ export function PurchaseOrdersListV2() {
       return next;
     });
   const clearSelection = () => setSelectedIds(new Set());
-  // Batch convert → the From-PO picker accepts a comma-separated poId list and
-  // pre-ticks each PO's outstanding lines (honouring its one-warehouse lock).
   const convertSelectedToGrn = () => {
     if (selectedIds.size === 0) return;
     const ids = [...selectedIds];
@@ -1080,11 +947,6 @@ export function PurchaseOrdersListV2() {
     navigate(convertToLink('poToGrn', ids));
   };
 
-  /* Batch supplier-revised date (owner 2026-08-03) — a supplier who pushes a
-     date pushes it for every order in flight, so the operator picks the POs
-     here and sets the slot + date once. The server skips locked / other-company
-     POs per-PO, and the report below names them rather than claiming a clean
-     sweep. */
   const [bulkDateOpen, setBulkDateOpen] = useState(false);
   const onBulkDateDone = async (res: BulkSupplierDateResult) => {
     await queryClient.invalidateQueries({ queryKey: ["mfg-purchase-orders"] });
@@ -1106,11 +968,6 @@ export function PurchaseOrdersListV2() {
     });
   };
 
-  // Batch "Print all" — fetch each selected PO's full detail, resolve its bound
-  // warehouse name (the PDF can't hit the API), then render into one combined
-  // file or one file per PO. Reached through the same Print preview as the
-  // GRN / DO / SI lists (owner 2026-09-14: 「PO打印没有这个」), so View / Print /
-  // Download are the exits and only Download still asks combined-vs-separate.
   const deliverSelectedPos = async (action: PdfAction) => {
     if (printingDocs) return;
     const chosen = rows.filter((r) => selectedIds.has(r.id));
@@ -1123,8 +980,6 @@ export function PurchaseOrdersListV2() {
       return {
         header: {
           ...d.purchaseOrder,
-          // Owner 2026-07-24: DELIVER TO shows the warehouse CODE only (was the
-          // dual "code · name", which read as a duplicated warehouse name).
           purchase_location_name: wh ? wh.code : null,
           delivery_address: wh?.location ?? null,
           your_ref_no:
@@ -1200,8 +1055,6 @@ export function PurchaseOrdersListV2() {
      the status. Since mig 0324 a held PO still reads SUBMITTED, so `rowIsHeld`
      is checked explicitly — on the server too (grns.ts `isReceivablePo`), which
      is the half that actually protects the stock. */
-  /* Put On Hold / Take Off Hold — the mig-0324 MARKER, never the status.
-     The prompt wording and the write live in ./use-hold-action.ts. */
   const setPoHold = (r: PoHeaderRow, onHold: boolean) => holdAction(r.id, r.po_number, onHold);
   const poContextMenu = purchaseOrderRowMenu<PoHeaderRow>({
     open: goFullPage, edit: goEdit, print: printDocument,
@@ -1218,31 +1071,14 @@ export function PurchaseOrdersListV2() {
     if (await cancelPo(r.id, r.po_number)) setSelected(null);
   };
 
-  /* Default view = AutoCount's PO listing columns, in AutoCount's order (owner
-     2026-09-15: a default export equals the AutoCount file). Every other column
-     stays in the chooser, hidden until picked; the export follows whatever the
-     operator shows. */
   const lineCols = poLineColumns();
-  // _R suffix applies to whichever number is shown (owner report 2026-09-18:
-  // an AC-linked PO's revision was invisible because the AC doc no bypassed
-  // poDisplayNumber entirely) — the AC book keeps one document per PO (edited
-  // in place, never a new doc no), so its number needs the same revision
-  // marker the ERP number gets.
   const docNoOf = (r: PoGridRow): string => poDisplayNumber(r.linked_ac_docno?.trim() || r.po_number, r.revision);
   const columns: PoColumn[] = [
     {
       key: "po_number",
-      /* Owner 2026-09-15: AutoCount's own Doc No when the PO is linked to the book,
-         else the ERP number — the ERP number stays on ERP Doc No. */
       label: PO_LINE_LABELS.docNo,
-      // 180 + font-docno (owner 2026-07-31): 132 clipped a full doc no (see
-      // the measured DO No. note in MfgDeliveryOrdersListV2). Wider than the
-      // 156 used elsewhere because this cell also carries the "_R1" revision
-      // suffix — "2990-PO-2607-001_R12" measures 145px, i.e. 169 with the
-      // px-3 padding.
       width: "180px",
       alwaysVisible: true,
-      // _R suffix (owner 2026-07-27) — a revised PO reads PO-xxx_R1 everywhere.
       getValue: (r) => docNoOf(r),
       render: (r) => (
         <span
@@ -1267,9 +1103,6 @@ export function PurchaseOrdersListV2() {
       render: (r) => <span className="font-mono text-[11.5px] text-ink-secondary">{r.supplier?.code || "—"}</span>,
     },
     {
-      // Owner 2026-07-23: supplier NAME and CODE are separate columns, not a
-      // stacked cell — a purchaser filters/sorts by code, so it needs to be its
-      // own field.
       key: "supplier",
       label: PO_LINE_LABELS.creditorName,
       disableSort: true,
@@ -1313,7 +1146,6 @@ export function PurchaseOrdersListV2() {
     lineCols.erp_item_code!,
     lineCols.remarks!,
     {
-      // The PO-level Notes typed on New Purchase Order; Remarks above is each line's own note.
       key: "notes",
       label: "Notes",
       width: "220px",
@@ -1337,11 +1169,9 @@ export function PurchaseOrdersListV2() {
       defaultHidden: true,
       disableSort: true,
       getValue: (r) => r.expected_at ?? "",
-      /* Owner 2026-09-15: in the file, each line's own delivery date. */
       lineValue: (_r, l) => l.delivery_date,
       exportFormat: "date",
       render: (r) => {
-        // Sent to the supplier and not fully received: a draft or a held PO is not late.
         const bucket = statusFor(r.status).bucket;
         const late = isPastDue(r.expected_at, bucket === "open" || bucket === "partial");
         return (
@@ -1352,7 +1182,6 @@ export function PurchaseOrdersListV2() {
       },
     },
     {
-      /* Owner 2026-08-05 — ship-to warehouse (list embed purchase_location). */
       key: "purchase_location",
       label: "Purchase Location",
       width: "160px",
@@ -1366,8 +1195,6 @@ export function PurchaseOrdersListV2() {
       ),
     },
     {
-      /* Owner 2026-08-05 — currency unit for the Total column (export reads
-         both, so a foreign-currency PO totals correctly in Excel). */
       key: "currency",
       label: "Currency",
       width: "96px",
@@ -1388,16 +1215,12 @@ export function PurchaseOrdersListV2() {
       render: (r) => <span className="text-[12.5px] text-ink-secondary">{actorNameOf(r.created_by)}</span>,
     },
     {
-      // Owner 2026-07-31: the Sales Order(s) this PO's supply is assigned to, at
-      // a glance. Resolved server-side (one pass, same precedence as the drill-
-      // down); a dashed chip with "~" flags an MRP guess vs a stored link.
       key: "assigned_so",
       label: "Assigned SO",
       width: "168px",
       defaultHidden: true,
       disableSort: true,
       getValue: (r) => (r.assigned_sos ?? []).map((a) => a.soDocNo).join(", "),
-      /* Owner 2026-09-15: in the file, the SO each line was raised for. */
       lineValue: (_r, l) => l.so_doc_no,
       render: (r) => (
         <AssignedSoCell
@@ -1410,10 +1233,6 @@ export function PurchaseOrdersListV2() {
       ),
     },
     {
-      // Owner 2026-07-31 — the RECEIPT side: which GRN(s) this PO actually
-      // landed in. Server-side, deduped, cancelled GRNs excluded. Sits before
-      // Delivered because that is the order the goods move: assigned to an SO,
-      // received on a GRN, then shipped out on a DO.
       key: "grn_no",
       label: "GRN No",
       width: "150px",
@@ -1440,9 +1259,6 @@ export function PurchaseOrdersListV2() {
       render: (r) => <GrnDateCell grns={r.transfer_to_grns} />,
     },
     {
-      // Owner 2026-07-31: what has been DELIVERED against this PO — the DO(s) that
-      // shipped its goods (batch_no = this PO) + qty per DO. EVERY DO renders
-      // (no collapse); "—" when nothing has shipped yet.
       key: "delivered",
       label: "Delivered",
       width: "180px",
@@ -1461,13 +1277,10 @@ export function PurchaseOrdersListV2() {
       label: "Status",
       width: "144px",
       defaultHidden: true,
-      // Exempt from the cancelled-row fade — the pill is WHY the row is grey.
       className: "dt-cancel-keep",
-      // The export writes the word on screen, hold included (owner 2026-09-15).
       getValue: (r) => poStatusWord(r.status, rowIsHeld(r)) ?? "",
       render: (r) => {
         const st = statusFor(r.status);
-        /* mig 0324 — the Hold marker sits BESIDE the real status pill. */
         return <StatusWithHold tone={st.tone} label={st.label} row={r} />;
       },
     },
@@ -1478,7 +1291,6 @@ export function PurchaseOrdersListV2() {
       defaultHidden: true,
       align: "right",
       getValue: (r) => totalOf(r),
-      /* Stored in sen; the file is in ringgit (docs/bugs — Total exported 1500000 for RM15,000.00). */
       exportValue: (r) => senToRinggit(totalOf(r), 2),
       exportFormat: "money",
       render: (r) => (
@@ -1492,10 +1304,6 @@ export function PurchaseOrdersListV2() {
 
   const statusPillOptions: Array<{ value: StatusTab; label: string; moneySen?: number }> = [
     { value: "all", label: `All · ${counts.all}`, moneySen: tabMoney.all },
-    // Roll-up first: "what's still on order" is the working view of this page,
-    // and it reads as a summary of the 1:1 pills that follow it. A worker
-    // predating the bucket omits the key — open + partial IS the same number
-    // off the same server-side aggregate, so derive rather than show nothing.
     {
       value: "outstanding",
       label: `Outstanding · ${counts.outstanding ?? counts.open + counts.partial}`,
@@ -1517,7 +1325,6 @@ export function PurchaseOrdersListV2() {
           selected ? "md:pr-[540px]" : ""
         )}
       >
-        {/* Mobile-only compact header */}
         <div className="mb-3 flex items-start justify-between gap-3 md:hidden">
           <div className="min-w-0">
             <h1 className="font-display text-[22px] font-extrabold leading-tight tracking-tight text-ink">
@@ -1529,7 +1336,6 @@ export function PurchaseOrdersListV2() {
           </div>
         </div>
 
-        {/* Desktop chrome */}
         <div className="hidden md:contents">
           <PageHeader
             eyebrow="Procurement"
@@ -1557,13 +1363,7 @@ export function PurchaseOrdersListV2() {
           />
         </div>
 
-        {/* Stat strip */}
         <div className="mb-3 hidden flex-wrap gap-2 md:flex">
-          {/* Owner 2026-08-12 — every tile now describes the rows ON SCREEN, and
-              says so when a column funnel is narrowing them. The count tile is
-              the one that has to switch source: `total` is the server's full
-              match count and is right until a client-side funnel hides part of
-              the page, at which point it contradicts the table underneath. */}
           <StatCard compact
             pending={statsPending} {...statsFail}
             label="Total Orders"
@@ -1599,7 +1399,6 @@ export function PurchaseOrdersListV2() {
           />
         </div>
 
-        {/* Mobile sticky search */}
         <div className="dc-glass sticky top-2 z-10 mb-3 rounded-xl border border-border bg-surface p-2 shadow-stone md:hidden">
           <input
             type="search"
@@ -1612,7 +1411,6 @@ export function PurchaseOrdersListV2() {
           <SearchScopeHint scope="server" searching={searchTransition.isSearching} countPending={isLoading || isPlaceholderData || Boolean(error) || searchTransition.resultsAreStale} resultCount={total} term={search} className="mt-1 px-1" />
         </div>
 
-        {/* Filter row */}
         <div className="mb-4 flex flex-wrap items-center gap-3">
           <FilterPills
             options={statusPillOptions}
@@ -1625,7 +1423,6 @@ export function PurchaseOrdersListV2() {
           </div>
         </div>
 
-        {/* Phone → Cards */}
         <div className="md:hidden">
           {error ? <ListErrorPanel message={(error as Error).message} /> : searchTransition.resultsAreStale ? <SearchPendingPanel label={searchTransition.statusText} /> : <CardsGrid rows={rows} onOpen={(r) => setSelected(r)} />}
           {!searchTransition.resultsAreStale && <div className="pb-24">
@@ -1639,7 +1436,6 @@ export function PurchaseOrdersListV2() {
           </div>}
         </div>
 
-        {/* Desktop → Table / Cards */}
         <div className="hidden md:block">
           {view === "table" ? (
             <>
@@ -1676,7 +1472,6 @@ export function PurchaseOrdersListV2() {
                       docNos={rows.filter((r) => selectedIds.has(r.id)).map((r) => poDisplayNumber(r.po_number, r.revision))}
                       {...batchPrint.handlers}
                     />
-                    {/* One claim for what the person paid on the ticked POs (chew, 16 Dec 2026), on Property OS's My claims. */}
                     {CONTS_EMBEDDED && (
                       <Button
                         variant="secondary"
@@ -1701,8 +1496,6 @@ export function PurchaseOrdersListV2() {
               <DataTable<PoGridRow, PoListLine>
                 tableId="purchase-orders-v2"
                 rows={rows}
-                /* Feeds the stat strip so the tiles describe what is on screen
-                   rather than what the server matched (owner 2026-08-12). */
                 onFilteredRowsChange={visible.onFilteredRowsChange}
                 onColFiltersChange={onColFiltersChange}
                 loading={listLoading}

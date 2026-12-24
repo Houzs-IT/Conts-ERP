@@ -1,8 +1,3 @@
-/* The SKU Master "Edit Prices" row keeps what the operator typed ON SCREEN
- * until Save or Cancel (owner 2026-09-15: he changed "RDS BOLSTER 810" to
- * "BOLSTER 810", and a moment later the row showed "RDS BOLSTER 810" again).
- * The harness holds staged edits exactly the way SkuMasterTab does: merged by
- * row id, nothing sent anywhere. */
 import { fireEvent, render, screen } from '@testing-library/react';
 import { useCallback, useState } from 'react';
 import { describe, expect, it } from 'vitest';

@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { bankFollowsText } from './bank-follows';
 
-/* Owner 2026-11-17: 我只要对一边 — a confirm on Merchant Recon says what the bank side did. */
 describe('the bank side of a merchant confirm, in a line', () => {
   test('a credit that matched itself is named with its entries', () => {
     expect(bankFollowsText({ matched: 1, jeNos: ['2990-JE-2611-0430'], left: [] }))

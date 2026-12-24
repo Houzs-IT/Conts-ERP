@@ -1,19 +1,9 @@
-/* The Finance corrections tab. Pinned: the three summary figures and every
-   column of a row are on screen from what the endpoint returns — since
-   docs/bugs/0888 that includes an added payment, who FIRST recorded the
-   payment, and a row from before the rule; an empty month says so in a
-   sentence rather than showing an empty table; a read that fails says it
-   failed instead of reading as an empty month; and the person filter narrows
-   the table without touching the month's summary; a print that fails says
-   so — the generator's refusal reaches the operator as a notice. */
-
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, test, vi } from 'vitest';
 
 vi.mock('../../vendor/scm/lib/authed-fetch', () => ({ authedFetch: vi.fn() }));
-/* The deliver the tab hands the preview is caught here so a test can run it. */
 const { deliverRef, notifySpy, generateSpy } = vi.hoisted(() => ({
   deliverRef: { current: null as null | ((action: 'save' | 'print' | 'preview') => void | Promise<void>) },
   notifySpy: vi.fn(),
@@ -56,7 +46,6 @@ const REPORT: PaymentCorrections = {
       reason: 'Keyed twice', beforeRule: false, recordedBy: null, recordedOn: null,
       originalJeNo: 'JE-2608-0388', contraJeNo: 'JE-2609-0012', jeNo: null,
     },
-    /* A payment recorded on the right (docs/bugs/0888): the recorder is itself. */
     {
       id: 'c', at: '2026-09-12T01:00:00Z', by: 'Chew', docNo: '2990-SO-2609-003', customer: 'Tan Ah Kow',
       kind: 'added', changes: [{ field: 'paidAt', from: null, to: '2026-09-12' }, { field: 'method', from: null, to: 'cash' }, { field: 'amountSen', from: null, to: 150_000 }],
@@ -64,7 +53,6 @@ const REPORT: PaymentCorrections = {
       reason: 'Balance collected on delivery', beforeRule: false, recordedBy: 'Chew', recordedOn: '2026-09-12T01:00:00Z',
       originalJeNo: null, contraJeNo: null, jeNo: 'JE-2609-0070',
     },
-    /* The owner's add from before the rule: no reason, marked as such. */
     {
       id: 'd', at: '2026-09-14T00:30:00Z', by: 'Chew', docNo: '2990-SO-2606-025', customer: 'Ng Boon',
       kind: 'added', changes: [{ field: 'amountSen', from: null, to: 20_000 }],
@@ -82,7 +70,6 @@ const draw = () => render(
   </QueryClientProvider>,
 );
 
-/* The month's summary card; the list below has its own row count. */
 const summaryCard = () => screen.getByText(/^Payment actions in/).parentElement!;
 
 describe('the corrections tab', () => {
@@ -106,15 +93,11 @@ describe('the corrections tab', () => {
     expect(screen.getByText('Deleted — RM 500.00 removed')).toBeTruthy();
     expect(screen.getByText('JE-2608-0388 → reversed by JE-2609-0012')).toBeTruthy();
 
-    /* Who first recorded the payment (docs/bugs/0888): Rachael's name and day
-       beside the edit of her payment; a dash where nothing could be read. */
     expect(screen.getByText('Rachael')).toBeTruthy();
     expect(screen.getByText('29/08/2026')).toBeTruthy();
-    /* The add: its own pill, what was recorded, booked once. */
     expect(screen.getByText('Added — RM 1,500.00 (cash on 12/09/2026)')).toBeTruthy();
     expect(screen.getByText('booked JE-2609-0070')).toBeTruthy();
     expect(screen.getByText('Balance collected on delivery')).toBeTruthy();
-    /* The row from before the rule says so instead of showing a blank reason. */
     expect(screen.getByText('Before the rule')).toBeTruthy();
   });
 
@@ -150,7 +133,6 @@ describe('the corrections tab', () => {
     expect(generateSpy).toHaveBeenCalledWith(expect.objectContaining({ month: '2026-09' }), { action: 'print' });
     expect(notifySpy).toHaveBeenCalledWith({ title: 'PDF generation failed', body: 'The Chinese font could not be fetched.', tone: 'error' });
     expect(screen.getByRole('table')).toBeTruthy();
-    /* And a print that works raises no notice. */
     generateSpy.mockResolvedValue(undefined);
     notifySpy.mockReset();
     await deliverRef.current!('print');

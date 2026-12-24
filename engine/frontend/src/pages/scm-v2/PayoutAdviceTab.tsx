@@ -1,27 +1,3 @@
-// ----------------------------------------------------------------------------
-// THE PAYMENT ADVICE — the acquirer's own answer to "which reports does one
-// bank credit pay". Accounting phase 4, the owner's words: for pbb 就是几份
-// excel 对一份 pdf.
-//
-// Public Bank sends a transaction file per settlement date (merchant
-// reconciliation reads those) and, when it pays, ONE IBG advice covering
-// several of them. The bank statement then shows one credit for the advice's
-// total. Upload the advice here and each day it names is checked against the
-// merchant report already in — a difference is the finding — and once every
-// day agrees, the bank matcher reads the advice instead of guessing: the
-// credit on the bank statement allocates itself across however many reports
-// the advice names. Without it the matcher searches for a combination and
-// stops at four, which is the very limit the advice exists to remove.
-//
-// Everything that decides anything lives on the server (acc/pbb-advice reads
-// the PDF, acc/payout-advice compares); this screen uploads and repeats what
-// the server said, refusals verbatim (§2.14). Several advices go up in one
-// pick (owner 2026-09-12: 要支持上传多份; docs/bugs/0839) — each is sent on its
-// own, in the order picked, and answered on its own line, so one unreadable
-// file never hides what the others said. This tab lives on the Merchant
-// reconciliation screen only (owner: merchant reconciliation 那边上传就好).
-// ----------------------------------------------------------------------------
-
 import { rmFromText } from "../../lib/money";
 import { useState } from 'react';
 import { AlertTriangle, Upload } from 'lucide-react';
@@ -43,14 +19,9 @@ export const PayoutAdviceTab = () => {
   const [sending, setSending] = useState(false);
 
   const payouts = q.data?.payouts ?? [];
-  /* What the bank-charge dialog needs (docs/bugs/0787): the accounts it may
-     offer, and each acquirer's fee account to start on. */
   const chargeAccounts = q.data?.chargeAccounts ?? [];
   const feeAccountByAcquirer = q.data?.feeAccountByAcquirer ?? {};
 
-  /* The PDF goes up as base64, not text — a PDF read as text is mangled before
-     the server ever sees it. readAsDataURL's prefix is fine; the server strips
-     everything up to the comma. */
   const readFiles = (picked: FileList | null) => {
     setResults([]);
     const list = Array.from(picked ?? []);
@@ -68,8 +39,6 @@ export const PayoutAdviceTab = () => {
     setResults([]);
     const out: Array<{ name: string; ok: boolean; text: string }> = [];
     for (const file of files) {
-      /* Only Public Bank sends an advice this system can read, so nobody is asked
-         which acquirer — the server refuses any other by name. */
       try {
         const r = await upload.mutateAsync({ acquirerCode: 'PBB', fileName: file.name, contentBase64: file.contentBase64 });
         out.push({
@@ -131,10 +100,6 @@ export const PayoutAdviceTab = () => {
   );
 };
 
-/* ── One advice, and where each of its days stands ────────────────────────────
-   Re-checked by the server on every read, not read back from upload time: a
-   report uploaded since must count, and one re-opened since must block. */
-
 const AdviceCard = ({ payout, chargeAccounts, defaultAccount }: {
   payout: Payout; chargeAccounts: ChargeAccount[]; defaultAccount: string | null;
 }) => {
@@ -151,8 +116,6 @@ const AdviceCard = ({ payout, chargeAccounts, defaultAccount }: {
         <span style={{ fontSize: 'var(--fs-16, 15px)', fontWeight: 700 }}>{fmt(payout.net_sen)}</span>
       </div>
 
-      {/* WHERE THE MONEY WENT, off the advice itself — a credit hunted for in
-          the wrong bank account is invisible until the statement disagrees. */}
       <div style={softText}>
         Pays into {payout.payee_bank ?? 'a bank the advice does not name'}
         {payout.payee_account_no ? ` · account ${payout.payee_account_no}` : ''}
@@ -165,7 +128,6 @@ const AdviceCard = ({ payout, chargeAccounts, defaultAccount }: {
           {reportCount} report{reportCount === 1 ? '' : 's'}.
         </div>
       ) : (
-        /* ONE sentence, the server's own, naming the first thing in the way. */
         <div style={{ fontSize: 'var(--fs-13)', color: danger, display: 'flex', gap: 6 }}>
           <AlertTriangle {...ICON} />
           <span>{s.blockedBy ?? 'This advice names no settlement days.'}</span>
@@ -207,8 +169,6 @@ const DayStanding = ({ day, payoutId, chargeAccounts, defaultAccount }: {
   const [asking, setAsking] = useState(false);
   switch (day.state) {
     case 'AGREES':
-      /* A day that agrees BECAUSE a charge was booked says so, with the money
-         and where it went — and can be undone from here (docs/bugs/0787). */
       return day.chargeSen > 0 ? (
         <span className={grid.good}>
           agrees · bank charge {fmt(day.chargeSen)} → {day.chargeAccountCode ?? '?'}
@@ -218,17 +178,12 @@ const DayStanding = ({ day, payoutId, chargeAccounts, defaultAccount }: {
             onClick={() => undo.mutate({ payoutId, settledOn: day.settledOn })}>
             {undo.isPending ? 'Undoing…' : 'Undo'}
           </button>
-          {/* A refusal reaches the person who pressed Undo, in the server's own sentence. */}
           {undo.isError && (
             <span style={{ color: danger, fontSize: 'var(--fs-12)', marginLeft: 6 }}>{refusalText(undo.error, 'The charge could not be undone.')}</span>
           )}
         </span>
       ) : <span className={grid.good}>agrees</span>;
     case 'DIFFERS': {
-      /* BOTH numbers are already on the row; the finding is their distance.
-         When the bank paid LESS than the report, that distance may be a charge
-         it deducted — offered here, on the day, booked to the account Finance
-         picks (owner 2026-09-10: 可以让我点了后选这笔进什么户口吗). */
       const short = day.differenceSen != null && day.differenceSen > 0 && day.chargeSen === 0;
       return (
         <span>

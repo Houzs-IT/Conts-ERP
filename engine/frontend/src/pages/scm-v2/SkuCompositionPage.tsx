@@ -1,7 +1,3 @@
-/* Production > SKU Composition (owner, 5 Nov 2026): what one unit of a SKU uses. A project's line reads this times its
-   qty until someone changes that line's own list, so setting it here saves picking the materials on every project.
-   The same page as the system's other lists: cards, status pills, one table, and a drawer for the record. */
-
 import { useMemo, useState } from "react";
 import { Plus, Trash2, X } from "lucide-react";
 import { Button } from "../../components/Button";
@@ -49,7 +45,6 @@ export function SkuCompositionPage() {
   const confirm = useConfirm();
   const notify = useNotify();
   const toast = useToast();
-  /* null: drawer shut. "": a new composition, its SKU not chosen yet. */
   const [sku, setSku] = useState<string | null>(null);
   const [view, setView] = useState("with");
   const [q, setQ] = useState("");
@@ -82,7 +77,6 @@ export function SkuCompositionPage() {
     for (const p of picks) await add.mutateAsync({ skuCode: sku, materialCode: p.code, qty: p.qty });
     toast.success(`${plural(picks.length)} added to ${sku}`);
   };
-  /* Starts from what another SKU uses: the quantities stay editable before anything is saved. */
   const copyFrom = (code: string) => {
     const from = all.filter((r) => r.sku_code === code && !taken.has(r.material_code));
     setSeed(Object.fromEntries(from.map((r) => [r.material_code, String(Number(r.qty))])));

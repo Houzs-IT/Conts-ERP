@@ -1,15 +1,3 @@
-/* 批量tick yes (the owner, 2026-09-02: 这个批量的功能肯定需要). What is pinned:
-     • EVERY row ticks (since 2026-09-03 a tick also means "include in the
-       batch print", which applies to any voucher — a POSTED one most of
-       all); each approval button still counts only the rows ITS yes
-       applies to;
-     • the bar counts each button's own targets (Check n / Approve & post n);
-     • the run stamps ONE BY ONE through the real hooks, a failure names its
-       voucher and the rest carry on, and the summary says both.
-   The doors themselves are pinned server-side in tests/pvApproval.test.ts —
-   here the mutateAsyncs are canned and the arithmetic around them is what is
-   under test. */
-
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, test, vi } from 'vitest';
@@ -24,7 +12,6 @@ const pvRows = vi.hoisted(() => [
     { id: 'chk', pv_number: 'PV-2609-003', payee_name: 'Checked Co', status: 'DRAFT', voucher_date: '2026-09-01', total_sen: 30000, currency: 'MYR', exchange_rate: 1, submitted_at: '2026-09-02T01:00:00Z', checked_at: '2026-09-02T02:00:00Z', approved_at: null },
     { id: 'done', pv_number: 'PV-2609-004', payee_name: 'Posted Co', status: 'POSTED', voucher_date: '2026-09-01', total_sen: 40000, currency: 'MYR', exchange_rate: 1, submitted_at: '2026-09-02T01:00:00Z', checked_at: '2026-09-02T02:00:00Z', approved_at: '2026-09-02T03:00:00Z' },
     { id: 'adv', pv_number: 'PV-2609-005', payee_name: 'Prepaid Co', status: 'POSTED', voucher_date: '2026-09-01', total_sen: 300000, currency: 'MYR', exchange_rate: 1, submitted_at: '2026-09-02T01:00:00Z', checked_at: '2026-09-02T02:00:00Z', approved_at: '2026-09-02T03:00:00Z', advance_remaining_sen: 214374 },
-    /* Prepared like 'prep' but dated two months EARLIER — the batch-order case (docs/bugs/0653). */
     { id: 'prep-early', pv_number: '2990-Draft-2607-009', payee_name: 'Earlier Prepared Co', status: 'DRAFT', voucher_date: '2026-07-05', total_sen: 5000, currency: 'MYR', exchange_rate: 1, submitted_at: '2026-09-02T01:00:00Z', checked_at: null, approved_at: null },
   ]);
 vi.mock('../../vendor/scm/lib/payment-voucher-queries', () => ({
@@ -39,8 +26,6 @@ vi.mock('../../vendor/scm/lib/payment-voucher-queries', () => ({
   useSubmitPaymentVoucher: () => ({ mutateAsync: prepareAsync, isPending: false }),
   useCheckPaymentVoucher: () => ({ mutateAsync: checkAsync, isPending: false }),
   useApprovePaymentVoucher: () => ({ mutateAsync: approveAsync, isPending: false }),
-  /* Batch-print fetches — never called here (no test clicks Print), stubbed
-     because this factory replaces the WHOLE module. */
   fetchPvPrintDetail: vi.fn(),
   fetchPvPrintBundle: vi.fn(),
 }));
@@ -59,10 +44,10 @@ describe('ticked total at the bottom (finance, 9 Dec 2026)', () => {
     draw();
     expect(screen.queryByTestId('pv-ticked-total')).toBeNull();
     const boxes = screen.getAllByLabelText('Select row') as HTMLInputElement[];
-    fireEvent.click(boxes[0]!); // RM 100.00
+    fireEvent.click(boxes[0]!);
     expect(screen.getByTestId('pv-ticked-total').textContent).toMatch(/1 item ticked.*100.00/);
-    fireEvent.click(boxes[2]!); // RM 300.00
-    fireEvent.click(boxes[3]!); // RM 400.00
+    fireEvent.click(boxes[2]!);
+    fireEvent.click(boxes[3]!);
     expect(screen.getByTestId('pv-ticked-total').textContent).toMatch(/3 items ticked.*800.00/);
     expect(screen.getByTestId('pv-ticked-total').textContent).not.toMatch(/MYR equiv/);
     fireEvent.click(screen.getByText('Clear'));
@@ -75,16 +60,11 @@ describe('批量 tick yes', () => {
     draw();
     const boxes = screen.getAllByLabelText('Select row') as HTMLInputElement[];
     expect(boxes).toHaveLength(6);
-    /* Row order mirrors the data: raw / prepared / checked / posted / prepaid /
-       earlier prepared. All tickable since a tick now also means "include in
-       the batch print" (owner 2026-09-03: 可选多张 pv + document). */
     expect(boxes.map((b) => b.disabled)).toEqual([false, false, false, false, false, false]);
 
-    fireEvent.click(boxes[3]!); // posted — printable, not approvable
+    fireEvent.click(boxes[3]!);
     expect(screen.getByText('Print 1 + files')).toBeTruthy();
     expect(screen.getByText('Save PDF')).toBeTruthy();
-    /* The files toggle (owner 2026-09-04: 批量那边也要有这个选) — default ON;
-       unticking flips the button to vouchers-only. */
     fireEvent.click(screen.getByLabelText("Include each voucher's attached files"));
     expect(screen.getByText('Print 1')).toBeTruthy();
     expect(screen.queryByText('Print 1 + files')).toBeNull();
@@ -94,8 +74,6 @@ describe('批量 tick yes', () => {
     expect(screen.queryByText(/^Check \d/)).toBeNull();
     expect(screen.queryByText(/Approve & post \d/)).toBeNull();
 
-    /* And the tick lives in the CHECKBOX alone (owner: 我一点就直接tick 了)
-       — clicking the row itself must tick nothing. */
     fireEvent.click(screen.getByText('Raw Draft Co'));
     expect(screen.getByText('1 ticked')).toBeTruthy();
     expect(screen.queryByText('2 ticked')).toBeNull();
@@ -105,7 +83,7 @@ describe('批量 tick yes', () => {
     prepareAsync.mockClear(); confirmFn.mockClear(); notifyFn.mockClear();
     draw();
     const boxes = screen.getAllByLabelText('Select row') as HTMLInputElement[];
-    fireEvent.click(boxes[0]!); // raw draft
+    fireEvent.click(boxes[0]!);
     expect(screen.getByText('Prepare 1')).toBeTruthy();
     fireEvent.click(screen.getByText('Prepare 1'));
     await waitFor(() => expect(prepareAsync).toHaveBeenCalledWith('raw'));
@@ -118,8 +96,8 @@ describe('批量 tick yes', () => {
     checkAsync.mockClear(); approveAsync.mockClear(); confirmFn.mockClear(); notifyFn.mockClear();
     draw();
     const boxes = screen.getAllByLabelText('Select row') as HTMLInputElement[];
-    fireEvent.click(boxes[1]!); // prepared
-    fireEvent.click(boxes[2]!); // checked
+    fireEvent.click(boxes[1]!);
+    fireEvent.click(boxes[2]!);
 
     expect(screen.getByText('2 ticked')).toBeTruthy();
     expect(screen.getByText('Check 1')).toBeTruthy();
@@ -128,7 +106,6 @@ describe('批量 tick yes', () => {
     fireEvent.click(screen.getByText('Approve & post 1'));
     await waitFor(() => expect(approveAsync).toHaveBeenCalledWith('chk'));
     expect(checkAsync).not.toHaveBeenCalled();
-    /* The dialog carried the MYR figure of ITS targets only (RM 300.00). */
     expect(JSON.stringify(confirmFn.mock.calls[0]![0])).toMatch(/300\.00/);
     await waitFor(() => expect(notifyFn).toHaveBeenCalled());
     expect(JSON.stringify(notifyFn.mock.calls[0]![0])).toMatch(/1 of 1 approved/);
@@ -139,7 +116,7 @@ describe('批量 tick yes', () => {
     checkAsync.mockRejectedValueOnce(new Error('This voucher is already checked — it is waiting for approval.'));
     draw();
     const boxes = screen.getAllByLabelText('Select row') as HTMLInputElement[];
-    fireEvent.click(boxes[1]!); // prepared — the one Check target
+    fireEvent.click(boxes[1]!);
     fireEvent.click(screen.getByText('Check 1'));
     await waitFor(() => expect(notifyFn).toHaveBeenCalled());
     const said = JSON.stringify(notifyFn.mock.calls[0]![0]);
@@ -164,8 +141,8 @@ describe('the batch runs in voucher-date order (docs/bugs/0653)', () => {
     checkAsync.mockClear(); confirmFn.mockClear(); notifyFn.mockClear();
     draw();
     const boxes = screen.getAllByLabelText('Select row') as HTMLInputElement[];
-    fireEvent.click(boxes[1]!); // prepared, dated 2026-09-01 — ticked FIRST
-    fireEvent.click(boxes[5]!); // earlier prepared, dated 2026-07-05 — ticked second
+    fireEvent.click(boxes[1]!);
+    fireEvent.click(boxes[5]!);
     expect(screen.getByText('Check 2')).toBeTruthy();
     fireEvent.click(screen.getByText('Check 2'));
     await waitFor(() => expect(checkAsync).toHaveBeenCalledTimes(2));

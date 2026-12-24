@@ -1,20 +1,3 @@
-// ----------------------------------------------------------------------------
-// PurchaseConsignmentReturns — Purchase Consignment Return list, cloned from the
-// polished Purchase Returns list (PurchaseReturnsList.tsx). Same DataGrid UX:
-//   • double-click a row → open the detail page
-//   • right-click → context menu (View · Edit · Cancel)
-//   • click a row → drill-down with full line items
-//
-// Reuses the shared DataGrid + fmtDateOrDash + buildVariantSummary UNCHANGED;
-// only the queries are repointed at `/purchase-consignment-returns` (pc-return
-// hooks) and navigation points at /purchase-consignment-return.
-//
-// Dropped from the PR clone (per scope): the "From Goods Receipt" button that
-// routes to the real GRN list. A new return is raised from the New page (or
-// pre-filled from a Purchase Consignment Receive / Order). The Transfer-From
-// (GRN) column is relabelled to the source Purchase Consignment Receive.
-// ----------------------------------------------------------------------------
-
 import { useMemo } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Plus } from 'lucide-react';
@@ -67,13 +50,10 @@ const buildColumns = (): GridColumn<PrRow>[] => [
     key: 'return_number', label: 'Return No.', width: 150, sortable: true,
     accessor: (r) => <span style={{ fontWeight: 700, color: 'var(--c-orange)', fontVariantNumeric: 'tabular-nums' }} className={cancelledDocNoClass(r.status)}>{r.return_number}</span>,
     searchValue: (r) => r.return_number,
-    /* Accessor is JSX → export the raw doc-no string or the cell exports blank. */
     exportValue: (r) => r.return_number,
     sortFn: (a, b) => a.return_number.localeCompare(b.return_number),
   },
   {
-    // Owner 2026-07-24: supplier NAME and CODE are separate columns on every
-    // procurement table — code is no longer buried as the name's fallback.
     key: 'supplier', label: 'Supplier', width: 220, sortable: true, groupable: true,
     accessor: (r) => r.supplier?.name ?? '—',
     searchValue: (r) => r.supplier?.name ?? '',
@@ -94,7 +74,6 @@ const buildColumns = (): GridColumn<PrRow>[] => [
     key: 'receive_number', label: transferFromColumnLabel('pcr'), width: 170, sortable: true, groupable: true,
     accessor: (r) => <span style={{ fontWeight: 700, color: 'var(--c-orange)', fontVariantNumeric: 'tabular-nums' }}>{r.pc_receive?.receive_number ?? '—'}</span>,
     searchValue: (r) => r.pc_receive?.receive_number ?? '',
-    /* Accessor is JSX → export the source receive doc-no string. */
     exportValue: (r) => r.pc_receive?.receive_number ?? '',
     groupValue: (r) => r.pc_receive?.receive_number ?? '(none)',
   },
@@ -113,7 +92,6 @@ const buildColumns = (): GridColumn<PrRow>[] => [
       </span>
     ),
     searchValue: (r) => fmtSen(Number(r.refund_sen ?? 0)),
-    /* Accessor is JSX → export the NUMBER in ringgit so Excel can SUM it. */
     exportValue: (r) => Number(r.refund_sen ?? 0) / 100,
     exportFormat: 'money',
     sortFn: (a, b) => Number(a.refund_sen ?? 0) - Number(b.refund_sen ?? 0),
@@ -126,14 +104,12 @@ const buildColumns = (): GridColumn<PrRow>[] => [
       </span>
     ),
     searchValue: (r) => statusLabel('pr', r.status),
-    /* Accessor is JSX → export the human status label, not blank. */
     exportValue: (r) => STATUS_LABEL[r.status] ?? r.status.replace(/_/g, ' '),
     groupValue: (r) => STATUS_LABEL[r.status] ?? r.status,
     sortFn: (a, b) => a.status.localeCompare(b.status),
   },
 ];
 
-/* ── Drill-down — per-line breakdown for one return ── */
 type PrItem = Record<string, unknown> & {
   id: string;
   item_code?: string | null;
@@ -298,7 +274,6 @@ export const PurchaseConsignmentReturns = () => {
         </div>
       )}
 
-      {/* The SO strip's own FilterPills slab (owner 2026-07-26). */}
       <FilterPills
         options={STATUS_CHIPS.map((s) => ({ value: s as string, label: s === 'all' ? 'All' : STATUS_LABEL[s] ?? s }))}
         value={statusChip}

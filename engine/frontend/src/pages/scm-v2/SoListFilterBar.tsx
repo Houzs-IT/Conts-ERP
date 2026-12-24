@@ -1,10 +1,3 @@
-// The desktop Sales Orders list's second-level filters — the status pills stay
-// the FIRST filter; this bar sits beside them: one chip per applied row (click
-// to edit, x to remove) and a "Filters" button opening a panel with the same
-// MORE FILTERS rows, grouped field picker and [Clear] [Apply · n orders] footer
-// the phone sheet has. Presentation only: the rows, URL state, count preview and
-// server predicates are the shared layer (vendor/scm/lib/so-list-filter-state.ts
-// + vendor/shared/so-list-filter-model.ts), identical to mobile's.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   soFilterField,
@@ -29,14 +22,6 @@ export function SoListFilterBar({ q }: { q: string }) {
   const [pos, setPos] = useState<{ top: number; left: number; width: number; maxHeight: number } | null>(null);
   const k = SO_FILTER_SKINS.desktop;
 
-  // Adaptive placement. The panel is position:fixed so it escapes the two
-  // horizontal-overflow clips it lives inside (<main> overflow-x-hidden +
-  // Scm2990Shell overflow-x:clip) — the earlier left-0/right-0 anchors were
-  // clipped there whenever the button sat mid-row. No ancestor sets
-  // transform/filter/contain, so fixed resolves against the viewport and the
-  // getBoundingClientRect coords line up. We anchor under the button and clamp
-  // to the viewport on every axis, so it can't be cut off at any button
-  // position or window width (owner: 换成自适应).
   const place = useCallback(() => {
     const btn = triggerRef.current;
     if (!btn) return;
@@ -56,7 +41,6 @@ export function SoListFilterBar({ q }: { q: string }) {
     place();
     const onScroll = () => place();
     window.addEventListener("resize", place);
-    // capture: <main> is the scroll container, and scroll doesn't bubble.
     window.addEventListener("scroll", onScroll, true);
     return () => {
       window.removeEventListener("resize", place);

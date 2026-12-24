@@ -1,25 +1,9 @@
-// ----------------------------------------------------------------------------
-// The way out of a Sales Order version conflict.
-//
-// Owner 2026-08-16, on his own (non-POS) account: once the SO's version moved
-// while he had the editor open, that editor could never save again. The server
-// had been sending the recovery datum all along and nothing read it.
-//
-// NOTE ON THE SENTENCE. `authed-fetch.version-conflict.test.ts` asserts the
-// operator-facing message does NOT contain `currentVersion`, and that assertion
-// is CORRECT — it enforces the repo's 白话文 rule (authed-fetch.ts:406: no HTTP
-// codes, no raw JSON, no DB internals) and must not be relaxed to "fix" this.
-// Both things hold at once, and the pairing test below pins exactly that: the
-// sentence stays clean while the machine-readable body is finally read.
-// ----------------------------------------------------------------------------
-
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { humanApiError } from '../../vendor/scm/lib/authed-fetch';
 import { readVersionConflict, SoVersionConflictBanner } from './so-version-conflict';
 
-// The literal body backend/src/scm/routes/mfg-sales-orders.ts:356 builds.
 const CONFLICT_BODY = JSON.stringify({
   error: 'so_version_conflict',
   message: 'Someone else updated this order while you were editing. Your changes are still on this screen; review the latest order before saving again.',
@@ -39,8 +23,6 @@ describe('reading the server version off the 409 body', () => {
   });
 
   it('still reports the conflict when the body carries no usable version', () => {
-    // The refusal is real even if the recovery number is missing; the banner
-    // must still appear, just without the one-press continue.
     expect(readVersionConflict(JSON.stringify({ error: 'so_version_conflict' })))
       .toEqual({ serverVersion: null });
     expect(readVersionConflict(JSON.stringify({ error: 'so_version_conflict', currentVersion: 0 })))
@@ -56,8 +38,6 @@ describe('reading the server version off the 409 body', () => {
   });
 
   it('the SENTENCE stays clean while the BODY yields the version', () => {
-    // One body, two readers, two different jobs. This is the pairing that was
-    // missing: humanApiError was doing its job and nobody did the other one.
     expect(humanApiError(409, CONFLICT_BODY)).not.toMatch(/currentVersion|\b7\b/);
     expect(readVersionConflict(CONFLICT_BODY)?.serverVersion).toBe(7);
   });
@@ -88,7 +68,7 @@ describe('the conflict banner', () => {
     const { onReview, onProceed } = setup(7);
     await userEvent.click(screen.getByRole('button', { name: /see what changed/i }));
     expect(onReview).toHaveBeenCalledTimes(1);
-    expect(onProceed).not.toHaveBeenCalled();   // looking writes nothing
+    expect(onProceed).not.toHaveBeenCalled();
   });
 
   it('offers an explicit proceed — the adoption is never silent', async () => {

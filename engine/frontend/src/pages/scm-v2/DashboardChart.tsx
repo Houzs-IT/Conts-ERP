@@ -1,47 +1,27 @@
-// ----------------------------------------------------------------------------
-// DashboardChart — the one chart the Financial Dashboard's cards draw with:
-// bars per period (one series, or several stacked or side by side) and up to
-// two lines over them, drawn by hand as inline SVG. The trading ERP carries
-// no chart library and its bundle-size gate would refuse one; the ~200 lines
-// here do the job and read the theme's tokens for light and dark.
-//
-// The rules the Porting Guide learned the hard way, kept here: a period with
-// no value is NULL, never 0 — a bar is not drawn and a line BREAKS there
-// (the forecast's dashed line stops where no month carries a row); every
-// bar and point carries a tooltip with the figure AND its share; a partial
-// period's label already wears its " *" when the card hands it in.
-// ----------------------------------------------------------------------------
 import { Fragment, useEffect, useRef, useState } from 'react';
 
 export type ChartSeries = {
   key: string;
   label: string;
   color: string;
-  /** One value per period, in sen (or a % when the chart's unit is 'pct'); null = nothing to draw. */
   values: Array<number | null>;
-  /** The tooltip per period, when the figure alone is not enough (the % share rides here). */
   tips?: Array<string | null>;
-  /** Series naming the same stack pile up in one column; one without a stack stands in its own (the Performance card: an actual bar beside the groups' stack). */
   stack?: string;
 };
 export type ChartLine = ChartSeries & {
   dashed?: boolean;
-  /** 'right' draws the line on a second, % axis. */
   axis?: 'left' | 'right';
 };
 export type DashboardChartProps = {
   labels: string[];
   bars: ChartSeries[];
-  /** Every bar series stacks in one column (the cost structure); otherwise each series stands in its own column unless it names a `stack`. */
   stacked?: boolean;
   lines?: ChartLine[];
-  /** What the left axis counts: sen (RM), a % or a plain ratio. */
   unit?: 'sen' | 'pct' | 'ratio';
   height?: number;
   ariaLabel: string;
 };
 
-/** An axis tick as short as it can be: 1.2m, 120k, 1,234; a % as 40%. */
 export const fmtAxis = (v: number, unit: 'sen' | 'pct' | 'ratio'): string => {
   if (unit === 'pct') return `${Number.isInteger(v) ? v : v.toFixed(1)}%`;
   if (unit === 'ratio') return v.toFixed(2);
@@ -53,7 +33,6 @@ export const fmtAxis = (v: number, unit: 'sen' | 'pct' | 'ratio'): string => {
   return `${sign}${abs.toLocaleString('en-MY', { maximumFractionDigits: 0 })}`;
 };
 
-/** A "nice" step for about five ticks between lo and hi. */
 const niceStep = (span: number): number => {
   if (span <= 0) return 1;
   const raw = span / 5;
@@ -63,7 +42,6 @@ const niceStep = (span: number): number => {
   return step * mag;
 };
 type Scale = { lo: number; hi: number; ticks: number[] };
-/** The axis range: from the smallest value (or 0) to the largest (or 0), on nice ticks. */
 export const scaleOf = (values: Array<number | null>): Scale => {
   const present = values.filter((v): v is number => v != null && Number.isFinite(v));
   const min = Math.min(0, ...present);
@@ -77,18 +55,12 @@ export const scaleOf = (values: Array<number | null>): Scale => {
   return { lo, hi: hi === lo ? lo + step : hi, ticks };
 };
 
-/** Before the card is measured (and under jsdom, which has no ResizeObserver). */
 const DEFAULT_W = 760;
-/** The narrowest canvas: under it the figure scrolls sideways rather than shrinking its text (the finance pages are desktop pages). */
 const MIN_W = 700;
 const PAD = { top: 14, right: 16, bottom: 34, left: 60 };
 
 export const DashboardChart = ({ labels, bars, stacked = false, lines = [], unit = 'sen', height = 260, ariaLabel }: DashboardChartProps) => {
   const n = labels.length;
-  /* Drawn at the card's own width, one SVG unit per CSS pixel. The canvas used
-     to be a fixed 760 scaled to the card, so a wide screen blew the chart up
-     and its 11px labels with it while the table beneath stayed 13px (owner
-     2026-09-22: 图很大，字很小). */
   const holder = useRef<HTMLElement>(null);
   const [W, setW] = useState(DEFAULT_W);
   useEffect(() => {
@@ -106,13 +78,11 @@ export const DashboardChart = ({ labels, bars, stacked = false, lines = [], unit
   const padRight = rightLines.length > 0 ? 48 : PAD.right;
   const plotW = W - PAD.left - padRight;
   const plotH = height - PAD.top - PAD.bottom;
-  /* The columns a period draws: one pile of every series, or a pile per named stack and a column per loose series, in first appearance. */
   const columns: ChartSeries[][] = stacked ? [bars] : (() => {
     const piles = new Map<string, ChartSeries[]>();
     for (const s of bars) { const k = s.stack ?? `solo:${s.key}`; piles.set(k, [...(piles.get(k) ?? []), s]); }
     return [...piles.values()];
   })();
-  /* The left axis spans every column's piled totals and every left line. */
   const stackTops = labels.flatMap((_, i) => columns.flatMap((col) => {
     let up = 0; let down = 0;
     for (const s of col) { const v = s.values[i]; if (v == null) continue; if (v >= 0) up += v; else down += v; }
@@ -143,7 +113,6 @@ export const DashboardChart = ({ labels, bars, stacked = false, lines = [], unit
     });
   });
 
-  /** A line's segments: consecutive present points join; a null breaks the line. */
   const segmentsOf = (l: ChartLine): string[] => {
     const s = l.axis === 'right' ? right : left;
     const out: string[] = [];
@@ -161,7 +130,6 @@ export const DashboardChart = ({ labels, bars, stacked = false, lines = [], unit
   return (
     <figure ref={holder} style={{ margin: 0, overflowX: 'auto' }}>
       <svg viewBox={`0 0 ${W} ${height}`} width={W} height={height} role="img" aria-label={ariaLabel} style={{ display: 'block', color: 'inherit', maxWidth: 'none' }}>
-        {/* The left axis' ticks and grid. */}
         {left.ticks.map((t) => (
           <Fragment key={`l${t}`}>
             <line x1={PAD.left} x2={W - padRight} y1={yOf(t, left)} y2={yOf(t, left)} stroke={axisColor} strokeWidth={t === 0 ? 1.2 : 0.6} strokeDasharray={t === 0 ? undefined : '2 3'} />
@@ -171,17 +139,14 @@ export const DashboardChart = ({ labels, bars, stacked = false, lines = [], unit
         {rightLines.length > 0 && right.ticks.map((t) => (
           <text key={`r${t}`} x={W - padRight + 6} y={yOf(t, right) + 4} textAnchor="start" style={textStyle}>{fmtAxis(t, 'pct')}</text>
         ))}
-        {/* The periods. */}
         {labels.map((label, i) => (
           <text key={`x${i}`} x={xCenter(i)} y={height - PAD.bottom + 16} textAnchor="middle" style={textStyle}>{label}</text>
         ))}
-        {/* The bars. */}
         {barRects.map((r) => (
           <rect key={r.key} x={r.x} y={r.y} width={r.w} height={Math.max(r.h, r.h === 0 ? 0 : 1)} fill={r.color} rx={1.5} data-group={r.group} data-period={r.period}>
             <title>{r.tip}</title>
           </rect>
         ))}
-        {/* The lines: a null breaks them. */}
         {lines.map((l) => (
           <g key={l.key} data-line={l.key}>
             {segmentsOf(l).map((d, k) => (

@@ -1,17 +1,3 @@
-// ----------------------------------------------------------------------------
-// AmendmentQuickView — the side drawer a SINGLE click on an amendment queue row
-// opens, the way a click on a Sales Order list row opens its quick view (owner
-// 2026-09-14: 「SO / PO amendment需要单击打开 弹窗 像SO这样」). Double-click still
-// opens the job card.
-//
-// Read-only on purpose: who asked, why, who signs, and what changes. The
-// per-line WAS / REQUESTING cards are the job cards' own
-// (so-amendment-diff-card / po-amendment-diff-card), so the drawer can never
-// show a change differently from the page an approver signs on. Approve,
-// reject and withdraw stay on that page — "Open full page" — where their
-// permission checks and confirmations live.
-// ----------------------------------------------------------------------------
-
 import type { ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { ExternalLink, X as XIcon } from "lucide-react";
@@ -37,11 +23,8 @@ import { formatDate } from "../../lib/utils";
 import { SoAmendmentDiffCard } from "./so-amendment-diff-card";
 import { PoAmendmentDiffCard, poAmendmentHeaderDiffRows } from "./po-amendment-diff-card";
 
-/** Which amendment the drawer shows. `label` is the row's amendment number,
- *  shown at once while the detail loads. */
 export type AmendmentQuickViewTarget = { kind: "so" | "po"; id: string; label: string };
 
-/** The job card a row opens — one answer for the click-through and the drawer. */
 export const amendmentJobCardPath = (t: Pick<AmendmentQuickViewTarget, "kind" | "id">): string =>
   t.kind === "so" ? `/scm/amendments/${t.id}` : `/scm/po-amendments/${t.id}`;
 
@@ -205,8 +188,6 @@ function DetailState({
   if (isLoading) {
     return <div className="py-10 text-center text-[12px] text-ink-muted">Loading amendment…</div>;
   }
-  /* A refusal must reach the reader — an empty drawer would read as "this
-     amendment changes nothing". */
   if (error || !ready) {
     return (
       <div className="rounded-lg border border-err/40 bg-err/10 px-4 py-3 text-[12.5px] text-err">
@@ -238,7 +219,6 @@ function Summary({
   requestedBy: string | null | undefined;
   createdAt: string | null | undefined;
   reason: string | null | undefined;
-  /** Option B (2026-09-15): the requester's doubt about the approver, SO rows only. */
   laneFlagNote?: string | null;
   resolution: "REJECTED" | "WITHDRAWN" | "RENOVATION_VO" | null;
   rejectionReason: string | null;

@@ -1,9 +1,3 @@
-/* Renovation mode (Conts, 14 Oct 2026; mig 0115): files attached to the whole
-   sales order: site photos, floor plans, the signed quotation. Photos show as
-   thumbnails (click to view), PDFs as a file you open. They live in the bucket the
-   line photos use; each line keeps its own photos on its card as before.
-   /api/scm/renovation-so-info/:docNo/attachments. */
-
 import { useRef, useState } from 'react';
 import { FileText, Paperclip, Trash2, X } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';

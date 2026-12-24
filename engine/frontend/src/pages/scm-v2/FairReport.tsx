@@ -1,27 +1,3 @@
-// ----------------------------------------------------------------------------
-// FairReport — exhibition-performance report with three document-stage tabs
-// (Sales Orders / Delivery Orders / Invoices), each anchored on the fair (the
-// exhibition PROJECT hard-linked to every SO). Confirmed orders only.
-//
-// Wired to GET /scm/reports/fair-report (per-stage rows + KPI summary) and
-// /scm/reports/fair-report/:docNo (the quick-view drawer). The server does all
-// the fair-anchoring, the product/service revenue split, the deposit-by-tender
-// math and the per-stage summaries — this page only renders + filters.
-//
-// PERMISSION mirrors the backend fairReportAccess exactly (auth/salesAccess):
-//   * ordinary salespeople → no access (nav absent + FairReportGuard 403s)
-//   * Sales Director        → SO tab only (DO + Invoice tabs are absent)
-//   * management            → all three tabs
-// The backend still 403s every refused stage; the FE never shows a tab whose
-// query the backend would refuse (a Sales Director never even fires do/invoice).
-//
-// URL IS STATE: stage + the 7 filters + view mode + the open drawer all live in
-// useSearchParams, so a Fair Report view is shareable/bookmarkable.
-//
-// English · MYR · DD/MM/YYYY · no emoji. Desktop back-office analytics — mobile
-// is a separate follow-up (the approved mockup carries its own phone layout).
-// ----------------------------------------------------------------------------
-
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Download, Columns3, X, ChevronRight, LayoutList, Table2 } from 'lucide-react';
@@ -51,18 +27,13 @@ import {
 } from '../../vendor/scm/lib/fair-report-queries';
 import { DateField } from "../../vendor/scm/components/DateField";
 
-// ── money / number formatting ────────────────────────────────────────────────
-/** Table-cell money — zero/null → em dash so a wide grid reads cleanly
- *  (matches the approved mockup's "—" empties). */
 const cell = (centi: number | null | undefined): string => {
   const v = Number(centi ?? 0);
   if (!v) return '—';
   return fmtSen(v);
 };
-/** KPI / drawer money — always-shown 0.00. */
 const rm = (centi: number | null | undefined): string => fmtSen(centi ?? 0);
 const pct = (p: number | null | undefined): string => (p == null ? '—' : `${p.toFixed(1)}%`);
-/** Signed points for a margin drift (DO vs SO). */
 const pts = (a: number | null | undefined, b: number | null | undefined): string => {
   if (a == null || b == null) return '—';
   const d = a - b;
@@ -74,7 +45,6 @@ const signedMoney = (centi: number | null | undefined): string => {
   return `${v > 0 ? '+' : '−'}${cell(Math.abs(v))}`;
 };
 
-// ── shared table cell classes (adapted from FulfillmentCosting tokens) ───────
 const th = 'px-3 py-2 text-left text-[10.5px] font-semibold uppercase tracking-brand text-ink-muted whitespace-nowrap';
 const thR = 'px-3 py-2 text-right text-[10.5px] font-semibold uppercase tracking-brand text-ink-muted whitespace-nowrap';
 const td = 'px-3 py-2.5 text-[12.5px] text-ink whitespace-nowrap';
@@ -88,7 +58,6 @@ const btnCls =
 
 const STAGE_LABELS: Record<FairStage, string> = { so: 'Sales Orders', do: 'Delivery Orders', invoice: 'Invoices', pnl: 'P&L' };
 
-// Optional column groups per stage — the "Columns" control toggles these off.
 const OPTIONAL_GROUPS: Record<FairStage, { key: string; label: string }[]> = {
   so: [
     { key: 'catcost', label: 'Cost by category' },
@@ -108,9 +77,6 @@ type OptionMaps = {
 };
 const EMPTY_OPTS: OptionMaps = { venues: [], projects: {}, states: [], brandings: [], salespersons: {} };
 
-/** Merge the distinct filter values carried on a batch of rows into the running
- *  option set. Accumulated (never shrinks) so a dropdown stays usable after a
- *  filter narrows the result. Returns `prev` unchanged when nothing is new. */
 function accumulate(prev: OptionMaps, rows: FairDims[]): OptionMaps {
   const venues = new Set(prev.venues);
   const projects = { ...prev.projects };
@@ -119,7 +85,6 @@ function accumulate(prev: OptionMaps, rows: FairDims[]): OptionMaps {
   const salespersons = { ...prev.salespersons };
   let changed = false;
   for (const r of rows) {
-    // Venue keys on the TEXT (venue_id is a dead scm.venues FK, NULL on modern SOs).
     if (r.venue && !venues.has(r.venue)) { venues.add(r.venue); changed = true; }
     if (r.project_id != null && r.project) {
       const label = r.project_start_date
@@ -148,7 +113,6 @@ const catRows = (c: FairCostByCategory): [string, number][] => [
   ['Service', c.service_cost_sen],
 ];
 
-// ── CSV export ────────────────────────────────────────────────────────────────
 function toCsv(headers: string[], rows: (string | number | null | undefined)[][]): string {
   const esc = (v: string | number | null | undefined) => {
     const s = v == null ? '' : String(v);
@@ -170,11 +134,9 @@ export const FairReport = () => {
   const allowed = useMemo(() => fairAllowedStages(user), [user]);
   const [sp, setSp] = useSearchParams();
 
-  // ── stage (clamped to what this user may see) ──────────────────────────────
   const rawStage = (sp.get('stage') as FairStage) || 'so';
   const stage: FairStage = allowed.includes(rawStage) ? rawStage : (allowed[0] ?? 'so');
 
-  // ── filters from the URL ───────────────────────────────────────────────────
   const filters: FairFilters = useMemo(() => {
     const projectRaw = sp.get('project');
     const project = projectRaw && Number.isFinite(Number(projectRaw)) ? Number(projectRaw) : undefined;
@@ -194,8 +156,6 @@ export const FairReport = () => {
   const hidden = useMemo(() => new Set((sp.get('hide') || '').split(',').filter(Boolean)), [sp]);
   const selectedSo = sp.get('so');
 
-  // setter that preserves the rest of the query string (repo idiom: build a
-  // fresh URLSearchParams from the current one and hand it back whole).
   const setParam = (key: string, value: string | null) => {
     const next = new URLSearchParams(sp);
     if (value == null || value === '') next.delete(key);
@@ -205,18 +165,14 @@ export const FairReport = () => {
 
   const q = useFairReport(stage, filters, allowed.includes(stage));
   const data = q.data;
-  // A 403 (not in the report's cohort) must not read as a transient "please
-  // retry" — distinguish the permission denial from a load failure.
   const errorInfo = q.isError ? fairReportErrorInfo(q.error) : null;
 
-  // ── accumulate filter options from whatever rows we've loaded ───────────────
   const [opts, setOpts] = useState<OptionMaps>(EMPTY_OPTS);
   useEffect(() => {
     if (!data?.rows?.length) return;
     setOpts((prev) => accumulate(prev, data.rows as FairDims[]));
   }, [data]);
 
-  // Close the Columns popover on an outside click.
   const [colsOpen, setColsOpen] = useState(false);
   const colsRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -282,7 +238,6 @@ export const FairReport = () => {
         }
       />
 
-      {/* ── Stage tabs ──────────────────────────────────────────────────────── */}
       <div className="flex flex-wrap gap-1 rounded-lg border border-border bg-surface-2 p-1" role="tablist">
         {allowed.map((s) => {
           const on = s === stage;
@@ -307,10 +262,8 @@ export const FairReport = () => {
         })}
       </div>
 
-      {/* ── KPI cards (per stage) ───────────────────────────────────────────── */}
       <KpiRow data={data} rows={data?.rows} />
 
-      {/* ── Toolbar: Table / Cards ──────────────────────────────────────────── */}
       <div className="flex items-center justify-end">
         <div className="inline-flex overflow-hidden rounded-md border border-border">
           {(['table', 'cards'] as const).map((v) => (
@@ -330,7 +283,6 @@ export const FairReport = () => {
         </div>
       </div>
 
-      {/* ── Filter bar ──────────────────────────────────────────────────────── */}
       <div className="rounded-lg border border-border bg-surface p-3 shadow-stone">
         <div className="flex flex-wrap items-end gap-3">
           <SelectFilter label="Venue" value={filters.venue ?? ''} onChange={(v) => setParam('venue', v)}
@@ -367,7 +319,6 @@ export const FairReport = () => {
         </div>
       )}
 
-      {/* ── The stage panel ─────────────────────────────────────────────────── */}
       <div className="overflow-hidden rounded-lg border border-border bg-surface shadow-stone">
         <div className="flex items-center justify-between border-b border-border px-3 py-2 text-[13px] font-semibold text-ink">
           <span>{STAGE_LABELS[stage]} — {q.isLoading ? 'loading…' : `${activeCount} row${activeCount === 1 ? '' : 's'}`}</span>
@@ -390,13 +341,11 @@ export const FairReport = () => {
         </p>
       )}
 
-      {/* ── Quick-view drawer ───────────────────────────────────────────────── */}
       <FairDrawer docNo={selectedSo} onClose={() => setParam('so', null)} />
     </div>
   );
 };
 
-// ── select filter ────────────────────────────────────────────────────────────
 function SelectFilter({ label, value, onChange, options, allLabel }: {
   label: string; value: string; onChange: (v: string) => void;
   options: { value: string; label: string }[]; allLabel: string;
@@ -412,7 +361,6 @@ function SelectFilter({ label, value, onChange, options, allLabel }: {
   );
 }
 
-// ── KPI row ───────────────────────────────────────────────────────────────────
 function KpiRow({ data, rows }: { data: FairReportData; rows: FairReportRows }) {
   if (!data) {
     return (
@@ -468,11 +416,6 @@ function KpiRow({ data, rows }: { data: FairReportData; rows: FairReportRows }) 
   );
 }
 
-// ── table ─────────────────────────────────────────────────────────────────────
-/* The footer sums what is on screen: the stage's rows after the table's own
-   search / filters, or only the ticked rows (owner 2026-09-25). The route pages
-   through every match, so with no table filter the footer equals the server
-   summary in the cards above. */
 const sumOf = <R,>(rows: R[], f: (r: R) => number | null | undefined): number =>
   rows.reduce((acc, r) => acc + Number(f(r) ?? 0), 0);
 const marginOf = (revenue: number, cost: number): number | null =>
@@ -509,7 +452,6 @@ function StageTable({ data, stage, hidden, loading, onOpen }: {
   data: FairReportData; stage: FairStage; hidden: Set<string>; loading: boolean; onOpen: (so: string) => void;
 }) {
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
-  // Another stage or filter is another set of rows: the ticks do not carry.
   useEffect(() => setPicked(new Set()), [data]);
   const common = {
     loading,
@@ -691,7 +633,6 @@ function StageTable({ data, stage, hidden, loading, onOpen }: {
   );
 }
 
-// ── cards view ────────────────────────────────────────────────────────────────
 function StageCards({ data, stage, loading, onOpen }: {
   data: FairReportData; stage: FairStage; loading: boolean; onOpen: (so: string) => void;
 }) {
@@ -795,7 +736,6 @@ function StageCards({ data, stage, loading, onOpen }: {
   );
 }
 
-// ── quick-view drawer ─────────────────────────────────────────────────────────
 function FairDrawer({ docNo, onClose }: { docNo: string | null; onClose: () => void }) {
   const q = useFairReportDetail(docNo);
   const d = q.data;
@@ -846,7 +786,6 @@ function FairDrawer({ docNo, onClose }: { docNo: string | null; onClose: () => v
                 </span>
               </div>
 
-              {/* meta grid */}
               <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 rounded-lg border border-border bg-surface-2 px-4 py-3.5">
                 <Meta k="SO No" v={<span className={mono}>{d.so_no}</span>} />
                 <Meta k="Order Form" v={<span className={mono}>{d.order_form ?? '—'}</span>} />
@@ -856,7 +795,6 @@ function FairDrawer({ docNo, onClose }: { docNo: string | null; onClose: () => v
                 <Meta k="Payment" v={d.payment_methods.join(' + ') || '—'} />
               </dl>
 
-              {/* linkage chain */}
               <SectionH>Document linkage · SO → DO → Invoice</SectionH>
               <div className="flex flex-wrap items-stretch gap-1.5">
                 <ChainLink label="Sales Order" nos={[d.linkage.so_no]} sub={`Confirmed ${formatDate(d.so_date)}`} done />
@@ -866,7 +804,6 @@ function FairDrawer({ docNo, onClose }: { docNo: string | null; onClose: () => v
                 <ChainLink label="Invoice" nos={d.linkage.invoice_nos} sub={d.linkage.invoice_nos.length ? 'Invoiced' : 'Not invoiced'} done={!!d.linkage.invoice_nos.length} />
               </div>
 
-              {/* order lines */}
               <SectionH>Order lines · selling &amp; cost</SectionH>
               <div className="overflow-x-auto">
                 <table className="w-full border-collapse text-[12px]">
@@ -875,14 +812,6 @@ function FairDrawer({ docNo, onClose }: { docNo: string | null; onClose: () => v
                   </tr></thead>
                   <tbody>
                     {d.lines.map((l, i) => {
-                      /* Item CODE + variant, exactly like every other order-line
-                         surface (owner 2026-07-24, shared order-line rule). Was
-                         "code · description" — which printed the code twice when
-                         the description already contained it ("XAMMAR-1A(LHF) ·
-                         SOFA XAMMAR 1A(LHF)") and dropped the variant entirely.
-                         orderLineIdentity leads with the code and keeps the
-                         variant summary (supplier code folded in) as the
-                         subtitle; the description is dropped. */
                       const { primary, secondary } = orderLineIdentity({
                         code: l.item_code,
                         description: l.description,
@@ -909,7 +838,6 @@ function FairDrawer({ docNo, onClose }: { docNo: string | null; onClose: () => v
                 </table>
               </div>
 
-              {/* summary grid */}
               <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3">
                 <MiniStat k="Amount" v={rm(d.amount_sen)} />
                 <MiniStat k="Selling" v={rm(d.selling_sen)} />
@@ -919,7 +847,6 @@ function FairDrawer({ docNo, onClose }: { docNo: string | null; onClose: () => v
                 <MiniStat k="Balance" v={rm(d.balance_sen)} />
               </div>
 
-              {/* cost by category */}
               <SectionH>Cost by category</SectionH>
               <div className="overflow-hidden rounded-lg border border-border">
                 {catRows(d.cost_by_category).map(([label, v]) => (
@@ -932,7 +859,6 @@ function FairDrawer({ docNo, onClose }: { docNo: string | null; onClose: () => v
                 </div>
               </div>
 
-              {/* deposit by tender */}
               <SectionH>Deposit by tender</SectionH>
               <div className="space-y-2">
                 {d.payments.length === 0 && <div className="text-[12px] text-ink-muted">No payments recorded.</div>}
@@ -966,13 +892,6 @@ function MiniStat({ k, v, tone }: { k: string; v: string; tone?: 'good' | 'bad' 
     </div>
   );
 }
-/* `nos` is an ARRAY because a Sales Order routinely ships on more than one DO
-   and invoices on more than one SI. This card used to render `no={do_nos[0]}`
-   and demote the rest to "+1 more" in the caption — so the second document
-   number never appeared anywhere on screen, and `sub` was carrying two
-   unrelated jobs (the stage's status, and an overflow count). Owner 2026-08-01,
-   on the list columns that did the same thing: 需要应用到所有列表. Every number
-   renders now, one per line, and `sub` goes back to stating status only. */
 function ChainLink({ label, nos, sub, done }: { label: string; nos: string[]; sub: string; done: boolean }) {
   return (
     <div className={`min-w-[118px] flex-1 rounded-lg border px-3 py-2.5 ${done ? 'border-primary/30 bg-primary/5' : 'border-dashed border-border bg-surface-2'}`}>
@@ -988,7 +907,6 @@ function ChainArrow() {
   return <div className="flex items-center px-0.5 text-ink-muted">→</div>;
 }
 
-// ── export builder ────────────────────────────────────────────────────────────
 function buildExport(data: NonNullable<FairReportData>): { headers: string[]; body: (string | number | null)[][]; name: string } {
   if (data.stage === 'so') {
     return {
@@ -1035,10 +953,8 @@ function buildExport(data: NonNullable<FairReportData>): { headers: string[]; bo
     ]),
   };
 }
-/** Plain 2-decimal number for CSV (no dash, no separators that would break CSV). */
 const c = (centi: number | null | undefined): string => (Number(centi ?? 0) / 100).toFixed(2);
 
-// Response type aliases used across the subcomponents.
 type FairReportData = FairSoResponse | FairDoResponse | FairInvoiceResponse | FairPnlResponse | undefined;
 type FairReportRows = FairSoRow[] | FairDoRow[] | FairInvoiceRow[] | FairPnlRow[] | undefined;
 

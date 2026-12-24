@@ -1,27 +1,3 @@
-// ----------------------------------------------------------------------------
-// RECONCILIATION SETUP — ONE maintenance table, every company at once.
-//
-// The owner's own shape (2026-08-18): "我应该 overall maintenance table，左手边是
-// merchant、bank，上面 header 是公司，这个公司有就 tick." So merchants and banks
-// are the ROWS, companies are the COLUMNS, and a tick in a cell means that
-// company uses that merchant / banks with that account.
-//
-// He asked for this because the work is comparative: the question is never
-// "what does Houzs use" on its own, it is "which of my companies use PBB, and
-// where does each of them get paid". A screen showing one company at a time
-// cannot answer that without the operator remembering the last one.
-//
-// What is shared and what is not, made structural:
-//
-//   • HOW a merchant's report reads (format, unique reference, fee, headings)
-//     is taught ONCE and every company uses it — it sits on the ROW, outside
-//     every company column, because that is exactly what it is;
-//   • WHICH merchants a company uses, and WHICH of its banks each pays into,
-//     is the CELL — PBB pays Houzs into Maybank and 2990 into Hong Leong;
-//   • the banks themselves are the chart of accounts, already maintained
-//     centrally — his answer: "chart of account 我也是会做成总维护不是？"
-// ----------------------------------------------------------------------------
-
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertTriangle, ArrowLeft } from 'lucide-react';
@@ -72,9 +48,6 @@ export const SettlementSetup = () => {
         </>
       )}
 
-      {/* Per-company settings in ONE card — label column, content column —
-          instead of two floating strips (owner 2026-09-13: setup 的东西很乱不
-          整齐; docs/bugs/0857). */}
       <section className={css.card}>
         <div className={css.cardHead}>
           <span className={css.cardTitle}>This company&rsquo;s defaults</span>
@@ -89,13 +62,6 @@ export const SettlementSetup = () => {
   );
 };
 
-/* ── Bank statements — which accounts take one, and how each file reads
-   (owner 2026-09-08: Bank Recon said no account was set up and nothing on
-   any screen could set one up; and 别卡死读 column, 我怕未来 bank 可能换 format).
-   Per company — the company this session works in — because the same bank
-   pays different companies into different accounts. Every heading role takes
-   SEVERAL names, comma-separated; a blank role falls back to the reader's
-   built-in names, shown beside it. */
 const HEADING_ROLES = [
   { key: 'date', label: 'Date headings' },
   { key: 'description', label: 'Description headings' },
@@ -179,7 +145,6 @@ const BankStatementsCard = () => {
                     {c.statement_format}{c.delimiter ? ` · ${c.delimiter === '\t' ? 'tab' : c.delimiter}` : ''} · {c.amount_format === 'integer-sen' ? 'integer sen' : c.amount_format}
                   </td>
                   <td className={css.cell}>
-                    {/* The roles the file names, as chips; the captions themselves on hover and under Edit. */}
                     <div className={css.chips}>
                       {HEADING_ROLES.filter((r) => joinHeadings(c.column_map[r.key])).map((r) => (
                         <span key={r.key} className={css.chip} title={joinHeadings(c.column_map[r.key])}>{r.label.replace(/ headings?( \(joined\))?$/i, '')}</span>
@@ -200,8 +165,6 @@ const BankStatementsCard = () => {
       </div>
       {form && (
         <div className={css.formCard} aria-label="Statement setup form">
-          {/* Row 1 — the file's identity. Row 2 — its headings. Every field the
-              same width, its label above it. */}
           <div className={css.formRow7}>
             <label className={css.field}>Account
               <select aria-label="Statement account" value={form.accountCode} onChange={(e) => set({ accountCode: e.target.value })} disabled={configs.some((c) => c.account_code === form.accountCode)}>
@@ -250,12 +213,6 @@ const BankStatementsCard = () => {
   );
 };
 
-/* ── Bank recognition rules — how a statement credit is known to be a payout
-   (2026-09-02). Seed-only since layer 4; now the owner fixes a reworded bank
-   narration himself. GLOBAL like the report layouts — a payout reads the same
-   in every company's statement. The server compiles every regex at write time
-   and its refusal sentence is shown verbatim; switching a rule off keeps the
-   row (nothing vanishes). */
 const BankRulesCard = () => {
   const rulesQ = useBankRules();
   const save = useSaveBankRule();
@@ -350,8 +307,6 @@ const BankRulesCard = () => {
                 </tr>
               );
             })}
-            {/* Add a rule — the acquirer and the pattern are the essentials;
-                everything else starts at its default and is edited above. */}
             <tr className={css.row}>
               <td className={css.label}>
                 <select aria-label="New rule acquirer" value={newRule.acquirerCode}
@@ -386,16 +341,6 @@ const BankRulesCard = () => {
   );
 };
 
-/* ── The company's default bank (BANK_DEFAULT) ──────────────────────────────
-   The owner's own lever (2026-08-30: 默认银行我可以自己maintenance): where a
-   transfer payment lands, and what the PV / AP Payment "Paid From" pre-fills.
-   Per company — switch companies in the top bar to set the other one's. Only
-   money accounts are offered, and the server refuses anything else anyway. */
-/* ── Voucher numbering (GL redesign item 8a) — the owner's own levers ──────
-   One letter per bank (Maybank M → the 2990-MPV-YYMM series; a new bank is a
-   letter typed HERE, never a deploy) and the suffix width (3 → -001, up to
-   5). The PV series (8b), the OR channels (9) and transfers (10) all read
-   the same letters, so Maybank is M everywhere or nowhere. */
 const NumberingRow = () => {
   const q = useVoucherNumbering();
   const save = useSaveVoucherNumbering();
@@ -405,7 +350,6 @@ const NumberingRow = () => {
 
   const rows = q.data?.accounts ?? [];
   const shownDigits = digits ?? q.data?.digits ?? 3;
-  // Index reads widened by hand — noUncheckedIndexedAccess is off project-wide.
   const typed = (code: string): string | undefined => draft[code] as string | undefined;
   const letterOf = (code: string, saved: string | null): string => typed(code) ?? saved ?? '';
   const dirtyLetters = rows
@@ -444,8 +388,6 @@ const NumberingRow = () => {
               <span className={css.mono}>{a.accountCode}</span>
               <span className={css.letterName}>{a.accountName}</span>
               {a.fixedCash === true ? (
-                /* The drawer: C on both papers (CPV / COR), minted off
-                   roles.CASH — nothing to type, nothing the Save sends. */
                 <span title="Cash series is always C — payments CPV, receipts COR" style={{ padding: '4px 8px', fontWeight: 700 }}>
                   C <span style={softText}>· CPV/COR fixed</span>
                 </span>
@@ -469,7 +411,6 @@ const NumberingRow = () => {
   );
 };
 
-/* The company's default bank → a row in the defaults card. */
 const DefaultBankRow = () => {
   const rolesQ = useAccountRoles();
   const accountsQ = useAccounts();
@@ -517,11 +458,8 @@ const DefaultBankRow = () => {
   );
 };
 
-/* ── Merchants down the side, companies across the top ────────────────────── */
-
 const MerchantMatrix = ({ companies, merchants, banks, clearings, feeAccounts, onEdit }: {
   companies: MaintenanceCompany[]; merchants: MaintenanceMerchant[]; banks: MaintenanceBank[];
-  /** Each company's clearing accounts (326-/327-) — the picker under the payout bank. */
   clearings: NonNullable<MaintenanceData['clearings']>;
   feeAccounts: NonNullable<MaintenanceData['feeAccounts']>;
   onEdit: (code: string) => void;
@@ -558,7 +496,6 @@ const MerchantMatrix = ({ companies, merchants, banks, clearings, feeAccounts, o
                   <div className={css.name}>{m.display_name}</div>
                   {m.code !== m.display_name && <div className={css.sub}>{m.code}</div>}
                 </td>
-                {/* OUTSIDE the company columns, because it belongs to no company. */}
                 <td className={css.shared}>
                   <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
                     <span className={css.pill}>shared by every company</span>
@@ -593,10 +530,6 @@ const MerchantMatrix = ({ companies, merchants, banks, clearings, feeAccounts, o
                               ))}
                             </select>
                             {!at.bankAccountCode && <div className={css.warn}>company default</div>}
-                            {/* The clearing account — where this machine's card money
-                                sits until the payout (owner 2026-09-07: one per bank,
-                                so the board says what each still owes). Offered only
-                                when the server lists the company's clearing codes. */}
                             {(clearings[String(co.id)]?.length ?? 0) > 0 && (
                               <select className={css.bankPick}
                                 aria-label={`${m.code} clearing for ${co.name}`} value={at.transitAccountCode ?? '326-0000'}
@@ -625,10 +558,6 @@ const MerchantMatrix = ({ companies, merchants, banks, clearings, feeAccounts, o
                                 ))}
                               </select>
                             )}
-                            {/* A fee account this company's chart no longer
-                                offers is named rather than shown as a blank
-                                select — that silence is exactly how 930-0000
-                                went unnoticed for six days. */}
                             {at.feeAccountCode
                               && (feeAccounts[String(co.id)] ?? []).length > 0
                               && !(feeAccounts[String(co.id)] ?? []).some((a) => a.account_code === at.feeAccountCode) && (
@@ -650,8 +579,6 @@ const MerchantMatrix = ({ companies, merchants, banks, clearings, feeAccounts, o
     </section>
   );
 };
-
-/* ── Banks down the side, the same companies across the top ───────────────── */
 
 const BankMatrix = ({ companies, banks }: { companies: MaintenanceCompany[]; banks: MaintenanceBank[] }) => {
   const save = useSaveMaintenanceBank();
@@ -687,8 +614,6 @@ const BankMatrix = ({ companies, banks }: { companies: MaintenanceCompany[]; ban
                 </td>
                 {companies.map((co) => {
                   const at = b.byCompany[String(co.id)] ?? { inChart: false, enabled: false, usedBy: [] };
-                  /* A code this company simply does not carry is not a box it
-                     could tick — say so rather than offer a lie. */
                   if (!at.inChart) {
                     return <td key={co.id} className={css.cellCompany}><span className={css.absent}>not in its chart</span></td>;
                   }
@@ -725,8 +650,6 @@ const BankMatrix = ({ companies, banks }: { companies: MaintenanceCompany[]; ban
     </section>
   );
 };
-
-/* ── One merchant's report layout — GLOBAL, every company shares it ───────── */
 
 const HEADING_FIELDS = [
   { key: 'date', label: 'Date heading', hint: 'e.g. Txn Date' },
@@ -775,9 +698,6 @@ const MerchantForm = ({ merchant, onDone }: { merchant: MaintenanceMerchant; onD
     }, { onSuccess: onDone });
   };
 
-  /* `key` matters for the heading fields below, which are rendered from a list —
-     without it React cannot tell one input from the next and reuses the wrong
-     DOM node when the required-field marks change. */
   const field = (label: string, node: React.ReactNode, key?: string) => (
     <label key={key} style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 'var(--fs-12)' }}>
       <span style={{ color: 'var(--c-ink-soft, #777)' }}>{label}</span>
