@@ -832,9 +832,14 @@ function MobileAppInner() {
   const openRoute = (to: string, label: string) => {
     setMenuOpen(false);
     const target = destinationScreen(to, label);
+    if (target.t === "renovation-docs") {
+      navigate(to);
+    } else if (!CONTS_EMBEDDED && pathname !== "/") {
+      followedPathname.current = "/";
+      navigate("/", { replace: true });
+    }
     // The Orders destination is a bottom TAB, not an overlay screen.
     if (target.t === "orders-tab") { setTab("orders"); setScreen({ t: "tab" }); return; }
-    if (target.t === "renovation-docs") navigate(to);
     setScreen(target);
   };
 
@@ -1024,7 +1029,6 @@ function MobileAppInner() {
     overlay = <MobileStockTransferNew onBack={backToCard} onCreated={backToCard} />;
   }
   else if (screen.t === "module-detail") {
-    const doNo = screen.key === "delivery-orders-mfg" ? (screen.row?.do_number ?? screen.row?.doNumber) : null;
     /* POD records a delivery's arrival (signature + photo; it does NOT move
        stock — the OUT fired at LOADED). Office operators reach it via the same
        canOperateDeliveryOrders helper as the other DO controls; a DRIVER reaches
@@ -1033,7 +1037,7 @@ function MobileAppInner() {
        SERVER enforces a driver may complete only their OWN dispatched job, so
        this only decides whether the entry SHOWS. */
     const canPod =
-      !!doNo &&
+      screen.key === "delivery-orders-mfg" &&
       (canOperateDeliveryOrders(user, can, pageAccess) || canDriverCompleteDelivery(user));
     overlay = <MobileModuleDetail moduleKey={screen.key} row={screen.row} title={screen.title}
       onBack={() => setScreen({ t: "module", key: screen.key, title: screen.title })}
@@ -1042,7 +1046,7 @@ function MobileAppInner() {
         : canOperateDeliveryOrders(user, can, pageAccess) && screen.row?.id
           ? () => setScreen({ t: "do-edit", key: screen.key, row: screen.row, title: screen.title })
           : undefined}
-      onPOD={canPod ? () => setScreen({ t: "pod", docNo: String(doNo) }) : undefined}
+      onPOD={canPod ? (deliveryOrderNo) => setScreen({ t: "pod", docNo: deliveryOrderNo }) : undefined}
       flowNav={flowNav}
       onOpenPoAmendment={(amendment) => setScreen({ t: "po-amendment-detail", id: amendment.id })} />;
   }
