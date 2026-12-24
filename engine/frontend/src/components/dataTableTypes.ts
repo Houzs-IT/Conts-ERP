@@ -275,6 +275,7 @@ export interface DataTableProps<T, L = never> {
    *  needs a second export variant (e.g. MRP's per-tab export) without a whole
    *  second toolbar. */
   toolbarExtra?: React.ReactNode;
+  toolbarFilters?: React.ReactNode;
   /** Reports the per-column funnel state (the same `{ colKey: [values] }` the
    *  grid persists and applies) whenever it changes, so a server-paged list can
    *  push the SERVER-FILTERABLE columns into its list query and paginate over the
