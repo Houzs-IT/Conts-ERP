@@ -26,6 +26,7 @@ export const allow = {
   'functions/api/connect/verify-login.ts': 'Server to server for Houzs Connect; gated on CONNECT_LOGIN_KEY before anything about an account is said.',
   'functions/api/auth/login-pin.ts': 'Public: the field app signs in with phone number and PIN here.',
   'functions/api/auth/forgot-password.ts': 'Public: answers the same whether or not the email exists.',
+  'functions/api/auth/forgot-pin.ts': 'Public: a worker who cannot sign in; it only emails their own saved address or asks the office for a new PIN.',
   'functions/api/auth/reset-password.ts': 'Public: the emailed one-time token is the credential.',
   'functions/api/auth/logout.ts': 'Only clears the caller\'s own cookie.',
   'functions/api/auth/change-password.ts': 'Changes only the signed-in person\'s own password (verified current password).',

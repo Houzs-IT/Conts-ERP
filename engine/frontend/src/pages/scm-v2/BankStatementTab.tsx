@@ -27,7 +27,7 @@ import { AlertTriangle, ArrowLeft, CheckCheck, Landmark, Link2, Plus, Undo2, Upl
 import {
   useBankStatements, useBankStatement,
   useBookBankReceipt, useConfirmBankReceipt, useMatchBankLine, useMatchBankGroup, useIgnoreBankLine, useUndoBankLine, useSetStatementPeriod, useAutoMatchStatement,
-  type BankLine, type BankQrSales, type BankStatement, type Reconciliation, type LedgerEntry } from './bank-queries';
+  type BankLine, type BankQrSales, type BankStatement, type Reconciliation, type LedgerEntry, leftForYou } from './bank-queries';
 import { useChargeChoices } from './settlement-queries';
 import { ICON, fmt, btn, softText, danger, good, panel, refusalText } from './settlement-ui';
 import styles from './Suppliers.module.css';
@@ -131,7 +131,8 @@ const AutoMatchNow = ({ id }: { id: number }) => {
         A payment whose words carry a voucher's number (or the Draft number it went out under) is matched to that
         voucher when the amounts agree, however many days apart. Otherwise a movement with exactly one entry of the
         same amount in the books, whose name the bank's line carries, is matched without asking. A transfer the bank
-        itself reversed under the same reference leaves with its reversal, as a pair. The rest stay below for you.
+        itself reversed under the same reference leaves with its reversal, as a pair. Owners paid on one voucher are
+        matched to it once every unit's transfer is there. The rest stay below for you.
       </span>
       {run.data && (
         <span style={{ fontSize: 'var(--fs-13)', color: run.data.matched > 0 ? good : undefined }}>
@@ -141,6 +142,7 @@ const AutoMatchNow = ({ id }: { id: number }) => {
       {run.data && run.data.contraPairs > 0 && (
         <span style={{ fontSize: 'var(--fs-13)', color: good }}>{pairsReversed(run.data.contraPairs)} left out.</span>
       )}
+      {run.data && leftForYou(run.data).map((left) => <span key={left} style={{ fontSize: 'var(--fs-12)', flexBasis: '100%' }}>{left}</span>)}
       {run.isError && <span style={{ fontSize: 'var(--fs-12)', color: danger }}>{refusalText(run.error, 'The rule did not run.')}</span>}
     </div>
   );
@@ -924,6 +926,9 @@ export const DoneLine = ({ line }: { line: BankLine }) => {
               {line.matches.some((m) => m.match_reason === 'amount+name') ? ' · matched by amount and name' : ''}
               {line.matches.some((m) => m.match_reason === 'amount+document') ? " · matched by the voucher number on the bank's line" : ''}
               {line.matches.some((m) => m.match_reason === 'qr+report') ? ' · matched by itself: the merchant report agrees' : ''}
+              {line.matches.some((m) => m.match_reason === 'booking.com') ? ' · posted by itself: the Booking.com stay it pays' : ''}
+              {line.matches.some((m) => m.match_reason === 'receipt+name') ? ' · its receipt confirmed by itself, by amount and name' : ''}
+              {line.matches.some((m) => m.match_reason === 'owners') ? ' · matched by itself: a unit on the voucher that pays the owners' : ''}
             </span>}
       </td>
       <td>

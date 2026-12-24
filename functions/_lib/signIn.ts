@@ -1,10 +1,11 @@
 import { type Env, json, run, nowIso } from './db';
 import { levelsFor } from './access';
 import { signSession, cookie, sessionLimits, startSession, twoStepRequired, type SecuritySettings } from './auth';
-import { homeFor } from './door';
+import { hasViewAsHere, homeFor } from './door';
 import { placeOf } from './userSide';
 import { logLogin, twoFactorAvailable, twoFactorTables, type LoginMethod } from './twoFactor';
-import { employeeIdOfUser } from './fieldPin';
+import { PIN_ROLES, employeeIdOfUser } from './fieldPin';
+import { clearPinRequest } from './pinRequests';
 
 export interface SignInUser { id: string; email: string; full_name: string; role: string; must_change_password: number; totp_enabled_at?: string | null }
 
@@ -19,6 +20,7 @@ export async function twoStepSetupDue(env: Env, settings: SecuritySettings, who:
  *  records it, and issues the session cookie. */
 export async function completeSignIn(env: Env, request: Request, user: SignInUser, settings: SecuritySettings, method: LoginMethod) {
   await run(env, 'UPDATE users SET failed_attempts = 0, locked_until = NULL, last_login_at = ? WHERE id = ?', nowIso(), user.id);
+  if (PIN_ROLES.includes(user.role)) await clearPinRequest(env, user.id);
   await logLogin(env, request, { userId: user.id, email: user.email, result: 'success', method });
 
   const { ttlHours, absoluteDays } = sessionLimits(settings, user.role);
@@ -33,6 +35,7 @@ export async function completeSignIn(env: Env, request: Request, user: SignInUse
       id: user.id, fullName: user.full_name, email: user.email, role: user.role, side,
       mustChangePassword: !!user.must_change_password, locale: 'en-MY', employeeId: await employeeIdOfUser(env, user.id),
       twoStepSetupRequired: await twoStepSetupDue(env, settings, { role: user.role, departmentId, extraDepartmentIds: place.extraDepartmentIds }, !!user.totp_enabled_at),
+      ...(hasViewAsHere(env, request) && { hasViewAs: true }),
       access: await levelsFor(env, { userId: user.id, role: user.role, side, departmentId, positionId, kind }),
     },
     home: user.must_change_password ? '/change-password' : homeFor({ role: user.role, kind, side, department: place.department }, request),

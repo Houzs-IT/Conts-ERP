@@ -9,10 +9,13 @@ import { isFieldRole } from './fieldRoles';
 import { clearSnapshots, setSnapshotOwner, snapshotsReady } from './snapshots';
 import { takeAiConnect } from './aiConnectReturn';
 import { forgetEngineSignIn } from './enginePlaces';
+import { forgetNavCounts } from './navBadges';
 
 /** The password was right and the account has two-step sign-in on: the code is asked for next. */
 export interface TwoStep { challenge: string; backupOnly: boolean }
 type SignedIn = { home: string; twoStep?: undefined } | { home?: undefined; twoStep: TwoStep };
+
+export type PinHelp = { outcome: 'emailed'; email: string } | { outcome: 'office'; phoneEnding: string | null };
 
 interface SessionCtx {
   user: SessionUser | null;
@@ -24,7 +27,8 @@ interface SessionCtx {
   requestReset: (email: string) => Promise<void>;
   changePassword: (password: string) => Promise<void>;
   resetPassword: (token: string, password: string) => Promise<SignedIn>;
-  checkResetToken: (token: string) => Promise<void>;
+  checkResetToken: (token: string) => Promise<{ employeeId: string | null }>;
+  requestPin: (employeeId: string, toOffice?: boolean) => Promise<PinHelp>;
   can: (resource: string, action: string) => boolean;
   refresh: () => Promise<void>;
 }
@@ -80,6 +84,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   type SignInAnswer = { user: SessionUser; home: string; twoStep?: undefined } | { twoStep: true; challenge: string; backupOnly: boolean };
   const finish = (res: SignInAnswer): SignedIn => {
     if (res.twoStep) return { twoStep: { challenge: res.challenge, backupOnly: res.backupOnly } };
+    forgetNavCounts();
     setUser(res.user);
     // Signed in from an AI app's "Allow?" screen: back to it, not the home screen.
     go(takeAiConnect() ?? res.home);
@@ -133,9 +138,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   /** Checked the moment a reset link opens, before anyone types a password —
    *  an already-used or expired token otherwise renders an identical form and
    *  only reveals the problem after a submit. Throws (ApiFailure) when invalid. */
-  const checkResetToken = async (token: string) => {
-    await api.get('/auth/reset-password', { token });
-  };
+  const checkResetToken = (token: string) => api.get<{ employeeId: string | null }>('/auth/reset-password', { token });
+
+  const requestPin = (employeeId: string, toOffice?: boolean) => api.post<PinHelp>('/auth/forgot-pin', { employeeId, toOffice });
 
   /**
    * Permission strings arrive from the server as `resource:action` — built from
@@ -148,7 +153,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <Ctx.Provider value={{ user, loading, login, loginPin, verifyCode, logout, requestReset, changePassword, resetPassword, checkResetToken, can, refresh }}>
+    <Ctx.Provider value={{ user, loading, login, loginPin, verifyCode, logout, requestReset, changePassword, resetPassword, checkResetToken, requestPin, can, refresh }}>
       {children}
     </Ctx.Provider>
   );

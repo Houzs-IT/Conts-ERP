@@ -2,9 +2,11 @@ import { type Env, one, run, json, fail, nowIso, audit } from '../../_lib/db';
 import { endEngineAccess } from '../../_lib/engineAccessEnd';
 import { signSession, cookie, hashPassword, sessionLimits, securitySettings, revokeSessions, startSession } from '../../_lib/auth';
 import { logLogin, signChallenge, twoFactorAvailable, twoFactorTables } from '../../_lib/twoFactor';
-import { doorFor, doorRefusal, homeFor } from '../../_lib/door';
+import { doorFor, doorRefusal, hasViewAsHere, homeFor } from '../../_lib/door';
 import { placeOf } from '../../_lib/userSide';
 import { notify } from '../../_lib/notify';
+import { employeeIdOfUser, secretProblem } from '../../_lib/fieldPin';
+import { clearPinRequest } from '../../_lib/pinRequests';
 
 async function hashToken(token: string) {
   return [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token)))]
@@ -20,10 +22,16 @@ async function lookupValid(env: Env, request: Request, hash: string) {
 
   const row = await one<{ token_hash: string; user_id: string; expires_at: string; used_at: string | null }>(
     env, 'SELECT * FROM password_reset_tokens WHERE token_hash = ?', hash);
-  if (!row || row.used_at || new Date(row.expires_at) < new Date()) return { response: invalid() };
+  if (!row) return { response: invalid() };
 
-  const user = await one<{ id: string; email: string; full_name: string; role: string; is_active: number }>(
-    env, 'SELECT id, email, full_name, role, is_active FROM users WHERE id = ?', row.user_id);
+  const [user, employeeId] = await Promise.all([
+    one<{ id: string; email: string; full_name: string; role: string; is_active: number }>(
+      env, 'SELECT id, email, full_name, role, is_active FROM users WHERE id = ?', row.user_id),
+    employeeIdOfUser(env, row.user_id),
+  ]);
+  if (row.used_at || new Date(row.expires_at) < new Date()) {
+    return { response: employeeId ? fail('PIN_LINK_EXPIRED', 'Links work once, for 60 minutes. Ask for a new one and use the newest email.', 400) : invalid() };
+  }
   if (!user || !user.is_active) return { response: invalid() };
 
   // Same rule as signing in: an owner's link only opens the owner door, and so
@@ -33,7 +41,7 @@ async function lookupValid(env: Env, request: Request, hash: string) {
   const refusal = doorRefusal(doorFor(request), user.role);
   if (refusal) return { response: fail('WRONG_DOOR', refusal, 403) };
 
-  return { user };
+  return { user, employeeId };
 }
 
 /**
@@ -47,8 +55,8 @@ async function lookupValid(env: Env, request: Request, hash: string) {
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const token = new URL(request.url).searchParams.get('token');
   if (!token) return fail('VALIDATION', 'This reset link is missing its token.', 422);
-  const { response } = await lookupValid(env, request, await hashToken(token));
-  return response ?? json({ ok: true });
+  const { response, employeeId } = await lookupValid(env, request, await hashToken(token));
+  return response ?? json({ ok: true, employeeId });
 };
 
 /**
@@ -59,18 +67,18 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
  * them into the app rather than back to a plain sign-in form.
  */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
-  const { token, password } = await request.json<{ token: string; password: string }>();
+  const body = await request.json<{ token?: unknown; password?: unknown }>().catch(() => null);
+  const token = typeof body?.token === 'string' ? body.token : '';
   if (!token) return fail('VALIDATION', 'This reset link is missing its token.', 422);
 
-  const problems: Record<string, string> = {};
-  if (!password || password.length < 8) problems.password = 'At least 8 characters';
-  else if (!/[A-Z]/.test(password)) problems.password = 'At least 1 uppercase letter';
-  else if (!/[0-9]/.test(password)) problems.password = 'At least 1 digit';
-  if (Object.keys(problems).length) return fail('VALIDATION', 'Password does not meet the requirements.', 422, problems);
-
   const hash = await hashToken(token);
-  const { response, user } = await lookupValid(env, request, hash);
+  const { response, user, employeeId } = await lookupValid(env, request, hash);
   if (response) return response;
+
+  const isPinAccount = !!employeeId;
+  const password = typeof body?.password === 'string' ? body.password : '';
+  const problem = secretProblem(password, isPinAccount);
+  if (problem) return fail('VALIDATION', isPinAccount ? 'The PIN does not meet the rules.' : 'Password does not meet the requirements.', 422, { password: problem });
 
   const newHash = await hashPassword(password);
   await run(env,
@@ -83,6 +91,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   // Marked spent rather than deleted: a repeat click of the same link then gets the
   // same clear "expired, request a new one" answer instead of a confusing 404.
   await run(env, 'UPDATE password_reset_tokens SET used_at = ? WHERE token_hash = ?', nowIso(), hash);
+  await clearPinRequest(env, user.id);
 
   await audit(env, {
     actorId: user.id, actorLabel: user.full_name, action: 'account.password_reset_completed',
@@ -92,8 +101,10 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     template: 'account.password_changed',
     recipient: user.email,
     channel: 'email',
-    subject: 'Your password was changed',
-    body: 'Your Conts ERP password was just reset. If this was not you, contact your administrator immediately.',
+    subject: isPinAccount ? 'Your PIN was changed' : 'Your password was changed',
+    body: isPinAccount
+      ? 'Your PIN for The Conts app was changed just now. If this was not you, call the office.'
+      : 'Your Conts ERP password was just reset. If this was not you, contact your administrator immediately.',
     // Keyed by the token (see forgot-password.ts): keeps this from colliding
     // with change-password.ts's own same-template notify() if both fire for the
     // same user within the same clock hour.
@@ -117,7 +128,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   }, ttlHours, absoluteDays);
 
   return json({
-    user: { id: user.id, fullName: user.full_name, email: user.email, role: user.role, mustChangePassword: false, locale: 'en-MY' },
+    user: { id: user.id, fullName: user.full_name, email: user.email, role: user.role, mustChangePassword: false, locale: 'en-MY', employeeId, ...(hasViewAsHere(env, request) && { hasViewAs: true }) },
     home: homeFor({ role: user.role, kind, side, department: place.department }, request),
   }, 200, { 'set-cookie': cookie(request, sessionToken, ttlHours * 3600) });
 };

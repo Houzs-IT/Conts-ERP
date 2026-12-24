@@ -441,7 +441,7 @@ export const CATALOG: CatalogRule[] = [
     "name": "Password reset",
     "template": "account.password_reset",
     "group": "account",
-    "trigger": "forgot-password request",
+    "trigger": "forgot-password request or forgotten PIN",
     "timing": "Immediate",
     "channels": [
       "Email"

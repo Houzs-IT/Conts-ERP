@@ -18,6 +18,7 @@ import {
 import { monthEndExclusive } from './revenue';
 import { modelOf } from './revenueModel';
 import { finalMonthsFor } from './expenses';
+import { statementPaidBy } from './ownersOwed';
 import { asTrading, isTraded } from './unitReport';
 import {
   type Stage, STAGES, LATE_STAGES, openMonthAfter, planLate, planUnlock, carriedText, companyCarriedText, companyFigure, lateLabel, lateText, monthLabel, lockable,
@@ -480,13 +481,14 @@ export type UnlockFinalResult =
  *  gone (stageLocks.ts unlockFinalPlan):
  *    not paid  the statement goes back to draft (its steps stay locked) and a pending or failed payout is cancelled; made
  *              final and sent again, it gets a fresh payout. A transfer under way refuses it.
- *    paid      the statement and its payout stay. The month is worked out again (every lock applied, today's contract)
- *              and each unit's difference in what the owner is due becomes an owner adjustment on the unit's next open
- *              month (held on a yearly guarantee, as the late update does), referenced to the statement, so unlocking
- *              again posts only what is still missing. No company row: the company views work a final month out with
- *              today's contract, so they already follow the correction (review I1; spec call 8's frozen split is not
- *              built in those views). Refused if the statement was made final before every step was locked (its month cannot
- *              be worked out again from what the locks kept).
+ *    paid      (by its payout, or by a payment voucher that pays a unit of it; or it was, and its difference has gone to a
+ *              later month since, whatever became of the voucher) the statement and its payout stay. The
+ *              month is worked out again (every lock applied, today's contract) and each unit's difference in what the
+ *              owner is due becomes an owner adjustment on the unit's next open month (held on a yearly guarantee, as the
+ *              late update does), referenced to the statement, so unlocking again posts only what is still missing. No
+ *              company row: the company views work a final month out with today's contract, so they already follow the
+ *              correction (review I1; spec call 8's frozen split is not built in those views). Refused if the statement
+ *              was made final before every step was locked (its month cannot be worked out again from what the locks kept).
  *  A month before the locks, or a statement imported from the owner workbook, cannot be unlocked here. */
 export async function unlockFinal(env: Env, who: Who, statementId: string, reason: string): Promise<UnlockFinalResult> {
   const s = await one<{ owner_id: string; period_start: string; state: string; source: string | null }>(env,
@@ -498,7 +500,10 @@ export async function unlockFinal(env: Env, who: Who, statementId: string, reaso
   }
   const latestPayout = (tx: Env, lock: boolean) => one<{ id: string; state: string }>(tx, `SELECT id, state FROM payouts
     WHERE statement_id = ? AND state <> 'cancelled' ORDER BY created_at DESC, id DESC LIMIT 1${lock ? ' FOR UPDATE' : ''}`, statementId);
-  const first = unlockFinalPlan(s.state, await latestPayout(env, false));
+  const ref = `final-unlock:${statementId}`;
+  const sentOn = async (tx: Env) => !!await one(tx, `SELECT 1 AS x FROM owner_adjustments WHERE source = 'stage_lock' AND reference = ? AND state <> 'void'
+    GROUP BY unit_id HAVING SUM(amount) <> 0 LIMIT 1`, ref);
+  const first = unlockFinalPlan(s.state, await latestPayout(env, false), await statementPaidBy(env, statementId, month), await sentOn(env));
   if (first.kind === 'refused') return { problem: first.problem, status: 409 };
   const actor = { actorId: who.userId, actorLabel: who.fullName };
 
@@ -507,9 +512,9 @@ export async function unlockFinal(env: Env, who: Who, statementId: string, reaso
       await takeLateIncomeLock(tx);
       const cur = await one<{ state: string }>(tx, 'SELECT state FROM owner_statements WHERE id = ? FOR UPDATE', statementId);
       const pay = await latestPayout(tx, true);
-      const plan = unlockFinalPlan(cur?.state ?? 'provisional', pay);
+      const plan = unlockFinalPlan(cur?.state ?? 'provisional', pay, await statementPaidBy(tx, statementId, month), await sentOn(tx));
       if (plan.kind === 'refused') return { problem: plan.problem, status: 409 as const };
-      if (plan.kind === 'paid') return { problem: 'The payout was marked paid a moment ago. Unlock the statement again to post the difference.', status: 409 as const };
+      if (plan.kind === 'paid') return { problem: 'It was marked paid a moment ago. Unlock the statement again to post the difference.', status: 409 as const };
       await run(tx, "UPDATE owner_statements SET state = 'provisional', finalised_at = NULL, sent_at = NULL WHERE id = ?", statementId);
       if (plan.cancelPayout) {
         await run(tx, "UPDATE payouts SET state = 'cancelled', failure_reason = ? WHERE id = ? AND state IN ('pending', 'failed')", `Statement unlocked: ${reason}`, plan.cancelPayout);
@@ -548,7 +553,6 @@ export async function unlockFinal(env: Env, who: Who, statementId: string, reaso
     await takeLateIncomeLock(tx);
     const cur = await one<{ state: string }>(tx, 'SELECT state FROM owner_statements WHERE id = ? FOR UPDATE', statementId);
     if (!cur || cur.state === 'provisional') return { problem: 'This statement is a draft, so there is nothing to unlock.', status: 409 as const };
-    const ref = `final-unlock:${statementId}`;
     const posted = await all<{ id: string; unit_id: string; month: string; amount: number; movable: boolean }>(tx, `
       SELECT a.id, a.unit_id, substr(a.occurred_on, 1, 7) AS month, a.amount,
              (a.state IN ('open','held') AND (a.statement_id IS NULL OR s.state = 'provisional')

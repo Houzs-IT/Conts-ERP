@@ -2,6 +2,7 @@ import { type Env, one, run, json, fail, audit, nowIso, transaction } from './db
 import { type Session, hashPassword, revokeSessions } from './auth';
 import { can, roleForKind } from './access';
 import { NO_EMAIL_DOMAIN, PIN_ROLES, RENOVATION_WORKER_POSITION, employeeIdFor, hasEmployeeIds, hasRealEmail, tempPin } from './fieldPin';
+import { clearPinRequest } from './pinRequests';
 
 
 /** The rosters on HR > Employees: cleaners sign in as housekeepers, technicians as technicians, Renovation staff as
@@ -59,6 +60,7 @@ async function grantFieldLogin(env: Env, session: Session, list: WorkerList, id:
     await run(env, 'UPDATE users SET employee_id = ?, password_hash = ?, must_change_password = 1, failed_attempts = 0, locked_until = NULL, is_active = 1, updated_at = ? WHERE id = ?',
       employeeId, hash, now, userId);
     await revokeSessions(env, userId);
+    await clearPinRequest(env, userId);
   } else {
     userId = crypto.randomUUID();
     employeeId = await nextId();

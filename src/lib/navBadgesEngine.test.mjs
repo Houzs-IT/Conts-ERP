@@ -8,11 +8,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
 
-// approvals.ts uses TypeScript that type stripping cannot run (a parameter property); the menu only reads two counts
-// from it, so a stand-in answers for it.
+// approvals.ts and fieldAccess.ts use TypeScript that type stripping cannot run (a parameter property). The menu only
+// reads two counts from the first and nothing from the second, so stand-ins answer for both.
 const APPROVALS_STUB = 'data:text/javascript,' + encodeURIComponent('export async function waitingCount() { return 0; } export async function approvalsEnabled() { return false; }');
+const FIELD_STUB = 'data:text/javascript,' + encodeURIComponent('export async function moveLoginToRenovation() {}');
 register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, next) {
   if (/\\/approvals(\\.ts)?$/.test(s)) return { url: ${JSON.stringify(APPROVALS_STUB)}, shortCircuit: true };
+  if (/\\/fieldAccess(\\.ts)?$/.test(s)) return { url: ${JSON.stringify(FIELD_STUB)}, shortCircuit: true };
   try { return await next(s, c); } catch (e) { if (s.startsWith('.') && !/\\.[a-z]+$/.test(s)) return next(s + '.ts', c); throw e; }
 }`));
 const { signSession } = await import('../../functions/_lib/auth.ts');

@@ -23,6 +23,11 @@
 }
 .ds-more-menu > * { width: 100%; justify-content: flex-start !important; border-color: transparent !important; background: transparent !important; box-shadow: none !important; }
 .ds-more-menu > *:hover { background: var(--color-muted) !important; }
+/* On a phone the buttons start at the left edge: the menu opens from the row's left, not off the screen. */
+@media (max-width: 639.98px) {
+  .ds-more { position: static; }
+  .ds-more-menu { left: 0; right: auto; }
+}
 
 /* ---------- Sub-tabs: one line with a gold underline, scrolling sideways when they do not fit ---------- */
 .ds-subnav {
