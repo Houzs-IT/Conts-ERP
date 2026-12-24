@@ -22,6 +22,9 @@
  * (src/lib/mcpCatalog.test.mjs).
  */
 import { serverFault } from './mcpRedact';
+import type { RemovalRule } from './mcpOpenActions';
+import { removalCard, removalGoneRefusal, removalRefusal, removalSetCard, removalSummaryLines, type RemovalCard } from './mcpRemoval';
+import { secretBodyRefusal, secretNoun, typedSecretRefusal, withTypedSecret } from './mcpTypedSecret';
 import {
   CATALOG, MODULE_LABELS, WRITE_MODULES, bodyAllowed, catalogEntry, dailyLimitRefusal, fillPath, isWriteModule,
   approvalReplyText, hasBeforeRead, hasUnsafeText, isDeleteAction, normaliseBreaks, ownLinesRefusal, paramNames, payloadTextRefusal, switchRefusal, tierFor, tierWatchKeys, tierWithBefore, valueRefusal, type CatalogEntry, type Tier,
@@ -76,6 +79,10 @@ export interface ChangePayload {
   watch: Obj | null; before: Obj | null; label: string;
   /** The record's id for the audit row (the last :param of the address; a new record's comes from the answer). */
   entityId: string | null;
+  /** A removal (owner, 22 Dec 2026): what it takes away, whether it is permanent, and the row as it was read. */
+  removal?: RemovalCard | null;
+  /** The route sets a password, PIN or door code: the person types it on the approval card, never the AI. */
+  secret?: { kind: 'password' | 'pin' | 'code'; label: string; min: number; optional?: true } | null;
 }
 
 export type ChangeOutcome = { ok: boolean; status: number; target: string; message?: string; body?: Obj };
@@ -129,6 +136,9 @@ const labelOf = (rec: Obj | null, fallback: string) => {
   return fallback;
 };
 
+/** Every ":name" a read refers to, wherever it stands: "/api/owners/:id/accounts", "/api/units/detail?unitId=:id". */
+const readParams = (read: string): string[] => [...read.matchAll(/:([A-Za-z_][A-Za-z0-9_]*)/g)].map(m => m[1]);
+
 /** The entry's "before" read for these params: its address, its query, and the id to pick from a list read. */
 export function readPlan(e: CatalogEntry, params: Record<string, string>): { path: string; query: Record<string, string>; pickId: string | null } | null {
   if (!e.read) return null;
@@ -137,10 +147,23 @@ export function readPlan(e: CatalogEntry, params: Record<string, string>): { pat
   if (!path) return null;
   const query: Record<string, string> = {};
   for (const [k, v] of new URLSearchParams(q)) query[k] = v.startsWith(':') ? params[v.slice(1)] ?? '' : v;
-  // A read with no :param of its own is a list: pick the target's row by id.
+  // Which row of the answer is the one being written? The address names it LAST: /owners/:id/accounts/:accountId
+  // writes the account, not the owner (recheck, 23 Dec 2026: it used to take the FIRST, so a removal deep in an address
+  // read, pinned and showed the parent row).
   const ids = paramNames(e.path);
-  const usesParam = e.read.includes(':');
-  const pickId = !usesParam && ids.length ? params[ids[0]] ?? null : null;
+  // The read resolves the record itself when it carries a :param of its own, in its address or in its query
+  // (/api/units/detail?unitId=:id): then the answer IS the record and there is no row to pick.
+  const readIds = readParams(e.read);
+  const usesParam = readIds.length > 0;
+  let pickId = !usesParam && ids.length ? params[ids[ids.length - 1]] ?? null : null;
+  // A row inside a record the read resolves (a payment on a reservation, an account of an owner): pick it by the id
+  // the write adds on top of the read's (owner, 22 Dec 2026: the row that would go must be the one shown).
+  if (pickId === null && usesParam) {
+    const extra = ids.filter(n => !readIds.includes(n));
+    if (extra.length) pickId = params[extra[extra.length - 1]] ?? null;
+  }
+  // An empty reference is not a row: without this, "the first row whose id is empty" was pinned as the target.
+  if (pickId !== null && !pickId.trim()) pickId = null;
   return { path, query, pickId };
 }
 
@@ -151,14 +174,25 @@ async function readRecord(d: Pick<ChangeDeps, 'read'>, plan: { path: string; que
   return { ok: true, rec: rowsOf(r.value).find(x => str(x.id) === plan.pickId) ?? null };
 }
 
+/** The rows of a set this write would take away: what the card names, one by one. */
+function rowsLeftOut(rows: Obj[], body: unknown, set: NonNullable<RemovalRule['set']>): Obj[] {
+  return rows.filter(r => (set.scope ? set.scope(r) : true)).filter(r => set.goes(r, body));
+}
+
 /* ---------- the summary ---------- */
 
 /** Every value in full (security review round 2, item B): a value too large to show is refused at proposal instead. */
 const show = (v: unknown) => (v === undefined ? '(not shown)' : v === null || v === '' ? '(empty)' : typeof v === 'string' ? v : JSON.stringify(v));
 
-export function changeSummary(e: CatalogEntry, x: { path: string; body: unknown; before: Obj | null; label: string; tier: Tier }): string {
+export function changeSummary(e: CatalogEntry, x: { path: string; body: unknown; before: Obj | null; label: string; tier: Tier; goes?: Obj[] | null }): string {
   const lines = [`${e.summary}: ${x.label}`, `Action: ${e.id} (${e.method} ${x.path})`];
-  if (e.method === 'DELETE') {
+  const card = e.removal?.set && x.goes ? removalSetCard(e.removal, x.goes) : removalCard(e.removal, x.before, x.body);
+  if (card) {
+    lines.push(...removalSummaryLines(card, x.label));
+    // A whole-set replace also says what the list it sends holds, so the two sides are both on the card.
+    if (e.removal?.set && Array.isArray(x.body)) lines.push(`The list that would be sent holds ${x.body.length} row${x.body.length === 1 ? '' : 's'}: ${show(x.body)}`);
+  }
+  else if (e.method === 'DELETE') {
     lines.push(`${x.label}: will be deleted`);
     for (const [k, v] of Object.entries(x.before ? scalarsOf(x.before) : {})) lines.push(`${k}: ${show(v)} -> (deleted)`);
   }
@@ -169,6 +203,10 @@ export function changeSummary(e: CatalogEntry, x: { path: string; body: unknown;
     for (const [k, v] of Object.entries(changes)) {
       lines.push(x.before ? `${k}: ${show(fieldOf(x.before, k))} -> ${show(v)}` : `${k}: none -> ${show(v)}`);
     }
+  }
+  if (e.secret) {
+    lines.push(`The ${secretNoun(e.secret.kind)} ("${e.secret.label}") is not sent by the AI: you type it yourself on the approval card in the ERP.`);
+    if (e.secret.optional) lines.push(`Leave that box empty and the ${secretNoun(e.secret.kind)} this record has now is kept.`);
   }
   if (x.tier === 'high') lines.push(HIGH_NOTE);
   return lines.join('\n');
@@ -228,7 +266,11 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
   if (e.body === 'list' ? !Array.isArray(changes) : !isObj(changes)) {
     return no(400, target0, e.body === 'list' ? 'changes must be a list for this action.' : 'changes must be an object of field: new value.');
   }
-  if (isDeleteAction(changes)) return no(403, target0, 'Not available through the AI Connector: it never deletes, removes, hides or archives anything (owner rule). Do it in the ERP.');
+  if (!e.open && isDeleteAction(changes)) return no(403, target0, 'Not available through the AI Connector: it never deletes, removes, hides or archives anything (owner rule). Do it in the ERP.');
+  // A password, PIN, code or token is never sent by an AI app, on any route (owner, 22 Dec 2026): on the routes that
+  // need one, the person types it on the approval card in the ERP instead.
+  const secret = secretBodyRefusal(changes, e.secret);
+  if (secret) return no(403, target0, secret);
   let tier = tierFor(e, changes as Obj | unknown[]);
   if (tier === 'high' && !hasBeforeRead(e)) return no(403, target0, 'Not available through the AI Connector: this high-risk action has no read of the record before it, so its approval could not show what it changes. Do it in the ERP.');
   const sw = await d.switches();
@@ -263,10 +305,19 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
   // The person's own access to this write, as the session middleware will judge it (the route checks again at confirm).
   if (!(await d.can(e.method, filled))) return no(403, target, `Not allowed: your ERP account cannot do "${e.summary}". Ask your manager for the access.`);
 
-  // Before, read as the person: a record of another company, or one their role cannot open, stops here.
-  const plan = readPlan(e, params);
+  // Before, read as the person: a record of another company, or one their role cannot open, stops here. An opened run,
+  // import or new list has no single record to read: its card shows exactly what will be sent, and nothing else.
+  const plan = e.showsSentOnly ? null : readPlan(e, params);
   let before: Obj | null = null;
-  if (plan) {
+  // A whole-set replace (PUT /api/leaves/holidays): the rows of the read that this list leaves out are the ones that
+  // go, so the card names each of them. Read as the person, so a list their role cannot open stops here.
+  let goes: Obj[] | null = null;
+  if (e.removal?.set && plan) {
+    const r = await d.read(plan.path, Object.keys(plan.query).length ? plan.query : undefined);
+    if (!r.ok) return no(r.status === 404 || r.status === 403 ? 404 : r.status, target, `The list this would replace could not be read: ${r.message}`);
+    goes = rowsLeftOut(rowsOf(r.value), changes, e.removal.set);
+  }
+  if (plan && !e.removal?.set) {
     const r = await readRecord(d, plan);
     if (!r.ok) return no(r.status === 404 || r.status === 403 ? 404 : r.status, target, r.status === 404 || r.status === 403 ? 'That record was not found, or your account cannot see it.' : `The record could not be read: ${r.message}`);
     before = r.rec;
@@ -275,6 +326,10 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
   }
   // The stored record can make it high too (re-review of 76c24ac4): a meeting whose stored guests are outside the
   // company (each is emailed on a change), a reservation being reinstated from cancelled or no-show.
+  // A removal is never proposed blind (owner, 22 Dec 2026): the row it would take away must have been read, as the
+  // person, and have something to show on the card.
+  const noRow = e.removal?.set ? (goes === null ? 'Not proposed: the list this would replace could not be read, so what goes could not be shown to you. Do it in the ERP.' : null) : removalRefusal(e, before);
+  if (noRow) return no(403, target, noRow);
   // A whole-record edit may rewrite the record's own lines, never drop one (a dropped line is a delete).
   const dropped = ownLinesRefusal(e, changes as Obj | unknown[], before);
   if (dropped) return no(403, target, dropped);
@@ -287,7 +342,14 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
   }
   // High: a hash of the record read RAW as the person, compared at approval with the approval page's own raw read.
   let rawHash: string | null = null;
-  if (tier === 'high' && plan) {
+  // A whole-set replace watches the WHOLE set as the person's own raw read gives it: a row added or changed between
+  // the proposal and the Approve refuses it, exactly as a changed record does.
+  if (tier === 'high' && plan && e.removal?.set) {
+    if (!d.readRaw) return no(503, target, 'The list could not be read for the approval check. Do it in the ERP.');
+    const raw = await d.readRaw(plan.path, Object.keys(plan.query).length ? plan.query : undefined);
+    if (!raw.ok) return no(404, target, 'The list could not be read for the approval check. Do it in the ERP.');
+    rawHash = await recordHash({ rows: rowsOf(raw.value).filter(r => (e.removal!.set!.scope ? e.removal!.set!.scope(r) : true)) });
+  } else if (tier === 'high' && plan) {
     if (!d.readRaw) return no(503, target, 'The record could not be read for the approval check. Do it in the ERP.');
     const raw = await readRecord({ read: d.readRaw }, plan);
     if (!raw.ok || !raw.rec) return no(404, target, 'That record was not found, or your account cannot see it. Do it in the ERP.');
@@ -296,11 +358,11 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
   const keys = isObj(changes) ? Object.keys(changes) : [];
   const bigBefore = before ? valueRefusal(Object.fromEntries(keys.map(k => [k, fieldOf(before!, k)]))) : null;
   if (bigBefore) return no(400, target, `Not proposed: the current ${bigBefore}`);
-  const fallbackLabel = Object.values(params).join(' / ') || 'new record';
+  const fallbackLabel = Object.values(params).join(' / ') || e.removal?.set?.label || 'new record';
   // A label carrying hidden or direction characters is not shown; the record's id is.
   const label0 = labelOf(before, fallbackLabel);
   const label = hasUnsafeText(label0) ? fallbackLabel : label0;
-  const summary = changeSummary(e, { path, body: changes, before, label, tier: tier as 'normal' | 'high' });
+  const summary = changeSummary(e, { path, body: changes, before, label, tier: tier as 'normal' | 'high', goes });
   const sendBody = e.method === 'DELETE' && isObj(changes) && !Object.keys(changes).length ? undefined : changes;
   const payload: ChangePayload = {
     entryId: e.id, method: e.method, path, body: sendBody, tier: tier as 'normal' | 'high',
@@ -308,9 +370,11 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
     // High risk: the stale check compares the WHOLE record as read, so any change since the proposal refuses it.
     // Normal: the changed fields plus the stored ones that decided its tier (guests, state). High: the raw hash only.
     watch: tier === 'high' ? (rawHash ? { [WHOLE]: rawHash } : null) : before ? watchOf(before, [...keys, ...tierWatchKeys(e)]) : null,
-    // A delete's card shows the whole record; a change, the fields it changes.
-    before: before ? (e.method === 'DELETE' ? scalarsOf(before) : Object.fromEntries(keys.map(k => [k, fieldOf(before!, k) ?? null]))) : null, label,
+    // A removal's card shows the whole row; a change, the fields it changes.
+    before: before ? (e.removal || e.method === 'DELETE' ? scalarsOf(before) : Object.fromEntries(keys.map(k => [k, fieldOf(before!, k) ?? null]))) : null, label,
     entityId: Object.values(params).pop() ?? null,
+    removal: e.removal?.set && goes ? removalSetCard(e.removal, goes) : removalCard(e.removal, before, sendBody),
+    secret: e.secret ? { kind: e.secret.kind, label: e.secret.label, min: e.secret.min, ...(e.secret.optional ? { optional: true as const } : {}) } : null,
   };
   const row = await d.createPending({ tier: tier as 'normal' | 'high', actionId: e.id, payload, summary });
   // A high-risk proposal is in the audit trail from the start: proposed (here), sent for approval, approved or
@@ -404,12 +468,22 @@ export function approvalTextRefusal(kind: string, payload: unknown): string | nu
   if (kind !== 'change') return payloadTextRefusal(payload);
   const body = valueRefusal(p.body ?? {});
   if (body) return body;
+  // A removal's card shows the row itself, so that row is checked too (owner, 22 Dec 2026).
+  if (p.removal) {
+    const row = valueRefusal(isObj(p.before) ? p.before : {});
+    if (row) return `The row this would take away: ${row}`;
+  }
   return typeof p.label === 'string' && hasUnsafeText(p.label) ? 'The record\'s name contains a hidden or control character.' : null;
 }
 
 const NOT_WAITING = 'That action is not waiting for your approval: it was approved or rejected already, it expired, or it is not yours.';
 
-export async function approveChange(d: ApprovalDeps, id: string): Promise<ChangeOutcome> {
+/**
+ * Approve one high-risk action in the ERP, as the person themselves. `typed` is the password, PIN or door code they
+ * typed on the card for a route that needs one (owner, 22 Dec 2026): it is checked here, used for that ONE write, and
+ * dropped. It is never on the pending row, in the audit trail, or in anything sent back to the AI app.
+ */
+export async function approveChange(d: ApprovalDeps, id: string, typed?: string): Promise<ChangeOutcome> {
   const target = `approve ${id.slice(0, 40)}`;
   const row = await d.claim(id);
   if (row === 'limit') return no(429, target, dailyLimitRefusal('high', { normal: Infinity, high: Infinity }) ?? 'Daily limit reached.');
@@ -442,7 +516,8 @@ export async function approveChange(d: ApprovalDeps, id: string): Promise<Change
     if (off) outcome = no(403, target, `${off} Nothing was changed.`);
     else {
       try {
-        outcome = await runChange(d, e, row.id, p, target);
+        const needs = typedSecretRefusal(e.secret, e.secret ? typed : undefined);
+        outcome = needs ? no(400, target, `${needs} Nothing was changed.`) : await runChange(d, e, row.id, p, target, typed);
       } catch (err) {
         console.error('AI Connector approved change failed', e.id, err);
         outcome = no(500, target, 'Something went wrong on the ERP side; it is not known whether it was done. Check the record before trying again.');
@@ -461,11 +536,14 @@ export async function rejectChange(d: ApprovalDeps, id: string): Promise<ChangeO
   return { ok: true, status: 200, target, body: { done: false, message: 'Rejected. Nothing was changed.' } };
 }
 
-async function runChange(d: Pick<ChangeDeps, 'read' | 'write' | 'audit'>, e: CatalogEntry, cid: string, p: ChangePayload, target: string): Promise<ChangeOutcome> {
+async function runChange(d: Pick<ChangeDeps, 'read' | 'write' | 'audit'>, e: CatalogEntry, cid: string, p: ChangePayload, target: string, typed?: string): Promise<ChangeOutcome> {
   // Stale: the record changed since the proposal (or is gone) -> refused, nothing written.
   if (p.readPath && p.watch) {
     const now = await readRecord(d, { path: p.readPath, query: p.readQuery, pickId: p.pickId });
     if (!now.ok || !now.rec) return no(409, target, 'Not done: the record is gone or no longer visible to you since this was proposed. Nothing was changed.');
+    // A removal reads its row again and refuses if it is no longer there to take away (owner, 22 Dec 2026).
+    const gone = removalGoneRefusal(e.removal, now.rec);
+    if (gone) return no(409, target, gone);
     const keys = Object.keys(p.watch).filter(k => k !== WHOLE);
     const fresh = watchOf(now.rec, keys);
     const wholeMoved = WHOLE in p.watch && (await recordHash(now.rec)) !== p.watch[WHOLE];
@@ -473,7 +551,9 @@ async function runChange(d: Pick<ChangeDeps, 'read' | 'write' | 'audit'>, e: Cat
       return no(409, target, 'Not done: the record changed since this was proposed (someone else edited it). Nothing was changed. Propose it again to see the current values.');
     }
   }
-  const res = await d.write(cid, { entryId: e.id, method: p.method, path: p.path, body: p.body });
+  // The typed password, PIN or code fills the route's own key for this one write and goes nowhere else.
+  const sendBody = e.secret && typed !== undefined ? withTypedSecret(p.body, e.secret, typed) : p.body;
+  const res = await d.write(cid, { entryId: e.id, method: p.method, path: p.path, body: sendBody });
   if (res.status < 200 || res.status >= 300) {
     const why = errorText(res.body, res.status);
     return no(res.status, target, res.status === 403 ? `Not done: the ERP refused it for your account (${why}).` : `Not done. The ERP answered: ${why}`);
@@ -482,6 +562,7 @@ async function runChange(d: Pick<ChangeDeps, 'read' | 'write' | 'audit'>, e: Cat
   let after: unknown;
   const keys = isObj(p.body) ? Object.keys(p.body) : [];
   if (e.method === 'DELETE') after = 'deleted';
+  else if (e.removal) after = 'removed';
   else if (p.readPath && (p.pickId !== null || p.watch)) {
     const r = await readRecord(d, { path: p.readPath, query: p.readQuery, pickId: p.pickId });
     after = r.ok && r.rec ? Object.fromEntries((keys.length ? keys : Object.keys(watchOf(r.rec, []))).map(k => [k, fieldOf(r.rec!, k) ?? null])) : p.body;
@@ -494,7 +575,11 @@ async function runChange(d: Pick<ChangeDeps, 'read' | 'write' | 'audit'>, e: Cat
     after: { ...(isObj(after) ? after : { result: after }), confirmationId: cid, actionId: e.id, tier: p.tier, via: 'ai_connector' },
   });
   const message = `Done: ${e.summary} (${p.label}).`;
-  return { ok: true, status: 200, target: `done ${e.id}: ${cut(p.label, 80)}`, body: { done: true, message, before: p.before ?? 'none', after, result: res.body } };
+  // A route whose own answer can carry a PIN, a reset link or a code tells the AI app its status and the record's id only.
+  const result = e.replySecret
+    ? { status: res.status, id: createdId(res.body) || p.entityId || null, note: 'The reply can carry a code, PIN or link, so only its status and the record id are shown.' }
+    : res.body;
+  return { ok: true, status: 200, target: `done ${e.id}: ${cut(p.label, 80)}`, body: { done: true, message, before: p.before ?? 'none', after, result } };
 }
 
 /* ---------- the named wrappers: the common writes, each a thin call into propose_change ---------- */
@@ -616,12 +701,22 @@ export function namedToChange(w: NamedWrapper, args: Obj): Obj {
 /* ---------- tool definitions ---------- */
 
 const PROPOSE = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
+
+/**
+ * How many of the proposable actions take a record away, counted from the catalog itself and never written by hand
+ * (24 Dec 2026: this tool's own description said "Nothing is ever deleted, removed, hidden or archived through the AI
+ * Connector" while the catalog offered 38 removals, so an AI reading it would not have warned the person that
+ * approving owners_delete destroys an owner. The sentence is the one place an AI trusts most, so the number it states
+ * is read off CATALOG on every load; src/lib/mcpCatalog.test.mjs fails if the two ever part company).
+ */
+export const REMOVAL_ACTION_COUNT = CATALOG.filter(e => e.tier !== 'excluded' && e.method === 'DELETE').length;
+export const REMOVAL_DESC = `${REMOVAL_ACTION_COUNT} of them take a record away (every one high-risk, and the row's own field values are read and shown on the approval card before anything happens); nothing else is ever deleted, removed, hidden or archived through the AI Connector.`;
 const CONFIRM_DESC = 'Returns a summary (each field before -> after) and a confirmationId; changes NOTHING until the person says yes and you call confirm_action. Your own ERP permissions and company apply. Only when management switched it on.';
 
 export const CHANGE_TOOLS = [
   {
     name: 'list_write_actions', title: 'List the ERP actions an AI app may propose',
-    description: 'Every write in the ERP the AI Connector can propose (one action per screen action), with its tier (high = cancel, void, money, access, sending outside: a typed second confirmation). Nothing is ever deleted, removed, hidden or archived through the AI Connector, its fields, and which modules management switched on. Optional module filter.',
+    description: `Every write in the ERP the AI Connector can propose (one action per screen action), with its tier (high = cancel, void, money, access, sending outside: a typed second confirmation), its fields, and which modules management switched on. ${REMOVAL_DESC} Optional module filter.`,
     inputSchema: { type: 'object', properties: { module: { type: 'string', enum: WRITE_MODULES } }, additionalProperties: false },
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
