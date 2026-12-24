@@ -75,7 +75,7 @@ export const BASIC_SCREENS: Record<string, BasicScreen> = {
   '/projects/finances': { company: D, purpose: 'Cost and profit of each renovation project (Full on Finances).' },
   '/projects/maintenance': { company: D, purpose: 'Project settings: brands, project types, stages and days allowed, crews (Full).' },
   // ── Dream Crafter: sales ────────────────────────────────────────────────────
-  '/sales/packages': { company: D, purpose: 'Renovation packages: ready-made sets of lines a quotation or VO can start from.' },
+  '/sales/packages': { company: D, purpose: 'Renovation packages: ready-made sets of lines a quotation or VO can start from. Open one to edit, deactivate or delete it; one already used in a document can only be deactivated.' },
   '/sales/amendments': { company: D, purpose: 'Variation orders (VO) and other sales order amendments, and their status.' },
   '/sales/delivery-orders': { company: D, purpose: 'Delivery orders: what goes out to the customer or site, and when.' },
   '/sales/invoices': { company: D, purpose: 'Sales invoices, including the instalments billed on renovation contracts, and what is paid.' },

@@ -136,6 +136,11 @@ export interface QuotationHead {
   createdAt: string; projectName?: string | null;
 }
 
+const DELETABLE_QUOTATION_STATUSES: readonly QuotationStatus[] = ['DRAFT', 'REJECTED', 'EXPIRED'];
+
+export const isQuotationDeletable = (quotation: Pick<QuotationHead, 'status' | 'lockedAt'>): boolean =>
+  !quotation.lockedAt && DELETABLE_QUOTATION_STATUSES.includes(quotation.status);
+
 export interface QuotationListRow extends QuotationHead {
   docNo: string; customerName: string; building: string; unitNo: string; docDate: string; printFormat: PrintFormat; totalSen: number;
   projectCode: string | null; brandName: string | null;

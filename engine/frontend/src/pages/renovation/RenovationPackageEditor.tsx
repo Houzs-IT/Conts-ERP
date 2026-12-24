@@ -14,6 +14,7 @@ import { refusalOf, useRenoMutation } from '../../lib/renovation/api';
 import {
   duplicatePackage, KIND_LABEL, KIND_LONG, kindHasAreas, NO_AREA, savePackage, usePackage, type PackageKind, type PackageSection, type PackageStatus,
 } from '../../lib/renovation/renovationPackagesApi';
+import { DeleteRecordButton } from './DeleteRecordButton';
 import { Card, ErrorBanner, Field, fmtDate, inputCls, StatusPill } from './shared';
 import { AddAreaBar, emptyArea, PackageAddSearch, PackageLinesTable, withNoAreaGroup, withoutBlankLines } from './RenovationPackageLines';
 import { KindPill, PackageStatusPill } from './renovationPackageParts';
@@ -92,6 +93,11 @@ export function RenovationPackageEditor(): ReactElement {
         actions={(
           <div className="flex flex-wrap items-center gap-2">
             <KindPill kind={p.kind} /><PackageStatusPill status={p.status} />
+            {canEdit && (
+              <DeleteRecordButton recordNo={p.code} noun="package" consequence={`${p.name} and its lines are deleted.`}
+                path={`/packages/${encodeURIComponent(p.id)}`} onError={setError}
+                onDeleted={() => { draft.clear(); navigate('/scm/renovation/packages', { replace: true }); }} />
+            )}
             {canEdit && <Button variant="secondary" icon={<Copy size={14} />} onClick={() => void duplicate()}>Duplicate</Button>}
             {canEdit && p.status === 'ACTIVE' && <Button variant="secondary" icon={<Power size={14} />} onClick={() => setStatus('INACTIVE')}>Deactivate</Button>}
             {canEdit && p.status !== 'ACTIVE' && <Button variant="secondary" icon={<Power size={14} />} onClick={() => setStatus('ACTIVE')}>Activate</Button>}

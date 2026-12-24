@@ -22,7 +22,7 @@ import type { Env, Variables } from '../env';
 import { isConnFailure } from '../../db/retryingSql';
 import { inRenoTx, qtyCapRefusalOf, renoDbOf, RenoError, sqlFor, type RenoDb } from '../lib/renovation-db';
 import {
-  createQuotation, createTemplate, getQuotation, getTemplate, listQuotations, listTemplates, newRevision, saveRevision, saveTemplate,
+  createQuotation, createTemplate, deleteQuotation, getQuotation, getTemplate, listQuotations, listTemplates, newRevision, saveRevision, saveTemplate,
   setQuotationStatus, type QuotationStatus, type RenoActor,
 } from '../lib/renovation-quotation';
 import { convertQuotationToSo, patchContract, readContract, setContractStatus, type RenoSoStatus } from '../lib/renovation-so';
@@ -170,6 +170,11 @@ renovation.put('/quotations/:id', handle(PERM.quote, async (c, { tx, sqlRead }) 
     instalments: b.instalments !== undefined ? need(normaliseInstalments(b.instalments)) : undefined,
   };
   return c.json(docOut(c, await tx((db) => saveRevision(db, actorOf(c), param(c, 'id'), body))));
+}));
+
+renovation.delete('/quotations/:id', handle(PERM.quote, async (context, { tx }) => {
+  const version = intParam(context.req.query('version'), 'version');
+  return context.json(await tx((db) => deleteQuotation(db, actorOf(context), param(context, 'id'), version)));
 }));
 
 renovation.post('/quotations/:id/revisions', handle(PERM.quote, async (c, { tx }) => {

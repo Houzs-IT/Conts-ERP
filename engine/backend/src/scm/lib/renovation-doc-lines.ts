@@ -120,7 +120,7 @@ export async function insertSections(
         supplier_id, unit_cost_sen, stage_code, processing_after_days, delivery_after_days, from_package_id, remark, photo_urls, variants, page_break_before, so_item_id, vo_id, vo_change, omit_target_line_id, omit_qty)
      select x.id, $2, x.section_id, x.parent_line_id, x.kind, x.sort_order, x.room, x.item_code, x.description, x.qty,
         x.measure, x.measure_uom, x.uom, x.unit_price_sen, x.list_price_sen, x.discount_bp, x.amount_override_sen, x.is_foc, x.supply_by_owner, x.highlight,
-        x.supplier_id, x.unit_cost_sen, x.stage_code, x.processing_after_days, x.delivery_after_days, x.from_package_id, x.remark, coalesce(array(select jsonb_array_elements_text(x.photo_urls)), '{}'::text[]), x.variants, x.page_break_before, x.so_item_id, x.vo_id, x.vo_change, x.omit_target_line_id, x.omit_qty
+        x.supplier_id, x.unit_cost_sen, x.stage_code, x.processing_after_days, x.delivery_after_days, (select t.id from scm.reno_quotation_templates t where t.id = x.from_package_id), x.remark, coalesce(array(select jsonb_array_elements_text(x.photo_urls)), '{}'::text[]), x.variants, x.page_break_before, x.so_item_id, x.vo_id, x.vo_change, x.omit_target_line_id, x.omit_qty
        from jsonb_to_recordset($1::text::jsonb) as x(id uuid, section_id uuid, parent_line_id uuid, kind text, sort_order int, room text, item_code text,
         description text, qty int, measure numeric, measure_uom text, uom text, unit_price_sen int, list_price_sen int, discount_bp int,
         amount_override_sen int, is_foc boolean, supply_by_owner boolean, highlight text, supplier_id uuid, unit_cost_sen int, stage_code text,

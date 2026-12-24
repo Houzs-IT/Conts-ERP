@@ -88,7 +88,7 @@ export const GUIDES: HowToGuide[] = [
   {
     id: 'dc-create-quotation',
     title: 'Make a renovation quotation and get it accepted',
-    keywords: ['quotation', 'quote', 'new quotation', 'renovation quote', 'mark sent', 'accepted', 'revision', '报价', '报价单', '开报价', 'sebut harga', 'quotation renovasi'],
+    keywords: ['quotation', 'quote', 'new quotation', 'renovation quote', 'mark sent', 'accepted', 'revision', 'delete quotation', '删除报价单', '报价', '报价单', '开报价', 'sebut harga', 'quotation renovasi'],
     module: 'Sales',
     companies: ['dream_crafter'],
     purpose: 'Price the renovation room by room for the customer, send it, and record their acceptance so it can become the contract (sales order).',
@@ -121,7 +121,7 @@ export const GUIDES: HowToGuide[] = [
     checkBefore: ['Every priced line has a product picked.', 'The payment terms add up and match what was agreed.', 'The right brand / letterhead.'],
     result: 'An accepted quotation (with its revisions kept), ready to convert to a sales order.',
     warnings: ['"Accepted" is the customer\'s yes on that exact revision.', 'Once converted, the quotation is locked.'],
-    undo: '"Undo accept" while it is not converted; "Rejected" for a lost quotation; "Copy as new" to start another one from it.',
+    undo: '"Undo accept" while it is not converted; "Rejected" for a lost quotation; "Delete" for one made by mistake (draft, rejected or expired only, and it cannot be undone); "Copy as new" to start another one from it.',
     commonMistakes: [{ mistake: 'Editing a quotation the customer already has.', fix: 'Use "New revision" so the sent revision stays on record.' }],
     workedExample: "Tan Mei Ling's kitchen and two bedrooms: Quotations > New Quotation > project 'Vertica 12-03' > brand Dream Crafter > rooms Kitchen, Bedroom 1, Bedroom 2 with their lines > payment terms 10/40/40/10 > Save as Draft > Print PDF > send > Mark sent > Accepted.",
     related: ['dc-create-project', 'dc-convert-quotation'],

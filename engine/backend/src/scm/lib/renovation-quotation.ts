@@ -4,6 +4,7 @@
 
 import { auditEntity, mintDocNo, refuse, todayKl, yymmOf, type RenoDb } from './renovation-db';
 import { UUID_RE } from './doc-ref';
+import { formatRm } from '../shared/renovation-money';
 import {
   cloneSections, deleteStructure, insertInstalments, insertSections, readInstalments, readSections, readSectionsMany, totalsOf, type DocSectionOut,
 } from './renovation-doc-lines';
@@ -335,6 +336,29 @@ export async function setQuotationStatus(db: RenoDb, actor: RenoActor, id: strin
   );
   await auditEntity(db, { companyId: actor.companyId, entityType: 'reno_quotation', entityId: id, docNo: q.quoteNo, action: 'STATUS', actorName: actor.name, changes: [{ field: 'status', from: q.status, to }] });
   return { status: to, version: Number(v.version) };
+}
+
+const DELETABLE_STATUSES: readonly QuotationStatus[] = ['DRAFT', 'REJECTED', 'EXPIRED'];
+
+export async function deleteQuotation(db: RenoDb, actor: RenoActor, id: string, version: number): Promise<{ docNo: string }> {
+  const quotation = await lockQuotation(db, id, actor.companyId);
+  if (quotation.version !== version) throw refuse(409, 'stale_version', 'Someone else saved this quotation first. Reload to see their changes.', { version: quotation.version });
+  if (quotation.lockedAt || quotation.convertedSoDocNo) throw refuse(409, 'quotation_locked', 'This quotation has been converted to a sales order and is locked.');
+  if (!DELETABLE_STATUSES.includes(quotation.status)) {
+    throw refuse(409, 'quotation_not_deletable', `This quotation is ${quotation.status.toLowerCase()}. Only a draft, rejected or expired quotation can be deleted.`);
+  }
+  const revision = await readRevision(db, await revisionId(db, id, quotation.currentRev));
+  await db.q(
+    `update scm.doc_attachments set deleted_at = now(), deleted_by = $3, deleted_by_name = $4
+      where doc_type = 'quotation' and doc_id = $1 and company_id = $2 and deleted_at is null`,
+    [id, actor.companyId, actor.userId ?? null, actor.name],
+  );
+  await db.q(`delete from scm.reno_quotations where id = $1 and company_id = $2`, [id, actor.companyId]);
+  await auditEntity(db, {
+    companyId: actor.companyId, entityType: 'reno_quotation', entityId: id, docNo: revision.docNo, action: 'DELETE', actorName: actor.name,
+    note: [revision.header.customerName, revision.header.building, `RM ${formatRm(revision.totals.finalSen)}`].filter(Boolean).join(', '),
+  });
+  return { docNo: revision.docNo };
 }
 
 export async function listQuotations(db: RenoDb, companyId: number, f: { projectId?: number | null; status?: string | null; q?: string | null; limit?: number }) {

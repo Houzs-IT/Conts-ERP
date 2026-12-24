@@ -8,11 +8,12 @@ import { Button } from '../../components/Button';
 import { DocAttachments } from '../../components/doc-attachments/DocAttachments';
 import { useToast } from '../../hooks/useToast';
 import {
-  contractPostingWarning, instalmentsForSave, refusalOf, renoSend, sectionsForSave, useBrands, useRenoMutation, useTerms,
+  contractPostingWarning, instalmentsForSave, isQuotationDeletable, refusalOf, renoSend, sectionsForSave, useBrands, useRenoMutation, useTerms,
   type ContractPosting, type DocHeader, type DocSection, type Instalment, type QuotationView,
 } from '../../lib/renovation/api';
 import { serviceConfirm } from '../../vendor/scm/lib/dialog-service';
 import { useConvertAskingCustomer } from '../renovation/useCustomerForSo';
+import { DeleteQuotationButton } from '../renovation/DeleteRecordButton';
 import { HeaderForm, InstalmentEditor, totalsOfSections, TotalsCard } from '../renovation/DocParts';
 import { QuotationSoPrint } from './renovationQuotationPrint';
 import { Card, ErrorBanner, todayIso } from '../renovation/shared';
@@ -119,6 +120,10 @@ export function QuotationActions({ view, canQuote, editable, sections, header, i
       {current && quotation.status === 'ACCEPTED' && <Button variant="secondary" disabled={busy} onClick={() => status('SENT')}>Undo accept</Button>}
       {current && quotation.status !== 'ACCEPTED' && quotation.status !== 'DRAFT' && <Button variant="secondary" disabled={busy} onClick={newRevision}>New revision R{quotation.currentRev + 1}</Button>}
       {current && quotation.status === 'ACCEPTED' && <Button disabled={busy} onClick={convert}>Convert to sales order</Button>}
+      {current && isQuotationDeletable(quotation) && (
+        <DeleteQuotationButton quotation={quotation} docNo={revision.docNo} onError={setError}
+          onDeleted={() => navigate('/scm/renovation/quotations', { replace: true })} />
+      )}
       {editable && <Button icon={<Pencil size={15} />} disabled={busy} onClick={onEdit}>Edit</Button>}
       {error && <div className="basis-full"><ErrorBanner error={error} onClose={() => setError(null)} /></div>}
       <SaveAsPackageDialog docNo={revision.docNo} defaultName={`${header.building || header.customerName} ${header.unitNo}`.trim()} sections={sections}

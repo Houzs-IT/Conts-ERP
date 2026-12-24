@@ -187,9 +187,9 @@ export async function listPackages(db: RenoDb, companyId: number) {
   });
 }
 
-async function readHead(db: RenoDb, id: string, companyId: number): Promise<HeadRow> {
+async function readHead(db: RenoDb, id: string, companyId: number, shouldLock = false): Promise<HeadRow> {
   if (!/^[0-9a-f-]{36}$/i.test(id)) throw refuse(404, 'package_not_found', 'That package does not exist.');
-  const [r] = await db.q<HeadRow>(`select ${HEAD_COLS} from scm.reno_quotation_templates where id = $1 and company_id = $2`, [id, companyId]);
+  const [r] = await db.q<HeadRow>(`select ${HEAD_COLS} from scm.reno_quotation_templates where id = $1 and company_id = $2${shouldLock ? ' for update' : ''}`, [id, companyId]);
   if (!r) throw refuse(404, 'package_not_found', 'That package does not exist.');
   return r;
 }
@@ -235,6 +235,32 @@ export async function getPackage(db: RenoDb, id: string, companyId: number) {
     usedIn: usedIn.map((u) => ({ voId: u.vo_id, voNo: u.vo_no, soDocNo: u.so_doc_no, status: u.status, docDate: u.doc_date, project: u.project, lines: Number(u.n) })),
     history: history.map((r) => ({ at: r.at, who: r.who, action: r.action, note: r.note })),
   };
+}
+
+async function countDocumentsUsing(db: RenoDb, packageId: string): Promise<number> {
+  const [usage] = await db.q<{ documents: number }>(
+    `select count(*)::int as documents from (
+       select coalesce(s.vo_id::text, s.so_doc_no, r.quotation_id::text) as document_id
+         from scm.reno_doc_lines l
+         join scm.reno_doc_sections s on s.id = l.section_id
+         left join scm.reno_quotation_revisions r on r.id = s.revision_id
+        where l.from_package_id = $1 and s.template_id is null
+       union
+       select id::text from scm.reno_quotations where template_id = $1) used_in`,
+    [packageId],
+  );
+  return Number(usage.documents);
+}
+
+export async function deletePackage(db: RenoDb, actor: RenoActor, id: string): Promise<{ code: string }> {
+  const { code, name } = await readHead(db, id, actor.companyId, true);
+  const documentCount = await countDocumentsUsing(db, id);
+  if (documentCount > 0) {
+    throw refuse(409, 'package_in_use', `${code} is used in ${documentCount} document${documentCount === 1 ? '' : 's'}, so it cannot be deleted. Deactivate it instead: sales can no longer pick it.`);
+  }
+  await db.q(`delete from scm.reno_quotation_templates where id = $1 and company_id = $2`, [id, actor.companyId]);
+  await auditEntity(db, { companyId: actor.companyId, entityType: 'reno_quotation_template', entityId: id, docNo: code, action: 'DELETE', actorName: actor.name, note: name });
+  return { code };
 }
 
 async function codeTaken(db: RenoDb, companyId: number, code: string, exceptId: string | null): Promise<boolean> {

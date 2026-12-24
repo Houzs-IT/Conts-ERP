@@ -9,7 +9,7 @@ import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
 import { normaliseSections } from '../lib/renovation-validate';
 import {
-  createPackage, duplicatePackage, expandPackage, getPackage, listPackages, nextCode, normalisePackageHeader, packageKindOf, savePackage, searchPackages, type PackageBody,
+  createPackage, deletePackage, duplicatePackage, expandPackage, getPackage, listPackages, nextCode, normalisePackageHeader, packageKindOf, savePackage, searchPackages, type PackageBody,
 } from '../lib/renovation-packages';
 import { loadUomsSql } from './renovation-catalog-settings';
 import { actorOf, handle, json, need, param } from './renovation';
@@ -46,6 +46,9 @@ renovationPackages.post('/packages', handle(QUOTE, async (c, { tx, sqlRead }) =>
 
 renovationPackages.post('/packages/:id/duplicate', handle(QUOTE, async (c, { tx }) =>
   c.json(await tx((db) => duplicatePackage(db, actorOf(c), param(c, 'id'))), 201)));
+
+renovationPackages.delete('/packages/:id', handle(QUOTE, async (context, { tx }) =>
+  context.json(await tx((db) => deletePackage(db, actorOf(context), param(context, 'id'))))));
 
 renovationPackages.put('/packages/:id', handle(QUOTE, async (c, { tx, sqlRead }) => {
   const body = await bodyOf(c, sqlRead, true);

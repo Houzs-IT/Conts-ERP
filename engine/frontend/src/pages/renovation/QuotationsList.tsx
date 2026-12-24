@@ -16,7 +16,9 @@ import { FilterPills } from '../../components/FilterPills';
 import { StatCard } from '../../components/StatCard';
 import { ResizableDetailDrawer } from '../../components/ResizableDetailDrawer';
 import { useAuth } from '../../auth/AuthContext';
-import { refusalOf, useQuotation, useQuotations, type QuotationListRow } from '../../lib/renovation/api';
+import { useToast } from '../../hooks/useToast';
+import { isQuotationDeletable, refusalOf, useQuotation, useQuotations, type QuotationListRow } from '../../lib/renovation/api';
+import { DeleteQuotationButton } from './DeleteRecordButton';
 import { fmtDate, rm, StatusPill } from './shared';
 import { quotationLines } from '../scm-v2/renovationQuotationForm';
 import { cn } from '../../lib/utils';
@@ -137,6 +139,8 @@ function Heading({ children }: { children: ReactNode }) {
 // Quick view from the list, the same shape as the sales order list's drawer; the editor stays the full page.
 function QuotationDrawer({ row, onClose }: { row: QuotationListRow | null; onClose: () => void }) {
   const navigate = useNavigate();
+  const toast = useToast();
+  const { can } = useAuth();
   const view = useQuotation(row?.id);
   const rev = view.data?.revision;
   const h = rev?.header;
@@ -221,6 +225,9 @@ function QuotationDrawer({ row, onClose }: { row: QuotationListRow | null; onClo
           </div>
 
           <div className="flex shrink-0 items-center justify-end gap-2 border-t border-border bg-surface px-5 py-3">
+            {can('scm.renovation.quote') && isQuotationDeletable(row) && (
+              <div className="mr-auto"><DeleteQuotationButton quotation={row} docNo={row.docNo} onDeleted={onClose} onError={toast.error} /></div>
+            )}
             <Button variant="primary" icon={<Edit3 size={14} />} onClick={openFull}>{view.data?.editable ? 'Edit quotation' : 'View quotation'}</Button>
           </div>
         </>

@@ -16,7 +16,7 @@ const PORT = Number(process.env.RENO_CHECK_PORT ?? 55437);
 
 const out = await build({
   stdin: {
-    contents: ['db', 'quotation', 'so', 'po-split', 'billing', 'vo', 'po-schedule', 'terms', 'validate', 'doc-lines', 'hooks']
+    contents: ['db', 'quotation', 'so', 'po-split', 'billing', 'vo', 'po-schedule', 'terms', 'validate', 'doc-lines', 'hooks', 'packages']
       .map((f) => `export * from './engine/backend/src/scm/lib/renovation-${f}.ts';`).join('\n')
       + `\nexport * from './engine/backend/src/scm/shared/renovation-money.ts';`,
     resolveDir: root, loader: 'ts',
@@ -159,6 +159,36 @@ const tq = await tx((d) => M.createQuotation(d, actor, { projectId: proj2.id, te
 const tqv = await M.getQuotation(db, tq.id, 1);
 check('quotation from package template carries its lines and discount', tqv.revision.totals.finalSen === RM(10300), `${tqv.revision.totals.finalSen}`);
 await refusal('template names are unique', 'name_taken', () => tx((d) => M.createTemplate(d, actor, { name: 'test skyline type a' })));
+
+const countOf = async (table, column, value) => Number((await db.q(`select count(*)::int as n from scm.${table} where ${column} = $1`, [value]))[0].n);
+const mistake = await tx((database) => M.createQuotation(database, actor, { projectId: null, header: { customerName: 'TEST Delete me' }, sections: sectionsA() }));
+await db.q(`insert into scm.doc_attachments (doc_type, doc_id, r2_key, file_name, mime) values ('quotation', $1, 'test/delete-me.jpg', 'delete-me.jpg', 'image/jpeg')`, [mistake.id]);
+await refusal('delete refuses an old version', 'stale_version', () => tx((database) => M.deleteQuotation(database, actor, mistake.id, 99)));
+await refusal('delete refuses another company', 'quotation_not_found', () => tx((database) => M.deleteQuotation(database, { ...actor, companyId: 2 }, mistake.id, 1)));
+let mistakeState = await tx((database) => M.setQuotationStatus(database, actor, mistake.id, 'SENT', 1));
+await refusal('a sent quotation cannot be deleted', 'quotation_not_deletable', () => tx((database) => M.deleteQuotation(database, actor, mistake.id, mistakeState.version)));
+mistakeState = await tx((database) => M.newRevision(database, actor, mistake.id, mistakeState.version));
+await tx((database) => M.deleteQuotation(database, actor, mistake.id, mistakeState.version));
+check('delete takes the quotation and both revisions', (await countOf('reno_quotations', 'id', mistake.id)) === 0 && (await countOf('reno_quotation_revisions', 'quotation_id', mistake.id)) === 0);
+check('delete takes the revision sections', (await countOf('reno_doc_sections', 'revision_id', mistake.revisionId)) === 0);
+check('delete hides the files', (await db.q(`select 1 from scm.doc_attachments where doc_id = $1 and deleted_at is not null and deleted_by_name = $2`, [mistake.id, actor.name])).length === 1);
+const [deleteAudit] = await db.q(`select entity_doc_no, note from scm.entity_audit_log where entity_id = $1 and action = 'DELETE'`, [mistake.id]);
+check('delete is on the audit log', deleteAudit?.entity_doc_no === `${mistake.quoteNo}-R2` && deleteAudit.note.includes('TEST Delete me'), JSON.stringify(deleteAudit));
+const nextQuotation = await tx((database) => M.createQuotation(database, actor, { projectId: null, header: { customerName: 'TEST after delete' } }));
+check('a deleted number is not used again', nextQuotation.quoteNo > mistake.quoteNo, `${mistake.quoteNo} then ${nextQuotation.quoteNo}`);
+
+const unusedPackage = await tx((database) => M.createPackage(database, actor, { name: 'TEST unused package', sections: sectionsA() }));
+await tx((database) => M.deletePackage(database, actor, unusedPackage.id));
+check('an unused package is deleted with its sections', (await countOf('reno_quotation_templates', 'id', unusedPackage.id)) === 0 && (await countOf('reno_doc_sections', 'template_id', unusedPackage.id)) === 0);
+await refusal('a package a quotation started from cannot be deleted', 'package_in_use', () => tx((database) => M.deletePackage(database, actor, tpl.id)));
+const usedPackage = await tx((database) => M.createPackage(database, actor, { name: 'TEST used package', sections: sectionsA() }));
+const linesFrom = (packageId) => sectionsA().map((area) => ({ ...area, lines: area.lines.map((line) => ({ ...line, fromPackageId: packageId })) }));
+const packageUser = await tx((database) => M.createQuotation(database, actor, { projectId: null, header: { customerName: 'TEST package user' }, sections: linesFrom(usedPackage.id) }));
+await refusal('a package on quotation lines cannot be deleted', 'package_in_use', () => tx((database) => M.deletePackage(database, actor, usedPackage.id)));
+await tx((database) => M.deleteQuotation(database, actor, packageUser.id, 1));
+await tx((database) => M.deletePackage(database, actor, usedPackage.id));
+const openForm = await tx((database) => M.createQuotation(database, actor, { projectId: null, header: { customerName: 'TEST open form' }, sections: linesFrom(usedPackage.id) }));
+check('a form still holding a deleted package saves without the mark', (await M.getQuotation(db, openForm.id, 1)).revision.sections[0].lines.every((line) => line.fromPackageId === null));
 
 /* ---------- convert ---------- */
 await refusal('draft quotation cannot convert', 'not_accepted', () => tx((d) => M.convertQuotationToSo(d, actor, tq.id, { version: tqv.quotation.version })));
