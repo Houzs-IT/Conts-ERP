@@ -521,7 +521,7 @@
   border: none;
   background: transparent;
 }
-.viewToggleOn { background: var(--c-orange, #16695f); color: #fff; }
+.viewToggleOn { background: var(--c-orange, #16695f); color: var(--fg-on-orange); }
 .viewToggleOff { color: var(--fg-muted); }
 
 /* ── Theme C: desktop PO card list ──────────────────────────────────────── */

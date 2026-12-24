@@ -65,6 +65,7 @@ export const AUDIT_ENTITY_TYPES = [
   'LEDGER_OWNER_CHARGE', // Conts: Charge owner on a payment finance made itself, which units pay how much, from -> to
   'CREDIT_NOTE', // a credit note's knock-off moved: what each invoice took, from -> to
   'STAFF_RECEIPT', // Conts: a claim line Maintenance spend put on a maintenance job, who and to which job
+  'MFG_PRODUCT',
 ] as const;
 
 export type AuditEntityType = (typeof AUDIT_ENTITY_TYPES)[number];

@@ -49,6 +49,7 @@ import {
 } from './mfg-product-photos';
 import { loadCategoryGroups, loadSubCategories, loadUoms } from './renovation-catalog-settings';
 import { resolveDefaultParty, type BindingForParty } from '../lib/default-supply-party';
+import { assertAuditWritable, auditUnavailableBody, recordEntityAudit, statusChange, type AuditActor } from '../lib/entity-audit';
 
 export const mfgProducts = new Hono<{ Bindings: Env; Variables: Variables }>();
 
@@ -415,6 +416,29 @@ export const skuEditBypass = (c: AppContext): boolean => {
 
 export const skuWriteBypass = (c: AppContext): boolean => skuCreateBypass(c) || skuEditBypass(c);
 
+type SkuStatusEvent = {
+  id: string;
+  code: string;
+  action: 'CREATE' | 'UPDATE';
+  from: string | null;
+  to: string;
+  source?: 'web' | 'import';
+};
+
+const recordSkuStatusChange = async (c: AppContext, companyId: number, event: SkuStatusEvent): Promise<void> => {
+  await recordEntityAudit(c.get('supabase'), {
+    entityType: 'MFG_PRODUCT',
+    entityId: event.id,
+    entityDocNo: event.code,
+    action: event.action,
+    actor: c.get('houzsUser') as AuditActor | undefined,
+    companyId,
+    fieldChanges: statusChange(event.from, event.to),
+    statusSnapshot: event.to,
+    source: event.source,
+  });
+};
+
 export const createMfgProductHandler = async (c: AppContext) => {
   const isConfigWriter = canWriteScmConfig(c);
   if (!isConfigWriter && !hasHouzsPerm(c, SKU_CREATE_KEY)) {
@@ -516,6 +540,7 @@ export const createMfgProductHandler = async (c: AppContext) => {
     if (error.code === '42501') return c.json({ error: 'forbidden', reason: error.message }, 403);
     return c.json({ error: 'insert_failed', reason: error.message }, 500);
   }
+  await recordSkuStatusChange(c, co.companyId, { id, code, action: 'CREATE', from: null, to: 'ACTIVE' });
   return c.json({ ...(data as Record<string, unknown>), status: row.status }, 201);
 };
 mfgProducts.post('/', createMfgProductHandler);
@@ -543,6 +568,11 @@ export const batchImportMfgProductsHandler = async (c: AppContext) => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
   const supabase = c.get('supabase');
+  const hasStatusCell = list.some((row) => String(row.status ?? '').trim() !== '');
+  if (!dryRun && hasStatusCell) {
+    const preflight = await assertAuditWritable(supabase, { entityType: 'MFG_PRODUCT', action: 'UPDATE', companyId: co.companyId });
+    if (!preflight.ok) return c.json(auditUnavailableBody(), 409);
+  }
   let upserted = 0;
   let created = 0;
   let unchanged = 0;
@@ -781,8 +811,12 @@ export const batchImportMfgProductsHandler = async (c: AppContext) => {
       }
     }
     let error;
+    let statusEvent: SkuStatusEvent | null = null;
     if (existing) {
       ({ error } = await supabase.from('mfg_products').update(row).eq('code', code).eq('company_id', activeCompanyId(c)));
+      if (statusCell && statusCell !== prev?.status) {
+        statusEvent = { id: String(existing.id), code, action: 'UPDATE', from: prev?.status ?? null, to: statusCell, source: 'import' };
+      }
     } else {
       // Every NEW SKU belongs to a Model (owner 2026-09-18). name + category are
       // guaranteed present on a create by the guard above; base_model links a
@@ -814,12 +848,14 @@ export const batchImportMfgProductsHandler = async (c: AppContext) => {
         : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
       const id = `mfg-${rand.replace(/-/g, '').slice(0, 12)}`;
       ({ error } = await supabase.from('mfg_products').insert({ ...row, id, company_id: activeCompanyId(c) }));
+      statusEvent = { id, code, action: 'CREATE', from: null, to: statusCell || 'ACTIVE', source: 'import' };
     }
     if (error) {
       failures.push({ code, reason: error.message });
     } else {
       upserted += 1;
       if (!existing) created += 1;
+      if (statusEvent) await recordSkuStatusChange(c, co.companyId, statusEvent);
     }
   }
 
@@ -1265,6 +1301,12 @@ export const patchMfgProductHandler = async (c: AppContext) => {
     return c.json({ ok: true, changed: 0 });
   }
 
+  const nextStatus = typeof updates.status === 'string' && updates.status !== current.status ? updates.status : null;
+  if (nextStatus) {
+    const preflight = await assertAuditWritable(supabase, { entityType: 'MFG_PRODUCT', entityId: id, action: 'UPDATE', companyId: co.companyId });
+    if (!preflight.ok) return c.json(auditUnavailableBody(), 409);
+  }
+
   /* SKU-code rename cascade (2990 PR #720, Owner 2026-07-13 MAKOTA→MAKOTO
      typo). The code is snapshotted as TEXT (no FK) across the whole ERP — doc
      lines, supplier bindings and, critically, FIFO stock (inventory_lots keys
@@ -1374,6 +1416,9 @@ export const patchMfgProductHandler = async (c: AppContext) => {
   /* Rename-aware: bindings + price history were cascade-renamed above, so all
      post-write side effects must address the SKU by its FINAL code. */
   const finalCode = typeof updates.code === 'string' ? (updates.code as string) : (current.code as string);
+  if (nextStatus) {
+    await recordSkuStatusChange(c, co.companyId, { id: String(id), code: finalCode, action: 'UPDATE', from: current.status, to: nextStatus });
+  }
   // Auto-derive stage 2b: when the flag is ON the SUPPLIER side is authoritative
   // and the product cost is derived from it, so a product edit must NOT push back
   // onto the binding (that would overwrite the supplier's real price with a

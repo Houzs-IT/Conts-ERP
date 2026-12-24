@@ -63,7 +63,7 @@ export type StatusDocType =
   | 'so' | 'do' | 'si' | 'dr'
   | 'stockTransfer' | 'stockTake'
   | 'soAmendment' | 'soAmendmentLane' | 'poAmendment' | 'pv'
-  | 'dpOrder';
+  | 'dpOrder' | 'sku';
 
 type Entry = { label: string; tone: StatusTone };
 
@@ -206,12 +206,18 @@ const DP_ORDER: Record<string, Entry> = {
   CANCELLED:        { label: 'Cancelled',        tone: 'danger' },
 };
 
+const SKU: Record<string, Entry> = {
+  ACTIVE:   { label: 'Active',   tone: 'success' },
+  INACTIVE: { label: 'Inactive', tone: 'neutral' },
+};
+
 const MAPS: Record<StatusDocType, Record<string, Entry>> = {
   po: PO, production: PRODUCTION, grn: GRN, pi: PI, pr: PR,
   so: SO, do: DO, si: SI, dr: DR,
   stockTransfer: STOCK_TRANSFER, stockTake: STOCK_TAKE,
   soAmendment: SO_AMENDMENT, soAmendmentLane: SO_AMENDMENT_LANE, poAmendment: PO_AMENDMENT, pv: PV,
   dpOrder: DP_ORDER,
+  sku: SKU,
 };
 
 const titleCase = (raw: string): string =>

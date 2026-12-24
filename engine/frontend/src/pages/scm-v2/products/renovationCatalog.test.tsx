@@ -70,7 +70,7 @@ import { SUB_CATEGORIES, UOMS, type CatalogGroup } from '../../../vendor/shared/
 const wrap = (ui: React.ReactNode) =>
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <NotifyProvider>{ui}</NotifyProvider>
+      <ConfirmProvider><NotifyProvider>{ui}</NotifyProvider></ConfirmProvider>
     </QueryClientProvider>,
   );
 
@@ -241,15 +241,35 @@ describe('RenovationSkuMaster', () => {
     expect(screen.getAllByTitle('No supplier cost — fix in Binding')).toHaveLength(1);
   });
 
-  test('each row offers Edit and Deactivate without opening the SKU first', () => {
+  test('each row offers Edit and Deactivate without opening the SKU first, and Deactivate asks before it saves', async () => {
     h.patch.mockClear();
     h.rows = [sku({ id: 'a', code: 'HK-1', name: 'Hacking', category: 'WORKS', category_group: 'WORKS', sub_category: 'HACKING', uom: 'LOT' })];
     wrap(<RenovationSkuMaster onImport={() => {}} onOpenSuppliers={() => {}} />);
     fireEvent.click(screen.getAllByRole('button', { name: 'Deactivate HK-1' })[0]);
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    await vi.waitFor(() => expect(screen.queryByText('Deactivate HK-1?')).toBeNull());
+    expect(h.patch).not.toHaveBeenCalled();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Deactivate HK-1' })[0]);
+    fireEvent.click(await screen.findByRole('button', { name: 'Deactivate' }));
+    await vi.waitFor(() => expect(h.patch).toHaveBeenCalledTimes(1));
     expect(h.patch.mock.calls[0][0]).toEqual({ id: 'a', status: 'INACTIVE' });
     expect(screen.queryByRole('dialog', { name: 'SKU HK-1' })).toBeNull();
     fireEvent.click(screen.getAllByRole('button', { name: 'Edit HK-1' })[0]);
     expect(screen.getByRole('dialog', { name: 'SKU HK-1' })).toBeTruthy();
+  });
+
+  test('the panel closes from its footer without touching the status, and Make inactive asks first', async () => {
+    h.rows = [sku({ id: 'a', code: 'HK-1', category: 'WORKS', category_group: 'WORKS', sub_category: 'HACKING', uom: 'LOT' })];
+    wrap(<RenovationSkuMaster onImport={() => {}} onOpenSuppliers={() => {}} />);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit HK-1' })[0]);
+    const drawer = screen.getByRole('dialog', { name: 'SKU HK-1' });
+    expect(within(drawer).getAllByRole('button').slice(-2).map((button) => button.textContent)).toEqual(['Close', 'Save']);
+    fireEvent.click(screen.getByText('Make inactive'));
+    expect(await screen.findByText('Deactivate HK-1?')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(within(drawer).getByText('Close'));
+    expect(screen.queryByRole('dialog', { name: 'SKU HK-1' })).toBeNull();
+    expect(h.patch).not.toHaveBeenCalled();
   });
 
   test('moving a SKU to another sub-category sends the pair', () => {

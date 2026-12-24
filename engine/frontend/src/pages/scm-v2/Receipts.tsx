@@ -422,7 +422,7 @@ export const Receipts = () => {
                     style={{
                       padding: '4px 12px', borderRadius: 999, cursor: 'pointer', fontSize: 'var(--fs-13)',
                       border: `1px solid ${kind === k ? 'var(--c-orange)' : 'var(--border-weak, #d8d5cd)'}`,
-                      background: kind === k ? 'var(--c-orange)' : 'none', color: kind === k ? '#fff' : 'inherit', fontWeight: kind === k ? 600 : 400,
+                      background: kind === k ? 'var(--c-orange)' : 'none', color: kind === k ? 'var(--fg-on-orange)' : 'inherit', fontWeight: kind === k ? 600 : 400,
                     }}>
                     {label}
                   </button>
