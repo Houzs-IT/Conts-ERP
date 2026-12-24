@@ -271,6 +271,12 @@ export const PurchaseOrderNew = () => {
   //   0 bindings  → one-off purchase, commander enters everything manually
   const allSkus = useMfgProducts();
   const pickable = useMemo(() => pickableBindings(bindings, allSkus.data ?? []), [bindings, allSkus.data]);
+  // One list for every line's Supplier SKU box: a copy sorted and drawn per line made each keystroke cost lines x SKUs.
+  const supplierSkuOptions = useMemo(() => sortByText(pickable).map((b) => (
+    <option key={b.id} value={b.supplier_sku || ''}>
+      {b.item_code} · {b.material_name} · {fmtRm(b.unit_price_sen, b.currency)}
+    </option>
+  )), [pickable]);
   /* PR #126 — Pull maintenance config + fabrics list so per-category variant
      editors can render the same dropdowns SO uses (single source of truth).
      PR #208 — when a supplier is picked, surcharges resolve from the supplier
@@ -1478,7 +1484,7 @@ export const PurchaseOrderNew = () => {
                   <PoLineField label="Supplier SKU" className="lg:col-span-3">
                     <input
                       type="text"
-                      list={`supplier-skus-${l.rid}`}
+                      list="po-new-supplier-skus"
                       value={l.supplierSku ?? ''}
                       onChange={(e) => {
                         const sku = e.target.value;
@@ -1499,13 +1505,6 @@ export const PurchaseOrderNew = () => {
                       className={`${styles.fieldInput} ${PO_LINE_CONTROL}`}
                       style={{ fontFamily: 'var(--font-mono)' }}
                     />
-                    <datalist id={`supplier-skus-${l.rid}`}>
-                      {supplierId && sortByText(pickable).map((b) => (
-                        <option key={b.id} value={b.supplier_sku || ''}>
-                          {b.item_code} · {b.material_name} · {fmtRm(b.unit_price_sen, b.currency)}
-                        </option>
-                      ))}
-                    </datalist>
                   </PoLineField>
                   <PoLineField label="Description" className="sm:col-span-2 lg:col-span-6">
                     <input
@@ -1821,6 +1820,7 @@ export const PurchaseOrderNew = () => {
             );
           })}
 
+          <datalist id="po-new-supplier-skus">{supplierId && supplierSkuOptions}</datalist>
           <AddLineButton variant="block" onClick={addLine} />
         </div>
       </section>
