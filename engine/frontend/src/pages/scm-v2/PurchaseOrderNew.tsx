@@ -17,7 +17,7 @@
 
 import { pickableBindings } from '../../vendor/scm/lib/pickable-bindings';
 import { todayMyt } from '../../vendor/scm/lib/dates';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 // HOUZS VENDOR — Link lives on 'react-router-dom' in react-router v6 (the
 // version Houzs ships). Only the import specifier changed.
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
@@ -179,6 +179,15 @@ const newLine = (): DraftLine => ({
   variants: {},
 });
 
+const NO_FABRICS: FabricTrackingRow[] = [];
+
+/* One line card, drawn again only when a value in `deps` changes (typing in one line of a long PO drew every line).
+   `deps` must name everything the card reads from the form besides its setters; a value left out shows stale there. */
+const PoLineMemo = memo(
+  ({ render }: { deps: readonly unknown[]; render: () => ReactNode }) => render(),
+  (before, after) => before.deps.length === after.deps.length && before.deps.every((dep, i) => Object.is(dep, after.deps[i])),
+);
+
 type ItemPickerTarget = { mode: 'add' } | { mode: 'replace'; rid: string };
 type PackageLineOf = ExpandedPackage['sections'][number]['lines'][number];
 
@@ -292,7 +301,7 @@ export const PurchaseOrderNew = () => {
   });
   const maint =
     supplierMaintQ.data?.data ?? masterMaintQ.data?.data ?? null;
-  const fabrics = useFabricTrackings().data ?? [];
+  const fabrics = useFabricTrackings().data ?? NO_FABRICS;
   const curtainFabricOptions = (selectedCode: string): FabricTrackingRow[] =>
     fabrics.filter((fabric) => fabric.is_active !== false || fabric.fabric_code === selectedCode)
       .sort((a, b) => byText(fabricOptionLabel(a), fabricOptionLabel(b)));
@@ -1406,7 +1415,8 @@ export const PurchaseOrderNew = () => {
               No items yet. Use {isSupplierScoped ? 'Add items from supplier' : 'Add items'} to pick them, or Add line to type one in.
             </div>
           )}
-          {lines.map((l, idx) => {
+          {lines.map((l, idx) => (
+            <PoLineMemo key={l.rid} deps={[l, idx, supplierId, pickable, currency, maint, fabrics, specialsPools, allSkus.data, allSkus.isLoading, warehouses.data, collapsedRids.has(l.rid)]} render={() => {
             const lineTotalSen = Math.max(0, l.qty * l.unitPriceSen - (l.discountSen ?? 0));
             const categoryLabel = l.category?.toUpperCase() ?? 'UNSET';
             // PR #135 — drop mattress from the variant editor list.
@@ -1818,7 +1828,8 @@ export const PurchaseOrderNew = () => {
                 )}
               </PoLineCardFrame>
             );
-          })}
+          }} />
+          ))}
 
           <datalist id="po-new-supplier-skus">{supplierId && supplierSkuOptions}</datalist>
           <AddLineButton variant="block" onClick={addLine} />
