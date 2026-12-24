@@ -610,10 +610,29 @@ export async function evidenceFiles(db: Db, doc: DocRef): Promise<Array<DocFile 
   const res = await db.prepare(
     `SELECT id::text AS id, file_key, file_name, mime, size_bytes, created_at FROM ${ev.table}
       WHERE ${ev.fk}::text = ? AND company_id = ? ORDER BY sort_no, created_at`,
-  ).bind(doc.id, doc.companyId).all<{ id: string; file_key: string; file_name: string; mime: string; size_bytes: number | null; created_at: string }>();
-  return (res.results ?? []).map((r) => ({
+  ).bind(doc.id, doc.companyId).all<EvidenceRow>();
+  return (res.results ?? []).map(evidenceFileOf);
+}
+
+/** evidenceFiles for many documents of one type in one read, by document id (one without files is absent). */
+export async function evidenceFilesFor(db: Db, type: DocType, ids: readonly string[], companyId: number): Promise<Map<string, Array<DocFile & { key: string }>>> {
+  const out = new Map<string, Array<DocFile & { key: string }>>();
+  const ev = DOC_TYPES[type].evidence;
+  if (!ev || ids.length === 0) return out;
+  const res = await db.prepare(
+    `SELECT ${ev.fk}::text AS doc_id, id::text AS id, file_key, file_name, mime, size_bytes, created_at FROM ${ev.table}
+      WHERE ${ev.fk}::text = ANY(?::text[]) AND company_id = ? ORDER BY sort_no, created_at`,
+  ).bind(textArray([...ids]), companyId).all<EvidenceRow & { doc_id: string }>();
+  for (const r of res.results ?? []) out.set(r.doc_id, [...(out.get(r.doc_id) ?? []), evidenceFileOf(r)]);
+  return out;
+}
+
+interface EvidenceRow { id: string; file_key: string; file_name: string; mime: string; size_bytes: number | null; created_at: string }
+
+function evidenceFileOf(r: EvidenceRow): DocFile & { key: string } {
+  return {
     id: `ev-${r.id}`, key: r.file_key, name: r.file_name, mime: r.mime, kind: fileKind(r.mime) ?? "file", size: Number(r.size_bytes ?? 0),
     caption: "", source: "evidence" as const, by: null, at: r.created_at ? new Date(r.created_at).toISOString() : "",
     lineId: null, readOnly: true,
-  }));
+  };
 }
