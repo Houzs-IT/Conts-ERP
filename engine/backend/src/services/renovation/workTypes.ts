@@ -4,7 +4,7 @@
      measure     Site measure: the booked site measure, or a measure recorded
      approve_3d  3D: Record approval
      approve_2d  2D: Record approval
-     payment_2   Second payment: the second instalment received
+     payment_2   Second payment: the second instalment recorded
      booking     done once its booked day has passed (after midnight), the day recorded
    Pure checks plus the reads and writes, on the D1-style Db of services/renovation/load.ts. */
 

@@ -23,7 +23,7 @@ const RULE: Readonly<Record<string, string>> = {
   measure: "Done once the booked measure day has passed, a measure is recorded, or the 3D has started.",
   w3d: "Done when Record approval is pressed.",
   w2d: "Done when Record approval is pressed.",
-  payment_2: "Done when the second payment is received.",
+  payment_2: "Done when the second payment is recorded on the sales order; it does not wait for finance to confirm it.",
   carpentry: "Done once its booked day has passed.",
   briefing: "Done once its booked day has passed.",
   variants: "Done when every sales order line has its variants picked.",

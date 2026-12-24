@@ -6,7 +6,7 @@ import { useState, type CSSProperties, type ReactElement } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { BETA, GLASS, TONES } from "./renovationBetaTheme";
 import { designLayer } from "./betaStageLayers";
-import { APPT_LABEL, currentStep, ds, progressByPerson, progressList, reportsOf, stage, status, designSteps, stepDone, type ApptKey, type BoardModel, type DesignProject, type Kind, type PersonRef, type Viewing } from "./renovationBetaBoard";
+import { APPT_LABEL, currentStep, ds, progressByPerson, progressList, reportsOf, secondPaymentText, stage, status, designSteps, stepDone, type ApptKey, type BoardModel, type DesignProject, type Kind, type PersonRef, type Viewing } from "./renovationBetaBoard";
 import { rememberLastProject } from "./renovationBetaBoardApi";
 import { canSkipDesign } from "./BetaDesignPanel";
 import { BTN, BTN_MAIN, CondPill, INK_SOFT, MUTED, TOGGLE, TOGGLE_HEAD, useIsPhone } from "./BetaCalParts";
@@ -107,7 +107,7 @@ export function StepMenu({ id, m, p, stepKey, label, actions }: { id: string; m:
     const { onSkip } = actions;
     if (onSkip && canSkipDesign(m, p, kind)) skipButton = <button type="button" disabled={busy} onClick={() => onSkip(p, kind)} style={MENU_BUTTON}>Skip {kind}D</button>;
   } else if (stepKey === "payment_2") {
-    state = p.secondPaid ? "Received" : "Not received";
+    state = p.secondPaid ? secondPaymentText(p) : "Not received";
     button = null;
   } else {
     state = stepDone(m, p, stepKey) ? "Done" : "Not done yet";

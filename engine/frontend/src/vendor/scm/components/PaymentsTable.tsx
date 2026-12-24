@@ -32,6 +32,7 @@ import { authedFetch } from '../lib/authed-fetch';
 import { generateReceiptPdf, type ReceiptPdfData } from '../lib/receipt-pdf';
 import { fetchPaymentSlipUrl, scanPaymentReceipt, type SlipUrlResponse } from '../lib/slip';
 import { SlipUploadField } from './SlipUploadField';
+import { useFilePicture } from '../../../lib/pdfFirstPage';
 import { MoneyInput } from './MoneyInput';
 import { DateField } from './DateField';
 import { RefundsLine } from './RefundsLine';
@@ -531,29 +532,28 @@ const PaymentSlipThumb = ({ docNo, payment, orderSlipUrl, orderSlipType }: {
   });
   const url = payment.slip_key ? (perRowQ.data?.url ?? null) : orderSlipUrl;
   const contentType = payment.slip_key ? (perRowQ.data?.contentType ?? 'image/jpeg') : orderSlipType;
+  const picture = useFilePicture(url, contentType);
   if (!url) return <span className={detailStyles.muted}>—</span>;
-  if (contentType.startsWith('image/')) {
-    /* Owner 2026-07-19 — the slip was a 34x34 crop, which is not enough pixels
-       to read an amount or a reference number off a bank slip; the column
-       existed but was decorative. 72px square with object-fit:contain (not
-       cover) so the whole slip is visible rather than a centre crop of it —
-       a cropped slip loses exactly the edges where the reference number sits.
-       Click still opens the full-size image, as it always did. */
-    return (
-      <a href={url} target="_blank" rel="noreferrer" title="Open payment slip full size">
-        <img
-          src={url}
-          alt="Slip"
-          style={{
-            width: 72, height: 72, objectFit: 'contain',
-            borderRadius: 4, border: '1px solid var(--line)', display: 'block',
-            background: 'var(--bg-subtle, #fff)',
-          }}
-        />
-      </a>
-    );
-  }
-  return <a href={url} target="_blank" rel="noreferrer" style={{ fontSize: 'var(--fs-11)', color: 'var(--c-burnt)' }}>PDF</a>;
+  /* Owner 2026-07-19 — the slip was a 34x34 crop, which is not enough pixels
+     to read an amount or a reference number off a bank slip; the column
+     existed but was decorative. 72px square with object-fit:contain (not
+     cover) so the whole slip is visible rather than a centre crop of it —
+     a cropped slip loses exactly the edges where the reference number sits.
+     Click still opens the full-size image, as it always did. */
+  return (
+    <a
+      href={url} target="_blank" rel="noreferrer" title="Open payment slip full size"
+      style={{
+        width: 72, height: 72, borderRadius: 4, border: '1px solid var(--line)',
+        display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden',
+        background: 'var(--bg-subtle, #fff)', fontSize: 'var(--fs-11)', color: 'var(--c-burnt)',
+      }}
+    >
+      {picture
+        ? <img src={picture} alt="Slip" style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }} />
+        : 'PDF'}
+    </a>
+  );
 };
 
 /* ════════════════════════════════════════════════════════════════════════
@@ -1197,6 +1197,7 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
   const showSlip = Boolean(slipProp) || persistedPayments.some((p) => p.slip_key);
   const [slipUrl, setSlipUrl] = useState<string | null>(null);
   const [slipType, setSlipType] = useState<string>('image/jpeg');
+  const hasSlip = (payment: SoPayment): boolean => Boolean(payment.slip_key || slipUrl);
   useEffect(() => {
     if (!isSaved || !slipProp?.slipKey) { setSlipUrl(null); return; }
     let cancelled = false;
@@ -1324,7 +1325,7 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
   const gridStyle: CSSProperties | undefined = showSlip
     ? {
         gridTemplateColumns:
-          `minmax(112px, 1fr) minmax(116px, 1fr) minmax(116px, 1fr)${receiptTrack} minmax(140px, 1.25fr) minmax(140px, 1.25fr) minmax(88px, 0.8fr) minmax(140px, 1.25fr) ${hasUnsavedRows ? '104px' : '28px'}`,
+          `minmax(112px, 1fr) minmax(116px, 1fr) minmax(116px, 1fr)${receiptTrack} minmax(140px, 1.25fr) minmax(112px, 1.1fr) minmax(116px, 0.95fr) minmax(140px, 1.25fr) ${hasUnsavedRows ? '104px' : '28px'}`,
         minWidth: (hasUnsavedRows ? 956 : 880) + (showReceipt ? 150 : 0),
       }
     /* Without a Slip column (a new order) the same widths, and room for the slip and remove buttons at the row's end:
@@ -1437,7 +1438,7 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
                 <span className={paymentsStyles.cell} data-label="Date" style={{ fontVariantNumeric: 'tabular-nums' }}>
                   {formatDate(p.paid_at)}
                 </span>
-                <span className={paymentsStyles.cell} data-label="Method" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 2 }}>
+                <span className={paymentsStyles.cell} data-label="Method" style={{ flexDirection: 'column', alignItems: 'flex-start', justifyContent: 'center', gap: 2 }}>
                   <span className={paymentsStyles.methodPill} style={methodPillStyle(p.method)}>
                     {methodDisplay(p)}
                   </span>
@@ -1492,7 +1493,7 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
                       <>
                         <span style={{ display: 'inline-flex', flexDirection: 'column', fontSize: 'var(--fs-12)', lineHeight: 1.35 }}>
                           {p.confirmed === false || p.or_status === 'DRAFT'
-                            ? <span style={{ color: 'var(--c-warning-text, #8a5a00)', fontWeight: 600 }}>Waiting for finance</span>
+                            ? <span style={{ color: 'rgb(var(--eng-warning-text))', fontWeight: 600 }}>Waiting for finance</span>
                             : <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 600 }}>{p.or_number ?? 'Official receipt'}</span>}
                           {p.invoice_no && <span style={{ color: 'var(--fg-muted)' }}>for {p.invoice_no}</span>}
                         </span>
@@ -1517,36 +1518,38 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
                   {p.approval_code ?? <span className={detailStyles.muted}>—</span>}
                 </span>
                 {showSlip && (
-                  <span className={paymentsStyles.cell} data-label="Slip"
-                        style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}>
-                    {isSaved ? (
-                      <PaymentSlipThumb
-                        docNo={(props as SavedModeProps).docNo}
-                        payment={p}
-                        orderSlipUrl={slipUrl}
-                        orderSlipType={slipType}
-                      />
-                    ) : (
-                      <span className={detailStyles.muted}>—</span>
-                    )}
-                    {/* Attach the proof AFTER the fact (owner 2026-08-07). Until
-                        now the slip could only ride along with the INSERT, so a
-                        balance collected before its receipt reached the office
-                        had no route back to its own proof. Deliberately NOT
-                        gated by rowMutable: the same-day window guards the
-                        MONEY (amount / method / date), and this touches none of
-                        it — a slip that turns up on a later day is exactly the
-                        case this exists for. `locked` still applies, so it only
-                        shows once the operator has opted into payment edits. */}
-                    {isSaved && !locked && (
-                      <SlipUploadField
-                        key={p.slip_key ?? 'none'}
-                        required={false}
-                        disabled={attachSlip.isPending}
-                        onConfirmed={(sid) => attachSlipToPayment(p, sid)}
-                        onCleared={() => {}}
-                      />
-                    )}
+                  <span className={paymentsStyles.cell} data-label="Slip">
+                    <span className={paymentsStyles.slipContent}>
+                      {!isSaved ? (
+                        <span className={detailStyles.muted}>—</span>
+                      ) : (locked || hasSlip(p)) && (
+                        <PaymentSlipThumb
+                          docNo={(props as SavedModeProps).docNo}
+                          payment={p}
+                          orderSlipUrl={slipUrl}
+                          orderSlipType={slipType}
+                        />
+                      )}
+                      {/* Attach the proof AFTER the fact (owner 2026-08-07). Until
+                          now the slip could only ride along with the INSERT, so a
+                          balance collected before its receipt reached the office
+                          had no route back to its own proof. Deliberately NOT
+                          gated by rowMutable: the same-day window guards the
+                          MONEY (amount / method / date), and this touches none of
+                          it — a slip that turns up on a later day is exactly the
+                          case this exists for. `locked` still applies, so it only
+                          shows once the operator has opted into payment edits. */}
+                      {isSaved && !locked && (
+                        <SlipUploadField
+                          key={p.slip_key ?? 'none'}
+                          required={false}
+                          isStacked={hasSlip(p)}
+                          disabled={attachSlip.isPending}
+                          onConfirmed={(sid) => attachSlipToPayment(p, sid)}
+                          onCleared={() => {}}
+                        />
+                      )}
+                    </span>
                   </span>
                 )}
                 <span className={paymentsStyles.cell} data-label="Collected By">
@@ -1628,10 +1631,11 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
               /* The window refusal for THIS row — shown under the field and, in
                  the same words, by every Save path that would refuse it. */
               const slipProblem = slipDateProblem(d, todayMyt(), mayBackdateSlip);
+              const editedRowWithSlip = persistedPayments.find((p) => p.id === d.editingPersistedId && hasSlip(p));
               return (
               <div className={paymentsStyles.row} key={d.uid}>
                 <span className={`${paymentsStyles.cell} ${unsavedCls}`} data-label="Date"
-                      style={{ flexDirection: 'column', alignItems: 'stretch', gap: 2 }}>
+                      style={{ flexDirection: 'column', alignItems: 'stretch', justifyContent: 'center', gap: 2 }}>
                   {/* Only meaningful in SAVED mode: a DRAFT-mode caller (New SO
                       / DO / SI) batches every row on the page's own Save, so
                       there is no per-row commit to miss and the pill would be
@@ -1655,7 +1659,7 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
                     <span className={paymentsStyles.fieldProblem}>{slipProblem}</span>
                   )}
                 </span>
-                <span className={`${paymentsStyles.cell} ${unsavedCls}`} data-label="Method" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 4 }}>
+                <span className={`${paymentsStyles.cell} ${unsavedCls}`} data-label="Method" style={{ flexDirection: 'column', alignItems: 'stretch', justifyContent: 'center', gap: 4 }}>
                   {/* L1 — Method (always visible) */}
                   <select
                     className={paymentsStyles.inlineSelect}
@@ -1864,36 +1868,32 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
                 </span>
                 {showSlip && (
                   <span className={`${paymentsStyles.cell} ${unsavedCls}`} data-label="Slip">
-                    {/* Edit mode — show the EXISTING attached slip (the persisted
-                        row is hidden while its edit draft is open, so its Slip
-                        thumbnail would otherwise disappear). Reuses the same
-                        PaymentSlipThumb the read-view row renders. View-only; an
-                        edit never changes the slip. */}
-                    {(() => {
-                      const editedRow = d.editingPersistedId
-                        ? persistedPayments.find((p) => p.id === d.editingPersistedId)
-                        : undefined;
-                      return editedRow ? (
-                        <div style={{ marginBottom: 4 }}>
-                          <PaymentSlipThumb
-                            docNo={(props as SavedModeProps).docNo}
-                            payment={editedRow}
-                            orderSlipUrl={slipUrl}
-                            orderSlipType={slipType}
-                          />
-                        </div>
-                      ) : null;
-                    })()}
-                    {/* Owner 2026-07-13 — per-payment slip uploader is OPTIONAL
-                        now (a receipt isn't always available); commit no longer
-                        waits on it. Still offered for when one IS on hand. */}
-                    <SlipUploadField
-                      required={false}
-                      disabled={locked}
-                      onConfirmed={(sid) => patchDraft(d.uid, { slipUploadSessionId: sid })}
-                      onCleared={() => patchDraft(d.uid, { slipUploadSessionId: null })}
-                      onImageScan={(file) => scanReceiptIntoRow(d.uid, file)}
-                    />
+                    <span className={paymentsStyles.slipContent}>
+                      {/* Edit mode — show the EXISTING attached slip (the persisted
+                          row is hidden while its edit draft is open, so its Slip
+                          thumbnail would otherwise disappear). Reuses the same
+                          PaymentSlipThumb the read-view row renders. View-only; an
+                          edit never changes the slip. */}
+                      {editedRowWithSlip && (
+                        <PaymentSlipThumb
+                          docNo={(props as SavedModeProps).docNo}
+                          payment={editedRowWithSlip}
+                          orderSlipUrl={slipUrl}
+                          orderSlipType={slipType}
+                        />
+                      )}
+                      {/* Owner 2026-07-13 — per-payment slip uploader is OPTIONAL
+                          now (a receipt isn't always available); commit no longer
+                          waits on it. Still offered for when one IS on hand. */}
+                      <SlipUploadField
+                        required={false}
+                        isStacked={Boolean(editedRowWithSlip)}
+                        disabled={locked}
+                        onConfirmed={(sid) => patchDraft(d.uid, { slipUploadSessionId: sid })}
+                        onCleared={() => patchDraft(d.uid, { slipUploadSessionId: null })}
+                        onImageScan={(file) => scanReceiptIntoRow(d.uid, file)}
+                      />
+                    </span>
                   </span>
                 )}
                 <span className={`${paymentsStyles.cell} ${unsavedCls}`} data-label="Collected By">

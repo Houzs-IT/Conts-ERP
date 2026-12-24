@@ -156,6 +156,34 @@ export function instalmentStatus(bill: { amountSen: number; paidSen: number } | 
   return bill.paidSen >= bill.amountSen ? "paid" : "billed";
 }
 
+export type StepMoney = "received" | "recorded";
+
+// Customers round a transfer down to the ringgit (RM 7,261.00 for RM 7,261.35): the sen stay owed, the step moves on.
+const STEP_SHORTFALL_LIMIT_SEN = 100;
+
+export function stepMoneyOf(i: Pick<BetaInstalment, "amountSen" | "paidSen" | "status" | "waitingSen">): StepMoney | null {
+  if (i.amountSen <= 0) return null;
+  const covers = (sen: number): boolean => sen > 0 && i.amountSen - sen < STEP_SHORTFALL_LIMIT_SEN;
+  if (i.status === "paid" || covers(i.paidSen)) return "received";
+  return covers(i.paidSen + (i.waitingSen ?? 0)) ? "recorded" : null;
+}
+
+const SECOND_PAYMENT_SEQ = 2;
+
+export function secondPaymentMoney(received: number, recorded: number): StepMoney | null {
+  if (received >= SECOND_PAYMENT_SEQ) return "received";
+  return received + recorded >= SECOND_PAYMENT_SEQ ? "recorded" : null;
+}
+
+export function countStepMoney(instalments: readonly BetaInstalment[]): Record<StepMoney, number> {
+  const counts: Record<StepMoney, number> = { received: 0, recorded: 0 };
+  for (const i of instalments) {
+    const money = stepMoneyOf(i);
+    if (money) counts[money] += 1;
+  }
+  return counts;
+}
+
 export interface BetaInstalment {
   seq: number; label: string; amountSen: number; paidSen: number; status: InstalmentStatus; stageCode: string | null; trigger: string;
   /** The day the money for this payment was recorded on the sales order; null when not received yet. */
@@ -163,6 +191,7 @@ export interface BetaInstalment {
   method?: string | null;
   /** Renovation: money recorded for this instalment that finance has not confirmed yet (not in paidSen). */
   waitingSen?: number;
+  stepMoney?: StepMoney;
   /** Renovation: invoiced by AutoCount before go-live; paidBeforeGoLive = paid in full there (chew, 23 Nov 2026). */
   billedBeforeGoLive?: boolean;
   paidBeforeGoLive?: boolean;
@@ -260,6 +289,7 @@ export function paymentsOf(view: BillingView | null, so?: { docNo: string; total
         let run = 0;
         for (const r of confirmedReceipts) { run += r.amountSen; if (run >= seen) { paidOn = r.paidOn; method = r.method; break; } }
       }
+      const stepMoney = status === "paid" ? null : stepMoneyOf({ amountSen, paidSen, status, waitingSen });
       return {
         seq: i.seq,
         label: i.label || `Instalment ${i.seq}`,
@@ -271,6 +301,7 @@ export function paymentsOf(view: BillingView | null, so?: { docNo: string; total
         paidOn,
         method,
         ...(waitingSen > 0 ? { waitingSen } : {}),
+        ...(stepMoney ? { stepMoney } : {}),
         ...(before ? { billedBeforeGoLive: true, ...(paidBefore >= amountSen && amountSen > 0 ? { paidBeforeGoLive: true } : {}) } : {}),
       };
     }),

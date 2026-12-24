@@ -84,14 +84,14 @@ export function overdueCount(tickets: readonly DefectTicket[], today: string): n
 export interface SiteStepPlus extends SiteStep {
   /** Photos on the goods receipts of the step's purchase order. */
   photos: number;
-  /** "Waits for 2nd payment" when the step needs a payment not received yet. */
+  /** "Waits for 2nd payment" when the step needs a payment not recorded yet. */
   waitsFor: string | null;
 }
 
-/** The payment a step at this stage waits for: the first unpaid instalment tied to that stage. */
+/** The payment a step at this stage waits for: the first instalment tied to that stage with no payment recorded for it. */
 function unpaidFor(stage: string, payments: BetaPayments): string | null {
   if (payments.state !== "ok") return null;
-  const i = [...payments.instalments].sort((a, b) => a.seq - b.seq).find((x) => x.stageCode === stage && x.status !== "paid");
+  const i = [...payments.instalments].sort((a, b) => a.seq - b.seq).find((x) => x.stageCode === stage && x.status !== "paid" && !x.stepMoney);
   return i ? `Waits for ${ord(i.seq)} payment` : null;
 }
 

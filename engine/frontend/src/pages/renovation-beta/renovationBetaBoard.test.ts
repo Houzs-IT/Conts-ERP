@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { BetaBoard, BetaBoardProject } from "./renovationBetaBoardApi";
 import {
   add, amendDue, amendmentNeedsApproval, bookIssue, pausedDaysLeft, buildModel, conditionText, deadlineGroups, designSteps, diff, ds, filterCounts, homeCounts, inFilter, homeList, homeRow, initials, items,
-  listFor, monthCells, whoName, nextFor, progressByPerson, progressList, rangeFor, reportsOf, shiftMonth, stage, status, stepDone, type BoardModel, type DesignProject,
+  listFor, monthCells, whoName, nextFor, progressByPerson, progressList, rangeFor, reportsOf, secondPaymentText, shiftMonth, stage, status, stepDone, type BoardModel, type DesignProject,
 } from "./renovationBetaBoard";
 
 const TODAY = "2026-10-23";
@@ -461,6 +461,8 @@ describe("design rules from the 2D/3D spec", () => {
     expect(stage(model, project, "3").st).toBe("ok");
     expect(stepDone(model, project, "w3d")).toBe(true);
     expect(stepDone(model, project, "payment_2")).toBe(true);
+    expect(secondPaymentText(project)).toBe("Received");
+    expect(secondPaymentText({ ...project, secondPaymentWaitsFinance: true })).toBe("Finance to confirm");
   });
 });
 

@@ -20,6 +20,7 @@ export function SlipUploadField({
   onConfirmed,
   onCleared,
   onImageScan,
+  isStacked = false,
 }: {
   /** Renders the "*" marker on the trigger. NO CALLER SETS THIS ANY MORE and
    *  none should: a payment slip is optional on every Sales-Order path (Owner
@@ -37,6 +38,7 @@ export function SlipUploadField({
    *  scan settles — while it is pending the upload button shows a spinner in
    *  place of its icon (no extra element). PDFs are NOT passed (skipped). */
   onImageScan?: (file: File) => Promise<void>;
+  isStacked?: boolean;
 }) {
   const [phase, setPhase] = useState<Phase>('idle');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -106,7 +108,7 @@ export function SlipUploadField({
     borderRadius: 6,
   };
   return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, minWidth: 0, position: 'relative' }}>
+    <span style={{ display: 'inline-flex', flexDirection: isStacked && phase !== 'done' ? 'column' : 'row', alignItems: 'center', gap: 3, minWidth: 0, position: 'relative' }}>
       {/* Photo library / file browser — no capture, so mobile shows the
           picker sheet (Camera / Photo library / Files) and desktop shows
           a plain file dialog. Accepts PDF for card-terminal e-slips. */}

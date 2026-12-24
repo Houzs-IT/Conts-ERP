@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import renovationBeta from "../src/routes/renovationBeta";
 import {
   cleanBetaReminder, cleanBetaSettings, cleanDefectFixed, cleanDefectRedo, cleanDefectReport, cleanDesignApproval, cleanDesignSent,
-  defectMoveRefusal, defectState, designLabel, instalmentStatus, isIsoDay, paymentsOf,
+  defectMoveRefusal, defectState, designLabel, instalmentStatus, isIsoDay, paymentsOf, type BetaReceipt,
 } from "../src/services/renovation/beta";
 import { activityText } from "../src/services/renovation/timeline";
 import type { BillingInstalment, BillingView } from "../src/scm/lib/renovation-billing";
@@ -263,6 +263,20 @@ describe("Beta payments: instalment status", () => {
     expect(p.state === "ok" && p.receivedSen).toBe(100000);
     expect(p.state === "ok" && p.waitingSen).toBe(300000);
     expect(p.state === "ok" && p.instalments.map((i) => [i.status, i.paidSen, i.waitingSen ?? 0])).toEqual([["not_billed", 100000, 200000], ["not_billed", 0, 100000]]);
+  });
+  test("recorded money moves the step on before finance confirms it, and sen short do not hold it", () => {
+    const v: BillingView = { ...view, receivedSen: 0, instalments: [inst(1, null, 726135), inst(2, null, 2420449), inst(3, null, 1452270)] };
+    const moneyOf = (receipts: BetaReceipt[]) => {
+      const p = paymentsOf(v, { docNo: "RN-1", totalSen: 4598854, receipts });
+      return p.state === "ok" ? { receivedSen: p.receivedSen, steps: p.instalments.map((i) => i.stepMoney ?? null) } : null;
+    };
+    const first = { paidOn: "2026-12-20", amountSen: 726100, method: "Online" };
+    const second = { paidOn: "2026-12-22", amountSen: 2420449, method: "Online", confirmed: false };
+    expect(moneyOf([{ ...first, confirmed: false }])).toEqual({ receivedSen: 0, steps: ["recorded", null, null] });
+    expect(moneyOf([first])).toEqual({ receivedSen: 726100, steps: ["received", null, null] });
+    expect(moneyOf([{ ...first, confirmed: false }, second])).toEqual({ receivedSen: 0, steps: ["recorded", "recorded", null] });
+    expect(moneyOf([{ ...first, amountSen: 726035, confirmed: false }])).toEqual({ receivedSen: 0, steps: [null, null, null] });
+    expect(moneyOf([])).toEqual({ receivedSen: 0, steps: [null, null, null] });
   });
   test("money recorded on a contract fills its instalments in order", () => {
     const v: BillingView = { ...view, receivedSen: 0, instalments: [inst(1, null, 300000), inst(2, null, 300000)] };

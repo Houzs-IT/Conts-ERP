@@ -86,6 +86,7 @@ export interface DesignProject {
   /** Instalments fully received; null when finance is hidden or there is no contract. */
   paid: number | null;
   secondPaid: boolean;
+  secondPaymentWaitsFinance: boolean;
   /** The newest booking of each work of the list, by its code. */
   works: Record<string, { d: string; t: string; done: boolean }>;
   /** Sales order lines and how many still miss a required variant. */
@@ -348,6 +349,7 @@ export function toBoardProjects(board: BetaBoard, flowSteps?: ReadonlyMap<number
       payment: paymentText(p),
       paid: p.payment.state === "ok" ? p.payment.paid ?? null : null,
       secondPaid: p.secondPaymentReceived ?? (p.payment.state === "ok" && (p.payment.paid ?? 0) >= 2),
+      secondPaymentWaitsFinance: p.secondPaymentWaitingFinance ?? false,
       works: Object.fromEntries((p.works ?? []).map((w) => [w.type, { d: w.onDate, t: w.atTime?.slice(0, 5) ?? "", done: !!w.done }])),
       variants: { lines: p.variants?.lines ?? 0, missing: p.variants?.missing ?? 0, pending: p.variants?.pending ?? [] },
       outstandingSen: p.payment.state === "ok" ? p.payment.outstandingSen ?? null : null,
@@ -474,14 +476,14 @@ export function designSteps(m: Pick<BoardModel, "workTypes">): Array<readonly [S
 const SECOND_PAYMENT_SEQ = 2;
 
 export function secondPaymentText(p: DesignProject): string {
+  if (p.secondPaid) return p.secondPaymentWaitsFinance ? "Finance to confirm" : "Received";
   if (p.paid == null) return p.payment ?? "No SO yet";
-  if (p.secondPaid) return "Received";
   return `${Math.min(p.paid, SECOND_PAYMENT_SEQ)} of ${SECOND_PAYMENT_SEQ} paid`;
 }
 
 /** Whether a Design step is done (owner, 19 Nov 2026): Site measure, Carpentry measure, Site briefing and every
     booked work once their booked day has passed (a recorded measure counts too); 3D and 2D on Record approval; Second
-    payment once the second instalment is received; Variants when every sales order line has its variants. */
+    payment once the second instalment is recorded; Variants when every sales order line has its variants. */
 export function stepDone(m: BoardModel, p: DesignProject, k: StepKey): boolean {
   switch (k) {
     // Past the measure once the 3D has started, as the condition pill reads it (24 Nov 2026: pill said 3D sent, Measure stayed open).
