@@ -11,7 +11,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { authedFetch, type SaveProblem } from "../vendor/scm/lib/authed-fetch";
 import { reportInBandFailure, type InBandFailure } from "../vendor/scm/lib/mutation-error";
-import { contractLineEdits } from "./contractLineEdits";
+import { CONTRACT_DISCOUNT_CODE, contractLineEdits } from "./contractLineEdits";
 import { lineWriteFailure, lineWriteSaveMessage, type LineWriteFailure } from "../vendor/scm/lib/line-write-failures";
 import { amendmentVariants, amendmentRequestedUnitPriceSen, amendmentPriceFields } from "../vendor/scm/lib/so-amendment-line-diff";
 import { photoLabel, photoUploadFailure, photoUploadFailureMessage, unmatchedLinePhotos, type PhotoUploadFailure } from "../vendor/scm/lib/photo-upload-failures";
@@ -2074,8 +2074,10 @@ export function MobileNewSO({
           const snapOf = new Map(origItems.map((s) => [s.id, s]));
           const changesAmount = (l: (typeof allLines)[number]): boolean => {
             const snap = l.salesOrderItemId ? snapOf.get(l.salesOrderItemId) : undefined;
-            return !snap || l.changeType === "REMOVE" || (l.newItemCode ?? snap.item_code) !== snap.item_code
-              || (l.newQty ?? snap.qty) !== snap.qty || (l.newUnitPriceSen ?? snap.unit_price_sen) !== snap.unit_price_sen;
+            if (!snap) return true;
+            const comparableSen = (sen: number | null) => (snap.item_code === CONTRACT_DISCOUNT_CODE ? Math.abs(sen ?? 0) : sen);
+            return l.changeType === "REMOVE" || (l.newItemCode ?? snap.item_code) !== snap.item_code
+              || (l.newQty ?? snap.qty) !== snap.qty || comparableSen(l.newUnitPriceSen ?? snap.unit_price_sen) !== comparableSen(snap.unit_price_sen);
           };
           const saveOnly = voOrder ? allLines.filter((l) => l.changeType === "SPEC" && !changesAmount(l)) : [];
           const amLines = allLines.filter((l) => !saveOnly.includes(l));
@@ -2104,10 +2106,10 @@ export function MobileNewSO({
           // DIRECT_ONLY skips ONLY this block; the tail after it is shared.
           if (plan === "AMENDMENT" && contractOrder) {
             try {
-              const { edits, adds, discountSen } = contractLineEdits(amLines, origItems);
+              const { edits, adds, discountSen, discountRemark } = contractLineEdits(amLines, origItems);
               if (edits.length + adds.length > 0 || discountSen !== undefined) {
                 amendCreatedRes = await authedFetch(`/renovation/sales-orders/${encodeURIComponent(docNo)}/line-edits`, {
-                  method: "POST", body: JSON.stringify({ edits, adds, discountSen, title: "Changed on the sales order" }),
+                  method: "POST", body: JSON.stringify({ edits, adds, discountSen, discountRemark, title: "Changed on the sales order" }),
                 });
               }
             } catch (e) {

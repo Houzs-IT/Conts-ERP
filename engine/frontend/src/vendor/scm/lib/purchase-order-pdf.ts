@@ -77,7 +77,8 @@ import { isAttachmentKey, loadDocPdfPhotos } from './pdf-doc-photos';
 import { ROW_PHOTO_PX, loadRowSkuPhotos, rowSkuPhotoHooks } from './pdf-row-sku-photos';
 import { fetchPoItemPhotoBlob } from './sales-order-queries';
 import { renoCategoryLabel, renoDetailRows, renoLineProjectNote, renoSeveralProjects, type RenoDocInfo } from './renovation-doc-print';
-import { deliverToAddress } from './warehouse-print';
+import { deliverToAddress } from './warehouse-print';
+
 import { stampWatermark } from '../../../lib/renovation/doc-watermark';
 
 type PoHeader = {
@@ -160,6 +161,8 @@ type PoItem = {
   supplier_delivery_date_3?: string | null;
   supplier_delivery_date_4?: string | null;
   notes?:         string | null;
+  /** The designer's buying note, read from the SO line this PO line buys (mig 0531). */
+  buying_note?:   string | null;
   /** Supplier-facing dual-code layout — variants drive the Specs segment
       (fabric shows the SUPPLIER's colour code with ours alongside, plus
       divan/leg/seat heights and D1-style specials via buildVariantSummary). */
@@ -547,6 +550,7 @@ async function renderPurchaseOrderInto(
       `${it.description ?? it.material_name}${keysOf(it).length > 0 ? PHOTO_MARKER : ''}`,
       specs || null,
       (it.notes ?? '').trim() ? `Remark: ${(it.notes ?? '').trim()}` : null,
+      (it.buying_note ?? '').trim() ? `Buying note: ${(it.buying_note ?? '').trim()}` : null,
       /* No per-line "Delivery:" (owner, 24 Nov 2026): the header Delivery Date is the one the supplier works to. */
       /* No "Room:" on the supplier's PO (owner, 24 Nov 2026); the category stays. */
       (opts?.renovation?.ready && it.id ? renoCategoryLabel(opts.renovation.lines[it.id]) : '') || null,

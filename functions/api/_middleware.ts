@@ -4,6 +4,7 @@ import { doorFor, doorRefusal } from '../_lib/door';
 import { accessFor, refusalFor } from '../_lib/access';
 import { flushWhenQuiet, FLUSH_DELAY_MS, FLUSH_BUDGET_MS } from '../_lib/channexQueue';
 import { closePastStaysSometimes } from '../_lib/autoCheckout';
+import { mayChangeOwnerBills, recordBillsWhenQuiet } from '../_lib/ownerLedger';
 import { twoStepSetupDue } from '../_lib/signIn';
 import { overLimit } from '../_lib/textLimits';
 import { once } from '../_lib/idempotency';
@@ -56,7 +57,7 @@ const OWNER_ALLOWED: [string, RegExp][] = [
  *                connections and imports, receipts and claims (the engine), IT support and meeting rooms (the IT Hub), system health,
  *                and user accounts and permissions. */
 const DEMO_LIVE = /^\/api\/(auth|account|owner|table-layouts|ai-connector)(\/|$)|^\/api\/demo$|^\/api\/(reservations|units|payouts|operations\/service-prices)\/export$/;
-const DEMO_REFUSED = /^\/api\/(statements\/(finalise|send|unlock-final)|payouts|integrations|import|claims|supply-chain|it-support|meetings|public\/meetings|system|users|accounting|units\/[^/]+\/channex-setup)(\/|$)/;
+const DEMO_REFUSED = /^\/api\/(statements\/(finalise|send|unlock-final|owner-ledger)|payouts|integrations|import|claims|supply-chain|it-support|meetings|public\/meetings|system|users|accounting|units\/[^/]+\/channex-setup)(\/|$)/;
 
 /** Renovation staff (migration 0316): their own sign-in, account and notices, and their own clock, leave, pay and receipts. */
 const RENOVATION_ALLOWED: [string, RegExp][] = [
@@ -306,6 +307,8 @@ const handle: PagesFunction<Env> = async ({ request: asked, env, next, waitUntil
     // once this request's has closed.
     waitUntil(new Promise(r => setTimeout(r, FLUSH_DELAY_MS))
       .then(() => afterResponse(waitUntil, () => flushWhenQuiet(env, Date.now() + FLUSH_BUDGET_MS))));
+    // A bill an owner paid for us is owed from the day it is entered, and may have come, changed or gone with this write.
+    if (!demoRun && mayChangeOwnerBills(path)) void afterResponse(waitUntil, () => recordBillsWhenQuiet(env, session));
   }
   // Slide the idle deadline forward on every authenticated call, capped at the
   // absolute limit from first login (see signSession). Skipped when the endpoint

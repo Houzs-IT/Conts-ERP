@@ -26,7 +26,7 @@ export function copiedHeader(h: DocHeader, brandId: number | null): DocHeader {
     brandId,
     attention: '', customerName: '', customerPhone: '', customerEmail: '',
     building: '', unitNo: '', siteAddress: '', propertyType: '', layoutLabel: '',
-    bedrooms: null, bathrooms: null, builtUpSqft: null, landAreaSqft: null, landSize: '',
+    bedrooms: null, bedroomsText: '', bathrooms: null, builtUpSqft: null, landAreaSqft: null, landSize: '',
     state: '', city: '', postcode: '',
     docDate: todayIso(), lastAmended: null, validUntil: null,
   };

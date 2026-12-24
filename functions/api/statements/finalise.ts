@@ -1,15 +1,17 @@
-import { type Env, all, one, json, fail, nowIso, transaction } from '../../_lib/db';
+import { type Env, afterResponse, all, one, json, fail, nowIso, transaction } from '../../_lib/db';
 import { auditMany } from '../../_lib/history';
 import { requireSession } from '../../_lib/auth';
 import { can } from '../../_lib/access';
 import { finalReadiness, LATE_INCOME_LOCK } from '../../_lib/ownerLocks';
+import { recordAfterFinal } from '../../_lib/ownerLedger';
 import { LOCK_FROM, STAGES, finalWaiting, waitingText, type FinalUnit } from '../../_lib/stageLocks';
 
 /** POST /api/statements/finalise { statementIds } — provisional → finalised. From then on the figures are frozen, owners can see them, and they can be sent.
  *  Anything not provisional is named in `failed` and left alone. Make final is a power given one by one (makeFinal), and
  *  from October 2026 an owner's statement is made final only once every step that lists one of the owner's units is
- *  locked (owner statement close part 3, spec goal 7), from a draft made after those locks and after any Unlock final. */
-export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
+ *  locked (owner statement close part 3, spec goal 7), from a draft made after those locks and after any Unlock final.
+ *  From November 2026 what the month owes owners then goes into the books, once the answer has gone (ownerLedger.ts). */
+export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUntil }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (!can(session, 'makeFinal', 'edit')) return fail('FORBIDDEN', 'Your access does not include Make final.', 403);
@@ -107,5 +109,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     : contractChanged.has(id) ? 'The contract changed after this draft was made. Generate the statement again, then mark it final.'
     : waiting.get(id) ?? (staleDraft.has(id) ? 'A step was locked, or the statement unlocked, after this draft was made. Generate the statement again, then mark it final.'
     : rows.find(r => r.id === id) ? 'Only a draft statement can be marked final.' : 'That statement no longer exists.') }));
+  if (done.length) void afterResponse(waitUntil, () => recordAfterFinal(env, session, rows.filter(r => done.includes(r.id)).map(r => r.period_start.slice(0, 7)), now));
   return json({ finalised: done.length, failed });
 };

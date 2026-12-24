@@ -3,7 +3,7 @@
        and an answer that is not whole is refused, never shown in part;
      · the units' contract types can be asked alone, twelve months at a time;
      · the engine adds what the columns' cleans cost inside the company, which additional deductions are Maintenance's
-       repairs, the technicians' jobs, and the payments owners paid back;
+       repairs, the technicians' jobs, the payments owners paid back, and what the ledger has of those already;
      · it is read with the statements' key. */
 import { Hono } from 'hono';
 import { afterEach, describe, expect, test, vi } from 'vitest';
@@ -95,7 +95,11 @@ describe('the month, with what only the engine has', () => {
     ],
     acc_sub_departments: [], accounts: [{ company_id: 1, account_code: '601-0001', account_name: 'UPKEEP', account_type: 'EXPENSE', section: null }],
     ledger_owner_charges: [{ line_id: 'l-1', unit_id: 'u-ps', adjustment_id: 'a-1' }], payment_request_recoveries: [], staff_receipt_recoveries: [],
-    v_gl_entries: [{ line_id: 'l-1', company_id: 1, account_code: '601-0001', debit_sen: 16_000, credit_sen: 0, department: 'rental', sub_department_id: null }],
+    v_gl_entries: [
+      { line_id: 'l-1', company_id: 1, account_code: '601-0001', debit_sen: 16_000, credit_sen: 0, department: 'rental', sub_department_id: null },
+      // The month's own entry for what owners are owed took 90.00 off already.
+      { line_id: 'l-2', company_id: 1, source_type: 'OWO', entry_date: '2026-11-30', posted: true, reversed: false, reversed_by_je: null, account_code: '601-0001', account_name: 'UPKEEP', account_type: 'EXPENSE', debit_sen: 0, credit_sen: 9_000, department: 'rental', sub_department_id: null },
+    ],
   };
   const app = (perms: string[], missing: Record<string, string[]> = {}, email: string | null = 'a@b.c') => {
     const sb = publicTablesOnly(fakeSb(TABLES, missing), ['conts_cleaning_jobs', 'conts_maintenance_charges']);
@@ -121,6 +125,7 @@ describe('the month, with what only the engine has', () => {
       cleaning: { internalSen: 16_000, cleans: 2, noCost: 1 },
       repairsSen: 30_000, jobsSen: 4_000,
       paidBack: [{ code: '601-0001', name: 'UPKEEP', amountSen: 16_000 }], o2Left: { chargesSen: 700, creditsSen: 900 },
+      booked: [{ code: '601-0001', name: 'UPKEEP', amountSen: 9_000 }],
     });
   });
 

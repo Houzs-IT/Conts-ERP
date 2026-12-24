@@ -115,6 +115,15 @@ const paidAdj = paidId ? await db(`SELECT amount, kind, state, owner_id FROM own
 check('owner paid by hand: recorded with the tick, an open O2 credit of the whole bill on the owner, nothing to pay',
   r.status === 201 && paidRow?.owner_paid === true && paidAdj.length === 1 && paidAdj[0].amount === 4321 && paidAdj[0].kind === 'credit' && paidAdj[0].state === 'open' && paidAdj[0].owner_id === a.owner_id && (r.json?.toPay ?? []).length === 0,
   JSON.stringify({ r: r.json, paidRow, paidAdj }));
+// Taken out in the unit's Costs, its credit goes with it: left behind, the same bill entered again was given back twice (23 Dec 2026).
+r = await call('POST', '/api/expenses', { unitId: a.id, category: 'water', amount: 2870, incurredOn: '2029-06-29', chargeTo: 'the_conts', ownerPaid: true, description: 'Utility check' });
+const outId = r.json?.id;
+const [outLine] = await db(`UPDATE owner_adjustments SET state = 'settled' WHERE expense_id = $1 RETURNING id`, outId);
+r = await call('DELETE', `/api/expenses/${outId}`);
+check('an owner-paid bill whose O2 is settled stays', r.status === 409 && (await db(`SELECT 1 FROM expenses WHERE id = $1`, outId)).length === 1, r.text.slice(0, 200));
+await db(`UPDATE owner_adjustments SET state = 'open' WHERE id = $1`, outLine?.id);
+r = await call('DELETE', `/api/expenses/${outId}`);
+check('an owner-paid bill taken out takes its O2 credit with it', r.status === 200 && !!outLine && (await db(`SELECT 1 FROM owner_adjustments WHERE id = $1`, outLine.id)).length === 0, r.text.slice(0, 200));
 r = await call('POST', '/api/expenses', { unitId: a.id, category: 'internet', amount: 9900, incurredOn: '2029-06-30', chargeTo: 'the_conts', description: 'Utility check' });
 check('a bill the company pays comes back to be sent for payment, under its kind when no account names a provider',
   r.status === 201 && r.json?.toPay?.length === 1 && r.json.toPay[0].provider === 'Internet' && r.json.toPay[0].expenseIds?.[0] === r.json.id && r.json.toPay[0].amountSen === 9900, r.text.slice(0, 300));

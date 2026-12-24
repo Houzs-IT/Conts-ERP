@@ -14,8 +14,11 @@ vi.mock("../src/db/pg", async (original) => ({
   },
 }));
 
+import { humanizeError } from "../src/index";
 import renovationProject from "../src/routes/renovationProject";
+import { runScmPgCommand } from "../src/scm/lib/pg-supabase-transaction";
 import { handle } from "../src/scm/routes/renovation";
+import { signOrderNow } from "../src/scm/routes/renovation-new-order";
 
 const ENV = { DATABASE_URL: "postgres://test" };
 /** What the two clients look for before they send a save again by themselves (api/client.ts, authed-fetch.ts). */
@@ -59,6 +62,57 @@ describe("renovation order routes", () => {
   it("does not call a save busy once its transaction has run", async () => {
     db.refusals = 0;
     expect(await ask(app, "/lost", ENV, "POST")).toMatchObject({ status: 500, body: { error: "renovation_failed" } });
+  });
+});
+
+describe("a connection lost part-way through any other route", () => {
+  const LOST = new Error("write CONNECTION_CLOSED");
+
+  it("tells a save to check first, in words no screen sends again by itself", () => {
+    for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+      const answer = humanizeError(LOST, method);
+      expect(answer.status).toBe(503);
+      expect(answer.message).toMatch(/may not have gone through/);
+      expect(answer.message).not.toMatch(SENT_AGAIN);
+    }
+  });
+
+  it("still has a read asked again", () => {
+    expect(humanizeError(LOST, "GET")).toMatchObject({ status: 503, message: expect.stringMatching(SENT_AGAIN) });
+  });
+});
+
+describe("order commands", () => {
+  const app = new Hono();
+  app.post("/approve", (c) => runScmPgCommand(c, async () => c.json({ ok: true })));
+  app.post("/lost", (c) => runScmPgCommand(c, async () => { throw new Error("write CONNECTION_CLOSED"); }));
+
+  it("answers busy when no connection comes free, in words no screen sends again by itself", async () => {
+    db.refusals = 99;
+    const answer = await ask(app, "/approve", ENV, "POST");
+    expect(answer).toMatchObject({ status: 503, body: { error: "database_busy" } });
+    expect(answer.body.message).not.toMatch(SENT_AGAIN);
+  });
+
+  it("does not call a command busy once its transaction has run", async () => {
+    db.refusals = 0;
+    expect(await ask(app, "/lost", ENV, "POST")).toMatchObject({ status: 500, body: { error: "command_failed" } });
+  });
+});
+
+describe("signing an order after its payment terms are saved", () => {
+  it("keeps the save's own answer when the order cannot be read", async () => {
+    const app = new Hono();
+    app.use("*", async (c, next) => { c.set("user" as never, { id: "staff-1" } as never); c.set("companyId" as never, 1 as never); await next(); });
+    app.put("/terms", handle(null, async (c, { tx }) => {
+      const saved = await tx(async () => ({ instalments: 1 }));
+      db.refusals = 99;
+      return c.json({ ...saved, contract: await signOrderNow(c, "SO-1") });
+    }) as never);
+    const renovationInstall = { prepare: () => ({ bind: () => ({ first: async () => ({ value: "renovation" }) }) }) };
+    db.refusals = 0;
+    expect(await ask(app, "/terms", { ...ENV, DB: renovationInstall }, "PUT")).toEqual({ status: 200, body: { instalments: 1, contract: null } });
+    expect(db.refusals).toBeLessThan(99);
   });
 });
 

@@ -237,10 +237,12 @@ export async function renderPrintBundle(target: PrintTarget, bundle: Bundle, act
   switch (target.doc) {
     case "so": {
       const { generateSalesOrderPdf } = await import("../vendor/scm/lib/sales-order-pdf");
+      const { soPromoLines } = await import("./renovation/api");
       type A = Parameters<typeof generateSalesOrderPdf>;
       return generateSalesOrderPdf(
         header as unknown as A[0], items as unknown as A[1],
         (bundle.payments ?? []) as unknown as A[2], action, (bundle.pwpCodes ?? []) as unknown as A[4],
+        { promoLines: await soPromoLines(header) },
       );
     }
     case "do": {

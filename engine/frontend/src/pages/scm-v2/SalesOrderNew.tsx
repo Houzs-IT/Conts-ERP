@@ -141,6 +141,9 @@ import {
 } from '../../lib/renovation/api';
 import { useStartingTerms } from '../../lib/renovation/paymentTerms';
 import { contractNotice, type ContractOutcome } from '../../conts/newContract';
+import { parseBedrooms } from '../../vendor/shared/renovation-property';
+import { IrQuoteNotice } from '../../conts/IrQuoteNotice';
+import { blockWith, irQuoteApi, keepQuotedPrice, seedFromIrQuote, unmatchedProblems } from '../../conts/irQuote';
 import { headerFromParty } from '../renovation/QuotationCustomerCard';
 import { QuotationCards, QuotationNotices } from './renovationQuotationChrome';
 import { blockFromQuote, discountLinesToHeader, grossSen, marksAfterRoomChange, newPageFor, packageIntoForm, partyFromBlock, sectionsFromForm, seedQuoteForm, soFieldsFromBlock, withoutPackageRows, type QuoteSources } from './renovationQuotationForm';
@@ -201,6 +204,10 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
   const [searchParams] = useSearchParams();
   const copyFromDocNo = searchParams.get('copyFrom');
   const copySource = useMfgSalesOrderDetail(copyFromDocNo);
+  /* Conts: ?irQuote=<id> fills this form from a quotation the IR CRM sent over (conts/irQuote.ts). */
+  const irQuoteId = asQuotation ? null : searchParams.get('irQuote');
+  const irQuote = useTanstackQuery({ queryKey: ['ir-quote', irQuoteId], queryFn: () => irQuoteApi.get(irQuoteId!), enabled: Boolean(irQuoteId), staleTime: Infinity, retry: false });
+  const [irUnmatched, setIrUnmatched] = useState<Record<string, string>>({});
   const create   = useCreateMfgSalesOrder();
   /* One key per sales order CONTENT (lib/idempotency.ts createContentBoundKey): the same form re-pressed after a stall
      replays the first answer instead of raising a second document; a save the server refused releases the key, so
@@ -1621,6 +1628,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
   /* The ONE genuinely client-only blocker: a NO-MATCH scanned line (Task #73)
      seeds an empty SKU picker the backend cannot see (it holds scan metadata,
      not a rule). Merged into the same list so the operator still sees it. */
+  const irQuoteExtras = useMemo<SaveProblem[]>(() => unmatchedProblems(lines, irUnmatched), [lines, irUnmatched]);
   const scannedExtras = useMemo<SaveProblem[]>(() => {
     const unpicked = lines.filter((l) => !l.itemCode.trim() && (scanLineMeta[l.rid]?.rawText ?? '').trim() !== '');
     return unpicked.length > 0
@@ -1650,8 +1658,8 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
       : [];
   }, [paymentDrafts, can]);
   const blockingProblems = useMemo(
-    () => [...backendLiveProblems, ...scannedExtras, ...slipDateExtras],
-    [backendLiveProblems, scannedExtras, slipDateExtras],
+    () => [...backendLiveProblems, ...scannedExtras, ...slipDateExtras, ...irQuoteExtras],
+    [backendLiveProblems, scannedExtras, slipDateExtras, irQuoteExtras],
   );
   const openBlockingList = () => {
     void notify({ title: saveProblemsTitle(blockingProblems.length), body: <SaveProblemsList problems={blockingProblems} />, tone: 'error' });
@@ -1697,12 +1705,13 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
       const discounted = formSections ? discountLinesToHeader(formSections, { docDiscountSen: 0, docDiscountLabel: '' }) : null;
       const sections = discounted?.sections;
       const num = (t: string) => (t.trim() === '' || Number.isNaN(Number(t.replace(/,/g, ''))) ? null : Number(t.replace(/,/g, '')));
+      const bedrooms = parseBedrooms(renoInfo.bedrooms);
       const r = await renoSend<{ id: string }>('/quotations', 'POST', {
         projectId: renoInfo.projectId, brandId: quoteBrandId, templateId: quoteTemplateId || null,
         header: {
           customerName: debtorName, customerPhone: phone, customerEmail: email, building: renoInfo.building, unitNo: renoInfo.unitNo,
           siteAddress: [address1, address2].filter(Boolean).join('\n'), propertyType: renoInfo.propertyType, layoutLabel: renoInfo.layoutLabel,
-          bedrooms: num(renoInfo.bedrooms), bathrooms: num(renoInfo.bathrooms), builtUpSqft: num(renoInfo.builtUpSqft),
+          bedrooms: Number.isNaN(bedrooms.count) ? null : bedrooms.count, bedroomsText: bedrooms.text, bathrooms: num(renoInfo.bathrooms), builtUpSqft: num(renoInfo.builtUpSqft),
           landAreaSqft: num(renoInfo.landAreaSqft), landSize: renoInfo.landSize, ...soFieldsFromBlock(blockRef.current),
           ...(discounted && discounted.docDiscountSen > 0 ? { docDiscountSen: discounted.docDiscountSen, docDiscountLabel: discounted.docDiscountLabel } : {}),
         },
@@ -1776,7 +1785,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
       // failure must not block the operator, and the create call below is the
       // authoritative gate that surfaces any real refusal.
     }
-    const problems = [...serverProblems, ...scannedExtras, ...slipDateExtras];
+    const problems = [...serverProblems, ...scannedExtras, ...slipDateExtras, ...irQuoteExtras];
     if (problems.length > 0) {
       void notify({ title: saveProblemsTitle(problems.length), body: <SaveProblemsList problems={problems} />, tone: 'error' });
       return false;
@@ -1947,6 +1956,10 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
           if (res.renovationInfoSaved === false) {
             left.push({ title: `Sales order ${res.docNo} is saved`, body: 'Its order information did not save. Open the order, press Edit and save the Order information again.', tone: 'error' });
           }
+          if (irQuoteId) {
+            try { await irQuoteApi.ordered(irQuoteId, res.docNo); }
+            catch { left.push({ title: `Sales order ${res.docNo} is saved`, body: 'The IR CRM quotation could not be marked as converted. Do not convert it again.', tone: 'error' }); }
+          }
           const contractSays = contractNotice(res.docNo, res.contract);
           if (contractSays) left.push(contractSays);
           /* THE ACCOUNTS MAY HAVE REFUSED IT, and until 2026-08-19 only a queue
@@ -2046,7 +2059,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
     lines: lines.map(({ pendingPhotoFiles: _f, photoUrls: _p, ...l }) => l),
   };
   const soDraft = useFormDraft('so-new', 'new', soDraftValue, {
-    enabled: !asQuotation && !copyFromDocNo && !fromScan && !createdDocNo && !renoPending,
+    enabled: !asQuotation && !copyFromDocNo && !fromScan && !irQuoteId && !createdDocNo && !renoPending,
     meaningful: debtorName.trim() !== '' || phone.trim() !== '' || lines.some((l) => l.itemCode.trim() !== ''),
     keys: idemKeys,
   });
@@ -2112,6 +2125,19 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
     if (!p) { setRenoInfo((v) => ({ ...v, projectId: null })); return; }
     applyBlock(mergeProjectIntoSo(blockRef.current, p));
   }, [applyBlock]);
+  /* Opened from an IR CRM quotation (?irQuote=): filled once, so nothing typed afterwards is overwritten. */
+  const irSeeded = useRef(false);
+  useEffect(() => {
+    if (!irQuote.data || irSeeded.current || renoListsQ.isLoading) return;
+    irSeeded.current = true;
+    const seed = seedFromIrQuote(irQuote.data.quote, newLine, (renoListsQ.data?.propertyTypes ?? []).map((t) => t.label));
+    applyBlock(blockWith(blockRef.current, seed.block));
+    setLines(seed.lines);
+    setRenoRooms(seed.rooms);
+    setRenoLineRoom(seed.lineRoom);
+    setIrUnmatched(seed.unmatched);
+    setNote(seed.note);
+  }, [irQuote.data, renoListsQ.isLoading, renoListsQ.data, applyBlock]);
   /* Opened from a project (?projectId=): everything prefilled from it. */
   const renoProjectParam = searchParams.get('projectId');
   useEffect(() => {
@@ -2169,7 +2195,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
                   actions={reno ? move : undefined}
                   index={idx}
                   draft={line}
-                  onChange={(patch) => updateLine(line.rid, patch)}
+                  onChange={(patch) => updateLine(line.rid, keepQuotedPrice(line, patch, irUnmatched))}
                   onRemove={() => dropLine(line.rid)}
                   canRemove={lines.length > 1}
                   inheritVariantsByCategory={inheritVariantsByCategory}
@@ -2184,7 +2210,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
                      empty SKU picker; pass the slip rawText as the picker's
                      placeholder hint so the operator can pick a real SKU
                      (never free-text). Only while the line is still unpicked. */
-                  searchHint={!line.itemCode && meta?.rawText ? meta.rawText : undefined}
+                  searchHint={!line.itemCode ? irUnmatched[line.rid] ?? (meta?.rawText || undefined) : undefined}
                 />
               </div>
             );
@@ -2706,6 +2732,10 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
       <div className="space-y-3">
       {quoteView && <QuotationNotices view={quoteView} editable={quoteEditable} />}
       <FormDraftBar draft={soDraft} onRestore={restoreSoDraft} />
+      {irQuoteId && !createdDocNo && (
+        <IrQuoteNotice answer={irQuote.data} failed={irQuote.error ? refusalOf(irQuote.error).message : null} onRetry={() => { void irQuote.refetch(); }}
+          left={lines.filter((l) => !l.itemCode.trim() && irUnmatched[l.rid]).length} />
+      )}
       {quoteDraft.offered && <RenovationDraftBanner savedAt={quoteDraft.offered.ts} stale={quoteDraft.stale} onRestore={restoreQuoteDraft} onDiscard={() => quoteDraft.answer(false)} />}
       {createdDocNo && (
         <div role="status" className="rounded-lg border border-warning-text/30 bg-warning-bg px-3 py-2 text-sm text-warning-text">

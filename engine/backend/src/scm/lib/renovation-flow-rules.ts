@@ -18,6 +18,7 @@
 //                            brand of the lines it carries, not from leftovers on the SO header.
 
 import { pgrestIn } from './pgrest-in-list';
+import { categoryGroupOf } from '../shared/renovation-catalog';
 
 export const SOFA_MIX_RULE_ON = false as boolean;
 export const ADDRESS_FIT_ON_SAVE = false as boolean;
@@ -33,6 +34,21 @@ export function variantCategoryOf(category: string | null, subCategory: string |
   if (String(category ?? '').toUpperCase() === 'FURNITURE' && (sub === 'SOFA' || sub === 'BEDFRAME')) return sub;
   if (String(category ?? '').toUpperCase() === 'SOFT' && sub === 'CURTAIN_BLINDS') return 'CURTAIN';
   return category;
+}
+
+const NOTE_WORKS: ReadonlySet<string> = new Set(['PAINTING', 'TEXTURED_PAINTING', 'PARTITION']);
+
+/** Lines the designer confirms with a buying note before purchasing buys them (YH, 23 Dec 2026): painting, partition,
+ *  lighting, and furniture that comes with a colour option (the sofa and bedframe fabric). A line without the note
+ *  only warns; nothing is blocked. */
+export function needsBuyingNote(category: string | null, subCategory: string | null): boolean {
+  const group = categoryGroupOf(category);
+  const sub = String(subCategory ?? '').toUpperCase();
+  if (group === 'LIGHTING') return true;
+  if (group === 'WORKS') return NOTE_WORKS.has(sub);
+  /* A SKU still stored under the old SOFA or BEDFRAME category counts too. */
+  const model = String(variantCategoryOf(category, subCategory) ?? '').toUpperCase();
+  return model === 'SOFA' || model === 'BEDFRAME';
 }
 
 /** The supplier code that marks client-supplied goods (supplier CUSTOMER, renovation-po-split.ts). */

@@ -53,7 +53,7 @@ import { useConfirmRenovationDraft } from '../../conts/useConfirmRenovationDraft
 import { SoInstalments, SoInstalmentsEdit, instalmentRows, nextInstalmentSen, paymentSlots, useSoInstalments } from './renovationSoInstalments';
 import { ContractProjectCard } from '../renovation/ContractProjectCard';
 import { ContractQuickLinks, ContractSections, InstalmentBillDialog } from '../renovation/RenovationSalesOrder';
-import { useBrands, useContract } from '../../lib/renovation/api';
+import { soPromoLines, useBrands, useContract } from '../../lib/renovation/api';
 import { SaveAsPackageDialog } from '../renovation/renovationPackagePick';
 import { TurnOrderButton } from '../../conts/TurnOrderIntoContract';
 import { SPEC_LOCKED_NOTE } from '../renovation-beta/renovationBetaLines';
@@ -134,6 +134,7 @@ import { RenovationDocTrail } from './RenovationDocTrail';
 import { useConfirm } from '../../vendor/scm/components/ConfirmDialog';
 import { usePrompt } from '../../vendor/scm/components/PromptDialog';
 import { useNotify } from '../../vendor/scm/components/NotifyDialog';
+import { BuyingNoteBox } from './BuyingNoteBox';
 import { StatusPill } from '../../vendor/scm/components/StatusPill';
 import { AMENDMENT_APPROVER_LABEL, soAmendmentApprover } from '../../vendor/scm/lib/amendment-approver';
 import {
@@ -481,6 +482,8 @@ type SoItem = {
   measure_uom?: string | null;
   measure_rate_sen?: number | null;
   sku_uom?: string | null;
+  /* The designer's buying note (mig 0531), and whether this line's category asks for one. */
+  buying_note?: string | null; needs_buying_note?: boolean;
   qty: number;
   unit_price_sen: number;
   discount_sen: number;
@@ -1497,7 +1500,7 @@ export const SalesOrderDetail = () => {
       setSaveError(e instanceof Error ? e.message : String(e));
       return;
     }
-    const { discountSen } = discount;
+    const { discountSen, discountRemark } = discount;
     const contractWorkSen = items
       .filter((line) => line.item_code !== CONTRACT_DISCOUNT_CODE && !line.cancelled)
       .reduce((sumSen, line) => sumSen + line.total_sen + line.discount_sen, 0);
@@ -1544,7 +1547,7 @@ export const SalesOrderDetail = () => {
       }
       const vo = edits.length || adds.length || discountSen !== undefined
         ? await authedFetch<{ voNo: string; flags: number }>(`/renovation/sales-orders/${encodeURIComponent(header.doc_no)}/line-edits`, {
-          method: 'POST', body: JSON.stringify({ edits, adds, discountSen, title: 'Changed on the sales order' }),
+          method: 'POST', body: JSON.stringify({ edits, adds, discountSen, discountRemark, title: 'Changed on the sales order' }),
         })
         : null;
       /* The rooms, last, after the VO has added or removed its lines. */
@@ -2353,7 +2356,7 @@ export const SalesOrderDetail = () => {
     const pdfBrand = pickedSoBrand(brandsQ.data?.brands, header.branding);
     /* Loaded here, not at the top: the PDF library has no business on a page that may never print. */
     return import('../../vendor/scm/lib/sales-order-pdf')
-      .then(({ generateSalesOrderPdf }) => generateSalesOrderPdf(header, lineRows, payments, action, pwpCodes, { ...printLayoutState.pdfOpts, contract: pdfContract, brand: pdfBrand }))
+      .then(async ({ generateSalesOrderPdf }) => generateSalesOrderPdf(header, lineRows, payments, action, pwpCodes, { ...printLayoutState.pdfOpts, contract: pdfContract, brand: pdfBrand, promoLines: contract?.header.promoLines ?? await soPromoLines(header) }))
       .catch((e) => {
         // eslint-disable-next-line no-console
         console.error('PDF generation failed:', e);
@@ -2432,6 +2435,9 @@ export const SalesOrderDetail = () => {
                        an untouched sofa line dirty, so a header-only save rewrote its options and logged it (F2). */
                     variantsRequired={requireVariants} seedSofaLegDefault={false}
                   />
+                  {(it.needs_buying_note || it.buying_note) && (
+                    <BuyingNoteBox docNo={header.doc_no} itemId={it.id} note={it.buying_note ?? ''} needed={!!it.needs_buying_note} onSaved={() => void detail.refetch()} />
+                  )}
                 </div>
               );
   };

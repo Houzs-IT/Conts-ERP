@@ -1,0 +1,50 @@
+# Apply migrations-pg/*.sql to STAGING (scripts/migrate-pg.mjs), run by hand from the Actions tab.
+# The engine staging deploy (deploy-engine-staging.yml) stops while staging has migrations pending; this is
+# how to clear that without a staging connection string on a laptop. Uses the same STAGING_DB_URL secret.
+# "dry-run" prints the target and what is pending; "apply" runs only when the secret names the staging project,
+# and can be limited to some files with "only" (e.g. 0129 or 0129,0130).
+# Already-applied files are checksummed and skipped; a changed applied file stops the run.
+name: Apply migrations to staging
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: dry-run or apply
+        required: true
+        default: dry-run
+        type: choice
+        options: [dry-run, apply]
+      only:
+        description: optional, comma-separated migration numbers to apply (others stay pending)
+        required: false
+        default: ''
+permissions:
+  contents: read
+concurrency: migrate-staging
+jobs:
+  migrate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund
+      - name: Migrate
+        env:
+          DATABASE_URL: ${{ secrets.STAGING_DB_URL }}
+          MODE: ${{ inputs.mode }}
+          ONLY: ${{ inputs.only }}
+        run: |
+          [ -n "$DATABASE_URL" ] || { echo "::error::STAGING_DB_URL secret is not set"; exit 1; }
+          # Staging project ref (scripts/dev.mjs PROJECTS). Never the production one.
+          case "$DATABASE_URL" in *cweomoenhsjvsxfsmiiw*) echo "::error::STAGING_DB_URL names the production project"; exit 1;; esac
+          case "$DATABASE_URL" in *ecgyrmblqfxvbfjlqkdq*) ;; *) echo "::error::STAGING_DB_URL is not the staging project"; exit 1;; esac
+          args=""
+          [ -n "$ONLY" ] && args="--only=$ONLY"
+          if [ "$MODE" = "apply" ]; then
+            node scripts/migrate-pg.mjs $args
+          else
+            node scripts/migrate-pg.mjs --dry-run $args
+          fi

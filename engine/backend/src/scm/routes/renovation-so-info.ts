@@ -35,10 +35,13 @@ import {
   writeSoToProject,
   type SoShared,
 } from '../../services/renovation/customerProperty';
-import { cleanRoomName, cleanRoomSections, readPropertyInput, renoSoRequiredProblems, type PropertyProblem } from '../shared/renovation-property';
+import { bedroomsAsTyped, cleanRoomName, cleanRoomSections, readPropertyInput, renoSoRequiredProblems, type PropertyProblem } from '../shared/renovation-property';
 import { canonicalizeVariants } from '../shared/so-variant-rule';
 import { buildVariantSummary } from '../shared/variant-summary';
 import { variantCategoryOf } from '../lib/renovation-flow-rules';
+import { calendarMePersonIds } from '../../services/renovation/calendarItems';
+import { isFinanceViewer } from '../../services/pmsAccess';
+import type { AuthUser } from '../../services/auth';
 import { checkAllowedOptions, loadProductAndModel, variantCheckUnavailableResponse } from '../lib/allowed-options-check';
 import { SPEC_LOCKED_ERROR, specLockedMessage } from '../lib/renovation-spec-lock';
 import { createStepTimer, serverTimingHeader } from '../lib/step-timer';
@@ -216,7 +219,7 @@ renovationSoInfo.get('/so/:docNo', async (c: C) => {
   if (!avail.ok) return c.json(avail.body, avail.status);
   const r = await db.prepare(
     `SELECT project_id::int AS project_id, so_kind, branding, (SELECT k.brand_id::int FROM scm.reno_so_contracts k WHERE k.so_doc_no = doc_no) AS contract_brand_id, debtor_name, phone, email, address1, address2, building, unit_no, property_type, layout_label,
-            bedrooms, bathrooms, built_up_sqft::float8 AS built_up_sqft, land_area_sqft::float8 AS land_area_sqft, land_size
+            bedrooms, (to_jsonb(mfg_sales_orders) ->> 'bedrooms_text') AS bedrooms_text, bathrooms, built_up_sqft::float8 AS built_up_sqft, land_area_sqft::float8 AS land_area_sqft, land_size
        FROM scm.mfg_sales_orders WHERE doc_no = ?${activeCompanySql(c)}`,
   ).bind(c.req.param('docNo') ?? '').first<Record<string, unknown>>();
   routeTimer.lap('so-row');
@@ -240,7 +243,7 @@ renovationSoInfo.get('/so/:docNo', async (c: C) => {
       /* The project is the master record: what the order lacks comes from it, so its edit form opens filled in. */
       building: t(r.building) || t(project?.building), unitNo: t(r.unit_no) || t(project?.unitNo),
       propertyType: t(r.property_type) || t(project?.propertyType), layoutLabel: t(r.layout_label) || t(project?.layoutLabel),
-      bedrooms: t(r.bedrooms) || t(project?.bedrooms), bathrooms: t(r.bathrooms) || t(project?.bathrooms),
+      bedrooms: bedroomsAsTyped(r.bedrooms == null ? null : Number(r.bedrooms), r.bedrooms_text) || t(project?.bedroomsText), bathrooms: t(r.bathrooms) || t(project?.bathrooms),
       builtUpSqft: t(r.built_up_sqft) || t(project?.builtUpSqft),
       landAreaSqft: t(r.land_area_sqft) || t(project?.landAreaSqft), landSize: t(r.land_size) || t(project?.landSize),
     },
@@ -440,6 +443,53 @@ renovationSoInfo.put('/:docNo/lines/:itemId/spec', async (c: C) => {
     flags = (flagged.results ?? []).length;
   }
   return c.json({ ok: true, changed: true, variants, summary, flags });
+});
+
+/* The designer's buying note on a line (YH, 23 Dec 2026; mig 0531): which colour, which sofa, which light. Purchasing
+   reads it where a PO is made and on the PO. The project's designer or a boss writes it, and it locks once a PO buys
+   the line, because the supplier was already told what to send. */
+renovationSoInfo.put('/:docNo/lines/:itemId/buying-note', async (c: C) => {
+  const db = dbOf(c);
+  const docNo = c.req.param('docNo') ?? '';
+  const itemId = c.req.param('itemId') ?? '';
+  const body = (await c.req.json().catch(() => null)) as { note?: unknown } | null;
+  if (typeof body?.note !== 'string') return c.json({ error: 'note_required', message: 'Send the buying note.' }, 400);
+  const note = body.note.trim();
+  if (note.length > 500) return c.json({ error: 'note_too_long', message: 'Keep the buying note within 500 characters.' }, 400);
+  const line = await db.prepare(
+    `SELECT i.item_code, i.buying_note, i.company_id::int AS company_id, o.status::text AS status,
+            pr.designer_person_id::int AS designer_id, dp.name AS designer_name
+       FROM scm.mfg_sales_order_items i
+       JOIN scm.mfg_sales_orders o ON o.doc_no = i.doc_no
+       LEFT JOIN projects pr ON pr.id = o.project_id
+       LEFT JOIN project_people dp ON dp.id = pr.designer_person_id
+      WHERE i.doc_no = ? AND i.id::text = ?${activeCompanySql(c, 'o.company_id')}`,
+  ).bind(docNo, itemId).first<{ item_code: string; buying_note: string; company_id: number; status: string; designer_id: number | null; designer_name: string | null }>();
+  if (!line) return c.json({ error: 'line_not_found', message: `That line is not on sales order ${docNo}.` }, 404);
+  const me = c.get('houzsUser');
+  const myName = String(me?.name ?? '').trim().toLowerCase();
+  const boss = isFinanceViewer({ position_name: me?.position_name ?? null, permissions_set: me?.permissions_set } as AuthUser);
+  /* A project often still points at the designer's old people row, made before their account (same person, same
+     name), so the name counts as well as the account link. */
+  const designer = line.designer_id != null && (
+    (myName !== '' && myName === String(line.designer_name ?? '').trim().toLowerCase())
+    || (await calendarMePersonIds(db, me?.id == null ? null : Number(me.id), me?.email)).includes(line.designer_id));
+  if (!boss && !designer) {
+    return c.json({ error: 'not_designer', message: `Only the project's designer${line.designer_name ? ` (${line.designer_name})` : ''} or a boss writes the buying note.` }, 403);
+  }
+  if (note === line.buying_note) return c.json({ ok: true, changed: false });
+  const po = await db.prepare(
+    `SELECT po.po_number FROM scm.purchase_order_items pi JOIN scm.purchase_orders po ON po.id = pi.purchase_order_id
+      WHERE pi.so_item_id::text = ? AND po.status::text <> 'CANCELLED' LIMIT 1`,
+  ).bind(itemId).first<{ po_number: string }>();
+  if (po) return c.json({ error: 'buying_note_locked', message: `${po.po_number} already buys this line, so its buying note is locked.` }, 409);
+  await db.prepare(`UPDATE scm.mfg_sales_order_items SET buying_note = ? WHERE id::text = ? AND doc_no = ?`).bind(note, itemId, docNo).run();
+  await db.prepare(
+    `INSERT INTO scm.mfg_so_audit_log (so_doc_no, company_id, action, actor_name_snapshot, field_changes, status_snapshot, source, note)
+     VALUES (?, ?, 'UPDATE', ?, ?::text::jsonb, ?, 'renovation', ?)`,
+  ).bind(docNo, line.company_id, String(me?.name ?? ''), JSON.stringify([{ field: 'buying_note', from: line.buying_note, to: note }]),
+    line.status, `${line.item_code}: buying note ${note || 'cleared'}`).run();
+  return c.json({ ok: true, changed: true, note });
 });
 
 /* ── Attachments on the whole order (owner, 14 Oct 2026; mig 0115 scm.mfg_sales_orders.attachments) ──

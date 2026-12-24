@@ -114,6 +114,7 @@ export interface DocHeader {
   propertyType?: string;
   layoutLabel?: string;
   bedrooms?: number | null;
+  bedroomsText?: string;
   bathrooms?: number | null;
   builtUpSqft?: number | null;
   landAreaSqft?: number | null;
@@ -195,6 +196,12 @@ export interface ContractView {
   openPoFlags: number;
   totals: DocTotals & { originalContractSen: number; revisedContractSen: number; voTotalSen: number };
   billing: BillingView;
+}
+
+export async function soPromoLines(order: unknown): Promise<DocHeader['promoLines']> {
+  const { doc_no: docNo, so_kind: soKind } = (order ?? {}) as { doc_no?: unknown; so_kind?: unknown };
+  if (soKind !== 'RENOVATION' || typeof docNo !== 'string') return [];
+  return (await renoGet<ContractView>(`/sales-orders/${encodeURIComponent(docNo)}`)).header.promoLines;
 }
 
 export type VoStatus = 'DRAFT' | 'SENT' | 'APPROVED' | 'CANCELLED';

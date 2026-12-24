@@ -42,7 +42,7 @@ const SPLIT = {
     r2r: { ...nil, income: 10_000, misc: 500, ownerBase: 8_000 },
   },
   leftOut: { own: 1, none: 0 }, cleaning: { internalSen: 7_000, cleans: 9, noCost: 0 }, repairsSen: 0, jobsSen: 0,
-  paidBack: [{ code: "600-0000", name: "ABNB - COST OF GOOD SOLD", amountSen: 5_000 }], o2Left: { chargesSen: 0, creditsSen: 0 },
+  paidBack: [{ code: "600-0000", name: "ABNB - COST OF GOOD SOLD", amountSen: 5_000 }], booked: [], o2Left: { chargesSen: 0, creditsSen: 0 },
 };
 let splitDown = false;
 // The ledger's Rental lines by contract type, for the period; typesDown makes it fail.
@@ -372,7 +372,7 @@ describe("profit and loss by department", () => {
     // (300.00) - 200.00 + 40.00 + 890.00 + 70.00 - 50.00 = 450.00.
     expect(amounts).toMatchObject({
       "Net profit after add-backs, on this page": "(300.00)", Income: "(200.00)", Utilities: "40.00", "Owners' part, with late changes": "890.00",
-      "The cleans' internal cost, which is not booked": "70.00", "Payments owners paid back (O2), off the expenses here": "(50.00)",
+      "The cleans' internal cost, which is not booked": "70.00", "Payments owners paid back (O2)": "(50.00)",
       "Rental's net profit in the ledger, as on Overall": "450.00",
     });
   });

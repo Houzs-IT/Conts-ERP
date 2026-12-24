@@ -120,6 +120,7 @@ import { pgrestIn } from '../lib/pgrest-in-list';
 import { expireMrpSnapshot } from '../lib/mrp-snapshot';
 import { withSoRefPoIds } from '../lib/so-ref-search';
 import { poPickerOffers } from '../lib/renovation-po-split';
+import { needsBuyingNote } from '../lib/renovation-flow-rules';
 import { chunkIn } from '../lib/paginate-all';
 import { resolveCreatorStaffId } from '../lib/salesScope';
 import { dbWriteFailure } from '../lib/pg-rule-error';
@@ -560,7 +561,7 @@ async function outstandingSoRows(c: PoCtx, items: unknown[] | null, mrpRun: Prom
     id: string; doc_no: string; item_code: string; description: string | null;
     item_group: string; qty: number; po_qty_picked: number; unit_price_sen: number;
     variants: unknown; line_suffix: string | null; cancelled: boolean;
-    line_delivery_date: string | null; remark: string | null;
+    line_delivery_date: string | null; remark: string | null; buying_note: string | null;
     so: {
       doc_no: string; debtor_name: string | null; branding: string | null; status: string;
       on_hold: boolean | null;
@@ -598,7 +599,16 @@ async function outstandingSoRows(c: PoCtx, items: unknown[] | null, mrpRun: Prom
     codes: skuCodes, companyId,
     select: 'item_code, is_main_supplier, supplier:suppliers(code, name)',
   });
-  const [projectsRes, bindsRes] = await Promise.all([projectsRead, bindsRead]);
+  /* Lines the designer confirms with a buying note before they are bought (mig 0531): the SKU's category decides. */
+  const skusRead = skuCodes.length === 0 ? Promise.resolve(null) : chunkIn<{ code: string; category: string | null; sub_category: string | null }, string>(
+    skuCodes,
+    (batch, from, to) => {
+      const query = supabase.from('mfg_products').select('code, category, sub_category').in('code', batch);
+      return (companyId == null ? query : query.eq('company_id', companyId)).order('code').range(from, to);
+    },
+  );
+  const [projectsRes, bindsRes, skusRes] = await Promise.all([projectsRead, bindsRead, skusRead]);
+  const noteNeededByCode = new Map((skusRes?.data ?? []).map((p) => [p.code, needsBuyingNote(p.category, p.sub_category)]));
   stepTimer?.lap('projects-suppliers');
   if (projectsRes?.error) {
     // eslint-disable-next-line no-console
@@ -699,6 +709,8 @@ async function outstandingSoRows(c: PoCtx, items: unknown[] | null, mrpRun: Prom
         salesLocation:    r.so.sales_location,
         lineDeliveryDate: r.line_delivery_date,
         remark:           r.remark,
+        buyingNote:       r.buying_note ?? '',
+        needsBuyingNote:  noteNeededByCode.get(r.item_code) ?? false,
         mainSupplierCode: mainSupplierByCode.get(r.item_code)?.code ?? null,
         mainSupplierName: mainSupplierByCode.get(r.item_code)?.name ?? null,
         soRef:            r.so.ref ?? null,
@@ -987,6 +999,7 @@ mfgPurchaseOrders.get('/:id', async (c) => {
      Best-effort: a lookup failure leaves so_doc_no null, never blocks the
      detail response. */
   const soDocByItem = new Map<string, string>();
+  const buyingNoteBySoItem = new Map<string, string>();
   /* SO→PO drift (Commander 2026-06-16) — a PO line snapshots its source SO
      line's spec at proceed time. Their workflow allows raising a PO BEFORE the
      SO is locked (pre-ordering long-lead material), so the SO can still be
@@ -1022,10 +1035,11 @@ mfgPurchaseOrders.get('/:id', async (c) => {
         if (soItemIds.length > 0) {
           const { data: soLines } = await supabase
             .from('mfg_sales_order_items')
-            .select('id, doc_no, item_code, item_group, description, variants, warehouse_id')
+            .select('id, doc_no, item_code, item_group, description, variants, warehouse_id, buying_note')
             .in('id', soItemIds);
-          for (const r of (soLines ?? []) as Array<{ id: string; doc_no: string } & SoSnap>) {
+          for (const r of (soLines ?? []) as Array<{ id: string; doc_no: string; buying_note: string | null } & SoSnap>) {
             soDocByItem.set(r.id, r.doc_no);
+            if (r.buying_note) buyingNoteBySoItem.set(r.id, r.buying_note);
             soLineById.set(r.id, { item_code: r.item_code, item_group: r.item_group, description: r.description, variants: r.variants, warehouse_id: r.warehouse_id });
           }
           const driftDocNos = [...new Set([...soDocByItem.values()].filter(Boolean))];
@@ -1108,6 +1122,8 @@ mfgPurchaseOrders.get('/:id', async (c) => {
       receipts: receiptsMap.get(it.id) ?? [],
       allocations: allocationsMap.get(it.id) ?? [],
       so_doc_no: soId ? soDocByItem.get(soId) ?? null : null,
+      /* The designer's buying note, read from the SO line it buys; locked there once this PO exists. */
+      buying_note: soId ? buyingNoteBySoItem.get(soId) ?? null : null,
       so_project: soId ? soProjectByDoc.get(soDocByItem.get(soId) ?? '') ?? null : null,
       so_drift,
     };
