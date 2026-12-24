@@ -1,7 +1,3 @@
-/* Every country's English name and calling code, generated from libphonenumber-js and Intl.DisplayNames (en) so the
- * server can name and filter countries in SQL without either. Regenerate rather than edit by hand. */
-
-/** [ISO code, English name, calling code], sorted by name. */
 export const COUNTRIES: readonly (readonly [string, string, string])[] = [
   ["AF", "Afghanistan", "93"],
   ["AX", "Åland Islands", "358"],
@@ -250,7 +246,6 @@ export const COUNTRIES: readonly (readonly [string, string, string])[] = [
   ["ZW", "Zimbabwe", "263"],
 ];
 
-/** Calling code to the country a guest with that code most likely comes from (one per code; US for +1, Russia for +7). */
 export const CALLING_CODE_COUNTRY: Readonly<Record<string, string>> = {
   '1': 'US',
   '7': 'RU',

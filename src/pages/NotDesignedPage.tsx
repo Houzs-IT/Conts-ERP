@@ -1,8 +1,6 @@
 import { useSession } from '../lib/session';
 import { homeFor } from '../lib/navigation';
 
-/** Any address the app has no screen for (a mistyped or old link): say so plainly and offer the way home,
- *  never a dead end. */
 export default function NotDesignedPage() {
   const { user } = useSession();
   const home = user ? homeFor(user) : '/';

@@ -6,7 +6,6 @@ import { api, errorMessage } from '../lib/api';
 import { Empty, Section, type ActionSwitch, type ActionsState } from './AiConnectorSection';
 import { MAIN_SWITCH, TurnAllSwitches } from './TurnAllSwitches';
 
-/** What the single-switch route takes for each key (functions/api/ai-connector/admin/settings.ts). */
 function singleBody(key: string, enabled: boolean): Record<string, unknown> {
   if (key === MAIN_SWITCH) return { actionsEnabled: enabled };
   if (key === 'mcp.write.high') return { writeHigh: true, enabled };
@@ -31,8 +30,6 @@ function ModuleRow({ row, isMainOn, disabled, onSet }: { row: ActionSwitch; isMa
   );
 }
 
-/** Card 1 "Allow AI actions" (main switch, Turn all on / off, the daily limits) and card 2 "AI write actions" (one row
- *  per module, then High-risk actions). Every single switch is disabled while one is saving or Turn all runs. */
 export function AiActionSwitches({ a, reload }: { a: ActionsState; reload: () => void }) {
   const toast = useToast();
   const [busyKey, setBusyKey] = useState<string | null>(null);

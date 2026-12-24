@@ -23,11 +23,6 @@ import {
 } from '../../lib/reviewRules';
 import { Avatar, Notice, StarMark } from './reviewUi';
 
-/* Review guests (owner, 3 Nov 2026): Airbnb lets the host review the guest for GUEST_REVIEW_WINDOW_DAYS after checkout,
- * and hides the guest's review of us until we do. The form follows Airbnb's own steps: cleanliness, communication and
- * respect for house rules (stars and tags each), the public review, a private note to the guest, and whether we would
- * host them again. Rules write the easy ones by themselves; a Bad guest's review waits to day BAD_GUEST_SEND_DAY. */
-
 interface GReview {
   id: string; state: 'needs_approval' | 'scheduled' | 'sent' | 'failed'; source: 'manual' | 'rule'; ruleName: string | null;
   cleanliness: number; communication: number; respect_house_rules: number; publicReview: string; privateNote: string; recommend: boolean; tags: string[];
@@ -59,7 +54,6 @@ function sendToast(toast: ReturnType<typeof useToast>, send: Send | undefined, g
   else toast({ tone: 'warning', title: 'Review saved, not sent.', body: `${send.reason ?? 'Airbnb did not take it.'} Use Retry.` });
 }
 
-/** The 14-day countdown, as Airbnb shows it above the form. */
 function Countdown({ deadline, compact }: { deadline: string; compact?: boolean }) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => { const t = window.setInterval(() => setNow(Date.now()), 60_000); return () => window.clearInterval(t); }, []);
@@ -245,7 +239,6 @@ export function GuestReviews({ canWrite }: { canWrite: boolean }) {
   );
 }
 
-/** Five big stars to pick from. */
 export function StarPicker({ value, onChange, label }: { value: number; onChange: (n: number) => void; label: string }) {
   return (
     <div role="radiogroup" aria-label={label} className="flex gap-1">
@@ -258,7 +251,6 @@ export function StarPicker({ value, onChange, label }: { value: number; onChange
 }
 
 function TagPicker({ cat, value, onChange, rating }: { cat: GuestReviewCategory; value: string[]; onChange: (t: string[]) => void; rating: number }) {
-  // Airbnb offers compliments for a good score and problems for a low one.
   const list = rating >= 4 ? GUEST_REVIEW_TAGS[cat].positive : rating > 0 ? GUEST_REVIEW_TAGS[cat].negative : [];
   if (!list.length) return null;
   return (
@@ -281,7 +273,6 @@ function TagPicker({ cat, value, onChange, rating }: { cat: GuestReviewCategory;
 type Draft = { cleanliness: number; communication: number; respect_house_rules: number; publicReview: string; privateNote: string; recommend: boolean | null; tags: string[] };
 const STEPS = ['cleanliness', 'communication', 'respect_house_rules', 'public', 'private', 'recommend'] as const;
 
-/** Airbnb's host-reviews-guest form, one step at a time. */
 export function GuestReviewForm({ stay, onClose, onSaved }: { stay: GuestStay; onClose: () => void; onSaved: () => void }) {
   const toast = useToast();
   const r = stay.review;
@@ -298,7 +289,6 @@ export function GuestReviewForm({ stay, onClose, onSaved }: { stay: GuestStay; o
   const isCat = (GUEST_REVIEW_CATEGORIES as readonly string[]).includes(key);
   const ready = isCat ? d[key as GuestReviewCategory] > 0 : key === 'public' ? d.publicReview.trim().length > 0 : key === 'recommend' ? d.recommend !== null : true;
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setD(x => ({ ...x, [k]: v }));
-  // A tag of one category belongs to it; changing a rating clears tags that no longer fit.
   const catTags = (cat: GuestReviewCategory) => d.tags.filter(t => [...GUEST_REVIEW_TAGS[cat].positive, ...GUEST_REVIEW_TAGS[cat].negative].includes(t));
   const setCatTags = (cat: GuestReviewCategory, list: string[]) => set('tags', [...d.tags.filter(t => !catTags(cat).includes(t)), ...list]);
   const rate = (cat: GuestReviewCategory, n: number) => {

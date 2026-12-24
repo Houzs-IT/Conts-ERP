@@ -2,17 +2,13 @@ import { useId, useState, type InputHTMLAttributes, type ReactNode } from 'react
 import { Eye, EyeOff } from 'lucide-react';
 
 interface Props extends Omit<InputHTMLAttributes<HTMLInputElement>, 'size'> {
-  /** Omit when the label is printed beside the field (settings rows); pass aria-label instead. */
   label?: ReactNode;
-  /** Shown under the field. Error tone when `error` is set. */
   help?: string;
   error?: string;
-  /** Right-aligned tabular input for money and metrics. */
   numeric?: boolean;
   trailing?: ReactNode;
 }
 
-/** Label persists above the field. Placeholder is an example, never a label. */
 export function Field({ label, help, error, numeric, trailing, style, ...rest }: Props) {
   const id = useId();
   return (

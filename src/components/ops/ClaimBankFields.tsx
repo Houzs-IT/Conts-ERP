@@ -23,14 +23,11 @@ export function useSavedBank(active: boolean): [ClaimBank, Dispatch<SetStateActi
   return [bank, setBank];
 }
 
-/** The bank, the account number and the name on the account, with the note that changes stay on this claim. Shared by
- *  the job's Claim box (JobClaimBox) and the phone's Receipts page, so both ask the same way. */
 export function ClaimBankFields({ bank, onChange, wrong, t, touch }: {
   bank: ClaimBank; onChange: (k: keyof ClaimBank, v: string) => void; wrong: keyof ClaimBank | null; t: PortalStrings; touch?: boolean;
 }) {
   const p = t.claimPay;
   const field = cx(INPUT, touch && 'h-11 text-[16px]');
-  /* A saved bank written another way than the list (HR typed it) is kept as it is, at the top of the list. */
   const banks = useMemo<string[]>(() => (bank.bankName && !(MALAYSIAN_BANKS as readonly string[]).includes(bank.bankName)
     ? [bank.bankName, ...MALAYSIAN_BANKS] : [...MALAYSIAN_BANKS]), [bank.bankName]);
   return (

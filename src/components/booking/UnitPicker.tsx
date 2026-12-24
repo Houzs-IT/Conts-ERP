@@ -4,13 +4,10 @@ import { Floating } from '../DataTableParts';
 import { cx } from '../../lib/design-tokens';
 import { buildingName } from '../../lib/format';
 
-/** purpose (0125): a showroom or warehouse takes no reservations, so it is never offered here. */
 export interface PickerUnit { id: string; unitNumber: string; propertyName: string; purpose?: string }
 
 const byName = (a: string, b: string) => a.localeCompare(b, 'en', { numeric: true, sensitivity: 'base' });
 
-/** A unit chooser for 100+ units: type to search unit or building, results grouped by building A-Z.
- *  Arrow keys move, Enter picks, Escape closes. */
 export function UnitPicker({ units, value, onChange, label = 'Unit', placeholder = 'Search unit or building' }: {
   units: PickerUnit[]; value: string; onChange: (id: string) => void; label?: string; placeholder?: string;
 }) {
@@ -59,7 +56,6 @@ export function UnitPicker({ units, value, onChange, label = 'Unit', placeholder
           className="h-10 w-full box-border rounded-control border border-solid border-line bg-white text-ink [font-family:inherit] text-copy pl-[32px] pr-8 py-0 outline-none focus:border-ink" />
         <span className="absolute right-[10px] top-1/2 -translate-y-1/2 text-muted-ink grid pointer-events-none"><Icon name="ChevronDown" size="sm" /></span>
       </div>
-      {/* Drawn on top of the page, so the reservation dialog cannot cut the list off. */}
       <Floating anchor={box} open={open} onClose={() => setOpen(false)} label={label} width={box.current?.offsetWidth ?? 280} maxHeight={280}>
         <ul id={`${id}-list`} ref={listRef} role="listbox" className="m-0 p-1 list-none">
           {flat.length === 0 && <li className="px-3 py-2 text-meta text-muted-ink">No unit matches “{q}”.</li>}

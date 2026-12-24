@@ -6,37 +6,21 @@ import { CONTROL, type SelectOption } from './NativeSelect';
 
 export { Select, type SelectOption } from './NativeSelect';
 
-/** One collator for every sort: localeCompare with options builds a new one per comparison (Houzs ed334b3f4). Same
- *  locale and options, so the order is unchanged. */
 const COLLATOR = new Intl.Collator('en', { numeric: true });
-/** The same as a plain localeCompare (no locale, no options), for the one list sorted that way. */
 const PLAIN = new Intl.Collator();
-/** Rows drawn at once in an open SearchSelect; more are drawn as the list scrolls near its end (Houzs ab0c3df20: a
- *  long picker drew every row, hundreds of nodes, on open and again on each keystroke). The search still runs over
- *  every option. */
 const PAGE = 60;
 
 
-/* A group's heading in the open lists stands out from its rows (chew, 17 Nov 2026: "Renovation, Rental, Shared" should
-   be plain to see): darker, bolder, with a rule above every group but the first. */
 const GROUP_HEAD = 'px-3 pt-2.5 pb-1 text-meta font-bold uppercase tracking-[0.06em] text-ink';
 const GROUP_RULE = 'mt-1.5 border-0 border-t border-solid border-line';
 
-/**
- * A searchable picker for long lists (139 units): type to filter, options grouped (by building) and
- * sorted A to Z, arrow keys and Enter to choose, Escape to close. `allLabel` adds a first "All ..." row.
- */
 export function SearchSelect({ value, onChange, options, label, showLabel, allLabel, placeholder = 'Search', className, buttonClassName, menuWidth, renderOption, shortLabel, size = 'sm' }: {
   value: string; onChange: (v: string) => void; options: SelectOption[]; label: string;
   showLabel?: boolean; allLabel?: string; placeholder?: string; className?: string;
-  /** The open list's least width in px, for a button narrower than its options need (the phone country code). */
   menuWidth?: number;
-  /** Extra classes for the button itself, e.g. to join it to the field beside it (the phone country code). */
   buttonClassName?: string;
-  /** What the closed button shows for the chosen option, when that should be shorter than its row ("+60", not "Malaysia"). */
   shortLabel?: (o: SelectOption) => string;
   renderOption?: (o: SelectOption) => ReactNode;
-  /** md = 40px, the height of the text fields in a dialog form; sm = 36px for filter bars. */
   size?: 'sm' | 'md';
 }) {
   const [open, setOpen] = useState(false);
@@ -51,7 +35,6 @@ export function SearchSelect({ value, onChange, options, label, showLabel, allLa
   const shown = useMemo(() => {
     const t = q.trim().toLowerCase();
     const hits = t ? sorted.filter(o => `${o.group ?? ''} ${o.label} ${o.hint ?? ''} ${o.keywords ?? ''}`.toLowerCase().includes(t)) : sorted;
-    // A search that is exactly a row's code (MY, 65 or +65) puts that row first, ahead of names that merely contain it.
     const bare = t.replace(/^\+/, '');
     const exact = (o: SelectOption) => o.keywords?.toLowerCase() === bare || o.hint?.toLowerCase().replace(/^\+/, '') === bare;
     if (t) hits.sort((a, b) => Number(exact(b)) - Number(exact(a)));
@@ -66,7 +49,6 @@ export function SearchSelect({ value, onChange, options, label, showLabel, allLa
     setLimit(Math.max(PAGE, at + PAGE));
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setActive(0); setLimit(PAGE); }, [q]);
-  // The drawn rows always reach past the highlighted one, so arrow keys and Enter never land on a row not drawn.
   const drawn = shown.slice(0, Math.max(limit, active + 1));
   const onListScroll = (e: React.UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
@@ -74,15 +56,12 @@ export function SearchSelect({ value, onChange, options, label, showLabel, allLa
   };
 
   const close = () => { setOpen(false); setQ(''); };
-  // The list floats outside any dialog, so a pick has to tell the dialog around the button that something changed.
   const choose = (o?: SelectOption) => { if (!o || o.disabled) return; onChange(o.value); button.current?.dispatchEvent(new Event('change', { bubbles: true })); close(); };
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') { e.preventDefault(); close(); button.current?.focus(); }
     else if (e.key === 'ArrowDown') { e.preventDefault(); setActive(a => Math.min(a + 1, shown.length - 1)); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setActive(a => Math.max(a - 1, 0)); }
     else if (e.key === 'Enter') { e.preventDefault(); choose(shown[active]); }
-    // The list sits at the end of the page, so Tab from it would leave the form: hand focus back to the button
-    // first and let Tab carry on from there to the next field.
     else if (e.key === 'Tab') { close(); button.current?.focus(); }
   };
 
@@ -96,7 +75,6 @@ export function SearchSelect({ value, onChange, options, label, showLabel, allLa
         <span className={cx('flex-1 min-w-0 truncate', !current && !/^All/.test(allLabel ?? '') && 'text-muted-ink')}>{current ? (shortLabel?.(current) ?? current.label) : (allLabel ?? 'Choose')}</span>
         <Icon name="ChevronDown" size="sm" color="var(--color-muted-ink)" />
       </button>
-      {/* Drawn on top of the page, so a dialog or a scrolling table cannot cut the list off. */}
       <Floating anchor={button} open={open} onClose={close} label={label}
         width={Math.max(button.current?.offsetWidth ?? 0, menuWidth ?? (size === 'md' ? 0 : 260))}>
           <div className="flex items-center gap-2 px-3 h-10 [border-bottom:1px_solid_var(--color-line-soft)]">
@@ -130,17 +108,11 @@ export function SearchSelect({ value, onChange, options, label, showLabel, allLa
   );
 }
 
-/**
- * A text field with suggestions underneath, for free-text values that should stay consistent (a department, a job title).
- * Typing filters the list as you go; arrow keys and Enter pick, Escape closes the list. Whatever is typed is the value,
- * so a new name needs no extra step. Looks like the dialog-size Select beside it.
- */
 export function ComboInput({ value, onChange, options, label, placeholder, maxLength = 80, error }: {
   value: string; onChange: (v: string) => void; options: SelectOption[]; label: string;
   placeholder?: string; maxLength?: number; error?: string;
 }) {
   const [open, setOpen] = useState(false);
-  // The list filters only once the person types; opening it on a filled field shows every option.
   const [typed, setTyped] = useState(false);
   const [active, setActive] = useState(-1);
   const field = useRef<HTMLDivElement>(null);
@@ -161,9 +133,7 @@ export function ComboInput({ value, onChange, options, label, placeholder, maxLe
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === 'ArrowDown') { e.preventDefault(); if (!open) { setOpen(true); setActive(0); } else setActive(a => Math.min(a + 1, shown.length - 1)); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setActive(a => Math.max(a - 1, 0)); }
-    // Enter in an open list picks the highlighted row, or just closes the list: it never sends the form behind it.
     else if (e.key === 'Enter' && open) { e.preventDefault(); if (shown[active]) pick(shown[active]); else setOpen(false); }
-    // Only an open list takes Escape; with it closed, the dialog around the field closes as usual.
     else if (e.key === 'Escape' && open) { e.preventDefault(); setOpen(false); }
     else if (e.key === 'Tab') setOpen(false);
   };
@@ -302,11 +272,6 @@ export function ComboSelect({ value, onChange, options, label, placeholder = 'Ty
 
 export interface MenuItem { key: string; label: string; hint?: string; icon?: string; danger?: boolean; disabledReason?: string; onSelect: () => void }
 
-/**
- * A button that opens a short list of actions, each with a one-line consequence. Items that cannot run
- * stay visible, greyed, with the reason (never silently missing). The trigger is whatever you pass, e.g.
- * a status pill, so this doubles as the status menu: show only the allowed next states.
- */
 export function Menu({ trigger, items, label, align = 'right' }: { trigger: ReactNode; items: MenuItem[]; label: string; align?: 'left' | 'right' }) {
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);

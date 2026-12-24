@@ -36,7 +36,6 @@ import { statusOptions, statusLabel } from '../lib/status';
 
 interface Row {
   id: string; externalRef: string | null;
-  /** Demo mode: a sample reservation, or a real one changed in Demo mode. */
   sample?: 'demo' | 'shadow'; guestName: string; guestsCount: number;
   guestPhone: string | null; guestCountry: string | null; guestNationality: string | null;
   unitNumber: string; propertyName: string; channel: BookingChannel;
@@ -44,11 +43,9 @@ interface Row {
   nights: number; grossBookingValue: number; channelFee: number; collectedRevenue: number;
   expectedPayout: number; received: number; outstanding: number; createdAt: string;
   roomRevenue?: number | null; cleaningFee?: number | null; extraFees?: number | null; sst?: number | null; tourismTax?: number | null; otaTax?: number | null; deposit?: number | null;
-  /** Where the guest is from: the nationality on record, else the country of their phone number. */
   country: { code: string; name: string; from: 'nationality' | 'phone' } | null;
 }
 
-/** Five tabs, no overlap: every booking is in exactly one of the first four, and All is their sum. */
 const VIEWS = [
   { key: 'upcoming', label: 'Upcoming', empty: 'No upcoming reservations.' },
   { key: 'inhouse', label: 'Currently hosting', empty: 'Nobody is staying right now.' },
@@ -58,7 +55,6 @@ const VIEWS = [
 ] as const;
 type ViewKey = typeof VIEWS[number]['key'];
 
-/** Things to do today. A card filters the list; it is not another tab. */
 const TODOS = [
   { key: 'arriving', label: 'Checking in today', empty: 'Nobody checks in today.', money: false },
   { key: 'departing', label: 'Checking out today', empty: 'Nobody checks out today.', money: false },
@@ -74,7 +70,6 @@ interface Payload {
   totals: { bookings: number; nights: number; gross: number; fees: number; payout?: number; outstanding: number };
   buildings: { id: string; name: string }[];
   paymentsReady: boolean;
-  /** Each filter's choices with how many reservations each would show under everything else on screen. */
   facets?: Record<'ch' | 'building' | 'st' | 'country', { value: string; count: number; label?: string }[]>;
 }
 
@@ -88,7 +83,6 @@ const FALLBACK: Payload = {
   totals: { bookings: 1, nights: 3, gross: 85200, fees: 12780, outstanding: 72420 }, buildings: [], paymentsReady: true,
 };
 
-// The searches and filters the server reads, and the list read they make (lib/screenQueries.ts).
 const SEARCH_PARAMS = BOOKING_SEARCH_PARAMS, FILTER_PARAMS = BOOKING_FILTER_PARAMS, API_PARAMS = BOOKING_API_PARAMS;
 const CHANNEL_CHOICES: BookingChannel[] = ['airbnb', 'booking_com', 'agoda', 'direct'];
 
@@ -101,21 +95,16 @@ const countryName = (code: string | null) => {
 const nationalityOf = (r: { guestNationality?: string | null; guestCountry?: string | null }) => r.guestNationality || countryName(r.guestCountry ?? null);
 const countryOf = (r: Row) => r.country?.name ?? nationalityOf(r);
 
-/** Rows per import request (the server takes at most 100). */
 const IMPORT_PART = 50;
 
 export default function BookingsPage() {
   const UNITS = useUnitRoster();
   const toast = useToast();
   const { user } = useSession();
-  // Marking host payouts received records money: the server wants Edit on Finance (reservations/mark-paid-out.ts).
   const canMoney = mayWork(user, 'finance');
   const canOps = mayWork(user, 'reservations');
-  // Phones list bookings as cards to open, not to tick: bulk actions stay on tablet and desktop.
   const phone = useMedia('(max-width: 767.98px)');
 
-  // URL-as-state (react-router, HashRouter): tab, card, filters, sort, page and search live in the query
-  // string, so a link or a refresh shows the same list. The calendar deep-links with ?create=1.
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   function updateParams(mut: (p: URLSearchParams) => void) {
@@ -127,11 +116,9 @@ export default function BookingsPage() {
   const rawTodo = params.get('todo');
   const todo: TodoKey | null = TODOS.some(t => t.key === rawTodo) ? (rawTodo as TodoKey) : null;
 
-  // Built in lib/screenQueries.ts, which lib/routePrefetch.ts also uses to start this read while the page downloads.
   const listPath = useMemo(() => bookingsPath(params), [params]);
   const { data, loading, error, reload, fromSnapshot } = useApi<Payload>(listPath, FALLBACK);
 
-  // The search box answers every keystroke locally; the URL (and so the server) follows once typing pauses.
   const [draft, setDraft] = useState(params.get('q') ?? '');
   const timer = useRef<number | undefined>(undefined);
   function setSearch(value: string) {
@@ -148,7 +135,6 @@ export default function BookingsPage() {
     updateParams(p => { [...SEARCH_PARAMS, ...FILTER_PARAMS, 'todo'].forEach(k => p.delete(k)); p.delete('page'); });
   }
   useEffect(() => () => window.clearTimeout(timer.current), []);
-  // A saved view can change the search; keep the box in step.
   const urlQ = params.get('q') ?? '';
   useEffect(() => { setDraft(d => (d.trim() === urlQ.trim() ? d : urlQ)); }, [urlQ]);
   const searching = SEARCH_PARAMS.some(k => params.get(k)) || FILTER_PARAMS.some(k => params.get(k));
@@ -158,9 +144,6 @@ export default function BookingsPage() {
   const [creating, setCreating] = useState(false);
   const demoOn = useDemoOn();
   const [addingSample, setAddingSample] = useState(false);
-  // Guests' "Book a stay" passes the guest in router state (kept out of the URL); the Calendar passes the unit and
-  // nights it was opened from (?forUnit=&checkIn=&checkOut=). Captured when the form opens, because stripping the
-  // flags below replaces the location and drops the state.
   const location = useLocation();
   const [prefill, setPrefill] = useState<CreatePrefill | null>(null);
   const [importRows, setImportRows] = useState<ParsedRow[] | null>(null);
@@ -238,14 +221,11 @@ export default function BookingsPage() {
     reader.onload = () => setImportRows(buildImport(String(reader.result ?? ''), UNITS));
     reader.readAsText(file);
   }
-  // Reports the server's own count: rows it refused (e.g. clashing dates) are counted as rejected, and how many
-  // bookings had their nights closed on the booking sites.
   async function commitImport() {
     if (!importRows) return;
     const valid = importRows.filter(p => p.row).map(p => p.row!);
     let created = 0, refused = 0, failedSync = 0, queued = 0;
     if (valid.length) {
-      // In parts of IMPORT_PART rows: each row is about eight queries, and 500 in one request took 70 seconds.
       for (let i = 0; i < valid.length; i += IMPORT_PART) {
         try {
           const r = await api.post<{ created: number; failed: unknown[]; effects?: { channels: { queued: number; not_linked: number; failed: number } } }>('/reservations/import', {
@@ -257,7 +237,6 @@ export default function BookingsPage() {
           created += r.created; refused += r.failed?.length ?? 0;
           failedSync += r.effects?.channels.failed ?? 0; queued += r.effects?.channels.queued ?? 0;
         } catch (e) {
-          // Parts already sent stay imported; say how far it got so nothing is entered twice.
           notifyFailure(e);
           if (!created) return;
           toast({ tone: 'warning', title: `Imported ${plural(created, 'reservation')} before it stopped.`, body: 'The rest were not imported. Remove the imported rows from the file before trying again.' });
@@ -277,7 +256,6 @@ export default function BookingsPage() {
     reload();
   }
 
-  // The money CSV: every column the server has (room, fees, taxes, each payment), not just the table's columns.
   async function exportCsv() {
     setExporting(true);
     try {
@@ -287,7 +265,6 @@ export default function BookingsPage() {
     setExporting(false);
   }
 
-  /** Every booking under the current tab, card, filters and sort, for the table's Export. */
   async function fetchAll(onProgress: (got: number, of: number) => void) {
     const q: Record<string, string> = { export: '1' };
     for (const k of API_PARAMS) { const v = params.get(k); if (v && k !== 'page' && k !== 'size') q[k] = v; }
@@ -299,7 +276,6 @@ export default function BookingsPage() {
   }
 
   const moneyTodo = !!TODOS.find(t => t.key === todo)?.money;
-  // Each filter choice with how many reservations it would show under everything else on screen (the server's facets).
   const facetCount = (k: 'ch' | 'building' | 'country', v: string) => (data?.facets ? data.facets[k]?.find(x => x.value === v)?.count ?? 0 : null);
   const countryPicked = (params.get('country') ?? '').split(',').filter(Boolean);
   const countryOptions = [
@@ -345,7 +321,6 @@ export default function BookingsPage() {
       render: b => <span className="font-medium tabular-nums whitespace-nowrap">{b.grossBookingValue > 0 ? rm(b.grossBookingValue) : '—'}</span>,
       sub: b => (moneyTodo && b.outstanding > 0 ? <span className="text-warning tabular-nums">{rm(b.outstanding)} owed</span> : null) },
     { key: 'fee', label: 'Service fee', type: 'money', value: r => r.channelFee, sortKey: 'fee', filter: false, width: 110 },
-    // Every value the reservation carries (owner, 2 Nov 2026); the payout shows by default, the breakdown under Columns.
     { key: 'expected', label: 'Host payout', type: 'money', value: r => r.expectedPayout, filter: false, width: 120,
       title: 'What the channel pays us: the guest total less its service fee and any tax it keeps.' },
     { key: 'room', label: 'Accommodation', type: 'money', value: r => r.roomRevenue ?? null, hidden: true, filter: false },
@@ -394,12 +369,10 @@ export default function BookingsPage() {
         </>}
         primary={demoOn
           ? <Button size="sm" variant="primary" icon={<Icon name="FlaskConical" size="sm" />} onClick={() => setAddingSample(true)}>Sample reservation</Button>
-          // Only someone who may change reservations sees Create (owner, 24 Nov 2026: finance does not take bookings).
           : canOps ? <Button size="sm" variant="primary" icon={<Icon name="Plus" size="sm" />} onClick={() => { setPrefill(null); setCreating(true); }}>Create reservation</Button> : undefined} />
 
       <input ref={fileRef} type="file" accept=".csv,text/csv" onChange={onImportFile} className="hidden" aria-hidden />
 
-      {/* To do: four cards that filter the list */}
       <div className="mb-4" role="group" aria-label="To do">
         <StatRow cols={4}>
           {TODOS.map(t => {
@@ -457,7 +430,6 @@ export default function BookingsPage() {
             {todoMeta && <span className="font-semibold text-ink">{todoMeta.label}</span>}
             <Total label="Reservations" value={num(totals.bookings)} />
             <Total label="Nights" value={num(totals.nights)} />
-            {/* Phones do no money work, so the period's money totals stay on the desk; a to-do card's owed figure stays. */}
             {!phone && <>
               <Total label="Guest total" value={rm(totals.gross)} />
               <Total label="Service fee" value={rm(totals.fees)} />
@@ -504,17 +476,8 @@ function Total({ label, value, title }: { label: string; value: string; title?: 
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Filters                                                             */
-/* ------------------------------------------------------------------ */
-
-/** The chip of a "Cancelled this month" style filter: when the reservations were cancelled. */
 const cancelledLabel = (from: string, to: string) =>
   `Cancelled ${from && to ? dateRange(from, to) : from ? `from ${date(from)}` : `until ${date(to)}`}`;
-
-/* ------------------------------------------------------------------ */
-/* Bulk: mark booking-site payouts received                            */
-/* ------------------------------------------------------------------ */
 
 function BulkPayoutModal({ rows: ticked, onClose, onDone }: { rows: Row[]; onClose: () => void; onDone: () => void }) {
   // Only booking-site stays that still owe a payout can be marked; the rest of the ticked rows are named, not sent.
@@ -563,14 +526,9 @@ function BulkPayoutModal({ rows: ticked, onClose, onDone }: { rows: Row[]; onClo
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* CSV import — parse + validate                                        */
-/* ------------------------------------------------------------------ */
-
 interface ImportRow { unitNumber: string; propertyName: string; guestName: string; guestPhone: string | null; channel: BookingChannel; checkIn: string; checkOut: string; guestsCount: number; grossBookingValue: number; externalRef: string | null }
 interface ParsedRow { line: number; label: string; error?: string; row?: ImportRow }
 
-/** Minimal RFC-4180-ish parser: handles quoted fields, escaped quotes and CRLF. */
 function parseCsv(text: string): string[][] {
   const rows: string[][] = [];
   let cur: string[] = [], val = '', inQ = false;
@@ -619,10 +577,6 @@ function buildImport(text: string, UNITS: RosterUnit[]): ParsedRow[] {
   });
 }
 
-/* ------------------------------------------------------------------ */
-/* Modals                                                              */
-/* ------------------------------------------------------------------ */
-
 type Kind = 'direct' | 'ota' | 'owner_stay';
 interface CreatePrefill { guestName?: string; phone?: string; email?: string; unitId?: string; checkIn?: string; checkOut?: string; kind?: Kind }
 interface CreateInput {
@@ -634,7 +588,6 @@ const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 function CreateReservationModal({ units: UNITS, prefill, onClose, onCreate }: {
   units: RosterUnit[]; prefill?: CreatePrefill | null; onClose: () => void; onCreate: (input: CreateInput) => Promise<Record<string, string> | undefined>;
 }) {
-  // No unit is chosen for the user: the list may still be loading, and a silent default books the wrong unit.
   const [kind, setKind] = useState<Kind>(prefill?.kind ?? 'direct');
   const [unitId, setUnitId] = useState(prefill?.unitId ?? '');
   const [site, setSite] = useState<BookingChannel>('airbnb');

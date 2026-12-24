@@ -9,14 +9,12 @@ import { bankName } from '../../lib/vocabulary';
 import { useBanks } from '../../lib/banks';
 import type { OwnerBankAccount } from '../../lib/types';
 
-/** Which of the owner's bank accounts this unit's money is paid to. Shown only when the owner has extra accounts, so a
- *  unit whose owner has one account looks as it always did. The main account is "none chosen" (null on the server). */
 export function PaysTo({ unitId, ownerId, accountId, mainAccount, canEdit, onSaved }: {
   unitId: string; ownerId: string; accountId: string | null; mainAccount?: string; canEdit: boolean; onSaved: () => void;
 }): JSX.Element | null {
   const toast = useToast();
   const { data } = useApi<{ data: OwnerBankAccount[] }>(`/owners/${encodeURIComponent(ownerId)}/accounts`);
-  useBanks(); // the banks' names as kept on Owners > Banks
+  useBanks();
   const [value, setValue] = useState(accountId ?? '');
   const [saving, setSaving] = useState(false);
   useEffect(() => { setValue(accountId ?? ''); }, [accountId, unitId]);
@@ -25,7 +23,6 @@ export function PaysTo({ unitId, ownerId, accountId, mainAccount, canEdit, onSav
 
   const nameOf = (a: OwnerBankAccount): string => `${bankName(a.bankName) ?? a.bankName} ${masked(a.last4)}${a.label ? ` (${a.label})` : ''}`;
   const options = [
-    // With no main account on file there is nothing to pay to, so it cannot be picked (it stays shown if already set).
     { value: '', label: `Owner's main account${mainAccount ? ` (${mainAccount})` : ' (none on file)'}`, disabled: !mainAccount && value !== '' },
     ...accounts.map(a => ({ value: a.id, label: nameOf(a) })),
   ];

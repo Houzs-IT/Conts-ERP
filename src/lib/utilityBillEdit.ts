@@ -16,7 +16,6 @@ export function billEdit(now: BillNow, whole: number, ownerPart?: number | null)
   return { whole, ownerPart: part, share, recordOnly: share <= 0 };
 }
 
-/** Why the figures cannot be saved, or null. */
 export function billEditProblem(e: BillEdit): string | null {
   if (!Number.isInteger(e.whole) || e.whole <= 0) return 'Enter the whole bill, more than RM 0.00.';
   if (!Number.isInteger(e.ownerPart) || e.ownerPart < 0) return 'The owner’s own part is RM 0.00 or more.';

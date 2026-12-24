@@ -14,7 +14,6 @@ import { stayPhase, stayWho } from '../../lib/bookingStatus';
 import { cx } from '../../lib/design-tokens';
 
 type When = 'all' | 'upcoming' | 'arriving' | 'hosting' | 'checking_out' | 'past' | 'cancelled';
-/** The owner's status words (docs/VOCABULARY.md section 2), worked out from the dates by functions/api/units/stays.ts. */
 const WHENS: { key: When; label: string; empty: string }[] = [
   { key: 'all', label: 'All', empty: 'No reservations for this unit.' },
   { key: 'upcoming', label: 'Upcoming', empty: 'No upcoming reservations.' },
@@ -26,7 +25,6 @@ const WHENS: { key: When; label: string; empty: string }[] = [
 ];
 const isWhen = (s: string | null): s is When => WHENS.some(w => w.key === s);
 const PAGE_SIZE = 20;
-/** functions/api/units/stays.ts answers at most 100 a page. */
 const SIZES = [20, 50, 100];
 
 type Stay = UnitDetail['stays'][number];
@@ -37,7 +35,6 @@ interface StaysPage {
 
 const nightsOf = (s: Stay) => Math.max(0, Math.round((Date.parse(s.checkOut) - Date.parse(s.checkIn)) / 864e5));
 
-/** The unit's bookings, a page at a time. Filter, page and page size live in the address (?when=&page=&size=). */
 export default function BookingsTab({ unitId }: { unitId: string }) {
   const [params, setParams] = useSearchParams();
   const when: When = isWhen(params.get('when')) ? (params.get('when') as When) : 'all';
@@ -127,7 +124,6 @@ export default function BookingsTab({ unitId }: { unitId: string }) {
           <span className="flex flex-col gap-[2px] flex-1 min-w-0">
             <span className={cx('text-copy font-semibold whitespace-nowrap overflow-hidden text-ellipsis', (stayWho(s).missing || stayWho(s).hold) && 'text-muted-ink')}>{stayWho(s).name}</span>
             <span className="text-meta text-muted-ink whitespace-nowrap overflow-hidden text-ellipsis">
-              {/* The year only when it is not this year: room for the nights on a phone row. */}
               {dateShort(s.checkIn)} – {dateShort(s.checkOut)}{d && s.checkOut.slice(0, 4) !== d.today.slice(0, 4) ? ` ${s.checkOut.slice(0, 4)}` : ''} · {nightsOf(s)} {nightsOf(s) === 1 ? 'night' : 'nights'}
             </span>
           </span>

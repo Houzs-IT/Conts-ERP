@@ -7,8 +7,6 @@ import { ConfirmButton } from '../components/ConfirmDialog';
 import { DataTable, type Column } from '../components/DataTable';
 import { Select } from '../components/Select';
 import { MoneyInput, NumberInput } from '../components/inputs';
-// ---- Maintenance SKU catalog: the master list of repair items with a preset selling price.
-// Shared by the catalog tab and the "pick a SKU" field in the create-job modal.
 
 export interface Sku {
   id: string; code: string; name: string; category: SkuCategory; unitLabel: UnitLabel;
@@ -42,7 +40,6 @@ export const SKU_FALLBACK: SkuPayload = {
 export const INPUT_CX = 'block w-full box-border h-10 px-3 py-0 text-ink bg-white border border-solid border-line rounded-control outline-none font-sans text-copy font-normal';
 export const LABEL_CX = 'text-meta font-medium text-muted-ink';
 
-/** "1h 25m" / "45m" / "3h" — the gap between two stamps, for the job's duration. Null when it can't be shown. */
 export function durationLabel(startedAt?: string | null, endedAt?: string | null): string | null {
   if (!startedAt || !endedAt) return null;
   const ms = new Date(endedAt).getTime() - new Date(startedAt).getTime();
@@ -58,7 +55,6 @@ export interface CatalogInput {
   trackStock: boolean; stockOnHand: number; notes: string;
 }
 
-/** Stock tone: out of stock is critical, low (≤ 3) is a warning, otherwise a plain count. */
 function stockTone(qty: number): 'critical' | 'warning' | 'neutral' {
   return qty <= 0 ? 'critical' : qty <= 3 ? 'warning' : 'neutral';
 }
@@ -67,7 +63,6 @@ export function CatalogPanel({
   skus, loading, canWrite, onCreate, onUpdate,
 }: {
   skus: Sku[]; loading: boolean; canWrite: boolean;
-  /** Resolve to an error message to keep the dialog open with it, or null when saved. */
   onCreate: (input: CatalogInput) => Promise<string | null>;
   onUpdate: (id: string, patch: Partial<Sku>) => Promise<string | null>;
 }) {
@@ -122,8 +117,6 @@ export function CatalogPanel({
     </div>
   );
 }
-
-// ---- Add / edit a catalog item --------------------------------------------
 
 function SkuModal({ sku, onClose, onSave, onToggleActive }: {
   sku?: Sku; onClose: () => void; onSave: (input: CatalogInput) => Promise<string | null>; onToggleActive?: () => void;
@@ -205,13 +198,10 @@ function SkuModal({ sku, onClose, onSave, onToggleActive }: {
   );
 }
 
-// ---- Request to exchange: draw a stocked part from the store for a job -----
-
 export function ExchangeModal({ jobLabel, skus, onClose, onExchange }: {
   jobLabel: string; skus: Sku[];
   onClose: () => void; onExchange: (sku: Sku, qty: number) => void;
 }) {
-  // Only stocked, active items with something on hand can be drawn.
   const available = skus.filter(s => s.active && s.trackStock && s.stockOnHand > 0);
   const [skuId, setSkuId] = useState(available[0]?.id ?? '');
   const [qty, setQty] = useState<number | null>(1);
@@ -256,8 +246,6 @@ export function ExchangeModal({ jobLabel, skus, onClose, onExchange }: {
     </Modal>
   );
 }
-
-// ---- The maintenance screens' dialog: the shared Modal at their usual width --------------
 
 export function Modal(p: Parameters<typeof SharedModal>[0]) {
   return <SharedModal width={480} {...p} />;

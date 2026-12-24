@@ -4,18 +4,11 @@ import Icon from '../../components/Icon';
 import { cx } from '../../lib/design-tokens';
 import { categoryLabel, categoryFlagged, scaleText, type Scale } from '../../lib/reviewRules';
 
-/* Pieces of the Reviews screens laid out the way Airbnb's host Reviews page is (owner, 3 Nov 2026): a big overall
- * score with a star, a row per category with its icon, score and a thin bar, the 5-to-1 spread, review cards with the
- * guest's initials, the stay, the stars and a "Show more", the host's response under the review. Our tokens and
- * fonts, no Airbnb marks. Booking.com keeps its own look: a score out of 10 in a box, and Liked / Disliked. */
-
-/** Icons already in the app's icon set (adding new ones grows the first download). */
 export const CATEGORY_ICON: Readonly<Record<string, string>> = {
   cleanliness: 'Sparkles', accuracy: 'CircleCheck', checkin: 'KeyRound', communication: 'MessageSquare', location: 'MapPin', value: 'Tag',
   staff: 'Users', facilities: 'Building2', comfort: 'Sofa', services: 'BadgeCheck',
 };
 
-/** One filled star, sized by the surrounding text (1em). */
 export function StarMark({ className }: { className?: string }) {
   return <Star aria-hidden size="1em" fill="currentColor" strokeWidth={0} className={cx('inline-block flex-none', className)} />;
 }
@@ -29,7 +22,6 @@ export function Stars({ n, max = 5, size = 'sm', label }: { n: number; max?: 5; 
   );
 }
 
-/** A Booking.com score: the number out of 10 in a dark box, as Booking.com shows it. */
 export function TenBox({ value, size = 'sm' }: { value: number; size?: 'sm' | 'base' }) {
   return (
     <span className={cx('inline-flex items-center justify-center rounded-[6px_6px_6px_0] bg-black text-white font-semibold tabular-nums',
@@ -40,7 +32,6 @@ export function TenBox({ value, size = 'sm' }: { value: number; size?: 'sm' | 'b
   );
 }
 
-/** A score on its channel's own scale: stars for Airbnb (and every channel rated out of 5), the box for Booking.com. */
 export function NativeScore({ s, size = 'sm' }: { s: Scale; size?: 'sm' | 'base' }) {
   return s.max === 10
     ? <span className="inline-flex items-center gap-1.5"><TenBox value={s.value} size={size} /><span className="text-meta text-muted-ink">/ 10</span></span>
@@ -58,7 +49,6 @@ export function Avatar({ name, size = 44 }: { name: string; size?: number }) {
   );
 }
 
-/** One category the Airbnb way: icon, name, a thin bar and the score. `score` and `max` are on the scale shown. */
 export function CategoryRow({ k, score, max, reviews, flagKey }: { k: string; score: number | null; max: 5 | 10; reviews?: number; flagKey?: boolean }) {
   const flagged = !!flagKey && max === 5 && categoryFlagged(k, score);
   return (
@@ -73,7 +63,6 @@ export function CategoryRow({ k, score, max, reviews, flagKey }: { k: string; sc
   );
 }
 
-/** Six categories in two columns on a wide screen, one on a phone, Airbnb's order. */
 export function CategoryGrid({ keys, scores, max, flag }: { keys: readonly string[]; scores: Record<string, { average: number; reviews: number } | undefined>; max: 5 | 10; flag?: boolean }) {
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8">
@@ -82,7 +71,6 @@ export function CategoryGrid({ keys, scores, max, flag }: { keys: readonly strin
   );
 }
 
-/** Airbnb's "Overall rating" spread: a thin bar per star, 5 down to 1. */
 export function Distribution({ stars, total, onPick }: { stars: Record<string, number>; total: number; onPick?: (n: number) => void }) {
   return (
     <div className="flex flex-col gap-1.5">
@@ -104,7 +92,6 @@ export function Distribution({ stars, total, onPick }: { stars: Record<string, n
   );
 }
 
-/** Tag chips: green-edged for a compliment, red-edged for a complaint. */
 export function TagChips({ tags, counts }: { tags: { code: string; label: string; tone: string; count?: number }[]; counts?: boolean }) {
   if (!tags.length) return null;
   return (
@@ -119,7 +106,6 @@ export function TagChips({ tags, counts }: { tags: { code: string; label: string
   );
 }
 
-/** Long text cut to a few lines with "Show more", as Airbnb's cards do. */
 export function Clamp({ text, lines = 4 }: { text: string; lines?: number }) {
   const [open, setOpen] = useState(false);
   const long = text.length > lines * 90 || text.split('\n').length > lines;
@@ -137,7 +123,6 @@ export function Clamp({ text, lines = 4 }: { text: string; lines?: number }) {
   );
 }
 
-/** A soft notice box (Airbnb's private feedback and "hidden until you review" panels). */
 export function Notice({ icon, title, children, tone = 'muted', action }: { icon: string; title: string; children?: ReactNode; tone?: 'muted' | 'warning' | 'critical' | 'info'; action?: ReactNode }) {
   const toneCls = tone === 'warning' ? 'bg-warning-bg border-warning-line' : tone === 'critical' ? 'bg-critical-bg border-critical-line' : tone === 'info' ? 'bg-info-bg border-info-line' : 'bg-muted border-line';
   return (
@@ -152,7 +137,6 @@ export function Notice({ icon, title, children, tone = 'muted', action }: { icon
   );
 }
 
-/** Booking.com sends its review as "Liked: ..." and "Disliked: ..." lines (functions/_lib/channexMessageSync.ts). */
 export function splitBooking(comment: string | null): { headline: string | null; liked: string | null; disliked: string | null } {
   if (!comment) return { headline: null, liked: null, disliked: null };
   const lines = comment.split('\n');
@@ -162,7 +146,6 @@ export function splitBooking(comment: string | null): { headline: string | null;
   return { headline: rest, liked, disliked };
 }
 
-/** "Stayed Oct 2026 · 3 nights", from the stay dates. */
 export function stayLine(checkIn: string | null, checkOut: string | null): string | null {
   if (!checkIn || !checkOut) return null;
   const n = Math.round((Date.parse(`${checkOut}T00:00:00Z`) - Date.parse(`${checkIn}T00:00:00Z`)) / 864e5);

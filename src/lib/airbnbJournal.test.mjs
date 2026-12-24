@@ -1,5 +1,3 @@
-// node --experimental-strip-types --test src/lib/airbnbJournal.test.mjs. The journal entry for one Airbnb payout
-// (finance, 18 Dec 2026): Dr bank, one line per booking, money taken back on the other side, only once settled.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { journalFor, keyOf, shareByNights, DEFAULT_JOURNAL_ACCOUNTS } from '../../functions/_lib/airbnbJournal.ts';
@@ -30,7 +28,7 @@ test('one line per booking; a booking with money taken back is a debit; the host
   assert.deepEqual(rows(j), [
     ['310-0010', paid, 0],
     ['660-0020', 20276, 0],
-    ['550-0010', 20074, 0], // HMFEE: 500.00 paid, 700.74 taken back
+    ['550-0010', 20074, 0],
     ['550-0010', 0, 44567],
     ['550-0010', 0, 77199],
     ['800-0020', 0, 5389],
@@ -62,9 +60,6 @@ test('refused: not settled, lines not all there, a part with no account', () => 
   assert.match(journalFor(payout(1000), breakdown(parts), { bank: '310-0010' }).reason, /No account code for: stay/);
 });
 
-// Finance, 21 Dec 2026: the system makes the entry "with units". Each booking's line names the unit it was spent in; a
-// guest who moved part-way has a line per unit, shared by nights as the owner statement shares it (the last unit the
-// sen left over); the bank line, a line with no booking and a booking the system does not hold name none.
 test('each booking line names its unit; a moved guest is shared by nights; the bank and a rebate name none', () => {
   const parts = [
     part({ id: 'a', code: 'HMONE', value: 30000 }),
@@ -83,8 +78,8 @@ test('each booking line names its unit; a moved guest is shared by nights; the b
   assert.deepEqual(j.lines.map(l => [l.accountCode, l.debitSen, l.creditSen, l.unitId]), [
     ['310-0010', paid, 0, null],
     ['550-0010', 0, 30000, 'u-1'],
-    ['550-0010', 0, 33334, 'u-2'], // 1 night of 3
-    ['550-0010', 0, 66667, 'u-3'], // 2 nights, and the sen left over
+    ['550-0010', 0, 33334, 'u-2'],
+    ['550-0010', 0, 66667, 'u-3'],
     ['800-0020', 0, 2000, 'u-1'],
     ['810-0030', 0, 500, null],
     ['550-0010', 0, 700, null],

@@ -1,5 +1,3 @@
-// The Unit report's click-to-lock shows a click before the server answers (src/lib/lockOverrides.ts). Final review I1:
-// a double click (lock, then unlock before the lock saved) left the cell showing "open" while the lock was stored.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -14,7 +12,6 @@ test('a second click on a cell whose click is still on its way is ignored; anoth
 });
 
 test('when the report reloads, a finished click no longer overrides what the server says, even when they disagree', () => {
-  // The screen showed "open" for u1's cleaning; the server stored the lock. Nothing is on its way any more.
   assert.deepEqual(settleOverrides({ u1: { cleaning: null } }, new Set()), {});
 });
 

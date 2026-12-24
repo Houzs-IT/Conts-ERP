@@ -7,23 +7,11 @@ import { Button } from './Button';
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type=hidden]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 const FIELD = 'input:not([disabled]):not([readonly]):not([type=hidden]):not([type=checkbox]):not([type=radio]), select:not([disabled]), textarea:not([disabled])';
 
-/**
- * The one way a dialog behaves, whatever it looks like (owner, 3 Nov 2026):
- *  - focus moves into it (the first field, else the dialog) and back to what opened it on close; Tab stays inside;
- *  - Escape and a click on the dimmed backdrop close it, unless it is busy;
- *  - once a field in it has changed (typed, a native checkbox or date, a pick in the shared Select), Escape and the
- *    backdrop ask "Discard your changes?" instead of throwing the work away. Cancel (the footer button) still closes at
- *    once: it is a deliberate choice. A choice made with plain buttons is not seen: pass `dirty` for those.
- * A dialog opened over this one (a confirmation, a picker) takes Escape first.
- * `dirty` replaces the guess when the caller knows better: false for a picker whose only field is a search box.
- */
 export function DialogFrame({ label, onClose, busy, dirty, children, className, panelClassName, panelStyle, role = 'dialog', initialFocus = 'field' }: {
   label: string; onClose: () => void; busy?: boolean; dirty?: boolean; children: ReactNode;
-  /** Overlay classes; the default centres the panel on a dimmed page. */
   className?: string;
   panelClassName?: string; panelStyle?: CSSProperties;
   role?: 'dialog' | 'alertdialog';
-  /** 'field': the first field, else the dialog itself. 'panel': the dialog itself (read-only dialogs, long forms). */
   initialFocus?: 'field' | 'panel';
 }) {
   const overlay = useRef<HTMLDivElement>(null);
@@ -56,7 +44,6 @@ export function DialogFrame({ label, onClose, busy, dirty, children, className, 
   useEffect(() => {
     const p = panel.current;
     if (!p) return;
-    // The first change also holds the tab's unsaved work, so a deploy does not reload it under the dialog (main.tsx).
     let release: (() => void) | null = null;
     const mark = (e: Event) => {
       if ((e.target as HTMLElement | null)?.closest?.('[data-dialog-ignore-dirty]')) return;
@@ -67,7 +54,6 @@ export function DialogFrame({ label, onClose, busy, dirty, children, className, 
     p.addEventListener('change', mark);
     const onKey = (e: KeyboardEvent) => {
       if ((e.key !== 'Escape' && e.key !== 'Tab') || e.defaultPrevented) return;
-      // Only the topmost modal answers: a confirmation or another dialog opened over this one goes first.
       const modals = [...document.querySelectorAll('[role=dialog][aria-modal=true], [role=alertdialog]')];
       if (modals.length && modals[modals.length - 1] !== overlay.current) return;
       if (e.key === 'Escape') { e.preventDefault(); void requestClose(); return; }
@@ -95,23 +81,6 @@ export function DialogFrame({ label, onClose, busy, dirty, children, className, 
   );
 }
 
-/**
- * THE dialog: title, optional sub line, body, and the buttons at the foot (Cancel left of the main action, on the right).
- * Every form dialog in Property OS renders this, directly or through a one-line local wrapper, so a change here is a
- * change everywhere (owner, 3 Nov 2026). Behaviour (focus, Escape, backdrop, keep-open when dirty) comes from DialogFrame.
- * The header and footer stay put and the body scrolls when the form is taller than the screen. Pass `onSubmit` to make
- * Enter submit: the body and footer then sit in one form, and a submit button in the footer triggers it.
- * `body="flush"` drops the body padding for a list that runs edge to edge; `body="raw"` hands the space below the title
- * to the children, who then bring their own form and footer. `layer="over"` sits above other dialogs (a decision opened
- * from a dialog or the drawer).
- * ConfirmDialog is for yes/no confirmations; Drawer for side panels.
- *
- * Conts DS v2 (Nov 2026): `size` picks one of three widths (sm 420, md 560, lg 860; `width` still works and is used
- * when no size is given). `eyebrow` puts a small gold label over the title. `aside` adds a right-hand summary panel
- * (a live price summary, "what this changes"); it stacks under the form on a phone. `footNote` is a quiet note on
- * the left of the footer, where a destructive text button also belongs. The footer stays put while the body scrolls,
- * and on a phone (640px and under) the dialog rises from the bottom as a sheet.
- */
 const MODAL_SIZE = { sm: 420, md: 560, lg: 860 } as const;
 const OVERLAY = 'ds-dialog-overlay fixed inset-0 grid place-items-center p-4 sm:p-6 bg-[var(--color-surface-scrim)] [animation:fade-in_var(--motion-standard)_var(--ease-out)_both]';
 
@@ -140,8 +109,6 @@ export function Modal({ title, sub, onClose, children, footer, width = 460, busy
       )}
     </>
   );
-  // Portalled to the page body: opened inside a drawer (which animates with a transform), a fixed overlay would
-  // otherwise be pinned to the drawer instead of covering the screen.
   return createPortal(
     <DialogFrame label={title} onClose={onClose} busy={busy} dirty={dirty}
       className={`${OVERLAY} ${layer === 'over' ? 'z-[80]' : 'z-[60]'}`}
@@ -155,7 +122,6 @@ export function Modal({ title, sub, onClose, children, footer, width = 460, busy
   );
 }
 
-/** The common form dialog: Modal with Cancel and one submit button. Enter submits once the form can be sent. */
 export function FormModal({ title, sub, onClose, onSubmit, submitLabel, canSubmit, disabledReason = 'Fill the required fields first', width = 480, busy, children, size, eyebrow, aside }: {
   title: string; sub?: ReactNode; onClose: () => void; onSubmit: () => void; submitLabel: string; canSubmit: boolean;
   disabledReason?: string; width?: number; busy?: boolean; children: ReactNode;

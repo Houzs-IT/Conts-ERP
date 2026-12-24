@@ -7,16 +7,6 @@ import type { BookingChannel } from '../lib/types';
 import Icon from './Icon';
 import ChannelMark from './ChannelMark';
 
-/* ------------------------------------------------------------------ *
- * The search box the top bar opens (`/`, Ctrl+K or Cmd+K, or the search button; on a phone the magnifier).
- * GET /api/search?q= finds rental records (bookings by Airbnb, Booking.com or Agoda reference, guest name, phone or
- * email; guests; units and buildings; owners; maintenance and cleaning jobs; expenses; utility bills) and, through the
- * supply chain engine, projects, customers, quotations, orders, VOs, deliveries, delivery returns, invoices, purchase
- * orders, goods receipts, suppliers, products, service cases and stock documents (consignment documents too, once that
- * module is switched back on). Each kind follows the person's access. Five of each are shown, grouped; "See all" lists up to 50 of one kind. Loaded only when opened, so
- * the entry script stays small.
- * ------------------------------------------------------------------ */
-
 interface SearchResult {
   id: string; label: string; sub: string; kind: string; target: string;
   channel?: BookingChannel; state?: string; checkIn?: string; checkOut?: string; ref?: string | null; date?: string | null;
@@ -57,10 +47,8 @@ const KIND: Record<string, { icon: string; heading: string }> = {
   stock_adjustment: { icon: 'SlidersHorizontal', heading: 'Stock adjustments' },
 };
 const KIND_ORDER = Object.keys(KIND);
-/** Shown per kind before "See all" (the server sends one more when there are more). */
 const SHOWN = 5;
 
-/** The second line of a result, with dates and states in words ("13 Sep – 16 Sep 2026 · Confirmed"). */
 function subline(r: SearchResult) {
   if (r.kind === 'reservation') {
     const parts = [r.checkIn && r.checkOut ? dateRange(r.checkIn, r.checkOut) : null, r.state ? stateLabel('reservation', r.state) : null, r.sub];
@@ -79,7 +67,6 @@ export default function GlobalSearch({ compact, onClose, go }: {
 }) {
   const [query, setQuery] = useState('');
   const [debounced, setDebounced] = useState('');
-  /** "See all" of one kind; null shows every kind, five each. */
   const [only, setOnly] = useState<string | null>(null);
   const [active, setActive] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -89,8 +76,6 @@ export default function GlobalSearch({ compact, onClose, go }: {
   useEffect(() => { setOnly(null); }, [debounced]);
   const { data, loading } = useApi<SearchResult[]>(`/search?q=${encodeURIComponent(debounced)}${only && debounced ? `&kind=${encodeURIComponent(only)}` : ''}`);
 
-  // The server has already matched; results are only grouped here (filtering again by label used to drop
-  // every booking found by its reference, because the reference is not in the label).
   const { rows, notice } = useMemo(() => {
     const list = data ?? [];
     const out: Row[] = [];
@@ -149,7 +134,6 @@ export default function GlobalSearch({ compact, onClose, go }: {
             <span style={{ fontSize: text.meta, color: color.textMuted }}>{KIND[only]?.heading}</span>
           </div>
         )}
-        {/* Never taller than the window (a phone's keyboard takes half of it). */}
         <div style={{ maxHeight: compact ? 'calc(100dvh - 80px)' : 'min(480px, calc(100dvh - 12vh - 90px))', overflowY: 'auto', overscrollBehavior: 'contain', padding: 6 }}>
           {notice && (
             <div role="status" style={{ display: 'flex', gap: 8, alignItems: 'flex-start', margin: '4px 6px 6px', padding: '8px 10px', borderRadius: radius.control, background: 'var(--color-warning)', color: 'var(--color-warning-fg)', fontSize: text.meta }}>

@@ -1,7 +1,3 @@
-// node --test src/lib/mcpGetDocument.test.mjs. AI Connector get_document + get_file (functions/_lib/mcpGetDocument.ts),
-// against a stand-in ERP whose replies have the shapes the real handlers return. `deny` makes a path answer 403 (a role
-// without that access), so the tests prove a refused record gives no data and no files, and get_file never serves a
-// file the record does not list.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
@@ -85,7 +81,6 @@ test('pickHit: exact number, reference or name only (case and spaces ignored), n
   const two = G.pickHit(SEARCH.twin, 'twin');
   assert.equal(two.hit, null); assert.equal(two.exact.length, 2);
   assert.equal(G.pickHit([{ kind: 'notice', id: 'engine', label: 'HMA123' }], 'HMA123').hit, null);
-  // A cleaning job is labelled with its unit's name: the unit's name opens the unit (seen on the local demo data).
   assert.equal(G.pickHit([{ kind: 'unit', id: 'u1', label: 'Skyline D25-13' }, { kind: 'cleaning', id: 't1', label: 'Skyline D25-13' }], 'skyline d25-13').hit.id, 'u1');
 });
 
@@ -131,7 +126,6 @@ test('get_document: an owner statement by "<owner> YYYY-MM" attaches its PDF its
   assert.deepEqual(b.files, [{ fileId: 'statement:s1:receipt/d5', name: 'tnb.pdf', mimeType: 'application/pdf', sizeKB: 1 }]);
   assert.doesNotMatch(JSON.stringify(b.pdf) + JSON.stringify(r.attached), NO_URL);
   assert.equal((await G.runGetDocument(deps, 'tan ah kow 2026-11', true, 2)).status, 400, 'a small PDF has one part');
-  // A receipt whose record keeps no type or size is opened once to measure it (live test, 14 Dec 2026), never attached.
   assert.deepEqual(fetched, ['/api/documents/d5/download']);
 });
 
@@ -301,7 +295,6 @@ test('re-review of #1714: an email has its base64 and quoted-printable text part
   assert.ok(out.includes('Content-Transfer-Encoding: 8bit'));
   assert.ok(out.includes('iVBORw0KGgo='), 'a binary part stays as it is');
   assert.ok(out.includes('--BOUND--'));
-  // An email with nothing to take out comes back byte for byte.
   const plain = new TextEncoder().encode(['Content-Type: text/plain', 'Content-Transfer-Encoding: base64', '', btoa('hello'), ''].join('\r\n'));
   assert.equal(G.scrubTextFile(plain, 'message/rfc822', 'a.eml'), plain);
 });
@@ -318,19 +311,16 @@ test('re-review of #1714: UTF-16 text (by its byte order mark) is scrubbed and s
 
 test('re-review @3c50c464: text parts by file name, every message of an mbox, UTF-16 without a byte order mark, and the size cap', () => {
   const link = 'https://os.theconts.com/reset-password?token=abc';
-  // a text attachment sent as application/octet-stream, picked by its file name
   const eml = ['Content-Type: multipart/mixed; boundary=B', '', '--B', 'Content-Type: application/octet-stream; name="notes.txt"',
     'Content-Disposition: attachment; filename="notes.txt"', 'Content-Transfer-Encoding: base64', '', btoa(`see ${link}`), '--B--', ''].join('\r\n');
   const e = new TextDecoder().decode(G.scrubTextFile(new TextEncoder().encode(eml), 'message/rfc822', 'a.eml'));
   assert.ok(!e.includes('token=abc') && e.includes('(link withheld)'), e);
-  // mbox: two messages, the second base64
   const mbox = ['From a@x Mon Dec 14 10:00:00 2026', 'Subject: one', '', `plain ${link}`, '',
     'From b@x Mon Dec 14 11:00:00 2026', 'Subject: two', 'Content-Type: text/plain', 'Content-Transfer-Encoding: base64', '', btoa(`second https://x.com/invite/zz`), ''].join('\n');
   const m = new TextDecoder().decode(G.scrubTextFile(new TextEncoder().encode(mbox), 'application/octet-stream', 'box.mbox'));
   assert.ok(!m.includes('token=abc') && !m.includes('x.com/invite'), m);
   assert.equal((m.match(/\(link withheld\)/g) ?? []).length, 2, m);
   assert.ok(m.includes('From b@x Mon Dec 14 11:00:00 2026'));
-  // UTF-16 with no byte order mark, found by its NULs
   for (const le of [true, false]) {
     const t = `See ${link} ok`;
     const b = new Uint8Array(t.length * 2);
@@ -340,7 +330,6 @@ test('re-review @3c50c464: text parts by file name, every message of an mbox, UT
     assert.equal(new TextDecoder(le ? 'utf-16le' : 'utf-16be').decode(out), 'See (link withheld) ok');
   }
   assert.equal(G.utf16(new TextEncoder().encode('plain ascii text')), null);
-  // over the cap: refused (null), never passed on unchecked
   const huge = new Uint8Array(5_000_001).fill(0x61);
   assert.equal(G.scrubTextFile(huge, 'text/plain', 'big.txt'), null);
   assert.equal(G.scrubTextFile(huge, 'application/pdf', 'big.pdf'), huge);
@@ -372,7 +361,6 @@ test('scrub limits (re-review S2): base64 is read by RFC 2045, and an irregular 
     const out = new TextDecoder().decode(G.scrubTextFile(new TextEncoder().encode(eml), 'message/rfc822', 'a.eml'));
     assert.ok(out.includes('(link withheld)') && !out.includes('token=abc') && !out.includes(b), `${what}: ${out}`);
   }
-  // A quantum of one character holds no byte: the part's body is withheld.
   const eml = `Content-Type: text/plain\r\nContent-Transfer-Encoding: base64\r\n\r\nQ=${enc(link)}\r\n`;
   const out = new TextDecoder().decode(G.scrubTextFile(new TextEncoder().encode(eml), 'message/rfc822', 'a.eml'));
   assert.ok(out.includes(G.PART_WITHHELD) && !out.includes('token=abc') && !out.includes(enc(link)), out);

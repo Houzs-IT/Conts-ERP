@@ -24,20 +24,10 @@ import type { AttendanceLine } from '../../../functions/api/attendance/index';
 import type { HoursPayload } from '../../../functions/api/working-hours/index';
 import { DEPARTMENTS, DEPARTMENT_LABEL, departmentOf, type Employee } from '../../../functions/_lib/hrFields';
 
-/* ------------------------------------------------------------------ *
- * HR > Employees > Attendance: Hookka's Attendance tab. The month's
- * figures on top, then everyone on the day: when they punched, whether at
- * a building (within its radius, with a map link), and the selfies, or that
- * they are not in or on leave. The office fixes a forgotten clock-out or
- * keys a day nobody punched here; the portal's Clock screen is where
- * people punch.
- * ------------------------------------------------------------------ */
-
 interface DayPayload { date: string; today: string; buildingsWithLocation: number; data: AttendanceLine[] }
 
 const hm = (min: number): string => `${Math.floor(min / 60)}h ${String(min % 60).padStart(2, '0')}m`;
 const shift = (day: string, by: number): string => new Date(Date.parse(`${day}T00:00:00Z`) + by * 86_400_000).toISOString().slice(0, 10);
-/** "08:30" in Malaysia time, for the fix form. */
 const hhmm = (iso: string): string => time(iso).slice(0, 5);
 const place = (p: Nearest | null): string =>
   !p ? '' : p.onSite ? `At ${p.name}` : `${p.metres >= 1000 ? `${(p.metres / 1000).toFixed(1)} km` : `${p.metres} m`} from ${p.name}`;
@@ -60,8 +50,6 @@ function departmentChipsOf(lines: AttendanceLine[]): SegmentOption<string>[] {
   ];
 }
 
-/** Hookka's location badge: at a building (within its radius), off-site, or no location. The clock-in
- *  decides; the clock-out stands in when the clock-in had no GPS. Soft only: it never blocks a punch. */
 function siteOf(l: AttendanceLine): { label: string; tone: 'success' | 'warning' | 'neutral'; off: boolean } {
   const p = l.punch;
   if (!p) return { label: '', tone: 'neutral', off: false };
@@ -72,7 +60,6 @@ function siteOf(l: AttendanceLine): { label: string; tone: 'success' | 'warning'
   return near.onSite ? { label: `At ${near.name}`, tone: 'success', off: false } : { label: `Off-site · ${place(near)}`, tone: 'warning', off: true };
 }
 
-/** Where each punch was, as map links: In and Out, or one when only one had GPS. */
 function MapLinks({ line }: { line: AttendanceLine }) {
   const p = line.punch;
   if (!p || (!p.inAt && !p.outAt)) return null;
@@ -83,14 +70,10 @@ function MapLinks({ line }: { line: AttendanceLine }) {
   return <span className="flex gap-2">{p.inAt && link(p.inAt, 'Map in')}{p.outAt && link(p.outAt, 'Map out')}</span>;
 }
 
-/** Someone with no punch on the day: on approved leave, or not in. */
 const absence = (l: AttendanceLine) => (l.leave ? <StatusBadge tone="neutral" label="On leave" size="sm" /> : <StatusBadge tone="warning" label="Not in" size="sm" />);
 
 const monthEnd = (m: string): string => `${m}-${String(new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0)).getUTCDate()).padStart(2, '0')}`;
 
-/** Hookka's month dashboard over the calendar month of the day shown: active workers, average salary, and the hours one
- *  person logs in one day (logged hours, the punch where nothing is logged, over the person-days). Efficiency and
- *  production hours wait for production time to be decided. */
 function MonthFigures({ day, today }: { day: string; today: string }) {
   const month = day.slice(0, 7);
   const to = monthEnd(month) < today ? monthEnd(month) : today;
@@ -129,7 +112,6 @@ export default function AttendanceTab() {
   const shown = data?.date ?? day ?? '';
   const setDay = (d: string) => setParams(p => { const n = new URLSearchParams(p); n.set('day', d); return n; }, { replace: true });
   const lines = data?.data ?? [];
-  // Everyone active is listed, punched or not, so a missing punch shows; who is not in or on leave is also counted.
   const punched = lines.filter(l => l.punch);
   const offSite = punched.filter(l => siteOf(l).off).length;
   const onLeave = lines.filter(l => !l.punch && l.leave).length;
@@ -225,7 +207,6 @@ export default function AttendanceTab() {
   );
 }
 
-/** Hookka's punch thumbnails: small selfies that load as they scroll into view; a click shows the full one. */
 function Selfies({ line, onOpen }: { line: AttendanceLine; onOpen: (p: { src: string; title: string }) => void }) {
   const p = line.punch;
   if (!p) return null;
@@ -244,13 +225,11 @@ function Selfies({ line, onOpen }: { line: AttendanceLine; onOpen: (p: { src: st
   return <span className="flex gap-2">{p.inPhoto && thumb('in', p.clockInAt)}{p.outPhoto && thumb('out', p.clockOutAt)}</span>;
 }
 
-/** Fix a punch's times, or (no punch on the day) key the day for someone who forgot to clock in. */
 function FixModal({ line, day, onClose, onSaved }: { line: AttendanceLine; day: string; onClose: () => void; onSaved: () => void }) {
   const toast = useToast();
   const p = line.punch;
   const [clockIn, setClockIn] = useState(p ? hhmm(p.clockInAt) : '');
   const [clockOut, setClockOut] = useState(p?.clockOutAt ? hhmm(p.clockOutAt) : '');
-  // The clock-out's own Malaysia day is after the work day: a shift past midnight.
   const [outNextDay, setOutNextDay] = useState(!!p?.clockOutAt && mytDay(p.clockOutAt) > p.date);
   const [note, setNote] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});

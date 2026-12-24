@@ -1,5 +1,3 @@
-// node --test src/lib/statementPdf.test.mjs (npm test). One owner with two units, as /api/statements/:id/report answers.
-// STATEMENT_PDF_OUT=<file> also writes the PDF, to look at.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
@@ -30,7 +28,6 @@ const report = {
     company: { legalName: 'The Conts Sdn Bhd', companyNumber: '202401000001', address: 'No. 2, Jalan Kerinchi\nKL Gateway, Kerinchi Lestari, 59200 Kuala Lumpur', phone: '+60 11-6133 3289', email: 'hello@example.com', logo: '' },
     paymentTerms: 'Within 14 days', monthlyTerms: ['Figures are in Malaysian ringgit.', 'Report errors within 7 days of this statement.'], yearTerms: ['Year to date from Property OS statements.'],
   },
-  // A Chinese character the built-in font cannot draw: it must print as "?" rather than stop the file.
   owner: { name: 'Lim 林 Chee Keong', phone: '+60 12-345 6789', email: 'lim@example.com' },
   units: [unit({}), unit({ unitId: 'u2', code: 'SKY-A30-07', refNo: '2609-A3007', basis: 'fixed_rent', model: 'grr', fixedRent: 310000, payoutBeforeAdjustments: 310000, adjustments: [], netPayout: 310000 })],
 };

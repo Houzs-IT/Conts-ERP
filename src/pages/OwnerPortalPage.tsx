@@ -31,12 +31,12 @@ type ChargeTo = 'owner' | 'warranty' | 'the_conts';
 
 interface GrossToNetLine {
   label: string;
-  amount: number; // integer sen; negative for fees/expenses
+  amount: number;
   type: 'gross' | 'fee' | 'expense' | 'net';
   reference?: string;
 }
 interface Summary {
-  period: string; // YYYY-MM
+  period: string;
   isFinal: boolean;
   statementId: string;
   unitsLabel: string;
@@ -45,12 +45,10 @@ interface Summary {
     amount: number; state: PayoutState;
     paidAt: string | null; scheduledFor: string | null;
     bankName: string | null; bankLast4: string | null;
-    /** Each account the month was paid to, when some units pay to a different account; empty otherwise. */
     accounts?: { bankName: string | null; last4: string }[];
   };
   grossToNet: GrossToNetLine[];
   stats: { occupancy: number; adr: number; bookings: number; rating: number | null; reviews: number };
-  /** Set on every answer of the sample owner portal: the screen then carries the Sample data mark. */
   sample?: boolean;
 }
 interface TrendPoint { period: string; netPayout: number }
@@ -73,8 +71,6 @@ interface StatementDetail {
   units: DetailUnit[];
 }
 
-/** No placeholder money is ever presented as the owner's — these figures tie out:
- *  9,260.00 − 2,315.00 − 385.00 − 78.00 = 6,482.00. */
 const SUMMARY: Summary = {
   period: '2026-08', isFinal: true, statementId: 's1',
   unitsLabel: 'Vista Jaya One #A-12-03',
@@ -122,9 +118,6 @@ const DOCS: { data: OwnerDoc[] } = {
   ],
 };
 
-/** Layered detail for the drill-down. Kept consistent with SUMMARY (one unit, same
- *  gross-to-net): 9,260.00 − 2,315.00 − 385.00 − 78.00 = 6,482.00. A multi-unit owner
- *  simply returns more entries in `units`, each with its own gross-to-net lines. */
 const BREAKDOWN: StatementDetail = {
   id: 's1', period: '2026-08', isFinal: true, unitsLabel: 'Vista Jaya One #A-12-03',
   grossBookingValue: 926000, managementFee: 231500, expensesTotal: 46300, adjustmentsTotal: 0, netPayout: 648200,
@@ -142,13 +135,10 @@ const BREAKDOWN: StatementDetail = {
   ],
 };
 
-/** Finished jobs shown before "Show more" in Unit health. */
 const DONE_SHOWN = 3;
 
-/** The portal's cards: white on the canvas with the soft card shadow (v2). */
 const CARD = 'bg-card border border-solid border-line-soft rounded-[18px] [box-shadow:var(--shadow-card,0_1px_0_rgba(17,24,16,.04),0_4px_18px_-8px_rgba(17,24,16,.13))]';
 
-/** A unit's photo stand-in: its building's own soft colour and monogram, so each building looks different. */
 function UnitPhoto({ label }: { label: string }) {
   const b = buildingOf(label);
   const h = hueOf(b);
@@ -165,13 +155,8 @@ const DOC_ICON: Record<OwnerDoc['type'], string> = {
   statement: 'FileText', contract: 'FileSignature', invoice: 'ReceiptText', report: 'FileBarChart',
 };
 
-/** Who the portal is opened for besides the owner themself. 'viewAs': staff opening one owner's real portal from Owner
- *  B; every read names the owner (?ownerId=, finance and management only, functions/_lib/ownerScope.ts) and the summary
- *  read records the view on the owner's History. 'sample': Owner B's sample portal, the same screens fed from Demo mode
- *  for a sample owner (/api/demo/portal, functions/_lib/demoPortal.ts); its answers carry sample: true. Both read-only. */
 export interface PortalSource { kind: 'viewAs' | 'sample'; ownerId: string; ownerName: string }
 
-/** The same API path for the owner themself, for staff viewing as one, or for a sample owner. */
 const pathFor = (path: string, source?: PortalSource, first = false) => {
   if (!source) return path;
   const base = source.kind === 'sample' ? path.replace(/^\/owner\//, '/demo/portal/') : path;
@@ -197,16 +182,13 @@ export default function OwnerPortalPage({ source }: { source?: PortalSource } = 
   const issues = health.data?.issues ?? [];
   const documents = docs.data?.data ?? [];
 
-  // Optimistic overlay: an approved quote moves waiting → assigned locally.
   const rows = useMemo(
     () => issues.map(i => (approved[i.id] ? { ...i, state: 'assigned' as TaskState } : i)),
     [issues, approved],
   );
 
-  // Unit health on a busy unit runs to dozens of jobs: open ones (and quotes to approve) always, finished ones folded.
   const openJobs = rows.filter(i => i.state !== 'resolved');
   const doneJobs = rows.filter(i => i.state === 'resolved').sort((a, b) => (b.resolvedAt ?? b.reportedAt).localeCompare(a.resolvedAt ?? a.reportedAt));
-  // Documents by year, newest first; the latest year open.
   const docYears = useMemo(() => {
     const m = new Map<string, OwnerDoc[]>();
     for (const d of [...documents].sort((a, b) => b.issuedAt.localeCompare(a.issuedAt))) {
@@ -270,7 +252,6 @@ export default function OwnerPortalPage({ source }: { source?: PortalSource } = 
           <span className="text-muted-ink">A sample owner and sample reservations from Demo mode. Not a real owner, statement or payout.</span>
         </div>
       )}
-      {/* A calm website for owners (v2 prototype, screens/portals.js): display title, then their units as cards. */}
       <header className="flex flex-col gap-1">
         <span className="ds-eyebrow">Owner portal</span>
         <h1 className="m-0 font-[Manrope,var(--font-sans)] font-extrabold text-[40px] max-[760px]:text-[26px] leading-[1.08] tracking-[-0.035em] text-ink">Your units</h1>
@@ -334,16 +315,13 @@ export default function OwnerPortalPage({ source }: { source?: PortalSource } = 
       </section>
       )}
 
-      {/* Report drill-down — combined statement → per-unit → per-line */}
       {st.statementId && st.isFinal && <StatementBreakdown statementId={st.statementId} source={source} />}
 
-      {/* Performance stats */}
       <StatRow cols={4}>
         {statsCards.map(s => <StatTile key={s.label} label={s.label} value={s.value} hint={s.note} />)}
       </StatRow>
 
       <div className="grid gap-5 [grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr))]">
-        {/* Earnings trend — inline SVG */}
         <section className={cx(CARD, 'p-5 flex flex-col gap-1')}>
           <span className="text-heading font-semibold tracking-[-0.01em]">Earnings over time</span>
           <span className="text-meta text-muted-ink">
@@ -354,7 +332,6 @@ export default function OwnerPortalPage({ source }: { source?: PortalSource } = 
           )}
         </section>
 
-        {/* Property health */}
         <section className={cx(CARD, 'overflow-hidden flex flex-col')}>
           <div className="px-5 py-4 text-heading font-semibold tracking-[-0.01em] [border-bottom:1px_solid_var(--color-line-soft)]">Unit health</div>
           {health.data && rows.length === 0 && <EmptyState bare icon="Wrench" title="No maintenance on your units" body="Repairs and quotes that need your approval appear here." />}
@@ -385,7 +362,6 @@ export default function OwnerPortalPage({ source }: { source?: PortalSource } = 
         </section>
       </div>
 
-      {/* Documents */}
       <section className={cx(CARD, 'overflow-hidden')}>
         <div className="px-5 py-4 text-heading font-semibold tracking-[-0.01em] [border-bottom:1px_solid_var(--color-line-soft)]">Documents</div>
         {docs.data && documents.length === 0 && <EmptyState bare icon="FileText" title="No documents yet" body="Your statements and contract will appear here." />}
@@ -405,7 +381,6 @@ export default function OwnerPortalPage({ source }: { source?: PortalSource } = 
                   <span className="text-copy font-medium [overflow-wrap:anywhere] text-pretty">{d.title}</span>
                   <span className="text-meta text-muted-ink">{d.meta}</span>
                 </div>
-                {/* On a phone the button is the icon alone, so the title keeps the row's width. */}
                 <Button size="md" variant="secondary" icon={<Icon name="Download" size="sm" />} onClick={() => downloadDoc(d)} aria-label={`Download ${d.title}`}>
                   <span className="max-sm:hidden">Download</span>
                 </Button>
@@ -429,12 +404,6 @@ export default function OwnerPortalPage({ source }: { source?: PortalSource } = 
   );
 }
 
-/**
- * Report drill-down. The owner sees the combined net at the top (the hero), then can
- * drill into each unit and, within a unit, into every gross / fee / expense / adjustment
- * line. Single-unit owners see their one unit expanded; multi-unit owners tap a unit to
- * open it. A vertical stack, so it reads the same on a phone as on the desktop.
- */
 function StatementBreakdown({ statementId, source }: { statementId: string; source?: PortalSource }) {
   const { data } = useApi<StatementDetail>(pathFor(`/owner/statements/${encodeURIComponent(statementId)}`, source), source ? undefined : BREAKDOWN);
   const [openUnit, setOpenUnit] = useState<string | null>(null);
@@ -497,7 +466,6 @@ function StatementBreakdown({ statementId, source }: { statementId: string; sour
   );
 }
 
-/** Owner-safe, factual language only — no internal shorthand (guide 15.2). */
 function issueLine(i: HealthIssue, showUnit: boolean): string {
   const where = showUnit ? `${buildingName(i.unitLabel)}. ` : '';
   if (i.state === 'waiting') {
@@ -512,9 +480,7 @@ function issueLine(i: HealthIssue, showUnit: boolean): string {
   return `${where}${i.detail ?? 'Reported'} ${date(i.reportedAt)}.`;
 }
 
-/** Net-payout trend. Uniform-scaled SVG so the gold stroke never distorts. */
 function TrendChart({ points }: { points: TrendPoint[] }) {
-  // Drawn at the box's real width, so 11px text stays 11px on a phone instead of shrinking with the drawing.
   const box = useRef<HTMLDivElement>(null);
   const [W, setW] = useState(640);
   useEffect(() => {
@@ -527,7 +493,6 @@ function TrendChart({ points }: { points: TrendPoint[] }) {
     return () => ro.disconnect();
   }, []);
   const H = 172, padX = 12, padTop = 20, padBottom = 34;
-  // A month label needs about 56px; on a narrow screen every other one is shown, always keeping the latest.
   const every = W / Math.max(1, points.length) < 56 ? 2 : 1;
   const vals = points.map(p => p.netPayout);
   const max = Math.max(...vals), min = Math.min(...vals);

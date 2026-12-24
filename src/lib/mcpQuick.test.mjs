@@ -1,7 +1,3 @@
-// node --test src/lib/mcpQuick.test.mjs. The AI Connector's quick answers, search / fetch shape, erp_get `fields`,
-// prompts (functions/_lib/mcpQuick.ts) and the one-token-check-per-lookup cache (functions/_lib/mcpInner.ts).
-// The replies below have the shapes the real handlers return (functions/api/dashboard/*, reservations/index.ts,
-// search/index.ts).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
@@ -17,7 +13,7 @@ test('money, percent, months and ranges', () => {
   assert.equal(Q.rm('x'), 0);
   assert.equal(Q.pctChange(110, 100), 10);
   assert.equal(Q.pctChange(5, 0), null);
-  assert.equal(Q.myToday(new Date('2026-11-25T17:00:00Z')), '2026-11-26'); // Malaysia is UTC+8
+  assert.equal(Q.myToday(new Date('2026-11-25T17:00:00Z')), '2026-11-26');
   assert.equal(Q.normaliseMonth('2026-10', '2026-11-25'), '2026-10');
   assert.equal(Q.normaliseMonth('2026-13', '2026-11-25'), '2026-11');
   assert.equal(Q.normaliseMonth(undefined, '2026-11-25'), '2026-11');
@@ -28,7 +24,7 @@ test('money, percent, months and ranges', () => {
   assert.deepEqual(Q.validRange('2026-11-01', '2026-11-30'), { from: '2026-11-01', to: '2026-11-30' });
   assert.equal(Q.validRange('2026-11-30', '2026-11-01'), null);
   assert.equal(Q.validRange('2026-11-01', 'soon'), null);
-  assert.equal(Q.validRange('2024-01-01', '2026-01-01'), null); // over 400 days
+  assert.equal(Q.validRange('2024-01-01', '2026-01-01'), null);
 });
 
 const kpis = (occ, gross, extra = true) => ({
@@ -52,11 +48,11 @@ test('business summary: the Dashboard tiles, against the month before, by channe
   assert.equal(s.thisMonth.reservationIncomeRm, 100000);
   assert.equal(s.thisMonth.activeUnits, 40.5);
   assert.equal(s.previousMonth.month, '2026-10');
-  assert.equal(s.change.occupancyPct, -7.5); // percentage points
-  assert.equal(s.change.reservationIncomeRm, -20); // percent
+  assert.equal(s.change.occupancyPct, -7.5);
+  assert.equal(s.change.reservationIncomeRm, -20);
   assert.deepEqual(s.byChannel[0], { channel: 'Airbnb', sharePct: 70, incomeRm: 70000 });
   assert.match(s.note, /in progress/);
-  assert.ok(JSON.stringify(s).length < 2500); // each money figure now carries its basis
+  assert.ok(JSON.stringify(s).length < 2500);
 });
 
 test('business summary: income and owner payout each say their basis and period; the payout has its own income beside it (live test)', () => {
@@ -96,7 +92,7 @@ test('reservations summary: the Reservations list totals, tabs, facets and to-do
   assert.deepEqual(s.toDo.directGuestsStillOwing, { count: 2, owedRm: 450 });
   assert.equal(s.byTab.inhouse, 12);
   assert.deepEqual(s.byChannel[1], { channel: 'agoda', reservations: 40 });
-  assert.equal('data' in s, false); // the page of rows is not passed on
+  assert.equal('data' in s, false);
   assert.ok(JSON.stringify(s).length < 1500);
 });
 
@@ -157,19 +153,18 @@ test('fetch ids round-trip; anything else is refused; list kinds are picked out 
   assert.equal(Q.FETCH_SPECS.reservation.path('a b'), '/api/reservations/a%20b');
   assert.deepEqual(Q.FETCH_SPECS.unit.query('u1'), { unitId: 'u1' });
   assert.equal(Q.FETCH_SPECS.owner.page('o1'), '/owners/o1');
-  assert.equal(Q.FETCH_SPECS.sales_order, undefined); // engine kinds: open the link from search
-  // Every detail path stays a readable connector path.
+  assert.equal(Q.FETCH_SPECS.sales_order, undefined);
   for (const [kind, s] of Object.entries(Q.FETCH_SPECS)) assert.match(s.path('x'), /^\/api\/[a-z/-]+(\/x)?$/, kind);
   const props = { generatedAt: 'x', buildings: [{ id: 'b1', name: 'Skyline' }], units: [{ id: 'u1', buildingId: 'b1' }] };
   assert.deepEqual(Q.findById(props, 'b1'), { id: 'b1', name: 'Skyline' });
   assert.equal(Q.findById(props, 'zz'), null);
-  assert.equal(Q.findById({ id: 'top' }, 'top'), null); // the reply itself is not a record
+  assert.equal(Q.findById({ id: 'top' }, 'top'), null);
   assert.equal(Q.docTitle('reservation', { externalRef: 'HM1', guestName: 'A' }), 'Reservation HM1');
   assert.equal(Q.docTitle('building', { name: 'Skyline' }), 'Building Skyline');
 });
 
 test('prompts expand to a question; unknown prompt is refused', () => {
-  assert.equal(Q.PROMPTS.length, 14); // round 4c added five role prompts (mcpWrite.test.mjs tests them); round 5 five help prompts
+  assert.equal(Q.PROMPTS.length, 14);
   for (const [p, tool] of [['how_do_i', 'how_to'], ['explain_module', 'module_overview'], ['what_does_it_mean', 'glossary'], ['explain_this_error', 'explain_error'], ['my_first_week', 'onboarding']]) {
     assert.deepEqual(Q.PROMPT_TOOLS[p], [tool]);
     assert.match(Q.promptText(p, { task: 'x', module: 'x', term: 'x', message: 'x', role: 'x' }), new RegExp(tool));
@@ -187,6 +182,6 @@ test('a verified token is reused briefly by the inner reads, then forgotten', ()
   rememberVerified('ctmcp_x', { tokenId: 't1' }, 1_000);
   assert.deepEqual(recallVerified('ctmcp_x', 5_000), { tokenId: 't1' });
   assert.equal(recallVerified('ctmcp_x', 16_001), null);
-  assert.equal(recallVerified('ctmcp_x', 5_000), null); // dropped once expired
+  assert.equal(recallVerified('ctmcp_x', 5_000), null);
   assert.equal(recallVerified('ctmcp_never', 1_000), null);
 });

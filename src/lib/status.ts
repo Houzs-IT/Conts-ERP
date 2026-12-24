@@ -1,13 +1,5 @@
-/**
- * The one status vocabulary. Every status pill and status menu in the app reads its words and colour from here,
- * through <StatusBadge entity value /> and <StatusMenu />. Stored values never change; only what people read does.
- * A value missing from its map still renders as words (humanised), never as a raw code like `checked_in`.
- */
-
-/** Meaning-based tones. `danger` is the red one; `accent` is the gold identity mark, never a warning. */
 export type StatusTone = 'success' | 'warning' | 'danger' | 'info' | 'neutral' | 'accent';
 
-/** Older names still passed by some callers: `critical` is danger, `gold` is accent. */
 export type AnyTone = StatusTone | 'critical' | 'gold';
 export const normTone = (t: AnyTone): StatusTone => (t === 'critical' ? 'danger' : t === 'gold' ? 'accent' : t);
 
@@ -31,10 +23,7 @@ const BOOKING = {
 } satisfies Vocab;
 
 export const STATUS_VOCAB = {
-  /* ---------- Rental side ---------- */
   booking: BOOKING,
-  /** A reservation as people read it: the stored state worked out against today's date (lib/bookingStatus stayPhase,
-   *  the same rule as the calendar and functions/api/units/stays.ts). Lists, the drawer and the calendar all show this. */
   stay: {
     upcoming: BOOKING.confirmed,
     arriving: { label: 'Arriving soon', tone: 'info' },
@@ -46,12 +35,10 @@ export const STATUS_VOCAB = {
     inquiry: BOOKING.inquiry,
     pending: BOOKING.pending,
   },
-  /** The calendar's status filter: the live booking states plus maintenance blocks, which have no booking state. */
   calendar: {
     confirmed: BOOKING.confirmed, checked_in: BOOKING.checked_in, checked_out: BOOKING.checked_out, pending: BOOKING.pending,
     blocked: { label: 'Blocked', tone: 'danger' },
   },
-  /** Staff sheet UNIT (23 Oct 2026): ready green, occupied blue, cleaning and maintenance yellow, blocked red. */
   readiness: {
     occupied: { label: 'Occupied', tone: 'info' },
     dirty: { label: 'Dirty', tone: 'warning' },
@@ -70,7 +57,6 @@ export const STATUS_VOCAB = {
     overdue: { label: 'Overdue', tone: 'danger' },
     reopened: { label: 'Reopened', tone: 'danger' },
   },
-  /** A repair job as the Maintenance screen reads it (derived from task state, approval and vendor). */
   maintenance: {
     new: { label: 'New', tone: 'neutral' },
     assigned: { label: 'Assigned', tone: 'neutral' },
@@ -81,7 +67,6 @@ export const STATUS_VOCAB = {
     missed: { label: 'Missed', tone: 'danger' },
     done: { label: 'Done', tone: 'success' },
   },
-  /** One clean, in words the office and the cleaner both use. */
   cleaning: {
     done: { label: 'Done', tone: 'success' },
     cleaning: { label: 'Cleaning', tone: 'info' },
@@ -104,12 +89,10 @@ export const STATUS_VOCAB = {
     failed: { label: 'Failed', tone: 'danger' },
     cancelled: { label: 'Cancelled', tone: 'neutral' },
   },
-  /** Whether an owner can sign in to the owner portal. */
   owner: {
     active: { label: 'Active', tone: 'success' },
     not_invited: { label: 'Not invited', tone: 'neutral' },
   },
-  /** A staff or owner login on Users and roles. */
   user: {
     active: { label: 'Active', tone: 'success' },
     invited: { label: 'Invited', tone: 'warning' },
@@ -143,7 +126,6 @@ export const STATUS_VOCAB = {
     running: { label: 'Running', tone: 'success' },
     not_running: { label: 'Not running yet', tone: 'neutral' },
   },
-  /** A money action waiting for, or decided by, an approver. */
   approval: {
     pending: { label: 'Waiting', tone: 'warning' },
     approved: { label: 'Approved', tone: 'success' },
@@ -157,7 +139,6 @@ export const STATUS_VOCAB = {
     bad: { label: 'Bad review', tone: 'danger' },
     hidden: { label: 'Hidden until you review the guest', tone: 'info' },
   },
-  /** The host's review of an Airbnb guest (functions/_lib/guestReviews.ts). to_write and held are worked out on the screen. */
   guest_review: {
     to_write: { label: 'To review', tone: 'neutral' },
     needs_approval: { label: 'Needs approval', tone: 'warning' },
@@ -168,8 +149,6 @@ export const STATUS_VOCAB = {
     failed: { label: 'Not sent', tone: 'danger' },
     closed: { label: 'Window closed', tone: 'neutral' },
   },
-  /** A request on IT Support, as the person who sent it reads it. The values are the IT Hub's. `resolved` is IT
-   *  saying it is fixed and asking the person to check; `waiting_reporter` is IT waiting for their answer. */
   it_request: {
     open: { label: 'Sent', tone: 'neutral' },
     in_progress: { label: 'In progress', tone: 'info' },
@@ -196,7 +175,6 @@ export const STATUS_VOCAB = {
     active: { label: 'Active', tone: 'success' },
     inactive: { label: 'Inactive', tone: 'neutral' },
   },
-  /** Expenses carry no workflow status; the category is shown with its own colour. */
   expense_category: {
     internet: { label: 'Internet', tone: 'info' },
     electricity: { label: 'Electricity', tone: 'warning' },
@@ -212,26 +190,22 @@ export const STATUS_VOCAB = {
     other: { label: 'Other', tone: 'neutral' },
   },
 
-  // A utility bill on the utility listing (src/lib/utilityGrid.ts billState).
   utility_bill: {
     pending: { label: 'Not charged yet', tone: 'warning' },
     charged: { label: 'Charged to owner', tone: 'success' },
     record: { label: 'Record only', tone: 'info' },
     company: { label: 'Company pays', tone: 'neutral' },
   },
-  /* A utility bill's payment request, on Utility bills "By payment request" (src/lib/utilityGrid.ts requestState). */
   utility_request: {
     waiting: { label: 'Waiting for payment', tone: 'warning' },
     part_paid: { label: 'Part paid', tone: 'info' },
     paid: { label: 'Paid', tone: 'success' },
   },
 
-  // Unit report > Deductions (src/pages/DeductionsPage.tsx): which side of the operator's share a line comes off.
   deduction_type: {
     additional: { label: 'Additional deduction', tone: 'info' },
     o2: { label: 'O2', tone: 'warning' },
   },
-  // Where a deduction line stands against the owner statements (functions/api/finance/deductions.ts).
   deduction: {
     open: { label: 'Open', tone: 'neutral' },
     held: { label: 'Held', tone: 'warning' },
@@ -239,7 +213,6 @@ export const STATUS_VOCAB = {
     final: { label: 'On final statement', tone: 'success' },
   },
 
-  /* ---------- Supply chain documents (built-in screens) ---------- */
   active_flag: ACTIVE_INACTIVE,
   customer: ACTIVE_INACTIVE,
   supplier: ACTIVE_INACTIVE,
@@ -348,21 +321,18 @@ export const STATUS_VOCAB = {
     ON_LEAVE: { label: 'On leave', tone: 'warning' },
     INACTIVE: { label: 'Inactive', tone: 'neutral' },
   },
-  // HR > Employees > Worker Penalty (migration 0173), Hookka's lifecycle.
   penalty: {
     draft: { label: 'Draft', tone: 'neutral' },
     pending: { label: 'Pending approval', tone: 'warning' },
     approved: { label: 'Approved, awaiting payroll', tone: 'info' },
     posted: { label: 'Posted', tone: 'success' },
   },
-  // HR > Workers > Payroll and the portal's Pay screen (migration 0168). 'none': the month has not been run for them.
   payslip: {
     none: { label: 'Not run', tone: 'neutral' },
     draft: { label: 'Draft', tone: 'warning' },
     approved: { label: 'Approved', tone: 'info' },
     paid: { label: 'Paid', tone: 'success' },
   },
-  // HR > Workers > Leave and the portal's Me screen (migration 0167).
   leave: {
     pending: { label: 'Waiting', tone: 'warning' },
     approved: { label: 'Approved', tone: 'success' },
@@ -378,24 +348,19 @@ export const STATUS_VOCAB = {
 
 export type StatusEntity = keyof typeof STATUS_VOCAB;
 
-/** "operations_staff" / "IN_TRANSIT" -> "Operations staff" / "In transit". */
 const words = (code: string) => code.replace(/[_.]+/g, ' ').trim().toLowerCase().replace(/^./, c => c.toUpperCase());
 
-/** The label and tone for one stored value. Unknown values read as words in a neutral pill. */
 export function statusOf(entity: StatusEntity, value: string | null | undefined): StatusEntry {
   const v = value ?? '';
   const map = STATUS_VOCAB[entity] as Vocab;
   return map[v] ?? map[v.toLowerCase()] ?? map[v.toUpperCase()] ?? { label: v ? words(v) : 'Not set', tone: 'neutral' };
 }
 
-/** Just the words, for filters, exports and sentences ("Booking is now Checked in"). */
 export const statusLabel = (entity: StatusEntity, value: string | null | undefined) => statusOf(entity, value).label;
 
-/** Every value of an entity in the order written above, for filter menus. */
 export const statusOptions = (entity: StatusEntity) =>
   Object.entries(STATUS_VOCAB[entity] as Vocab).map(([value, e]) => ({ value, ...e }));
 
-/** CSS for each tone: the tint behind, the text on it (AA), and the line for dots and borders. */
 export const TONE_STYLE: Record<StatusTone, { bg: string; fg: string; line: string }> = {
   success: { bg: 'var(--color-success)', fg: 'var(--color-success-fg)', line: 'var(--color-success-line)' },
   warning: { bg: 'var(--color-warning)', fg: 'var(--color-warning-fg)', line: 'var(--color-warning-line)' },

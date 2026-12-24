@@ -9,10 +9,6 @@ type BadgeProps =
   | { entity: StatusEntity; value: string | null | undefined; size?: Size; dot?: boolean; strong?: boolean; className?: string; title?: string }
   | { tone: AnyTone; label?: ReactNode; children?: ReactNode; size?: Size; dot?: boolean; outline?: boolean; strong?: boolean; className?: string; title?: string };
 
-/**
- * The only status pill. Either a stored status (`entity` + `value`, words and colour from lib/status.ts)
- * or a one-off flag (`tone` + `label`, e.g. "Missing ID"). Colour is never the only signal: the words are always shown.
- */
 export function StatusBadge(props: BadgeProps) {
   const { size = 'md', className, title, strong = false } = props;
   let tone, label: ReactNode, outline = false, dot: boolean;
@@ -35,7 +31,6 @@ export function StatusBadge(props: BadgeProps) {
   );
 }
 
-/** A status dot beside words that already say the status (lists, trees). Never used alone. */
 export function StatusDot({ tone, entity, value, live }: { tone?: AnyTone; entity?: StatusEntity; value?: string; live?: boolean }) {
   const t = TONE_STYLE[entity ? statusOf(entity, value).tone : normTone(tone ?? 'neutral')];
   return <span aria-hidden className={cx('w-[6px] h-[6px] rounded-full flex-none', live && 'animate-live')} style={{ background: t.line }} />;
@@ -55,27 +50,17 @@ function usePopover() {
 }
 
 export interface StatusOption {
-  /** The stored value this option moves to. */
   value: string;
-  /** What the option says; defaults to the target status's label. */
   label?: string;
-  /** One line under the label: what happens, or why it is not possible. */
   hint?: string;
   disabled?: boolean;
-  /** Lucide icon name. */
   icon?: string;
-  /** Destructive moves (cancel, no-show) read in red. */
   danger?: boolean;
 }
 
-/**
- * The current status as a pill; clicking it lists the moves offered, each with a line on what it does or why it is
- * not possible. `options === null` means still loading; an empty list means the status is final (shown as Locked).
- */
 export function StatusMenu({ entity, value, options, busy, onPick, align = 'right', label = 'Change status', shown }: {
   entity: StatusEntity; value: string; options: StatusOption[] | null; busy?: boolean;
   onPick: (o: StatusOption) => void; align?: 'left' | 'right'; label?: string;
-  /** What the pill reads when it differs from the stored value (a reservation shows its date-based status). */
   shown?: { entity: StatusEntity; value: string };
 }) {
   const { open, setOpen, ref } = usePopover();
@@ -117,10 +102,6 @@ export function StatusMenu({ entity, value, options, busy, onPick, align = 'righ
   );
 }
 
-/**
- * A filter by status: a button that opens a checklist of the entity's statuses. `off` holds the ones hidden.
- * `values` limits and orders the list (defaults to every status of the entity).
- */
 export function StatusFilterMenu({ entity, values, off, onChange, title = 'Status' }: {
   entity: StatusEntity; values?: string[]; off: Record<string, boolean>;
   onChange: (fn: (o: Record<string, boolean>) => Record<string, boolean>) => void; title?: string;

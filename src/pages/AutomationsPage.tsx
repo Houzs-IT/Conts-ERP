@@ -16,8 +16,6 @@ import { cx } from '../lib/design-tokens';
 import type { Tone } from '../lib/types';
 import { CloseButton } from '../components/CloseButton';
 
-/* ------------------------------------------------------------------ model */
-
 type GroupKey =
   | 'new_booking' | 'before_arrival' | 'stay_departure'
   | 'owner_finance' | 'owner_approvals'
@@ -32,25 +30,18 @@ interface Rule {
   name: string;
   template: string;
   group: GroupKey;
-  /** Technical trigger, straight from notifications.md. */
   trigger: string;
-  /** Human timing / offset. */
   timing: string;
   channels: string[];
-  /** What the message needs to render — the data contract, not the body. */
   needs: string;
-  /** Representative template preview (see summary note). */
   preview: string;
   delivery: Delivery;
   quietHours: QuietHours;
   isActive: boolean;
-  /** Whether any code sends this message today (functions/_lib/automationCatalog.ts RUNNING). */
   running?: boolean;
-  /** For a rule that is not running: what it still needs. */
   blockedBy?: string | null;
 }
 
-/** What starts each rule, in words a person reads (the catalog's trigger is the developer's version). */
 const WHEN: Record<string, string> = {
   'guest.booking_confirmed': 'When a reservation is confirmed',
   'guest.cancellation': 'When a reservation is cancelled',
@@ -85,7 +76,6 @@ const WHEN: Record<string, string> = {
 };
 const whenOf = (r: Rule) => WHEN[r.id] ?? r.timing;
 
-/** Sample values so the preview reads like a real message, not {placeholders}. */
 const SAMPLE: Record<string, string> = {
   guest: 'Aisyah', property: 'Skyline KL', unit: 'A12-06', checkIn: '12/10/2026', checkOut: '14/10/2026', nights: '2 nights', total: 'RM 480.00',
   dates: '12/10/2026 – 14/10/2026', refundPosition: 'Your full payment will be refunded.', checkInTime: '15:00', checkOutTime: '11:00',
@@ -99,7 +89,6 @@ const SAMPLE: Record<string, string> = {
   tempPassword: '(temporary password)', resetLink: '(reset link)', device: 'Chrome on Windows', securityLink: '(security link)',
   unlockTime: '14:21', location: 'Kuala Lumpur',
 };
-/** {contact} is the company phone as the server fills it (fillTemplate in automationCatalog.ts): +60 form. */
 const sample = (text: string, contact: string) =>
   text.replace(/\{(\w+)\}/g, (_, k: string) => (k === 'contact' ? contact : SAMPLE[k]) ?? '...');
 
@@ -107,7 +96,6 @@ interface Payload {
   data: Rule[];
   quietHours: { from: string; to: string; timezone: string; note: string };
   generatedAt: string;
-  /** The company phone as guests see it (+60 form): what {contact} becomes. */
   contact?: string;
 }
 
@@ -137,8 +125,6 @@ const DELIVERY_LABEL: Record<Delivery, string> = {
   opt_out: 'Opt-out · recipient may unsubscribe',
 };
 
-/* --------------------------------------------------------------- fallback */
-
 const FALLBACK: Payload = {
   generatedAt: '',
   contact: '+60 11-6133 3289',
@@ -147,7 +133,6 @@ const FALLBACK: Payload = {
     note: 'Non-urgent guest and owner messages wait until 08:00. Check-in risk and owner payout failures are sent at once.',
   },
   data: [
-    // New booking
     { id: 'guest.booking_confirmed', name: 'Reservation confirmed', template: 'guest.booking_confirmed', group: 'new_booking',
       trigger: 'reservation.state → confirmed', timing: 'Immediate', channels: ['Email', 'WhatsApp'],
       needs: 'Guest name, building, unit, dates, nights, total, contact',
@@ -159,7 +144,6 @@ const FALLBACK: Payload = {
       preview: 'Hi {guest}, your reservation at {property} {unit} for {dates} has been cancelled. {refundPosition} Questions? Reply here or call us on {contact}.',
       delivery: 'transactional', quietHours: 'queue', isActive: true },
 
-    // Before arrival
     { id: 'guest.pre_arrival', name: 'Check-in details', template: 'guest.pre_arrival', group: 'before_arrival',
       trigger: 'reservation.check_in approaching', timing: '48 hours before check-in', channels: ['Email', 'WhatsApp'],
       needs: 'Check-in window, address, parking note, contact',
@@ -176,7 +160,6 @@ const FALLBACK: Payload = {
       preview: 'Apologies {guest} — {unit} needs a little longer. New check-in time is {newTime}. Call us on {contact} any time.',
       delivery: 'transactional', quietHours: 'override', isActive: false },
 
-    // Stay and departure
     { id: 'guest.checkout_reminder', name: 'Checkout reminder', template: 'guest.checkout_reminder', group: 'stay_departure',
       trigger: 'reservation.check_out approaching', timing: '12 hours before checkout', channels: ['WhatsApp'],
       needs: 'Checkout time, key return, late checkout option, contact',
@@ -188,7 +171,6 @@ const FALLBACK: Payload = {
       preview: 'Thanks for staying at {property} {unit}, {guest}. If it felt like home, a quick review helps a lot: {reviewLink}',
       delivery: 'opt_out', quietHours: 'queue', isActive: true },
 
-    // Owner statements and payouts
     { id: 'owner.statement_ready', name: 'Owner statement ready', template: 'owner.statement_ready', group: 'owner_finance',
       trigger: 'statement.state → sent', timing: 'On send', channels: ['Email', 'Portal'],
       needs: 'Period, Net Payout to Owner, owner portal link, PDF',
@@ -210,7 +192,6 @@ const FALLBACK: Payload = {
       preview: 'Your {period} summary for {unit}: occupancy {occupancy}, avg nightly price {adr}, rating {rating}. {upcomingCount} reservations ahead.',
       delivery: 'opt_out', quietHours: 'queue', isActive: true },
 
-    // Owner approvals and blocks
     { id: 'owner.approval_required', name: 'Approval required', template: 'owner.approval_required', group: 'owner_approvals',
       trigger: 'maintenance_issue.owner_approval_required', timing: 'Immediate', channels: ['Email', 'Portal'],
       needs: 'Title, quote, consequence of declining',
@@ -227,7 +208,6 @@ const FALLBACK: Payload = {
       preview: '{unit} is blocked for maintenance {dates}: {reason}. Gross Income at risk {revenueAtRisk}. Expected back {expectedReturn}.',
       delivery: 'transactional', quietHours: 'queue', isActive: true },
 
-    // Operations alerts
     { id: 'ops.checkin_at_risk', name: 'Check-in at risk', template: 'ops.checkin_at_risk', group: 'ops_alerts',
       trigger: 'turnover incomplete within 60 min of check-in', timing: '60 min before check-in', channels: ['In-app', 'WhatsApp group'],
       needs: 'Destination: Operations today, filtered to check-in risk',
@@ -264,7 +244,6 @@ const FALLBACK: Payload = {
       preview: 'Owner payout to {owner} ({amount}) failed: {reason}. Retry or update bank details on the owner page.',
       delivery: 'transactional', quietHours: 'always', isActive: true },
 
-    // Field app
     { id: 'field.task_assigned', name: 'Job assigned', template: 'field.task_assigned', group: 'field',
       trigger: 'task.assignee_id set', timing: 'Immediate', channels: ['Push'],
       needs: 'Unit, due time, address. No financials',
@@ -286,7 +265,6 @@ const FALLBACK: Payload = {
       preview: 'A change you made offline could not be saved. It stays marked Not saved until it goes through.',
       delivery: 'transactional', quietHours: 'always', isActive: true },
 
-    // Account and security
     { id: 'account.invited', name: 'User invited', template: 'account.invited', group: 'account',
       trigger: 'user created', timing: 'Immediate', channels: ['Email'],
       needs: 'Temporary password, sign-in link, must_change_password is true',
@@ -315,8 +293,6 @@ const FALLBACK: Payload = {
   ],
 };
 
-/* ----------------------------------------------------------------- filters */
-
 const FILTERS: { key: 'all' | Audience; label: string }[] = [
   { key: 'all', label: 'All' },
   { key: 'guest', label: 'Guests' },
@@ -325,8 +301,6 @@ const FILTERS: { key: 'all' | Audience; label: string }[] = [
   { key: 'field', label: 'Field app' },
   { key: 'account', label: 'Account' },
 ];
-
-/* --------------------------------------------------------------- component */
 
 export default function AutomationsPage() {
   const { data, error, reload } = useApi<Payload>('/automations', FALLBACK);
@@ -431,8 +405,6 @@ export default function AutomationsPage() {
     </>
   );
 }
-
-/* ------------------------------------------------------------------- parts */
 
 function ChannelChip({ label }: { label: string }) {
   return (

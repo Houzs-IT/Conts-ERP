@@ -19,8 +19,6 @@ const OTA_LABEL: Record<Ota, string> = { airbnb: 'Airbnb', booking_com: 'Booking
 interface Connection { id: string; ota: Ota; externalId: string; room: string | null; rate: string | null; title: string | null; connectedAt: string }
 interface Room { id: string; title: string; rates: { id: string; title: string; maxPersons: number | null; pricing: string; readonly: boolean }[] }
 
-/** A unit's link to Channex: set it up as a Channex listing, then connect Airbnb, Booking.com and Agoda
- *  from here through Channex's Channel API. */
 export default function ChannexChannelsCard({ unitId, linked, canManage, onChanged, buildingId, buildingName }: {
   unitId: string; linked: boolean; canManage: boolean; onChanged: () => void; buildingId?: string; buildingName?: string;
 }) {
@@ -32,9 +30,6 @@ export default function ChannexChannelsCard({ unitId, linked, canManage, onChang
   const conns = useApi<{ data: Connection[] }>(linked ? `/units/${unitId}/channels` : null);
   const connected = conns.data?.data ?? [];
   const has = (o: Ota) => connected.some(c => c.ota === o);
-  // Since migration 0128 a unit is set up inside its building's Channex listing, and Booking.com / Agoda are connected
-  // for the building (one hotel, each unit one of its rooms). A unit set up before that keeps its own listing and the
-  // one-unit connection below.
   const building = useApi<{ channexListing: boolean; units: BuildingChannelUnit[] }>(linked && buildingId ? `/properties/${buildingId}/channels` : null);
   const inBuildingListing = !!building.data?.units.find(x => x.id === unitId)?.setUp;
 
@@ -145,7 +140,6 @@ export default function ChannexChannelsCard({ unitId, linked, canManage, onChang
   );
 }
 
-/** Booking.com / Agoda: enter the Hotel ID, pick the room and rate this unit is sold as, connect. */
 function HotelConnect({ unitId, ota, onDone, onCancel }: { unitId: string; ota: 'booking_com' | 'agoda'; onDone: () => void; onCancel: () => void }) {
   const [hotelId, setHotelId] = useState('');
   const [rooms, setRooms] = useState<Room[] | null>(null);

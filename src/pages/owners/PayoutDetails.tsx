@@ -11,8 +11,6 @@ import { BankPicker } from './BankPicker';
 import { Section, Modal, type Owner } from './shared';
 import { OtherAccounts } from './OtherAccounts';
 
-/** The full IC / passport or bank account number, asked for one at a time. Every reveal is in the audit log
- *  (GET /api/owners/:id/reveal); asking again hides it, and nothing is kept after leaving the page. */
 export function useReveal(ownerId: string) {
   const toast = useToast();
   const [shown, setShown] = useState<{ ic?: string; bank?: string }>({});
@@ -30,7 +28,6 @@ export function useReveal(ownerId: string) {
   return { shown, busy, reveal, reset: () => setShown({}) };
 }
 
-/** One label and value line; with `reveal`, a Show / Hide button for a masked number. */
 export function DetailRow({ label, value, reveal }: { label: string; value: ReactNode; reveal?: { shown: boolean; busy: boolean; onToggle: () => void } }) {
   return (
     <div className="flex items-start justify-between gap-3 py-[7px] [border-bottom:1px_solid_var(--color-line-soft)] last:border-b-0">
@@ -59,7 +56,6 @@ export function DetailRow({ label, value, reveal }: { label: string; value: Reac
 export function PayoutDetails({ owner, canEdit, onSaved }: { owner: Owner; canEdit?: boolean; onSaved?: () => void }) {
   const [editing, setEditing] = useState(false);
   const { shown, busy, reveal, reset } = useReveal(owner.id);
-  // The bank's name as staff keep it on Owners > Banks (bankName learns it from the list).
   useBanks();
 
   const acct = shown.bank !== undefined ? (shown.bank || 'Not on file') : owner.bankAccountLast4 ? masked(owner.bankAccountLast4) : 'Not on file';

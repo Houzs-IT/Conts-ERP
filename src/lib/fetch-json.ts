@@ -1,8 +1,3 @@
-/**
- * Typed API boundary — the ERPs' `fetch-json.ts` pattern (Hookka). Fetch, parse,
- * and Zod-validate the response envelope so every call site gets a typed, checked
- * result. Mutations never retry; reads may be wrapped by `useCachedJson`.
- */
 import { z } from 'zod';
 import { friendlyMessage } from './api';
 
@@ -29,6 +24,5 @@ export async function fetchJson<T>(url: string, schema: z.ZodType<T>, init?: Req
   return schema.parse(body);
 }
 
-/** `{ data, generatedAt? }` — the standard list envelope this app returns. */
 export const envelope = <T>(data: z.ZodType<T>) =>
   z.object({ data, generatedAt: z.string().optional(), total: z.number().optional(), page: z.number().optional() });

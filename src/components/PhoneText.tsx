@@ -2,10 +2,6 @@ import Icon from './Icon';
 import { cx } from '../lib/design-tokens';
 import { phone, phoneHref, whatsappHref } from '../lib/phone';
 
-/**
- * A phone number as people read it (+60 18-980 0069), tapping it calls, and the chat icon opens WhatsApp.
- * The stored value is untouched. Shows `empty` (default a dash) when there is no number.
- */
 export function PhoneText({ value, whatsapp = true, className, empty = '—' }: {
   value: string | null | undefined; whatsapp?: boolean; className?: string; empty?: string;
 }) {

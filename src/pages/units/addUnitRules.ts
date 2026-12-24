@@ -16,7 +16,6 @@ export const EMPTY_FORM: AddUnitForm = {
   layoutType: '', bedrooms: null, bathrooms: null, sizeSqft: null, beds: [], parkingBays: [],
 };
 
-// The contract step is checked by the page: it needs the contract form.
 export function stepProblems(step: StepIndex, f: AddUnitForm): Record<string, string> {
   const p: Record<string, string> = {};
   if (step === 0) {
@@ -40,7 +39,6 @@ export function layoutToSave(picked: string, suggested: string | null, offered: 
 
 const isFormKey = (k: string): k is keyof AddUnitForm => k in EMPTY_FORM;
 
-// The building alone does not count: it often comes from the link.
 export function hasInput(f: AddUnitForm, contractTouched: boolean): boolean {
   return contractTouched || Object.keys(EMPTY_FORM).some(k => isFormKey(k) && k !== 'buildingId' && JSON.stringify(f[k]) !== JSON.stringify(EMPTY_FORM[k]));
 }

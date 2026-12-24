@@ -1,4 +1,3 @@
-// node --test src/lib/datedRows.test.mjs. Which dated price or contract applies on a day.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { inForce, heldContract } from '../../functions/_lib/datedRows.ts';

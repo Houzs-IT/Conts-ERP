@@ -1,7 +1,5 @@
 import { type ReactNode } from 'react';
 
-/** Label above, message below: the same layout as Field, so swapped-in inputs look identical.
- *  With no `label` the input renders bare (table cells, toolbars), labelled by aria-label. */
 export function InputShell({ id, label, help, error, trailing, leading, children }: {
   id: string;
   label?: string;
@@ -43,9 +41,6 @@ export function InputShell({ id, label, help, error, trailing, leading, children
   );
 }
 
-/** Phone-sized tap target and 16px text (iOS zooms the page into any field under 16px) below the sm breakpoint.
- *  A plain rule rather than Tailwind's max-sm: utilities: .field-input sits outside the cascade layers, so it
- *  would beat any utility; this rule comes later and is more specific. */
 export const PHONE_SIZING = 'ci-input';
 if (typeof document !== 'undefined' && !document.getElementById('ci-input-css')) {
   const s = document.createElement('style');

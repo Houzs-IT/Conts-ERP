@@ -25,13 +25,6 @@ import type { Penalty, PenaltyStatus, JobOption, JobKind } from '../../../functi
 import type { Employee } from '../../../functions/_lib/hrFields';
 import { monthName } from './PayrollTab';
 
-/* ------------------------------------------------------------------ *
- * HR > Employees > Worker Penalty: Hookka's Worker Penalty tab. A penalty
- * is raised against a cleaning or repair job (Hookka: a production order),
- * shared out to the workers responsible, approved, and taken off each
- * one's payslip on the payroll month it lands on.
- * ------------------------------------------------------------------ */
-
 type Filter = 'all' | PenaltyStatus;
 const dayText = (d: string): string => date(`${d}T12:00:00+08:00`);
 const months = (p: Penalty): string => [...new Set(p.lines.map(l => l.payrollPeriod).filter((x): x is string => !!x))].map(monthName).join(', ');
@@ -207,7 +200,6 @@ function Editor({ penalty, onClose, onDone }: { penalty: Penalty | null; onClose
   function pickJob(j: JobOption) {
     setJob({ kind: j.kind, id: j.id, ref: j.ref });
     setQuery('');
-    // Hookka suggests the job's people: add whoever did it and is not on the penalty yet.
     const have = new Set(lines.map(l => l.person));
     const add = j.people.map(p => staff.find(e => (p.cleanerId && e.cleanerId === p.cleanerId) || (p.technicianId && e.technicianId === p.technicianId)))
       .filter((e): e is Employee => !!e && !have.has(personKey(e)));

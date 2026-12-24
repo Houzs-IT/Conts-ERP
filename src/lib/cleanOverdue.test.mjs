@@ -1,4 +1,3 @@
-// node --test src/lib/cleanOverdue.test.mjs. When a cleaning job is overdue, and its next check-in (src/lib/cleanOverdue.ts).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -27,7 +26,6 @@ test('the deadline is Malaysia time, whatever the clock zone', () => {
 
 test('a finished job is never overdue; checkout time does not matter', () => {
   assert.equal(isCleanOverdue({ day: '2026-10-01', checkIn: '12:00', done: true }, at('2026-11-02T12:00:00+08:00')), false);
-  // The old rule flagged a job at its due time (the checkout, 11:00). Not any more.
   assert.equal(isCleanOverdue({ day: '2026-11-02', checkIn: '15:00', done: false }, at('2026-11-02T11:30:00+08:00')), false);
 });
 
@@ -75,10 +73,8 @@ test('a free clean stays offered to take on /portal/today past its check-in, unt
     { id: 'tomorrow', day: '2026-11-12', next: null, done: false },
   ];
   const ids = now => openToTake(jobs, at(now)).map(j => j.id);
-  // 15:00, the check-in hour: the one whose guest arrives at 14:00 is overdue, but still on offer (chew, 9 Dec 2026).
   assert.deepEqual(ids('2026-11-11T15:00:00+08:00'), ['past-check-in', 'later-check-in', 'no-check-in', 'tomorrow']);
   assert.equal(isCleanOverdue({ day: '2026-11-11', checkIn: '14:00', done: false }, at('2026-11-11T15:00:00+08:00')), true);
-  // The last second of the day, and then midnight: the day's free cleans go; an earlier day's never come back.
   assert.deepEqual(ids('2026-11-11T23:59:59+08:00'), ['past-check-in', 'later-check-in', 'no-check-in', 'tomorrow']);
   assert.deepEqual(ids('2026-11-12T00:00:00+08:00'), ['tomorrow']);
 });

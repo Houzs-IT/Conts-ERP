@@ -2,11 +2,8 @@ import { Fragment, useEffect, useRef, useState } from 'react';
 import Icon from './Icon';
 import { cx } from '../lib/design-tokens';
 
-/** `group`: a heading over this item and the ones after it with the same group ("Account", "Security"). */
 export interface RowAction { key: string; label: string; icon: string; danger?: boolean; group?: string; run: () => void }
 
-/** The "..." button at the end of a row. The menu uses fixed positioning so the table's horizontal
- *  scroll box cannot clip it on the last rows; clicks stop here so they do not also open Edit. */
 export function RowActions({ name, items }: { name: string; items: RowAction[] }) {
   const [at, setAt] = useState<{ top: number; right: number } | null>(null);
   const ref = useRef<HTMLSpanElement>(null);

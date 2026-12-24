@@ -53,7 +53,6 @@ const PAGE_SIZE = 200;
 const SIZES = [50, 100, 200, 500];
 const STATE_ORDER: StatementState[] = ['provisional', 'finalised', 'sent', 'paid'];
 
-/** `embedded`: shown as the Owners list's Statements tab (owner, 11 Oct 2026), under the Owners title, not as a page of its own. */
 export default function StatementsPage({ embedded = false }: { embedded?: boolean }) {
   const url = useUrlState();
   const thisMonth = todayMyt().slice(0, 7);
@@ -65,7 +64,6 @@ export default function StatementsPage({ embedded = false }: { embedded?: boolea
   const query = new URLSearchParams({ pageSize: String(size), ...(pickedPeriod ? { period: pickedPeriod } : {}), ...(stateFilter ? { state: stateFilter } : {}), ...(q ? { q } : {}), ...(page > 1 ? { page: String(page) } : {}) });
   const { data, loading, error, reload } = useApi<Payload>(`/statements?${query}`, FALLBACK);
   const toast = useToast();
-  // Make final is a power given one by one (owner statement close part 3); the server checks it too.
   const mayMakeFinal = mayWork(useSession().user, 'makeFinal');
 
   const [edits, setEdits] = useState<Record<string, Partial<Statement>>>({});
@@ -75,7 +73,6 @@ export default function StatementsPage({ embedded = false }: { embedded?: boolea
   const [adjustTarget, setAdjustTarget] = useState<Statement | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // The server opens on the latest period that has statements; the URL holds a period only once one is picked.
   const viewPeriod = pickedPeriod || data?.period || shiftMonth(thisMonth, -1);
   const setViewPeriod = (p: string) => url.set({ period: p, page: null });
   const periodRows = data?.periods ?? [];
@@ -85,7 +82,6 @@ export default function StatementsPage({ embedded = false }: { embedded?: boolea
     () => (data?.data ?? []).map(r => ({ ...r, ...edits[r.id], period: r.period ?? viewPeriod })).filter(r => r.period === viewPeriod),
     [data, edits, viewPeriod],
   );
-  // Every month that has statements, plus the last three and the current one.
   const PERIODS = useMemo(() => {
     const set = new Set<string>(periodRows.map(p => p.period));
     for (let i = -3; i <= 0; i++) set.add(shiftMonth(thisMonth, i));
@@ -167,8 +163,6 @@ export default function StatementsPage({ embedded = false }: { embedded?: boolea
     }
   }
 
-  // Manual adjustment — a labelled +/- line on a still-editable statement. The net
-  // moves by exactly the amount; gross, fee and expenses are untouched (server rebalances).
   async function runAdjust(target: Statement, label: string, amountSen: number) {
     setBusy(true);
     try {
@@ -183,7 +177,6 @@ export default function StatementsPage({ embedded = false }: { embedded?: boolea
     } finally { setBusy(false); }
   }
 
-  /** Every statement under the period, status and search, for the table's Export. The endpoint pages at up to 500. */
   async function fetchAll(onProgress: (got: number, of: number) => void) {
     const r = await fetchAllPages<Statement>(async (pg, sz) => {
       const p = await api.get<Payload>(`/statements?${new URLSearchParams({ period: viewPeriod, pageSize: String(sz), page: String(pg), ...(stateFilter ? { state: stateFilter } : {}), ...(q ? { q } : {}) })}`);
@@ -362,7 +355,6 @@ export default function StatementsPage({ embedded = false }: { embedded?: boolea
   );
 }
 
-/** One figure in the totals strip: deductions keep their minus sign, the net reads strongest. */
 function Sum({ label, value, minus, strong }: { label: string; value: string; minus?: boolean; strong?: boolean }) {
   return (
     <div className="flex flex-col gap-1 min-w-0">
@@ -374,7 +366,6 @@ function Sum({ label, value, minus, strong }: { label: string; value: string; mi
   );
 }
 
-/** Form dialog — pick the period, then draw provisional statements. Local to this page. */
 function GenerateDialog({ initialPeriod, periods, lockedPeriods, onClose, onGenerate }: {
   initialPeriod: string; periods: string[]; lockedPeriods: Set<string>;
   onClose: () => void; onGenerate: (period: string) => Promise<void> | void;

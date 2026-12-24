@@ -1,5 +1,3 @@
-// node --test src/lib/departmentOf.test.mjs. The department a person is filed under (functions/_lib/hrFields.ts):
-// Working Hours, Labor Cost, Payroll and Advances label people with it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';

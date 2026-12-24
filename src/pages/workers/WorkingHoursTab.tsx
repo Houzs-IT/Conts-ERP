@@ -21,22 +21,11 @@ import type { HoursPayload, HoursPerson, HoursPunch } from '../../../functions/a
 import { DEPARTMENTS, DEPARTMENT_LABEL, type Department } from '../../../functions/_lib/hrFields';
 import { TableSkeleton } from '../../components/DataState';
 import { ListToolbar, ToolbarDateButton, rangeDate, type ToolbarFilter, type ToolbarChip, type DatePreset } from '../../components/ListToolbar';
-// Loaded when shown: imported directly by both Pricing and HR it became a chunk every page's preload list names
-// (scripts/checks/entry-bundle.mjs).
 const HolidayList = lazy(() => import('../../components/HolidayList').then(m => ({ default: m.HolidayList })));
-
-/* ------------------------------------------------------------------ *
- * HR > Employees > Working Hours: Hookka's Working Hours tab. The hours
- * each employee worked per day per department (Cleaning, Maintenance),
- * filled from the phone punches and corrected here; payroll reads them.
- * The public holiday list sits on top, as on Hookka.
- * ------------------------------------------------------------------ */
 
 interface Row {
   key: string;
-  /** The saved entry this row came from; null for a row not saved yet. */
   entryId: string | null;
-  /** The saved row's day, department and person, so moving it can drop the old one. */
   savedAs: string | null;
   person: string;
   date: string;
@@ -44,12 +33,10 @@ interface Row {
   hours: number | null;
   notes: string;
   attendanceId: string | null;
-  /** new: Add Row (person and day can be picked); split: a second department for the same person and day. */
   origin: 'saved' | 'punch' | 'new' | 'split';
   dirty: boolean;
 }
 
-/** A person's key in the grid: their HR record, or their roster entry before they have one. */
 const personKey = (p: Pick<HoursPerson, 'id' | 'cleanerId' | 'technicianId'>): string => p.id ?? (p.cleanerId ? `c:${p.cleanerId}` : `t:${p.technicianId}`);
 const identity = (r: Pick<Row, 'person' | 'date' | 'department'>): string => `${r.person}|${r.date}|${r.department}`;
 const shiftDay = (d: string, by: number): string => new Date(Date.parse(`${d}T00:00:00Z`) + by * 86_400_000).toISOString().slice(0, 10);
@@ -57,7 +44,6 @@ const dayText = (d: string): string => date(`${d}T12:00:00+08:00`);
 let seq = 0;
 const newKey = (): string => `row-${++seq}`;
 
-/** The grid as the data gives it: saved rows, plus a draft row for each punched day nothing was saved for. */
 function rowsFrom(data: HoursPayload): Row[] {
   const people = new Map(data.people.map(p => [p.id, p]));
   const saved: Row[] = data.entries.map(e => ({
@@ -88,9 +74,7 @@ export default function WorkingHoursTab() {
   const [filter, setFilter] = useState<{ name: string; department: '' | Department; day: string }>({ name: '', department: '', day: '' });
   const [copyFrom, setCopyFrom] = useState(shiftDay(to, -1));
 
-  // Filled once per date range (and again after a save), not on every answer, so a late answer never wipes typing.
   const reseed = useSeedOnce(data, `${from}|${to}`, d => { setRows(rowsFrom(d)); setRemoved([]); });
-  // Both ends or neither: an open end goes back to the default, this month to today.
   const setRange = (f: string, t: string) => setParams(p => { const n = new URLSearchParams(p); if (f && t) { n.set('from', f); n.set('to', t); } else { n.delete('from'); n.delete('to'); } return n; }, { replace: true });
   const ranges: DatePreset[] = [
     { key: 'today', label: 'Today', from: today, to: today },
@@ -141,7 +125,6 @@ export default function WorkingHoursTab() {
     const bad = rows.find(r => r.dirty && (r.hours === null || r.hours < 0 || r.hours > 24));
     if (bad) { toast({ tone: 'critical', title: 'Some hours are missing.', body: `${people.get(bad.person)?.name ?? 'A row'} on ${dayText(bad.date)}: enter the hours (0 to 24).` }); return; }
     const dirty = rows.filter(r => r.dirty);
-    // A saved row moved to another person, day or department: the old one goes, the row is written anew.
     const moved = dirty.flatMap(r => (r.entryId && r.savedAs !== identity(r) ? [r.entryId] : []));
     setBusy(true);
     try {
@@ -298,8 +281,6 @@ function HoursRow({ row: r, multiDay, people, person, punch, total, from, to, ma
   );
 }
 
-/** Hookka's Public Holidays card: "Mark dates so workers aren't deducted for not working that day." The company's one
- *  holiday list, shared with Pricing (functions/_lib/holidays.ts); payroll counts the entries marked Staff day off. */
 function PublicHolidays({ onChange }: { onChange: () => void }) {
   return (
     <section className="bg-card rounded-card border border-solid border-line-soft shadow-[var(--shadow-card)] px-5 py-4 flex flex-col gap-3">

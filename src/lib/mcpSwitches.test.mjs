@@ -1,7 +1,3 @@
-// node --test src/lib/mcpSwitches.test.mjs. The AI action switches on System > AI Connector (owner, 14 Dec 2026; the
-// IT Hub's docs/ai-connector-page-spec.md): Turn all on / off and the single switch, each ONE transaction with its
-// audit rows, `expected` and the 409, who may call it, and the Change history page.
-// The store is an in-memory stand-in whose transaction undoes every write when the work throws, the way Postgres does.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
@@ -72,7 +68,6 @@ test('the page rows: main switch, the named actions, every module, then High-ris
   assert.equal(S.switchName('mcp.actionsEnabled'), 'Allow AI actions');
   assert.equal(S.switchName(moduleSwitchKey('finance')), 'Finance');
   assert.match(S.moduleNeedsText('hr'), /^Employees \(Edit\)/);
-  // A group whose database update is missing is not offered.
   assert.deepEqual(S.availableSwitches({ actions: false, named: true, catalog: true }), []);
   assert.ok(!S.availableSwitches({ actions: true, named: false, catalog: true }).some(s => s.key.startsWith('mcp.action.')));
 });
@@ -116,7 +111,7 @@ test('idempotent: nothing to change writes nothing and no audit rows', async () 
 
 test('expected that is not what would change: 409, nothing changes', async () => {
   const fake = fakeStore({ on: [HIGH_SWITCH_KEY] });
-  const shown = ALL; // the dialog listed High-risk actions too, but someone turned it on since
+  const shown = ALL;
   const res = await S.switchesAllRoute(post({ enabled: true, expected: shown }), deps(fake));
   assert.equal(res.status, 409);
   const reply = await res.json();
@@ -125,7 +120,6 @@ test('expected that is not what would change: 409, nothing changes', async () =>
   assert.deepEqual(sorted(reply.wouldChange), sorted(offKeysOf([HIGH_SWITCH_KEY])));
   assert.deepEqual(fake.onKeys(), [HIGH_SWITCH_KEY]);
   assert.equal(fake.auditRows.length, 0);
-  // A shorter list (a switch turned off since) is refused the same way.
   const fewer = await S.switchesAllRoute(post({ enabled: true, expected: offKeysOf([HIGH_SWITCH_KEY]).slice(1) }), deps(fake));
   assert.equal(fewer.status, 409);
 });
@@ -141,7 +135,6 @@ test('audit rows are in the same transaction: a failed audit row leaves every sw
   const fake = fakeStore({ on: [moduleSwitchKey('hr')], failAudit: true });
   await assert.rejects(S.switchesAllRoute(post({ enabled: true, expected: offKeysOf([moduleSwitchKey('hr')]) }), deps(fake)), /audit_log insert failed/);
   assert.deepEqual(fake.onKeys(), [moduleSwitchKey('hr')]);
-  // The single switch: the same transaction and the same rollback.
   await assert.rejects(S.setSwitches(fake.store, { keys: ['mcp.actionsEnabled'], enabled: true, expected: null, note: null }), /audit_log insert failed/);
   assert.deepEqual(fake.onKeys(), [moduleSwitchKey('hr')]);
 });

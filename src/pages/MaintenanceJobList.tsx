@@ -22,21 +22,14 @@ import {
   type TaskCategory, type TaskFlag, type TaskFlags, type TaskPrice,
 } from '../lib/maintenanceTaskTypes';
 
-/* ---------- the API's shape (functions/api/maintenance/task-types.ts) ---------- */
-
 interface JobKind extends TaskFlags {
   id: string; code: string | null; category: TaskCategory; name: string; sortOrder: number; active: boolean; updatedAt: string;
-  /** In force today, the next change after today, and every dated price, newest first. */
   price: TaskPrice | null; next: TaskPrice | null; prices: TaskPrice[];
 }
 interface Payload { ready: boolean; today: string; types: JobKind[]; mayEdit: boolean }
 
 const money = (sen: number | null | undefined) => (sen == null ? 'Not set' : rm(sen));
 
-/** Maintenance > Job list (migration 0459; chew's task flow, 9 Dec 2026): every kind of job a technician can be sent to
- *  do, by category, with what the Maintenance department charges for it (its income) and what the technician is paid.
- *  Management, or someone given "Maintenance job list" on Users and roles, adds and changes them; the rest of the
- *  office reads them. Nothing uses the prices yet: the jobs take them in the next steps of the task flow. */
 export function MaintenanceJobList() {
   const { data, error, loading, reload } = useApi<Payload>('/maintenance/task-types');
   const [openId, setOpenId] = useState<string | null>(null);
@@ -106,12 +99,9 @@ export function MaintenanceJobList() {
   );
 }
 
-/** Add a kind of job, or open one: its name, category and what it asks for, its dated prices, and its history. */
 function JobKindModal({ kind, today, mayEdit, onClose, onChanged, onSaved }: {
   kind?: JobKind; today: string; mayEdit: boolean; onClose: () => void;
-  /** Something was written but the dialog stays open (a dated price taken away, half a save). */
   onChanged: () => void;
-  /** Saved: the dialog closes and the list reloads. */
   onSaved: () => void;
 }) {
   const toast = useToast();
@@ -120,13 +110,11 @@ function JobKindModal({ kind, today, mayEdit, onClose, onChanged, onSaved }: {
   const [category, setCategory] = useState<TaskCategory | ''>(kind?.category ?? '');
   const [flags, setFlags] = useState<TaskFlags>(() => Object.fromEntries(TASK_FLAGS.map(f => [f, kind?.[f] ?? false])) as TaskFlags);
   const [from, setFrom] = useState(() => defaultPriceFrom(kind?.prices ?? [], today));
-  // A change starts from the prices in force, so only what changes is typed; a blank stays "not set".
   const [charge, setCharge] = useState<number | null>(current?.deptCharge ?? null);
   const [pay, setPay] = useState<number | null>(current?.techPay ?? null);
   const [busy, setBusy] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
-  // A job sent straight to a contractor has no technician: it cannot also ask Need outsource or take a helper.
   const setFlag = (f: TaskFlag, on: boolean) => setFlags(cur => {
     const next = { ...cur, [f]: on };
     if (f === 'directOutsource' && on) { next.asksOutsource = false; next.withHelper = false; }
@@ -255,7 +243,6 @@ function JobKindModal({ kind, today, mayEdit, onClose, onChanged, onSaved }: {
         )}
       </div>
 
-      {/* Wrapped: the dialog body is a flex column that would squash the box (it clips its overflow) to its border. */}
       {kind && <div className="shrink-0"><HistoryDisclosure entity="maintenance_task_types" id={kind.id} refreshKey={`${kind.updatedAt}:${kind.prices.length}:${current?.effectiveFrom ?? ''}`} /></div>}
     </Modal>
   );

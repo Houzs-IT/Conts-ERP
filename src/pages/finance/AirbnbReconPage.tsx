@@ -24,18 +24,11 @@ import { cx } from '../../lib/design-tokens';
 import type { AnyTone } from '../../lib/status';
 import { useUrlState, MonthStepper, shiftMonth } from './listKit';
 
-/** Finance > Airbnb reconciliation (chew's spec and answers, 10 and 11 Nov 2026; docs/superpowers/plans/2026-11-10-airbnb-reconciliation.md).
- *  Upload Airbnb's transaction CSVs for a month; each reservation's Airbnb money is set against it by confirmation code
- *  and sorted by rule. Finance confirms each line in a window that lists what changes (the reservation, the owner's
- *  statement, the company income with its type), or keeps it as it is; lines that only record company income can be
- *  confirmed together. A confirmation is undone while the statements it touched are open. */
-
 type Rule = 'R1' | 'R2' | 'R3' | 'R4' | 'R5' | 'R6' | 'R7' | 'R8' | 'R9' | 'R10' | 'R11' | 'R12' | 'R13' | 'R14' | 'R15' | 'R99';
 type IncomeKind = 'additional_charge' | 'recovered' | 'cancelled_paid' | 'aircover';
 interface Stay { id: string; unit: string; guest: string | null; checkIn: string; checkOut: string; state: string; net: number }
 interface Choice { typeId: string | null; subTypeId: string | null }
 interface Recorded { code: string | null; key: string; typeId: string | null; subTypeId: string | null; amount: number }
-/** `recorded`: what a confirmation recorded for it (added on the page), else null. */
 interface Income { kind: IncomeKind; amount: number; date: string; txnIds: string[]; note: string; details: string | null; key: string; proposed: Choice | null; recorded?: Recorded | null }
 interface Preview {
   ok: boolean; message: string | null;
@@ -54,7 +47,6 @@ interface Line {
   payments: { id: string; date: string; amount: number; inMonth: boolean; recorded?: boolean }[];
   reservation: number; adjustment: number; extra: number; aircover: number; cancellationFee: number; difference: number | null;
   decision?: Decision | null; preview?: Preview | null; previewSet?: Preview | null; bulk?: boolean;
-  /** Months of this line's stays whose income is locked for their unit (Owner statement close). */
   lockedMonths?: string[];
 }
 interface IncomeType { id: string; parentId: string | null; name: string; systemKey: string | null; matchWords: string | null; active: boolean; sortOrder: number }
@@ -76,17 +68,13 @@ interface DecideAnswer { confirmed: number; kept: number; reservations: number; 
 type View = 'confirm' | 'done' | 'all' | 'income' | 'bank';
 interface IncomeRow extends Income { rowKey: string; code: string; rule: Rule; unit: string }
 
-/** Equal is good, waiting is neutral, a change to make is a warning, a reservation not found or not understood is critical. */
 const RULE_TONE: Record<Rule, AnyTone> = {
   R1: 'success', R2: 'gold', R3: 'neutral', R4: 'gold', R5: 'info', R6: 'neutral', R7: 'warning', R8: 'warning',
   R9: 'critical', R10: 'gold', R11: 'critical', R12: 'neutral', R13: 'gold', R14: 'warning', R15: 'neutral', R99: 'critical',
 };
-/** "To confirm" opens on what needs a decision: not found or not understood, then amounts to change, then company
- *  income only, then confirm-only lines. */
 const RULE_FIRST: Rule[] = ['R99', 'R9', 'R11', 'R4', 'R10', 'R8', 'R14', 'R7', 'R2', 'R3', 'R15', 'R5', 'R13', 'R6', 'R1', 'R12'];
 const KIND_TONE: Record<IncomeKind, AnyTone> = { additional_charge: 'info', recovered: 'gold', cancelled_paid: 'warning', aircover: 'neutral' };
 const ACTION: Record<Line['action'], string> = { none: 'Nothing to change', set_amount: 'Set the amount', cancel: 'Mark cancelled', check: 'Look by hand', wait: 'Wait for a later file' };
-/** What the rules give each system type (migration 0259), shown where finance keeps the types. */
 const SYSTEM_TEXT: Record<string, string> = {
   additional_charge: 'The rules give this type to a resolution payout nothing else explains.',
   aircover: 'The rules give this type to an AirCover reimbursement.',
@@ -101,7 +89,6 @@ const paymentsText = (l: Line) => l.payments.map(p => (p.recorded
 const unitsOf = (l: Line) => [...new Set(l.stays.map(s => s.unit))].join(', ');
 const monthsText = (months: string[]) => months.map(m => monthLabel(m)).join(' and ');
 
-/** The name of a type, with its sub-type: "Additional charge · Pickup". */
 function typeNamer(types: IncomeType[]) {
   const byId = new Map(types.map(t => [t.id, t]));
   return (c: Choice | null | undefined) => {
@@ -111,14 +98,12 @@ function typeNamer(types: IncomeType[]) {
     return s ? `${t.name} · ${s.name}` : t.name;
   };
 }
-/** A type that can be chosen now: active, with an active sub-type when it has any. */
 function typeChosen(types: IncomeType[], c: Choice | null | undefined) {
   const t = types.find(x => x.id === c?.typeId && !x.parentId && x.active);
   if (!t) return false;
   const subs = types.filter(x => x.parentId === t.id && x.active);
   return !subs.length || subs.some(x => x.id === c?.subTypeId);
 }
-/** What a confirmation wrote, for the toast. */
 function answerText(r: DecideAnswer) {
   const parts = [
     r.reservations ? `${plural(r.reservations, 'reservation')} changed` : '',
@@ -150,7 +135,6 @@ export default function AirbnbReconPage() {
   const mayConfirm = !!data?.mayConfirm;
 
   const recorded = useMemo(() => data?.recordedIncome ?? [], [data]);
-  // Each company income line with what was recorded for it, if confirmed: a decided line shows the type chosen.
   const lines = useMemo(() => {
     const byKey = new Map(recorded.map(r => [`${r.code}|${r.key}`, r]));
     return (data?.lines ?? []).map(l => ({ ...l, income: l.income.map(i => ({ ...i, recorded: byKey.get(`${l.code}|${i.key}`) ?? null })) }));
@@ -228,8 +212,6 @@ export default function AirbnbReconPage() {
       <input ref={fileRef} type="file" accept=".csv,text/csv" multiple onChange={onFiles} className="hidden" aria-hidden />
       <div className="flex flex-col gap-4">
         {error && <StaleBanner message={data ? `Showing the last figures we have. ${error}` : error} onRetry={reload} />}
-        {/* The month's Revenue lock (Unit report locks): once its reservations are confirmed, lock it here or unit by unit
-            on the Unit report; both are the same locks. */}
         {data?.ready && <LockBars month={month} stages={['income']} onChange={reload} />}
         {loading && !data ? <TableSkeleton rows={8} cols={6} />
           : data && !data.ready ? <EmptyState title="Airbnb reconciliation is not set up yet." body="It is waiting for a database update (migration 0258)." />
@@ -350,7 +332,6 @@ function ByRule({ summary, fees, active, onRule }: { summary: RuleTotal[]; fees:
   );
 }
 
-/** What a decision wrote, in a few words. */
 function decisionText(d: Decision) {
   if (d.action === 'keep') return 'Nothing changed';
   const owner = d.ownerShares.reduce((n, s) => n + s.sen, 0);
@@ -443,8 +424,6 @@ function BookingTable({ rows, ruleText, month, view, filter, typeName, onOpen, o
   );
 }
 
-/** One line's confirm window (chew asked for one, 11 Nov 2026): what changes on the reservation and on the owner's
- *  statement, each company income line with its type, then Keep as it is or Confirm. */
 function ConfirmWindow({ line, month, types, ruleText, onClose, onDone }: {
   line: Line; month: string; types: IncomeType[]; ruleText: (r: Rule) => string; onClose: () => void; onDone: () => void;
 }) {
@@ -574,8 +553,6 @@ function IncomePick({ income, types, value, onChange }: { income: Income; types:
   );
 }
 
-/** Several lines that only record company income, confirmed together with the types the rules gave them (chew's
- *  point 5). R10 and anything that changes a reservation stays one by one. */
 function BulkWindow({ lines, month, typeName, onClose, onDone }: {
   lines: Line[]; month: string; typeName: (c: Choice | null | undefined) => string | null; onClose: () => void; onDone: () => void;
 }) {
@@ -674,8 +651,6 @@ function IncomeTable({ rows, kinds, typeName, ready, ruleText, month, onTypes }:
   );
 }
 
-/** Finance keeps the income types itself (chew, 11 Nov 2026): add a type or a sub-type, rename one, change the words
- *  that pick it, or make it inactive. Never deleted, so income already recorded keeps its name. */
 function IncomeTypesWindow({ types, mayEdit, onClose, onSaved }: { types: IncomeType[]; mayEdit: boolean; onClose: () => void; onSaved: () => void }) {
   const [editing, setEditing] = useState<{ id?: string; parentId: string | null; parentName: string | null; name: string; matchWords: string; active: boolean; systemKey: string | null } | null>(null);
   const sorted = [...types].sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name));
@@ -775,8 +750,6 @@ function TypeForm({ value, onClose, onSaved }: {
 
 function BankTable({ payouts, loose, month, onPosted }: { payouts: NonNullable<Payload['payouts']>; loose: NonNullable<Payload['loose']>; month: string; onPosted: () => void }) {
   const [open, setOpen] = useState<NonNullable<Payload['payouts']>[number] | null>(null);
-  /* Whether each transfer's journal entry is made yet (finance, 21 Dec 2026: "display a status if the journal entry is
-     created for that payout"), and a switch to see only the ones still to do. */
   const [toDoOnly, setToDoOnly] = useState(false);
   const total = payouts.reduce((n, p) => n + p.paidOut, 0);
   const made = payouts.filter(p => p.journal).length;
@@ -820,10 +793,6 @@ interface JournalPlan {
   lines: { accountCode: string; debitSen: number; creditSen: number; notes: string; key: string; unit: string | null }[];
 }
 
-/** One bank transfer's journal entry (finance, 18 Dec 2026: the button in the payout's popup): the lines it posts, each
- *  booking's with its unit, and the button, once every line in the transfer is settled; the entry's number once it is
- *  made. The system makes it by itself at the next confirm or upload in the month (finance, 21 Dec 2026), so the button
- *  is for one that has to go at once. */
 function PayoutJournal({ payout, onClose, onPosted }: { payout: NonNullable<Payload['payouts']>[number]; onClose: () => void; onPosted: () => void }) {
   const toast = useToast();
   const { data, loading, error, reload } = useApi<JournalPlan>(`/airbnb-recon/journal?payoutId=${encodeURIComponent(payout.id)}`);

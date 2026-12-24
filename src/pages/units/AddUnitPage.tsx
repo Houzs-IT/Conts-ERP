@@ -32,7 +32,6 @@ interface NewUnitBody {
   beds: AddUnitForm['beds']; parkingBays: AddUnitForm['parkingBays'];
 }
 
-// A blank number box is left out so the server's default applies.
 function bodyOfForm(f: AddUnitForm, layout: string | null): NewUnitBody {
   return {
     buildingId: f.buildingId, ...(f.ownerId ? { ownerId: f.ownerId } : {}),
@@ -78,7 +77,6 @@ export default function AddUnitPage(): ReactElement {
 
   const buildings = useMemo(() => [...(props.data?.buildings ?? [])].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })), [props.data]);
   const building = buildings.find(b => b.id === form.buildingId);
-  // An old link can carry a ?building= that is no longer on the list.
   useEffect(() => {
     if (!props.data || props.loading || linkChecked.current) return;
     linkChecked.current = true;
@@ -105,7 +103,6 @@ export default function AddUnitPage(): ReactElement {
 
   const hasOwner = !!form.ownerId;
   const own = step === 2 ? (hasOwner ? contractProblems(draft, draftOptions) : {}) : stepProblems(step, form);
-  // The contract step shows its problems at once, as the Contract tab does.
   const shownErrors = { ...(step < 2 && tried[step] ? own : {}), ...serverErrors };
   const blocked = Object.values(own)[0];
   const markTried = (s: StepIndex): void => setTried(t => t.map((v, i) => v || i === s));
@@ -141,7 +138,6 @@ export default function AddUnitPage(): ReactElement {
           return;
         }
       }
-      // The guard must see "nothing to lose" before the move below.
       flushSync(() => setFinished(true));
       toast({ tone: 'success', title: 'Unit added.', body: hasOwner ? 'Its contract is saved.' : 'No owner yet: pick the owner on its Details tab, then add the contract.' });
       navigate(`/properties/units/${encodeURIComponent(id)}?tab=details`);
@@ -170,7 +166,6 @@ export default function AddUnitPage(): ReactElement {
       <ol className="m-0 p-0 list-none grid grid-cols-3 gap-2">
         {STEPS.map((label, i) => (
           <li key={label} className="min-w-0">
-            {/* A done step can be opened again; a later one only through Next, so its checks run. */}
             <button type="button" aria-current={step === i ? 'step' : undefined} disabled={i > step} onClick={() => setStep(stepAt(i))}
               className="w-full min-h-11 md:min-h-9 p-0 bg-transparent border-none text-left flex flex-col gap-1.5 enabled:cursor-pointer disabled:cursor-default">
               <span aria-hidden className={cx('block h-1.5 w-full rounded-full', i <= step ? 'bg-ink' : 'bg-line')} />
@@ -295,7 +290,6 @@ export default function AddUnitPage(): ReactElement {
           )}
         </div>
       </Card>
-      {/* In the flow, not sticky: a sticky bar floated over the boxes being filled on a phone. */}
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-3 px-5 bg-card rounded-card [border:1px_solid_var(--color-line)]">
         {blocked && <p role="status" className={cx('m-0 w-full text-meta', tried[step] ? 'text-critical' : 'text-muted-ink')}>{blocked}</p>}
         <Button size="md" variant="secondary" className="max-md:min-h-11" disabled={step === 0} disabledReason="This is the first step" onClick={() => setStep(s => stepAt(s - 1))}>Back</Button>

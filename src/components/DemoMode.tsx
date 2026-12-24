@@ -6,15 +6,11 @@ import { useToast } from './Toast';
 import { ConfirmDialog, type ConfirmSpec } from './ConfirmDialog';
 import Icon from './Icon';
 
-/** Demo mode (Owner Hub plan, owner, 2 Nov 2026): the browser's own switch, for management and sales staff. The server
- *  checks the person on every request (functions/_lib/demo.ts). Switching reloads the page, so every screen reads
- *  from the right place at once. */
 async function setDemo(on: boolean) {
   await api.post('/demo', { on });
   window.location.reload();
 }
 
-/** The top bar's switch, beside light and dark. Shown only to people who may use Demo mode. */
 export function DemoButton({ size, iconOnly = false }: { size: number; iconOnly?: boolean }) {
   const { user } = useSession();
   const toast = useToast();
@@ -39,7 +35,6 @@ export function DemoButton({ size, iconOnly = false }: { size: number; iconOnly?
   );
 }
 
-/** The band across the top while Demo mode is on, with Clear demo and Turn off. */
 export function DemoBand() {
   const { user } = useSession();
   const toast = useToast();
@@ -74,10 +69,8 @@ export function DemoBand() {
   );
 }
 
-/** The plan's blue, deepened a little so white text reads on it in light and dark. */
 export const DEMO_BG = 'color-mix(in srgb, var(--color-info-line) 82%, black)';
 
-/** The small "Sample" mark on a row or record that is demo data ('demo') or a real record changed in Demo mode ('shadow'). */
 export function SampleMark({ kind }: { kind?: 'demo' | 'shadow' }) {
   if (!kind) return null;
   return (

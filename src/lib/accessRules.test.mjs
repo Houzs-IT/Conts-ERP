@@ -1,10 +1,7 @@
-// node --test src/lib/accessRules.test.mjs. The request-body checks of the department, rule and per-person access
-// endpoints (functions/_lib/accessRules.ts).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
 
-// The functions code imports its siblings without an extension (the bundler adds it); let Node try `.ts`.
 register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, next) {
   try { return await next(s, c); } catch (e) { if (s.startsWith('.') && !/\\.[a-z]+$/.test(s)) return next(s + '.ts', c); throw e; }
 }`));

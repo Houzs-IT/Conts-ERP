@@ -12,9 +12,6 @@ import { Select } from '../components/Select';
 import { SearchBox } from './finance/listKit';
 import type { Tone } from '../lib/types';
 
-/* GET /api/portfolio/performance?period= — one row per listed unit for the period. The whole set is
- * at most a row per unit (about 25 KB for 139 units), so sorting, search and paging happen here and
- * the summary always covers every unit that matches, not just the page on screen. */
 interface PortfolioRow {
   unitId: string; unitNumber: string; propertyId?: string; propertyName: string; ownerName: string;
   nights?: number; occupancy: number; adr: number; revpar: number; revenue: number; rating: number | null;
@@ -22,7 +19,6 @@ interface PortfolioRow {
 }
 interface Payload { rows: PortfolioRow[]; units: number; buildings: number; days?: number; period?: string; generatedAt: string }
 
-/* Dev-only sample (useApi drops it in a real build). */
 const SAMPLE: PortfolioRow[] = [
   { unitId: 'u3', unitNumber: '#2207', propertyName: 'Tribeca', ownerName: 'Lim Chee Keong', nights: 27, occupancy: 91.0, adr: 31800, revpar: 28900, revenue: 901000, rating: 4.95, exception: null },
   { unitId: 'u1', unitNumber: '#A-12-03', propertyName: 'Vista Jaya One', ownerName: 'Aina Zulkifli', nights: 28, occupancy: 94.1, adr: 28400, revpar: 26700, revenue: 812000, rating: 4.92, exception: null },
@@ -32,14 +28,12 @@ const SAMPLE: PortfolioRow[] = [
 ];
 const SAMPLE_PAYLOAD: Payload = { rows: SAMPLE, units: SAMPLE.length, buildings: 5, days: 30, generatedAt: '' };
 
-/** This month, last month and this quarter, worked out from today in Malaysia. */
 function periods() {
   const t = todayMyt();
   const y = Number(t.slice(0, 4)), m = Number(t.slice(5, 7));
   const last = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
   const q = Math.ceil(m / 3);
   return [
-    // This month and this quarter stop at today (functions/api/portfolio/performance.ts); last month is complete.
     { key: t.slice(0, 7), label: 'This month', caption: `${monthLabel(t.slice(0, 7))} to date` },
     { key: last, label: 'Last month', caption: monthLabel(last) },
     { key: `${y}-q${q}`, label: 'Quarter to date', caption: `Q${q} ${y} to date` },
@@ -48,8 +42,6 @@ function periods() {
 
 const NUM = 'tabular-nums whitespace-nowrap';
 
-/* Building photography: drop public/brand/buildings/<slug>.jpg per building. Until one exists the
- * card falls back to the login hero, framed on a different part of it per card. */
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
 const FRAMES = ['30% 40%', '70% 55%', '50% 30%', '20% 70%', '80% 35%', '45% 65%'];
 const occColour = (o: number) => o >= 90 ? 'var(--color-gold)' : o < 80 ? 'var(--color-warning-line)' : 'white';
@@ -88,8 +80,6 @@ function BuildingTile({ b, i, money, onOpen }: { b: BuildingCard; i: number; mon
 export default function PortfolioPage() {
   const PERIODS = useMemo(periods, []);
   const navigate = useNavigate();
-  // Period, search and building are in the address (the table adds its own sort, filters and page), so a shared
-  // link opens the same view.
   const [params, setParams] = useSearchParams();
   const period = PERIODS.some(p => p.key === params.get('period')) ? params.get('period')! : PERIODS[0].key;
   const q = params.get('q') ?? '';
@@ -116,7 +106,6 @@ export default function PortfolioPage() {
     return [...m.values()].sort((a, b) => a.name.localeCompare(b.name));
   }, [rows]);
 
-  // Highest revenue first until someone picks a column to sort by.
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
     return rows.filter(r => (building === 'all' || (r.propertyId ?? r.propertyName) === building)
@@ -124,8 +113,6 @@ export default function PortfolioPage() {
       .sort((a, b) => b.revenue - a.revenue || a.unitNumber.localeCompare(b.unitNumber, 'en', { numeric: true }));
   }, [rows, q, building]);
 
-  // Summary over every unit the search and building match. Occupancy and ADR are weighted by nights (sold nights
-  // over available nights, revenue over sold nights), not an average of per-unit percentages.
   const days = data?.days ?? 30;
   const n = filtered.length;
   const nights = filtered.reduce((s, r) => s + (r.nights ?? (r.occupancy * days) / 100), 0);
@@ -138,7 +125,6 @@ export default function PortfolioPage() {
   const withRating = rows.some(r => r.rating != null);
   const withException = rows.some(r => !!r.exception);
 
-  // One card per building, weighted like the summary (sold nights over available nights).
   const buildingCards = useMemo<BuildingCard[]>(() => {
     const m = new Map<string, { id: string; name: string; units: number; nights: number; revenue: number; issues: number }>();
     for (const r of rows) {
@@ -196,7 +182,6 @@ export default function PortfolioPage() {
       />
 
       <div className="flex flex-wrap gap-3 sm:gap-4">
-        {/* Until the figures arrive the tiles show a skeleton, not a zero that then jumps. Revenue leads as the dark tile. */}
         {/* Without money access the money tiles are left out, not shown as dashes (one front end, access only hides). */}
         {(money ? [tiles[3], tiles[0], tiles[1], tiles[2]] : [tiles[0], tiles[1]]).map((t, i) => (
           <div key={t.label} className={i === 0 ? 'flex-[2_1_320px] min-w-0' : 'flex-[1_1_150px] min-w-0'}>
@@ -226,7 +211,6 @@ export default function PortfolioPage() {
             className="flex-1 min-w-[200px] max-w-[360px]" />
           <Select label="Building" value={building} onChange={v => set({ b: v === 'all' ? null : v })} className="w-full sm:w-[240px]"
             options={[{ value: 'all', label: 'All buildings' }, ...buildings.map(b => ({ value: b.id, label: `${b.name} (${b.n})` }))]} />
-          {/* Phones have no column headers to tap, so sorting is a menu there. It writes the table's own sort. */}
           <Select label="Sort" value={params.get('sort') ?? ''} className="md:hidden"
             onChange={v => setParams(p => { const x = new URLSearchParams(p); if (v) x.set('sort', v); else x.delete('sort'); x.delete('page'); return x; }, { replace: true })}
             options={[

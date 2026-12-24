@@ -7,10 +7,6 @@ import { usePortalText } from '../../lib/portalI18n';
 import { useApi } from '../../lib/useApi';
 import { ClaimSection, GridRow, RowHelp } from './FormLayout';
 
-/** Who finance's transfer goes to. The person's own account starts from their saved details, as the phone's Direct Claim
- *  to Me does (chew, 23 Nov 2026). Someone else's (chew, 16 Dec 2026: KENG hands claims in for others, most of them for
- *  Mr Lim Wei Liang) is chosen by name when their account is saved, or typed. The two accounts are kept apart, so one
- *  person's number is never sent with another's name. */
 export function usePaidBackTo(isTransfer: boolean) {
   const [ownBank, setOwnBank] = useSavedBank(isTransfer);
   const [otherBank, setOtherBank] = useState<ClaimBank>(NO_BANK);
@@ -23,9 +19,7 @@ export function usePaidBackTo(isTransfer: boolean) {
   const paid = paidTo({ someoneElse, payees, payeeId, bank });
   return {
     someoneElse, payees, payeeId, bank, wrong,
-    /** The names are asked for and not here yet; when they cannot be read, the account is typed. */
     isReading: someoneElse && !names.data && !names.error,
-    /** For the summary: who it goes to, as far as it is filled in. */
     shownName: !someoneElse ? 'You' : paid.ok ? paid.name : otherBank.accountName.trim() || 'Someone else',
     choose: (other: boolean) => { setSomeoneElse(other); setWrong(null); },
     pick: (userId: string) => { setPayeeId(userId); setWrong(null); },
@@ -33,7 +27,6 @@ export function usePaidBackTo(isTransfer: boolean) {
       (someoneElse ? setOtherBank : setOwnBank)(b => ({ ...b, [field]: value }));
       if (wrong === field) setWrong(null);
     },
-    /** What the claim sends, or null with the field that is wrong marked. */
     check: () => { setWrong(paid.ok ? null : paid.wrong); return paid; },
   };
 }

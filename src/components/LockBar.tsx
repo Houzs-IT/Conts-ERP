@@ -10,7 +10,6 @@ import { cx } from '../lib/design-tokens';
 import { count, monthLabel, plural, todayMyt } from '../lib/format';
 import { STAGE_LABEL, type Stage } from '../lib/lockStages';
 
-/** GET /api/owner-close/summary (functions/api/owner-close/summary.ts). */
 interface Summary {
   month: string; lockProblem: string | null; airbnbFiles: number;
   counts: Record<Stage, { locked: number; total: number }>;
@@ -25,25 +24,17 @@ const shift = (ym: string, by: number) => {
   const d = new Date(Date.UTC(y, m - 1 + by, 1));
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
 };
-/** "A, B and 3 more". */
 const listed = (items: string[], most = 5) => {
   const shown = [...items.slice(0, most), ...(items.length > most ? [`${items.length - most} more`] : [])];
   return shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown[shown.length - 1]}` : shown[0] ?? '';
 };
 
-/** A work page's lock bars (Unit report locks, spec goal 5): for each category, how many of the units it lists are locked
- *  for the month, the units whose Revenue waits for Airbnb reservations to be confirmed, and Lock all / Unlock all for the
- *  whole month. They are the Unit report's own locks (chew: the two places are linked; one store), so a lock taken here shows there and
- *  the other way round; the Unit report locks unit by unit. Lock all and Unlock all show only to whoever holds the power.
- *  Without `month` the bars keep their own month, last month to begin with (Utility bills shows many months at once). */
 export function LockBars({ month: given, stages, onChange }: { month?: string; stages: Stage[]; onChange?: () => void }) {
   const [own, setOwn] = useState(() => shift(todayMyt().slice(0, 7), -1));
   const month = given ?? own;
   const { data, loading, reload } = useApi<Summary>(`/owner-close/summary?month=${month}`);
   const toast = useToast();
   const [busy, setBusy] = useState<string | null>(null);
-  // Someone who cannot read the month's locks (or a failed read) gets no bar: the page is theirs without it. While the
-  // first read is on its way the bar keeps its place, in the same shape, so the page below it does not jump.
   if (!data && !loading) return null;
   const long = monthLabel(month, { long: true });
   const labelOf = (id: string) => data?.notReady.find(x => x.unitId === id)?.label;
@@ -91,14 +82,12 @@ export function LockBars({ month: given, stages, onChange }: { month?: string; s
       </div>
       {!data
         ? stages.map((stage, i) => (
-          // Loading: each category's row at its loaded height (the name, the bar and count, the two buttons).
           <div key={stage} aria-hidden className={cx('flex flex-wrap items-center gap-x-4 gap-y-1.5 px-4 py-2.5', i > 0 && '[border-top:1px_solid_var(--color-line-soft)]')}>
             <span className="w-[76px] shrink-0 text-copy font-medium text-muted-ink">{STAGE_LABEL[stage]}</span>
             <span className="flex min-w-[180px] flex-1 items-center gap-2.5">
               <span className="w-16 sm:w-28 shrink-0"><Skeleton height={6} radius={999} /></span>
               <Skeleton width={128} height={12} />
             </span>
-            {/* The two buttons' places, at the small control height the buttons have. */}
             <span className="flex items-center gap-2">
               <span className="skeleton block h-[var(--control-height-sm)] w-[92px] rounded-control" />
               <span className="skeleton block h-[var(--control-height-sm)] w-[84px] rounded-control" />

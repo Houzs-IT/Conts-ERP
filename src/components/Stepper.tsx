@@ -1,10 +1,6 @@
 import { useId } from 'react';
 import Icon from './Icon';
 
-/**
- * A number stepped with minus and plus (Conts DS v2, the prototype's ui.f.stepper): guests, beds, quantities.
- * Stays within `min` and `max`; the buttons at either end are disabled rather than doing nothing. 44px on touch.
- */
 export function Stepper({ label, value, onChange, min = 0, max = 99, step = 1, help, disabled }: {
   label?: string; value: number; onChange: (v: number) => void; min?: number; max?: number; step?: number; help?: string; disabled?: boolean;
 }) {

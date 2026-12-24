@@ -27,19 +27,14 @@ function changed() {
   listeners.forEach(l => l());
 }
 
-/** An id for one read (one useApi) that may show a snapshot. */
 export const snapshotSlot = () => nextId++;
 
-/** This read is showing its saved answer (since `savedAt`); `failed` once its fresh read failed. */
 export function showSnapshot(id: number, s: ShownSnapshot) { shown.set(id, s); changed(); }
 
-/** This read's fresh answer landed, or the screen left. */
 export function hideSnapshot(id: number) { if (shown.delete(id)) changed(); }
 
-/** True while any read on screen shows a saved answer: every action stays disabled. */
 export const snapshotLocked = () => shown.size > 0;
 
-/** For the header note: the oldest saved answer on screen and whether any fresh read failed. */
 export function snapshotState(): { savedAt: number; failed: boolean } | null {
   if (!shown.size) return null;
   let savedAt = Infinity, failed = false;
@@ -47,17 +42,14 @@ export function snapshotState(): { savedAt: number; failed: boolean } | null {
   return { savedAt, failed };
 }
 
-/** Retry for "Couldn't refresh": reads every failed one again. */
 export function retrySnapshots() { [...shown.values()].filter(s => s.failed).forEach(s => s.retry()); }
 
 export function subscribeSnapshots(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn); }; }
 
-/** Re-renders when the lock or the note changes. */
 export function useSnapshotView(): number {
   return useSyncExternalStore(subscribeSnapshots, () => version, () => version);
 }
 
-/** True while actions must stay disabled. */
 export function useSnapshotLock(): boolean {
   useSnapshotView();
   return snapshotLocked();
@@ -65,26 +57,19 @@ export function useSnapshotLock(): boolean {
 
 export const REFRESHING = 'Refreshing…';
 
-/** The controls that act. Links (<a>) only move between pages and are never stopped. */
 const ACTION = 'button, [role="button"], [role="menuitem"], [role="switch"], [role="checkbox"], input[type="checkbox"], input[type="radio"], input[type="submit"], select';
 
 interface ElementLike { closest(selector: string): ElementLike | null }
 
-/** The action control a click on `target` would work, or null when the click must go through: nothing is locked,
- *  it is not on an action, or the control sits in something marked data-live (menus, tabs, filters, pagers). */
 export function lockedControl<T extends ElementLike>(target: T | null): T | null {
   if (!snapshotLocked() || !target || typeof target.closest !== 'function') return null;
   const control = target.closest(ACTION) as T | null;
   if (!control) return null;
-  // Only the page and what opens over it: the menu, the top bar and the tab bar stay usable.
   if (!control.closest('[data-app-main], [role="dialog"], [aria-modal="true"]')) return null;
-  // Tabs, menus of pages, filters, pagers and column headers change nothing.
   if (control.closest('[data-live], [role="tablist"], [role="tab"], nav')) return null;
   return control;
 }
 
-/** Stops clicks on actions while a snapshot is shown, and gives them the "Refreshing…" tooltip. Installed once
- *  (main.tsx). Capture phase, so it runs before any screen's own handler. */
 export function installActionGuard(doc: Document = document) {
   const stop = (e: Event) => {
     if (!lockedControl(e.target as Element | null)) return;
@@ -93,7 +78,6 @@ export function installActionGuard(doc: Document = document) {
   };
   doc.addEventListener('click', stop, true);
   doc.addEventListener('change', stop, true);
-  // A form sent with Enter is an action too.
   doc.addEventListener('submit', e => {
     const form = e.target as Element | null;
     if (!snapshotLocked() || !form || typeof form.closest !== 'function' || form.closest('[data-live]')) return;
@@ -107,7 +91,6 @@ export function installActionGuard(doc: Document = document) {
     c.dataset.snapshotTitle = c.getAttribute('title') ?? '';
     c.setAttribute('title', REFRESHING);
   }, true);
-  // Back to each control's own tooltip once the lock lifts.
   subscribeSnapshots(() => {
     if (snapshotLocked()) return;
     doc.querySelectorAll<HTMLElement>('[data-snapshot-title]').forEach(c => {

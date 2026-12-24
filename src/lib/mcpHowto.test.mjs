@@ -1,8 +1,3 @@
-// node --test src/lib/mcpHowto.test.mjs. AI Connector process help (owner, 27 Nov 2026): how_to guides and flows,
-// module_overview, glossary, explain_error, onboarding (functions/_lib/mcpHowto.ts, data in functions/_lib/howto/).
-// Honesty first: every page path exists in the router, every double-quoted UI label exists in the frontend (src/ or
-// the engine's engine/frontend/src), every permission names a real handler or area, every error message is real, and
-// canDo follows the ERP's own access exactly.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -16,7 +11,6 @@ const H = await import('../../functions/_lib/mcpHowto.ts');
 const { GUIDES, FLOWS, ONBOARDING, MODULES, GLOSSARY, ERRORS } = H;
 
 const ORIGIN = 'https://erp.example';
-/** Everything allowed / nothing allowed / exactly these permissions. */
 const yes = { gate: async () => true, level: async () => 'full' };
 const no = { gate: async () => false, level: async () => 'none' };
 const only = (perms) => ({
@@ -37,7 +31,6 @@ test('guides: 25+ guides, unique ids, related ids resolve, both companies covere
   for (const g of GUIDES) for (const r of g.related) assert.ok(known.has(r), `${g.id} relates to unknown ${r}`);
   assert.ok(GUIDES.filter(g => g.companies.includes('conts')).length >= 12, 'too few The Conts guides');
   assert.ok(GUIDES.filter(g => g.companies.includes('dream_crafter')).length >= 12, 'too few Dream Crafter guides');
-  // Dream Crafter's renovation side: projects, quotation, stages, VO, invoices, supplier, payment, commission.
   for (const id of ['dc-create-project', 'dc-create-quotation', 'dc-project-stages', 'dc-variation-order', 'dc-bill-instalment', 'dc-purchase-invoice', 'dc-add-supplier', 'dc-pay-supplier', 'dc-commission']) {
     assert.ok(GUIDES.some(g => g.id === id && g.companies.includes('dream_crafter')), id);
   }
@@ -107,14 +100,11 @@ test('how_to ranking: English, Chinese and Malay questions; company resolves to 
   assert.equal(await top('how to make a quotation', 'dream_crafter'), 'dc-create-quotation');
   assert.equal(await top('加减单', 'dream_crafter'), 'dc-variation-order');
   assert.equal(await top('whole renovation process', 'dream_crafter'), 'flow-renovation-project');
-  // A The Conts person does not get Dream Crafter's guide silently; they are told it is the other company's.
   const other = await H.howTo({ question: 'how to make a quotation' }, ORIGIN, yes, 'conts');
   assert.equal(other.matched, false);
   assert.equal(other.value.otherCompany.id, 'dc-create-quotation');
-  // Shared screens (Mail Center, claims) answer both sides.
   assert.equal(await top('reply email mail center', 'dream_crafter'), 'reply-mail-center');
   assert.equal(await top('reply email mail center', 'conts'), 'reply-mail-center');
-  // company argument overrides the side; "both" side sees everything.
   assert.equal((await H.howTo({ question: 'quotation', company: 'dream_crafter' }, ORIGIN, yes, 'conts')).value.guides[0].id, 'dc-create-quotation');
   assert.equal(await top('quotation', 'both'), 'dc-create-quotation');
 });
@@ -142,20 +132,16 @@ test('how_to canDo follows the ERP access exactly (gate per request, level per a
     assert.equal(allowed.value.guides[0].canDo, true);
     assert.equal(allowed.value.guides[0].note, undefined);
   }
-  // Exactly the guide's own permissions decide.
   for (const g of GUIDES) {
     assert.equal(await H.guideCanDo(g, only(new Set(g.permission.concat(g.permissionAny?.slice(0, 1) ?? [])))), true, `${g.id} with its own permissions`);
   }
-  // Area levels rank: edit satisfies view, view does not satisfy edit.
   const q = GUIDES.find(g => g.id === 'dc-create-quotation');
   assert.equal(await H.guideCanDo(q, only(new Set(['area:scSales:full']))), true);
   assert.equal(await H.guideCanDo(q, only(new Set(['area:scSales:view']))), false);
-  // OR-gate: billing an instalment with Invoices at edit, or Sales order at edit; neither -> no.
   const bill = GUIDES.find(g => g.id === 'dc-bill-instalment');
   assert.equal(await H.guideCanDo(bill, only(new Set(['area:scInvoices:edit']))), true);
   assert.equal(await H.guideCanDo(bill, only(new Set(['area:scSales:edit']))), true);
   assert.equal(await H.guideCanDo(bill, only(new Set(['area:scSales:view']))), false);
-  // A malformed permission never grants.
   assert.equal(await H.holds(yes, 'nonsense'), false);
   assert.match(permissionProblem('nonsense'), /neither/);
 });
@@ -200,7 +186,6 @@ test('gap log: an unanswered help question is logged with no-guide and the scrub
   const hit = T.helpOutcome('glossary', { term: 'VO' }, H.glossary({ term: 'VO' }, ORIGIN));
   assert.equal(hit.note, '');
   assert.equal(T.askedOf({ visible_text: ['Today', 'Guest left'] }), 'Today | Guest left');
-  // Every help tool is read-only and listed.
   for (const t of T.HOWTO_TOOLS) assert.equal(t.annotations.readOnlyHint, true);
   assert.deepEqual(T.HOWTO_TOOLS.map(t => t.name), ['how_to', 'module_overview', 'glossary', 'explain_error', 'onboarding']);
   assert.match(permissionProblem('PUT /api/nothing-here-at-all'), /no PUT handler/);

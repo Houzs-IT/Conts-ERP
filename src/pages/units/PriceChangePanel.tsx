@@ -64,8 +64,6 @@ function SidePanel({ title, onClose, children }: { title: string; onClose: () =>
   );
 }
 
-/** Prices up or down by a percent from a date (owner, 6 Nov 2026): cleaning for all units or one, maintenance for the
- *  catalog items chosen. Worked out once into RM and saved as dated rows, so jobs from that day take the new price. */
 export function PriceChangePanel({ kind, onClose, onSaved }: { kind: PriceKind; onClose: () => void; onSaved: () => void }) {
   const list = useApi<PriceList>(`/operations/service-prices?domain=${kind}`);
   const body = (): ReactNode => {

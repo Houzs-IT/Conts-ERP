@@ -1,4 +1,3 @@
-// node --test src/lib/itRequestEdit.test.mjs. Which of the person's IT requests they may still edit (src/lib/itRequestEdit.ts).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { canEditRequest, editRequestCall } from './itRequestEdit.ts';

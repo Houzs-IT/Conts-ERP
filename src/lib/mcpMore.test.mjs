@@ -1,8 +1,3 @@
-// node --test src/lib/mcpMore.test.mjs. AI Connector round 3 (functions/_lib/mcpMore.ts, mcpXlsx.ts): the four new
-// quick answers, the daily brief, export_excel's paging / columns / cells, the .xlsx writer and the rate limit.
-// The replies below have the shapes the real handlers return (functions/api/portfolio/performance.ts,
-// reservations/index.ts, sales-invoices/index.ts, statements/index.ts, attendance/index.ts, leaves/index.ts,
-// nav/badges.ts, tasks/index.ts, approvals/index.ts, sales-orders, purchase-orders, maintenance/issues.ts).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
@@ -42,7 +37,7 @@ test('occupancy_summary: totals, buildings, lowest units, money only when presen
   ]);
   assert.deepEqual(s.byBuilding.map(b => [b.building, b.occupancyPct]), [['Alpha', 75], ['Beta', 0]]);
   assert.equal(s.lowestUnits[0].unit, 'Beta B-1');
-  assert.equal('incomeRm' in s.lowestUnits[0], false); // no finance access: the endpoint sent 0s
+  assert.equal('incomeRm' in s.lowestUnits[0], false);
   assert.equal(s.unitsNeedingAttention.count, 2);
   assert.match(s.note, /in progress/);
   const money = M.summariseOccupancy('2026-10', '2026-11-10', { ...perf, rows: [{ ...perf.rows[0], revenue: 123456 }] }, null, null);
@@ -56,9 +51,9 @@ test('arrears_summary: guest balances and overdue customer invoices by age', () 
     data: [{ id: 'r1', externalRef: 'D-1', guestName: 'Ali', propertyName: 'Alpha', unitNumber: 'A-1', checkIn: '2026-11-01', checkOut: '2026-11-03', outstanding: 15000 }],
   };
   const invoices = { data: [
-    { invoiceNumber: 'SI-1', customerName: 'X', dueDate: '2026-11-20', status: 'SENT', outstandingSen: 10000 }, // 6 days
-    { invoiceNumber: 'SI-2', customerName: 'Y', dueDate: '2026-08-01', status: 'OVERDUE', outstandingSen: 50000 }, // 117 days
-    { invoiceNumber: 'SI-3', customerName: 'Z', dueDate: '2026-12-20', status: 'SENT', outstandingSen: 7000 }, // not due
+    { invoiceNumber: 'SI-1', customerName: 'X', dueDate: '2026-11-20', status: 'SENT', outstandingSen: 10000 },
+    { invoiceNumber: 'SI-2', customerName: 'Y', dueDate: '2026-08-01', status: 'OVERDUE', outstandingSen: 50000 },
+    { invoiceNumber: 'SI-3', customerName: 'Z', dueDate: '2026-12-20', status: 'SENT', outstandingSen: 7000 },
     { invoiceNumber: 'SI-4', customerName: 'W', dueDate: '2026-01-01', status: 'PAID', outstandingSen: 0 },
     { invoiceNumber: 'SI-5', customerName: 'V', dueDate: '2026-01-01', status: 'CANCELLED', outstandingSen: 9000 },
   ] };
@@ -68,7 +63,7 @@ test('arrears_summary: guest balances and overdue customer invoices by age', () 
   assert.equal(s.guests.oldest[0].daysSinceCheckIn, 25);
   assert.equal(s.guests.oldest[0].link, `${O}/reservations/bookings?view=all&open=r1`);
   assert.deepEqual(s.guests.hostPayoutsOutstanding, { count: 2, owedRm: 100 });
-  assert.equal('ageingByDaysRm' in s.guests, false); // the page did not hold all 3 guests owing
+  assert.equal('ageingByDaysRm' in s.guests, false);
   const all = M.summariseArrears('2026-11-26', O, { todos: { unpaid: { count: 1, outstanding: 15000 } }, data: guests.data }, null);
   assert.deepEqual(all.guests.ageingByDaysRm, { '0-30': 150, '31-60': 0, '61-90': 0, '90+': 0 });
   assert.match(all.note, /rent arrears cannot be reported/);
@@ -78,7 +73,6 @@ test('arrears_summary: guest balances and overdue customer invoices by age', () 
   assert.equal(s.customers.overdueRm, 600);
   assert.deepEqual(s.customers.overdueByDaysRm, { '0-30': 100, '31-60': 0, '61-90': 0, '90+': 500 });
   assert.equal(s.customers.biggestOverdue[0].invoice, 'SI-2');
-  // Either part missing (refused): it is simply absent.
   const only = M.summariseArrears('2026-11-26', O, null, invoices);
   assert.equal('guests' in only, false);
   assert.equal(only.customers.overdueInvoices, 2);
@@ -182,7 +176,7 @@ test('daily_brief: sections, top 5, refusals, the bell without a duplicate appro
   assert.equal(by['Purchase orders expected (overdue or in 3 days)'].top[0].due, 'due in 1 d');
   assert.equal(by['Maintenance jobs overdue or due in 3 days'].top[0].link, `${O}/operations/maintenance?id=m1`);
   const bell = by['Also waiting (the ERP bell)'];
-  assert.equal(bell.top.length, 1); // the approvals alert is already its own section
+  assert.equal(bell.top.length, 1);
   assert.equal(bell.top[0].link, `${O}/owners?view=statements`);
   assert.match(b.notCovered, /Mail Center/);
   assert.equal('noAccess' in b, false);
@@ -191,15 +185,15 @@ test('daily_brief: sections, top 5, refusals, the bell without a duplicate appro
   assert.equal(staff.sections.length, 0);
   assert.match(staff.nothing, /Nothing overdue/);
   assert.equal(staff.noAccess, 'Your account does not have access to: Approvals, Sales orders. Those are left out.');
-  assert.ok(JSON.stringify(b).length < 30_000); // under the connector's reply cap
+  assert.ok(JSON.stringify(b).length < 30_000);
 });
 
 test('payables_summary: supplier invoices aged past due, due this week, contractor claims', () => {
   const today = '2026-11-26';
   const invoices = { data: [
-    { supplierName: 'Acme', dueDate: '2026-11-30', status: 'SENT', outstandingSen: 20000 }, // due this week
-    { supplierName: 'Acme', dueDate: '2026-09-01', status: 'PARTIALLY_PAID', outstandingSen: 30000 }, // 86 days past due
-    { supplierName: 'Beta', dueDate: '', status: 'SENT', outstandingSen: 5000 }, // no due date
+    { supplierName: 'Acme', dueDate: '2026-11-30', status: 'SENT', outstandingSen: 20000 },
+    { supplierName: 'Acme', dueDate: '2026-09-01', status: 'PARTIALLY_PAID', outstandingSen: 30000 },
+    { supplierName: 'Beta', dueDate: '', status: 'SENT', outstandingSen: 5000 },
     { supplierName: 'Gone', dueDate: '2026-01-01', status: 'PAID', outstandingSen: 0 },
   ] };
   const claims = { counts: { unpaid: 1, paid: 4 }, owed: 12345, data: [{ title: 'Pipe', payee: 'Ah Kow', billingDate: '2026-10-01', amount: 12345, paidOn: null, propertyName: 'Alpha', unitNumber: 'A-1' }] };
@@ -238,7 +232,7 @@ test('today lists: a checkout shows its own checkout time, a missing one the hou
 test('export_excel: maintenance honours from / to on the Malaysian day reported; unknown fields are named (live test)', () => {
   const l = M.EXPORT_LISTS.maintenance;
   const rows = [
-    { id: 'm1', title: 'ZZTEST tap', reportedAt: '2026-11-30T16:30:00.000Z' }, // 1 Dec in Malaysia
+    { id: 'm1', title: 'ZZTEST tap', reportedAt: '2026-11-30T16:30:00.000Z' },
     { id: 'm2', title: 'ZZTEST door', reportedAt: '2026-12-10T03:00:00.000Z' },
     { id: 'm3', title: 'ZZTEST bulb', reportedAt: '2026-11-15T03:00:00.000Z' },
   ];
@@ -255,9 +249,7 @@ test('export_excel: allowlist, query, paging, columns, cells', () => {
     { view: 'all', st: 'confirmed', from: '2026-11-01', to: '2026-11-30', page: '2', size: '1000', export: '1' });
   assert.deepEqual(M.exportQuery(M.EXPORT_LISTS.statements, { period: '2026-10' }, 1), { period: '2026-10', page: '1', pageSize: '500' });
   assert.deepEqual(M.exportQuery(M.EXPORT_LISTS.sales_orders, { status: 'CONFIRMED' }, 1), { status: 'CONFIRMED' });
-  // Paging is the one all_pages rule (mcpAllPages.ts readAllPages, tested in mcpAllPages.test.mjs), with its one cap.
   assert.equal(M.EXPORT_MAX_ROWS, 5000);
-  // Columns: defaults the rows have (no money keys for an account without finance), or the caller's fields.
   const rows = [{ externalRef: 'D-1', guestName: 'Ali', checkIn: '2026-11-01', nested: { a: 1 }, outstanding: 15050 }];
   assert.deepEqual(M.exportColumns(r, rows, []).map(c => c.key), ['externalRef', 'guestName', 'checkIn', 'outstanding']);
   assert.deepEqual(M.exportColumns(r, rows, ['guestName', 'nope']).map(c => c.key), ['guestName']);
@@ -272,7 +264,6 @@ test('export_excel: allowlist, query, paging, columns, cells', () => {
   assert.equal(M.cellValue('x', false), 'x');
 });
 
-/** The files of a zip, read with Node's own inflate (an independent check of the hand-written writer). */
 function unzip(buf) {
   const b = Buffer.from(buf);
   const files = {};
@@ -308,14 +299,13 @@ test('xlsx: a valid zip with the workbook parts, header, numbers and RM', async 
     const sheet = f['xl/worksheets/sheet1.xml'];
     assert.match(sheet, /<c r="A1" t="inlineStr" s="1"><is><t xml:space="preserve">Ref<\/t>/);
     assert.match(sheet, /<c r="B2" s="2"><v>150.5<\/v><\/c>/);
-    assert.match(sheet, /<c r="A2" t="inlineStr"><is><t xml:space="preserve">=HYPERLINK\(&quot;x&quot;\)<\/t>/); // text, never a formula
-    assert.ok(!sheet.includes('r="B3"')); // empty cell left out
+    assert.match(sheet, /<c r="A2" t="inlineStr"><is><t xml:space="preserve">=HYPERLINK\(&quot;x&quot;\)<\/t>/);
+    assert.ok(!sheet.includes('r="B3"'));
     assert.match(sheet, /state="frozen"/);
     assert.match(sheet, /<autoFilter ref="A1:B3"\/>/);
     assert.match(f['xl/workbook.xml'], /<sheet name="Reservations"/);
     assert.match(f['xl/styles.xml'], /numFmtId="4"/);
   }
-  // 5,000 rows x 14 columns builds and compresses well.
   const big = Array.from({ length: 5000 }, (_, i) => Array.from({ length: 14 }, (_, j) => (j % 2 ? i * 1.5 : `Row ${i} col ${j}`)));
   const t0 = Date.now();
   const bytes = await X.buildXlsx('Big', Array.from({ length: 14 }, (_, j) => ({ header: `C${j}`, money: j % 2 === 1 })), big);
@@ -341,7 +331,6 @@ test('rate limit count on a real Postgres (PGlite) with the 0378 table and index
   const { PGlite } = await import('@electric-sql/pglite');
   const pg = new PGlite();
   const sql = fs.readFileSync(new URL('../../migrations-pg/0378_mcp_connector.sql', import.meta.url), 'utf8');
-  // Only the call log table and its indexes are needed here.
   const table = sql.slice(sql.indexOf('CREATE TABLE IF NOT EXISTS mcp_calls'));
   await pg.exec(table.slice(0, table.indexOf(');') + 2).replace(/REFERENCES \w+\s*\(\w+\)( ON DELETE \w+( \w+)?)?/g, ''));
   await pg.exec('CREATE INDEX IF NOT EXISTS mcp_calls_user_idx ON mcp_calls (user_id, created_at)');
@@ -351,12 +340,11 @@ test('rate limit count on a real Postgres (PGlite) with the 0378 table and index
   const add = (user, ms, status) => pg.query(`INSERT INTO mcp_calls (id, token_id, user_id, client_id, tool, target, status, ok, note, ms, created_at) VALUES ($1, 't', $2, 'c', 'erp_get', '', $3, 1, '', 1, $4)`, [`k${n++}`, user, status, at(ms)]);
   await add('u1', 10_000, 200); await add('u1', 30_000, 200); await add('u1', 59_000, 400);
   await add('u1', 120_000, 200); await add('u1', 23 * 3600_000, 200); await add('u1', 25 * 3600_000, 200);
-  await add('u1', 5_000, 429); // a refused-for-limit call is not counted
+  await add('u1', 5_000, 429);
   await add('u2', 1_000, 200);
   const q = M.RATE_SQL.replace(/\?/g, (() => { let i = 0; return () => `$${++i}`; })());
   const r = (await pg.query(q, [at(60_000), 'u1', at(24 * 3600_000)])).rows[0];
   assert.deepEqual({ minute: Number(r.minute), day: Number(r.day) }, { minute: 3, day: 5 });
-  // The door's version: both counts as scalar subqueries in one statement (mcpStore resolveAccessToken withCounts).
   const door = (await pg.query(`SELECT (${M.RATE_COUNT_SQL("'u1'").replace('?', '$1')}) AS minute, (${M.RATE_COUNT_SQL("'u1'").replace('?', '$2')}) AS day`, [at(60_000), at(24 * 3600_000)])).rows[0];
   assert.deepEqual({ minute: Number(door.minute), day: Number(door.day) }, { minute: 3, day: 5 });
   await pg.close();

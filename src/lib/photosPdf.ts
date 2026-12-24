@@ -2,20 +2,12 @@ import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { safe } from './statementPdf';
 import { date, fileStamp, time } from './format';
 
-/**
- * A job's photos as one A4 PDF, two to a page, each with the day and time it was added. Load it with a dynamic
- * import: pdf-lib stays out of the first download (the entry-bundle check). Photos are shrunk before they go in,
- * so a hundred phone photos make a file small enough to send on WhatsApp. Videos cannot go in a PDF and are counted.
- */
-
 export interface PdfPhoto { url: string; kind: string; at: string | null; label?: string | null }
 
 const MM = 72 / 25.4, W = 210 * MM, H = 297 * MM, M = 12 * MM;
 const INK = rgb(0.1, 0.1, 0.1), MUTED = rgb(0.42, 0.41, 0.39), LINE = rgb(0.85, 0.84, 0.81);
-/** Long edge in pixels: sharp on an A4 half page, about 200 KB a photo. */
 const EDGE = 1600;
 
-/** One photo fetched and redrawn as a JPEG no larger than EDGE, the right way up. Null when the browser cannot read it. */
 async function shrink(url: string): Promise<Uint8Array | null> {
   try {
     const res = await fetch(url, { credentials: 'include' });
@@ -42,7 +34,6 @@ export async function photosPdf(o: { title: string; sub: string; photos: PdfPhot
   const font = await doc.embedFont(StandardFonts.Helvetica);
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
 
-  // Four at a time: quicker than one by one, and a phone's memory never holds a hundred full-size photos at once.
   const shrunk: (Uint8Array | null)[] = [];
   for (let i = 0; i < photos.length; i += 4) {
     shrunk.push(...await Promise.all(photos.slice(i, i + 4).map(p => shrink(p.url))));
@@ -82,7 +73,6 @@ export async function photosPdf(o: { title: string; sub: string; photos: PdfPhot
   return doc.save();
 }
 
-/** Builds the PDF and hands it to the browser as a download. */
 export async function downloadPhotosPdf(o: Parameters<typeof photosPdf>[0] & { fileStem: string }): Promise<void> {
   const bytes = await photosPdf(o);
   const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: 'application/pdf' }));

@@ -24,7 +24,6 @@ import { ListToolbar } from '../components/ListToolbar';
 import { SavedRepliesMenu, SavedRepliesManager, useSavedReplies } from './inbox/SavedReplies';
 
 type Delivery = 'sent' | 'failed' | 'queued' | 'not_linked' | null;
-/** One message. `delivery` is only on replies sent from here (migration 0104); `sending` only on screen. */
 interface Message {
   id: string; direction: 'inbound' | 'outbound'; body: string; sentAt: string; isAutomated: boolean; senderName: string | null;
   delivery: Delivery | 'sending'; deliveryReason: string | null; attachments: { url: string; name: string }[];
@@ -39,7 +38,6 @@ interface ThreadRow extends ThreadHead { preview: string | null; lastDirection: 
 interface ListPage { threads: ThreadRow[]; nextCursor: string | null; totals: { all: number; unread: number; inquiries: number }; units: { id: string; label: string }[]; channexConnected: boolean }
 interface ThreadFull extends ThreadHead { messages: Message[] }
 
-/** Direct guests are reached on WhatsApp; every other channel keeps its own name. */
 const where = (ch: BookingChannel | null) => (ch === null || ch === 'direct' ? 'WhatsApp' : channelLabel(ch));
 const CHANNELS = [{ value: 'airbnb', label: 'Airbnb' }, { value: 'booking_com', label: 'Booking.com' }, { value: 'agoda', label: 'Agoda' }, { value: 'direct', label: 'Direct (WhatsApp)' }];
 type View = 'all' | 'unread' | 'inquiry';
@@ -51,9 +49,6 @@ function unitLine(t: ThreadHead) {
   return [unit || null, stay ?? (t.inquiry ? 'Inquiry, no reservation yet' : null)].filter(Boolean).join(' · ');
 }
 
-/** Messages: every guest conversation from Airbnb, Booking.com, Agoda and WhatsApp in one list, newest first, loaded 40
- *  at a time as the list is scrolled. Search, the views (All, Unread, Inquiries) and the channel and unit filters live
- *  in the address. On a phone the list and the open conversation take the screen in turn. */
 export default function InboxPage() {
   const url = useUrlState();
   const toast = useToast();
@@ -65,7 +60,6 @@ export default function InboxPage() {
   const openId = url.get('thread') || null;
   const key = JSON.stringify({ ...f, view });
 
-  /* ---- the list, a page at a time ---- */
   const [rows, setRows] = useState<ThreadRow[] | null>(null);
   const [meta, setMeta] = useState<Omit<ListPage, 'threads'> | null>(null);
   const [busy, setBusy] = useState(false);
@@ -94,7 +88,6 @@ export default function InboxPage() {
     return () => io.disconnect();
   }); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Desktop opens the newest conversation by itself; a phone starts on the list.
   const activeId = openId ?? (phone ? null : rows?.[0]?.id ?? null);
   const detail = useApi<ThreadFull>(activeId ? `/messages/threads/${activeId}` : null);
   const open = detail.data && detail.data.id === activeId ? detail.data : null;
@@ -116,7 +109,6 @@ export default function InboxPage() {
     await api.patch(`/messages/threads/${open.id}`, { isRead: false }).then(() => refreshNavCounts()).catch(notifyFailure);
     url.set({ thread: null });
   }
-  // A conversation opened from a link (Reviews, a reservation) is read once it shows.
   useEffect(() => {
     if (open && !open.isRead && rows?.find(r => r.id === open.id)?.isRead !== true) {
       patchRow(open.id, { isRead: true });
@@ -124,18 +116,15 @@ export default function InboxPage() {
     }
   }, [open?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  /* ---- replying ---- */
   const [draft, setDraft] = useState('');
   const [pending, setPending] = useState<Record<string, Message[]>>({});
   const [retrying, setRetrying] = useState<string | null>(null);
   const saved = useSavedReplies();
   const [managing, setManaging] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
-  /* An AI draft is only ever put in the box for a person to read, change and send. */
   const [drafting, setDrafting] = useState(false);
   const [aiNote, setAiNote] = useState<string | null>(null);
   const lastDraft = useRef('');
-  // The conversation on screen, so a draft that comes back after the person moved on is dropped, not put in another guest's box.
   const shown = useRef(activeId);
   shown.current = activeId;
   useEffect(() => { setDraft(''); setAiNote(null); setDrafting(false); lastDraft.current = ''; }, [activeId]);
@@ -150,7 +139,6 @@ export default function InboxPage() {
     try {
       const res = await api.post<{ draft: string }>(`/messages/threads/${at}/draft`, {});
       if (shown.current !== at) return;
-      // A fresh draft replaces the last one; what the person typed themselves stays above it.
       setDraft(d => (d.trim() && d !== lastDraft.current ? `${d.trimEnd()}\n\n${res.draft}` : res.draft));
       lastDraft.current = res.draft;
       setAiNote('AI draft. Read it and change anything before you send.');
@@ -184,7 +172,6 @@ export default function InboxPage() {
     }
   }
   function onKey(e: KeyboardEvent<HTMLTextAreaElement>) {
-    // Ctrl or Cmd + Enter sends; Enter alone starts a new line, as guests write in paragraphs.
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void send(); }
   }
   async function retry(m: Message) {
@@ -233,7 +220,6 @@ export default function InboxPage() {
       {listError && <StaleBanner message={`Showing the last messages we have. ${listError}`} onRetry={() => loadList(null)} />}
 
       <div className="grid grid-cols-1 md:[grid-template-columns:minmax(280px,0.85fr)_minmax(0,1.6fr)] gap-4 md:gap-5 items-start">
-        {/* ---- conversations ---- */}
         {showList && (
           <Card className="relative">
             <BusyBar on={busy} />
@@ -281,7 +267,6 @@ export default function InboxPage() {
           </Card>
         )}
 
-        {/* ---- the open conversation ---- */}
         {showThread && (
           <Card>
             {!activeId ? (

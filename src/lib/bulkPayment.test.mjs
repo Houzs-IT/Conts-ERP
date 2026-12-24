@@ -1,4 +1,3 @@
-// The bank's bulk payment file from the Monthly unit report (chew, 8 Dec 2026).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 

@@ -20,7 +20,6 @@ import { SIGN_IN_METHOD, SIGN_IN_RESULT, deviceOf } from '../lib/signIns';
 interface Account {
   twoStep: { enabled: boolean; enabledAt: string | null; backupCodesLeft: number; available: boolean; unavailableReason: string | null; requiredForRole: boolean };
   recentSignIns: { at: string; ip: string | null; userAgent: string | null; result: string; method: string }[];
-  /** Browsers signed in now; null until the database has migration 0106. */
   devices: { id: string; since: string; ip: string | null; userAgent: string | null; current: boolean }[] | null;
 }
 
@@ -142,8 +141,6 @@ export default function AccountPage({ gate = false }: { gate?: boolean }) {
     </div>
   );
 }
-
-/* ------------------------------ two-step sign-in ------------------------------ */
 
 function TwoStepCard({ data, loading, gate, onChanged }: { data: Account | null; loading: boolean; gate: boolean; onChanged: () => Promise<void> | void }) {
   const toast = useToast();
@@ -310,8 +307,6 @@ const NOTE_TONE = {
 function Note({ tone, children }: { tone: keyof typeof NOTE_TONE; children: ReactNode }) {
   return <div className={`py-3 px-3.5 text-meta leading-[1.5] ${NOTE_TONE[tone]}`}>{children}</div>;
 }
-
-/* --------------------------------- password --------------------------------- */
 
 function PasswordCard({ pin }: { pin: boolean }) {
   const toast = useToast();

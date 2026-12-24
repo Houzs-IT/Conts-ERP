@@ -19,20 +19,14 @@ import { bracketMoney } from '../lib/unitPnl';
 import { listingsNote } from '../lib/listingFold';
 import { MANAGED_RENT_FROM } from '../lib/managedRent';
 
-/** Unit report > Yearly (PLAN-yearly-report.md): the staff sheet "REPORT JAN-DEC". One grid per figure, units down and
- *  months across, with a Year column. Units are grouped by the same kinds as Monthly (owner, 19 Nov 2026), and each
- *  figure is named in that kind's words (reportWords); the cleaning grids add what The Conts pays cleaners. */
-/** listings: a unit let under two listings, shown as one (src/lib/listingFold.ts): both listings' codes, main first. */
 interface Unit { id: string; code: string; building: string; number: string; owner: string; listings?: string[] }
 interface Payload { year: string; months: string[]; units: Unit[]; rows: YearlyRow[]; notInGrid: number; unpricedCleans: number; toDate: string | null }
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-/** The system's figures start in 2026 (the owner workbook's year), so earlier years would only show empty grids. */
 const FIRST_YEAR = 2026;
 const GRID = '[border-left:1px_solid_var(--color-line)]';
 const CLEANING = ['cleanerCost', 'cleaningOwner', 'cleaningEarned'];
 
-/** A figure's name in the kind's words: income, what is left and the company's part follow reportWords. */
 function blockLabel(key: BlockKey, fallback: string, view: ReportView): string {
   const w = reportWords(view);
   if (key === 'revenue') return w.income;
@@ -48,7 +42,6 @@ function Cell({ sen, strong }: { sen: number | null; strong?: boolean }) {
   return <span className={cx('tabular-nums', b.negative && 'text-danger', strong && 'font-semibold')}>{b.text}</span>;
 }
 
-/** One kind's units in a grid, with its total row. A unit with nothing but zeros in this figure is not listed (a zero shows as a dash). */
 interface Part { group: ReportGroup; grid: BlockGrid }
 const listed = (grid: BlockGrid, units: Unit[]) => units.filter(u => (grid.units[u.id] ?? []).some(v => v !== null && v !== 0));
 const codes = (rows: readonly YearlyRow[]) => {
@@ -137,7 +130,6 @@ export default function YearlyReportPage() {
 
   const shown = useMemo(() => (data?.units ?? []).filter(u => (!building || u.building === building) && (!q || `${u.code} ${u.building} ${u.number} ${u.owner}`.toLowerCase().includes(q))), [data, building, q]);
   const shownRows = useMemo(() => { const ids = new Set(shown.map(u => u.id)); return (data?.rows ?? []).filter(r => ids.has(r.unitId)); }, [data, shown]);
-  // The kind goes by each month's own contract, so a unit that changed contract keeps its other months under the other kind.
   const rows = useMemo(() => shownRows.filter(r => kind === 'all' || r.group === kind), [shownRows, kind]);
   const unitsOf = (g: ReportGroup) => new Set(shownRows.filter(r => r.group === g).map(r => r.unitId)).size;
   const present = REPORT_GROUPS.filter(g => (data?.rows ?? []).some(r => r.group === g));
@@ -153,7 +145,6 @@ export default function YearlyReportPage() {
     ...blocks.filter(b => !CLEANING.includes(b.key)).map(b => ({ value: b.key, label: blockLabel(b.key, b.label, kind) })),
     { value: 'cleaning', label: 'Cleaning' }];
 
-  // One sheet, one row per unit and figure; the Report and Kind columns filter it back into the blocks.
   function exportExcel() {
     const cols: ExportColumn[] = [{ label: 'Report', kind: 'text' }, { label: 'Kind', kind: 'text' }, { label: 'Unit', kind: 'text' }, { label: 'Building', kind: 'text' }, { label: 'Owner', kind: 'text' },
       ...MONTH_NAMES.map(m => ({ label: m, kind: 'money' as const })), { label: 'Year', kind: 'money' }];

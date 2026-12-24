@@ -5,12 +5,6 @@ import { api, errorMessage } from '../lib/api';
 
 interface Consent { app: string; verified?: boolean; local?: boolean; actions?: boolean; clientName: string; redirectHost: string; user: { name: string; email: string }; allowed: boolean }
 
-/**
- * /ai-connect?request=... : the "Allow?" screen Claude or ChatGPT sends a person to when they add the Conts ERP AI
- * Connector. Shown after sign-in, without the app's menu, on desktop and phone. The server decides everything
- * (functions/api/ai-connector/consent/[id].ts); this shows the question and sends the answer, then returns the browser
- * to the AI app.
- */
 export default function AiConnectPage() {
   const id = new URLSearchParams(window.location.search).get('request') ?? '';
   const [data, setData] = useState<Consent | null>(null);

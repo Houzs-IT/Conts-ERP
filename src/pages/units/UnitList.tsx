@@ -10,8 +10,6 @@ import { buildingName, personName } from '../../lib/format';
 
 const USED_BY_LABEL = Object.fromEntries(USED_BY.map(u => [u.value, u.label]));
 
-/** Every unit as one table (Units > List): the same records as the tree, for sorting, filtering, saved views
- *  and exporting the portfolio. Clicking a row opens the unit's record. */
 export function UnitList({ units, buildings, readiness, loading, error, onRetry, onOpen }: {
   units: Unit[]; buildings: Building[]; readiness: Record<string, UnitReadiness>;
   loading: boolean; error: string | null; onRetry: () => void; onOpen: (id: string) => void;
@@ -26,7 +24,6 @@ export function UnitList({ units, buildings, readiness, loading, error, onRetry,
     { key: 'listing', label: 'Listing name', value: u => u.listingName, hidden: true, width: 200 },
     { key: 'building', label: 'Building', value: u => byId.get(u.buildingId)?.name ?? '', width: 160,
       filter: { kind: 'select', options: buildings.map(b => ({ value: b.name, label: buildingName(b.name) })) } },
-    // Staff sheet UNIT (17 Oct 2026): what the unit is for; only rental units are on the channels.
     { key: 'purpose', label: 'Purpose', value: u => PURPOSE_LABEL[u.purpose ?? 'rental'], width: 110,
       filter: { kind: 'select', options: Object.values(PURPOSE_LABEL).map(v => ({ value: v, label: v })) } },
     { key: 'usedBy', label: 'Used by', value: u => (u.usedBy ? USED_BY_LABEL[u.usedBy] ?? u.usedBy : null), hidden: true, width: 130,
@@ -34,7 +31,6 @@ export function UnitList({ units, buildings, readiness, loading, error, onRetry,
     { key: 'state', label: 'State', value: u => byId.get(u.buildingId)?.state ?? u.state, width: 130, filter: { kind: 'select' } },
     { key: 'city', label: 'City', value: u => { const b = byId.get(u.buildingId); return b ? buildingArea(b) : ''; }, hidden: true, width: 130 },
     { key: 'owner', label: 'Owner', type: 'person', value: u => personName(u.ownerName), width: 170 },
-    // From the contract's code, so it can never disagree with the Contract column (units.package is a stale import field).
     { key: 'package', label: 'Package', value: u => packageOf(types, u.contractCode), width: 110, filter: { kind: 'select' } },
     { key: 'code', label: 'Contract', value: u => u.contractCode ?? null, width: 96, render: u => <CodeBadge code={u.contractCode} types={types} size="sm" />,
       filter: { kind: 'select', options: typeOptions(types) } },

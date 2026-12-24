@@ -10,26 +10,17 @@ import { time, todayMyt } from '../lib/format';
 import { usePortalText, usePortalDates } from '../lib/portalI18n';
 import type { PunchView } from '../../functions/_lib/attendance';
 
-/* ------------------------------------------------------------------ *
- * Portal > Clock: clock in and out with a selfie and the phone's GPS
- * (HR phase 2, ported from Hookka's worker home). The selfie is required (owner, 27 Oct 2026);
- * the location is kept when the phone gives it and never stops a punch.
- * ------------------------------------------------------------------ */
-
 interface ClockPayload {
   name: string; employeeId: string | null; today: PunchView | null; month: string; days: PunchView[];
   totals: { days: number; minutes: number; forgotten: number };
 }
 
-/** The phone's position, or null when it is refused, off or slow. Never throws: location is optional. */
 function position(): Promise<GeolocationPosition | null> {
   if (!('geolocation' in navigator)) return Promise.resolve(null);
   return new Promise(resolve => navigator.geolocation.getCurrentPosition(resolve, () => resolve(null),
     { enableHighAccuracy: true, timeout: 10_000, maximumAge: 60_000 }));
 }
 
-/** A phone photo shrunk to 1024px JPEG before upload: a selfie only has to show who it is, and site Wi-Fi is slow.
- *  Falls back to the original when the browser cannot decode it. */
 async function shrink(file: File): Promise<Blob> {
   try {
     const bmp = await createImageBitmap(file);
@@ -41,7 +32,7 @@ async function shrink(file: File): Promise<Blob> {
     const blob = await new Promise<Blob | null>(r => canvas.toBlob(r, 'image/jpeg', 0.75));
     return blob ?? file;
   } catch {
-    return file; // the original still uploads; the server checks it is a photo
+    return file;
   }
 }
 
@@ -93,7 +84,6 @@ export default function FieldClockPage() {
 
       {error && <StaleBanner message={error} onRetry={reload} />}
 
-      {/* Nothing loaded (not on the employee list, or offline): today's state is unknown, so no "Not clocked in" and no punch button. */}
       {(data || !error) && <section className="bg-card rounded-card border border-solid border-line px-4 py-4 flex flex-col gap-3">
         {loading && !data ?<span className="text-copy text-muted-ink">{t.common.loading}</span> : (
           <>

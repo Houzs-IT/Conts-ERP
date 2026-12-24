@@ -21,8 +21,6 @@ import { BuildingModal } from './units/UnitForms';
 import { PROPERTIES_FALLBACK } from './units/fallback';
 import { useLayoutTypes, useBedSizes, Labeled, Select as FormSelect, CentreModal, buildingArea, type Building, type PropertiesPayload } from './units/shared';
 
-/** Units > Unit settings: the lists the unit screens pick from, kept by staff instead of in code (owner, 4 Nov 2026; PLAN-unit-settings.md). */
-
 const TABS = [
   { key: 'buildings', label: 'Buildings', icon: 'Building2' },
   { key: 'types', label: 'Unit types', icon: 'LayoutGrid' },
@@ -126,20 +124,16 @@ function BuildingsTab({ canEdit }: { canEdit: boolean }) {
   );
 }
 
-/** Add a Type, rename one, or hide one that is no longer used. Every Type has a row in the cleaning price grid
- *  (Service prices), so a new one is priced there. */
 function UnitTypesTab() {
   return <NameListTab list={useLayoutTypes()} path="/unit-layout-types" noun="Type" addLabel="Add a Type" placeholder="e.g. Loft"
     intro="The Type list on every unit. A hidden Type stays on the units that have it." added="Type added. Set its cleaning price in Service prices." />;
 }
 
-/** The bed sizes a unit's Beds and mattresses pick from (owner, 4 Nov 2026). */
 function BedSizesTab() {
   return <NameListTab list={useBedSizes()} path="/unit-bed-sizes" noun="Bed size" addLabel="Add a bed size" placeholder="e.g. Double"
     intro="The bed sizes on every unit's Beds and mattresses. A hidden size stays on the units that have it." added="Bed size added." />;
 }
 
-/** A list of names staff add, rename and hide (never delete: units keep the key). */
 function NameListTab({ list: types, path, noun, addLabel, placeholder, intro, added: addedMsg }: {
   list: ReturnType<typeof useLayoutTypes>; path: string; noun: string; addLabel: string; placeholder: string; intro: string; added: string;
 }) {
@@ -201,8 +195,6 @@ function NameListTab({ list: types, path, noun, addLabel, placeholder, intro, ad
   );
 }
 
-/** The contract types (PS, PS GRR, RTR, ...): the code staff say, its label and package, and the income model the owner
- *  statement works it out by. The six income models themselves stay in code. */
 function ContractTypesTab() {
   const toast = useToast();
   const ct = useContractTypesPayload();
@@ -217,7 +209,6 @@ function ContractTypesTab() {
     catch (e) { notifyFailure(e); }
     finally { setBusy(null); }
   }
-  /** Swaps two neighbours; the whole order is saved in one request. */
   const move = (i: number, dir: -1 | 1): Promise<void> => {
     const codes = list.map(t => t.code);
     [codes[i], codes[i + dir]] = [codes[i + dir], codes[i]];

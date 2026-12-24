@@ -32,8 +32,6 @@ function Tag({ text, kind }: { text: string; kind: 'internal' | 'external' }) {
   );
 }
 
-/** One unit's prices: the direct price of each level, every channel's resulting price per level (editable: a channel
- *  price typed in switches that channel to fixed prices), how each channel is priced, and the internal cost floor. */
 export function UnitPrices({ unit, levelsReady, commission, onSaved }: { unit: PricedUnit; levelsReady: boolean; commission?: Record<string, number>; onSaved: () => void }) {
   const toast = useToast();
   const [ruleFor, setRuleFor] = useState<ChannelRate | null>(null);
@@ -56,8 +54,6 @@ export function UnitPrices({ unit, levelsReady, commission, onSaved }: { unit: P
     else void put({ holidayRate: sen }, sen ? 'Holiday price updated.' : 'Holiday price cleared.', sen ? 'Public holiday nights without a custom price use it.' : 'Holidays now use the weekend or nightly price.');
   };
 
-  /** A channel price typed into the table: that channel keeps its other levels at what it charges now and takes
-   *  this level as a fixed price. */
   const setChannel = (ch: OtaChannel, level: Level, sen: number | null) => {
     const r = unit.rates.find(x => x.channel === ch)!;
     const now = unit.levels[ch];
@@ -69,7 +65,6 @@ export function UnitPrices({ unit, levelsReady, commission, onSaved }: { unit: P
       r.mode === 'fixed' ? undefined : `${CH[ch].label} now has fixed prices of its own; the direct price no longer moves it.`);
   };
 
-  /** One channel's price for one level: Direct and every channel are editable (a channel price switches it to fixed). */
   const priceCell = (c: SaleChannel, level: Level) => {
     const lp = unit.levels[c];
     const value = level === 'holiday' ? lp.holiday : lp[level];
@@ -119,7 +114,6 @@ export function UnitPrices({ unit, levelsReady, commission, onSaved }: { unit: P
         </Link>
       </div>
 
-      {/* Direct price per level, and the internal floor */}
       <div className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-px bg-line [border-bottom:1px_solid_var(--color-line)]">
         {LEVELS.map(level => {
           const sen = level === 'base' ? unit.baseRate : level === 'weekend' ? unit.weekendRate : unit.holidayRate;
@@ -158,7 +152,6 @@ export function UnitPrices({ unit, levelsReady, commission, onSaved }: { unit: P
         Which price a night gets: a <span className="font-medium text-ink">custom price</span> set for that date on the Calendar, else the <span className="font-medium text-ink">holiday price</span> on a public holiday, else the <span className="font-medium text-ink">weekend price</span> on Friday and Saturday, else the <span className="font-medium text-ink">nightly price</span>.
       </div>
 
-      {/* Every channel's price per level: one table on wider screens, a block per channel on a phone. */}
       {phone ? (
         <div className="flex flex-col" aria-label="Prices per channel">
           {SALE_CHANNELS.map(c => {
@@ -233,8 +226,6 @@ export function UnitPrices({ unit, levelsReady, commission, onSaved }: { unit: P
 
 type RuleDraft = { mode: ChannelRule['mode']; percent: number | null; uplift: number | null; fixedBase: number | null; fixedWeekend: number | null; fixedHoliday: number | null };
 
-/** How one channel is priced for one unit: its default share, a percentage or an amount above the direct price, or
- *  fixed prices of its own per level. Shows the prices it would charge before saving. */
 function RuleModal({ unit, rate, levelsReady, onClose, onSave }: { unit: PricedUnit; rate: ChannelRate; levelsReady: boolean; onClose: () => void; onSave: (r: Partial<RuleDraft>) => Promise<void> }) {
   const now = unit.levels[rate.channel];
   const share = Math.round((rate.upliftShare ?? ({ airbnb: 0.12, booking_com: 0.18, agoda: 0.16 } as const)[rate.channel]) * 100);

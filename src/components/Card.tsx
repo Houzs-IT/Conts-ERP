@@ -6,11 +6,6 @@ export function Card({ children, style, className }: { children: ReactNode; styl
     <div className={className} style={{
       background: color.card, border: `1px solid ${color.borderMuted}`, borderRadius: radius.card, overflow: 'hidden',
       boxShadow: shadow.card,
-      // `main` (AppShell) is a column flexbox with overflowY: auto, so it scrolls once its content is
-      // taller than the viewport — but a flex item with overflow != visible gets an automatic min-height
-      // of 0 (CSS flexbox spec), so without this a long card gets squeezed to fit main's height instead
-      // of pushing it taller, silently clipping rows with no scrollbar in sight. flexShrink: 0 keeps the
-      // card at its real content height so main is the thing that grows and scrolls, as intended.
       flexShrink: 0,
       ...style,
     }}>
@@ -36,9 +31,6 @@ export function LinkAction({ children, onClick }: { children: ReactNode; onClick
   );
 }
 
-/* ---- One copy of the small layout pieces that used to be re-typed in every page (owner, 3 Nov 2026) ---- */
-
-/** A labelled value in a record's header: "DO NUMBER / DO-2611-004". `mono` for document numbers. */
 export function Meta({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
   return (
     <div className="flex flex-col gap-0.5 min-w-0">
@@ -48,8 +40,6 @@ export function Meta({ label, value, mono }: { label: string; value: string; mon
   );
 }
 
-/** A group of fields in a create / edit form: a small caps title (and an optional hint on the right) over a
- *  two-column grid, one column on phones. Sections that follow each other are parted by a dashed rule (Conts DS v2). */
 export function FormSection({ title, hint, children }: { title: string; hint?: ReactNode; children: ReactNode }) {
   return (
     <section className="ds-fs">
@@ -59,7 +49,6 @@ export function FormSection({ title, hint, children }: { title: string; hint?: R
   );
 }
 
-/** A report block on its own card: a title, an optional note under it or an action on the right, then the content. */
 export function SectionCard({ title, note, right, children }: { title: string; note?: string; right?: ReactNode; children: ReactNode }) {
   return (
     <section className="rounded-card border border-solid border-line bg-card p-4 sm:p-5 flex flex-col gap-3 min-w-0">

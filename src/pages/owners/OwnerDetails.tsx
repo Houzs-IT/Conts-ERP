@@ -13,12 +13,6 @@ import { Modal, addressLines, type Owner } from './shared';
 
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
-/**
- * Who the owner is and how to reach them: name, legal name, IC / passport (masked, Show is audited), phone, email,
- * mailing address, an alternate contact and notes. Edit saves through PATCH /api/owners/:id, which writes each changed
- * field to the History. `ready` is false until migration 0110 adds the address columns: the address and alternate
- * contact are then left out of the card and the form.
- */
 export function OwnerDetails({ owner, ready, canEdit, onSaved }: { owner: Owner; ready: boolean; canEdit?: boolean; onSaved?: () => void }) {
   const [editing, setEditing] = useState(false);
   const { shown, busy, reveal, reset } = useReveal(owner.id);
@@ -89,7 +83,6 @@ function EditDetails({ owner, ready, onClose, onSaved }: { owner: Owner; ready: 
 
   async function save() {
     setBusy(true); setFields({});
-    // Country alone is not an address: it is saved only with something else of the address.
     const hasAddress = [f.address, f.postcode, f.city, f.stateOrRegion].some(v => v.trim());
     const body: Record<string, string> = {
       displayName: f.displayName, legalName: f.legalName, phone: f.phone, email: f.email, notes: f.notes,

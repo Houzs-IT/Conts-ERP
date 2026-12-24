@@ -1,4 +1,3 @@
-// node --test src/lib/cleanRowTone.test.mjs. The Cleaning board's red / yellow row (src/lib/cleanRowTone.ts).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 

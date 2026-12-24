@@ -5,16 +5,9 @@ import { pcbHasFigure, PCB_STATUS_NOTE } from '../../functions/_lib/pcb';
 import { safe } from './statementPdf';
 import { rm as ringgit } from './format';
 
-/**
- * One payslip as an A4 PDF (HR phase 4), for the desk's Payroll tab and the portal's Pay screen. Load it with a dynamic
- * import: pdf-lib stays out of the first download (the entry-bundle check). Laid out like Hookka's payslip: letterhead,
- * who and when, earnings beside deductions, net pay, then the employer's share and the month's days.
- */
-
 export interface PayslipDoc extends PayFigures {
   period: string; employeeName: string; employeeNo: string | null; payBasis: 'monthly' | 'daily';
   paymentMethod: 'transfer' | 'cash'; bankName: string | null; bankAccount: string | null;
-  /** An estimate or a draft prints a warning band; approved and paid do not. */
   status: 'estimate' | 'draft' | 'approved' | 'paid';
 }
 
@@ -34,7 +27,6 @@ export async function payslipPdf(s: PayslipDoc, company: Company): Promise<Uint8
   let y = H - 16 * MM;
 
   const t = (str: string, x: number, at: number, o: { size?: number; f?: PDFFont; right?: boolean; color?: typeof INK } = {}) => {
-    // The built-in font has no long dashes (PCB notes use them): print a plain hyphen rather than "?".
     const size = o.size ?? 9.5, f = o.f ?? font, txt = safe(str.replace(/[–—]/g, '-'));
     page.drawText(txt, { x: o.right ? x - f.widthOfTextAtSize(txt, size) : x, y: at, size, font: f, color: o.color ?? INK });
   };
@@ -102,7 +94,6 @@ export async function payslipPdf(s: PayslipDoc, company: Company): Promise<Uint8
   return doc.save();
 }
 
-/** Builds the PDF and hands it to the browser as a download. */
 export async function downloadPayslip(s: PayslipDoc, company: Company): Promise<void> {
   const bytes = await payslipPdf(s, company);
   const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: 'application/pdf' }));

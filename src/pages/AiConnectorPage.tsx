@@ -19,7 +19,6 @@ type Me = { allowed: boolean; isAdmin: boolean; pendingRequest: { id: string; cr
 type Person = { userId: string; name: string; position: string };
 type Overview = {
   connectorUrl: string;
-  /** The four-section page: the main switch, the daily limits and one row per write switch. */
   actions?: ActionsState;
   writeActions?: { ready: boolean; list: { key: string; label: string; enabled: boolean }[] };
   writeCatalog?: { ready: boolean; high: boolean; modules: { key: string; label: string; enabled: boolean; normal: number; high: number }[] };
@@ -31,7 +30,6 @@ type Overview = {
   allowed: (Person & { approvedAt: string | null })[];
   calls: { id: string; userId: string; name: string; app: string; tool: string; target: string; status: number; ok: boolean; note: string; ms: number; at: string | null }[];
   staff: Person[];
-  /** Help questions no guide answered in the last 30 days (personal data removed when logged). */
   noGuide?: { tool: string; question: string; count: number; lastAt: string | null }[];
 };
 type LeakRow = { path: string; outcome: 'opened' | 'refused' | 'error'; status: number; hidden: string[]; sensitive: string[] };
@@ -90,7 +88,6 @@ function LeakCheck({ people }: { people: Person[] }) {
     try {
       let offset = 0;
       const all: LeakRow[] = [];
-      // One page of 20 per request, so progress shows and no single request runs the whole sweep.
       for (let guard = 0; guard < 100; guard++) {
         const d = await api.post<{ total: number; next: number; done: boolean; rows: LeakRow[] }>('/ai-connector/admin/leak-check', { userId: who, offset });
         all.push(...d.rows);
@@ -287,11 +284,6 @@ function AdminView({ ov, reload }: { ov: Overview; reload: () => void }) {
   );
 }
 
-/**
- * System > AI Connector (owner, 25 Nov 2026). Everyone at a desk: connect their own Claude or ChatGPT (read-only, their
- * own access), ask for access, see and stop their connections. Management: approve people, see who is connected and
- * what was looked up, disconnect anyone, and run the leak check. Every rule is the server's (functions/api/ai-connector).
- */
 export default function AiConnectorPage() {
   const toast = useToast();
   const [me, setMe] = useState<Me | null>(null);

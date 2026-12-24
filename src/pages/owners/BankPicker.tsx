@@ -2,8 +2,6 @@ import { Select } from '../../components/Select';
 import { bankOptions, useBanks } from '../../lib/banks';
 import { BUILT_IN_BANKS } from '../../../functions/_lib/bankList';
 
-/** The Bank picker of Edit payout details, Add owner and Other accounts: the list staff keep on Owners > Banks
- *  (chew, 2 Dec 2026). A bank not on it is added there, in a new tab, so the form being filled in stays open. */
 export function BankPicker({ value, onChange, error }: { value: string; onChange: (code: string) => void; error?: string }): JSX.Element {
   const banks = useBanks();
   const list = banks.data?.data ?? BUILT_IN_BANKS;

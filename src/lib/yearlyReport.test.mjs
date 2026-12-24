@@ -1,4 +1,3 @@
-// node --test src/lib/yearlyReport.test.mjs (npm test). The yearly unit report's pivot (PLAN-yearly-report.md).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { figures, pivot, rowTotal, BLOCKS, REPORT_RULES } from './yearlyReport.ts';

@@ -21,7 +21,7 @@ export function OtherAccounts({ owner, canEdit }: { owner: Owner; canEdit?: bool
   const toast = useToast();
   const base = `/owners/${encodeURIComponent(owner.id)}/accounts`;
   const { data, loading, error, reload } = useApi<{ data: OwnerBankAccount[] }>(base);
-  useBanks(); // the banks' names as kept on Owners > Banks
+  useBanks();
   const [form, setForm] = useState<OwnerBankAccount | 'new' | null>(null);
   const [removing, setRemoving] = useState<OwnerBankAccount | null>(null);
   const [shown, setShown] = useState<Record<string, string>>({});
@@ -50,7 +50,6 @@ export function OtherAccounts({ owner, canEdit }: { owner: Owner; canEdit?: bool
   }
   const saved = (): void => { setForm(null); setShown({}); reload(); };
 
-  // A viewer who cannot edit sees the list only if there is one; the main account above stays as it is.
   if (!canEdit && accounts.length === 0) return null;
   return (
     <Section title="Other accounts" action={canEdit ? <Button size="sm" variant="tertiary" icon={<Icon name="Plus" size="sm" />} onClick={() => setForm('new')}>Add account</Button> : undefined}>
@@ -85,7 +84,6 @@ export function OtherAccounts({ owner, canEdit }: { owner: Owner; canEdit?: bool
   );
 }
 
-/** Adds or changes one extra account. The number starts empty on a change: left empty it keeps what is stored. */
 function AccountForm({ owner, base, account, onClose, onSaved }: { owner: Owner; base: string; account: OwnerBankAccount | null; onClose: () => void; onSaved: () => void }): JSX.Element {
   const toast = useToast();
   const [bank, setBank] = useState(account?.bankName ?? '');

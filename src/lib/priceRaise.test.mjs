@@ -1,4 +1,3 @@
-// node --test src/lib/priceRaise.test.mjs. Prices changed by a percent, worked out once in sen.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { dayAfter, figuresChanged, hasChangeInside, percentToBasisPoints, raiseFigures, raiseSen } from '../../functions/_lib/priceRaise.ts';

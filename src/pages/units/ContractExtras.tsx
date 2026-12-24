@@ -10,14 +10,9 @@ import { date, monthLabel } from '../../lib/format';
 import { finalFrom, monthBefore } from '../../lib/contractFrom';
 import { CentreModal, Labeled, Select } from './shared';
 
-/** Staff sheet UNIT (17 Oct 2026): extending a contract needs the new signed agreement or memo; the agreement itself
- *  is generated from the company's template (Settings > Agreement template). */
-
 const addDays = (iso: string, n: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
 const addYear = (iso: string) => { const [y, m, d] = iso.split('-').map(Number); return addDays(`${y + 1}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`, -1); };
 
-/** Extend or renew the unit's contract for a new period on the same terms. The file is required: it is uploaded to
- *  the unit first, then the new period is saved with it (POST /units/:id/contract-extend). */
 export function ExtendContractModal({ unitId, unitLabel, current, onClose, onSaved }: {
   unitId: string; unitLabel: string; current: { code: string; termsLabel: string; startsOn: string | null; endsOn: string | null };
   onClose: () => void; onSaved: () => void;
@@ -105,8 +100,6 @@ export function TermsFromModal({ unitLabel, termsLabel, months, initial, finalMo
 
 interface Check { ready: boolean; missing: { key: string; label: string; where: string }[]; template: { version: number; title: string } }
 
-/** "Generate agreement": opens the print-ready agreement once everything it needs is on file; until then, says what
- *  is missing and where it is filled in. */
 export function GenerateAgreement({ unitId, refreshKey }: { unitId: string; refreshKey?: unknown }) {
   const { data } = useApi<Check>(`/units/${encodeURIComponent(unitId)}/agreement?check=1${refreshKey ? `&v=${encodeURIComponent(String(refreshKey))}` : ''}`);
   const [open, setOpen] = useState(false);

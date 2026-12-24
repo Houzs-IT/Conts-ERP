@@ -7,14 +7,10 @@ export type CleanPayer = (typeof CLEAN_PAYERS)[number];
 
 export const isCleanPayer = (v: unknown): v is CleanPayer => v === 'owner' || v === 'the_conts';
 
-/** A job's payer as stored: empty (every clean before 0455) is the owner. */
 export const payerOf = (v: string | null | undefined): CleanPayer => (v === 'the_conts' ? 'the_conts' : 'owner');
 
-/** The choices in the clean's panel, in Maintenance's "Who pays" words. */
 export const CLEAN_PAYER_LABEL: Record<CleanPayer, string> = { owner: 'Owner (sharing)', the_conts: 'Company' };
 
-/** What choosing who pays does to the clean, as the clean's panel and History's edit say it: `charged` once the clean
- *  has its charge to the unit; `done` for a finished clean not charged yet (charged later, from the unit's costs). */
 export function payerEffect(chargeTo: CleanPayer, charged: boolean, done = false): string {
   if (chargeTo === 'the_conts') {
     if (charged) return "The charge stays on the unit's costs as a record, off the owner statement.";

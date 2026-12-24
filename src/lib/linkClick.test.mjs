@@ -1,5 +1,3 @@
-// Menu links (chew, 11 Nov 2026: right-click on the menu had no "Open link in new tab"): a plain click opens the page in the app; a click
-// meant for a new tab or window is left to the browser.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { opensInPlace } from './linkClick.ts';

@@ -4,15 +4,12 @@ import Icon from '../../components/Icon';
 import { Switch } from '../../components/Switch';
 import { META, photoUrl, daysBetween, type FigureKey, type Live, type Overrides, type Listing } from './model';
 
-/** What every overridable figure needs: whether the page is the control panel's visual editor, and the figures. */
 export interface FigureCtx {
   edit: boolean; live: Live; ov: Overrides;
   open: (key: FigureKey, e: MouseEvent, mode: 'edit' | 'menu') => void;
 }
 export const FigureContext = createContext<FigureCtx>({ edit: false, live: {} as Live, ov: {}, open: () => {} });
 
-/** A number Showcase control can replace. In the visual editor it is underlined (dotted when live, solid amber when
- *  overridden); click edits it, right-click offers Back to live / Apply override. Only portfolio figures are editable. */
 export function Fig({ k, children, portfolio = true }: { k: FigureKey; children: ReactNode; portfolio?: boolean }) {
   const f = useContext(FigureContext);
   if (!f.edit || !portfolio) return <>{children}</>;
@@ -24,15 +21,10 @@ export function Fig({ k, children, portfolio = true }: { k: FigureKey; children:
   );
 }
 
-/** A stable hue for a building's name, so each building's photo stand-in has its own colour. */
 export const hueOf = (seed: string) => { let h = 7; for (const c of String(seed || '')) h = (h * 31 + c.charCodeAt(0)) % 997; return Math.round((h * 137.508) % 360); };
-/** Two letters for a building: "Trion KL" gives TK. */
 export const monoOf = (name: string) => String(name || '').replace(/[^A-Za-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase();
-/** The building part of "Trion KL B52-05" (everything before the unit code). */
 export const buildingOf = (unit: string) => { const p = String(unit || '').trim().split(/\s+/); return p.length > 1 ? p.slice(0, -1).join(' ') : p[0] ?? ''; };
 
-/** A listing's photo, or a designed stand-in: the building's soft colour, its monogram and, when large, its name.
- *  `place` is the building (it sets the colour); `caption` shows it on larger stand-ins. */
 export function Photo({ id, style, className = '', fine, children, place = '', caption }: { id?: string | null; style?: CSSProperties; className?: string; fine?: boolean; children?: ReactNode; place?: string; caption?: boolean }) {
   const url = photoUrl(id);
   const [broken, setBroken] = useState(false);
@@ -46,13 +38,11 @@ export function Photo({ id, style, className = '', fine, children, place = '', c
   );
 }
 
-/** A rating with the gold star icon (no glyphs). */
 export function Stars({ n = 5, size = 'sm' }: { n?: number; size?: 'sm' | 'base' }) {
   return <span className="sc-star" aria-label={`${n} stars`}>{Array.from({ length: n }, (_, i) => <Icon key={i} name="Star" size={size} color="currentColor" style={{ fill: 'currentColor' }} />)}</span>;
 }
 export const Star = () => <span className="sc-star" aria-hidden><Icon name="Star" size="sm" color="currentColor" style={{ fill: 'currentColor' }} /></span>;
 
-/** The display face for the 56 and 40 figures (Manrope), loaded once. */
 const FONT_ID = 'sc-manrope';
 export function useDisplayFont() {
   useEffect(() => {
@@ -100,7 +90,6 @@ export function MonthNav({ month, min, max, onChange }: { month: string; min: st
   );
 }
 
-/** The property picker: a search box and every listed property, plus "all" when `allLabel` is given. */
 export function PropertyDropdown({ listings, value, onChange, allLabel, totalLabel }: { listings: Listing[]; value: string; onChange: (id: string) => void; allLabel?: string; totalLabel: string }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
@@ -145,8 +134,6 @@ export function PropertyDropdown({ listings, value, onChange, allLabel, totalLab
 const ym = (iso: string) => iso.slice(0, 7);
 const monthAdd = (m: string, n: number) => { const [y, mo] = m.split('-').map(Number); const d = new Date(Date.UTC(y, mo - 1 + n, 1)); return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`; };
 
-/** Two months side by side; the first click sets the start, the second the end (a click before the start moves the
- *  start). Days after today cannot be picked: the figures are what already happened. */
 export function DateRangePicker({ from, to, today, onApply }: { from: string; to: string; today: string; onApply: (from: string, to: string) => void }) {
   const [open, setOpen] = useState(false);
   const [tf, setTf] = useState<string | null>(from);
@@ -205,7 +192,6 @@ export function DateRangePicker({ from, to, today, onApply }: { from: string; to
   );
 }
 
-/** Esc closes the layer on top (listing preview, reservation drawer) before it would leave the showcase. */
 export function useEscape(onClose: () => void) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopImmediatePropagation(); onClose(); } };

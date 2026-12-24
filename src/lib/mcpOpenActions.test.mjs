@@ -1,9 +1,3 @@
-// node --test src/lib/mcpOpenActions.test.mjs. "Open everything" (owner, 22 Dec 2026): everything staff do by hand is
-// proposable through The Conts' AI Connector, each at high tier, each still checked against the person's own ERP
-// permissions, each inside one red line that no rule can lift. This file covers the three pieces that decision needed:
-// mcpOpenActions.ts (what is open, and what can never be), mcpRemoval.ts (the row is read and shown before anything is
-// taken away, and read again at Approve) and mcpTypedSecret.ts (a password, PIN or door code is typed by the person on
-// the approval card; the AI never sends one and the pending row never holds one). Synthetic data only (ZZTEST).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
@@ -21,8 +15,6 @@ const S = await import('../../functions/_lib/mcpTypedSecret.ts');
 const NOW = Date.parse('2026-12-22T02:00:00Z');
 const ALL_ON = { main: true, modules: Object.fromEntries(C.WRITE_MODULES.map(m => [m, true])), high: true };
 
-/* ---------- the red line ---------- */
-
 test('the red line can never be opened, by a rule, an override or a permit', () => {
   assert.ok(O.MUST_NEVER_OPEN.length >= 12);
   for (const [path, why] of O.MUST_NEVER_OPEN) {
@@ -30,7 +22,6 @@ test('the red line can never be opened, by a rule, an override or a permit', () 
     assert.equal(O.mustNeverOpen(path), why, path);
     for (const m of ['POST', 'PUT', 'PATCH', 'DELETE']) {
       assert.equal(O.openRuleFor(m, path), null, `${m} ${path}`);
-      // Even an entry that claims to be open is excluded, and the fence admits none of it.
       const e = C.applyWriteRules({ id: 'zz_red', module: 'units', tier: 'normal', summary: 'ZZTEST', need: [], body: [], read: '/api/units', open: true, internal: ['propose_email'], method: m, path });
       assert.equal(e.tier, 'excluded', `${m} ${path}`);
       assert.equal(e.reason, why, `${m} ${path}`);
@@ -39,12 +30,10 @@ test('the red line can never be opened, by a rule, an override or a permit', () 
     }
     assert.equal(C.connectorLandingOk('POST', path.replace(/:[a-zA-Z]+/g, 'ZZTEST1')), false, path);
   }
-  // The red line covers a path below it, and a pattern's :id, not a different route that merely starts the same way.
   assert.ok(O.mustNeverOpen('/api/auth/login'));
   assert.ok(O.mustNeverOpen('/api/guests/ZZTEST-G1/reveal'));
   assert.equal(O.mustNeverOpen('/api/guests/ZZTEST-G1'), null);
   assert.equal(O.mustNeverOpen('/api/authors'), null);
-  // Every catalog entry on it is excluded, whatever the data file says.
   for (const e of C.CATALOG) if (O.mustNeverOpen(e.path)) assert.equal(e.tier, 'excluded', `${e.method} ${e.path}`);
 });
 
@@ -59,7 +48,6 @@ test('every opened route says why, is high, and is never on one confirm from the
     assert.equal(O.mustNeverOpen(e.path), null, e.id);
     if (e.removal) assert.ok(e.read, `${e.id}: a removal needs a read of its own row`);
   }
-  // The lists that say what stays shut are honest: each route is in the catalog and excluded, with a reason.
   for (const [key, why] of [...O.REMOVALS_WITH_NO_READABLE_ROW, ...O.STAYS_SHUT_FLUSHES_ROWS]) {
     const [m, p] = key.split(' ');
     const e = C.CATALOG.find(x => x.method === m && x.path === p);
@@ -69,8 +57,6 @@ test('every opened route says why, is high, and is never on one confirm from the
   }
   for (const k of O.FIELD_APP_ONLY) { const [m, p] = k.split(' '); assert.ok(C.CATALOG.some(x => x.method === m && x.path === p), `${k}: not a route any more (stale list)`); }
 });
-
-/* ---------- the removal card ---------- */
 
 test('removal card: the words, what happens afterwards, and the row field by field', () => {
   const card = R.removalCard({ takes: 'the expense', permanent: true }, { id: 'ZZTEST-E1', name: 'ZZTEST taxi', amountSen: 1200, nested: { x: 1 }, note: null });
@@ -98,8 +84,6 @@ test('removal card: never proposed without a read, a row, or a field to show; ne
   assert.equal(R.removalGoneRefusal(undefined, null), null);
 });
 
-/* ---------- the typed password, PIN or code ---------- */
-
 test('a password, PIN, token or code is never sent by the AI, at any depth, however it is spelled', () => {
   for (const k of ['password', 'newPassword', 'pin', 'pinCode', 'passcode', 'api_key', 'apiKey', 'totp', 'otp', 'secret', 'private_key', 'credential'])
     assert.equal(S.isSecretKey(k), true, k);
@@ -107,7 +91,6 @@ test('a password, PIN, token or code is never sent by the AI, at any depth, howe
     assert.equal(S.isSecretKey(k), false, k);
   assert.match(S.secretBodyRefusal({ a: { b: [{ newPassword: 'ZZTEST' }] } }), /is a password, PIN, code or token/);
   assert.equal(S.secretBodyRefusal({ label: 'ZZTEST', invoiceCode: 'ZZ-1' }), null);
-  // The route's own key is refused by name, and the refusal says where it is typed instead.
   const rule = { kind: 'code', key: 'accountNumber', label: 'Bank account number', min: 5 };
   assert.match(S.secretBodyRefusal({ accountNumber: '123456' }, rule), /type the code yourself on the approval card/);
   assert.equal(S.secretBodyRefusal({ accountHolder: 'ZZTEST' }, rule), null);
@@ -127,8 +110,6 @@ test('what the person types on the card: the same rule as the Approve button', (
   assert.deepEqual(S.withTypedSecret({ label: 'ZZTEST' }, rule, '1234'), { label: 'ZZTEST', pin: '1234' });
   assert.deepEqual(S.withTypedSecret({ label: 'ZZTEST' }, undefined, '1234'), { label: 'ZZTEST' });
 });
-
-/* ---------- end to end, against a stand-in ERP ---------- */
 
 function erp({ switches = ALL_ON, can = true, records } = {}) {
   const st = { records: new Map(Object.entries(records ?? {})), pending: new Map(), writes: [], audits: [], n: 0 };
@@ -179,17 +160,14 @@ test('a removal end to end: the row is shown, the chat cannot run it, Approve re
   const p = await X.proposeChange(deps, { action_id: e.id, target: { id: 'ZZTEST-E1' }, changes: {} });
   assert.equal(p.ok, true, p.message);
   assert.equal(p.body.tier, 'high');
-  // The card and the chat show the same words, and the row itself.
   assert.match(p.body.summary, /This takes away: the expense/);
   assert.match(p.body.summary, /Gone for good/);
   assert.match(p.body.summary, /ZZTEST taxi to the unit -> \(removed\)/);
   assert.equal(st.writes.length, 0, 'the proposal writes nothing');
-  // confirm_action only arms it: still nothing written, and no code or phrase goes back to the AI app.
   const c = await X.confirmChange(deps, p.body.confirmationId);
   assert.equal(c.ok, true, c.message);
   assert.equal(st.writes.length, 0, 'the chat never removes anything');
   assert.match(JSON.stringify(c.body), /AI Connector/);
-  // Approved in the ERP by the person who proposed it: exactly one DELETE, through the route, as them.
   const a = await X.approveChange(approval(), p.body.confirmationId);
   assert.equal(a.ok, true, a.message);
   assert.deepEqual(st.writes.map(w => [w.method, w.path]), [['DELETE', '/api/expenses/ZZTEST-E1']]);
@@ -212,7 +190,6 @@ test('a removal whose row is gone or changed by the time it is approved removes 
     assert.equal(a.status, 409, what);
     assert.equal(st.writes.length, 0, what);
   }
-  // And one nobody but the proposer can approve.
   const { st, deps, approval } = withExpense();
   const p = await X.proposeChange(deps, { action_id: e.id, target: { id: 'ZZTEST-E1' }, changes: {} });
   await X.confirmChange(deps, p.body.confirmationId);
@@ -223,11 +200,10 @@ test('a removal whose row is gone or changed by the time it is approved removes 
 
 test('a removal is refused outright where the row cannot be read as the person', async () => {
   const e = C.catalogEntry('expenses_delete');
-  const { st, deps } = erp({ records: {} }); // another company's expense reads as not found
+  const { st, deps } = erp({ records: {} });
   const p = await X.proposeChange(deps, { action_id: e.id, target: { id: 'ZZTEST-E1' }, changes: {} });
   assert.equal(p.ok, false);
   assert.equal(st.pending.size, 0);
-  // And without the person's own ERP permission for it.
   const noAccess = await X.proposeChange(withExpense({ can: false }).deps, { action_id: e.id, target: { id: 'ZZTEST-E1' }, changes: {} });
   assert.equal(noAccess.ok, false);
   assert.equal(noAccess.status, 403);
@@ -236,13 +212,11 @@ test('a removal is refused outright where the row cannot be read as the person',
 test('the door code is typed by the person on the card: the AI never sends it, the pending row never holds it', async () => {
   const e = C.catalogEntry('access_credentials_create');
   assert.deepEqual(e.secret, { kind: 'code', key: 'secret', label: 'Door code or pass key', min: 3 });
-  // Sent by the AI: refused, nothing stored.
   const sent = erp();
   const bad = await X.proposeChange(sent.deps, { action_id: e.id, target: {}, changes: { unitId: 'ZZTEST-U1', label: 'ZZTEST front door', secret: 'ZZTEST-1234' } });
   assert.equal(bad.ok, false);
   assert.equal(sent.st.pending.size, 0);
   assert.match(bad.message, /type the code yourself on the approval card/);
-  // Proposed without it: the card says the person types it.
   const { st, deps, approval } = erp();
   const p = await X.proposeChange(deps, { action_id: e.id, target: {}, changes: { unitId: 'ZZTEST-U1', label: 'ZZTEST front door', kind: 'door_code' } });
   assert.equal(p.ok, true, p.message);
@@ -251,7 +225,6 @@ test('the door code is typed by the person on the card: the AI never sends it, t
   assert.equal(JSON.stringify([...st.pending.values()]).includes('ZZTEST-1234'), false);
   await X.confirmChange(deps, p.body.confirmationId);
   assert.equal(st.writes.length, 0);
-  // Approve with nothing typed, or something that does not fit: nothing is written.
   const { st: st2, deps: d2, approval: ap2 } = erp();
   const q = await X.proposeChange(d2, { action_id: e.id, target: {}, changes: { unitId: 'ZZTEST-U1', label: 'ZZTEST front door' } });
   await X.confirmChange(d2, q.body.confirmationId);
@@ -259,14 +232,12 @@ test('the door code is typed by the person on the card: the AI never sends it, t
   assert.equal(none.ok, false);
   assert.match(none.message, /Type the code to approve this/);
   assert.equal(st2.writes.length, 0);
-  // Approve with the code the person typed: it fills the route's own key for that one write, and nothing else.
   const a = await X.approveChange(approval(), p.body.confirmationId, 'ZZTEST-door-77');
   assert.equal(a.ok, true, a.message);
   assert.equal(st.writes.length, 1);
   assert.equal(st.writes[0].body.secret, 'ZZTEST-door-77');
   assert.equal(JSON.stringify(st.audits).includes('ZZTEST-door-77'), false, 'the audit trail never holds the code');
   assert.equal(JSON.stringify([...st.pending.values()].map(x => x.payload)).includes('ZZTEST-door-77'), false, 'the pending row never holds it');
-  // The route's own answer can carry a PIN or a link, so only its status and the record id go back to the AI app.
   assert.equal(JSON.stringify(a.body.result).includes('9999'), false, 'no PIN goes back to the AI app');
   assert.equal(a.body.result.id, 'ZZTEST-NEW1');
 });

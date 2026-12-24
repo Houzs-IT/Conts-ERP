@@ -1,4 +1,3 @@
-// node --test src/lib/jobEfficiency.test.mjs. Card minutes against Start to Done, for Employee Performance.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { minutesBetween, totalJobs } from '../../functions/_lib/jobEfficiency.ts';

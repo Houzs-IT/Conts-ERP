@@ -1,14 +1,8 @@
-/* A request to finance paid through an AP invoice (chew, 15 Nov 2026; engine conts/request-ap-invoice.ts): finance books
-   the bill (a quotation first, for a deposit), the request follows it, and the balance of a paid deposit is asked for
-   from the deposit request with nothing filled in again. */
-
 interface Bill { invoiceNumber: string; provisional: boolean; totalSen: number; paidSen: number }
 interface Q { type: string; status: string; amountSen?: number; note?: string | null; apInvoice?: Bill | null; balanceRequests?: { status: string }[] }
 
 const OPEN = new Set(['SUBMITTED', 'PART_PAID']);
 
-/** The bill or quotation total a deposit was asked against, from the note the form writes ("Deposit 50% of RM 1,580.00",
- *  "Deposit of RM 1,580.00"); null when it says none (as the engine reads it: request-ap-invoice.ts quoteTotalOfNote). */
 export function quoteTotalOfNote(note: string | null | undefined): number | null {
   const m = /^\s*Deposit (?:[\d.]+% )?of RM\s?([\d,]+(?:\.\d{1,2})?)/i.exec(note ?? '');
   if (!m) return null;
@@ -28,16 +22,12 @@ export const balanceSen = (q: Q): number => {
   return Math.max(0, q.apInvoice.totalSen - Math.max(q.apInvoice.paidSen, deposit));
 };
 
-/** A paid deposit whose bill (or, with none, the total its note names) still owes something, with no balance asked for
- *  or paid yet: "Ask for the balance". */
 export const canAskBalance = (q: Q): boolean =>
   q.type === 'DEPOSIT' && (q.status === 'PAID' || q.status === 'PART_PAID') && balanceSen(q) > 0
   && !(q.balanceRequests ?? []).some(b => OPEN.has(b.status) || (!q.apInvoice && b.status === 'PAID'));
 
-/** One paid through a bill is changed on the bill, not withdrawn or sent again from here. */
 export const onBill = (q: Q): boolean => !!q.apInvoice;
 
-/** The bill as the request shows it: "HCAPI-2611-004 (quotation)". */
 export function billLabel(q: Q): string | null {
   const bill = q.apInvoice;
   if (!bill) return null;
@@ -45,6 +35,5 @@ export function billLabel(q: Q): string | null {
   return quote ? bill.invoiceNumber + ' (quotation)' : bill.invoiceNumber;
 }
 
-/** Changed by its bill: what was first asked differs from what it asks now. */
 export const updatedFromBill = (q: { amountSen: number; askedAmountSen?: number | null; askedLines?: unknown[] | null }): boolean =>
   Array.isArray(q.askedLines) && q.askedLines.length > 0;

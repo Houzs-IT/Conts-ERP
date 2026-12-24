@@ -32,18 +32,10 @@ import UnitMonthCalendar from '../components/calendar/UnitMonthCalendar';
 import { useFillHeight } from '../lib/useFillHeight';
 import { go } from '../lib/go';
 
-/** Width of one night column, px (narrower on phones, so a thumb's swipe covers a week). The unit column width is the
- *  CSS variable --unit-col. */
 const DESK_COL = 60, PHONE_COL = 50;
 const SPAN = 30;
-/** Above this many units on the board, the rate rows start hidden: 139 units with three or four rate rows
- *  each is some 15,000 extra cells, and the board is read for occupancy first. */
 const RATES_AUTO_MAX = 8;
 
-// The rate rows: the web (direct) rate, always, plus each booking site the unit is on. The calendar API
-// works that out per unit (a Channex connection, or a booking from that site in the last 180 days) and sends
-// it in the same payload, so the first render already has the right rows. Only a payload without `channels`
-// (an older backend) falls back to all three. `mark` is the channel whose logo labels the row.
 const RATE_ROWS: { key: 'web' | BookingChannel; label: string; short: string; mark: BookingChannel }[] = [
   { key: 'web', label: 'Direct', short: 'Direct', mark: 'direct' },
   { key: 'airbnb', label: 'Airbnb', short: 'Airbnb', mark: 'airbnb' },
@@ -53,7 +45,6 @@ const RATE_ROWS: { key: 'web' | BookingChannel; label: string; short: string; ma
 ];
 const RATE_ROW_BY_KEY = Object.fromEntries(RATE_ROWS.map(r => [r.key, r])) as Record<string, typeof RATE_ROWS[number]>;
 const OTA_CHANNELS: BookingChannel[] = ['airbnb', 'booking_com', 'agoda'];
-/** Channels that are not booking sites: always offered as filters. */
 const OWN_CHANNELS: BookingChannel[] = ['direct', 'maintenance_block', 'owner_stay'];
 const otaChannelsOf = (u: Unit) => u.channels ?? OTA_CHANNELS;
 const rateRowsFor = (u: Unit) => ['web', ...otaChannelsOf(u)].map(k => RATE_ROW_BY_KEY[k]).filter(Boolean);
@@ -62,24 +53,18 @@ interface BuildingRow { id: string; name: string; units: number }
 interface Payload {
   from: string; to: string; buildings?: BuildingRow[]; units: Unit[]; blocks: Block[];
   baseRate: Record<string, number>;
-  /** The web price of a Friday or Saturday night; null or missing: the base rate. */
   weekendRate?: Record<string, number | null>;
   rates?: Record<string, number>;
-  /** Each booking site's uplift on a weekday night, and on a weekend night (a default uplift is a share of the night's web price). */
   uplifts?: Record<string, number>; weekendUplifts?: Record<string, number>;
   savedUplifts?: Record<string, number>; upliftShares?: Record<string, number>; commission?: Record<string, number>;
-  /** Each channel's price per level, keyed "unitId:channel" (functions/_lib/channelPrice.ts), and each unit's holiday
-   *  nights in the window. Missing (an older backend): the weekend and uplift fields above are used. */
   levelPrices?: Record<string, LevelPrices>; holidayNights?: Record<string, string[]>;
   channelRules?: Record<string, ChannelRule>;
   holidays?: { date: string; name: string; state: string | null }[];
   restrictions?: Record<string, { minStay: number; stopSell: boolean }>;
-  /** Whether this person may change prices. Missing (an older backend): assume yes and let the server refuse. */
   canSetRates?: boolean;
   generatedAt: string;
 }
 
-/** GET /api/integrations — the OTA rows are worked out from the real Channex connections. */
 interface IntegrationRow { provider: string; state: string; lastSyncedAt: string | null; unitsLinked: number }
 const SYNC_CHIP: Record<string, { label: string; tone: Tone }> = {
   connected: { label: 'Connected', tone: 'success' },
@@ -92,10 +77,8 @@ const SYNC_CHIP: Record<string, { label: string; tone: Tone }> = {
 const today = new Date(todayMyt());
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 const addDays = (d: Date, n: number) => new Date(d.getTime() + n * 864e5);
-/** Fri and Sat nights: the nights a unit's weekend rate applies to. */
 const isWeekendNight = (d: Date) => d.getUTCDay() === 5 || d.getUTCDay() === 6;
 
-// Dev-only sample board (useApi drops it in a real build), laid out around today so the today column shows.
 const T = (n: number) => todayMyt(n);
 const FALLBACK: Payload = {
   from: T(0), to: T(SPAN - 1), generatedAt: '',
@@ -123,7 +106,6 @@ const FALLBACK: Payload = {
   restrictions: { [`u1:${T(5)}`]: { minStay: 2, stopSell: false }, [`u1:${T(6)}`]: { minStay: 2, stopSell: false }, [`u2:${T(10)}`]: { minStay: 1, stopSell: true } },
 };
 
-// Column backgrounds: exactly one bg utility per cell so no two compete. Hover variants always win over these.
 const BG_TODAY = 'bg-gold-tint';
 const BG_WEEKEND = 'bg-muted/70';
 const TODAY_EDGES = 'shadow-[inset_1px_0_0_var(--color-gold),inset_-1px_0_0_var(--color-gold)]';
@@ -131,14 +113,12 @@ const CELL_EDGE = '[border-left:1px_solid_var(--color-line-soft)]';
 const STICKY_COL = 'w-[var(--unit-col)] flex-none box-border sticky left-0 bg-card [border-right:1px_solid_var(--color-line)]';
 const buildingOf = (u: Unit) => u.propertyId ?? u.propertyName;
 
-/** An on/off view choice remembered in this browser; works without storage. */
 function useStoredFlag(key: string, initial: boolean) {
   const [on, setOn] = useState<boolean>(() => { try { const v = localStorage.getItem(key); return v == null ? initial : v === '1'; } catch { return initial; } });
   useEffect(() => { try { localStorage.setItem(key, on ? '1' : '0'); } catch { /* not remembered */ } }, [key, on]);
   return [on, setOn] as const;
 }
 
-/** Folded buildings, remembered per person in this browser. Storage can be missing or refuse; the board works without it. */
 function useFolded(userId: string | undefined) {
   const key = `tc.calendar.folded.${userId ?? 'anon'}`;
   const [folded, setFolded] = useState<Record<string, boolean>>(() => {
@@ -160,10 +140,7 @@ export default function CalendarPage() {
   return <CalendarBoard />;
 }
 
-/** The multi-unit board: every unit a row, nights as columns. Tablets and desktop (and phones opening a price change). */
 function CalendarBoard() {
-  // The window lives in the address (?start=YYYY-MM-DD&days=N, ?b=building), so a link or a reload shows the same
-  // board. With no start the window follows today, opening LEAD_DAYS before it; 30 days on a laptop, 14 on a phone.
   const [params, setParams] = useSearchParams();
   const setParam = (k: string, v: string | null) => setParams(p => { const n = new URLSearchParams(p); if (v == null) n.delete(k); else n.set(k, v); return n; }, { replace: true });
   const phone = usePhone();
@@ -183,13 +160,11 @@ function CalendarBoard() {
   const property = params.get('b') || 'all';
   const setProperty = (b: string) => setParam('b', b === 'all' ? null : b);
   const from = startParam ?? addDaysIso(todayIso, -LEAD_DAYS), to = addDaysIso(from, wantSpan - 1);
-  // One building asks the server for just that building: a few KB instead of about 150.
   const demoOn = useDemoOn();
   const [addingSample, setAddingSample] = useState(false);
   const { data, loading, error, reload } = useApi<Payload>(`/reservations/calendar?from=${from}&to=${to}${property !== 'all' ? `&property=${encodeURIComponent(property)}` : ''}`, FALLBACK);
   const { user } = useSession();
   const [folded, setFolded] = useFolded(user?.id);
-  // No fallback on purpose: without the real connection status the page shows no sync claims at all.
   const { data: integrations, reload: reloadIntegrations } = useApi<{ data: IntegrationRow[] }>('/integrations');
   const toast = useToast();
 
@@ -198,34 +173,23 @@ function CalendarBoard() {
   const [ratesPref, setRatesPref] = useState<boolean | null>(null);
   const [showFree, setShowFree] = useStoredFlag('tc.calendar.free', true);
   const gridRef = useRef<HTMLDivElement>(null);
-  // A new window starts at its first night; a reload of the same window keeps the scroll where it was.
   useEffect(() => { gridRef.current?.scrollTo({ left: 0 }); }, [from]);
-  // The grid is the page's one scroller: it runs to the bottom of the window whatever the window's height, so the page
-  // itself never scrolls as well (owner request G1). A fixed 74vh left the page scrolling 80-120px on a laptop.
   const fillGrid = useFillHeight({ fallback: '74vh', min: 320 });
   const [unitOpen, setUnitOpen] = useState<Record<string, boolean>>({});
-  // Prices set on the board before the reload brings them back, keyed `${unitId}:${channel}:${date}`: by date, not
-  // by column, so they stay on their night when the board pages to another 30 days.
   const [rateEdits, setRateEdits] = useState<Record<string, number>>({});
   const [dialog, setDialog] = useState<ConfirmSpec | null>(null);
   const [priceModal, setPriceModal] = useState<null | { unit: Unit; channel: string; dayIso: string; current: number }>(null);
   const [blockWizard, setBlockWizard] = useState(false);
   const [blockPrefill, setBlockPrefill] = useState<{ unitId?: string; from?: string; to?: string; kind?: BlockKind }>({});
-  // Units ticked on the board for a price change across all of them.
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  // Nights being picked on one unit (a to b, column indexes, either order), the popover for a finished pick, and on
-  // phones the first tapped night while waiting for the last.
   const [picked, setPicked] = useState<{ unitId: string; a: number; b: number } | null>(null);
   const [popover, setPopover] = useState<NightSelection | null>(null);
   const [tapStart, setTapStart] = useState<{ unitId: string; i: number } | null>(null);
   const dragSel = useRef(false);
   const suppressClick = useRef(false);
   const lastPointer = useRef<string>('mouse');
-  // A booking-site bar that was refused a drag: the click that follows the attempt must not open its drawer.
   const refusedDrag = useRef(false);
   const [rateUpdate, setRateUpdateState] = useState<false | { unitIds?: string[]; from?: string; to?: string; step?: 2 | 3 }>(false);
-  // Opened from a phone's unit month (?rates=1&unit=&from=&to=): go straight to the price change, and back to the
-  // month when it closes.
   const fromPhoneMonth = params.get('rates') === '1';
   useEffect(() => {
     if (!fromPhoneMonth) return;
@@ -241,14 +205,10 @@ function CalendarBoard() {
   const [hover, setHover] = useState<{ b: Block; phase: StayPhase; unit: string; x: number; y: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const [syncing, setSyncing] = useState(false);
-  // Optimistic overlays, rolled back if the API refuses.
   const [dateEdits, setDateEdits] = useState<Record<string, { checkIn: string; checkOut: string }>>({});
-  // Which booking is being dragged, and which of its nights the pointer grabbed.
   const dragRef = useRef<{ id: string; grabOffset: number } | null>(null);
 
   const allUnits = useMemo(() => data?.units ?? [], [data]);
-  // With a building picked the board loads only that building, but Rate update offers every unit: it reads the
-  // whole list (one night, no building) when it opens.
   const everyUnit = useApi<Payload>(rateUpdate && property !== 'all' ? `/reservations/calendar?from=${from}&to=${from}` : null);
   const rateSource = property === 'all' ? data : everyUnit.data ?? data;
   const properties = useMemo<BuildingRow[]>(() => data?.buildings ?? Array.from(
@@ -271,17 +231,14 @@ function CalendarBoard() {
     })),
     [data, dateEdits],
   );
-  // Who holds each night, from every booking whatever the filters show: filters only hide bars, so a night taken
-  // by a hidden booking still reads as taken. Inquiries hold nothing.
   const holding = useMemo(() => liveBlocks.filter(b => !['cancelled', 'no_show', 'inquiry'].includes(b.state)), [liveBlocks]);
   const blocks = useMemo(() => liveBlocks.filter(b => {
-    if (b.state === 'cancelled' || b.state === 'no_show') return false; // a cancelled or no-show stay releases its dates on the board
+    if (b.state === 'cancelled' || b.state === 'no_show') return false;
     if (off[b.channel]) return false;
     if (b.channel === 'maintenance_block') return !statusOff.blocked;
     return !statusOff[b.state];
   }), [liveBlocks, off, statusOff]);
   const gridStart = new Date(data?.from ?? from);
-  // Until the next window arrives the board keeps drawing the one it has, so nothing jumps while it loads.
   const span = data ? daysBetween(data.from, data.to) + 1 : wantSpan;
   const dayIndex = (d: string) => Math.round((new Date(d).getTime() - gridStart.getTime()) / 864e5);
   const dayIso = (i: number) => iso(addDays(gridStart, i));
@@ -293,16 +250,12 @@ function CalendarBoard() {
     else acc.push({ label, short: monthLabel(iso(d)), count: 1 });
     return acc;
   }, []);
-  // A month with only a day or two in the window gets the name that fits its columns: "October 2026" over one column ran
-  // into November's label (owner, 2 Nov 2026).
   const monthText = (m: { label: string; short: string; count: number }) =>
     m.count * COL >= 150 ? m.label : m.count * COL >= 90 ? m.short : m.short.split(' ')[0];
   const colBg = (i: number) => (i === todayIdx ? BG_TODAY : isWeekendNight(days[i]) ? BG_WEEKEND : 'bg-card');
   const todayEdge = (i: number) => (i === todayIdx ? TODAY_EDGES : '');
 
   const buildingCount = properties.length;
-  // Per unit: the bars the filters show, and which booking holds each night of the window (from every booking,
-  // not just the shown ones). Worked out once per change, not once per row per render.
   const byUnit = useMemo(() => {
     const m = new Map<string, { bars: Block[]; cells: (Block | null)[] }>();
     for (const u of units) m.set(u.id, { bars: [], cells: Array(span).fill(null) });
@@ -315,13 +268,10 @@ function CalendarBoard() {
     return m;
   }, [units, blocks, holding, data?.from]); // eslint-disable-line react-hooks/exhaustive-deps
   const canSetRates = data?.canSetRates !== false;
-  // Ticking units for a price change is a desk task: on a phone, Update prices has its own unit list.
   const selectable = canSetRates && !phone;
-  // A tick on a unit the board no longer shows (another building picked) would change a price nobody can see.
   useEffect(() => { setSelected(s => (s.size && [...s].some(id => !units.some(u => u.id === id)) ? new Set([...s].filter(id => units.some(u => u.id === id))) : s)); }, [units]);
   const toggleSelected = (ids: string[], on: boolean) => setSelected(s => { const n = new Set(s); for (const id of ids) { if (on) n.add(id); else n.delete(id); } return n; });
   const allFolded = groups.length > 1 && groups.every(g => folded[g.id]);
-  // Booking-site toggles only for sites at least one shown unit is on; direct, block and owner stay always.
   const filterChannels = useMemo(() => {
     const on = new Set(units.flatMap(otaChannelsOf));
     return [...OTA_CHANNELS.filter(c => on.has(c)), ...OWN_CHANNELS];
@@ -329,8 +279,6 @@ function CalendarBoard() {
   const offCount = filterChannels.filter(c => off[c]).length;
   const filtersDirty = property !== 'all' || offCount > 0 || Object.values(statusOff).some(Boolean);
   const clearFilters = () => { setOff({}); setStatusOff({}); setProperty('all'); };
-  // Counts in the Filters panel and on the channel legend: the stays in this window of the units shown, whatever
-  // the filters hide (cancelled and no-show stays leave the board, so they are not counted).
   const legendCounts = useMemo(() => {
     const shown = new Set(units.map(u => u.id));
     const ch: Partial<Record<BookingChannel, number>> = {}; const st: Record<string, number> = {};
@@ -343,17 +291,14 @@ function CalendarBoard() {
     return { ch, st };
   }, [units, liveBlocks]);
   const filterGroups = calendarFilterGroups({ properties, counted: !!data, property, setProperty, statusOff, setStatusOff, statusCounts: data ? legendCounts.st : undefined });
-  // A hidden channel is a chip too (the legend is where it is switched).
   const channelChips: ToolbarChip[] = filterChannels.filter(c => off[c]).map(c => ({ key: `ch:${c}`, label: `Hidden: ${CHANNEL[c].label}`, onRemove: () => setOff(o => ({ ...o, [c]: false })) }));
 
-  // Real connection status, or nothing.
   const otaRows = (integrations?.data ?? []).filter(r => OTA_CHANNELS.includes(r.provider as BookingChannel));
   const syncFor = (key: string) => otaRows.find(r => r.provider === key);
   const lastSync = otaRows.map(r => r.lastSyncedAt).filter((x): x is string => !!x).sort().pop() ?? null;
   const syncTrouble = otaRows.some(r => r.state === 'degraded' || r.state === 'failed' || r.state === 'expired');
 
   const holidayNights = useMemo(() => new Map(Object.entries(data?.holidayNights ?? {}).map(([u, d]) => [u, new Set(d)])), [data?.holidayNights]);
-  /** A unit's web price on a weekday and on a Friday or Saturday night. */
   const webRates = (unitId: string) => {
     const base = data?.baseRate[unitId] ?? 0;
     return { base, weekend: data?.weekendRate?.[unitId] ?? base };
@@ -363,11 +308,8 @@ function CalendarBoard() {
     if (rateEdits[key] != null) return rateEdits[key];
     const saved = data?.rates?.[key];
     if (saved != null) return saved;
-    // Custom price, else holiday, else weekend, else nightly (functions/_lib/channelPrice.ts).
     const lp = data?.levelPrices?.[`${unitId}:${channel}`];
     if (lp) return standardOn(lp, dayIso(i), !!holidayNights.get(unitId)?.has(dayIso(i)));
-    // Same rule as the Pricing page and Channex (functions/_lib/channelPrice.ts): the night's web price (the
-    // weekend rate on Fri/Sat) plus the channel's uplift on that night.
     const weekend = isWeekendNight(addDays(gridStart, i));
     const web = weekend ? webRates(unitId).weekend : webRates(unitId).base;
     if (channel === 'web') return web;
@@ -382,7 +324,6 @@ function CalendarBoard() {
       .catch(err => { setRateEdits(e => { const n = { ...e }; if (prev == null) delete n[key]; else n[key] = prev; return n; }); notifyFailure(err); });
   }
 
-  /** Nights a..b (either order) of a unit were picked: open the Book / Block / Change price card at (x, y). */
   function openPick(unit: Unit, a: number, b: number, x: number, y: number) {
     const lo = Math.max(0, Math.min(a, b)), hi = Math.min(span - 1, Math.max(a, b));
     const cells = byUnit.get(unit.id)?.cells ?? [];
@@ -396,10 +337,8 @@ function CalendarBoard() {
     });
   }
   function closePick() { setPopover(null); setPicked(null); setTapStart(null); }
-  /** The night column under the pointer on a unit's track. */
   const nightAt = (e: { clientX: number; currentTarget: Element }) => Math.floor((e.clientX - e.currentTarget.getBoundingClientRect().left) / COL);
 
-  /** An existing booking/block on the same unit that overlaps [ci, co). Inquiries hold nothing. */
   function conflictFor(unitId: string, ci: string, co: string, excludeId?: string) {
     return holding.find(o =>
       o.unitId === unitId && o.id !== excludeId
@@ -407,8 +346,6 @@ function CalendarBoard() {
     ) ?? null;
   }
 
-  /** Move a booking to new dates: pre-check the range, then a 428-style consequence
-   *  confirm, then the optimistic patch. Shared by drag-drop and the drawer editor. */
   function requestMove(b: Block, newCheckIn: string, newCheckOut: string) {
     if (newCheckIn === b.checkIn && newCheckOut === b.checkOut) return;
     const clash = conflictFor(b.unitId, newCheckIn, newCheckOut, b.id);
@@ -428,11 +365,9 @@ function CalendarBoard() {
           const res = await api.patch<{ effects?: { channel: ChannelSync; invoice?: string | null }; notice?: string | null }>(`/reservations/${b.id}/dates`, { checkIn: newCheckIn, checkOut: newCheckOut, confirm: true });
           toast({ tone: 'success', title: 'Reservation moved.', body: `${b.guestName || 'The reservation'} is now ${dateRange(newCheckIn, newCheckOut)}. ${channelNote(res?.effects?.channel, 'moved')}`.trim() });
           if (res?.notice) toast(incomeLockedToast(res.notice));
-          // An issued invoice was for the old dates: it was voided and a new one issued (owner, 24 Nov 2026).
           if (res?.effects?.invoice) toast({ tone: 'info', title: 'Invoice replaced.', body: res.effects.invoice });
           reload();
         } catch (e) {
-          // Put the bar back where it was: the server kept the old dates.
           setDateEdits(x => { const n = { ...x }; delete n[b.id]; return n; });
           toast({ tone: 'critical', title: 'Reservation not moved.', body: errorMessage(e, 'Try again in a moment.') });
         }
@@ -441,7 +376,6 @@ function CalendarBoard() {
     });
   }
 
-  /** A booking bar was dropped on day index `dropIndex` of `unitId`. */
   function dropOnDay(unitId: string, dropIndex: number) {
     const d = dragRef.current; dragRef.current = null;
     if (!d) return;
@@ -458,7 +392,6 @@ function CalendarBoard() {
 
   async function refresh() {
     if (syncing) return;
-    // With no booking site linked there is nothing to pull: refresh the board instead of asking Channex and failing.
     if (integrations && !otaRows.some(r => r.state !== 'not_connected')) {
       reload(); reloadIntegrations();
       toast({ tone: 'info', title: 'Calendar refreshed.', body: 'No channel is linked yet, so there is nothing to get from Airbnb, Booking.com or Agoda.' });
@@ -477,7 +410,6 @@ function CalendarBoard() {
     }
   }
 
-  // View toggles: icon-only 40px squares on phones; icon and label from md up.
   const toolBtn = 'relative inline-flex items-center justify-center gap-1.5 h-[42px] w-[42px] md:w-auto md:h-9 md:px-3 box-border rounded-control border border-solid border-line bg-card hover:bg-muted cursor-pointer font-sans text-copy font-medium text-ink whitespace-nowrap flex-none disabled:cursor-default';
   const refreshIcon = <span className={`inline-grid ${syncing ? 'animate-spin' : ''}`}><Icon name="RefreshCw" size="sm" /></span>;
 
@@ -487,7 +419,6 @@ function CalendarBoard() {
         title="Calendar"
         sub={data ? `${plural(totalUnits, 'unit')} · ${plural(buildingCount, 'building')}` : 'Loading units…'}
         actions={phone ? (
-          // Phones: icon-only 42px squares, each with its own label for screen readers.
           <div className="flex items-center gap-2">
             {canSetRates && <button type="button" className={toolBtn} onClick={() => setRateUpdate({})} aria-label="Update prices" title="Update prices"><Icon name="Tag" size="sm" /></button>}
             {demoOn && <button type="button" className={toolBtn} onClick={() => setAddingSample(true)} aria-label="Sample reservation" title="Sample reservation"><Icon name="FlaskConical" size="sm" /></button>}
@@ -506,12 +437,7 @@ function CalendarBoard() {
 
       {error && <StaleBanner message={`Showing the last board we have. ${error}`} onRetry={reload} />}
 
-      {/* Not the shared Card: that clips overflow, which would cut off the status menu. */}
-      {/* On phones the card runs edge to edge (cancelling main's 16px gutter) so the grid gets the full width. */}
       <div className="flex-none bg-card border border-solid border-line border-x-0 md:border-x rounded-none md:rounded-card -mx-4 md:mx-0 shadow-[var(--shadow-card)] min-w-0">
-        {/* Toolbar (Conts DS v2): the window and its View menu, one Filters button (Building, statuses to hide, each
-            with its count), the board's view toggles on the right; under it the channel legend and the removable
-            chips of whatever is on. */}
         <ListToolbar bare className="px-3 md:px-4 py-2.5 [border-bottom:1px_solid_var(--color-line-soft)]"
           leading={<CalendarRangeControl start={from} days={wantSpan} today={todayIso} phone={phone} isDefault={!startParam} onChange={(st, n) => setWindow(st, n)} />}
           filters={filterGroups} chips={channelChips} onClearAll={clearFilters}
@@ -531,7 +457,6 @@ function CalendarBoard() {
                 </span>
               )}
               {groups.length > 1 && (
-                // Phones fold one building at a time from its header; the toolbar there has no room for a third button.
                 <button type="button" data-live className={`${toolBtn} hidden! md:inline-flex!`} onClick={() => setFolded(allFolded ? {} : Object.fromEntries(groups.map(g => [g.id, true])))}
                   aria-label={allFolded ? 'Expand all buildings' : 'Collapse all buildings'} title={allFolded ? 'Expand all buildings' : 'Collapse all buildings'}>
                   <Icon name={allFolded ? 'UnfoldVertical' : 'FoldVertical'} size="sm" /><span className="hidden md:inline">{allFolded ? 'Expand all' : 'Collapse all'}</span>
@@ -547,7 +472,6 @@ function CalendarBoard() {
               </button>
           </>} />
 
-        {/* Grid: scrolls inside the card both ways; the date header and unit column stay put. */}
         <div ref={el => { (gridRef as MutableRefObject<HTMLDivElement | null>).current = el; fillGrid(el); }} tabIndex={0} aria-label="Reservation calendar. Arrow keys scroll."
           className="min-h-[320px] overflow-auto overscroll-contain rounded-none md:rounded-b-card [scrollbar-width:thin] outline-none focus-visible:[box-shadow:inset_0_0_0_2px_var(--color-gold)] [--unit-col:104px] md:[--unit-col:256px]">
           <div style={{ minWidth: `calc(var(--unit-col) + ${span * COL}px)` }} aria-busy={loading}
@@ -588,7 +512,6 @@ function CalendarBoard() {
             </div>
 
             {units.length === 0 && loading && (
-              // The board's own rows: the unit column, then a stay or two along the nights, at the 64px row height.
               <div aria-hidden>
                 {[[1, 4], [6, 3], [0, 6], [3, 5], [8, 2], [2, 4]].map(([at, nights], r) => (
                   <div key={r} className="flex h-16 [border-bottom:1px_solid_var(--color-line)]">
@@ -605,7 +528,6 @@ function CalendarBoard() {
               </div>
             )}
             {units.length === 0 && !loading && (
-              // Pinned to the visible part of the wide grid so it does not centre on the 30-night track.
               <div className="sticky left-0 w-[min(100%,calc(100vw-2rem))] md:w-[min(100%,720px)]">
                 {filtersDirty
                     ? <EmptyState bare kind="filtered" title="No units match these filters." action={{ label: 'Clear filters', onClick: clearFilters }} />
@@ -614,8 +536,6 @@ function CalendarBoard() {
             )}
 
             <div className="relative">
-              {/* Weekend and today shading plus the night dividers, drawn once behind every row rather than in
-                  every cell. Rows above it are transparent apart from their sticky unit column. */}
               <div aria-hidden className="absolute top-0 bottom-0 z-0 pointer-events-none" style={{ left: 'var(--unit-col)', width: span * COL }}>
                 {days.map((d, i) => (i === todayIdx || isWeekendNight(d)) && (
                   <div key={i} className={`absolute top-0 bottom-0 ${colBg(i)} ${todayEdge(i)}`} style={{ left: i * COL, width: COL }} />
@@ -643,17 +563,13 @@ function CalendarBoard() {
                     : now.channel === 'maintenance_block' ? { label: 'Blocked today' }
                     : now.channel === 'owner_stay' ? { label: 'Owner stay' }
                     : { label: 'Occupied' };
-                  // The dot is the channel connection (owner, 2 Nov 2026): green connected, red disconnected, blue still on HostPlatform,
-                  // grey never linked.
                   const link = u.channex === 'connected' ? { label: 'Connected to the channels', dot: TONE.success.line }
                     : u.channex === 'disconnected' ? { label: 'Disconnected from the channels', dot: TONE.critical.line }
                     : u.channex === 'hostplatform' ? { label: 'On HostPlatform: reservations come in here, prices are changed on HostPlatform', dot: TONE.info.line }
                     : { label: 'Not connected to the channels', dot: TONE.neutral.line };
                   return (
                     <div key={u.id} className="relative z-[1] [border-bottom:1px_solid_var(--color-line)] [content-visibility:auto] [contain-intrinsic-size:auto_64px]">
-                      {/* Unit row with booking bars */}
                       <div className="flex">
-                        {/* The whole cell toggles the unit's rates, so phones get a full-size touch target. */}
                         <div data-unit-col className={`${STICKY_COL} z-10 flex ${selected.has(u.id) ? 'bg-gold-tint!' : ''}`}>
                           {selectable && (
                             <label className="hidden md:grid flex-none w-8 place-items-center cursor-pointer" title={`Select ${u.unitNumber} for a price change`}>
@@ -672,8 +588,6 @@ function CalendarBoard() {
                                 <span className={`w-1.5 h-1.5 rounded-full flex-none ${u.channex === 'connected' ? 'motion-safe:animate-pulse' : ''}`} style={{ background: link.dot }} title={link.label} aria-label={link.label} />
                                 <span className="text-copy font-semibold text-ink whitespace-nowrap overflow-hidden text-ellipsis">{u.unitNumber}</span>
                               </span>
-                              {/* The building is the group header above, so the lines under the number are its prices: one per
-                                  line, so a four-figure weekend price never runs out of the column. */}
                               {(() => {
                                 const w = webRates(u.id);
                                 if (w.base <= 0) return <span className="text-caption text-faint whitespace-nowrap">No price set</span>;
@@ -688,13 +602,10 @@ function CalendarBoard() {
                           </button>
                         </div>
     
-                        {/* One track per unit instead of 30 cells: the night under the pointer is worked out from where
-                            it is. The column shading comes from the layer behind the rows. */}
                         <div className="group relative flex-none h-16 cursor-pointer" style={{ width: span * COL }}
                           aria-label={`${u.unitNumber} nights`}
                           onPointerDown={e => {
                             lastPointer.current = e.pointerType;
-                            // A saved snapshot is view-only: no nights are picked until the fresh board is in.
                             if (snapshotLocked()) return;
                             if (e.button !== 0 || phone || e.pointerType === 'touch') return;
                             const i = nightAt(e);
@@ -727,7 +638,6 @@ function CalendarBoard() {
                             const tapMode = phone || lastPointer.current === 'touch';
                             if (!tapMode) { if (cells[i]) setOpenBlock(cells[i]); return; }
                             if (snapshotLocked()) { if (cells[i]) setOpenBlock(cells[i]); return; }
-                            // Phones: the first tap marks the first night, the second the last.
                             if (tapStart && tapStart.unitId === u.id) { openPick(u, tapStart.i, i, e.clientX, e.clientY); return; }
                             if (cells[i]) { setOpenBlock(cells[i]); return; }
                             setPopover(null);
@@ -754,7 +664,6 @@ function CalendarBoard() {
                             const phase = phaseOf(b, todayIso);
                             const inquiry = phase === 'inquiry';
                             const ota = OTA_CHANNELS.includes(b.channel);
-                            // A guest who moved unit part-way is split over two rows: its dates change only as one reservation.
                             const movable = !inquiry && !ota && !b.moved;
                             const clipL = ci < 0, clipR = co > span;
                             const inset = 2;
@@ -769,10 +678,8 @@ function CalendarBoard() {
                                 aria-label={`${name} · ${phase === 'hold' ? holdName(b) : ch.label} · ${PHASE_LABEL[phase]} · ${dateRange(b.checkIn, b.checkOut)}${b.moved ? ` · ${movedLine(b.moved, `${buildingName(b.moved.building)} ${b.moved.unit}`, dateShort)}` : ''}`}
                                 onDragStart={ev => {
                                   setHover(null);
-                                  // Dates are not moved from a saved snapshot: the booking may have changed since.
                                   if (snapshotLocked()) { ev.preventDefault(); refusedDrag.current = true; window.setTimeout(() => { refusedDrag.current = false; }, 400); return; }
                                   if (!movable) {
-                                    // A booking site owns its booking's dates: moving it here would leave the site on the old ones.
                                     ev.preventDefault();
                                     refusedDrag.current = true;
                                     window.setTimeout(() => { refusedDrag.current = false; }, 400);
@@ -796,9 +703,6 @@ function CalendarBoard() {
     
                       {rowOpen && (
                         <>
-                          {/* Every listing here is one unit, so "1 left" / "Sold" only repeated what the bars show. The row
-                              comes back only when a night in view has a restriction: a "2n" marker for a minimum stay
-                              above one night, "Closed" for stop sell. Clicking a night opens Rate update to change it. */}
                           {days.some((_, i) => { const rs = data?.restrictions?.[`${u.id}:${dayIso(i)}`]; return !!rs && (rs.stopSell || rs.minStay > 1); }) && (
                           <SubRow label="Restrictions">
                             {days.map((_, i) => {
@@ -820,7 +724,6 @@ function CalendarBoard() {
                           </SubRow>
                           )}
                           {rateRowsFor(u).map(r => {
-                            // A booking site the unit is not connected to gets no price from us, so none is shown.
                             const unlinked = r.key !== 'web' && !!u.linked && !u.linked.includes(r.key as BookingChannel);
                             const sync = r.key === 'web' ? undefined : unlinked ? { state: 'not_connected', lastSyncedAt: null } : syncFor(r.key);
                             const chip = sync ? SYNC_CHIP[sync.state] : undefined;
@@ -842,7 +745,6 @@ function CalendarBoard() {
                                 {days.map((_, i) => {
                                   const price = rateFor(u.id, r.key, i);
                                   const custom = rateEdits[`${u.id}:${r.key}:${dayIso(i)}`] != null || data?.rates?.[`${u.id}:${r.key}:${dayIso(i)}`] != null;
-                                  // No price to show: the unit has no base rate yet, or the site is not linked and nothing was set by hand.
                                   const none = !custom && (price <= 0 || unlinked);
                                   return (
                                     <button key={i} type="button" disabled={!canSetRates} onClick={() => setPriceModal({ unit: u, channel: r.key, dayIso: dayIso(i), current: price })}
@@ -872,10 +774,8 @@ function CalendarBoard() {
       </div>
 
       {addingSample && <DemoReservationModal onClose={() => setAddingSample(false)} onSaved={() => { setAddingSample(false); reload(); }} />}
-      {/* One booking drawer for reservations and blocks, the same one the Bookings list uses. */}
       <BookingDrawer id={openBlock?.id ?? null} onClose={() => setOpenBlock(null)} onChanged={() => reload()}
         summary={openBlock ? (() => {
-          // A moved guest's bar is one unit's part: the drawer is the whole reservation, on the unit it was made for.
           const whole = openBlock.moved?.stay;
           const u = openBlock.moved?.side === 'to' ? undefined : allUnits.find(x => x.id === openBlock.unitId);
           return {
@@ -958,12 +858,8 @@ function CalendarBoard() {
   );
 }
 
-/** A building's row on the board: fold toggle on the left, and on each night the number of its units still free, as a
- *  quiet grey number, only where there is one. A full night stays blank: the eye goes to the free nights, which is the question
- *  (where can I still sell?), and a folded building still answers it. */
 function BuildingRowHeader({ name, units, folded, showToggle, onToggle, picked, onPick, days, byUnit, dayIso, col, showFree }: {
   name: string; units: Unit[]; folded: boolean; showToggle: boolean; onToggle: () => void;
-  /** How many of its units are ticked; null: no ticking here. */
   picked: number | null; onPick: (on: boolean) => void;
   days: Date[]; byUnit: Map<string, { cells: (Block | null)[] }>; dayIso: (i: number) => string; col: number; showFree: boolean;
 }) {
@@ -982,8 +878,6 @@ function BuildingRowHeader({ name, units, folded, showToggle, onToggle, picked, 
           title={`${name} · ${plural(n, 'unit')}${showToggle ? (folded ? ' · show its units' : ' · fold it away') : ''}`}
           className={`flex-1 min-w-0 flex items-center gap-1 ${picked !== null ? 'pl-0' : 'pl-1.5'} pr-2 md:pr-3 min-h-8 py-1 m-0 border-none bg-transparent enabled:hover:bg-muted/60 enabled:cursor-pointer text-left font-sans text-ink`}>
           {showToggle && <span className="w-5 h-5 flex-none grid place-items-center text-muted-ink"><Icon name={folded ? 'ChevronRight' : 'ChevronDown'} size="sm" /></span>}
-          {/* Wrapped rather than cut off: on a phone the column is about 100px and building names run longer. The unit count
-              is the title on phones. */}
           <span className="min-w-0 flex-1 text-meta font-semibold leading-tight line-clamp-3 md:line-clamp-2 [overflow-wrap:anywhere]">{name}</span>
           <span className="hidden md:inline flex-none text-caption font-medium text-muted-ink [font-variant-numeric:tabular-nums]">{n}</span>
         </button>
@@ -1001,7 +895,6 @@ function BuildingRowHeader({ name, units, folded, showToggle, onToggle, picked, 
   );
 }
 
-/** A secondary row under a unit: sticky label on the left, one cell per night. */
 function SubRow({ label, children }: { label: ReactNode; children: ReactNode }) {
   return (
     <div className="flex [border-top:1px_solid_var(--color-line-soft)]">

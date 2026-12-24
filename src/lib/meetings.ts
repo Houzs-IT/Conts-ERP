@@ -40,10 +40,8 @@ export type Meeting = {
   organizer: string;
   bookedBy: string;
   attendees: string[];
-  // null when empty, and for someone outside a room booking (the server hides it).
   notes: string | null;
   video: { type: "none" | "meet" | "zoom" | "link"; url: string };
-  // null on meetings saved before reminders existed.
   reminders: Reminder[] | null;
   status: "scheduled" | "live" | "ended";
   startedAt: string | null;
@@ -205,7 +203,6 @@ export function daysLabel(days: number[]): string {
   return [...days].sort((a, b) => a - b).map((d) => DAY_NAMES[d]).join(", ");
 }
 
-// Outside the usual hours is allowed (overtime) but counted apart.
 export function inUsualHours(room: Room, start: number, end: number): boolean {
   const startHour = new Date(start).getHours() + new Date(start).getMinutes() / 60;
   const endHour = new Date(end).getHours() + new Date(end).getMinutes() / 60 || 24;
@@ -258,7 +255,6 @@ export function layoutDay<T extends { start: number; end: number }>(items: T[]):
 export const STATUS_BADGE_TONE = { live: "success", ended: "neutral", scheduled: "info" } as const satisfies Record<Meeting["status"], string>;
 
 export type ColorBy = "room" | "company" | "me";
-// Companies reuse these in order (orange first, so Houzs green and the next company differ).
 export const INVITED_COLOR = "#039be5";
 export const OTHERS_COLOR = "#9aa0a6";
 export const ROOM_COLORS = ["#0b8043", "#3f51b5", "#f4511e", "#8e24aa", "#039be5", "#d81b60", "#616161", "#e67c00"];
@@ -279,7 +275,6 @@ export const personLine = (key: string, people: Map<string, Person>) => {
   return person ? [person.name, person.company, person.department].filter(Boolean).join(" · ") : key;
 };
 
-// Today, or tomorrow 9am after 6pm.
 export function nextStart(now: number, anchor: number): number {
   if (anchor > startOfDay(now)) return atHour(anchor, 9);
   const hour = new Date(now).getHours();
@@ -288,7 +283,6 @@ export function nextStart(now: number, anchor: number): number {
   return Math.ceil(now / (30 * MIN)) * 30 * MIN;
 }
 
-// The smallest free room that seats everyone, so two people are not put in a 12-seat room.
 export function bestRoom(rooms: Room[], people: number, busy: Set<number>): Room | null {
   return rooms.filter((room) => room.active && !busy.has(room.id) && room.seats >= people).sort((a, b) => a.seats - b.seats || a.name.localeCompare(b.name))[0] ?? null;
 }

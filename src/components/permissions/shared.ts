@@ -10,7 +10,6 @@ export const LEVEL_COLOR: Record<AccessLevel, string> = {
 export const MUTED = 'var(--color-text-muted)';
 export const SELECT = 'h-8 w-full max-w-[200px] px-2 py-0 [font-family:inherit] text-copy bg-card border border-solid rounded-control outline-none';
 
-/** The Conts, Dream Crafter or both. A person's side is their department's side. */
 export const SIDE_OPTIONS: { value: UserSide; label: string }[] = [
   { value: 'conts', label: 'The Conts' },
   { value: 'dream_crafter', label: 'Dream Crafter' },
@@ -29,7 +28,6 @@ const CLOSED_BY_SIDE: Record<UserSide, string[]> = {
   dream_crafter: ['Home', 'Reservations', 'Operations', 'HR', 'Units', 'Growth'],
   both: [],
 };
-/** The company a category belongs to: the side that does not close it. Finance and System belong to both. */
 export const categorySide = (group: string): UserSide =>
   CLOSED_BY_SIDE.dream_crafter.includes(group) ? 'conts' : CLOSED_BY_SIDE.conts.includes(group) ? 'dream_crafter' : 'both';
 
@@ -44,14 +42,12 @@ export const KIND_OPTIONS: { value: DepartmentKind; label: string }[] = [
   { value: 'staff', label: 'Staff (office work)' },
   { value: 'management', label: 'Management (full access)' },
 ];
-/** Short note for the kinds that are not set by rules. */
 export const KIND_NOTE: Partial<Record<DepartmentKind, string>> = {
   management: 'Management always has full access to everything.',
   cleaning: 'Uses the field app only.',
   maintenance: 'Uses the field app only.',
 };
 
-/** The managed list of departments and positions (GET /api/departments). `path` null skips the request. */
 export function useDepartments(enabled = true): Query<DepartmentsPayload> {
   return useApi<DepartmentsPayload>(enabled ? '/departments' : null);
 }
@@ -86,5 +82,4 @@ export const byName = (a: string, b: string): number => a.localeCompare(b, 'en',
 
 export const hasPeopleWithoutPosition = (department: Department): boolean => headCountWithoutPosition(department) > 0;
 
-/** Small tag next to a value, e.g. Override or Dept. */
 export const TAG = 'flex-none text-[11px] leading-none font-semibold py-[3px] px-1.5 rounded-[4px] border border-solid';

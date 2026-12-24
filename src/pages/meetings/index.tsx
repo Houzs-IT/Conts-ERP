@@ -18,9 +18,6 @@ import { useMeetingsData } from "./use-meetings-data";
 import { useMeetingsRoute } from "./use-meetings-route";
 import { useToast } from "./use-toast";
 
-// The hub decides every rule (conflicts, gaps, closed dates, longest booking); this page draws its answer, incl. the 409 dialog.
-// Polling, not WebSockets: the calendar re-reads every minute.
-
 const COLOR_KEY = "meetings.colorBy";
 const PANEL_KEY = "meetings.panel";
 

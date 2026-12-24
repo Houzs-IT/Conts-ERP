@@ -90,7 +90,6 @@ function BuildingPassKeyCard({ building, isOpen, openUnitIds, onToggleBuilding, 
   onToggleUnit: (unitId: string) => void;
   onChanged: () => void;
 }) {
-  // aria-controls is a space-separated id list, so the building name cannot go in as is.
   const panelId = `pass-keys-building-${building.buildingName.replace(/[^A-Za-z0-9]+/g, '-')}`;
   return (
     <Card>

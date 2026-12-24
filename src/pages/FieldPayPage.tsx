@@ -13,13 +13,6 @@ import { statusOf } from '../lib/status';
 import { usePortalLang, usePortalText, usePortalDates } from '../lib/portalI18n';
 import type { PayslipDoc } from '../lib/payslipPdf';
 
-/* ------------------------------------------------------------------ *
- * Portal > Pay: the person's payslip for a month once the office has
- * approved it, or an estimate of the month so far from their punches and
- * leave (HR phase 4, ported from Hookka's worker pay screen). Either can
- * be saved as a PDF (in English: its fonts carry no Chinese or Burmese).
- * ------------------------------------------------------------------ */
-
 export default function FieldPayPage() {
   const [params, setParams] = useSearchParams();
   const asked = params.get('month');

@@ -4,7 +4,6 @@ import { TONE, cx } from '../../lib/design-tokens';
 
 export interface ExtraRolesFieldProps {
   departments: readonly Department[];
-  /** The person's main position: shown ticked and fixed, since it is set above. */
   mainPositionId: string;
   value: readonly string[];
   onChange: (ids: string[]) => void;

@@ -10,11 +10,6 @@ export const ALL_CHANNELS: BookingChannel[] = ['airbnb', 'booking_com', 'agoda',
 
 type Off = Partial<Record<BookingChannel, boolean>>;
 
-/**
- * The calendar's filters in the compact toolbar (Conts DS v2): Building and the statuses to hide go in the Filters
- * panel, each with its count; the channel toggles stay on the board as a legend (prototype `rops-legend`). Filters
- * only hide bars; the free count always counts every reservation.
- */
 export function calendarFilterGroups({ properties, counted, property, setProperty, statusOff, setStatusOff, statusCounts }: {
   properties: { id: string; name: string; units: number }[]; counted: boolean; property: string; setProperty: (p: string) => void;
   statusOff: Record<string, boolean>; setStatusOff: (fn: (o: Record<string, boolean>) => Record<string, boolean>) => void;
@@ -37,7 +32,6 @@ export function calendarFilterGroups({ properties, counted, property, setPropert
   ];
 }
 
-/** The channel legend: one chip per channel with its count in the window; tap to hide or show its bars. */
 export function ChannelLegend({ channels = ALL_CHANNELS, off, setOff, counts }: {
   channels?: BookingChannel[]; off: Off; setOff: (fn: (o: Off) => Off) => void; counts?: Partial<Record<BookingChannel, number>>;
 }) {

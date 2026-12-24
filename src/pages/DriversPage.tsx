@@ -15,8 +15,6 @@ import { useToast } from '../components/Toast';
 import { useSession } from '../lib/session';
 import { CloseButton } from '../components/CloseButton';
 
-/** Drivers master — ported 1:1 from 2990's SCM `drivers`, drawn in Conts. */
-
 interface Driver { id: string; driverCode: string; name: string; phone: string; icNumber: string; vehicle: string; active: boolean }
 interface Payload { data: Driver[]; generatedAt: string }
 

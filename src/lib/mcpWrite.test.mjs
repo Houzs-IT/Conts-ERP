@@ -1,8 +1,3 @@
-// node --test src/lib/mcpWrite.test.mjs. AI Connector round 4b (write actions: functions/_lib/mcpWrite.ts, the fence in
-// mcpActions.ts, migration 0396) and round 4c (functions/_lib/mcpVisibility.ts, the role prompts in mcpQuick.ts, the
-// daily brief's waiting threads in mcpMore.ts).
-// The write path runs against a stand-in ERP that applies the session middleware's module gate the way the real one
-// does (a view-only account gets the ERP's own 403 on the PATCH), and a stand-in Mail Center.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
@@ -17,10 +12,8 @@ const V = await import('../../functions/_lib/mcpVisibility.ts');
 const Q = await import('../../functions/_lib/mcpQuick.ts');
 const M = await import('../../functions/_lib/mcpMore.ts');
 
-const NOW = Date.parse('2026-11-27T02:00:00Z'); // 10:00 Malaysia time
+const NOW = Date.parse('2026-11-27T02:00:00Z');
 const O = 'https://erp.example';
-
-/* ---------- the fence ---------- */
 
 test('fence: a note permit names its catalog entry and opens nothing next to it', () => {
   const permit = (entryId, method, path) => ({ userId: 'u1', entryId, method, path, exp: NOW + 60_000 });
@@ -45,7 +38,6 @@ test('fence: a note permit lets through only a body with the note field, as a st
   const tb = { ...base, path: '/api/housekeeping/tasks/t1', permit: task };
   assert.equal(A.connectorDecision({ ...tb, body: { instructions: 'Use the side door' } }), 'write');
   for (const body of [{ instructions: 'x', amount: 1 }, { kind: 'deep_clean' }, { day: '2026-12-01' }, { title: 'x' }]) assert.equal(A.connectorDecision({ ...tb, body }), 'refuse', JSON.stringify(body));
-  // A permit for one record does not open another, and a meeting permit (no fence) is unchanged.
   assert.equal(A.connectorDecision({ ...base, path: '/api/reservations/r2/details', body: { staffNotes: 'x' } }), 'refuse');
   assert.equal(A.actionBodyAllowed(undefined, { anything: 1 }), true);
   assert.equal(A.actionBodyAllowed('mail_reply', { text: 'Hi', afterMessageId: 'm1' }), true);
@@ -77,16 +69,11 @@ test('migration 0396 on real SQL: the new kinds store, others are still refused;
   await db.close();
 });
 
-/* ---------- the stand-in ERP ---------- */
-
-/** `role`: manager (edit everywhere), viewer (Reservations / Cleaning view only: the gate says no and the ERP's own
- *  PATCH answers 403), nomail (no Mail Center). `opened`: whether the person's Mail Center was ever opened. */
 function erp({ role = 'manager', opened = true, main = true, switches = { mail_reply: true, note: true }, ready = true, replyStatus = 200 } = {}) {
   const st = {
     reservations: { r1: { id: 'r1', externalRef: 'HM123', guestName: 'Ann Lee', propertyName: 'Vortex', unitNumber: 'A-12-03', checkIn: '2026-12-01', checkOut: '2026-12-04', state: 'confirmed', staffNotes: 'VIP guest' } },
     tasks: { t1: { id: 't1', kind: 'turnover', state: 'open', propertyName: 'Vortex', unitNumber: 'A-12-03', instructions: null } },
     threads: [
-      // th1 from a colleague (inside the company: confirmed in the chat); th2 from a guest (outside: approved in the ERP).
       { id: 'th1', subject: 'Late check-in?', mailbox: 'hello@theconts.com', fromEmail: 'ann@dreamcrafter.my', fromName: 'Ann', lastAt: '2026-11-26T10:00:00Z', snippet: 'Can we arrive at 11pm?', newestMessageId: 'm7' },
       { id: 'th2', subject: 'Parking?', mailbox: 'hello@theconts.com', fromEmail: 'zztest.guest@example.com', fromName: 'ZZTEST Guest', lastAt: '2026-11-26T11:00:00Z', snippet: 'Is there parking?', newestMessageId: 'm9' },
     ],
@@ -119,13 +106,11 @@ function erp({ role = 'manager', opened = true, main = true, switches = { mail_r
     pendingTier: async (id) => { const p = st.pending.get(id); return p && !p.used ? { tier: p.tier, armed: p.armed } : null; },
     arm: async (id) => { const p = st.pending.get(id); if (!p || p.used || p.armed || p.tier !== 'high') return null; p.armed = true; return new Date(NOW + 24 * 3600_000).toISOString(); },
     peekPending: async (id) => (st.pending.get(id) && !st.pending.get(id).used ? st.pending.get(id).kind : null),
-    // As PENDING_SQL.consumeLimitedTiers: a high one (outside the company) is never claimed from the chat.
     consumePending: async (id) => { const p = st.pending.get(id); if (!p || p.used || p.tier === 'high') return null; p.used = true; return p; },
     finishPending: async (id, outcome, result) => { st.pending.get(id).outcome = outcome; st.pending.get(id).result = result; },
     confirmedToday: async () => ({ normal: [...st.pending.values()].filter(p => p.used).length, high: 0 }),
     write: async (actionId, req) => {
       st.writes.push({ actionId, ...req });
-      // The ERP's own session middleware: View refuses writes.
       if (viewOnly) return { status: 403, body: { error: { code: 'FORBIDDEN', message: 'Your access to Reservations is view only.' } } };
       const m = /^\/api\/(reservations|housekeeping\/tasks)\/([^/]+)/.exec(req.path);
       if (m[1] === 'reservations') st.reservations[m[2]].staffNotes = req.body.staffNotes; else st.tasks[m[2]].instructions = req.body.instructions;
@@ -146,8 +131,6 @@ function erp({ role = 'manager', opened = true, main = true, switches = { mail_r
 
 const note = (o = {}) => ({ target_type: 'reservation', number_or_id: 'HM123', note: 'Guest asked for an extra towel set', ...o });
 
-/* ---------- propose writes nothing; confirm writes once ---------- */
-
 test('propose_note writes nothing: one pending action, a summary, no ERP write', async () => {
   const { st, deps } = erp();
   const o = await W.proposeWrite(deps, 'propose_note', note());
@@ -164,7 +147,7 @@ test('propose_note writes nothing: one pending action, a summary, no ERP write',
 test('confirm_action writes once, through the reservation route, appending to what is stored at confirm time', async () => {
   const { st, deps } = erp();
   const o = await W.proposeWrite(deps, 'propose_note', note());
-  st.reservations.r1.staffNotes = 'VIP guest\nColleague: late arrival'; // added between the proposal and the yes
+  st.reservations.r1.staffNotes = 'VIP guest\nColleague: late arrival';
   const c = await W.confirmWrite(deps, o.body.confirmationId);
   assert.equal(c.ok, true, c.message);
   assert.match(c.message, /Note added to reservation HM123/);
@@ -206,8 +189,6 @@ test('notes: bad input, maintenance, a note that would not fit, a reservation no
   assert.equal(st.writes.length, 0);
 });
 
-/* ---------- switches ---------- */
-
 test('switched off: main switch, the action\'s own switch, not set up; a switch turned off after the proposal refuses the yes without using it up', async () => {
   for (const [cfg, re] of [[{ main: false }, /AI actions are switched off/], [{ switches: { mail_reply: true, note: false } }, /"Add notes to reservations and cleaning jobs" is switched off/], [{ ready: false }, /migration 0396/]]) {
     const { st, deps } = erp(cfg);
@@ -229,12 +210,9 @@ test('switched off: main switch, the action\'s own switch, not set up; a switch 
   assert.match((await W.confirmWrite(deps, o.body.confirmationId)).message, /AI actions are switched off/);
   st.main = true; st.switches.note = true;
   assert.equal((await W.confirmWrite(deps, o.body.confirmationId)).ok, true, 'switched back on, the same yes works once');
-  // The mail switch alone does not open notes, and the other way round.
   const m = erp({ switches: { mail_reply: false, note: true } });
   assert.match((await W.proposeWrite(m.deps, 'propose_mail_reply', { thread_id: 'th1', body: 'Hi' })).message, /"Reply to Mail Center emails" is switched off/);
 });
-
-/* ---------- permission: the ERP decides ---------- */
 
 test('without permission: the gate refuses the proposal; past the gate, the ERP\'s own 403 is said as the ERP\'s refusal', async () => {
   const { st, deps } = erp({ role: 'viewer' });
@@ -243,7 +221,6 @@ test('without permission: the gate refuses the proposal; past the gate, the ERP\
   assert.equal(o.status, 403);
   assert.match(o.message, /Not available to your role/);
   assert.equal(st.pending.size, 0);
-  // Access changed between the proposal and the yes: the ERP's own PATCH answers 403, and that is what the person hears.
   const ok = erp();
   const p = await W.proposeWrite(ok.deps, 'propose_note', note());
   const viewer = erp({ role: 'viewer' });
@@ -257,8 +234,6 @@ test('without permission: the gate refuses the proposal; past the gate, the ERP\
   assert.match((await W.proposeWrite(nomail.deps, 'propose_mail_reply', { thread_id: 'th1', body: 'Hi' })).message, /Not available to your role/);
 });
 
-/* ---------- Mail Center reply ---------- */
-
 test('mail reply: shows who it goes to, stores afterMessageId, sends exactly { text, afterMessageId, to, strictAfter } once, never force', async () => {
   const { st, deps } = erp();
   const o = await W.proposeWrite(deps, 'propose_mail_reply', { thread_id: 'th1', body: 'Yes, 11pm is fine. The guard has your key.' });
@@ -271,7 +246,6 @@ test('mail reply: shows who it goes to, stores afterMessageId, sends exactly { t
   const c = await W.confirmWrite(deps, o.body.confirmationId);
   assert.equal(c.ok, true, c.message);
   assert.match(c.message, /Reply sent to ann@dreamcrafter\.my/);
-  // The exact recipient goes to the engine as its explicit `to`: never "whoever wrote last" at send time.
   assert.deepEqual(st.replies, [{ actionId: o.body.confirmationId, threadId: 'th1', body: { text: 'Yes, 11pm is fine. The guard has your key.', afterMessageId: 'm7', to: 'ann@dreamcrafter.my', strictAfter: true } }]);
   assert.equal(st.audits[0].action, 'ai_connector.mail_reply');
   assert.equal(st.audits[0].after.to, 'ann@dreamcrafter.my');
@@ -291,7 +265,6 @@ test('mail reply: never provisions a mailbox; only emails waiting for the person
   const o = await W.proposeWrite(closed.deps, 'propose_mail_reply', { thread_id: 'th1', body: 'Hi' });
   assert.equal(o.ok, false);
   assert.equal(o.message, W.OPEN_MAIL_FIRST);
-  // Opened at propose, then (say) the mailbox was closed before the yes: no sign-on at all.
   const { st, deps } = erp();
   const p = await W.proposeWrite(deps, 'propose_mail_reply', { thread_id: 'th1', body: 'Hi' });
   st.opened = false;
@@ -299,7 +272,6 @@ test('mail reply: never provisions a mailbox; only emails waiting for the person
   assert.equal(c.ok, false);
   assert.match(c.message, /Open Mail Center in the ERP first/);
   assert.equal(st.signOns, 0);
-  // Not waiting for this person: refused, with the ones that are.
   st.opened = true;
   const nw = await W.proposeWrite(deps, 'propose_mail_reply', { thread_id: 'th9', body: 'Hi' });
   assert.equal(nw.status, 404);
@@ -318,8 +290,6 @@ test('describeWrite: plain outcomes', () => {
   assert.equal(W.switchForKind('cleaning_note'), 'note');
   assert.equal(W.isWriteKind('meeting'), false);
 });
-
-/* ---------- 4c: visibility, structured output, links, cache, prompts ---------- */
 
 test('P1: a read tool is listed only when its endpoints pass the gate; no-access text names them', async () => {
   const ops = new Set(['/api/reservations', '/api/tasks', '/api/reservations/calendar']);
@@ -407,13 +377,11 @@ test('the Connect rule: a Mail Center reply OUTSIDE the company is never sent fr
   assert.equal(again.ok, false, 'once sent for approval, the chat can do nothing more');
   assert.equal(st.replies.length, 0);
   assert.deepEqual(st.audits.map(a => a.action), ['ai_connector.proposed', 'ai_connector.sent_for_approval']);
-  // Without migration 0475 (no in-app approval) a reply outside is refused, not sent.
   const old = erp({ ready: true });
   old.deps.approvalReady = async () => false;
   const r = await W.proposeWrite(old.deps, 'propose_mail_reply', { thread_id: 'th2', body: 'Hi' });
   assert.equal(r.ok, false);
   assert.match(r.message, /needs the in-app approval/);
-  // The reply itself, run in the ERP as the person once approved: the same Mail Center call.
   const run = await W.runMailReply(deps, 'mcpx_zztest0000000000000001', [...st.pending.values()][0].payload);
   assert.equal(run.ok, true, run.message);
   assert.deepEqual(st.replies.map(x => x.threadId), ['th2']);
@@ -422,10 +390,8 @@ test('the Connect rule: a Mail Center reply OUTSIDE the company is never sent fr
 test('the Connect rule: who is outside (emails, meeting guests, Mail Center replies)', () => {
   assert.deepEqual(A.outsideRecipients('email', { fromAddress: 'hello@theconts.com', to: ['a@theconts.com'], cc: ['b@ops.dreamcrafter.my'] }), []);
   assert.deepEqual(A.outsideRecipients('email', { fromAddress: 'hello@theconts.com', to: ['a@theconts.com', 'zztest@gmail.com'], cc: [] }), ['zztest@gmail.com']);
-  // Independent review of 4ec5f9a7: ONLY theconts.com / dreamcrafter.my are inside, never the sender's own domain.
   assert.deepEqual(A.outsideRecipients('email', { fromAddress: 'me@partner.example', to: ['x@partner.example'], cc: [] }), ['x@partner.example'], "the sender's own domain is not inside");
   assert.deepEqual(A.outsideRecipients('email', { fromAddress: 'zztest@gmail.com', to: ['zztest.friend@gmail.com'], cc: [] }), ['zztest.friend@gmail.com'], 'gmail.com is always outside');
-  // Display names, several addresses in one field, bcc.
   assert.deepEqual(A.outsideRecipients('email', { to: ['"boss@theconts.com" <zztest@gmail.com>'], cc: [] }), ['zztest@gmail.com'], 'a display name dressed as an inside address');
   assert.deepEqual(A.outsideRecipients('email', { to: ['a@theconts.com, zztest1@example.com; zztest2@example.org'], cc: [] }), ['zztest1@example.com', 'zztest2@example.org']);
   assert.deepEqual(A.outsideRecipients('email', { to: ['a@theconts.com'], cc: [], bcc: ['zztest@example.com'] }), ['zztest@example.com'], 'bcc counts');
@@ -443,10 +409,7 @@ test('the Connect rule: who is outside (emails, meeting guests, Mail Center repl
 });
 
 
-/* ---------- independent review of 4ec5f9a7 ---------- */
-
 test('independent review item 3: a reply is refused when ANY message is newer than the one it was proposed against; the recipient is fixed', async () => {
-  // A new inbound email on the thread after the proposal: refused, nothing sent, no sign-on.
   const { st, deps } = erp();
   const o = await W.proposeWrite(deps, 'propose_mail_reply', { thread_id: 'th1', body: 'ZZTEST yes' });
   assert.equal(o.ok, true, o.message);
@@ -457,7 +420,6 @@ test('independent review item 3: a reply is refused when ANY message is newer th
   assert.match(c.message, /newer message arrived/);
   assert.equal(st.signOns, 0);
   assert.equal(st.replies.length, 0);
-  // No longer waiting for this person (a colleague answered it, it was reassigned): refused.
   const b = erp();
   const o2 = await W.proposeWrite(b.deps, 'propose_mail_reply', { thread_id: 'th1', body: 'ZZTEST yes' });
   b.st.threads = b.st.threads.filter(t => t.id !== 'th1');
@@ -465,15 +427,12 @@ test('independent review item 3: a reply is refused when ANY message is newer th
   assert.equal(c2.ok, false);
   assert.match(c2.message, /no longer waiting for your reply/);
   assert.equal(b.st.replies.length, 0);
-  // A stored row without its exact recipients (an older or altered one) is never sent.
   const run = await W.runMailReply(b.deps, 'mcpx_zztest0000000000000002', { threadId: 'th2', text: 'x', afterMessageId: 'm9', to: 'zztest.guest@example.com' });
   assert.equal(run.ok, false);
   assert.match(run.message, /Propose it again/);
   assert.equal(W.storedRecipients({ recipients: ['Ann <ann@dreamcrafter.my>'] }), null, 'a display name is not stored as a recipient');
-  // A thread with no single sender address cannot be answered from here.
   const bad = W.buildMailReply({ thread_id: 'th1', body: 'Hi' }, [{ ...st.threads[0], newestMessageId: 'm8', fromEmail: 'a@theconts.com, zztest@example.com' }]);
   assert.equal(bad.ok, false);
-  // The fence admits the explicit recipient as a string.
   assert.equal(A.actionBodyAllowed('mail_reply', { text: 'Hi', afterMessageId: 'm1', to: 'ann@dreamcrafter.my' }), true);
   assert.equal(A.actionBodyAllowed('mail_reply', { text: 'Hi', afterMessageId: 'm1', to: ['ann@dreamcrafter.my'] }), false);
   assert.equal(A.actionBodyAllowed('mail_reply', { text: 'Hi', afterMessageId: 'm1', cc: 'x@example.com' }), false);
@@ -498,7 +457,6 @@ test('independent review item 7: a reply outside the company needs the "High-ris
   assert.equal(o.status, 403);
   assert.match(o.message, /switched off/);
   assert.equal(st.pending.size, 0);
-  // An inside reply is unaffected (confirmed in the chat).
   const i = await W.proposeWrite(deps, 'propose_mail_reply', { thread_id: 'th1', body: 'ZZTEST' });
   assert.equal(i.ok, true, i.message);
 });
@@ -507,7 +465,6 @@ test('engine #1709 strictAfter: always sent with afterMessageId and the explicit
   assert.equal(A.actionBodyAllowed('mail_reply', { text: 'Hi', afterMessageId: 'm1', to: 'a@theconts.com', strictAfter: true }), true);
   assert.equal(A.actionBodyAllowed('mail_reply', { text: 'Hi', afterMessageId: 'm1', strictAfter: false }), false, 'it can never be switched off');
   assert.equal(A.actionBodyAllowed('mail_reply', { text: 'Hi', afterMessageId: 'm1', strictAfter: 'true' }), false);
-  // Confirmed in the chat (inside) and approved in the ERP (outside, runMailReply): both send strictAfter: true.
   const { st, deps } = erp();
   const o = await W.proposeWrite(deps, 'propose_mail_reply', { thread_id: 'th1', body: 'ZZTEST' });
   await W.confirmWrite(deps, o.body.confirmationId);

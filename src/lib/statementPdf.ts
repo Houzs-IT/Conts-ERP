@@ -3,18 +3,8 @@ import type { Report, Unit } from '../pages/OwnerIncomeReportPage';
 import { o2Label } from './o2Label';
 import { INCOME_TERM, contractTerm, operatorTerm } from './statementTerms';
 
-/**
- * One owner statement as a real PDF file, drawn page for page like the Owner Income Report on screen
- * (src/pages/OwnerIncomeReportPage.tsx): the owner's all-units month and year to date when they have more than one
- * unit, then each unit's month and year to date (or the month pages only). Called once per unit by the Owners list's "Unit statements (.zip)" export.
- * Keep the two in step: a row added to the screen report has to be drawn here too.
- * No imports beyond pdf-lib and types, so `node --test src/lib/statementPdf.test.mjs` runs it as it is.
- */
-
 export interface StatementPdfOptions {
-  /** The company logo as PNG bytes; left out, the letterhead has no logo. */
   logo?: Uint8Array | null;
-  /** How a phone number prints (the screen report writes Malaysian numbers as dialled at home). */
   phone?: (raw: string | null) => string;
   pages?: StatementPages;
 }
@@ -28,27 +18,21 @@ const BLACK = rgb(0, 0, 0), HEAD_FILL = rgb(0xdc / 255, 0xe9 / 255, 0xf5 / 255),
 
 const MON = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 
-/** 4,998.81; a deduction in brackets (397.12); nothing as '-'. Same rules as the screen report. */
 const money = (sen: number | null, opts: { brackets?: boolean; dash?: boolean } = {}) => {
   if (sen === null || (sen === 0 && opts.dash !== false)) return '-';
   const v = (Math.abs(sen) / 100).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   return sen < 0 || opts.brackets ? `(${v})` : v;
 };
 const pct = (n: number) => `${Number(n.toFixed(2))}%`;
-/** 30-Nov-2026, as the Owner Income Report on screen prints it (finance, 10 Dec 2026: the zip looks like that report). */
 const MON_TITLE = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const dayMonYear = (iso: string) => `${iso.slice(8, 10)}-${MON_TITLE[Number(iso.slice(5, 7)) - 1]}-${iso.slice(0, 4)}`;
 
-// ponytail: the built-in Times font only has Western European letters, so a Chinese name prints as "?". Embed a
-// Unicode TTF through @pdf-lib/fontkit when an owner's name or the company address needs other scripts.
 export const safe = (s: string) => s.replace(/[\t\r\n]+/g, ' ').replace(/[^\x20-\x7E\xA0-\xFF–]/g, '?');
 
 interface Ctx { doc: PDFDocument; font: PDFFont; bold: PDFFont; logo: PDFImage | null; r: Report; phone: (raw: string | null) => string }
-/** One A4 sheet being drawn, `y` the top of the next thing, in points from the bottom. */
 interface Sheet { page: PDFPage; y: number }
 
 type Align = 'l' | 'c' | 'r';
-/** rule: a line across the cell above or below it (the owner's report rules the figures a total is taken from). */
 interface Cell { t: string; bold?: boolean; u?: boolean; align?: Align; indent?: boolean; rule?: 'top' | 'bottom' | 'both' }
 interface Row { cells: (string | Cell)[]; gap?: boolean }
 const row = (...cells: (string | Cell)[]): Row => ({ cells });
@@ -63,7 +47,6 @@ function text(s: Sheet, ctx: Ctx, str: string, x: number, baseline: number, o: {
   return w;
 }
 
-/** Words onto lines no wider than `max`; a single word longer than that stays whole. */
 function wrap(str: string, font: PDFFont, size: number, max: number): string[] {
   const out: string[] = [];
   for (const para of str.split('\n')) {
@@ -80,7 +63,6 @@ function wrap(str: string, font: PDFFont, size: number, max: number): string[] {
 const hline = (s: Sheet, y: number, x1 = LEFT, x2 = RIGHT, thickness = 1.1) => s.page.drawLine({ start: { x: x1, y }, end: { x: x2, y }, thickness, color: BLACK });
 const vline = (s: Sheet, x: number, y1: number, y2: number) => s.page.drawLine({ start: { x, y: y1 }, end: { x, y: y2 }, thickness: 1.1, color: BLACK });
 
-/** A new sheet with the letterhead (company left, logo right, a rule under) and the title. */
 function sheet(ctx: Ctx, title: string): Sheet {
   const s: Sheet = { page: ctx.doc.addPage([PAGE_W, PAGE_H]), y: PAGE_H - 11 * MM };
   const c = ctx.r.settings.company;
@@ -99,7 +81,6 @@ function sheet(ctx: Ctx, title: string): Sheet {
   hline(s, y, LEFT, RIGHT, 1.5);
   y -= 2.5 * MM;
   text(s, ctx, title, LEFT, y - 11, { size: 11, bold: true, align: 'c', width: WIDTH }); y -= 11 + 2 * MM;
-  // The screen shows "Draft" only in its toolbar, which never prints; a draft sent on paper must say so itself.
   if (ctx.r.state === 'provisional') {
     text(s, ctx, 'DRAFT: these figures are not final and can still change.', LEFT, y - 9, { size: 9, bold: true, align: 'c', width: WIDTH, color: DRAFT }); y -= 9 + 2 * MM;
   }
@@ -108,9 +89,7 @@ function sheet(ctx: Ctx, title: string): Sheet {
 }
 
 type Pair = [string, string] | null;
-/** 9.5pt at the screen's line height of 1.3. */
 const PARTY_LINE = 9.5 * 1.3;
-/** The owner's details left, the report's right, row for row; TEL and EMAIL stand a little apart, as printed. */
 function parties(s: Sheet, ctx: Ctx, left: [string, string][], right: Pair[]) {
   const size = 9.5, rightX = LEFT + WIDTH * 0.625;
   left.forEach(([k, v], i) => {
@@ -128,14 +107,10 @@ function parties(s: Sheet, ctx: Ctx, left: [string, string][], right: Pair[]) {
   s.y -= 3 * MM;
 }
 
-/** A bordered table: a shaded header, then rows. `grid` rules every row (the year tables); otherwise only the
- *  columns are ruled, as on the monthly page. Column widths are fractions of the page's text width. */
 function table(s: Sheet, ctx: Ctx, cols: { w: number; align: Align; fill?: ReturnType<typeof rgb> }[], head: string[], rows: Row[], grid: boolean) {
   const xs: number[] = [LEFT];
   for (const c of cols) xs.push(xs[xs.length - 1] + c.w * WIDTH);
   const top = s.y, size = 9, pad = 1.5 * MM;
-  // As the screen report's CSS (OwnerIncomeReportPage.tsx): 9pt at line height 1.3; a cell padded .8mm top and bottom,
-  // 1.4mm on the year tables; a gap row 2.6mm more above. 
   const lineH = size * 1.3, padY = grid ? 1.4 * MM : 0.8 * MM;
   const heads = head.map((h, i) => wrap(h, ctx.bold, size, xs[i + 1] - xs[i] - 2 * pad));
   const headH = Math.max(...heads.map(l => l.length)) * lineH + 2 * MM;
@@ -147,12 +122,9 @@ function table(s: Sheet, ctx: Ctx, cols: { w: number; align: Align; fill?: Retur
   hline(s, top - headH);
   let y = top - headH;
   const rowH = lineH + 2 * padY;
-  // The row rules are drawn after every row, so a shaded column (the tracker's Owner) never paints over half of one.
   const rules: number[] = [];
   for (const r of rows) {
     if (r.gap) y -= 2.6 * MM;
-    // A cell too long for its column (an O2 line's wording) wraps inside it, the row growing to fit, as the screen
-    // report wraps it; the other cells stay on the row's first line.
     const cells = r.cells.map((raw, i) => {
       const c: Cell = typeof raw === 'string' ? { t: raw } : raw;
       const x = xs[i] + pad + (c.indent ? 3 * MM : 0), w = xs[i + 1] - xs[i] - 2 * pad - (c.indent ? 3 * MM : 0);
@@ -185,7 +157,7 @@ function note(s: Sheet, ctx: Ctx, str: string) {
 
 function termsAndSignatures(s: Sheet, ctx: Ctx, items: string[]) {
   if (items.length) {
-    s.y -= 3 * MM; // with the table's 2mm after it: the screen's 5mm
+    s.y -= 3 * MM;
     const w = text(s, ctx, 'Term & Conditions:-', LEFT, s.y - 9, { bold: true });
     hline(s, s.y - 10.2, LEFT, LEFT + w, 0.6);
     s.y -= 9 + 1.5 * MM;
@@ -223,18 +195,15 @@ function monthPage(ctx: Ctx, u: Unit) {
     rows.push(gapRow(b('Net Income Before Deduct Management Fees'), '', '', '', money(u.net, { dash: false })));
     rows.push(row(b(operatorTerm(u.incomeKind, u.operatorPct ?? 0)), '', '', u.incomeKind === 'fee' ? '' : pct(u.operatorPct ?? 0), money(-u.operatorShare, { dash: false })));
     if (u.grr) {
-      // Package D, as finance's own statements print it: the guarantee earned so far against what the owner has had.
       rows.push(row(b('Owner Share – This Month'), '', '', '', { t: money(u.payoutBeforeAdjustments - u.topUp, { dash: false }), rule: 'top' }));
       rows.push(gapRow(b(`Cumulative GRR (${monthSpan(u.grr.fromMonth, r.period)})`), '', '', money(u.grr.cumulative, { dash: false }), ''));
       rows.push(row(b('Less: Owner Received To Date (incl. this month)'), '', '', { t: money(-u.grr.receivedToDate, { dash: false }), rule: 'bottom' }, ''));
       rows.push(row(b('GRR Top-up Due to Owner'), '', '', '', money(u.topUp)));
     } else if (u.topUp > 0) {
-      // Split + minimum topped up, as finance's report: the owner's share under a rule, then the operator's addition.
       rows.push(row('', '', '', '', { t: money(u.payoutBeforeAdjustments - u.topUp, { dash: false }), rule: 'top' }));
       rows.push(gapRow(b('Operator Addition Payout Due to GRR'), '', '', money(u.guarantee), money(u.topUp)));
     }
   }
-  // Payout Before O2 only when an O2 line follows it, as finance's reports print every kind (9 Dec 2026).
   const o2 = u.adjustments.length > 0;
   if (o2) {
     rows.push(row(b('Payout Before O2 Adjustment'), '', '', '', b(money(u.payoutBeforeAdjustments, { dash: false }), { rule: 'top' })));
@@ -265,14 +234,12 @@ function yearPage(ctx: Ctx, u: Unit) {
 }
 
 const monLabel = (m: string) => MON[Number(m.slice(5, 7)) - 1];
-/** 'Jun – Oct' (or 'Oct' alone): the months a cumulative figure covers. */
 const monthSpan = (from: string, to: string) => {
   const t = (m: string) => monLabel(m).charAt(0) + monLabel(m).slice(1).toLowerCase();
   return from === to ? t(to) : `${t(from)} – ${t(to)}`;
 };
 const OWNER_FILL = rgb(0xee / 255, 0xf3 / 255, 0xe8 / 255);
 
-/** Package D's third page: the contract year's Guaranteed Rent Subsidy Tracker, month by month (grrTracker.ts). */
 function trackerPage(ctx: Ctx, u: Unit) {
   const { r } = ctx, g = u.grr!;
   const yr = (m: string) => `${monLabel(m)} ${m.slice(0, 4)}`;
@@ -324,8 +291,6 @@ function ownerYearPage(ctx: Ctx) {
   termsAndSignatures(s, ctx, r.settings.yearTerms);
 }
 
-/** The statement as PDF bytes. A statement with no unit figures (paid before Property OS) has nothing to draw: check
- *  `r.units.length` first. */
 export async function statementPdf(r: Report, opts: StatementPdfOptions = {}): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
   doc.setTitle(safe(`Owner Income Report ${r.owner.name} ${r.period}`));
@@ -334,7 +299,6 @@ export async function statementPdf(r: Report, opts: StatementPdfOptions = {}): P
     doc, r,
     font: await doc.embedFont(StandardFonts.TimesRoman),
     bold: await doc.embedFont(StandardFonts.TimesRomanBold),
-    // A logo that is not a PNG leaves the letterhead without one rather than failing the statement.
     logo: opts.logo ? await doc.embedPng(opts.logo).catch(() => null) : null,
     phone: opts.phone ?? (raw => (raw ?? '').trim()),
   };

@@ -14,9 +14,6 @@ import type { Tone } from '../../lib/types';
 import { CentreModal, Labeled, Select } from './shared';
 import { Link } from 'react-router-dom';
 
-/** Agent to let (staff sheet UNIT, 17 Oct 2026): we find a long-term tenant for the owner. One record per search or
- *  tenancy; a rented unit is flagged 90 days before its agreement ends so it can be let again for next year. */
-
 export type LettingStatus = 'looking' | 'rented' | 'closed';
 export interface Letting {
   id: string; unitId: string; unitLabel: string; buildingId: string; building: string; ownerId: string; ownerName: string;
@@ -38,7 +35,6 @@ const draftOf = (l: Letting | null, unitId: string): Draft => ({
   startsOn: l?.startsOn ?? '', endsOn: l?.endsOn ?? '', monthlyRent: l?.monthlyRent ?? null, agentFee: l?.agentFee ?? null, notes: l?.notes ?? '',
 });
 
-/** Add or edit one record. With `units`, a unit is picked first (the Agent to let list); from a unit it is fixed. */
 export function LettingModal({ letting, unitId, units, onClose, onSaved }: {
   letting: Letting | null; unitId?: string; units?: { id: string; label: string; hint?: string }[]; onClose: () => void; onSaved: () => void;
 }) {
@@ -96,7 +92,6 @@ export function LettingModal({ letting, unitId, units, onClose, onSaved }: {
   );
 }
 
-/** The unit's Agent to let tab: its records, newest first, and Record / Edit. */
 export default function LettingTab({ unitId, canEdit, money }: { unitId: string; canEdit: boolean; money: boolean }) {
   const { data, loading, error, reload } = useApi<LettingsPayload>(`/lettings?unitId=${encodeURIComponent(unitId)}`);
   const [modal, setModal] = useState<null | { letting: Letting | null }>(null);

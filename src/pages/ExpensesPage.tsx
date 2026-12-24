@@ -38,10 +38,6 @@ const UtilityListing = lazy(() => import('./finance/UtilityListing'));
 const AddUtilityBill = lazy(() => import('../components/AddUtilityBill').then(m => ({ default: m.AddUtilityBill })));
 const UtilitiesModal = lazy(() => import('./owners/ExpenseEntry').then(m => ({ default: m.UtilitiesModal })));
 
-// Category is a closed list. The monthly-expense dialog only offers the recurring
-// operating categories (internet / electricity / water / cleaning / maintenance /
-// other, per BUTTONS.md §10); the richer set below also covers expenses that flow
-// in from maintenance completion and channel settlement, so their rows still label.
 type Category =
   | 'internet' | 'electricity' | 'water' | 'cleaning'
   | 'housekeeping' | 'maintenance' | 'utilities' | 'consumables'
@@ -62,7 +58,6 @@ const CAT_TONE: Record<Category, Tone> = {
 const catLabel = (c: string) => CAT_LABEL[c as Category] ?? c.replace(/_/g, ' ').replace(/^./, x => x.toUpperCase());
 const catTone = (c: string): Tone => CAT_TONE[c as Category] ?? 'neutral';
 
-// The dialog's category set — the monthly deductions an operator adds by hand.
 const ADD_CATEGORIES: Category[] = ['internet', 'electricity', 'water', 'cleaning', 'maintenance', 'other'];
 
 type ChargeTo = 'owner' | 'guest_deposit' | 'the_conts' | 'warranty';
@@ -75,13 +70,8 @@ interface Expense {
   description: string; amount: number; incurredOn: string; reference: string | null; chargeTo: ChargeTo;
   unitId?: string; locked?: boolean;
   receiptDocumentId?: string | null; taskId?: string | null; maintenanceId?: string | null;
-  /** The day the bill was paid (owner, 24 Nov 2026; migration 0369), or null when not paid yet. */
   paidAt?: string | null;
-  // When set, this row is a line item under another expense (its parent). The
-  // grouped view nests it under that rollup; the parent then carries no amount of
-  // its own — its children hold the money. See api.md.
   parentExpenseId?: string | null;
-  /** Grouped view only: line items under a rollup header. */
   childCount?: number; children?: Expense[];
 }
 interface Payload {
@@ -96,34 +86,24 @@ const PAGE_SIZE = 50;
 const SIZES = [25, 50, 100, 200];
 const SORTS = ['date', 'date_asc', 'amount', 'amount_asc', 'unit', 'unit_desc'] as const;
 type Sort = typeof SORTS[number];
-/** The table writes `sort=<column>:asc|desc`; the endpoint reads its own names. Old links carry those names directly. */
 const SORT_PARAM: Record<string, Sort> = {
   'date:desc': 'date', 'date:asc': 'date_asc', 'amount:desc': 'amount', 'amount:asc': 'amount_asc', 'unit:asc': 'unit', 'unit:desc': 'unit_desc',
 };
 
 const thisMonth = () => todayMyt().slice(0, 7);
 
-// Text inputs match the Select controls beside them (13px copy). Preflight is off in
-// this project, so borders carry border-solid.
 const fieldMono = 'block w-full box-border h-10 px-3 py-0 border border-solid border-line rounded-control outline-none bg-card text-ink font-mono text-copy font-normal';
 const labelClass = 'text-meta font-medium text-muted-ink';
 
-/** The query string for one request: the page's filters plus the per-request extras. */
 function qs(base: Record<string, string>, extra: Record<string, string | number>) {
   const p = new URLSearchParams();
   for (const [k, v] of Object.entries({ ...base, ...extra })) if (v !== '' && v !== undefined) p.set(k, String(v));
   return p.toString();
 }
 
-/** Accounts payable (owner, 11 Oct 2026: "expenses I treat as AP, done by finance"), `/finance/payables`; the old
- *  `/finance/expenses` redirects here. Two tabs: Bills, the expenses entered against units (the same rows unit
- *  costs and owner statements read, unchanged), and Contractor claims, what maintenance jobs owe their technician or
- *  contractor, paid or not. */
 type ApTab = 'bills' | 'claims';
 const BILL_KEYS = ['month', 'category', 'building', 'unit', 'owner', 'q', 'view', 'sort', 'page', 'size', 'paid'];
 
-/** `utilities`: opened as Finance > Utility bills, the listing of every unit's utility bills by month (chew, 28 Oct 2026);
- *  the month's entry screen opens from there. */
 export default function AccountsPayablePage({ utilities }: { utilities?: boolean } = {}) {
   const url = useUrlState();
   const tab: ApTab = url.get('tab') === 'claims' ? 'claims' : 'bills';
@@ -144,16 +124,12 @@ export default function AccountsPayablePage({ utilities }: { utilities?: boolean
 
 function ExpenseBills({ tabs }: { tabs: ReactNode }) {
   const toast = useToast();
-  // Utility bills: the month's bills by account number for every unit (the owner page's "Utility bills, all units"),
-  // or one bill with its receipt.
   const [bills, setBills] = useState<null | 'month' | 'one'>(null);
   const closeBills = () => setBills(null);
   const url = useUrlState();
   const filters = useFinanceFilters();
 
-  // Everything that changes what is listed lives in the URL, so a refresh, a
-  // shared link or the back button lands on the same view.
-  const month = url.get('month');                 // '' = the latest month with expenses (server picks)
+  const month = url.get('month');
   const cat = url.get('category');
   const building = url.get('building');
   const unit = url.get('unit');
@@ -166,7 +142,6 @@ function ExpenseBills({ tabs }: { tabs: ReactNode }) {
   const size = SIZES.includes(Number(url.get('size'))) ? Number(url.get('size')) : PAGE_SIZE;
 
   const base = { month, category: cat, building, unit, owner, q };
-  // The grouped view's first paint only needs the totals; each category loads its rows when opened.
   const path = view === 'list'
     ? `/finance/expenses?${qs(base, { view: 'list', sort, page, pageSize: size })}`
     : `/finance/expenses?${qs(base, { pageSize: 0 })}`;
@@ -205,7 +180,6 @@ function ExpenseBills({ tabs }: { tabs: ReactNode }) {
   const [reporting, setReporting] = useState(false);
   const [formFields, setFormFields] = useState<Record<string, string>>({});
 
-  // ?expense=<id> (from the top-bar search): open that expense over its month's list.
   const linked = url.get('expense');
   useEffect(() => {
     if (!linked) return;
@@ -226,9 +200,7 @@ function ExpenseBills({ tabs }: { tabs: ReactNode }) {
       }
       const res = await api.post<unknown>('/expenses', { ...input, receiptDocumentId });
       setCreating(false);
-      // Above the approval threshold it waits for a second person and is not on the list yet.
       if (isStaged(res)) { toast(stagedToast(res)); void refreshNavCounts(); return; }
-      // A cost dated in a month whose deductions are locked goes on the next open statement: the notice says where.
       const notice = (res as { notice?: string | null } | null)?.notice;
       toast(notice ? { tone: 'info', title: 'Expense added.', body: notice }
         : { tone: 'success', title: 'Expense added.', body: `${catLabel(input.category)} · ${moneyString(input.amount, 'exact')} on ${dateShort(input.incurredOn)}.` });
@@ -257,7 +229,6 @@ function ExpenseBills({ tabs }: { tabs: ReactNode }) {
       if (isStaged(res)) { setEditing(null); toast(stagedToast(res)); void refreshNavCounts(); return; }
       setEdits(e => ({ ...e, [id]: { ...e[id], ...delta } }));
       setEditing(null);
-      // A cost on a month whose deductions are locked: that month keeps it; the difference goes to the next open month.
       const notice = (res as { notice?: string | null } | null)?.notice;
       toast(notice ? { tone: 'info', title: 'Expense updated.', body: notice } : { tone: 'success', title: 'Expense updated.', body: 'The change lands on this period’s statement.' });
       refresh();
@@ -284,7 +255,6 @@ function ExpenseBills({ tabs }: { tabs: ReactNode }) {
     } catch (e) { notifyFailure(e); }
   }
 
-  /** Every expense under the current filters and sort, for the table's Export. */
   async function fetchAll(onProgress: (got: number, of: number) => void) {
     const scope = { ...base, month: month || data?.filtersApplied.month || '' };
     const r = await fetchAllPages<Expense>(async (pg, sz) => {
@@ -328,7 +298,6 @@ function ExpenseBills({ tabs }: { tabs: ReactNode }) {
   const rows = (data?.data ?? []).map(withEdits);
   const firstLoad = loading && !data;
   const cats = data?.byCategory ?? [];
-  // Pills read A to Z with Other last, so a category is always in the same place.
   const catPills = [...cats].sort((a, b) =>
     Number(a.category === 'other') - Number(b.category === 'other') || catLabel(a.category).localeCompare(catLabel(b.category)));
 
@@ -350,8 +319,6 @@ function ExpenseBills({ tabs }: { tabs: ReactNode }) {
 
       {error && view === 'grouped' && <StaleBanner message={`Showing the last figures we have. ${error}`} onRetry={refresh} />}
 
-      {/* One toolbar (redesign phase 2): search, unit and owner pickers, Filters (category with its count, building),
-          Grouped / List and the month. Category counts are for the month and the other filters, so a pick never lands on nothing. */}
       <ListToolbar
         search={{ value: q, onChange: v => setFilter({ q: v.trim() || null }), placeholder: 'Search expenses', label: 'Search expenses' }}
         leading={<>
@@ -370,10 +337,8 @@ function ExpenseBills({ tabs }: { tabs: ReactNode }) {
           ...(owner ? [{ key: 'owner', label: `Owner: ${ownerOptions.find(o => o.value === owner)?.label ?? owner}`, onRemove: () => setFilter({ owner: null, unit: null }) }] : []),
         ]}
         after={<>
-          {/* View toggle — grouped drill-down (default) or the flat list. */}
           <Segmented<'grouped' | 'list'> label="Expenses view" value={view} onChange={v => setFilter({ view: v === 'grouped' ? null : v })}
             options={[{ key: 'grouped', label: 'Grouped' }, { key: 'list', label: 'List' }]} />
-          {/* Month — stepper plus a menu of the months that have expenses. */}
           <div className="flex flex-[1_0_150px] sm:flex-none sm:w-[168px] items-center h-[34px] max-sm:h-10 rounded-control border border-solid border-line bg-card min-w-0">
             <button aria-label="Previous month" onClick={() => stepMonth(-1)} className="h-full w-8 shrink-0 grid place-items-center cursor-pointer bg-transparent border-none text-muted-ink hover:text-ink"><Icon name="ChevronLeft" size="sm" /></button>
             <label className="relative flex-1 min-w-0 h-full">
@@ -471,7 +436,6 @@ function TotalBar({ count, amount }: { count: number; amount: number }) {
   );
 }
 
-/** Phone row: what, where, when on the left; amount and category on the right. Tapping it opens the edit dialog. */
 function ExpenseCard({ e }: { e: Expense }) {
   return (
     <span className="flex gap-3 items-start text-ink">
@@ -487,10 +451,6 @@ function ExpenseCard({ e }: { e: Expense }) {
     </span>
   );
 }
-
-// ---- Grouped drill-down ----------------------------------------------------
-// L1 Total -> L2 category (server totals) -> L3 that category's expenses, loaded
-// a page at a time when the category is opened -> L4 line items under a rollup.
 
 function GroupedTree({ title, period, total, count, cats, base, sort, withEdits, onEdit, openInList }: {
   title: string; period: string; total: number; count: number;
@@ -568,10 +528,6 @@ function CategoryRows({ base, category, count, sort, open, toggle, withEdits, on
   );
 }
 
-// ---- One drill-down row ----------------------------------------------------
-// Total / category / expense share this row; the chevron, indent, colour dot and
-// Edit affordance switch on the kind. Leaf expenses carry the Edit button.
-
 function TreeRow({ depth, kind, label, sub, amount, tone, count, expanded, onToggle, locked, onEdit }: {
   depth: number; kind: 'total' | 'category' | 'expense'; label: string; sub?: string; amount: number; tone?: Tone; count?: number;
   expanded?: boolean; onToggle?: () => void; locked?: boolean; onEdit?: () => void;
@@ -619,8 +575,6 @@ function TreeRow({ depth, kind, label, sub, amount, tone, count, expanded, onTog
   );
 }
 
-// ---- Local modal shell -----------------------------------------------------
-
 function Modal(p: Parameters<typeof SharedModal>[0]) {
   return <SharedModal width={520} {...p} />;
 }
@@ -634,10 +588,7 @@ function LabeledField({ label, children }: { label: string; children: ReactNode 
   );
 }
 
-// ---- Add / edit expense ----------------------------------------------------
-
 function ExpenseModal({ mode, expense, filters, defaultBuilding, defaultUnit, locked, lockReason, fieldErrors = {}, onClose, onSubmit, onSave, onDelete }: {
-  /** Management only, on a bill that is not locked (owner, 24 Nov 2026). */
   onDelete?: () => Promise<void> | void;
   fieldErrors?: Record<string, string>;
   mode: 'create' | 'edit';
@@ -663,18 +614,13 @@ function ExpenseModal({ mode, expense, filters, defaultBuilding, defaultUnit, lo
   const [paidAt, setPaidAt] = useState(expense?.paidAt ?? '');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
-  // This dialog records bills the owner pays, so a utility bill or other deduction needs its receipt (src/lib/receipts.ts).
   const needsReceipt = mode === 'create' && receiptRequired(category, 'owner');
 
   const readOnly = mode === 'edit' && !!locked;
-  // A new deduction needs a reference so the statement line can be traced. Imported
-  // expenses arrived without one, so an edit does not insist on it.
   const needsRef = mode === 'create';
   const valid = !readOnly && (mode === 'edit' || unitId !== '') && !!sen && sen > 0 && incurredOn !== ''
     && (!needsRef || reference.trim() !== '') && description.trim() !== '' && (!needsReceipt || !!receipt);
 
-  // The dialog's category select must always be able to show the current value,
-  // even when it came in from a category outside the add-set.
   const catOptions = ADD_CATEGORIES.includes(category) ? ADD_CATEGORIES : [category, ...ADD_CATEGORIES];
   const unitChoices = (filters?.units ?? []).filter(u => !buildingId || u.buildingId === buildingId);
   const buildingOf = (id: string) => buildingName(filters?.buildings.find(b => b.id === id)?.name);
@@ -762,22 +708,17 @@ function ExpenseModal({ mode, expense, filters, defaultBuilding, defaultUnit, lo
   );
 }
 
-// ---- Generate report -------------------------------------------------------
-
 function ReportModal({ units, periods, defaultUnit, defaultPeriod, filterNote, onClose, onGenerate }: {
   units: SelectOption[]; periods: string[]; defaultUnit: string; defaultPeriod: string; filterNote: string;
   onClose: () => void; onGenerate: (unit: string, period: string) => Promise<void>;
 }) {
   const [unit, setUnit] = useState(defaultUnit);
   const [busy, setBusy] = useState(false);
-  // A month of a big portfolio takes a few seconds to build; without this the button looks dead.
   const generate = async () => { setBusy(true); try { await onGenerate(unit, period); } finally { setBusy(false); } };
   const [period, setPeriod] = useState(defaultPeriod);
   const picked = units.find(u => u.value === unit);
   const unitLabel = unit ? (picked ? `${picked.group ?? ''} ${picked.label}`.trim() : unit) : 'All units';
   const periodText = period ? monthLabel(period) : 'All months';
-  // Keep the active month in the list even when it has no expenses, so the
-  // select always shows what will be exported.
   const periodOptions = !period || periods.includes(period) ? periods : [period, ...periods];
 
   return (

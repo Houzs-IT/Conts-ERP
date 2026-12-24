@@ -11,8 +11,6 @@ const onOff = (enabled: boolean) => (enabled ? 'On' : 'Off');
 const TH = 'text-left text-meta font-semibold text-muted-ink py-2 pr-3';
 const TD = 'text-copy text-ink py-2 pr-3 align-top';
 
-/** "Change history": who turned which AI action switch on or off, newest first, 25 a page (the switch rows of the
- *  audit log, GET /api/ai-connector/admin/switch-history). `tick` reloads it after a change on the page. */
 export function SwitchHistory({ tick }: { tick: number }) {
   const [page, setPage] = useState(1);
   const [history, setHistory] = useState<HistoryPage | null>(null);

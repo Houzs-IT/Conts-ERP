@@ -15,10 +15,6 @@ import { useToast } from '../components/Toast';
 import { useSession } from '../lib/session';
 import { CloseButton } from '../components/CloseButton';
 
-/** Product Models — model master, ported from 2990's SCM (logic) and drawn in Conts.
- *  A model groups SKUs of one design. The deep variant/allowed-options editor is a
- *  later slice (Variants tier); this is the model master. */
-
 type Category = 'SOFA' | 'BEDFRAME' | 'ACCESSORY' | 'MATTRESS' | 'BEDLINES' | 'DINING' | 'DIFFUSER' | 'CARPET' | 'SERVICE';
 const CATEGORIES: Category[] = ['SOFA', 'BEDFRAME', 'ACCESSORY', 'MATTRESS', 'BEDLINES', 'DINING', 'DIFFUSER', 'CARPET', 'SERVICE'];
 const CAT_LABEL: Record<Category, string> = {
@@ -133,10 +129,6 @@ export default function ProductModelsPage() {
   );
 }
 
-/* ---------- primitives ---------- */
-
-
-/* ---------- New / Edit drawer ---------- */
 
 function ModelDrawer({ draft, isNew, onClose, onSave, onDelete }: { draft: Draft; isNew: boolean; onClose: () => void; onSave: (d: Draft, isNew: boolean) => void; onDelete?: () => void }) {
   const [f, setF] = useState<Draft>(draft);

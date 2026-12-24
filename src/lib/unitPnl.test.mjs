@@ -1,4 +1,3 @@
-// node --test src/lib/unitPnl.test.mjs (npm test). The unit P&L report's rules (plan docs/superpowers/plans/2026-10-28-unit-pnl.md).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { pnl, sumPnl, pctOfIncome, bracketMoney, spreadGuestPaid, checks, gaps, LINE_KEYS } from './unitPnl.ts';
@@ -46,7 +45,6 @@ test('a fixed-rent unit whose rent is above its profit: the company keeps a loss
   assert.equal(p.owner, 800_000); assert.equal(p.company, -150_000);
 });
 test('a managed unit let by the month: the owner has their part of the rent, the company the operator share, no gaps for nights', () => {
-  // Rent 4,000.00 at 5%, internet 90.00, 3,710.00 to the owner; then a rent the owner collects, 300.00 of it ours.
   const let_ = { contract: 'MANAGE', nights: 0, days: 0, cleaning: 0, electricity: 0, water: 0, internet: 0, other: 0 };
   const ours = row({ ...let_, guestPaid: 400_000, gross: 400_000, internet: 9_000, ltGrr: 371_000 });
   const theirs = row({ ...let_, unitId: 'u2', guestPaid: 30_000, gross: 30_000, ltGrr: 0 });
