@@ -21,6 +21,7 @@
  * Pure over ChangeDeps (the real I/O is in mcpActionTools.ts changeDeps), so it is unit-tested with stand-ins
  * (src/lib/mcpCatalog.test.mjs).
  */
+import { MONEY_NOTE, fieldWithRm, moneyFields, moneyRefusal, withRm } from './mcpMoney';
 import { serverFault } from './mcpRedact';
 import type { RemovalRule } from './mcpOpenActions';
 import { removalCard, removalGoneRefusal, removalRefusal, removalSetCard, removalSummaryLines, type RemovalCard } from './mcpRemoval';
@@ -189,18 +190,19 @@ export function changeSummary(e: CatalogEntry, x: { path: string; body: unknown;
   if (card) {
     lines.push(...removalSummaryLines(card, x.label));
     // A whole-set replace also says what the list it sends holds, so the two sides are both on the card.
-    if (e.removal?.set && Array.isArray(x.body)) lines.push(`The list that would be sent holds ${x.body.length} row${x.body.length === 1 ? '' : 's'}: ${show(x.body)}`);
+    if (e.removal?.set && Array.isArray(x.body)) lines.push(`The list that would be sent holds ${x.body.length} row${x.body.length === 1 ? '' : 's'}: ${show(withRm(e.id, x.body))}`);
   }
   else if (e.method === 'DELETE') {
     lines.push(`${x.label}: will be deleted`);
     for (const [k, v] of Object.entries(x.before ? scalarsOf(x.before) : {})) lines.push(`${k}: ${show(v)} -> (deleted)`);
   }
-  else if (Array.isArray(x.body)) lines.push(`New list (${x.body.length} item${x.body.length === 1 ? '' : 's'}): ${show(x.body)}`);
+  else if (Array.isArray(x.body)) lines.push(`New list (${x.body.length} item${x.body.length === 1 ? '' : 's'}): ${show(withRm(e.id, x.body))}`);
   else {
     const changes = isObj(x.body) ? x.body : {};
     if (!Object.keys(changes).length) lines.push('No fields: the action itself.');
     for (const [k, v] of Object.entries(changes)) {
-      lines.push(x.before ? `${k}: ${show(fieldOf(x.before, k))} -> ${show(v)}` : `${k}: none -> ${show(v)}`);
+      const to = show(fieldWithRm(e.id, k, v));
+      lines.push(x.before ? `${k}: ${show(fieldWithRm(e.id, k, fieldOf(x.before, k)))} -> ${to}` : `${k}: none -> ${to}`);
     }
   }
   if (e.secret) {
@@ -229,8 +231,9 @@ export async function listWriteActions(d: ChangeDeps, args: Obj): Promise<Change
       switchedOn: { main: sw.main, highRisk: sw.high }, modules,
       actions: entries.map(e => ({
         id: e.id, module: e.module, tier: e.tier, summary: e.summary, method: e.method, path: e.path,
-        fields: e.body, ...(e.query ? { query: e.query } : {}), ...(e.highWhen ? { highRiskWhen: e.highWhen } : {}),
+        fields: e.body, ...(moneyFields(e).length ? { moneyInSen: moneyFields(e) } : {}), ...(e.query ? { query: e.query } : {}), ...(e.highWhen ? { highRiskWhen: e.highWhen } : {}),
       })),
+      money: MONEY_NOTE,
       how: 'propose_change {action_id, target: {<each :name in the path>}, changes: {<fields>}} returns a summary and a confirmationId; nothing is changed until confirm_action. Your own ERP permissions apply.',
     },
   };
@@ -283,6 +286,8 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
   if (e.method === 'PATCH' && isObj(changes) && !Object.keys(changes).length) return no(400, target0, 'Name at least one field to change.');
   const big = valueRefusal(changes);
   if (big) return no(400, target0, `Not proposed: ${big}`);
+  const sen = moneyRefusal(e.id, changes);
+  if (sen) return no(400, target0, `Not proposed: ${sen}`);
 
   const params = targetParams(e, args.target);
   if (!params) return no(400, target0, `Give target as {${paramNames(e.path).join(', ')}}.`);
@@ -717,7 +722,7 @@ export const CHANGE_TOOLS = [
   },
   {
     name: 'propose_change', title: 'Propose any ERP change (needs confirmation)',
-    description: `Prepare one change from list_write_actions: action_id, target (the record: {id} or each :name in the action's path), changes (its fields), query (only where the action lists query keys). ${CONFIRM_DESC}`,
+    description: `Prepare one change from list_write_actions: action_id, target (the record: {id} or each :name in the action's path), changes (its fields; money is whole sen, RM 120 = 12000), query (only where the action lists query keys). ${CONFIRM_DESC}`,
     inputSchema: {
       type: 'object',
       properties: {
