@@ -3,7 +3,7 @@
    information"; migrations 0112, 0115). Three sections, the same fields, order,
    labels and required marks everywhere it is used:
 
-     Order information  Project, Start date, End date, Building, Unit, Property type *, Layout *, Built-up sq ft *
+     Order information  Project, Start date, End date, Building, Unit *, Property type *, Layout *, Built-up sq ft
      Customer           Customer name *, Phone *, Email, Salesperson
      Delivery address   Address line 1 *, Address line 2, State, City, Postcode (the last four required on a new record), Country, Sales location
 
@@ -386,8 +386,8 @@ export function CustomerBlock({
           <input id={id("building")} className={input} value={value.building} disabled={off("building")} placeholder="e.g. Skyline Residence"
             onChange={(e) => set({ building: e.target.value })} />
         </Cell>
-        <Cell label="Unit" htmlFor={id("unit")}>
-          <input id={id("unit")} className={input} value={value.unitNo} disabled={off("unitNo")} placeholder="A-12-3"
+        <Cell label="Unit" required={!hideProperty && isAddressRequired} missing={miss("Unit")} htmlFor={id("unit")}>
+          <input id={id("unit")} className={cn(input, miss("Unit") && ring)} value={value.unitNo} disabled={off("unitNo")} placeholder="A-12-3"
             onChange={(e) => set({ unitNo: e.target.value })} />
         </Cell>
         {!hideProperty && (
@@ -429,7 +429,7 @@ export function CustomerBlock({
                 </div>
               )}
             </Cell>
-            <Cell label="Built-up sq ft" required missing={miss("Built-up sq ft")} htmlFor={id("sqft")}>
+            <Cell label="Built-up sq ft" missing={miss("Built-up sq ft")} htmlFor={id("sqft")}>
               <input id={id("sqft")} inputMode="decimal" className={cn(input, miss("Built-up sq ft") && ring)} value={value.builtUpSqft}
                 disabled={off("builtUpSqft")} placeholder="e.g. 1,100" onChange={(e) => set({ builtUpSqft: e.target.value.replace(/[^\d.,]/g, "") })} />
             </Cell>

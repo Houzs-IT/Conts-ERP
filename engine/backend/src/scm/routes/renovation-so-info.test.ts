@@ -21,7 +21,7 @@ describe('the renovation block of a sales order', () => {
   test('the server refuses what the owner made required, and invalid numbers first', () => {
     const block = readRenovationBlock({ propertyType: 'Condo', layoutLabel: 'Odd', bedrooms: '2.5', bathrooms: '1' });
     const problems = renovationSoProblems(block, { customerName: 'Tan', phone: '012', address1: '' });
-    expect(problems.map((x) => x.field)).toEqual(['Bedrooms', 'Address line 1', 'Built-up sq ft']);
+    expect(problems.map((x) => x.field)).toEqual(['Bedrooms', 'Address line 1', 'Unit']);
   });
 });
 
@@ -70,7 +70,7 @@ describe('click sweep F9: rooms on a renovation contract', () => {
 
 describe('address lines on a renovation SO', () => {
   const head = { customerName: 'Tan', phone: '012', address1: 'A-1' };
-  const block = readRenovationBlock({ propertyType: 'Condo', layoutLabel: 'Studio', bedrooms: 1, bathrooms: 1, builtUpSqft: 500 });
+  const block = readRenovationBlock({ unitNo: 'A-1', propertyType: 'Condo', layoutLabel: 'Studio', bedrooms: 1, bathrooms: 1, builtUpSqft: 500 });
 
   test('an existing order with blank address lines still saves', () => {
     expect(renovationSoProblems(block, { ...head, isNew: false })).toEqual([]);

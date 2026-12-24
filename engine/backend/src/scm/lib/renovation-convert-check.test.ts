@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addressProblem, convertChecklist, convertProblems, customerProblem, type ConvertFacts } from './renovation-convert-check';
+import { addressProblem, convertChecklist, convertProblems, customerProblem, unitProblem, type ConvertFacts } from './renovation-convert-check';
 import type { RenoDb } from './renovation-db';
 
 const dbWith = ({ hasControl = true, hasAdvance = true } = {}): RenoDb => ({
@@ -32,6 +32,11 @@ describe('what a quotation needs before it converts', () => {
     expect(customerProblem('', '')?.message).toBe('Add the customer name and phone.');
     expect(customerProblem('Ada', '')?.message).toBe('Add the customer phone.');
     expect(customerProblem('', '+60123456789')?.message).toBe('Add the customer name.');
+  });
+
+  it('needs a unit', () => {
+    expect(unitProblem('B-8-2')).toBeNull();
+    expect(unitProblem(' ')?.message).toBe('Add the unit.');
   });
 
   it('names only the delivery address parts that are missing', () => {

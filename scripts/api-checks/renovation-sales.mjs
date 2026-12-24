@@ -291,7 +291,16 @@ bv = await M.billingView(db, conv.docNo, 1);
 check('next instalment catches up: 60% x 5,187 - 3,090 = 22.20', bv.instalments[1].amountSen === Math.round(RM(5187) * 0.6) - RM(3090), `${bv.instalments[1].amountSen}`);
 await refusal('a quotation with no delivery address cannot convert', 'delivery_address_missing', async () => {
   const sections = N([{ heading: 'X', lines: [{ kind: 'ITEM', itemCode: 'RN-SERVICE', unitPriceSen: 100 }] }]);
-  const created = await tx((conn) => M.createQuotation(conn, actor, { projectId: proj3.id, sections, header: { customerName: 'NO ADDRESS', customerPhone: '+60123456789' } }));
+  const created = await tx((conn) => M.createQuotation(conn, actor, { projectId: proj3.id, sections, header: { customerName: 'NO ADDRESS', customerPhone: '+60123456789', unitNo: 'B31-09' } }));
+  const saved = await M.getQuotation(db, created.id, 1);
+  const sent = await tx((conn) => M.setQuotationStatus(conn, actor, created.id, 'SENT', saved.quotation.version));
+  const accepted = await tx((conn) => M.setQuotationStatus(conn, actor, created.id, 'ACCEPTED', sent.version));
+  await tx((conn) => M.convertQuotationToSo(conn, actor, created.id, { version: accepted.version }));
+});
+await refusal('a quotation with no unit cannot convert', 'unit_missing', async () => {
+  const sections = N([{ heading: 'X', lines: [{ kind: 'ITEM', itemCode: 'RN-SERVICE', unitPriceSen: 100 }] }]);
+  const header = { customerName: 'NO UNIT', customerPhone: '+60123456789', siteAddress: 'B31-09 AVA\nJalan Ampang', state: 'Selangor', city: 'Ampang', postcode: '68000' };
+  const created = await tx((conn) => M.createQuotation(conn, actor, { projectId: proj3.id, sections, header }));
   const saved = await M.getQuotation(db, created.id, 1);
   const sent = await tx((conn) => M.setQuotationStatus(conn, actor, created.id, 'SENT', saved.quotation.version));
   const accepted = await tx((conn) => M.setQuotationStatus(conn, actor, created.id, 'ACCEPTED', sent.version));
@@ -302,7 +311,7 @@ await refusal('a quotation with no delivery address cannot convert', 'delivery_a
 const plan = [{ seq: 1, label: '1ST', pctBp: 1500 }, { seq: 2, label: '2ND', pctBp: 5000 }, { seq: 3, label: '3RD', pctBp: 3000 }, { seq: 4, label: '4TH', pctBp: 500 }];
 const inst = (rows) => { const r = M.normaliseInstalments(rows); if (!r.ok) throw new Error(r.problems.join('; ')); return r.value; };
 async function contractOf(projectId, lines) {
-  const quotation = { projectId, sections: N([{ heading: 'WORKS', lines }]), instalments: inst(plan), header: { customerName: 'VECTOR', customerPhone: '+60123456789', siteAddress: 'B31-09 AVA\nJalan Ampang', state: 'Selangor', city: 'Ampang', postcode: '68000' } };
+  const quotation = { projectId, sections: N([{ heading: 'WORKS', lines }]), instalments: inst(plan), header: { customerName: 'VECTOR', customerPhone: '+60123456789', unitNo: 'B31-09', siteAddress: 'B31-09 AVA\nJalan Ampang', state: 'Selangor', city: 'Ampang', postcode: '68000' } };
   const created = await tx((conn) => M.createQuotation(conn, actor, quotation));
   const saved = await M.getQuotation(db, created.id, 1);
   const sent = await tx((conn) => M.setQuotationStatus(conn, actor, created.id, 'SENT', saved.quotation.version));
