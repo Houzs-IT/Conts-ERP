@@ -1265,3 +1265,33 @@ test('no delete: the way back is a known list, not "starts with un"; action word
   }
   for (const b of [{ statusCode: 'active' }, { roomType: 'twin' }, { kind: 'arrival' }, { note: 'archival copy' }]) assert.equal(C.isDeleteAction(b), false, JSON.stringify(b));
 });
+
+test('the tool description tells the truth about removals: the number it states is the catalogue\'s own (24 Dec 2026)', async () => {
+  // The description said "Nothing is ever deleted, removed, hidden or archived through the AI Connector" while the
+  // catalogue offered removals, among them owners_delete, properties_delete, reservations_payments_delete and
+  // access_credentials_delete. That sentence sits where an AI trusts it most: one that had read it would not have
+  // warned the person that approving owners_delete destroys an owner record. The count is now read off CATALOG, and
+  // this test fails if a hand-written number, or the old sentence, ever comes back.
+  const removals = C.CATALOG.filter(e => e.tier !== 'excluded' && e.method === 'DELETE');
+  assert.ok(removals.length > 0, 'the catalogue does offer removals');
+
+  const listed = X.CHANGE_TOOLS.find(t => t.name === 'list_write_actions');
+  const d = listed.description;
+  assert.doesNotMatch(d, /Nothing is ever deleted/i, 'the false sentence is gone');
+  assert.match(d, new RegExp(`\\b${removals.length}\\b`), 'it states how many removals are offered');
+  assert.equal(X.REMOVAL_ACTION_COUNT, removals.length, 'the number in the description is the catalogue\'s own');
+  assert.match(d, /high-risk/i, 'it says every one of them is high-risk');
+  assert.match(d, /read and shown on the approval card before/i, 'it says the row is read and shown first');
+
+  // The same claim in the connector's own instructions, the text an AI reads before any tool.
+  const src = fs.readFileSync(new URL('../../functions/_lib/mcpServer.ts', import.meta.url), 'utf8');
+  assert.doesNotMatch(src, /NOTHING IS EVER DELETED/i, 'the instructions no longer claim nothing is ever deleted');
+  assert.match(src, /\$\{REMOVAL_DESC\}/, 'the instructions state the live count instead');
+
+  // Every removal it promises to show really does carry a card and a page to read it from.
+  for (const e of removals) {
+    assert.equal(e.tier, 'high', `${e.id} is high-risk`);
+    assert.ok(e.removal, `${e.id} carries a removal card`);
+    assert.ok(e.read, `${e.id} reads the row before`);
+  }
+});

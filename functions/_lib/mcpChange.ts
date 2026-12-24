@@ -701,12 +701,22 @@ export function namedToChange(w: NamedWrapper, args: Obj): Obj {
 /* ---------- tool definitions ---------- */
 
 const PROPOSE = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
+
+/**
+ * How many of the proposable actions take a record away, counted from the catalog itself and never written by hand
+ * (24 Dec 2026: this tool's own description said "Nothing is ever deleted, removed, hidden or archived through the AI
+ * Connector" while the catalog offered 38 removals, so an AI reading it would not have warned the person that
+ * approving owners_delete destroys an owner. The sentence is the one place an AI trusts most, so the number it states
+ * is read off CATALOG on every load; src/lib/mcpCatalog.test.mjs fails if the two ever part company).
+ */
+export const REMOVAL_ACTION_COUNT = CATALOG.filter(e => e.tier !== 'excluded' && e.method === 'DELETE').length;
+export const REMOVAL_DESC = `${REMOVAL_ACTION_COUNT} of them take a record away (every one high-risk, and the row's own field values are read and shown on the approval card before anything happens); nothing else is ever deleted, removed, hidden or archived through the AI Connector.`;
 const CONFIRM_DESC = 'Returns a summary (each field before -> after) and a confirmationId; changes NOTHING until the person says yes and you call confirm_action. Your own ERP permissions and company apply. Only when management switched it on.';
 
 export const CHANGE_TOOLS = [
   {
     name: 'list_write_actions', title: 'List the ERP actions an AI app may propose',
-    description: 'Every write in the ERP the AI Connector can propose (one action per screen action), with its tier (high = cancel, void, money, access, sending outside: a typed second confirmation). Nothing is ever deleted, removed, hidden or archived through the AI Connector, its fields, and which modules management switched on. Optional module filter.',
+    description: `Every write in the ERP the AI Connector can propose (one action per screen action), with its tier (high = cancel, void, money, access, sending outside: a typed second confirmation), its fields, and which modules management switched on. ${REMOVAL_DESC} Optional module filter.`,
     inputSchema: { type: 'object', properties: { module: { type: 'string', enum: WRITE_MODULES } }, additionalProperties: false },
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
