@@ -372,7 +372,7 @@ renovationCatalogSettings.patch('/uoms/:code', async (c) => {
   const b = await body(c);
   if (!b) return refuse(c, 400, 'invalid_json', 'The request body is not valid JSON.');
   const code = String(c.req.param('code') ?? '').toUpperCase();
-  if (b.code !== undefined || b.measure !== undefined || b.printLabel !== undefined) {
+  if (b.code !== undefined || b.measure !== undefined) {
     return refuse(c, 400, 'fixed_field', 'The short code and whether a unit is a measurement cannot change. Add a new unit instead.');
   }
   const sb = c.get('supabase');
@@ -388,6 +388,13 @@ renovationCatalogSettings.patch('/uoms/:code', async (c) => {
     const lower = label.toLowerCase();
     if (all.some((u) => u.code !== code && u.label.toLowerCase() === lower)) return refuse(c, 409, 'label_taken', `"${label}" already exists.`);
     patch.label = label;
+  }
+  /* What prints beside the qty on quotations and orders (owner, 24 Dec 2026: the wording is edited here, not on each
+     order). The code itself stays, so saved lines keep their unit. */
+  if (b.printLabel !== undefined) {
+    const printLabel = typeof b.printLabel === 'string' ? b.printLabel.trim().replace(/\s+/g, ' ') : '';
+    if (!printLabel || printLabel.length > 12) return refuse(c, 400, 'invalid_print_label', 'Type the printed word, up to 12 characters.');
+    patch.print_label = printLabel;
   }
   if (b.sortOrder !== undefined) {
     const n = Number(b.sortOrder);

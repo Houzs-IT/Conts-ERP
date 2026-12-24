@@ -55,9 +55,9 @@ const pagesOf = (drawn: Array<{ text: string; page: number }>, text: string) =>
   [...new Set(drawn.filter((entry) => entry.text.includes(text)).map((entry) => entry.page))];
 
 describe('sales order PDF: promotions', () => {
-  test.each([2, 30, 60])('%i lines: promotions, signature and terms share the last page', async (lineCount) => {
+  test.each([2, 30, 60])('%i lines: promotions, the no-signature note and terms share the last page', async (lineCount) => {
     const { drawn, pageCount } = await printed(lineCount, { quotation: true, promoLines: TWO_PROMOTIONS });
-    for (const text of ['PROMOTIONS', 'Show room discount', 'Free upgrade', 'Customer Signature', 'Terms & Conditions']) {
+    for (const text of ['PROMOTIONS', 'Show room discount', 'Free upgrade', 'computer-generated document', 'Terms & Conditions']) {
       expect(pagesOf(drawn, text)).toEqual([pageCount]);
     }
   });
@@ -67,7 +67,7 @@ describe('sales order PDF: promotions', () => {
     const { drawn, pageCount } = await printed(2, { quotation: true, promoLines });
     for (let index = 1; index <= promoLines.length; index += 1) expect(pagesOf(drawn, `Offer ${index}:`)).toHaveLength(1);
     expect(drawn.every((entry) => entry.topMm <= FOOTER_TOP_MM)).toBe(true);
-    expect(pagesOf(drawn, 'Customer Signature')).toEqual([pageCount]);
+    expect(pagesOf(drawn, 'computer-generated document')).toEqual([pageCount]);
     expect(pagesOf(drawn, 'Offer 20:')).toEqual([pageCount]);
   });
 
