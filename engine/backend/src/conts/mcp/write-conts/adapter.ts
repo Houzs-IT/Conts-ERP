@@ -8,9 +8,10 @@ import { hasPermission } from "../../../services/permissions";
 import { meetsLevel, type AccessLevel } from "../../../services/pageAccess";
 import { isSalesUser } from "../../../services/pmsAccess";
 import { writeAudit } from "../../../services/audit";
-import { LINK_KEY, redactSecrets, SIGNIN_LINK } from "../access";
+import { LINK_KEY, PERSONAL_ID_KEY, redactSecrets, SIGNIN_LINK } from "../access";
 import type { Gate, InvokeResult, ReadResult, WriteAdapter, WriteDb, WritePerson } from "../write/types";
 import { NORMAL_BODY_LIMITS } from "./normal-allow";
+import { CONTS_BODY_DROP } from "./rules";
 import { WRITE_CATALOG } from "./catalog.generated";
 import { WRITE_MODULES } from "./modules";
 import { CONTS_WRAPPERS } from "./wrappers";
@@ -58,7 +59,7 @@ export function contsPersonMay(user: AuthUser, gates: readonly Gate[]): boolean 
 export interface ContsAdapterDeps {
   env: Env;
   /** One GET as the person (../routes.ts readAs: credential and money keys already stripped). */
-  read: (path: string) => Promise<ReadResult>;
+  read: (path: string, query?: Readonly<Record<string, string>>) => Promise<ReadResult>;
   /** The one write, in-process, as the person, with the permit header. */
   write: (method: string, path: string, body: string | null, permitId: string) => Promise<Response>;
 }
@@ -98,6 +99,17 @@ function carriesSecret(v: unknown, depth = 0): boolean {
  *  status and id only, whatever its keys are called (independent review of 8cbe2dde, blocker 1). */
 export const LINK_ROUTE = /(-link|\/share-link|\/portal-token|\/invite)(\/|$)/;
 
+/** The first personal ID or bank number key anywhere in a body (nested objects and arrays included). */
+export function personalIdKeyIn(v: unknown, depth = 0): string | null {
+  if (depth > 20 || v === null || typeof v !== "object") return null;
+  for (const [k, x] of Array.isArray(v) ? v.map((y, i) => [String(i), y] as const) : Object.entries(v as Record<string, unknown>)) {
+    if (!Array.isArray(v) && PERSONAL_ID_KEY.test(k)) return k;
+    const inner = personalIdKeyIn(x, depth + 1);
+    if (inner) return inner;
+  }
+  return null;
+}
+
 export function writeReplyForModel(status: number, value: unknown, path = ""): unknown {
   if (LINK_ROUTE.test(path) || carriesSecret(value)) {
     const o = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
@@ -120,10 +132,17 @@ export function contsWriteAdapter(d: ContsAdapterDeps): WriteAdapter<ContsPerson
       return new Set(keys.filter((k) => on.has(k)));
     },
     personMay: (p, gates) => contsPersonMay(p.user, gates),
-    readAs: (_p, path) => d.read(path),
+    readAs: (_p, path, query) => d.read(path, query),
     async invoke(_p, call): Promise<InvokeResult> {
       const res = await d.write(call.method, call.path, call.body, call.permitId);
       return { status: res.status, value: writeReplyForModel(res.status, await bodyOf(res), call.path) };
+    },
+    bodyRefusal: (e, body) => {
+      const id = personalIdKeyIn(body);
+      if (id) return `"${id}" is a personal ID or bank number: the AI connector never sends one. Make this change in Dream Crafter ERP directly.`;
+      const drop = CONTS_BODY_DROP[`${e.method} ${e.path}`] as readonly string[] | undefined;
+      const hit = drop?.find((k) => body !== null && k in body);
+      return hit ? `"${hit}" decides who holds access or money, so it is never set through the AI connector. Leave it out, or make this change in Dream Crafter ERP directly.` : null;
     },
     normalBodyRefusal: (e, body) => {
       const limit = NORMAL_BODY_LIMITS[`${e.method} ${e.path}`] as ((b: Readonly<Record<string, unknown>>) => string | null) | undefined;
