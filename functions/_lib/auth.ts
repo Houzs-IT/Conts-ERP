@@ -142,6 +142,31 @@ export async function revokeSessions(env: Env, userId: string, keep?: string): P
   return stamp || table;
 }
 
+const RESET_LINKS_PER_WINDOW = 3;
+const RESET_LINK_WINDOW_MS = 15 * 60_000;
+
+export async function hasReachedResetLinkLimit(env: Env, userId: string): Promise<boolean> {
+  const recent = await one<{ n: number }>(env,
+    'SELECT COUNT(*) AS n FROM password_reset_tokens WHERE user_id = ? AND created_at > ?', userId, new Date(Date.now() - RESET_LINK_WINDOW_MS).toISOString());
+  return Number(recent?.n ?? 0) >= RESET_LINKS_PER_WINDOW;
+}
+
+async function resetMailText(env: Env, userId: string, link: string): Promise<{ subject: string; body: string }> {
+  const account = await hasColumn(env, 'users', 'employee_id')
+    ? await one<{ full_name: string; employee_id: string | null }>(env, 'SELECT full_name, employee_id FROM users WHERE id = ?', userId)
+    : null;
+  if (account?.employee_id) {
+    return {
+      subject: 'Choose a new PIN for The Conts app',
+      body: `Hi ${account.full_name},\n\nYou asked for a new PIN for employee ID ${account.employee_id}.\n\nChoose a new PIN:\n${link}\n\nThe link works once and expires in 60 minutes. If you did not ask for this, ignore this email. Your PIN has not changed.`,
+    };
+  }
+  return {
+    subject: 'Reset your Conts ERP password',
+    body: `Use this link to choose a new password:\n\n${link}\n\nThe link expires in 60 minutes. If you did not ask for this, you can ignore this email.`,
+  };
+}
+
 /** Emails a one-hour, single-use reset link. Only the token's hash is stored; the token itself leaves the server
  *  only inside the email body. Shared by Forgot password and management's "Send password reset" on Users. */
 export async function sendPasswordReset(env: Env, origin: string, user: { id: string; email: string }) {
@@ -155,8 +180,7 @@ export async function sendPasswordReset(env: Env, origin: string, user: { id: st
     template: 'account.password_reset',
     recipient: user.email,
     channel: 'email',
-    subject: 'Reset your Conts ERP password',
-    body: `Use this link to choose a new password:\n\n${origin}/reset-password?token=${token}\n\nThe link expires in 60 minutes. If you did not ask for this, you can ignore this email.`,
+    ...await resetMailText(env, user.id, `${origin}/reset-password?token=${token}`),
     // Keyed by the token, not the user: notify()'s dedup collapses same-hour
     // calls sharing a template+entity, and a fresh "resend" makes a genuinely
     // new token each time — keying on user.id would silently drop every resend

@@ -237,12 +237,14 @@ export async function checkClaimLinks(sb: Db, companyId: number, raw: unknown, l
   const recIds = [...new Set(links.map(l => l.staffReceiptId).filter((x): x is string => !!x))];
   const problems: string[] = [];
   if (reqIds.length) {
-    const { data } = await sb.from('payment_requests').select('id, request_no, status').eq('company_id', companyId).in('id', reqIds);
-    const rows = (data ?? []) as Array<{ id: string; request_no: string; status: string }>;
+    const { data } = await sb.from('payment_requests').select('id, request_no, status, source_key').eq('company_id', companyId).in('id', reqIds);
+    const rows = (data ?? []) as Array<{ id: string; request_no: string; status: string; source_key: string | null }>;
     if (rows.length !== reqIds.length) problems.push('A request was not found.');
     const pays = await requestPayments(sb, reqIds);
     for (const r of rows) {
       if (!OPEN.has(r.status)) { problems.push(`${r.request_no} is not waiting for payment.`); continue; }
+      /* An ordinary voucher would pay the request and leave the float empty (finance, 24 Dec 2026: PRQ-2612-553). */
+      if (topUpFloatOf(r.source_key)) { problems.push(`${r.request_no} tops a petty cash float up: use its own Make voucher button on Payment requests, or Top up on Petty cash.`); continue; }
       const bill = await liveBillOf(sb, r.id);
       if (bill) { problems.push(`${r.request_no} is paid through AP invoice ${bill.invoiceNumber}.`); continue; }
       const drafting = (pays.vouchers.get(r.id) ?? []).find(v => v.status === 'DRAFT');

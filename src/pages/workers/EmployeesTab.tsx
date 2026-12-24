@@ -15,6 +15,7 @@ import { MoneyInput, NumberInput, DateField, PhoneInput, phoneProblem } from '..
 import { useToast } from '../../components/Toast';
 import { useConfirm } from '../../components/ConfirmDialog';
 import { AccessModal, type AccessTarget } from './AccessModal';
+import { accessTargetOf, departmentNamesOf, departmentsOf, RENOVATION_ACCESS_API, ROSTER, type Dept } from './employeeAccess';
 import { useApi } from '../../lib/useApi';
 import { api, ApiFailure, notifyFailure } from '../../lib/api';
 import { mayRun, mayWork } from '../../lib/areaAccess';
@@ -41,15 +42,6 @@ const STATUTORY: { key: 'epfEnabled' | 'socsoEnabled' | 'eisEnabled' | 'pcbEnabl
   { key: 'pcbEnabled', label: 'PCB', hint: 'Monthly tax deduction' },
 ];
 
-/** The departments they work in now; a person switched off everywhere still shows the ones they were on. */
-const departmentNamesOf = ({ cleanerId, technicianId, renovatorId, cleanerActive, technicianActive }: Pick<Employee, 'cleanerId' | 'technicianId' | 'renovatorId' | 'cleanerActive' | 'technicianActive'>): string[] => {
-  if (renovatorId) return [RENOVATION_LABEL];
-  const working = [cleanerActive && 'Cleaning', technicianActive && 'Maintenance'].filter(isDepartmentName);
-  return working.length ? working : [cleanerId && 'Cleaning', technicianId && 'Maintenance'].filter(isDepartmentName);
-};
-const isDepartmentName = (name: string | false | null | undefined): name is string => !!name;
-const departmentsOf = (e: Employee): string => departmentNamesOf(e).join(', ');
-
 const DEPARTMENT_FILTER_NAME: Record<Dept, string> = { cleaning: 'Cleaning', maintenance: 'Maintenance', renovation: RENOVATION_LABEL };
 const isDept = (value: string): value is Dept => Object.hasOwn(DEPARTMENT_FILTER_NAME, value);
 const isInAnyDepartment = (e: Employee, picked: ReadonlySet<string>): boolean =>
@@ -62,7 +54,9 @@ function statusOf(e: Employee): { label: string; tone: 'success' | 'neutral' | '
   return { label: 'Active', tone: 'success' };
 }
 
-export default function EmployeesTab() {
+interface NewSignIn { name: string; phone: string | null; employeeId: string; pin: string }
+
+export default function EmployeesTab({ onPinReset }: { onPinReset?: () => void }) {
   const { data, loading, error, reload } = useApi<{ data: Employee[] }>('/employees/master');
   const { user } = useSession();
   const mayEdit = mayWork(user, 'hr');
@@ -73,7 +67,7 @@ export default function EmployeesTab() {
   const toast = useToast();
   const [access, setAccess] = useState<AccessTarget | null>(null);
   const [form, setForm] = useState<{ person: Employee | null } | null>(null);
-  const [given, setGiven] = useState<{ name: string; employeeId: string; pin: string } | null>(null);
+  const [given, setGiven] = useState<NewSignIn | null>(null);
   const [query, setQuery] = useState('');
   const [columnFiltersSlot, setColumnFiltersSlot] = useState<HTMLElement | null>(null);
   const people = data?.data ?? [];
@@ -115,21 +109,10 @@ export default function EmployeesTab() {
     reload();
   }
 
-  function giveAccess(e: Employee) {
-    if (e.renovatorId) {
-      setAccess({ id: e.renovatorId, name: e.name, employeeId: e.employeeId, rosterApi: RENOVATION_ACCESS_API, appNote: APP_NOTE.renovation });
-      return;
-    }
-    // Two departments share one login, so either roster entry reaches it.
-    const onCleaning = !!e.cleanerId && (e.cleanerActive || !e.technicianActive);
-    setAccess({ id: (onCleaning ? e.cleanerId : e.technicianId) ?? '', name: e.name, employeeId: e.employeeId,
-      rosterApi: onCleaning ? ROSTER.cleaning : ROSTER.maintenance, appNote: onCleaning ? APP_NOTE.cleaning : APP_NOTE.maintenance });
-  }
-
   function rowActionsOf(e: Employee): RowAction[] {
     const canSwitch = e.renovatorId ? mayEdit : mayRoster;
     return [
-      ...(mayGrant && e.isActive ? [{ key: 'access', label: e.employeeId ? 'Reset PIN' : 'Give app access', icon: 'KeyRound', run: () => giveAccess(e) }] : []),
+      ...(mayGrant && e.isActive ? [{ key: 'access', label: e.employeeId ? 'Reset PIN' : 'Give app access', icon: 'KeyRound', run: () => setAccess(accessTargetOf(e)) }] : []),
       ...(mayEdit ? [{ key: 'edit', label: 'Edit', icon: 'Pencil', run: () => setForm({ person: e }) }] : []),
       ...(canSwitch
         ? [{ key: 'switch', label: e.isActive ? 'Switch off' : 'Switch on', icon: e.isActive ? 'UserMinus' : 'UserCheck', danger: e.isActive, run: () => { void toggleActive(e); } }]
@@ -210,25 +193,16 @@ export default function EmployeesTab() {
         <EmployeeForm person={form.person} onClose={() => setForm(null)}
           onSaved={g => { setForm(null); if (g) setGiven(g); reload(); }} />
       )}
-      {access && <AccessModal target={access} onClose={() => setAccess(null)} onDone={reload} />}
+      {access && <AccessModal target={access} onClose={() => setAccess(null)} onDone={() => { reload(); onPinReset?.(); }} />}
       {given && (
-        <AccessModal target={{ id: '', name: given.name, employeeId: given.employeeId, rosterApi: '', appNote: '' }} given0={given}
+        <AccessModal target={{ id: '', name: given.name, phone: given.phone, employeeId: given.employeeId, rosterApi: '', appNote: '' }} given0={given}
           onClose={() => setGiven(null)} onDone={reload} />
       )}
     </>
   );
 }
 
-type FieldDept = 'cleaning' | 'maintenance';
-type Dept = FieldDept | 'renovation';
-const ROSTER: Record<FieldDept, string> = { cleaning: '/housekeeping/cleaners', maintenance: '/maintenance/technicians' };
-const RENOVATION_ACCESS_API = '/employees/renovators';
 const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const APP_NOTE: Record<Dept, string> = {
-  cleaning: 'In the field app they see only their own cleaning jobs.',
-  maintenance: 'In the field app they see only their own repair jobs.',
-  renovation: 'Their app has nothing built in it yet: it says so and offers Settings and Log out.',
-};
 const DEPARTMENTS: { value: Dept; label: string }[] = [
   { value: 'cleaning', label: 'Cleaning' },
   { value: 'maintenance', label: 'Maintenance' },
@@ -246,7 +220,7 @@ const MOVE_NOTE: Record<Dept, string> = {
  * must exist first. Name and phone live on the roster and are saved there; everything else is the HR record.
  */
 function EmployeeForm({ person, onClose, onSaved }: {
-  person: Employee | null; onClose: () => void; onSaved: (given: { name: string; employeeId: string; pin: string } | null) => void;
+  person: Employee | null; onClose: () => void; onSaved: (given: NewSignIn | null) => void;
 }) {
   const toast = useToast();
   const { user } = useSession();
@@ -304,14 +278,14 @@ function EmployeeForm({ person, onClose, onSaved }: {
     setErrors({});
     try {
       let cleanerId = person?.cleanerId ?? null, technicianId = person?.technicianId ?? null;
-      let given: { name: string; employeeId: string; pin: string } | null = null;
+      let given: NewSignIn | null = null;
       const roster = { name: name.trim(), phone: phone.trim() || null };
       if (dept === 'renovation') {
         const renovationBody = { ...d, ...roster, department: 'renovation', renovatorId: person?.renovatorId ?? null, cleanerId: person?.cleanerId ?? null, technicianId: person?.technicianId ?? null, brandId: Number(brandId) };
         const { data: saved } = await api.put<{ data: Employee }>('/employees', { ...renovationBody, ...(salaryChanged ? { salaryEffectiveFrom: salaryFrom } : {}), ...(!creating && canHaveEmail ? { email: typedEmail } : {}) });
         if (creating && giveAccess && saved.renovatorId) {
           const { employeeId, pin } = await api.post<{ employeeId: string; pin: string }>(`${RENOVATION_ACCESS_API}/${saved.renovatorId}/access`, {});
-          given = { name: roster.name, employeeId, pin };
+          given = { name: roster.name, phone: roster.phone, employeeId, pin };
           if (typedEmail) await saveEmailAfterAccess({ ...renovationBody, renovatorId: saved.renovatorId });
         }
         toast({ tone: 'success', title: creating ? 'Employee added.' : 'Employee saved.', body: roster.name });
@@ -324,7 +298,7 @@ function EmployeeForm({ person, onClose, onSaved }: {
         if (dept === 'cleaning') cleanerId = id; else technicianId = id;
         if (giveAccess) {
           const { employeeId, pin } = await api.post<{ employeeId: string; pin: string }>(`${ROSTER[dept]}/${id}/access`, {});
-          given = { name: roster.name, employeeId, pin };
+          given = { name: roster.name, phone: roster.phone, employeeId, pin };
         }
       } else {
         // Name and phone are kept on the roster, once per department.
