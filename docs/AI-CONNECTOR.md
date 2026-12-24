@@ -229,6 +229,26 @@ The lookup limit is a different rule and stays: 60 connector calls a minute and 
 (`mcpMore.ts`), against a runaway loop. Proposing and confirming are connector calls too, so they count toward it.
 The Dream Crafter connector is separate and has its own limits (`DREAM-CRAFTER-AI-CONNECTOR.md`).
 
+## Bulk actions list the records first (25 Dec 2026)
+
+Some opened actions work out for themselves what they write (a payout, a payroll run, a cleaning plan, a new price for
+many units), so their card could only say what was sent. For 20 of them (`PREVIEWED`, `functions/_lib/mcpCatalog.ts`)
+the connector now does a trial run first: the action's own handler runs as the person, inside one database transaction
+that is always rolled back, and the card lists every record it would change, before and after, in the chat and on the
+approval page. At Approve it is worked out again, and the real run is kept only when it changes exactly those records.
+
+- It opens nothing. An action that was shut stays shut.
+- During a trial run nothing can leave: calls to other systems, storage, emails and messages are refused.
+- Where the list cannot be made (the action reaches another system or sends something, or it changes more than 200
+  records) the card says why and shows what is sent, as before.
+- If the ERP refuses, or nothing would change, or rows would be deleted that nobody vetted, it is not proposed.
+- Amounts, bank numbers and guest contacts in the list are masked for the person's role, as in every reading.
+
+`get_file` also gives the screens' own exports (`report:reservations`, `report:expenses_report`, `report:statement`)
+to a person whose role sees the amounts and guest contacts in them. The payouts bank file is blocked.
+
+Checked by `src/lib/mcpPreview.test.mjs` and, on a throwaway database, `scripts/api-checks/mcp-preview.mjs`.
+
 ## Where the code is
 
 | File | What it holds |

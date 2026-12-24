@@ -22,6 +22,8 @@
  * (src/lib/mcpCatalog.test.mjs).
  */
 import { serverFault } from './mcpRedact';
+import { type DryRunResult, type PlanChange, planDeletes, planFields, planLines, planRefusal } from './mcpPreview';
+import { WRITE_OVERRIDES } from './mcpWriteOverrides';
 import type { RemovalRule } from './mcpOpenActions';
 import { removalCard, removalGoneRefusal, removalRefusal, removalSetCard, removalSummaryLines, type RemovalCard } from './mcpRemoval';
 import { secretBodyRefusal, secretNoun, typedSecretRefusal, withTypedSecret } from './mcpTypedSecret';
@@ -68,6 +70,10 @@ export interface ChangeDeps {
   /** THE one write: a single-use permit for this catalog entry, method, address and body, then the in-process call. */
   write: (confirmationId: string, req: { entryId: string; method: string; path: string; body?: unknown }) => Promise<{ status: number; body: unknown }>;
   audit: (row: { action: string; entityTable: string; entityId: string; before: unknown; after: unknown }) => Promise<void>;
+  /** The dry run of a `preview` entry (mcpPreview.ts): its own route as the person, rolled back; what it would change,
+   *  masked as the person's reads are. With `commitKey` (the approval) it is the real run, kept only when what it does
+   *  has that key. */
+  preview?: (req: { entryId: string; method: string; path: string; body?: unknown }, commitKey?: string) => Promise<DryRunResult>;
 }
 
 /** What a 'change' proposal stores: everything confirm_action needs, nothing read again from the AI app. */
@@ -82,6 +88,9 @@ export interface ChangePayload {
   removal?: RemovalCard | null;
   /** The route sets a password, PIN or door code: the person types it on the approval card, never the AI. */
   secret?: { kind: 'password' | 'pin' | 'code'; label: string; min: number; optional?: true } | null;
+  /** A `preview` entry: the key of the records the person saw, compared with a new dry run at approval, and those
+   *  records as the approval page's rows. `planNote`: why there is no list. */
+  planKey?: string; planFields?: { field: string; now: unknown; after: unknown }[]; planNote?: string;
 }
 
 export type ChangeOutcome = { ok: boolean; status: number; target: string; message?: string; body?: Obj };
@@ -183,7 +192,32 @@ function rowsLeftOut(rows: Obj[], body: unknown, set: NonNullable<RemovalRule['s
 /** Every value in full (security review round 2, item B): a value too large to show is refused at proposal instead. */
 const show = (v: unknown) => (v === undefined ? '(not shown)' : v === null || v === '' ? '(empty)' : typeof v === 'string' ? v : JSON.stringify(v));
 
-export function changeSummary(e: CatalogEntry, x: { path: string; body: unknown; before: Obj | null; label: string; tier: Tier; goes?: Obj[] | null }): string {
+/** What a dry run gave a proposal: the records with their key, or why they cannot be listed. */
+interface Planned { changes?: PlanChange[]; key?: string; note?: string }
+
+/** The dry run of a proposal: the records it changes; or a note where they cannot be listed (the card then shows what
+ *  is sent, as it did before there was a dry run); or a refusal, where the ERP itself says no, nothing would change, or
+ *  rows would go that nobody vetted. */
+async function planOf(d: ChangeDeps, e: CatalogEntry, path: string, body: unknown): Promise<Planned | { status: number; refuse: string }> {
+  const note = (why: string): Planned => ({ note: `The records this changes could not be listed beforehand: ${why} Only what is sent is shown.` });
+  if (!d.preview) return note('the check is not available.');
+  const r = await d.preview({ entryId: e.id, method: e.method, path, body });
+  if (!r.ok) {
+    if (r.cannot || r.status >= 500) return note(r.message.replace(/, so it cannot be shown before it runs\. Do it in the ERP\.$|\s*Do it in the ERP\.$/, '.').replace(/\.\.$/, '.'));
+    return { status: r.status === 403 ? 403 : 409, refuse: r.status === 403 ? `the ERP does not let your account do this (${r.message})` : r.message };
+  }
+  if (planDeletes(r.changes)) {
+    const vetted = WRITE_OVERRIDES[`${e.method} ${e.path}`]?.allowDelete;
+    if (vetted && r.changes.every(c => !c.action.endsWith('.delete') || vetted.tables.includes(c.table)) && !planDeletes(r.changes.filter(c => !c.action.endsWith('.delete')))) return note(`it also rewrites rows of its own (${vetted.tables.join(', ')}).`);
+    return { status: 403, refuse: 'it would delete records that the approval card cannot show. Do it in the ERP.' };
+  }
+  if (!r.changes.length) return { status: 400, refuse: 'nothing would change: there is nothing to do.' };
+  const big = planRefusal(r.changes);
+  if (big) return note(r.changes.length > 1 ? `it changes ${r.changes.length} records, too many to show one by one.` : 'it is too long to show in full.');
+  return { changes: r.changes, key: r.key };
+}
+
+export function changeSummary(e: CatalogEntry, x: { path: string; body: unknown; before: Obj | null; label: string; tier: Tier; goes?: Obj[] | null; plan?: Planned | null }): string {
   const lines = [`${e.summary}: ${x.label}`, `Action: ${e.id} (${e.method} ${x.path})`];
   const card = e.removal?.set && x.goes ? removalSetCard(e.removal, x.goes) : removalCard(e.removal, x.before, x.body);
   if (card) {
@@ -203,6 +237,8 @@ export function changeSummary(e: CatalogEntry, x: { path: string; body: unknown;
       lines.push(x.before ? `${k}: ${show(fieldOf(x.before, k))} -> ${show(v)}` : `${k}: none -> ${show(v)}`);
     }
   }
+  if (x.plan?.changes) lines.push(`What it changes (worked out just now by a trial run that saved nothing; ${x.plan.changes.length} record${x.plan.changes.length === 1 ? '' : 's'}):`, ...planLines(x.plan.changes), 'It is worked out again when you approve: if anything differs, nothing is done.');
+  else if (x.plan?.note) lines.push(x.plan.note);
   if (e.secret) {
     lines.push(`The ${secretNoun(e.secret.kind)} ("${e.secret.label}") is not sent by the AI: you type it yourself on the approval card in the ERP.`);
     if (e.secret.optional) lines.push(`Leave that box empty and the ${secretNoun(e.secret.kind)} this record has now is kept.`);
@@ -361,7 +397,9 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
   // A label carrying hidden or direction characters is not shown; the record's id is.
   const label0 = labelOf(before, fallbackLabel);
   const label = hasUnsafeText(label0) ? fallbackLabel : label0;
-  const summary = changeSummary(e, { path, body: changes, before, label, tier: tier as 'normal' | 'high', goes });
+  const planned = e.preview ? await planOf(d, e, path, changes) : null;
+  if (planned && 'refuse' in planned) return no(planned.status, target, `Not proposed: ${planned.refuse}`);
+  const summary = changeSummary(e, { path, body: changes, before, label, tier: tier as 'normal' | 'high', goes, plan: planned });
   const sendBody = e.method === 'DELETE' && isObj(changes) && !Object.keys(changes).length ? undefined : changes;
   const payload: ChangePayload = {
     entryId: e.id, method: e.method, path, body: sendBody, tier: tier as 'normal' | 'high',
@@ -374,6 +412,7 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
     entityId: Object.values(params).pop() ?? null,
     removal: e.removal?.set && goes ? removalSetCard(e.removal, goes) : removalCard(e.removal, before, sendBody),
     secret: e.secret ? { kind: e.secret.kind, label: e.secret.label, min: e.secret.min, ...(e.secret.optional ? { optional: true as const } : {}) } : null,
+    ...(planned?.changes ? { planKey: planned.key, planFields: planFields(planned.changes) } : planned?.note ? { planNote: planned.note } : {}),
   };
   const row = await d.createPending({ tier: tier as 'normal' | 'high', actionId: e.id, payload, summary });
   // A high-risk proposal is in the audit trail from the start: proposed (here), sent for approval, approved or
@@ -454,6 +493,8 @@ export interface ApprovalDeps {
   finishPending: ChangeDeps['finishPending'];
   /** An email, meeting or Mail Center reply going outside the company (the Connect rule), sent as the person. */
   runNamed?: (kind: string, id: string, payload: unknown) => Promise<{ ok: boolean; status: number; message: string }>;
+  /** A previewed action's one real call, as the signed-in person, kept only when it does what they were shown. */
+  preview?: ChangeDeps['preview'];
 }
 
 /** Null when the text an approval card shows is safe to show; else why not. The SAME fields the card shows (re-review
@@ -468,6 +509,10 @@ export function approvalTextRefusal(kind: string, payload: unknown): string | nu
   if (p.removal) {
     const row = valueRefusal(isObj(p.before) ? p.before : {});
     if (row) return `The row this would take away: ${row}`;
+  }
+  if (p.planFields) {
+    const rows = valueRefusal({ records: p.planFields });
+    if (rows) return `The records this would change: ${rows}`;
   }
   return typeof p.label === 'string' && hasUnsafeText(p.label) ? 'The record\'s name contains a hidden or control character.' : null;
 }
@@ -531,7 +576,7 @@ export async function rejectChange(d: ApprovalDeps, id: string): Promise<ChangeO
   return { ok: true, status: 200, target, body: { done: false, message: 'Rejected. Nothing was changed.' } };
 }
 
-async function runChange(d: Pick<ChangeDeps, 'read' | 'write' | 'audit'>, e: CatalogEntry, cid: string, p: ChangePayload, target: string, typed?: string): Promise<ChangeOutcome> {
+async function runChange(d: Pick<ChangeDeps, 'read' | 'write' | 'audit' | 'preview'>, e: CatalogEntry, cid: string, p: ChangePayload, target: string, typed?: string): Promise<ChangeOutcome> {
   // Stale: the record changed since the proposal (or is gone) -> refused, nothing written.
   if (p.readPath && p.watch) {
     const now = await readRecord(d, { path: p.readPath, query: p.readQuery, pickId: p.pickId });
@@ -548,7 +593,15 @@ async function runChange(d: Pick<ChangeDeps, 'read' | 'write' | 'audit'>, e: Cat
   }
   // The typed password, PIN or code fills the route's own key for this one write and goes nowhere else.
   const sendBody = e.secret && typed !== undefined ? withTypedSecret(p.body, e.secret, typed) : p.body;
-  const res = await d.write(cid, { entryId: e.id, method: p.method, path: p.path, body: sendBody });
+  let res: { status: number; body: unknown };
+  if (p.planKey) {
+    // The card listed the records: the one real call is kept only when it changes exactly those (mcpPreview.ts).
+    if (!d.preview) return no(409, target, 'Not done: what it would change could not be checked again. Nothing was changed. Propose it again.');
+    const r = await d.preview({ entryId: e.id, method: p.method, path: p.path, body: sendBody }, p.planKey);
+    if (!r.ok) return no(r.status === 403 ? 403 : 409, target, r.status === 403 ? `Not done: the ERP refused it for your account (${r.message}).` : `Not done: ${r.message} Nothing was changed.`);
+    if (!r.committed) return no(409, target, 'Not done: it would no longer change the same records as when it was proposed (something changed since). Nothing was changed. Propose it again to see the current list.');
+    res = { status: r.status, body: r.answer };
+  } else res = await d.write(cid, { entryId: e.id, method: p.method, path: p.path, body: sendBody });
   if (res.status < 200 || res.status >= 300) {
     const why = errorText(res.body, res.status);
     return no(res.status, target, res.status === 403 ? `Not done: the ERP refused it for your account (${why}).` : `Not done. The ERP answered: ${why}`);

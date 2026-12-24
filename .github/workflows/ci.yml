@@ -41,6 +41,8 @@ jobs:
       # Recording scanned utility bills on a throwaway PGlite database (no server needed).
       - name: Scanned utility bills (utility-scan)
         run: node scripts/api-checks/utility-scan.mjs
+      - name: AI Connector dry run on real routes (mcp-preview)
+        run: node scripts/api-checks/mcp-preview.mjs
 
   # Who may call what: every API handler as every role (rbac-matrix.mjs against rbac-matrix.expected.json) and the
   # editable permissions chart (role-access.mjs), against a real server on a throwaway Postgres built from
