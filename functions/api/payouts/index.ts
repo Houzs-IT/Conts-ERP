@@ -2,6 +2,7 @@ import { type Env, all, one, run, json, fail, audit, nowIso, mytToday, transacti
 import { rmText } from '../../_lib/format';
 import { auditMany } from '../../_lib/history';
 import { requireSession } from '../../_lib/auth';
+import { idList } from '../../_lib/idList';
 import { notify, notifyUsers } from '../../_lib/notify';
 import { refOf } from '../../_lib/ops';
 import { bankAccountsReady, extraLast4Sql } from '../../_lib/ownerBank';
@@ -13,7 +14,7 @@ const STATES = ['failed', 'pending', 'processing', 'paid', 'cancelled'];
 const CANCELLED = 'That payout was cancelled: its statement was unlocked, or paid on the Unit report.';
 const METHOD_LABEL: Record<string, string> = { bank_transfer: 'Bank transfer', ibg: 'IBG', duitnow: 'DuitNow' };
 
-/** GET /api/payouts?state=&period=YYYY-MM&q=&ownerId=&page=&pageSize=
+/** GET /api/payouts?state=&period=YYYY-MM&q=&ownerId=&ids=&page=&pageSize=
  *  Attention order (failed, pending, processing, then paid newest first, then cancelled), a page at a time, with counts per
  *  state and the amount still outstanding for the whole filter so the header never depends on the page. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
@@ -42,6 +43,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   if (period) { base.push('s.period_start = ?'); args.push(`${period}-01`); }
   if (ownerId) { base.push('y.owner_id = ?'); args.push(ownerId); }
   if (q) { base.push('o.display_name ILIKE ?'); args.push(`%${q.replace(/[%_\\]/g, m => '\\' + m)}%`); }
+  const ids = idList(url);
+  if (ids.length) { base.push(`y.id IN (${ids.map(() => '?').join(', ')})`); args.push(...ids); }
   const baseSql = base.length ? 'AND ' + base.join(' AND ') : '';
   const FROM = 'FROM payouts y JOIN owners o ON o.id = y.owner_id LEFT JOIN owner_statements s ON s.id = y.statement_id';
 

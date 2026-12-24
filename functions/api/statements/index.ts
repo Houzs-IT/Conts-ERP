@@ -1,9 +1,10 @@
 import { type Env, all, json, fail } from '../../_lib/db';
 import { requireSession } from '../../_lib/auth';
+import { idList } from '../../_lib/idList';
 
 const STATES = ['provisional', 'finalised', 'sent', 'paid'];
 
-/** GET /api/statements?period=YYYY-MM&state=&q=&page=&pageSize=
+/** GET /api/statements?period=YYYY-MM&state=&q=&ids=&page=&pageSize=
  *  One period's statements (default: the latest period that has any), with that period's totals and a
  *  per-period summary for the period menu. Owners see only their own. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
@@ -46,6 +47,9 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     args.push(like, like);
   }
   if (ownerScoped) { where.push('o.user_id = ?'); args.push(session.userId); }
+  // The AI Connector's card reads the statements a bulk action names (mcpRecords.ts): at most 100, exact ids.
+  const ids = idList(url);
+  if (ids.length) { where.push(`s.id IN (${ids.map(() => '?').join(', ')})`); args.push(...ids); }
   const whereSql = where.length ? 'WHERE ' + where.join(' AND ') : '';
 
   const [rows, totals] = await Promise.all([

@@ -22,6 +22,8 @@
  * (src/lib/mcpCatalog.test.mjs).
  */
 import { UNKNOWN, outcomeOf } from './mcpOutcome';
+import { MONEY_NOTE, fieldWithRm, moneyFields, moneyRefusal, withRm } from './mcpMoney';
+import { type RecordLine, readRecords } from './mcpRecords';
 import { serverFault } from './mcpRedact';
 import { type DryRunResult, type PlanChange, planDeletes, planFields, planLines, planRefusal } from './mcpPreview';
 import { WRITE_OVERRIDES } from './mcpWriteOverrides';
@@ -95,6 +97,8 @@ export interface ChangePayload {
   /** A `preview` entry: the key of the records the person saw, compared with a new dry run at approval, and those
    *  records as the approval page's rows. `planNote`: why there is no list. */
   planKey?: string; planFields?: { field: string; now: unknown; after: unknown }[]; planNote?: string;
+  /** The records a bulk money action names by id, as the person was shown them, and the hash Approve compares. */
+  records?: { rows: RecordLine[]; total: string; hash: string } | null;
 }
 
 export type ChangeOutcome = { ok: boolean; status: number; target: string; message?: string; body?: Obj };
@@ -245,28 +249,30 @@ async function planOf(d: ChangeDeps, e: CatalogEntry, path: string, body: unknow
   return { changes: r.changes, key: r.key };
 }
 
-export function changeSummary(e: CatalogEntry, x: { path: string; body: unknown; before: Obj | null; label: string; tier: Tier; goes?: Obj[] | null; plan?: Planned | null }): string {
+export function changeSummary(e: CatalogEntry, x: { path: string; body: unknown; before: Obj | null; label: string; tier: Tier; goes?: Obj[] | null; plan?: Planned | null; records?: { rows: RecordLine[]; total: string } | null }): string {
   const lines = [`${e.summary}: ${x.label}`, `Action: ${e.id} (${e.method} ${x.path})`];
   const card = e.removal?.set && x.goes ? removalSetCard(e.removal, x.goes) : removalCard(e.removal, x.before, x.body);
   if (card) {
     lines.push(...removalSummaryLines(card, x.label));
     // A whole-set replace also says what the list it sends holds, so the two sides are both on the card.
-    if (e.removal?.set && Array.isArray(x.body)) lines.push(`The list that would be sent holds ${x.body.length} row${x.body.length === 1 ? '' : 's'}: ${show(x.body)}`);
+    if (e.removal?.set && Array.isArray(x.body)) lines.push(`The list that would be sent holds ${x.body.length} row${x.body.length === 1 ? '' : 's'}: ${show(withRm(e.id, x.body))}`);
   }
   else if (e.method === 'DELETE') {
     lines.push(`${x.label}: will be deleted`);
     for (const [k, v] of Object.entries(x.before ? scalarsOf(x.before) : {})) lines.push(`${k}: ${show(v)} -> (deleted)`);
   }
-  else if (Array.isArray(x.body)) lines.push(`New list (${x.body.length} item${x.body.length === 1 ? '' : 's'}): ${show(x.body)}`);
+  else if (Array.isArray(x.body)) lines.push(`New list (${x.body.length} item${x.body.length === 1 ? '' : 's'}): ${show(withRm(e.id, x.body))}`);
   else {
     const changes = isObj(x.body) ? x.body : {};
     if (!Object.keys(changes).length) lines.push('No fields: the action itself.');
     for (const [k, v] of Object.entries(changes)) {
-      lines.push(x.before ? `${k}: ${show(fieldOf(x.before, k))} -> ${show(v)}` : `${k}: none -> ${show(v)}`);
+      const to = show(fieldWithRm(e.id, k, v));
+      lines.push(x.before ? `${k}: ${show(fieldWithRm(e.id, k, fieldOf(x.before, k)))} -> ${to}` : `${k}: none -> ${to}`);
     }
   }
   if (x.plan?.changes) lines.push(`What it changes (worked out just now by a trial run that saved nothing; ${x.plan.changes.length} record${x.plan.changes.length === 1 ? '' : 's'}):`, ...planLines(x.plan.changes), 'It is worked out again when you approve: if anything differs, nothing is done.');
   else if (x.plan?.note) lines.push(x.plan.note);
+  if (x.records) lines.push(`The ${x.records.rows.length === 1 ? 'record' : `${x.records.rows.length} records`} as ${x.records.rows.length === 1 ? 'it is' : 'they are'} now, total ${x.records.total}:`, ...x.records.rows.map(r => `${r.field}: ${r.now}`));
   if (e.secret) {
     lines.push(`The ${secretNoun(e.secret.kind)} ("${e.secret.label}") is not sent by the AI: you type it yourself on the approval card in the ERP.`);
     if (e.secret.optional) lines.push(`Leave that box empty and the ${secretNoun(e.secret.kind)} this record has now is kept.`);
@@ -293,8 +299,9 @@ export async function listWriteActions(d: ChangeDeps, args: Obj): Promise<Change
       switchedOn: { main: sw.main, highRisk: sw.high }, modules,
       actions: entries.map(e => ({
         id: e.id, module: e.module, tier: e.tier, summary: e.summary, method: e.method, path: e.path,
-        fields: e.body, ...(e.query ? { query: e.query } : {}), ...(e.values ? { allowedValues: e.values } : {}), ...(e.highWhen ? { highRiskWhen: e.highWhen } : {}),
+        fields: e.body, ...(moneyFields(e).length ? { moneyInSen: moneyFields(e) } : {}), ...(e.query ? { query: e.query } : {}), ...(e.values ? { allowedValues: e.values } : {}), ...(e.highWhen ? { highRiskWhen: e.highWhen } : {}),
       })),
+      money: MONEY_NOTE,
       how: 'propose_change {action_id, target: {<each :name in the path>}, changes: {<fields>}} returns a summary and a confirmationId; nothing is changed until confirm_action. Your own ERP permissions apply.',
     },
   };
@@ -354,6 +361,8 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
   if (wrong) return no(400, target0, wrong);
   const big = valueRefusal(changes);
   if (big) return no(400, target0, `Not proposed: ${big}`);
+  const sen = moneyRefusal(e.id, changes);
+  if (sen) return no(400, target0, `Not proposed: ${sen}`);
 
   const params = targetParams(e, args.target);
   if (!params) return no(400, target0, `Give target as {${paramNames(e.path).join(', ')}}.`);
@@ -428,6 +437,15 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
     if (!raw.ok || !raw.rec) return no(404, target, 'That record was not found, or your account cannot see it. Do it in the ERP.');
     rawHash = await recordHash(raw.rec);
   }
+  // A bulk money action names its records by id only: each is read, as the person, and shown (mcpRecords.ts).
+  let records: ChangePayload['records'] = null;
+  const named = await readRecords(d.read, e.id, changes);
+  if (named) {
+    if (!named.ok) return no(named.status, target, `Not proposed: ${named.message}`);
+    const raw = d.readRaw ? await readRecords(d.readRaw, e.id, changes) : null;
+    if (!raw?.ok) return no(503, target, 'The records could not be read for the approval check. Do it in the ERP.');
+    records = { rows: named.rows, total: named.total, hash: await recordHash(raw.seen) };
+  }
   const keys = isObj(changes) ? Object.keys(changes) : [];
   // What the card shows (mcpCard.ts): the record itself, its real name, and people by name.
   const card = before ? cardRecord(e.path, before) : null;
@@ -447,7 +465,7 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
   const label = (hasUnsafeText(label0) ? fallbackLabel : label0) + (before && params.action ? ` (${params.action})` : '');
   const planned = e.preview ? await planOf(d, e, path, changes) : null;
   if (planned && 'refuse' in planned) return no(planned.status, target, `Not proposed: ${planned.refuse}`);
-  const summary = changeSummary(e, { path, body: shown.body, before: cardBefore, label, tier: tier as 'normal' | 'high', goes, plan: planned });
+  const summary = changeSummary(e, { path, body: shown.body, before: cardBefore, label, tier: tier as 'normal' | 'high', goes, plan: planned, records });
   const sendBody = e.method === 'DELETE' && isObj(changes) && !Object.keys(changes).length ? undefined : changes;
   const payload: ChangePayload = {
     entryId: e.id, method: e.method, path, body: sendBody, tier: tier as 'normal' | 'high',
@@ -462,6 +480,7 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
     removal: e.removal?.set && goes ? removalSetCard(e.removal, goes) : removalCard(e.removal, cardBefore, sendBody),
     secret: e.secret ? { kind: e.secret.kind, label: e.secret.label, min: e.secret.min, ...(e.secret.optional ? { optional: true as const } : {}) } : null,
     ...(planned?.changes ? { planKey: planned.key, planFields: planFields(planned.changes) } : planned?.note ? { planNote: planned.note } : {}),
+    records,
   };
   const row = await d.createPending({ tier: tier as 'normal' | 'high', actionId: e.id, payload, summary });
   // A high-risk proposal is in the audit trail from the start: proposed (here), sent for approval, approved or
@@ -639,6 +658,10 @@ async function runChange(d: Pick<ChangeDeps, 'read' | 'write' | 'audit' | 'previ
     if (wholeMoved || keys.some(k => JSON.stringify(fresh[k]) !== JSON.stringify(p.watch![k]))) {
       return no(409, target, 'Not done: the record changed since this was proposed (someone else edited it). Nothing was changed. Propose it again to see the current values.');
     }
+  }
+  if (p.records) {
+    const now = await readRecords(d.read, e.id, p.body);
+    if (!now?.ok || (await recordHash(now.seen)) !== p.records.hash) return no(409, target, 'Not done: one of these records changed since this was proposed (its owner, state or amount), or can no longer be read. Nothing was changed. Propose it again to see the current values.');
   }
   // The typed password, PIN or code fills the route's own key for this one write and goes nowhere else.
   const sendBody = e.secret && typed !== undefined ? withTypedSecret(p.body, e.secret, typed) : p.body;
@@ -823,7 +846,7 @@ export const CHANGE_TOOLS = [
   },
   {
     name: 'propose_change', title: 'Propose any ERP change (needs confirmation)',
-    description: `Prepare one change from list_write_actions: action_id, target (the record: {id} or each :name in the action's path), changes (its fields), query (only where the action lists query keys). ${CONFIRM_DESC}`,
+    description: `Prepare one change from list_write_actions: action_id, target (the record: {id} or each :name in the action's path), changes (its fields; money is whole sen, RM 120 = 12000), query (only where the action lists query keys). ${CONFIRM_DESC}`,
     inputSchema: {
       type: 'object',
       properties: {

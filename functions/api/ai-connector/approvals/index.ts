@@ -3,6 +3,7 @@ import { connectorGate, refuseConnectorSession } from '../../../_lib/aiConnector
 import { appNameFor } from '../../../_lib/mcpAccess';
 import { catalogEntry, isDeleteRoute, outsideAddresses } from '../../../_lib/mcpCatalog';
 import { approvalTextRefusal } from '../../../_lib/mcpChange';
+import { fieldWithRm, withRm } from '../../../_lib/mcpMoney';
 import { changeReady, listApprovals } from '../../../_lib/mcpStore';
 
 /**
@@ -57,6 +58,14 @@ export function changeFields(method: string, before: unknown, after: unknown, re
   return Object.entries(obj(after)).map(([field, a]) => ({ field, now: b ? (field in b ? b[field] : null) : '(new record)', after: a }));
 }
 
+/** The same rows with every amount as RM (mcpMoney.ts), like the chat's card: 12000 reads "RM 120.00 (12000 sen)". */
+export const inRm = (actionId: string | null, rows: ReturnType<typeof changeFields>): ReturnType<typeof changeFields> =>
+  rows?.map(r => ({ field: r.field, now: fieldWithRm(actionId ?? '', r.field, r.now), after: fieldWithRm(actionId ?? '', r.field, r.after) })) ?? null;
+
+/** The records a bulk money action names, first, as they were when it was proposed (mcpRecords.ts). */
+export const withRecords = (records: { rows: { field: string; now: string }[]; total: string } | null | undefined, rows: ReturnType<typeof changeFields>): ReturnType<typeof changeFields> =>
+  records?.rows.length ? [{ field: 'Total', now: records.total, after: '(checked again at Approve)' }, ...records.rows.map(r => ({ field: r.field, now: r.now, after: '(in this action)' })), ...(rows ?? [])] : rows;
+
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const refused = refuseConnectorSession(request);
   if (refused) return refused;
@@ -73,6 +82,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
         removal?: { takes: string; permanent: boolean; part?: boolean; afterwards: string; rows?: { field: string; now: unknown; after?: unknown }[] } | null;
         secret?: { kind: string; label: string; min: number; optional?: true } | null;
         planFields?: { field: string; now: unknown; after: unknown }[]; planNote?: string;
+        records?: { rows: { field: string; now: string }[]; total: string } | null;
       };
       const named = NAMED[r.kind];
       const status = r.usedAt ? (r.outcome === 'cancelled' ? 'rejected' : r.outcome === 'failed' ? 'failed' : r.outcome === 'done' ? 'approved' : 'running') : r.expiresAt <= now ? 'expired' : 'waiting';
@@ -85,11 +95,11 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
         // A removal's rows come from the card stored at the proposal, so this page says exactly what the chat said:
         // what each field becomes, including the values this action sends (the guest kept, the reason written down).
         // An older waiting row, stored before the card carried that, falls back to the fields as they were built then.
-        fields: named ? null : (cardRows(p.removal) ?? changeFields(method, p.before, p.shown ?? p.body, !!p.removal)),
+        fields: named ? null : withRecords(p.records, cardRows(p.removal) ?? inRm(r.actionId, changeFields(method, p.before, p.shown ?? p.body, !!p.removal))),
         // The records a trial run says it changes, as they were listed in the chat; or why they could not be listed.
         records: named ? null : p.planFields ?? null,
         recordsNote: named ? null : p.planNote ?? null,
-        list: !named && Array.isArray(p.body) ? p.body : null,
+        list: !named && Array.isArray(p.body) ? withRm(r.actionId ?? '', p.body) as unknown[] : null,
         // A removal: what it takes away, and whether it can be found again afterwards (owner, 22 Dec 2026).
         removal: named ? null : p.removal ?? null,
         // Whether it takes a row away at all, by the route: an archive or a cancel does, not only a DELETE.
