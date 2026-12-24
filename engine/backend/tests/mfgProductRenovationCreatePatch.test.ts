@@ -42,7 +42,7 @@ class FakeQuery {
     if (this.op === 'insert') { this.rows.push(...this.inserted); return this.inserted; }
     const hit = this.rows.filter((r) => this.preds.every((p) => p(r)));
     if (this.op === 'update') for (const r of hit) Object.assign(r, this.patch);
-    return hit;
+    return hit.map((row) => ({ ...row }));
   }
   private result() {
     if (this.failRead && this.op === 'select') return { data: null, count: null, error: { message: 'read failed' } };
