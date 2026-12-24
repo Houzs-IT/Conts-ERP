@@ -1,7 +1,6 @@
 import { expect, it, vi } from "vitest";
 
-// Inside Property OS the page to open is known from the hand-over, before the sign-in check answers. Its files were
-// asked for only after that answer and after the shell's own files, so New PO sat on grey boxes (24 Dec 2026).
+// These files used to wait for the sign-in answer, so New PO sat on grey boxes (24 Dec 2026).
 const asked = vi.hoisted(() => new Set<string>());
 vi.mock("../pages/scm-v2/PurchaseOrderNew", () => { asked.add("page"); return {}; });
 vi.mock("../pages/scm-v2/Scm2990Shell", () => { asked.add("shell"); return {}; });
