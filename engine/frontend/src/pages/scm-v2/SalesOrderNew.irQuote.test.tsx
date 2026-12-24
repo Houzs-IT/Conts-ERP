@@ -99,12 +99,14 @@ describe("New Sales Order from an IR CRM quotation", () => {
     expect(await screen.findByDisplayValue("Lim Mei Hua")).toBeTruthy();
     expect(screen.getByText(/SOFA-1 \/ Sofa \/ 10000/)).toBeTruthy();
     expect(screen.getByText(/1 item has no product here yet/)).toBeTruthy();
+    expect(screen.getByText("No SKU in the ERP: Web lamp (1 x RM 30.00). Pick a product for it.").className).toContain("text-err");
     press(/^Create/);
     await waitFor(() => expect(h.notify).toHaveBeenCalled());
     expect(orders()).toHaveLength(0);
 
     press(/Pick LAMP-9/);
     expect(await screen.findByText(/LAMP-9 \/ Web lamp \/ 3000/)).toBeTruthy();
+    expect(screen.queryByText(/No SKU in the ERP/)).toBeNull();
     press(/^Create/);
     expect(await screen.findByText("The saved order")).toBeTruthy();
     expect(orders()).toHaveLength(1);
