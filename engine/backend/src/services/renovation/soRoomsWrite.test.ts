@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { writeSoRooms } from './customerProperty';
 import type { Db, DbStmt } from './load';
 
-/* A room swap must land whole: the room list and the lines' rooms in ONE statement (TC-SO-2611-028, 21 Nov 2026). */
 function fakeDb(lineIds: string[]) {
   const writes: Array<{ sql: string; args: unknown[] }> = [];
   const db: Db = {

@@ -1,7 +1,3 @@
-/* The amendment page's change labels (owner, 3 Nov 2026): reads the SO lines an amendment names and hands its lines to
-   renovationVoChanges.ts. A renovation VO's amendment stores an edited line as a REMOVE and an ADD; here they come
-   back as one card ("Qty changed 1 → 2"), built as a MODIFY line so the page's Was / Requesting card shows it whole. */
-
 import { variantCategoryOf } from "../../scm/lib/renovation-flow-rules";
 import { amendmentChanges, asObject, facetLabel, variantsAsOf, voTopic, type AmendmentChangeInput, type ChangeFacet, type OptionEdit } from "./renovationVoChanges";
 
@@ -26,7 +22,6 @@ export interface AmendmentChangeRow {
   lineIds: string[];
   facets: ChangeFacet[];
   labels: string[];
-  /** The line the card renders: the stored line, or for a joined REMOVE + ADD a MODIFY made of the two. */
   line: LineIn;
 }
 
@@ -68,9 +63,6 @@ export async function renovationAmendmentChanges(
       cur_room: room(c),
     };
   });
-  /* The card reads old_snapshot in the engine's own shape (itemCode, unitPriceSen, itemGroup ...) and formats options by
-     the line's variant group. A renovation VO's REMOVE stored the raw SO row (item_code, unit_price_sen, item_group
-     RENOVATION), so its card showed no SKU and warned about options it could not show. */
   const codes = [...new Set(inputs.flatMap((l) => [l.new_item_code, l.cur_item_code, (asObject(l.old_snapshot)?.item_code as string | undefined) ?? null]).filter((x): x is string => !!x))];
   const groupOf = new Map<string, string>();
   if (codes.length) {
@@ -80,8 +72,6 @@ export async function renovationAmendmentChanges(
       if (g && !groupOf.has(p.code)) groupOf.set(p.code, g);
     }
   }
-  /* The card's summary of a sofa shows its colour from fabricCode / colourId; a colourLabel saying the same thing is
-     reported as an option it "cannot display". Only a bedframe's summary reads colourLabel. */
   const tidy = (v: unknown, code: string | null): unknown => {
     const o = asObject(v);
     if (!o || o.colourLabel == null || (code && groupOf.get(code) === "bedframe")) return v;

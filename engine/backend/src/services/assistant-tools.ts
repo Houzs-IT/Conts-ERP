@@ -27,20 +27,13 @@ import { runGlobalSearch } from "../routes/search";
 import { callAgentFact } from "./agents/agent-facts";
 import type { ReadyDateItem, ReadyDateEstimate } from "./agents/procurement-ready-date";
 
-/** What the dispatcher needs to run a governed read. `companyCtx` is the request's
- *  company context (Hono's `c` satisfies it structurally — companyScope helpers
- *  take a bare `{ get }`), so search scopes to exactly the caller's companies. */
 export interface AssistantToolCtx {
   env: Env;
   scope: AssistantScope;
   companyCtx: CompanyScopeCtx;
-  /** Appended to as the model calls tools, so the caller can render the same
-   *  routing trace ("consulted: Search") the single-shot path shows. */
   consulted: Array<{ key: string; label: string }>;
 }
 
-/** A query longer than this is a paste, not a search term — cap it so one tool
- *  call cannot balloon the request. searchPattern already neutralises wildcards. */
 const SEARCH_MAX_Q = 120;
 
 export const SEARCH_TOOL: AgentToolDef = {
@@ -68,8 +61,6 @@ export const SEARCH_TOOL: AgentToolDef = {
   },
 };
 
-/** How many items one ready-date question may ask about — a sane bound so one
- *  tool call cannot fan out into hundreds of lead-time resolutions. */
 const READY_DATE_MAX_ITEMS = 30;
 
 export const ESTIMATE_READY_DATE_TOOL: AgentToolDef = {
@@ -114,7 +105,6 @@ export const ESTIMATE_READY_DATE_TOOL: AgentToolDef = {
   },
 };
 
-/** Guidance appended to the answer system prompt when the tool-loop path runs. */
 export const ASSISTANT_TOOLS_GUIDANCE = [
   "You have two tools. The payload already contains the specialist agents' latest briefs",
   "and open items — answer from those whenever they cover the question.",
@@ -147,9 +137,6 @@ function recordConsulted(ctx: AssistantToolCtx, key: string, label: string): voi
   if (!ctx.consulted.some((a) => a.key === key)) ctx.consulted.push({ key, label });
 }
 
-/** Normalise the model-supplied search term: a non-string is no query, and a paste
- *  is capped so one tool call cannot balloon the request. Pure + exported so the
- *  cap is unit-testable without the Workers-pool DB. */
 export function normalizeSearchQuery(input: Record<string, unknown>): string {
   return typeof input.q === "string" ? input.q.trim().slice(0, SEARCH_MAX_Q) : "";
 }
@@ -172,9 +159,6 @@ export function shapeSearchResult(
   return { query, count: hits.length, hits: redactFacts(hits, ctx.scope) };
 }
 
-/** Map the model's ready-date items to the fact's input shape. Pure + exported so
- *  the validation (drop item-less / category-less rows, cap the count, null the
- *  warehouse the model cannot know) is testable without the Workers-pool DB. */
 export function normalizeReadyDateItems(input: Record<string, unknown>): ReadyDateItem[] {
   const raw = Array.isArray(input.items) ? input.items : [];
   const out: ReadyDateItem[] = [];
@@ -187,8 +171,6 @@ export function normalizeReadyDateItems(input: Record<string, unknown>): ReadyDa
     out.push({
       key,
       category,
-      // The model does not know internal warehouse UUIDs; null falls back to the
-      // owner's global-category lead bucket, which is the right default here.
       warehouseId: null,
       supplierCode: typeof o.supplierCode === "string" && o.supplierCode.trim() ? o.supplierCode.trim() : null,
       deliveryDate: typeof o.deliveryDate === "string" && o.deliveryDate.trim() ? o.deliveryDate.slice(0, 10) : null,
@@ -197,12 +179,6 @@ export function normalizeReadyDateItems(input: Record<string, unknown>): ReadyDa
   return out;
 }
 
-/**
- * Run ONE tool call and return its result. NEVER throws (a throw here would abort
- * the whole answer); an unknown tool or a failed read returns a small object the
- * model can read and narrate around. Thin glue over the pure helpers above and the
- * company-scoped reader.
- */
 export async function dispatchAssistantTool(
   ctx: AssistantToolCtx,
   name: string,
@@ -219,9 +195,6 @@ export async function dispatchAssistantTool(
       return { query: raw, count: 0, hits: [], note: "search is unavailable right now" };
     }
     const shaped = shapeSearchResult(ctx, raw, hits);
-    // A source that could not be READ must never be reported as a source with
-    // nothing in it — otherwise the assistant tells the operator their document
-    // does not exist. Same rule the palettes follow.
     return degraded.length
       ? {
           ...shaped,
@@ -238,12 +211,9 @@ export async function dispatchAssistantTool(
       return { note: "no items given — name at least one item category (sofa, bedframe, mattress, accessory, service)" };
     }
     const asOfDate = typeof input.asOfDate === "string" && input.asOfDate.trim() ? input.asOfDate.slice(0, 10) : undefined;
-    // A2A: the assistant DEFERS to the Procurement agent's fact through the
-    // registry, rather than reading lead times itself. callAgentFact never throws.
     const res = await callAgentFact<ReadyDateEstimate>(ctx.env, "procurement.estimateReadyDate", { items, asOfDate });
     recordConsulted(ctx, "procurement", "Procurement");
     if (!res.ok) return { error: res.error };
-    // No money in the estimate, but redact defensively like every other result.
     return redactFacts(res.result, ctx.scope);
   }
 

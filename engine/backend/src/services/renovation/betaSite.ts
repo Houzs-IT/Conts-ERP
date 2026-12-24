@@ -1,7 +1,3 @@
-/* Beta workspace: Site & photos, Defects as repair tickets, and the Timeline (owner, 24 Oct 2026; BRIEF-beta-oct24
-   sections 5 to 8). Pure rules for routes/renovationBeta.ts: input checks, how deliveries and their photos are put
-   together, and which Timeline filter an entry belongs to. No database here. */
-
 import type { BetaRefusal } from "./beta";
 import { isIsoDay, BETA_TRADES, DEFECT_DESCRIPTION_MAX, DEFECT_LOCATION_MAX, type BetaTrade } from "./beta";
 import type { TimelineCategory, TimelineEntry } from "./timeline";
@@ -9,22 +5,16 @@ import type { TimelineCategory, TimelineEntry } from "./timeline";
 const no = (error: string, message: string): { ok: false; error: string; message: string } => ({ ok: false, error, message });
 type Json = Record<string, unknown>;
 
-/* ---------- Site & photos: deliveries with their proof photos ---------- */
-
 export type DeliveryType = "delivery_order" | "goods_received";
 
 export interface SitePhoto {
   id: string;
-  /** The API path that streams it (the project's own file route or the project's document-file route). */
   path: string;
   name: string;
   image: boolean;
-  /** Photo, video, or another file (a PDF): the screens draw a video as a play tile and never a broken photo. */
   kind: "image" | "video" | "file";
-  /** The room the photo was taken in, when the site team tagged it. */
   area: string | null;
   at: string | null;
-  /** Shown here but kept on another document, e.g. "Production order TC-PRO-2611-906". */
   from?: string;
   source: "pod" | "site" | "upload";
 }
@@ -33,29 +23,21 @@ export interface SiteDelivery {
   type: DeliveryType;
   id: string;
   no: string;
-  /** When it reached the unit: delivered / received on site, else the document's date. */
   at: string | null;
   status: string;
-  /** Supplier for a goods receipt; the sales order for a delivery order. */
   from: string | null;
   poNumber: string | null;
   poIds: string[];
-  /** The rooms of the sales order lines it carries, in line order. */
   areas: string[];
-  /** The lines it carries: the sales order line (null when none) and, on a goods receipt, the PO line. */
   lines: DeliveryLine[];
   photos: SitePhoto[];
-  /** The document's own note: a delivery order's note, a goods receipt's site and office notes. */
   note: string | null;
-  /** A delivery order's driver. */
   driver: string | null;
-  /** A goods receipt's supplier delivery note number. */
   supplierRef: string | null;
 }
 
 export interface DeliveryLine { soItemId: string | null; poLineId: string | null; qty: number }
 
-/** Trimmed, de-duplicated (case-insensitive, first spelling kept), in the order given. */
 export function uniqueAreas(xs: ReadonlyArray<string | null | undefined>): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
@@ -73,12 +55,9 @@ export function uniqueAreas(xs: ReadonlyArray<string | null | undefined>): strin
 const IMAGE = /\.(png|jpe?g|webp|gif|heic)$/i;
 export const isImageName = (name: string, mime?: string | null): boolean => IMAGE.test(name) || String(mime ?? "").startsWith("image/");
 
-/** Newest first; undated last, keeping their order. */
 export function sortDeliveries(list: SiteDelivery[]): SiteDelivery[] {
   return [...list].sort((a, b) => (a.at && b.at ? b.at.localeCompare(a.at) : a.at ? -1 : b.at ? 1 : 0));
 }
-
-/* ---------- Defects as repair tickets ---------- */
 
 export interface DefectPatch {
   assigneePersonId?: number | null;
@@ -90,7 +69,6 @@ export interface DefectPatch {
 
 const isTrade = (x: unknown): x is BetaTrade => typeof x === "string" && (BETA_TRADES as readonly string[]).includes(x);
 
-/** Only the fields sent change; at least one must be sent. */
 export function cleanDefectPatch(b: Json): BetaRefusal<DefectPatch> {
   const out: DefectPatch = {};
   if ("assigneePersonId" in b) {
@@ -123,7 +101,6 @@ export function cleanDefectPatch(b: Json): BetaRefusal<DefectPatch> {
   return { ok: true, value: out };
 }
 
-/** The assignee given when reporting (optional). */
 export function cleanAssignee(b: Json): BetaRefusal<number | null> {
   const v = b.assigneePersonId;
   if (v == null || v === "") return { ok: true, value: null };
@@ -131,7 +108,6 @@ export function cleanAssignee(b: Json): BetaRefusal<number | null> {
   return no("person_invalid", "Pick who fixes it from the list.");
 }
 
-/** "Fix by 31 Oct · Ali" style note for the activity row of an edit. */
 export function defectPatchNote(p: DefectPatch, personName: string | null): string | null {
   const parts: string[] = [];
   if ("assigneePersonId" in p) parts.push(p.assigneePersonId == null ? "No one named to fix it" : `To fix: ${personName ?? "someone"}`);
@@ -142,9 +118,6 @@ export function defectPatchNote(p: DefectPatch, personName: string | null): stri
   return parts.join(" · ") || null;
 }
 
-/* ---------- Timeline: one filter per entry ---------- */
-
-/** The engine timeline reads every history row as "system"; Beta files each under what it is about. */
 export function betaCategory(e: Pick<TimelineEntry, "id" | "category" | "title">): TimelineCategory {
   if (e.category !== "system") return e.category;
   const id = e.id;

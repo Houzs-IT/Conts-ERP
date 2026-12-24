@@ -25,7 +25,6 @@ const unknownLink = (c: Ctx): Response =>
 
 const REF = /^[0-9a-f]{24}$/;
 
-/** The token's claim and project, or null when either is not genuine. */
 async function linkProject(c: Ctx): Promise<{ claim: LinkClaim; p: { name: string; company_name: string | null } } | null> {
   const secret = (c.env as unknown as { CONTS_SSO_SECRET?: string }).CONTS_SSO_SECRET;
   if (!secret) return null;
@@ -64,7 +63,6 @@ renovationBetaClientPublic.get("/:token/photos/:ref", async (c) => {
   if (!c.env.SO_ITEM_PHOTOS) return c.json({ error: "not_found" }, 404);
   let target;
   try {
-    // Only items already on the SO carry photos, so the VOs are not read here.
     const { items } = await loadClientItems(c.env.DB as unknown as Db, link.claim.projectId, link.claim.companyId);
     target = (await clientPhotoIndex(items)).get(ref);
   } catch (e) {
@@ -72,18 +70,15 @@ renovationBetaClientPublic.get("/:token/photos/:ref", async (c) => {
     return c.json({ error: "read_failed" }, 503);
   }
   if (!target) return c.json({ error: "not_found" }, 404);
-  // A thumb is asked for by the listed key; an older photo has none, and then the full photo is the answer.
   const wantThumb = c.req.query("thumb") === "1";
   const thumb = wantThumb ? (target.thumbKey ?? thumbKeyFor(target.key)) : null;
   const obj = (thumb ? await c.env.SO_ITEM_PHOTOS.get(thumb) : null) ?? await c.env.SO_ITEM_PHOTOS.get(target.key);
   if (!obj) return c.json({ error: "not_found" }, 404);
-  // Served on the app's own origin without a login, so nothing but a picture goes out.
   const type = (obj.httpMetadata?.contentType ?? "").toLowerCase();
   if (!/^image\/(jpeg|png|webp|gif)$/.test(type)) return c.json({ error: "not_found" }, 404);
   return new Response(obj.body, {
     headers: {
       "content-type": type,
-      // Keys name one fixed object, but a link can expire, so the browser keeps it a day, not for ever.
       "cache-control": "private, max-age=86400",
       "x-content-type-options": "nosniff",
     },

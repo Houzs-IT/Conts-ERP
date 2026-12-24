@@ -1,32 +1,6 @@
-// ---------------------------------------------------------------------------
-// assistant-teach.ts — the CHAT-side door to the agent teaching notebook.
-//
-// The store and the inject already exist: addAgentFeedback writes agent_feedback
-// (services/agent-console.ts), and activeInstructions(db, FAMILY) injects the
-// ACTIVE rows into that family's brain on its next run (agents/index.ts via
-// maybeAiFocus). The only thing missing was a way to teach from the chat the
-// owner already uses — the Agent Console form was the sole entry. This module is
-// that chat door and nothing more:
-//   - names the teachable families and their human labels,
-//   - parses the router's teach/ask decision (pure, unit-tested, total),
-//   - records a teaching against the SAME notebook the console form writes.
-//
-// The WRITE is performed by the route (routes/assistant.ts), never by
-// services/assistant.ts, so the assistant answerer stays strictly read-only.
-//
-// WHO MAY TEACH: the owner only (wildcard scope), enforced at the route. A rule
-// steers an agent's JUDGMENT for everyone; it is not a per-user preference. And
-// it teaches JUDGMENT, not MATH — corrections to numbers go through config
-// proposals so the deterministic engines stay deterministic (see the note on
-// addAgentFeedback).
-// ---------------------------------------------------------------------------
-
 import type { Env } from '../types';
 import { AGENT_FAMILIES, addAgentFeedback, type AgentFamily } from './agent-console';
 
-/** Human label per family — shown in the teach confirmation and offered to the
- *  router so it can name the target in words the owner recognises. A family with
- *  no entry here falls back to its id via agentLabel; never throws. */
 export const AGENT_LABELS: Record<AgentFamily, string> = {
   OF: 'Order fulfilment',
   DELIVERY: 'Delivery planning',
@@ -46,17 +20,6 @@ export type RouterDecision =
   | { kind: 'teach'; family: AgentFamily; instruction: string }
   | { kind: 'ask'; keys: string[] };
 
-/**
- * Parse the router LLM's reply. Accepts the teach/ask OBJECT form
- *   {"teach":{"agent":"<FAMILY>","instruction":"..."}}  |  {"ask":["<key>",...]}
- * and, for back-compat with the previous array-only router, a BARE ARRAY of keys
- * (read as ask). Returns null when the reply is neither — the caller then falls
- * back to keyword routing.
- *
- * Pure and total: never throws, so it is exercised without a model. Unknown
- * families / keys are dropped here, so a hallucinated target can never reach the
- * write or the gather.
- */
 export function parseRouterDecision(
   raw: string,
   validFamilies: readonly string[],

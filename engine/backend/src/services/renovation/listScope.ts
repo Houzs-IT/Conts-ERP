@@ -1,12 +1,3 @@
-/* The renovation Project List's own filters (owner, 15 Oct 2026), applied by GET /api/projects?reno=1:
-   - reno_step=design,signed,...  only projects whose current step (of the six) is one of these
-   - reno_hide_closed=1            "Hide completed" means: hide projects in the Closed step
-   - reno_overdue=1                only projects over the SLA of their current step (stepSla.ts)
-   - from / to                     matched against the project's calendar bar (Start date to End date or planned
-                                   handover, services/renovation/calendarSpan.ts)
-   The step is computed (services/renovation/view.ts), not stored, so these become id lists that listProjects
-   applies next to its own filters. Exhibition projects keep the Houzs filters unchanged. */
-
 import { isFlowStepKey, type FlowStepKey } from "../../scm/shared/renovation-stages";
 import { todayMyt } from "../../scm/lib/my-time";
 import { BOARD_CHECKLIST_KEYS, loadProjectRows, loadRenovationFacts, type Db } from "./load";
@@ -23,9 +14,7 @@ export interface ListScopeRow {
   handedOverAt: string | null;
   startDate?: string | null;
   endDate?: string | null;
-  /** the days allowed for all the project's steps together (stepSla.ts); null = no SLA */
   slaDays?: number | null;
-  /** over the SLA of its current step */
   overdue?: boolean;
 }
 
@@ -38,17 +27,13 @@ export interface ListScopeQuery {
 }
 
 export interface ListScope {
-  /** keep only these ids (a step was picked) */
   onlyIds?: number[];
-  /** drop these ids (Hide completed) */
   exceptIds?: number[];
-  /** these ids pass the date range filter whatever their start / end date */
   rangeIds?: number[];
 }
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 
-/** Reads the reno_* query values; null when the list asked for nothing renovation-specific. */
 export function listScopeQuery(q: { reno?: string; reno_step?: string; reno_hide_closed?: string; reno_overdue?: string; from?: string; to?: string }): ListScopeQuery | null {
   if (q.reno !== "1") return null;
   const steps = String(q.reno_step ?? "").split(",").map((s) => s.trim()).filter(isFlowStepKey);
@@ -81,12 +66,10 @@ export function renovationListScope(rows: readonly ListScopeRow[], q: ListScopeQ
   return out;
 }
 
-/** Every renovation project of the active company with its current step. */
 export async function loadListScopeRows(db: Db, companySql: string, includeArchived: boolean): Promise<ListScopeRow[]> {
   const projects = await loadProjectRows(db, companySql, { includeArchived });
   const facts = await loadRenovationFacts(db, projects, { checklistKeys: BOARD_CHECKLIST_KEYS });
   const today = todayMyt();
-  // postgres.js may hand timestamps over as Date objects
   const iso = (x: unknown): string | null => (x == null ? null : x instanceof Date ? x.toISOString() : String(x));
   const out: ListScopeRow[] = [];
   const list = projects.map((p) => { const f = facts.get(p.id)!; return { p, f, v: computeProjectView(f, today) }; });

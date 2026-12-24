@@ -77,10 +77,6 @@ export interface CapabilityCaller {
   position_policy?: PositionPolicyRow | null;
 }
 
-/** Adapt a `CapabilityCaller` to the `AuthUser`-shaped argument the pmsAccess /
- *  fair-report gates take. Those gates read ONLY position_name, department_name
- *  and permissions_set — asserted by capabilities.test.ts, which calls each gate
- *  through both this adapter and a full AuthUser and pins the answers equal. */
 function asAuthUser(u: CapabilityCaller): AuthUser {
   return {
     position_name: u.position_name ?? null,
@@ -90,9 +86,6 @@ function asAuthUser(u: CapabilityCaller): AuthUser {
   } as unknown as AuthUser;
 }
 
-/** Adapt to the tolerant caller shape `moneyWriteDenial` takes. It reads the
- *  wildcard out of EITHER `permissions` or `permissions_set` and the position
- *  name; nothing else. */
 function asMoneyCaller(u: CapabilityCaller): MoneyWriteCaller {
   return {
     permissions: u.permissions,
@@ -102,20 +95,10 @@ function asMoneyCaller(u: CapabilityCaller): MoneyWriteCaller {
   };
 }
 
-/** The caller's granted flat keys, in whichever shape they arrived. Empty when
- *  the caller carries none — `hasPermission([], k)` is false, so this fails
- *  closed rather than throwing. */
 function granted(u: CapabilityCaller): ReadonlyArray<string> | ReadonlySet<string> {
   return u.permissions_set ?? u.permissions ?? [];
 }
 
-/* Two predicates are named ahead of the registry because a third entry composes
-   them. Referencing `PREDICATES[k]` from inside the object literal that defines
-   `PREDICATES` would make its inferred type circular, so the shared terms live
-   here and BOTH the registry entry and the composition call the same function —
-   which is the point: one definition, two readers. */
-
-/** `scm.config.write` — see the registry entry for the gate this mirrors. */
 function canWriteScmConfigFor(u: CapabilityCaller): boolean {
   return (
     hasPermission(granted(u), "scm.config.write") ||
@@ -129,30 +112,13 @@ function canWriteScmConfigFor(u: CapabilityCaller): boolean {
   );
 }
 
-/** `org.director` — pmsAccess.isDirectorUser, verbatim. */
 function isDirectorFor(u: CapabilityCaller): boolean {
   return isDirectorUser(asAuthUser(u));
 }
 
-/**
- * THE REGISTRY. Key → the predicate that answers it.
- *
- * Each entry names the backend gate it composes, so a reviewer can check the
- * pairing without leaving this file, and capabilities.test.ts pins every pairing
- * over a matrix of synthetic callers.
- */
 const PREDICATES = {
-  /** May WRITE SCM master data / config.
-   *  GATE: scm/lib/houzs-perms.canWriteScmConfig — `flat key OR positionPolicy
-   *  .canWriteConfig`. Restated here as the same two terms over the same inputs
-   *  because that gate takes a Hono context, not a user; capabilities.test.ts
-   *  pins the two equal over every position in the snapshot. */
   "scm.config.write": canWriteScmConfigFor,
 
-  /** May see COST / MARGIN / per-category subtotals on SCM documents.
-   *  GATE: scm/lib/houzs-perms.canViewScmFinance → pmsAccess.isFinanceViewer.
-   *  This is the same function /auth/me's `project_finance_viewer` is computed
-   *  from; the capability is the newer name for that answer. */
   "scm.finance.view": (u: CapabilityCaller): boolean => isFinanceViewer(asAuthUser(u)),
 
   /** May see a product / SKU COST price (`cost_price_sen`), and ONLY that.
@@ -162,9 +128,6 @@ const PREDICATES = {
    *  owner ruling sat dead for a month. */
   "scm.productCost.view": (u: CapabilityCaller): boolean => isProductCostViewer(asAuthUser(u)),
 
-  /** May see ALL sales-side documents rather than own+downline.
-   *  GATE: scm/lib/houzs-perms.canViewAllSales — `flat scm.so.view_all OR
-   *  pmsAccess.isDirectorUser`. */
   "scm.sales.viewAll": (u: CapabilityCaller): boolean =>
     hasPermission(granted(u), "scm.so.view_all") || isDirectorUser(asAuthUser(u)),
 
@@ -191,10 +154,6 @@ const PREDICATES = {
   "scm.money.move": (u: CapabilityCaller): boolean =>
     moneyWriteDenial(asMoneyCaller(u), "scm.finance.accounting", "POST") === null,
 
-  /** Fair Report, PER STAGE. GATE: scm/lib/fair-report.fairReportAccess — called
-   *  directly, so the nav/tab visibility and the 403 are literally one function.
-   *  The FE previously re-derived these three tiers in auth/salesAccess.ts
-   *  (fairAllowedStages), a second copy of an owner ruling. */
   "fair.so.view": (u: CapabilityCaller): boolean => fairReportAccess("so", asAuthUser(u)).allowed,
   "fair.do.view": (u: CapabilityCaller): boolean => fairReportAccess("do", asAuthUser(u)).allowed,
   "fair.invoice.view": (u: CapabilityCaller): boolean =>
@@ -246,14 +205,8 @@ const PREDICATES = {
   "scm.maintenance.open": (u: CapabilityCaller): boolean =>
     canWriteScmConfigFor(u) || isDirectorFor(u),
 
-  /** Is this caller Sales staff by STABLE ORG FIELDS. GATE: pmsAccess.isSalesUser
-   *  — the classifier the SO row-scope and the Service-Case admittance both use.
-   *  The FE mirrored it as auth/salesAccess.isSalesStaff with the dept/position
-   *  terms in the OPPOSITE order and its own regex copy. */
   "org.sales.staff": (u: CapabilityCaller): boolean => isSalesUser(asAuthUser(u)),
 
-  /** Is this caller the DIRECTOR tier that sees all data. GATE:
-   *  pmsAccess.isDirectorUser (`*` wildcard OR an exact director position name). */
   "org.director": isDirectorFor,
 
   /** Is this caller EXACTLY the "Sales Director" position — the signal for the
@@ -262,34 +215,17 @@ const PREDICATES = {
    *  tier. */
   "org.salesDirector": (u: CapabilityCaller): boolean => isSalesDirectorUser(asAuthUser(u)),
 
-  /** Is this caller the defect REVIEWER position (Storekeeper Supervisor's job:
-   *  triage fresh defects outside the region states). GATE:
-   *  projectGates.isDefectReviewerPosition — the Title's row, then its name. */
   "org.defect.reviewer": (u: CapabilityCaller): boolean => isDefectReviewerPosition(asAuthUser(u)),
 
-  /** Is this caller CREW-SCOPED on projects (sees only the events they are
-   *  crewed on: helpers, storekeepers, the warehouse crew). GATE:
-   *  projectGates.isCrewScopedUser — the Title's row, then its name. */
   "org.crew.scoped": (u: CapabilityCaller): boolean => isCrewScopedUser(asAuthUser(u)),
 
-  /** May this caller open the Assistant at all. GATE: assistant-scope.canUseAssistant
-   *  — wildcard yes, field crew + Sales denied, an unrecognised position fails
-   *  CLOSED. The FE mirrored this deny list twice (auth/assistantAccess.ts route
-   *  guard + Sidebar hideForPositions); both now read this answer instead. */
   "org.assistant.use": (u: CapabilityCaller): boolean => canUseAssistant(asAuthUser(u)),
 } as const satisfies Record<string, (u: CapabilityCaller) => boolean>;
 
-/** Every capability key, frozen in declaration order. The frontend pins its own
- *  union against this list (frontend/src/auth/capabilities.test.ts reads this
- *  file), so a key added here without a client counterpart fails CI rather than
- *  silently resolving to "denied" on a screen nobody rechecked. */
 export const CAPABILITY_KEYS = Object.keys(PREDICATES).sort() as ReadonlyArray<CapabilityKey>;
 
 export type CapabilityKey = keyof typeof PREDICATES;
 
-/** The wire shape — every key present, every value a real boolean. Never
- *  partial: a missing key is indistinguishable from a false one at the call
- *  site, and "indistinguishable" is how a fail-open starts. */
 export type CapabilitySet = Readonly<Record<CapabilityKey, boolean>>;
 
 /** The all-false set — the answer for an unresolvable caller. Built fresh per
@@ -339,8 +275,6 @@ export function resolveCapabilities(
   return out;
 }
 
-/** Single-key read, for a backend caller that wants one answer without building
- *  the whole set. Same predicate, same fail-closed contract. */
 export function hasCapability(u: CapabilityCaller | null | undefined, key: CapabilityKey): boolean {
   if (!u) return false;
   return PREDICATES[key](u) === true;

@@ -1,25 +1,8 @@
-// ---------------------------------------------------------------------------
-// aiUsage.ts — one row per Anthropic call into public.ai_usage_events, and the
-// monthly cost / read-rate report the "AI usage" screen reads
-// (scm/routes/ai-usage.ts). Ported from Houzs services/aiUsage.ts (#4700),
-// fitted to Conts: no agent_runs back-fill (Conts never ran the agents), and
-// the report is the active company's, not IT-wide.
-//
-// Recording is fire-and-forget by contract: nothing here may throw into a call
-// site or change what it returns. Each site records right after its fetch
-// (recordAiResponse / recordAiError, or `await recordAi(tag, fetch(...))`). The
-// body is read from a clone, so the caller's own read is untouched.
-// ---------------------------------------------------------------------------
 import type { Env } from "../types";
 import { resolveDatabaseUrl } from "../db/pg";
 import { activeCompanyId, type CompanyScopeCtx } from "../scm/lib/companyScope";
 import { USD_TO_MYR_EST, mytDate, mytMonth, mytMonthRangeUtc } from "./agent-console";
 
-// ── Prices ───────────────────────────────────────────────────────────────────
-// USD per million tokens (Houzs's table, Anthropic's price list as of 2026-10).
-// UPDATE THIS when a call site changes model; a model missing here is priced
-// as DEFAULT_PRICE_MODEL, the dearer one, so an unknown model reads high, not
-// low. cacheWrite is the 5-minute TTL price.
 export interface ModelPrice { input: number; output: number; cacheRead: number; cacheWrite: number }
 export const AI_PRICES_USD_PER_MTOK: Record<string, ModelPrice> = {
   "claude-sonnet-4-6": { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
@@ -34,8 +17,6 @@ export interface TokenCounts {
   cacheWriteTokens: number;
 }
 
-/** Anthropic reports input, cache-read and cache-write tokens as DISJOINT
- *  counts (input_tokens excludes both cache kinds), so each is priced once. */
 export function costUsd(model: string, t: TokenCounts): number {
   const p = AI_PRICES_USD_PER_MTOK[model] ?? AI_PRICES_USD_PER_MTOK[DEFAULT_PRICE_MODEL];
   return (
@@ -51,8 +32,6 @@ export function usdToRm(usd: number): number {
   return usd * USD_TO_MYR_EST;
 }
 
-/** What each recorded feature is called on the screen. A feature missing here
- *  shows its stored name. */
 export const AI_FEATURE_LABELS: Record<string, string> = {
   bill_extract: "Scan bills (payment vouchers, AP invoices)",
   claim_receipt: "Receipt read (My claims)",
@@ -60,21 +39,15 @@ export const AI_FEATURE_LABELS: Record<string, string> = {
   utility_bill_read: "Utility bills",
 };
 
-// ── Recorder ─────────────────────────────────────────────────────────────────
-
 export interface AiUsageTag {
   env: Env;
   feature: string;
   model: string;
   companyId: number | null;
   userId: number | null;
-  /** The request's waitUntil (waitUntilOf(c)); null means the write is awaited
-   *  by whoever awaits the record call. */
   waitUntil: ((p: Promise<unknown>) => void) | null;
 }
 
-/** Hono's executionCtx getter THROWS when there is no ExecutionContext (tests,
- *  some internal calls), so read it defensively. */
 export function waitUntilOf(c: { readonly executionCtx: { waitUntil(p: Promise<unknown>): void } }): AiUsageTag["waitUntil"] {
   try {
     const ctx = c.executionCtx;
@@ -84,10 +57,6 @@ export function waitUntilOf(c: { readonly executionCtx: { waitUntil(p: Promise<u
   }
 }
 
-/** Tag for a call made inside a request: the active company and the engine
- *  user behind it (houzsUser in /api/scm, where `user` is a shared system row).
- *  A Property OS staff member forwarded through claims has no numeric engine
- *  id, so userId is null there. */
 export function requestAiTag(
   c: CompanyScopeCtx & { env: Env; readonly executionCtx: { waitUntil(p: Promise<unknown>): void } },
   feature: string,
@@ -109,7 +78,6 @@ export function requestAiTag(
   };
 }
 
-/** One public.ai_usage_events row, as written (id and created_at are defaults). */
 export interface AiUsageRow {
   feature: string;
   company_id: number | null;
@@ -126,8 +94,6 @@ export interface AiUsageRow {
 
 const ERROR_MAX = 500;
 
-/** Pure: what one call writes. `body` is the raw response text, an already
- *  parsed object, or the thrown error when `httpStatus` is null. */
 export function aiUsageRow(
   tag: Pick<AiUsageTag, "feature" | "model" | "companyId" | "userId">,
   httpStatus: number | null,
@@ -174,10 +140,7 @@ export function aiUsageRow(
 }
 
 async function insertRow(env: Env, row: AiUsageRow): Promise<void> {
-  // No Postgres configured (vitest pins DATABASE_URL to ""): nothing to record to.
   if (!resolveDatabaseUrl(env as { HYPERDRIVE?: { connectionString: string }; DATABASE_URL?: string })) return;
-  // Through the invocation's own env.DB, NOT a fresh client per row (one socket
-  // per row would pass the Worker's open-connection cap on a 12-bill batch).
   await env.DB.prepare(
     `INSERT INTO public.ai_usage_events
        (feature, company_id, user_id, model, input_tokens, output_tokens,
@@ -209,8 +172,6 @@ function schedule(tag: AiUsageTag, row: Promise<AiUsageRow>): Promise<void> {
   return work;
 }
 
-/** Record one Anthropic response. Call right after the fetch, before the caller
- *  reads the body. Never rejects. A null tag (tests) records nothing. */
 export function recordAiResponse(tag: AiUsageTag | null | undefined, resp: Response): Promise<void> {
   if (!tag) return Promise.resolve();
   try {
@@ -224,7 +185,6 @@ export function recordAiResponse(tag: AiUsageTag | null | undefined, resp: Respo
   }
 }
 
-/** Record a call whose fetch threw (network error, timeout). Never rejects. */
 export function recordAiError(tag: AiUsageTag | null | undefined, err: unknown): Promise<void> {
   if (!tag) return Promise.resolve();
   try {
@@ -234,8 +194,6 @@ export function recordAiError(tag: AiUsageTag | null | undefined, err: unknown):
   }
 }
 
-/** Wrap a call site's fetch: `await recordAi(tag, fetch(...))`. Resolves to the
- *  same Response and rethrows the same error, recording exactly one row. */
 export async function recordAi(tag: AiUsageTag | null | undefined, call: Promise<Response>): Promise<Response> {
   let resp: Response;
   try {
@@ -248,9 +206,6 @@ export async function recordAi(tag: AiUsageTag | null | undefined, call: Promise
   return resp;
 }
 
-// ── Report ───────────────────────────────────────────────────────────────────
-
-/** The last `n` MYT calendar months, oldest first, ending with `now`'s month. */
 export function lastMonths(now: Date, n: number): string[] {
   const [y, m] = mytMonth(now).split("-").map(Number);
   const out: string[] = [];
@@ -261,7 +216,6 @@ export function lastMonths(now: Date, n: number): string[] {
   return out;
 }
 
-/** One grouped row of ai_usage_events (month, feature, model). */
 export interface EventAggRow extends TokenCounts {
   month: string;
   feature: string;
@@ -275,7 +229,6 @@ export interface FeatureUsage extends TokenCounts {
   label: string;
   calls: number;
   failures: number;
-  /** Share of calls that came back with an answer, 0..100, one decimal; null with no calls. */
   readRatePct: number | null;
   rm: number;
 }
@@ -301,7 +254,6 @@ const round2 = (x: number) => Math.round(x * 100) / 100;
 const ratePct = (calls: number, failures: number): number | null =>
   calls > 0 ? Math.round(((calls - failures) / calls) * 1000) / 10 : null;
 
-/** Pure: build the per-month report from grouped rows. */
 export function buildAiUsageReport(input: {
   months: string[];
   firstRecordedAt: string | null;
@@ -361,7 +313,6 @@ const num = (v: unknown) => Number(v) || 0;
 
 type Db = Env["DB"];
 
-/** Read the window for one company from Postgres and build the report. */
 export async function loadAiUsageReport(db: Db, companyId: number, monthCount: number, now: Date): Promise<AiUsageReport> {
   const months = lastMonths(now, monthCount);
   const { startIso } = mytMonthRangeUtc(months[0]);
@@ -403,9 +354,6 @@ export async function loadAiUsageReport(db: Db, companyId: number, monthCount: n
   });
 }
 
-/** How many calls of one feature this company and person made since `sinceIso` (failed ones too: they were sent).
- *  A person with no numeric id is counted with the others who have none. null when the count cannot be read
- *  (no Postgres, table absent): the caller allows, as the recorder never blocks. */
 export async function countRecentAiCalls(
   db: Db | undefined,
   q: { companyId: number; userId: number | null; feature: string; sinceIso: string },
@@ -425,7 +373,6 @@ export async function countRecentAiCalls(
   }
 }
 
-/** The latest failed calls of one company, newest first — what went wrong. */
 export async function loadRecentAiFailures(db: Db, companyId: number, limit = 20): Promise<Array<{ at: string; feature: string; label: string; error: string | null; httpStatus: number | null }>> {
   const res = await db.prepare(`
     SELECT created_at, feature, error, http_status

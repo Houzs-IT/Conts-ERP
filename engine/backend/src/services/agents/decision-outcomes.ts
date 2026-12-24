@@ -1,22 +1,3 @@
-// ---------------------------------------------------------------------------
-// decision-outcomes.ts — did the approved action actually happen, and did it do
-// what it said it would? (Spec §9.1, the half nothing implemented.)
-//
-// The GCOA is required to "track whether approved actions were executed and
-// whether the expected result occurred; open a recovery task when verification
-// fails". Until now a decision was recorded and then forgotten: agent_decisions
-// has an `outcome` column that nothing ever filled, because that table is
-// append-only and filling it later would mean editing a decision after the fact.
-//
-// An outcome is therefore its own row. One decision can accrue several — executed
-// now, verified later, contradicted next week — which is what the question needs.
-//
-// THIS FILE PROMOTES NOTHING. summarisePromotionEvidence() returns evidence and a
-// list of reasons NOT to promote; the Stage 1→2→3 ladder stays a human decision
-// (§10.5). Encoding "80% success = promote" would quietly turn a governance
-// question into an arithmetic one, and the spec puts it in a human's hands.
-// ---------------------------------------------------------------------------
-
 export type OutcomeKind = 'EXECUTED' | 'FAILED' | 'VERIFIED' | 'CONTRADICTED' | 'SKIPPED';
 
 export interface OutcomeRow {
@@ -29,8 +10,6 @@ export interface OutcomeRow {
   observedBy?: string | null;
 }
 
-/** Write ONE observation. Best-effort, like recordDecision: failing to record an
- *  observation must never fail the operation being observed. */
 export async function recordOutcome(
   db: D1Database,
   o: Omit<OutcomeRow, 'observedAt'> & { observedAt?: string },
@@ -60,26 +39,12 @@ export interface PromotionEvidence {
   verified: number;
   contradicted: number;
   skipped: number;
-  /** Decisions with an EXECUTED but no VERIFIED/CONTRADICTED yet. The honest
-   *  middle: we did it and never checked. */
   executedButUnverified: number;
-  /** FAILED or CONTRADICTED with no recovery_ref — nobody picked it up. */
   unrecovered: number;
-  /** NEVER true. Promotion is a human act; this carries the reasons a human
-   *  should weigh, not a verdict. */
   autoPromote: false;
-  /** Concrete reasons to hold, newest concern first. Empty ≠ "promote". */
   concerns: string[];
 }
 
-/**
- * Fold observations into evidence, per decision (not per row) so an agent that
- * logs three observations for one action does not look three times as busy.
- *
- * A decision's kind is resolved by PRECEDENCE, not by recency: CONTRADICTED beats
- * VERIFIED beats FAILED beats EXECUTED beats SKIPPED. A later "verified" must not
- * erase an earlier contradiction — the bad news is the part worth keeping.
- */
 export function summarisePromotionEvidence(rows: readonly OutcomeRow[]): PromotionEvidence {
   const byDecision = new Map<string, OutcomeRow[]>();
   for (const r of rows) {

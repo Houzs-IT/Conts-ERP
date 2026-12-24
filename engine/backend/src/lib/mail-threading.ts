@@ -1,16 +1,8 @@
-// Mail Center RFC threading (DEV-03 / PRD T-011 P1).
-//
-// A customer's mail client threads a reply by its In-Reply-To / References
-// headers, and our inbound side finds the thread the same way (message_id).
-// Resend assigns the Message-ID of what we send and does not take ours, so the
-// outbound row gets it afterwards from GET /emails/:id. Until it has one, a
-// reply to that message cannot find its thread.
 import type { Env } from "../types";
 
 const REFERENCES_CAP = 20;
 const BACKFILL_WINDOW_MS = 3 * 86_400_000;
 
-/** Headers for a reply, from the thread's known Message-IDs, oldest first. */
 export function threadingHeaders(messageIds: string[]): Record<string, string> | null {
   const ids = messageIds.map((s) => s.trim()).filter(Boolean);
   if (ids.length === 0) return null;
@@ -20,7 +12,6 @@ export function threadingHeaders(messageIds: string[]): Record<string, string> |
   };
 }
 
-/** The thread's Message-IDs in the order the messages happened. */
 export async function threadMessageIds(db: D1Database, threadId: string): Promise<string[]> {
   const rows = await db
     .prepare(
@@ -59,9 +50,6 @@ export async function resendMessageId(env: Env, providerId: string): Promise<str
   return (await fetchResendEmail(env, providerId))?.messageId ?? null;
 }
 
-/** Copy Resend's Message-ID onto recent outbound rows that lack one. A queued
- *  row gets its provider id from the outbox once the retry delivers it.
- *  companyId null = every company (the cron). Returns rows filled. */
 export async function backfillOutboundMessageIds(
   db: D1Database,
   env: Env,
@@ -94,8 +82,6 @@ export async function backfillOutboundMessageIds(
   return filled;
 }
 
-/** Thread id of the first referenced message in this company. null company =
- *  the companies master is absent (single-company), so no predicate. */
 export async function threadForReferences(
   db: D1Database,
   refs: string[],
@@ -129,10 +115,6 @@ export type OutboundMessage = {
   companyId: number | null;
 };
 
-/** Store one sent (or queued) Mail Center message. Bcc is never stored: it was
- *  blind, and a thread anyone on the mailbox can open is the wrong place to
- *  record it. To/Cc are the full lists, which the thread view renders and the
- *  next reply-all reads back. */
 export async function recordOutboundMessage(db: D1Database, m: OutboundMessage): Promise<string> {
   const id = crypto.randomUUID();
   const now = new Date().toISOString();

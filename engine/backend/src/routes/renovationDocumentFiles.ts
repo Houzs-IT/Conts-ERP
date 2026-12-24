@@ -1,14 +1,3 @@
-/* GET /api/renovation/:id/document-files — every photo and document attached to the project's transaction
-   documents (owner, 16 Oct 2026; migration 0119), grouped by document, so the project page shows everything in one
-   place: quotations, sales orders, variation orders, purchase orders, delivery orders (with the driver's
-   proof-of-delivery photo), goods received, returns and invoices. Which documents belong to the project is
-   services/renovation/documents.ts's rule, plus the variation orders of its sales orders and the purchase invoices
-   of its POs and goods receipts, and the payment vouchers and AP invoices with a line charged to the project. Read-only: files are added and removed on each document's own page.
-   GET /api/renovation/:id/document-files/:type/:docId/:fileId streams one, after checking the document is the
-   project's, so a project viewer sees the files without needing each supply chain screen.
-   Both levels: each document's own files, then its lines' files under the line (number, item code, description).
-   A line's files are listed once, on the document they were added to (not again on every document downstream). */
-
 import { Hono, type Context } from "hono";
 import type { Env } from "../types";
 import { requirePageAccess } from "../middleware/auth";
@@ -28,9 +17,7 @@ const db = (c: Ctx) => c.env.DB as unknown as Db;
 export interface ProjectLineGroup { id: string; lineNo: number; sku: string; description: string; files: DocFile[] }
 export interface ProjectDocGroup {
   type: DocType; label: string; id: string; no: string; date: string | null; status: string;
-  /** The document's own files (a DO's proof-of-delivery photo first). */
   files: DocFile[];
-  /** Lines with files, in line order. */
   lines: ProjectLineGroup[];
 }
 
@@ -91,7 +78,6 @@ app.get("/:id/document-files", requirePageAccess("projects.list"), async (c) => 
       const all = files.get(`${d.type}:${d.id}`) ?? [];
       const lineList = all.some((f) => f.lineId) ? await listLines(db(c), d) : [];
       const lineIds = new Set(lineList.map((l) => l.id));
-      /* A line rewritten since its files were added: its files stay with the document (see readDocFiles). */
       const list = all.filter((f) => !f.lineId || !lineIds.has(f.lineId)).map((f) => (f.lineId ? { ...f, from: "a line since changed" } : f));
       if (d.type === "delivery_order") {
         const pods = await podFiles(db(c), d.id).catch(() => []);
@@ -124,7 +110,6 @@ app.get("/:id/document-files/:type/:docId/:fileId", requirePageAccess("projects.
   if (!Number.isInteger(id) || id <= 0 || !isDocType(type)) return c.json({ error: "invalid_id" }, 400);
   const companyId = await projectCompany(c, id);
   if (companyId == null) return c.json({ error: "not_found" }, 404);
-  /* A production order's files show on the project's Site tab; it is not one of the project's listed documents. */
   const inProject = expand(`SELECT o.po_number AS no FROM scm.production_orders o
                              WHERE o.id::text = ? AND o.company_id = ?2 AND (o.project_id = ?1 OR o.source_po_id IN (${POS}))`, id, companyId);
   const order = type === "production_order" ? await db(c).prepare(inProject.text).bind(docId, ...inProject.args).first<{ no: string }>() : null;

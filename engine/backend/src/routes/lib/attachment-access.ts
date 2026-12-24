@@ -50,17 +50,14 @@ export type AttachmentKey =
   | { kind: "task"; itemId: number }
   | { kind: "slip" };
 
-/** Encoded "/", "\" or "." (and a double-encoded anything) in the request path. A legitimate key never needs one. */
 const ENCODED_SEPARATOR = /%(2f|5c|2e|25)/i;
 
-/** True when the raw request path smuggles a separator past the router in encoded form. */
 export function hasEncodedSeparator(rawPath: string): boolean {
   return ENCODED_SEPARATOR.test(rawPath);
 }
 
 const positiveId = (s: string): number | null => (/^[1-9]\d{0,9}$/.test(s) ? Number(s) : null);
 
-/** The allowlisted shape of a key, or null when the key is not one this route may serve. */
 export function parseAttachmentKey(key: string): AttachmentKey | null {
   if (!key || key.length > 512) return null;
   // eslint-disable-next-line no-control-regex -- refusing control characters is the point
@@ -87,7 +84,6 @@ export function parseAttachmentKey(key: string): AttachmentKey | null {
 
 type ProjectRow = { id: number; pic_id: number | null; created_by: number | null };
 
-/** The project a parsed key belongs to, in the caller's active company, or null. */
 async function projectFor(c: AccessCtx, key: string, parsed: AttachmentKey): Promise<ProjectRow | null> {
   const coSql = activeCompanySql(c, "p.company_id");
   const cols = "p.id, p.pic_id, p.created_by";
@@ -105,7 +101,6 @@ async function projectFor(c: AccessCtx, key: string, parsed: AttachmentKey): Pro
       .bind(parsed.itemId)
       .first<ProjectRow>();
   }
-  // A slip key is served only as a project's POD photo: the row that files it names the project.
   return c.env.DB.prepare(
     `SELECT ${cols} FROM project_phase_photos pp JOIN projects p ON p.id = pp.project_id
       WHERE pp.r2_key = ?${coSql} ORDER BY pp.id LIMIT 1`,
@@ -161,7 +156,6 @@ function mayOpenMoneyFile(user: AuthUser, p: ProjectRow, file: string): boolean 
   return true;
 }
 
-/** GET /:id's sales-report scoping: a non-director sees only their own and their downline's report files. */
 async function mayOpenSalesReport(c: AccessCtx, user: AuthUser, p: ProjectRow, key: string): Promise<boolean> {
   const canSeeAll = isFinanceViewer(user) || hasPermission(grantedOf(user), "service_cases.manage");
   if (canSeeAll) return true;
@@ -170,15 +164,12 @@ async function mayOpenSalesReport(c: AccessCtx, user: AuthUser, p: ProjectRow, k
   )
     .bind(p.id, key)
     .first<{ uploaded_by: number | null }>();
-  // A file no report row names has no rep: fail closed, as the scoping does.
   if (!row) return false;
   return (await scopeSalesReportsForUser(c.env, user.id, [row], false)).length > 0;
 }
 
-/** GET /:id's checklist strips: Quotation / Agreement (WF_SENSITIVE) rows and the Setup & Dismantle document rows
- *  (except the SALES PIC deliverables) take their attachments with them. */
 async function mayOpenTaskFile(c: AccessCtx, user: AuthUser, p: ProjectRow, itemId: number): Promise<boolean> {
-  if (user.position_id == null) return true; // position-gated there too: un-migrated users keep legacy access
+  if (user.position_id == null) return true;
   const pms = getPmsAccess(user, p);
   if (pms.canSensitive && pms.canSetupDismantle) return true;
   const item = await c.env.DB.prepare(

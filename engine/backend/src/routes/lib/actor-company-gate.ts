@@ -17,7 +17,7 @@ export async function targetWithinActorCompanies(
   targetUserId: number,
 ): Promise<{ ok: true } | { ok: false; body: { error: string; message: string } }> {
   const mine = allowedCompanyIds(c);
-  if (mine === undefined) return { ok: true }; // context unreadable — degrade
+  if (mine === undefined) return { ok: true };
   const r = await c.env.DB.prepare(
     `SELECT company_id FROM user_companies WHERE user_id = ?`,
   )

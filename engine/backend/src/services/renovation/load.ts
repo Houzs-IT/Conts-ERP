@@ -78,7 +78,6 @@ export interface ProjectRow {
   notes: string | null;
   created_at: string | null;
   archived_at: string | null;
-  /* simplified project (migration 0083); optional so older fixtures still type */
   sales_person_id?: number | null;
   sales_person_name?: string | null;
   designer_person_id?: number | null;
@@ -95,10 +94,8 @@ export interface ProjectRow {
   hold_at?: string | null;
   source?: string | null;
   source_ref?: string | null;
-  /* filled by the app, never typed (migration 0117, projectDates.ts) */
   start_date?: string | null;
   end_date?: string | null;
-  /* The works start, set by Start project (migration 0340): SLA lines are dated from it. */
   works_started_on?: string | null;
 }
 
@@ -191,7 +188,6 @@ export interface TaskRow {
   done_at: string | null;
   completed_by_grn_id: string | null;
   notes: string | null;
-  /* migration 0084; optional so older fixtures still type */
   category_code?: string | null;
   occurrence?: number;
   source?: string | null;
@@ -212,12 +208,8 @@ export interface ProjectFacts {
   stored: StoredStage[];
   checklist: ChecklistRow[];
   so: SoRow | null;
-  /** The first confirmed sales order linked to the project, of any kind (owner, 24 Oct 2026: a confirmed SO is the
-      signed contract, whether it came from a renovation quotation or the sales order form). */
   signedSo?: SoRow | null;
-  /** live lines (not omitted); null when there is no renovation SO or lines cannot be read */
   lines: ContractLine[] | null;
-  /** every ITEM/CHILD line including VO-omitted ones (trade tasks need omissions) */
   allLines: RawLine[] | null;
   linesUnavailable: "no_so" | "table_missing" | null;
   poLines: PoLineRow[];
@@ -228,20 +220,15 @@ export interface ProjectFacts {
   taskLines: TaskLineRow[];
   handover: HandoverRow | null;
   defects: DefectRow[];
-  /* simplified project; optional so older fixtures still type */
   flowSteps?: FlowStepRow[];
   keyHolder?: KeyHolder | null;
   vo?: VoSummary | null;
-  /** the current step against its SLA (stepSla.ts); filled by syncStepSla, absent before migration 0121 */
   stepSla?: StepSlaView | null;
-  /** what the stage rules read (stageLoad.ts, owner 19 Nov 2026); absent on fixtures, which then fall back to the SO facts above */
   stage?: StageInputs | null;
 }
 
 export interface LoadOptions {
-  /** Only the checklist rows the board needs (by item_key) instead of all. */
   checklistKeys?: readonly string[];
-  /** false skips the stage reads (stageLoad.ts); the stages then fall back to the facts loaded here. */
   stage?: boolean;
 }
 
@@ -253,12 +240,10 @@ export async function loadProjectRows(db: Db, companySql: string, opts: { projec
   if (opts.projectId != null) { where.push("p.id = ?"); args.push(opts.projectId); }
   if (!opts.includeArchived) where.push("p.archived_at IS NULL");
   const list = await rows<ProjectRow>(db, `SELECT ${PROJECT_COLS} FROM projects p ${PROJECT_PEOPLE_JOINS} WHERE ${where.join(" AND ")}${companySql} ORDER BY p.id DESC`, ...args);
-  /* bigint columns arrive as strings from postgres.js; every map below keys on numbers. */
   const num = (x: unknown) => (x == null ? null : Number(x));
   return list.map((p) => ({ ...p, id: Number(p.id), company_id: Number(p.company_id), project_type_id: num(p.project_type_id), pic_id: num(p.pic_id) }));
 }
 
-/** Rows by key, each group in the order the rows came; a row without a key is left out. */
 function groupBy<T, K>(xs: readonly T[], keyOf: (x: T) => K | undefined): Map<K, T[]> {
   const out = new Map<K, T[]>();
   for (const x of xs) {
@@ -291,8 +276,6 @@ interface Lookups {
   assignees: Array<{ task_id: number; id: number; name: string }>;
 }
 
-/** Project types, sales orders, task lines, flow steps, key holders and task assignees, in one statement. Every column
-    is text, a number or a boolean, so the JSON round trip gives the same values the separate reads gave. */
 async function loadLookups(db: Db, pids: readonly number[], typeIds: readonly number[], companyIds: readonly number[]): Promise<Lookups> {
   const r = await db.prepare(
     `SELECT ${jsonList(`SELECT id::int AS id, slug, name, to_json(stage_keys) AS stage_keys, checklist_template_id::int AS checklist_template_id
@@ -333,8 +316,6 @@ export async function loadRenovationFacts(db: Db, projects: readonly ProjectRow[
   const keys = opts.checklistKeys ?? null;
 
   const companyIds = [...new Set(projects.map((p) => Number(p.company_id)))];
-  /* The reads whose columns are all text, numbers and booleans come back in one statement as JSON (same values, one
-     round trip instead of six); the ones with timestamps keep their own statement so they still arrive as dates. */
   const [lookups, stages, checklist, tasks, handovers, defects] = await Promise.all([
     loadLookups(db, pids, typeIds, companyIds),
     rows<StoredStage & { project_id: number }>(db,
@@ -379,15 +360,10 @@ export async function loadRenovationFacts(db: Db, projects: readonly ProjectRow[
   }
   for (const t of tasks) t.assignees = assigneesByTask.get(Number(t.id)) ?? [];
 
-  /* A project may hold more than one renovation SO (owner, 26 Nov 2026): the earliest is the main contract that
-     drives the instalment prompts, every one adds its lines and its money. An SO without so_kind = RENOVATION is a
-     furniture order and never drives stages. */
   const sosByProject = groupBy(sos, (so) => (so.so_kind === "RENOVATION" ? Number(so.project_id) : undefined));
   for (const list of sosByProject.values()) list.sort((a, b) => String(a.so_date ?? "9999").localeCompare(String(b.so_date ?? "9999")) || a.doc_no.localeCompare(b.doc_no));
   const docNos = [...sosByProject.values()].flat().map((s) => s.doc_no);
 
-  /* The renovation contracts' billing is read once and shared with the stage reads (stageLoad.ts reads the same
-     contracts' payments), instead of once each. */
   const renoSos = [...sosByProject.values()].flat();
   const views: Promise<Map<string, BillingView> | null> = renoSos.length ? billingViewsOrMissing(db, renoSos.map((s) => s.doc_no)) : Promise.resolve(new Map());
   const [lineRes, poLines, doRows, siteRows, billingByDoc, voRows, stageBy] = await Promise.all([
@@ -446,8 +422,6 @@ export async function loadRenovationFacts(db: Db, projects: readonly ProjectRow[
     pods.set(r.so_item_id, p);
   }
 
-  /* Each long list is sorted into projects once. Searching it again for every project grew with projects x tasks x task
-     lines, until the board rows took longer than a request may and the Projects list had no stages (21 Dec 2026). */
   const typeById = new Map(types.map((t) => [Number(t.id), t]));
   const stagesBy = groupBy(stages, (s) => Number(s.project_id));
   const checklistBy = groupBy(checklist, (c) => Number(c.project_id));
@@ -497,8 +471,6 @@ export async function loadRenovationFacts(db: Db, projects: readonly ProjectRow[
   return out;
 }
 
-/** A project's billing over all its contracts: the main (first) contract's instalments, with the contract sum,
-    money received and VO total of every contract added up. */
 function combinedBilling(list: BillingFacts[]): BillingFacts {
   const [main, ...rest] = list;
   if (rest.length === 0 || !main.available) return main;
@@ -506,7 +478,6 @@ function combinedBilling(list: BillingFacts[]): BillingFacts {
   return { ...main, contractSen: add((b) => b.contractSen), receivedTotalSen: add((b) => b.receivedTotalSen), voTotalSen: add((b) => b.voTotalSen) };
 }
 
-/** Variation orders per contract (phase 2's scm.reno_variation_orders), not counting cancelled ones. Null when the table is missing. */
 export async function loadVoCounts(db: Db, docNos: readonly string[]): Promise<Map<string, VoSummary> | null> {
   const out = new Map<string, VoSummary>();
   if (docNos.length === 0) return out;
@@ -541,8 +512,6 @@ interface LineDbRow {
   sub_category: string | null;
 }
 
-/** Contract lines per the integration contract: reno_doc_lines (owner SO, kind ITEM/CHILD)
-    joined to live SO items and their products. VO-omitted lines are returned flagged. */
 export async function loadContractLines(db: Db, docNos: readonly string[]): Promise<{ lines: RawLine[] | null }> {
   if (docNos.length === 0) return { lines: [] };
   let res: LineDbRow[];
@@ -611,7 +580,6 @@ export async function loadBilling(db: Db, sos: readonly SoRow[], pre?: Promise<M
   return out;
 }
 
-/** Phase 2's billing views of these contracts; null when its tables are missing (any other error is thrown). */
 export async function billingViewsOrMissing(db: Db, docNos: readonly string[]): Promise<Map<string, BillingView> | null> {
   try {
     return await billingViews(renoDbFromD1(db), docNos);
@@ -621,7 +589,6 @@ export async function billingViewsOrMissing(db: Db, docNos: readonly string[]): 
   }
 }
 
-/** Phase 2's billing view in the shape the stage prompts, gate and board read. */
 export function billingFactsOf(v: BillingView): BillingFacts {
   return {
     available: true,

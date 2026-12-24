@@ -1,22 +1,3 @@
-// ---------------------------------------------------------------------------
-// Announcement escalation — "notify the supervisors of whoever has not
-// acknowledged". ONE implementation behind two triggers:
-//
-//   · the drawer's "Notify their supervisors" (POST /:id/escalate, optional
-//     department filter) — the poster's click;
-//   · the overdue cron (owner 2026-09-06, "做逾期自动通知主管的 cron"): every
-//     30 minutes, a notice that REQUIRES acknowledgement, is deliverable, and
-//     is older than the ACK_OVERDUE_HOURS window (the same 48h that paints a
-//     person "overdue" in the drawer) is escalated ONCE, automatically.
-//
-// One system notice per supervisor (source 'ack_escalation', via
-// postPersonalNotice — idempotent on its own target set), listing their
-// pending people. `announcements.escalated_at` (mig 20260906T0833) records
-// that the escalation ran, so the cron never re-notifies and the drawer can
-// say so; a manual click sets it too. It is set even when nobody could be
-// notified (nothing pending, or pending people with no manager), so an old
-// notice is not re-scanned every half hour forever.
-// ---------------------------------------------------------------------------
 import type { Env } from "../types";
 import {
   ACK_OVERDUE_HOURS,
@@ -39,10 +20,6 @@ export type EscalationResult = {
   unsupervised: number;
 };
 
-/**
- * Escalate ONE notice: a system notice to each supervisor of the people still
- * pending (optionally only those in `departmentId`), then stamp escalated_at.
- */
 export async function escalatePending(
   env: Env,
   ann: AnnouncementRow,
@@ -73,7 +50,6 @@ export async function escalatePending(
       source: "ack_escalation",
     });
   }
-  // The managers' bell slices just changed.
   if (byManager.size > 0) await bumpConfigVersion(env, "banner");
   try {
     // company-scope: ONE notice by primary key, already scoped by the caller (route: getScopedAnnouncement; cron: the whole table is its scope).
@@ -81,8 +57,6 @@ export async function escalatePending(
       .bind(new Date(now).toISOString(), ann.id)
       .run();
   } catch (e) {
-    // A mirror without the column (pre-migration window) still delivers the
-    // notices; only the "already escalated" memory is lost for that run.
     console.error("[announcements] escalated_at not recorded:", (e as Error).message);
   }
   return {
@@ -93,20 +67,12 @@ export async function escalatePending(
 }
 
 export type OverdueEscalationRun = {
-  /** Candidate rows read (old enough, active, human, not yet escalated). */
   scanned: number;
-  /** Notices escalated this run (stamped), whether or not anyone was notified. */
   escalated: number;
-  /** Supervisor notices posted in total. */
   supervisors: number;
-  /** Pending people who have no manager and so reached nobody. */
   unsupervised: number;
 };
 
-/**
- * The cron: escalate every acknowledgement-required notice that has been
- * live for longer than ACK_OVERDUE_HOURS and has not been escalated yet.
- */
 export async function runOverdueEscalation(
   env: Env,
   now = Date.now(),
@@ -122,8 +88,6 @@ export async function runOverdueEscalation(
     .all<AnnouncementRow>();
   const out: OverdueEscalationRun = { scanned: res.results.length, escalated: 0, supervisors: 0, unsupervised: 0 };
   for (const ann of res.results) {
-    // created_at passed the SQL cutoff; a scheduled notice went live later,
-    // so the window is re-checked against the instant it became readable.
     if (!deliverableNow(ann, now) || !announcementRequiresAck(ann) || !isOverdue(ann, now)) continue;
     const r = await escalatePending(env, ann, null, now);
     out.escalated += 1;

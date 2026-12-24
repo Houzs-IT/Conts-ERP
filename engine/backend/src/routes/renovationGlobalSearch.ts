@@ -24,7 +24,6 @@ const fromB64url = (v: string) => Uint8Array.from(atob(v.replace(/-/g, "+").repl
 
 export interface SearchAssertion { email: string; access: ContsAccess }
 
-/** `base64url(JSON).base64url(HMAC-SHA256)` marked aud 'search', so neither a sign-on nor a claims statement passes. */
 export async function verifySearchAssertion(secret: string, token: string, now = Date.now()): Promise<SearchAssertion | null> {
   const [body, sig] = token.split(".");
   if (!body || !sig) return null;
@@ -52,7 +51,6 @@ const searchCaller: MiddlewareHandler<{ Bindings: ContsEnv; Variables: Vars }> =
   const user = await c.env.DB.prepare(`SELECT id, status FROM users WHERE lower(email) = ?`).bind(a.email).first<{ id: number; status: string }>();
   if (!user) return c.json({ error: "no_engine_account", message: "No supply chain account yet." }, 409);
   if (user.status !== "active") return c.json({ error: "disabled", message: "This supply chain account is switched off." }, 403);
-  /* companyContext reads only the user's id (its user_companies grants). */
   c.set("user", { id: user.id, email: a.email } as unknown as AuthUser);
   c.set("contsSearchAccess", a.access);
   await next();

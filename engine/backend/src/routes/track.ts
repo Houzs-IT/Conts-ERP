@@ -17,8 +17,6 @@ async function bruteGuard() {
 }
 
 app.post("/", async (c) => {
-  // Per-IP brute-force cap on the (case-no + phone) lookup — the ASSR-number
-  // space is predictable, so this backs up the 500ms bruteGuard() below.
   const limited = await checkRateLimit(c, "track", clientIp(c), 20, 900);
   if (limited) return limited;
 

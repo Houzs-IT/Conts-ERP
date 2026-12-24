@@ -3,9 +3,6 @@ import { issueSurveyToken } from "./assr";
 import { sendEmail, publicUrl } from "./email";
 import { resolveCompanyCode, getBrandingForCompany } from "./branding";
 
-/* The satisfaction survey a case sends when it reaches 'completed' — shared by
-   the manual stage change (POST /api/assr/:id/transition) and the crew's
-   delivery POD closing the case (scm/routes/delivery-job-progress.ts). */
 export async function sendCompletionSurvey(env: Env, id: number): Promise<void> {
   const row = await env.DB.prepare(
     `SELECT assr_no, customer_name, customer_email, email_for_survey, company_id

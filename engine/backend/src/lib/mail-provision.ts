@@ -1,6 +1,3 @@
-// Personal Mail Center mailboxes (DEV-03 / PRD T-011 P3). The atomic alias
-// helper moved here from routes/users.ts unchanged; invite, accept-invite and
-// the user edit screen all provision through it.
 import type { Env } from "../types";
 import { getBranding } from "../services/branding";
 import { resolveDatabaseUrl } from "../db/pg";
@@ -16,7 +13,6 @@ export interface PersonalMailboxAliasChange {
   old_alias: string;
   old_mailbox_id: string | null;
   new_alias: string;
-  // The canonical id resolved inside the same commit as users.email_alias.
   mailbox_id: string | null;
 }
 
@@ -28,14 +24,11 @@ export class AliasMailboxCollisionError extends Error {
 }
 
 export async function companyMailboxDomain(env: Env): Promise<string> {
-  // Conts: the domain Cloudflare Email Routing receives for (services/branding.ts defaults to help@theconts.com).
   const fallback = "theconts.com";
   try {
     const branding = await getBranding(env);
     return (branding.email.split("@")[1] || fallback).trim().toLowerCase();
   } catch {
-    // Branding is optional during bootstrap. Provisioning writes below remain
-    // fail-closed; this is only the established default-domain fallback.
     return fallback;
   }
 }
@@ -78,9 +71,6 @@ export async function changePersonalMailboxAliasAtomically(
     .first<{ id: string }>();
 
   if (resolveDatabaseUrl(env)) {
-    // PostgreSQL path: one statement is one real transaction. Every mutating
-    // CTE is gated by ready_user, so collision or concurrent alias drift writes
-    // nothing. d1Compat.batch is intentionally not used on the PG path.
     const result = await env.DB.prepare(
       `WITH target_user AS (
          SELECT id, email_alias
@@ -212,9 +202,6 @@ export async function changePersonalMailboxAliasAtomically(
       mailbox_id: result.mailbox_id,
     };
   } else {
-    // Native D1 path. Cloudflare D1 batch is transaction-bound: any statement
-    // failure rolls the whole batch back. This branch is selected only when no
-    // PG/HYPERDRIVE URL exists, so d1Compat.batch is never trusted here.
     const expectedUser = `EXISTS (
       SELECT 1 FROM users
        WHERE id = ? AND lower(COALESCE(email_alias, '')) = ?
@@ -325,8 +312,6 @@ export async function changePersonalMailboxAliasAtomically(
   }
 }
 
-/** "first.last" from a display name (ASCII letters and digits only); one word
- *  stays one word. null when nothing usable is left. */
 export function defaultPersonalLocalPart(name: string | null | undefined): string | null {
   const words = (name ?? "")
     .normalize("NFKD")
@@ -338,8 +323,6 @@ export function defaultPersonalLocalPart(name: string | null | undefined): strin
   return words.length === 1 ? words[0] : `${words[0]}.${words[words.length - 1]}`;
 }
 
-/** Another person's alias or login, a mailbox someone else owns, or a
- *  department mailbox. An unowned inbound-created row is free to claim. */
 export async function isPersonalAddressTaken(db: D1Database, address: string, userId: number | null): Promise<boolean> {
   const lc = address.trim().toLowerCase();
   const me = userId ?? 0;
@@ -360,7 +343,6 @@ export async function isPersonalAddressTaken(db: D1Database, address: string, us
   return !!row;
 }
 
-/** The first free first.last@domain, then first.last2 … first.last9. */
 export async function freePersonalAddress(env: Env, userId: number | null, name: string | null | undefined): Promise<string | null> {
   const local = defaultPersonalLocalPart(name);
   if (!local) return null;
@@ -372,9 +354,6 @@ export async function freePersonalAddress(env: Env, userId: number | null, name:
   return null;
 }
 
-/** A newly provisioned address waits until an admin adds it as a custom address
- *  in Cloudflare Email Routing (Conts; Houzs: a Google alias)
- *  (R2); one that has already received mail is live. */
 export async function markMailHostPending(db: D1Database, mailboxId: string): Promise<void> {
   await db
     .prepare(
@@ -389,8 +368,6 @@ export async function markMailHostPending(db: D1Database, mailboxId: string): Pr
     .run();
 }
 
-/** Invite / accept-invite: give the person their address through the atomic
- *  helper. No `requested` = keep the current address, else the default first.last. */
 export async function provisionPersonalMailbox(
   env: Env,
   userId: number,

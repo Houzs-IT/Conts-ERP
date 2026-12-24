@@ -1,8 +1,3 @@
-/* Beta answers are per user and per company, so every GET under /api/beta/* must say "private, no-cache" and vary on the
-   headers that pick the user and the company. A shared cache holding one user's board would show it to the next user.
-   index.ts puts the headers on the /api/beta/* PREFIX, so a route added later is covered without its author remembering.
-   `app.request()` through the real app stops at the auth gate, so this drives the same two middlewares on a small app and
-   then proves the real app mounts them behind the gate. */
 import { describe, expect, it } from "vitest";
 import { Hono } from "hono";
 import { etag } from "hono/etag";
@@ -15,7 +10,6 @@ function betaApp(): Hono {
   app.use("/api/beta/*", betaCacheHeaders);
   app.get("/api/beta/board", (c) => c.json({ projects: [] }));
   app.get("/api/beta/projects/:id/workspace", (c) => c.json({ id: c.req.param("id") }));
-  // A route added later, in a different file, with no cache code of its own.
   app.get("/api/beta/projects/:id/later", (c) => c.json({ later: true }));
   app.get("/api/beta/missing", (c) => c.json({ error: "not_found" }, 404));
   app.put("/api/beta/events/1", (c) => c.json({ ok: true }));
@@ -79,7 +73,6 @@ describe("index.ts mounts the Beta cache headers on the prefix, behind the auth 
     expect(tagger, "etag() is not mounted on /api/beta/*").toBeDefined();
     expect(headers?.index).toBeGreaterThan(gate);
     expect(tagger?.index).toBeGreaterThan(gate);
-    // etag outermost, so its 304 is built after the headers are on the response.
     expect(tagger?.index).toBeLessThan(headers?.index ?? -1);
   });
 });

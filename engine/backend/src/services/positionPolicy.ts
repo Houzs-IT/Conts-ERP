@@ -1,71 +1,12 @@
-// ----------------------------------------------------------------------------
-// positionPolicy — THE single authoritative position-access policy, in code.
-//
-// WHY THIS EXISTS. Owner-directed architecture change (Lim Wei Siang, 2026-07-18):
-// stop deriving a position's page access from the `position_page_access` matrix
-// TABLE and define it by ONE code policy he directs line by line ("这个有那个没有").
-// The end state is a SINGLE rule — not the old matrix AND a separate sales
-// mechanism coexisting. This module is that one rule. The matrix stays in the DB
-// (its editor + export are untouched) but is no longer READ to resolve access for
-// the positions this policy covers; auth.ts asks THIS module.
-//
-// THE MODEL — default-FULL, restrict only the named cohorts. Owner's interim
-// intent: "暂时都可以看到系统里的所有内容". EXCEPT Driver, Helper, Storekeeper,
-// Storekeeper Supervisor (an explicit whitelist below) and the Sales tiers, a
-// position resolves to fullAccessMap(). A position this module cannot classify
-// falls to FULL, never to none — fail OPEN. That is the anti-lockout guarantee:
-// "unknown" and "unrestricted" both land on full, so no covered position can
-// resolve to an empty map by accident.
-//
-// SALES IS ONE COHORT IN THIS SAME POLICY — AND NOW RESOLVED HERE. The earlier
-// step marked sales a KNOWN cohort but DEFERRED its page-access resolution to the
-// legacy matrix (`resolutionDeferred: true`). THIS step folds it in: the four
-// sales positions get an explicit page-access whitelist below — their prod rows
-// (positionAccessSnapshot) PLUS the imported SALES_JD leaf levels — resolved
-// through the SAME resolver the restricted cohort uses, so positionPolicy is now
-// the single page-access SOURCE for ALL 17 positions. `resolutionDeferred` is
-// gone. What is NOT ripped out, deliberately: the enforcement MECHANISMS that
-// derive the non-page dimensions from the same org fields — salesJdDenial (the
-// enforced returns 403, still consulted by area-guard + reports.ts), salesScope
-// (own+downline row scope), and the pmsAccess/houzs-perms margin+director gates.
-// The policy's FLAGS record those decisions (orderScope / canSeeMargin /
-// canSeeCommission / announcementScope) and a test pins that the flags AGREE with
-// those live helpers for the sales cohort — the policy is the authority, the
-// mechanisms are its hands. Proven byte-identical to the pre-fold resolution for
-// every sales position (positionPolicy.test.ts, before/after over the snapshot).
-//
-// scm_l2_configured IS DERIVED HERE, NOT FORCED. A restricted whitelist is fed
-// through the SAME resolver the DB path uses (resolvePositionAccessFromRows), so
-// its explicit `scm*` rows set `explicitScm` by the identical mechanism the live
-// table would have — the restricted cohort is honestly SCM-configured because we
-// deliberately configured its SCM areas, and the area-guard therefore ENFORCES
-// its `none` denials (without that, step 3 of area-guard.ts falls open to the
-// coarse scm.access umbrella and a Storekeeper could write a stock transfer). The
-// FULL and fail-open branches leave `explicitScm` FALSE — the same value `*`
-// gets — so nothing is force-narrowed: a full position has full on every key and
-// the guard has nothing to enforce. This honours "do not force scm_l2_configured"
-// where it matters (the full/gap positions, the z1 mass-lockout risk) while still
-// enforcing a hand-authored, complete whitelist.
-// ----------------------------------------------------------------------------
-
 import {
   fullAccessMap,
   resolvePositionAccessFromRows,
   type AccessLevel,
   type PageAccessMeta,
 } from "./pageAccess";
-// The Sales JD's SCM leaf levels + cohort detection live in salesJdAccess and are
-// IMPORTED here rather than restated: this module folds those SAME levels into the
-// sales cohort's page-access rows, so there is ONE definition of "what a Sales
-// position may do on the SCM sales chain" (orders/delivery/invoices/returns) and
-// ONE Sales-cohort detection rule. salesJdAccess does not import this module, so
-// there is no cycle.
 import { SALES_JD, isSalesCohort } from "./salesJdAccess";
 import type { PositionPolicyRow, RestrictedProfile } from "./positionPolicyRows";
 
-/** A code-defined explicit access row — same shape resolvePositionAccessFromRows
- *  reads from the DB, so the restricted whitelists resolve through the identical
- *  inherit/cascade + isValidPageKey filter as a real position_page_access row. */
 interface PolicyRow {
   page_key: string;
   level: AccessLevel;
@@ -95,18 +36,9 @@ function normalisePosition(name: string): string {
 // director-narrow and would leak sales visibility to every full-cohort position if
 // naively pointed at orderScope==='all').
 export interface PositionAccessFlags {
-  /** Row-scope for order-bearing documents (SO/DO/SI/PO...). Sales reps see
-   *  their own + downline; everyone else sees all. Enforced today by
-   *  lib/salesScope for the sales cohort. */
   orderScope: "own_downline" | "all";
-  /** May see cost / margin columns. Hidden from the sales cohort today
-   *  (canViewScmFinance / pmsAccess). */
   canSeeMargin: boolean;
-  /** May see commission figures across the downline. */
   canSeeCommission: boolean;
-  /** Announcement visibility. Sales is dept-scoped; management/ops see all.
-   *  (Announcements are permission-gated today — announcements.read — so this is
-   *  the flag the converged policy will drive, not a live gate this PR.) */
   announcementScope: "dept" | "all";
   /** May MOVE MONEY — post a journal entry to the GL, or raise/post/cancel a
    *  payment voucher (cash-out). Owner 2026-07-18: his "暂时都可以看到系统里的
@@ -129,19 +61,15 @@ export interface PositionAccessFlags {
   canWriteConfig: boolean;
 }
 
-/** The unrestricted / management default — SEE everything, but do NOT move money. */
 const FLAGS_FULL: PositionAccessFlags = {
   orderScope: "all",
   canSeeMargin: true,
   canSeeCommission: true,
   announcementScope: "all",
   canMoveMoney: false,
-  // Default OFF even for the full cohort — only the named CONFIG_WRITE_POSITIONS
-  // get it, layered on in resolvePositionPolicy (mirrors how canMoveMoney is set).
   canWriteConfig: false,
 };
 
-/** Finance authority — full, INCLUDING the money-moving writes. */
 const FLAGS_FULL_MONEY: PositionAccessFlags = {
   ...FLAGS_FULL,
   canMoveMoney: true,
@@ -151,28 +79,20 @@ const FLAGS_FULL_MONEY: PositionAccessFlags = {
  *  see money. Conservative by construction (their page-access map already denies
  *  the surfaces these would gate). */
 const FLAGS_RESTRICTED: PositionAccessFlags = {
-  orderScope: "all", // they reach no order-bearing page, so scope is moot
+  orderScope: "all",
   canSeeMargin: false,
   canSeeCommission: false,
   announcementScope: "dept",
   canMoveMoney: false,
-  // Storekeeper / Driver / Helper are view-only — every config/master write 403s.
   canWriteConfig: false,
 };
 
-/** Ordinary Sales (Sales Manager / Executive / Person) — RECORDS the enforcement
- *  the live mechanisms apply to a non-director rep: own+downline row scope
- *  (salesScope, because they are not isDirectorUser and hold no scm.so.view_all),
- *  margin hidden (canViewScmFinance false — they resolve to pmsAccess SALES, not
- *  DIRECTOR), commission hidden, dept-scoped announcements. A test pins that these
- *  match the live helpers caller-for-caller. */
 const FLAGS_SALES: PositionAccessFlags = {
   orderScope: "own_downline",
   canSeeMargin: false,
   canSeeCommission: false,
   announcementScope: "dept",
   canMoveMoney: false,
-  // Sales does not manage SCM master data.
   canWriteConfig: false,
 };
 
@@ -245,7 +165,6 @@ const FLAGS_SALES_DIRECTOR: PositionAccessFlags = {
 // it is unaffected by this map and stays open exactly as today; absent here.
 
 const DRIVER_HELPER_ROWS: readonly PolicyRow[] = [
-  // Delivery Planning board — view only. L1 grant; drivers inherits view.
   { page_key: "scm.transportation", level: "view" },
   // Projects / PMS — view (owner 2026-07-21: drivers & helpers "open all
   // events", editing stays limited to their own role-badged checklist tasks,
@@ -263,22 +182,10 @@ const DRIVER_HELPER_ROWS: readonly PolicyRow[] = [
 ];
 
 const STOREKEEPER_ROWS: readonly PolicyRow[] = [
-  // Everything Driver/Helper get.
   { page_key: "scm.transportation", level: "view" },
-  // Projects / PMS — view, same rows as Driver/Helper (owner 2026-07-21:
-  // storekeepers work events alongside the crew; the projects endpoints
-  // additionally row-scope helpers/storekeepers to events they're crewed on
-  // — isCrewScopedUser in routes/projects.ts).
   { page_key: "projects", level: "view" },
   { page_key: "projects.finances", level: "none" },
   { page_key: "projects.maintenance", level: "none" },
-  // Warehouse RACKING + rack/bin inventory VIEW. Racking/bin live under the
-  // Inventory + Warehouses pages, both gated on scm.warehouse.inventory (there
-  // is no finer racking key). The L1 `scm.warehouse` = view opens the Warehouse
-  // nav group; inventory = view shows the stock listing / racks. Stock Transfer /
-  // Stock Take / Stock Adjustment are explicitly DENIED so they do not inherit
-  // the parent's view: a Storekeeper VIEWS inventory but every stock-mutating
-  // write 403s (adjustments is now its own separately-guarded write).
   { page_key: "scm.warehouse", level: "view" },
   { page_key: "scm.warehouse.inventory", level: "view" },
   { page_key: "scm.warehouse.transfers", level: "none" },
@@ -287,7 +194,6 @@ const STOREKEEPER_ROWS: readonly PolicyRow[] = [
 ];
 
 const STOREKEEPER_SUPERVISOR_ROWS: readonly PolicyRow[] = [
-  // Everything Storekeeper gets.
   { page_key: "scm.transportation", level: "view" },
   { page_key: "projects", level: "view" },
   { page_key: "projects.finances", level: "none" },
@@ -307,24 +213,6 @@ const STOREKEEPER_SUPERVISOR_ROWS: readonly PolicyRow[] = [
   { page_key: "scm.procurement.grn", level: "edit" },
 ];
 
-// Calendar Viewer — the narrowest office role: the CALENDAR and nothing else
-// (owner 2026-08-26, 「Calendar Viewer = 只有日历」). It exists to give someone
-// the shared events board without any operational surface, so a fail-open FULL
-// map (which it had until this row) was the whole point defeated.
-//
-// The Projects group renders for its ONE Calendar sub-tab; the List / Defects /
-// Handover / Finances / Maintenance sub-tabs carry explicit `none` rows so the L1 `projects` = view
-// does not cascade onto them (same override mechanism as the Storekeeper
-// warehouse denials).
-//
-// The `scm` = none row is deliberate and load-bearing. Calendar Viewer has NO
-// SCM access, and stating it EXPLICITLY (rather than leaving SCM absent) flips
-// this position scm_l2_configured — so the area-guard ENFORCES the denial on
-// every /api/scm/* route instead of falling through to the coarse `scm.access`
-// umbrella, which a stray role grant could otherwise satisfy. Every scm.* child
-// inherits this none. (The three other office positions the owner reviewed —
-// HR Manager / Service Admin / Procurement-Purchasing — stay FULL for now: owner
-// 2026-08-26 kept them on the default-full interim, so they are NOT listed here.)
 const CALENDAR_VIEWER_ROWS: readonly PolicyRow[] = [
   { page_key: "projects", level: "view" },
   { page_key: "projects.calendar", level: "view" },
@@ -372,17 +260,10 @@ const RESTRICTED_ROWS: ReadonlyMap<string, readonly PolicyRow[]> = new Map(
   ].map(([name, rows]) => [normalisePosition(name as string), rows as readonly PolicyRow[]]),
 );
 
-/** Prefix rule for the owner's regional warehouse-crew positions — see the
- *  RESTRICTED_ROWS note. Normalised-name prefix, not \b substring: the name
- *  must START with "warehouse crew", so an office position that merely
- *  mentions warehouse cannot be pulled into the restricted cohort. */
 export function isWarehouseCrewPosition(positionName: string | null | undefined): boolean {
   return normalisePosition(positionName ?? "").startsWith("warehouse crew");
 }
 
-/** The restricted whitelists by PROFILE name — what a `position_policy` row
- *  points at. The rows are the same constants the name rule uses, so a Title
- *  moved onto a profile resolves exactly as the named Title always did. */
 const PROFILE_ROWS: Readonly<Record<RestrictedProfile, readonly PolicyRow[]>> = {
   driver_helper: DRIVER_HELPER_ROWS,
   storekeeper: STOREKEEPER_ROWS,
@@ -390,22 +271,6 @@ const PROFILE_ROWS: Readonly<Record<RestrictedProfile, readonly PolicyRow[]>> = 
   calendar_viewer: CALENDAR_VIEWER_ROWS,
 };
 
-// ── The Sales cohort's page access — folded IN, no longer deferred ───────────
-//
-// Each sales position's whitelist is its PROD ROWS (positionAccessSnapshot, the
-// owner's live photograph) PLUS the imported SALES_JD leaf levels. Feeding both
-// through resolvePositionAccessFromRows below reproduces EXACTLY the pre-fold
-// resolution — which was loadPageAccessForPosition(prod rows) THEN
-// applySalesJdOverride(SALES_JD) — because SALES_JD's keys are all leaves of
-// scm.sales: setting a leaf as an explicit row is identical to overriding it after
-// the parent's inheritance cascaded (proven in positionPolicy.test.ts, before/after
-// over the snapshot). The `scm.sales` parent row makes explicitScm true, so the
-// cohort is scm_l2_configured exactly as it is today — which is what keeps the
-// area-guard ENFORCING the delivery/invoices `view` caps for a real sales position.
-//
-// SALES_JD is the SINGLE definition of those four leaf levels; it is imported, not
-// restated, so the map here and the applySalesJdOverride fallback (positionless
-// Sales-department users) can never drift.
 const SALES_JD_ROWS: readonly PolicyRow[] = Object.entries(SALES_JD).map(
   ([page_key, level]) => ({ page_key, level }),
 );
@@ -434,7 +299,6 @@ const SALES_DIRECTOR_ROWS: readonly PolicyRow[] = [
   ...SALES_JD_ROWS,
 ];
 
-// Sales Manager / Executive / Person — the ordinary rep row (prod scm.sales=view).
 const SALES_ORDINARY_ROWS: readonly PolicyRow[] = [
   { page_key: "projects", level: "view" },
   { page_key: "sales", level: "none" },
@@ -541,10 +405,6 @@ const CONFIG_WRITE_POSITIONS: ReadonlySet<string> = new Set(
   ].map(normalisePosition),
 );
 
-/** True when this position may WRITE SCM master data / config by virtue of the
- *  position alone (the flat `scm.config.write` perm is checked separately and
- *  OR-ed in by scm/lib/houzs-perms.canWriteScmConfig — this is never the only
- *  gate). Exact normalised-name membership; unknown/empty → false. */
 function positionCanWriteConfig(positionName: string | null): boolean {
   const name = normalisePosition(positionName ?? "");
   return name ? CONFIG_WRITE_POSITIONS.has(name) : false;
@@ -586,18 +446,10 @@ export function positionGrantsWildcard(
   return name ? GOD_POSITIONS.has(name) : false;
 }
 
-// FLEET PERSONNEL — the restricted positions who drive/ride a run sheet and so
-// must see ONLY their own delivery jobs. The wider restricted cohort also holds
-// Storekeeper / Storekeeper Supervisor, who are NOT fleet: the delivery board
-// is a coordination surface for them, not a per-person run sheet, so they are
-// not fail-closed by resolveDeliveryScope. Exact normalised-name membership.
 const FLEET_POSITIONS: ReadonlySet<string> = new Set(
   ["Driver", "Helper"].map(normalisePosition),
 );
 
-/** True for a fleet position (Driver / Helper) — the population resolveDelivery
- *  Scope narrows to their OWN assignments and, when unlinked, fails CLOSED to an
- *  empty board rather than exposing the whole fleet. Unknown/empty → false. */
 export function isFleetPosition(
   positionName: string | null | undefined,
   row?: PositionPolicyRow | null,
@@ -607,22 +459,16 @@ export function isFleetPosition(
   return name ? FLEET_POSITIONS.has(name) : false;
 }
 
-/** Plain-language reason for the 403 body — a sentence a person can act on. */
 const MONEY_DENY_REASON =
   "Posting journal entries and payment vouchers is handled by Finance. You can view this page, but ask Finance to post it.";
 
 const isWriteMethod = (method: string): boolean =>
   method === "POST" || method === "PATCH" || method === "PUT" || method === "DELETE";
 
-/** The tolerant caller shape — mirrors SalesJdCaller so the area-guard's Houzs
- *  AuthUser and the SCM bridge's houzsUser both satisfy it. */
 export interface MoneyWriteCaller {
   permissions?: ReadonlyArray<string> | ReadonlySet<string>;
   permissions_set?: ReadonlySet<string>;
   position_name?: string | null;
-  /** The Title's stored policy row (hydrated onto AuthUser / houzsUser). When
-   *  present it decides; the name sets below are the fallback for a Title
-   *  with no row. */
   position_policy?: PositionPolicyRow | null;
 }
 
@@ -662,10 +508,8 @@ export function moneyWriteDenial(
   method: string,
 ): string | null {
   if (!user) return null;
-  // Reads are always allowed — "SEE everything" is the whole point.
   if (!isWriteMethod(method)) return null;
   if (!MONEY_WRITE_AREAS.has(area)) return null;
-  // The owner / IT wildcard is never narrowed.
   if (hasWildcard(user)) return null;
   if (user.position_policy) {
     return user.position_policy.cohort === "god" || user.position_policy.can_move_money
@@ -679,9 +523,6 @@ export function moneyWriteDenial(
   return MONEY_DENY_REASON;
 }
 
-/** Lower the money-moving areas to `view` on an otherwise-full map. Reads stay
- *  (view satisfies every GET gate + every nav `!== "none"` check — verified: no
- *  finance nav entry or route uses `pageAccessFull`), writes lose `edit`. */
 function withMoneyWriteRemoved(
   map: Record<string, AccessLevel>,
 ): Record<string, AccessLevel> {
@@ -695,30 +536,6 @@ export interface PositionPolicyInput {
   department_name: string | null;
 }
 
-/**
- * The resolution outcome for a positioned, non-`*` user — ONE shape for all three
- * cohorts, every one of them now RESOLVED here (no deferral).
- *
- * - cohort "full"       — `pageAccess` = fullAccessMap() (unrestricted, owner-
- *                         approved interim), MINUS the money-moving writes unless
- *                         the position may move money (`flags.canMoveMoney`):
- *                         the finance areas drop to `view` so it SEES everything
- *                         and the write 403s. `scmConfigured` FALSE (same as `*`).
- * - cohort "restricted" — `pageAccess` = the owner's whitelist; `scmConfigured`
- *                         is the honest explicit-scm signal so the area-guard
- *                         enforces the whitelist's `none` denials.
- * - cohort "sales"      — `pageAccess` = the sales whitelist (prod rows + the
- *                         SALES_JD leaves), `scmConfigured` TRUE (the scm.sales
- *                         row — the same L2-configured signal sales carries today,
- *                         which is what keeps the delivery/invoices `view` caps
- *                         enforced at the area-guard). `flags` carries the scope /
- *                         margin / commission / announcement decisions the live
- *                         mechanisms (salesScope / canViewScmFinance / pmsAccess)
- *                         apply; a test pins the flags AGREE with those helpers.
- *
- * `flags` and `pageAccess` are present on EVERY result — `pageAccess` is a concrete
- * map for all three cohorts now (never null).
- */
 export interface PositionPolicy {
   cohort: "full" | "restricted" | "sales";
   pageAccess: Record<string, AccessLevel>;
@@ -739,19 +556,12 @@ export function resolvePositionPolicy(
   input: PositionPolicyInput,
   row?: PositionPolicyRow | null,
 ): PositionPolicy {
-  // A stored `position_policy` row decides first (Roles & Permissions › Titles,
-  // keyed by position_id). The name rule below is the fallback for a Title with
-  // no row, so a Title created after the seed still lands on the same
-  // fail-open default it always did.
   if (row) {
     const fromRow = policyFromRow(row);
     if (fromRow) return fromRow;
   }
   const name = normalisePosition(input.position_name ?? "");
 
-  // Restricted whitelist wins first — an exact-name cohort, so a Sales position
-  // can never fall in here. Regional warehouse-crew names fall back to the
-  // Warehouse Crew whitelist by prefix (see RESTRICTED_ROWS note).
   const rows = name
     ? RESTRICTED_ROWS.get(name) ??
       (isWarehouseCrewPosition(name) ? RESTRICTED_ROWS.get(normalisePosition("Warehouse Crew KL")) : undefined)
@@ -767,12 +577,6 @@ export function resolvePositionPolicy(
     };
   }
 
-  // Sales — now RESOLVED here (no longer deferred). The whitelist is the prod row
-  // + the SALES_JD leaves, run through the SAME resolver; the scm.sales row flips
-  // explicitScm true so the cohort stays scm_l2_configured exactly as today. The
-  // Sales Director gets the director row (scm.sales=full) + director flags; every
-  // other cohort member gets the ordinary rep row + rep flags. Matched on the org
-  // fields, not the matrix.
   if (isSalesCohort(input)) {
     const isDirector = SALES_DIRECTOR_NAME.test((input.position_name ?? "").trim());
     const meta: PageAccessMeta = { explicitScm: false };
@@ -816,14 +620,6 @@ export function resolvePositionPolicy(
   };
 }
 
-/**
- * Resolve a stored `position_policy` row to the same PositionPolicy shape the
- * name rule produces, through the SAME whitelists and flag constants, so a Title
- * on a row and a Title on its name cannot disagree (positionPolicyRows.test.ts
- * pins every seeded row byte-identical to its name). Returns null only for a
- * row whose profile the code does not know — the caller then falls back to the
- * name rule rather than locking anyone out on bad data.
- */
 export function policyFromRow(row: PositionPolicyRow): PositionPolicy | null {
   switch (row.cohort) {
     case "restricted": {
@@ -849,8 +645,6 @@ export function policyFromRow(row: PositionPolicyRow): PositionPolicy | null {
       };
     }
     case "god": {
-      // The wildcard itself is injected at hydration (positionGrantsWildcard);
-      // a direct resolver call for a god row answers the unrestricted map.
       return {
         cohort: "full",
         pageAccess: fullAccessMap(),
@@ -871,9 +665,6 @@ export function policyFromRow(row: PositionPolicyRow): PositionPolicy | null {
   }
 }
 
-/** The tolerant caller shape for the SCM master-data write rule — satisfied by
- *  the Houzs `AuthUser`, by the SCM bridge's `houzsUser`, and by the /auth/me
- *  serialiser. */
 export interface ScmConfigWriteCaller extends MoneyWriteCaller {
   department_name?: string | null;
 }

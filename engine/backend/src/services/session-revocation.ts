@@ -29,7 +29,6 @@
 // ----------------------------------------------------------------------------
 import type { Env } from '../types';
 
-/** Pass TTL (8h, session-pass.ts) + 1h buffer. */
 const REVOKE_TTL_SECONDS = 9 * 60 * 60;
 
 const sidKey = (sid: string) => `sess:revoked-sid:${sid}`;
@@ -46,7 +45,6 @@ export async function sidFor(token: string): Promise<string> {
   return hex;
 }
 
-/** Void one session's passes from now (logout). */
 export async function revokeSession(env: Env, sid: string, nowMs: number): Promise<void> {
   if (!env.SESSION_CACHE) return;
   try {
@@ -54,7 +52,6 @@ export async function revokeSession(env: Env, sid: string, nowMs: number): Promi
   } catch { /* best-effort — see header */ }
 }
 
-/** Void all of a user's passes from now (role change, disable). */
 export async function revokeUser(env: Env, uid: number, nowMs: number): Promise<void> {
   if (!env.SESSION_CACHE) return;
   try {

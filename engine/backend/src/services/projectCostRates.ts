@@ -1,31 +1,3 @@
-/**
- * Per-brand auto cost-line engine (mig 063).
- *
- * One row per project gets up to three derived cost lines —
- * transport, merchandise, commission — recomputed every time a
- * non-auto sales / cogs line changes. The lines are tagged
- * `auto_source` ('auto:transport' | 'auto:merchandise' |
- * 'auto:commission') so the UI can lock them and this service can
- * idempotently replace them.
- *
- * Wiring:
- *   - createLedgerLine / patchLedgerLine / archiveLedgerLine all call
- *     `recomputeAutoCostLines` after their non-auto writes complete.
- *     Auto-source writes do NOT trigger recursion.
- *   - The category breakdown SQL (/finance/by-project) groups by
- *     `category`, so auto rows naturally sum into the existing
- *     transport / commission / merchandise columns. No SQL changes.
- *
- * Boost rule (per brand, in `project_cost_rates`):
- *   commission_normal_pct applies unless BOTH gates pass:
- *     gp_pct ≥ boost_min_gp_pct  (skipped when NULL)
- *     sales  ≥ boost_min_sales   (skipped when NULL)
- *   When both pass, commission_boost_pct replaces normal.
- *
- * Skipping the engine: a project with no rate row for its brand gets
- * no auto lines (and any stale ones are archived). Same for projects
- * whose total sales is zero.
- */
 import type { Env } from "../types";
 
 interface RateRow {
@@ -38,11 +10,6 @@ interface RateRow {
 }
 
 interface AutoSpec {
-  // 2026-05-08 — transport now lands in `transport_fee` (rate-driven %
-  // of sales), leaving the new `transport_setup_dismantle` slug for
-  // the actual logistics cost humans enter manually. The auto_source
-  // tag keeps using `auto:transport` for stable identity across the
-  // existing backfill SQL — only the `category` slug changed.
   category: "transport_fee" | "merchandise" | "commission";
   source: "auto:transport" | "auto:merchandise" | "auto:commission";
   amount: number;
@@ -158,8 +125,6 @@ export async function recomputeAutoCostLines(
 }
 
 async function purgeAuto(env: Env, projectId: number): Promise<void> {
-  // Hard delete: auto rows are derived state, never user data, so we
-  // don't need an archived_at trail. Re-inserts on next recompute.
   await env.DB.prepare(
     `DELETE FROM project_finance_lines
        WHERE project_id = ? AND auto_source IS NOT NULL`,
@@ -174,10 +139,6 @@ async function upsertAutoLines(
   specs: AutoSpec[],
   userId: number,
 ): Promise<void> {
-  // Read existing auto rows in one shot, then update each in place if
-  // present and INSERT the rest. This keeps the line `id` stable
-  // across recomputes — useful for the activity log and any future
-  // attachment ties.
   const existing = await env.DB.prepare(
     `SELECT id, auto_source FROM project_finance_lines
       WHERE project_id = ? AND auto_source IS NOT NULL`,
@@ -201,10 +162,6 @@ async function upsertAutoLines(
         .run();
       bySource.delete(spec.source);
     } else {
-      // Stamp company_id from the parent project (mig 0170) so the
-      // /finance/pnl cost pull can filter by the active company —
-      // auto-recomputed cost lines went unscoped alongside manual ones
-      // until this fix.
       await env.DB.prepare(
         `INSERT INTO project_finance_lines
            (project_id, kind, category, description, amount,
@@ -225,9 +182,6 @@ async function upsertAutoLines(
     }
   }
 
-  // Anything left in bySource is an auto row whose rule disappeared
-  // (e.g. brand changed and the new brand has no rate card with that
-  // category). Hard-delete the remnants.
   if (bySource.size > 0) {
     const ids = [...bySource.values()];
     const placeholders = ids.map(() => "?").join(",");
@@ -244,6 +198,5 @@ function round2(n: number): number {
 }
 
 function formatPct(n: number): string {
-  // Trim trailing zeros so 14.0 → "14%", 13.5 → "13.5%".
   return `${Number.isInteger(n) ? n.toFixed(0) : String(n)}%`;
 }

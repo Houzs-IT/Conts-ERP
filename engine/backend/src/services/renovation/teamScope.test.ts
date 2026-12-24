@@ -2,7 +2,6 @@ import { describe, expect, test } from "vitest";
 import { teamPersonIds, teamProjectSql } from "./teamScope";
 import type { Db } from "./load";
 
-/** A Db answering each statement by the first matching rule; a rule may throw to stand for a missing view. */
 function fakeDb(rules: Array<[RegExp, (binds: unknown[]) => unknown[]]>): Db {
   return {
     prepare(sql: string) {

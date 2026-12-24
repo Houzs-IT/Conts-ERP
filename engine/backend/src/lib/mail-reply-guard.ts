@@ -1,7 +1,3 @@
-// Mail Center reply guard helpers (owner 2026-11-21), read by the reply route in
-// routes/mail-center.ts and by routes/mail-reply-guard.ts. Conts: moved out of the
-// route file (Houzs keeps them there) so mail-center.ts and mail-reply-guard.ts do
-// not import each other (engine/scripts/check-import-cycles.mjs).
 import type { Context } from "hono";
 import type { Env } from "../types";
 import { activeCompanySql } from "../scm/lib/companyScope";
@@ -9,10 +5,8 @@ import { activeCompanySql } from "../scm/lib/companyScope";
 type C = Context<{ Bindings: Env }>;
 type Db = Env["DB"];
 
-/** A "writing" mark older than this is someone who left; the box beats every 20 s. */
 export const REPLYING_FRESH_MS = 90_000;
 
-/** Colleagues (not me) with text in this thread's reply box in the last 90 s. */
 export async function replyingOn(db: Db, threadId: string, me: number | null): Promise<Array<{ name: string }>> {
   try {
     const since = new Date(Date.now() - REPLYING_FRESH_MS).toISOString();
@@ -26,20 +20,12 @@ export async function replyingOn(db: Db, threadId: string, me: number | null): P
       .all<{ name: string | null; email: string | null }>();
     return res.results.map((r) => ({ name: r.name?.trim() || r.email || "A colleague" }));
   } catch {
-    return []; // table not there yet (D1 test mirror): nobody shown
+    return [];
   }
 }
 
 export type ReplyClash = { by: string; at: string; code?: "newer_message" | "after_message_required" | "after_message_unknown"; error?: string };
 
-/**
- * An outbound reply someone else sent after `afterMessageId`, or null.
- *
- * `strict` (the reply route's strictAfter, for a sender that is not watching the screen, e.g. the AI connector): ANY
- * message on the thread newer than `afterMessageId` is a clash, inbound or outbound, anyone's, the caller's own
- * included (the sender must have seen everything it answers), and a missing or unknown `afterMessageId` is a clash too
- * (nothing proves what it saw). Not strict: unchanged.
- */
 export async function replyConflict(
   db: Db,
   threadId: string,
@@ -72,7 +58,6 @@ async function strictReplyConflict(db: Db, threadId: string, afterMessageId: str
     .bind(afterMessageId, threadId)
     .first<{ created_at: string }>();
   if (!seen) return { by: "", at: "", code: "after_message_unknown", error: "afterMessageId is not a message on this thread." };
-  // Same-instant messages other than the one seen count as newer: the sender cannot have seen them in order.
   const row = await db
     .prepare(
       `SELECT m.created_at, m.direction, m.sent_by_name, m.from_name, m.from_address FROM email_messages m
@@ -86,10 +71,8 @@ async function strictReplyConflict(db: Db, threadId: string, afterMessageId: str
   return { by, at: row.created_at, code: "newer_message", error: `A newer message on this thread (from ${by}) arrived after the one this reply answers.` };
 }
 
-/** After my reply: I am no longer writing, and an unassigned email becomes mine. */
 export async function afterReplySent(c: C, threadId: string, assigned: number | null, me: number | null, name: string | null): Promise<void> {
   if (me == null) return;
-  // Best effort: the reply is already sent, and a stale mark expires on its own in 90 s.
   await c.env.DB.prepare(`DELETE FROM mail_thread_replying WHERE thread_id = ? AND user_id = ?`)
     .bind(threadId, me)
     .run()

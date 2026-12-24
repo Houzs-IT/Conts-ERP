@@ -34,7 +34,7 @@ function b32ToBytes(b32: string): Uint8Array {
   const out: number[] = [];
   for (const ch of clean) {
     const idx = B32_ALPHABET.indexOf(ch);
-    if (idx === -1) continue; // skip stray chars defensively
+    if (idx === -1) continue;
     value = (value << 5) | idx;
     bits += 5;
     if (bits >= 8) {
@@ -45,7 +45,6 @@ function b32ToBytes(b32: string): Uint8Array {
   return new Uint8Array(out);
 }
 
-/** Random 20-byte (160-bit) base32 secret — the authenticator-standard length. */
 export function generateSecret(): string {
   return bytesToB32(crypto.getRandomValues(new Uint8Array(20)));
 }
@@ -64,8 +63,6 @@ async function hmacSha1(keyBytes: Uint8Array, msg: Uint8Array): Promise<Uint8Arr
 
 function counterBytes(counter: number): Uint8Array {
   const buf = new Uint8Array(8);
-  // 64-bit big-endian. JS bit ops are 32-bit, so fill the low 4 bytes from the
-  // counter and the high 4 from counter/2^32 (TOTP counters never exceed 2^53).
   let lo = counter >>> 0;
   let hi = Math.floor(counter / 0x100000000) >>> 0;
   for (let i = 7; i >= 4; i--) {
@@ -97,17 +94,11 @@ function constEq(a: string, b: string): boolean {
   return diff === 0;
 }
 
-/** The valid 6-digit code for `secret` right now. Used by the enrollment client
- *  preview and by tests; the server never needs to generate, only verify. */
 export async function currentTotp(secret: string, nowMs = Date.now()): Promise<string> {
   const step = Math.floor(nowMs / 1000 / STEP_SECONDS);
   return hotp(b32ToBytes(secret), step);
 }
 
-/**
- * Verify a 6-digit code against the secret, allowing ±`window` steps of drift.
- * `nowMs` is injectable for tests; defaults to the wall clock.
- */
 export async function verifyTotp(
   secret: string,
   code: string,
@@ -124,7 +115,6 @@ export async function verifyTotp(
   return false;
 }
 
-/** The otpauth:// URI an authenticator app scans / imports. */
 export function otpauthUri(secret: string, account: string, issuer = "Houzs ERP"): string {
   const label = encodeURIComponent(`${issuer}:${account}`);
   const params = new URLSearchParams({
@@ -148,8 +138,7 @@ async function sha256Hex(s: string): Promise<string> {
 }
 
 function randomCode(): string {
-  // 8 chars from a digit+uppercase set, grouped "XXXX-XXXX" for readability.
-  const alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"; // no I/L/O/U to avoid confusion
+  const alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
   const r = crypto.getRandomValues(new Uint8Array(8));
   let s = "";
   for (let i = 0; i < 8; i++) s += alphabet[r[i] % alphabet.length];

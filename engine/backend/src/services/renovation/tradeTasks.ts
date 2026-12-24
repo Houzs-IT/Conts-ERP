@@ -1,25 +1,3 @@
-/* Site tasks of a renovation project: trade tasks from the SO's WORKS lines and
-   template tasks from the project type.
-
-   Owner's Notion boards (9 Oct): the trade order is a SUGGESTION. It only decides
-   where a new task is laid out (seq); no task waits for another to finish, tasks
-   carry planned date ranges, may overlap, and only overdue dates raise a flag.
-
-   - One task per trade present on the contract; ELECTRICAL gets two (first fix
-     piping before ceiling, second fix fittings after painting).
-   - CLEANING lands in handover; PROJECT_MGMT gets no task. Both, and
-     AIRCON_INSTALL, are filed under SERVICE but still come in as trades
-     (contractSync picks lines by stages.ts lineGroup).
-   - A trade whose every line was omitted by a variation order is skipped
-     automatically ('vo_omitted'); a VO that adds it back re-opens it.
-   - Template tasks: INTERNAL_TASKS whose stage the project type runs, stored as
-     trade_code 'INTERNAL:<key>', fulfilment_kind 'internal', no PO.
-   - Every task carries its Notion category (TASK_CATEGORIES) and is named by it.
-     A trade task may be switched to our own in-house crew (fulfilment_kind
-     'internal', people assigned, ticked done); a contract sync never puts a PO
-     back on it. Extra tasks are added by hand from a category, and a category may
-     repeat (occurrence 2, 3...); the sync only ever owns occurrence 1. */
-
 import {
   INTERNAL_TASKS,
   NON_TASK_TRADES,
@@ -33,7 +11,6 @@ import {
 export type FixPhase = "single" | "first" | "second";
 export type FulfilmentKind = "po" | "internal";
 
-/* Task names follow the owner's Notion vocabulary (spec section 5). */
 const TRADE_LABEL: Readonly<Record<string, string>> = {
   PROTECTION: "PROTECTION",
   HACKING: "HACKING",
@@ -67,7 +44,6 @@ export function isInternalTradeCode(code: string | null | undefined): boolean {
 export interface WorksLine {
   soItemId: string;
   trade: string | null;
-  /** omitted by a VO (omitted_by_vo_id) or cancelled on the SO. */
   omitted: boolean;
   poItemId: string | null;
   poId: string | null;
@@ -97,17 +73,13 @@ export interface TaskPlanRow {
   supplierId: string | null;
   purchaseOrderId: string | null;
   soItemIds: string[];
-  /** poItem per soItem, for project_trade_task_lines. */
   lines: Array<{ soItemId: string; poItemId: string | null }>;
 }
 
 export interface TaskPlan {
   create: TaskPlanRow[];
-  /** existing tasks whose links should be refreshed (lines/PO/supplier). */
   refresh: Array<TaskPlanRow & { id: number }>;
-  /** existing tasks to auto-skip: every line omitted by a VO. */
   autoSkip: number[];
-  /** existing tasks auto-skipped earlier whose trade came back. */
   reopen: number[];
 }
 
@@ -128,7 +100,6 @@ function key(trade: string, fix: string): string {
 export interface PlanInput {
   works: readonly WorksLine[];
   existing: readonly ExistingTask[];
-  /** Stages the project type runs. */
   typeStageKeys: readonly string[];
 }
 
@@ -185,7 +156,6 @@ export function planTradeTasks(input: PlanInput): TaskPlan {
     });
   });
 
-  /* The sync owns the first occurrence only; repeats added by hand are left alone. */
   const existingBy = new Map<string, ExistingTask>();
   for (const e of input.existing) {
     const k = key(e.trade_code, e.fix_phase);
@@ -202,7 +172,6 @@ export function planTradeTasks(input: PlanInput): TaskPlan {
       continue;
     }
     if (clean.fulfilmentKind === "po") {
-      /* switched to in-house crew: keep its line links, never give it a PO or supplier */
       const inHouse = ex.fulfilment_kind === "internal";
       plan.refresh.push({ ...clean, id: ex.id, ...(inHouse ? { purchaseOrderId: null, supplierId: null } : {}) });
     }
@@ -221,11 +190,9 @@ export interface TaskStatusInput {
   planned_end: string | null;
   actual_start: string | null;
   actual_end: string | null;
-  /** po tasks: every linked PO line fully received (GRN or site receipt). */
   poFullyReceived?: boolean | null;
 }
 
-/** Display status of a task on a given day (YYYY-MM-DD). No sequencing rule: only dates. */
 export function tradeTaskStatus(t: TaskStatusInput, today: string): TaskStatus {
   if (t.state === "skipped") return "skipped";
   if (t.state === "done" || t.actual_end) return "done";
@@ -264,8 +231,6 @@ export interface ManualTaskRow {
   fulfilmentKind: FulfilmentKind;
 }
 
-/** A task added by hand from a category: the next free occurrence of its task code. Template tasks and
-    categories with no trade are always our own people's; a trade defaults to in-house unless a PO is wanted. */
 export function manualTaskRow(
   cat: TaskCategoryDef,
   existing: ReadonlyArray<{ trade_code: string; fix_phase: string; occurrence?: number | null }>,

@@ -1,12 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { collapseSofaLines, type CollapsibleLine } from './autocount-sofa-collapse';
 
-/* THE ARRANGEMENT FOLLOWS THE DOCUMENT'S LINE ORDER (docs/bugs/0920).
- * HC-SO-002861 on 2026-09-15: five pieces of one book line whose amendment
- * re-derived them at one instant, so the queue's read order (created_at, then
- * the row id) is effectively random. The book was sent
- * `1EL + C + 1B + CT + 1NA`; the salesperson's lines read 1A(LHF), CNR, 1NA,
- * Console, 1B(RHF). Rows below are in the order the queue read them. */
 const TEXT = 'MODENZA-01 HOUSTON CREAM / SEAT 28 / LEG DEFAULT / SPECIAL: Bottom wrap nylon';
 const variants = { colourLabel: 'MODENZA-01 HOUSTON CREAM', seatHeight: '28' };
 const row = (item_code: string, line_no: number | null, over: Partial<CollapsibleLine> = {}): CollapsibleLine => ({

@@ -19,18 +19,11 @@ import type { Env } from "../types";
 
 export type ShareScope = { column: "contractor" | "brand"; value: string };
 
-// A share token is 24 random bytes as URL-safe base64 (32 chars). Nothing else
-// can exist, so a junk probe costs a regex, never a database round trip.
 export const TOKEN_RE = /^[A-Za-z0-9_-]{24,64}$/;
 
-// File ids are namespaced by the table they came from — `t<id>` for a
-// checklist-task attachment, `l<id>` for a legacy project-level one — so the
-// stream route knows which row to read the R2 key from. The key itself never
-// travels to the browser.
 export const FILE_ID_RE = /^[tl][1-9][0-9]{0,11}$/;
 const EVENT_ID_RE = /^[1-9][0-9]{0,11}$/;
 
-/** The ONLY event shape a link holder receives. */
 export type ShareEvent = {
   eventId: number;
   brand: string | null;
@@ -55,7 +48,6 @@ type EventRow = {
   name: string | null;
 };
 
-/** One floorplan file, as the link holder sees it. No key, no uploader. */
 export type ShareFile = {
   fileId: string;
   fileName: string;
@@ -72,13 +64,8 @@ type FileRow = {
 
 type KeyRow = { r2_key: string; file_name: string | null; content_type: string | null };
 
-/** Which checklist task's files a link may see. `blank` = the UNFILLED
- *  floorplan (contractor); `display` = the Display Floor Plan (brand). */
 export type PlanKind = "blank" | "display";
 
-// Titles carry owner-added suffixes and both "Floor Plan" / "Floorplan"
-// spellings, so the match strips spaces first — the same rule the mobile Floor
-// Plans card uses (MobilePMS.tsx `taskPlanAtts(/^blank\s*floor\s*plan/i)`).
 const PLAN_TITLE_LIKE: Record<PlanKind, string> = {
   blank: "blankfloorplan%",
   display: "displayfloorplan%",
@@ -86,7 +73,6 @@ const PLAN_TITLE_LIKE: Record<PlanKind, string> = {
 
 const LIVE = `lower(status) = 'confirmed' AND archived_at IS NULL`;
 
-/** The party's confirmed, live events, oldest first. */
 export async function listShareEvents(env: Env, scope: ShareScope): Promise<ShareEvent[]> {
   // company-scope: intentionally cross-company — a pre-auth public route has no
   // session and no companyContext; the tenant boundary is the token's party
@@ -113,8 +99,6 @@ export async function listShareEvents(env: Env, scope: ShareScope): Promise<Shar
   }));
 }
 
-/** The event must be ON THIS PARTY'S confirmed schedule — the list predicate,
- *  narrowed to one id. Anyone else's, unconfirmed or archived: null. */
 export async function resolveShareEvent(env: Env, scope: ShareScope, rawId: string): Promise<number | null> {
   if (!EVENT_ID_RE.test(rawId)) return null;
   // company-scope: intentionally cross-company — see listShareEvents.
@@ -130,11 +114,6 @@ export async function resolveShareEvent(env: Env, scope: ShareScope, rawId: stri
   return row?.id ?? null;
 }
 
-/** Size and total sales for ONE event on the party's schedule. Only the brand
- *  route calls this — a contractor link never reads money. */
-/** Size only — what a CONTRACTOR may see of an event's figures (owner
- *  2026-09-09, on the panel: "size not in here. please add also"). Reads
- *  projects alone; project_finance is never touched on the contractor side. */
 export async function readShareEventSize(env: Env, scope: ShareScope, projectId: number): Promise<{ sizeSqm: number | null } | null> {
   // company-scope: intentionally cross-company — see listShareEvents.
   const row = await env.DB.prepare(
@@ -176,12 +155,6 @@ const toFile = (prefix: "t" | "l") => (r: FileRow): ShareFile => ({
   sizeBytes: r.size_bytes,
 });
 
-/**
- * The files on the named floorplan task (mig 050 moved uploads per task). The
- * BLANK kind falls back to the legacy project-level floorplan-category
- * attachment for pre-050 projects — the mobile Unfilled tile's rule
- * (`legacyItem(plans[0])`). The display kind has no legacy home.
- */
 export async function listPlanFiles(env: Env, projectId: number, kind: PlanKind): Promise<ShareFile[]> {
   // company-scope: intentionally cross-company — `projectId` was resolved under
   // the token's party by resolveShareEvent; every statement joins to it.
@@ -212,9 +185,6 @@ export async function listPlanFiles(env: Env, projectId: number, kind: PlanKind)
   return legacy.results.map(toFile("l"));
 }
 
-/** The R2 key for ONE file id, joined back to the project AND the task kind, so
- *  an id from another project's task — or from this project's other floorplan
- *  task — can never be streamed under this link. */
 async function planFileKey(env: Env, projectId: number, fileId: string, kind: PlanKind): Promise<KeyRow | null> {
   if (!FILE_ID_RE.test(fileId)) return null;
   const id = Number(fileId.slice(1));
@@ -253,8 +223,6 @@ export function contentDisposition(kind: "inline" | "attachment", fileName: stri
   return `${kind}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(fileName)}`;
 }
 
-/** Stream one floorplan file, or null when the id is not one this link may
- *  see. `download` answers as an attachment so the browser saves it. */
 export async function streamPlanFile(
   env: Env,
   projectId: number,
@@ -270,8 +238,6 @@ export async function streamPlanFile(
     headers: {
       "Content-Type": att.content_type || obj.httpMetadata?.contentType || "application/octet-stream",
       "Content-Disposition": contentDisposition(download ? "attachment" : "inline", att.file_name || "floorplan"),
-      // Block MIME-sniffing the server-derived content-type back into
-      // html/svg (parity with the authenticated attachment stream).
       "X-Content-Type-Options": "nosniff",
       // Token-gated: never let a shared cache hold it.
       "Cache-Control": "private, max-age=300",
@@ -308,16 +274,11 @@ type ExportRowDb = {
   total_sales?: number | null;
 };
 
-/** `YYYY-MM` — the one month an export covers (owner 2026-09-09: "when chose
- *  september then click export will export event on september only"). */
 export const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
-/** `YYYY` — the whole year, for the contractors whose master row says so. */
 export const YEAR_RE = /^\d{4}$/;
 
-/** The days an export covers, inclusive, as 'YYYY-MM-DD'. */
 export type ExportWindow = { first: string; last: string };
 
-/** First and last calendar day of a `YYYY-MM` month. */
 export function monthBounds(month: string): ExportWindow {
   const y = Number(month.slice(0, 4));
   const m = Number(month.slice(5, 7));
@@ -325,15 +286,10 @@ export function monthBounds(month: string): ExportWindow {
   return { first: `${month}-01`, last: `${month}-${String(lastDay).padStart(2, "0")}` };
 }
 
-/** 1 Jan to 31 Dec of a `YYYY` year. */
 export function yearBounds(year: string): ExportWindow {
   return { first: `${year}-01-01`, last: `${year}-12-31` };
 }
 
-/** The window a request asked for: `?month=YYYY-MM`, `?year=YYYY`, or neither
- *  (the whole schedule — what a page loaded before the month rule shipped still
- *  sends until it reloads, docs/bugs/0743). Both at once, or a malformed value,
- *  is a bad request — never silently the whole schedule. */
 export function exportWindowFromQuery(month: string | undefined, year: string | undefined): { window: ExportWindow | null } | { error: string } {
   const m = (month ?? "").trim();
   const y = (year ?? "").trim();
@@ -343,10 +299,6 @@ export function exportWindowFromQuery(month: string | undefined, year: string | 
   return { window: null };
 }
 
-/** What a contractor's link exports on one press: the month on screen, or the
- *  whole year (owner 2026-09-09: YEN CREATIVE, BAND OF GORILLA, JH CONTRACTOR
- *  export the year; the rest, and every brand, the month). A per-row setting on
- *  the contractor picker table, flipped from Project Maintenance. */
 export type ContractorExportScope = "month" | "year";
 
 export async function readContractorExportScope(env: Env, contractor: string): Promise<ContractorExportScope> {
@@ -360,20 +312,9 @@ export async function readContractorExportScope(env: Env, contractor: string): P
   return row?.share_export_scope === "year" ? "year" : "month";
 }
 
-/** The party's confirmed events that touch `month`, as export rows. An event
- *  counts when any of its days fall in the month (a 30 Aug – 2 Sep show is in
- *  both months' exports). `month: null` means the whole schedule — what a page
- *  loaded BEFORE 2026-09-09's deploy still asks for; a tab that is open across
- *  a deploy keeps its old JavaScript until it reloads, and refusing it made the
- *  export fail for the owner within minutes of shipping. The money column is
- *  only SELECTed when `withSales` —
- *  a contractor export never reads project_finance. Owner 2026-09-09 ("tambah
- *  state brand type"): State, Brand and the event TYPE (project_event_types.name,
- *  the project's own type picker) ride along. */
 export async function listShareExportRows(env: Env, scope: ShareScope, withSales: boolean, win: ExportWindow | null): Promise<ShareExportRow[]> {
   // company-scope: intentionally cross-company — see listShareEvents.
   const cols = `p.start_date, p.end_date, p.venue, p.state, p.organizer, p.brand, et.name AS event_type, p.booth_no, p.size_sqm`;
-  // Dates are 'YYYY-MM-DD[...]' text; the first ten characters compare as days.
   const inMonth = win
     ? `substr(p.start_date, 1, 10) <= ? AND substr(COALESCE(p.end_date, p.start_date), 1, 10) >= ?`
     : `1 = 1`;
@@ -412,8 +353,6 @@ export async function listShareExportRows(env: Env, scope: ShareScope, withSales
   });
 }
 
-/** One event's DISPLAY floorplan files, for the brand link's "Display Floorplan
- *  (PDF)" export — the browser walks this and fetches each file by id. */
 export type SharePlanEvent = {
   eventId: number;
   name: string | null;
@@ -437,11 +376,6 @@ type PlanManifestRow = {
   size_bytes: number | null;
 };
 
-/** The display floorplans of the party's confirmed events touching `month`
- *  (null = the whole schedule), in ONE statement, oldest event first, newest
- *  upload first within an event. An event with no display floorplan is simply
- *  absent (owner 2026-09-09: "skip events with no display floorplan uploaded").
- *  Display plans have no legacy home, so no project_attachments fallback. */
 export async function listDisplayPlanManifest(env: Env, scope: ShareScope, win: ExportWindow | null): Promise<SharePlanEvent[]> {
   // company-scope: intentionally cross-company — see listShareEvents.
   const inMonth = win
@@ -475,12 +409,8 @@ export async function listDisplayPlanManifest(env: Env, scope: ShareScope, win: 
   return out;
 }
 
-/** What a share_export_log row says was exported: a party's Excel, or the brand
- *  link's display-floorplan PDF (whose row_count is the number of EVENTS). */
 export type ShareExportKind = ShareScope["column"] | "brand_floorplans";
 
-/** Append-only accountability row: who (which link, which party) exported,
- *  from where, how many rows, when. Never on a request path that reads it. */
 export async function logShareExport(
   env: Env,
   kind: ShareExportKind,

@@ -33,18 +33,11 @@ import { captureError } from "../services/errorTracking";
 
 const app = new Hono<{ Bindings: Env }>();
 
-// Hard byte cap on the raw body. The reporter flushes at most 10 events of
-// ~4.5KB worst case, but it retries nothing -- a cap breach is a broken or
-// hostile client, and 413 is the honest answer.
 const MAX_BODY_BYTES = 16 * 1024;
 const MAX_STACK = 4096;
 const MAX_MESSAGE = 500;
 const MAX_ROUTE = 200;
 
-// Per-user batch budget: the reporter sends at most one batch per 10s, so 60
-// per 10 minutes is the ceiling of legitimate traffic even mid-storm; beyond
-// that is a loop the client-side caps failed to contain. KV-backed, fail-open
-// (same contract as every other checkRateLimit caller).
 const RL_MAX = 60;
 const RL_WINDOW_SEC = 600;
 
@@ -56,15 +49,10 @@ const eventSchema = z.object({
   userAgent: z.string().max(500).optional(),
   occurredAt: z.string().max(40).optional(),
 });
-// Unknown keys are stripped by zod -- a client-sent userId/companyId never
-// reaches the insert even as a value to ignore.
 const bodySchema = z.object({
   events: z.array(eventSchema).min(1).max(20),
 });
 
-// ISO-8601 UTC ("...Z") or nothing: the table's text timestamps sort
-// lexicographically, so one row in "YYYY-MM-DD HH:MM:SS" format would corrupt
-// every range scan. Anything else falls back to the server clock.
 const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
 
 async function dedupHash(message: string, route: string, buildId: string): Promise<string> {
@@ -113,8 +101,6 @@ app.post("/", async (c) => {
   const nowIso = new Date().toISOString();
   const day = nowIso.slice(0, 10);
 
-  // Resolved once, outside the loop. c.executionCtx throws when the runtime
-  // supplied none; the reporter is fire-and-forget either way.
   let waitUntil: ((p: Promise<unknown>) => void) | undefined;
   try {
     waitUntil = c.executionCtx.waitUntil.bind(c.executionCtx);
@@ -132,9 +118,6 @@ app.post("/", async (c) => {
     const occurredAt = ev.occurredAt && ISO_RE.test(ev.occurredAt) ? ev.occurredAt : nowIso;
     const hash = await dedupHash(message, route, buildId);
 
-    // Same-day same-user recurrence bumps the counter instead of inserting --
-    // the storm collapse. stack/user_agent keep the FIRST occurrence's values
-    // (the first capture is the cleanest; a loop's later frames add nothing).
     await c.env.DB.prepare(
       `INSERT INTO client_errors
          (occurred_at, day, user_id, company_id, route, message, stack, build_id, user_agent, dedup_hash, count, last_seen_at, created_at)
@@ -223,8 +206,6 @@ app.get("/summary", requirePermission("*"), async (c) => {
     };
     return c.json({ success: true, days, data, totals });
   } catch (e: any) {
-    // The health page must stay readable even when the thing it monitors is
-    // broken (systemHealth.ts contract).
     return c.json({ success: false, days, data: [], totals: { errors: 0, occurrences: 0 }, error: e?.message || "summary failed" });
   }
 });

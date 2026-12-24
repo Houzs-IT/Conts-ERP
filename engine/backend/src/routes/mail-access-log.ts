@@ -1,5 +1,3 @@
-// GET /api/mail-center/access/changes - who changed whose mail access, newest 50
-// of the active company (owner 2026-11-21). Written by lib/mail-access.ts.
 import { Hono } from "hono";
 import type { Env } from "../types";
 import { activeCompanyId, activeCompanySql } from "../scm/lib/companyScope";
@@ -33,8 +31,6 @@ app.get("/access/changes", async (c) => {
 
 const DENIED = "You do not have permission to manage the Mail Center.";
 
-// GET /scope-departments - the OTHER departments ticked for L2 people (owner 2026-11-21).
-// Departments are a shared master; the mailboxes they open are filtered by company in getMailScope.
 app.get("/scope-departments", async (c) => {
   if (!isMailAdmin(c.get("user"))) return c.json({ error: DENIED }, 403);
   c.header("Cache-Control", "no-store");
@@ -46,7 +42,6 @@ app.get("/scope-departments", async (c) => {
   return c.json(res.results.map((r) => ({ userId: Number(r.user_id), departmentId: Number(r.department_id) })));
 });
 
-// PUT /scope-departments {userId, departmentIds} - replace one person's ticked departments.
 app.put("/scope-departments", async (c) => {
   if (!isMailAdmin(c.get("user"))) return c.json({ error: DENIED }, 403);
   const body = await c.req
@@ -91,9 +86,6 @@ app.put("/scope-departments", async (c) => {
   return c.json({ ok: true, added: added.length, removed: removed.length });
 });
 
-// GET /sync-status - per active mailbox of the active company: the newest mail
-// received and how many threads it holds. Only facts the ERP has: it cannot see
-// the mail host (Conts: Cloudflare Email Routing) directly, so "never" means no mail has reached the ERP yet.
 app.get("/sync-status", async (c) => {
   if (!isMailAdmin(c.get("user"))) return c.json({ error: DENIED }, 403);
   c.header("Cache-Control", "no-store");

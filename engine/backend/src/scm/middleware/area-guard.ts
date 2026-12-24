@@ -4,56 +4,7 @@ import type { AuthUser } from "../../services/auth";
 import { meetsLevel, type AccessLevel } from "../../services/pageAccess";
 import { salesJdDenial, salesJdWriteDenial } from "../../services/salesJdAccess";
 import { moneyWriteDenial } from "../../services/positionPolicy";
-// The AI Connector write catalog reads back which area a route is guarded by (lib/gate-tags.ts).
 import { tagGate } from "../../lib/gate-tags";
-
-// ── L2 per-area WRITE authorization for /api/scm/* ──────────────────────────
-//
-// SAFE, ADDITIVE layer on top of the coarse `requireScmAccess` umbrella that
-// already gates /api/scm/* in the main index.ts. Each SCM sub-router is mounted
-// in scm/index.ts behind `scmAreaGuard('<L2 area key>')`, which enforces the L2
-// page-access matrix per HTTP method:
-//
-//   GET / HEAD            → require 'view'   (read)
-//   POST / PATCH / PUT /  → require 'edit'   (write/void/delete)
-//   DELETE
-//
-// NO-LOCKOUT ROLLOUT — the MATRIX half of the gate is enforced ONLY for users
-// who already have an explicit SCM L2 configuration. Resolution order:
-//   1. Owner / wildcard (`*`)        → next()  (bypass; never gated)
-//   1.5 Sales JD deny (salesJdAccess.salesJdDenial) → 403  (ENFORCED ALWAYS)
-//                                         A rule in code, not a matrix cell, so
-//                                         it does NOT wait for the L2 rollout —
-//                                         that is the difference between a rule
-//                                         and a setting. Today: exactly
-//                                         scm.sales.returns, for the Sales
-//                                         cohort (owner 2026-07-17 "就是要关").
-//   1.55 Sales JD write-cap (salesJdAccess.salesJdWriteDenial) → 403 on WRITES
-//                                         The other half of the same rule: an area
-//                                         SALES_JD caps at `view` (DO + SI) takes
-//                                         writes away from the Sales cohort whether
-//                                         or not they are L2-configured. Reads are
-//                                         never denied — Sales keeps view + print.
-//   1.6 Money-write deny (positionPolicy.moneyWriteDenial) → 403  (ENFORCED ALWAYS)
-//                                         Owner 2026-07-18: default-full is about
-//                                         SEEING, not doing. A WRITE on the finance
-//                                         areas (journal entries / payment vouchers)
-//                                         is Finance-only. Reads never denied, and
-//                                         only the finance areas are in scope.
-//   2. user.scm_l2_configured === true → require meetsLevel(level, required),
-//                                         else 403  (ENFORCED)
-//   3. otherwise (no SCM L2 rows)    → next()  (fall back to the coarse
-//                                         scm.access umbrella already enforced
-//                                         upstream — so no current scm.access
-//                                         holder is locked out before the
-//                                         matrix is seeded)
-//
-// IMPORTANT — middleware ordering: this runs from `scm.use('/<prefix>/*', ...)`
-// in scm/index.ts, which executes BEFORE the mounted sub-router's own
-// `router.use('*', supabaseAuth)`. supabaseAuth REPLACES c.get('user') with a
-// Supabase system-staff shape; this guard reads the Houzs AuthUser while it is
-// still intact. Hence the cast from the scm Variables.user (typed Supabase User)
-// to AuthUser here.
 
 const isWrite = (method: string): boolean =>
   method === "POST" || method === "PATCH" || method === "PUT" || method === "DELETE";
@@ -138,12 +89,9 @@ export function scmAreaGuard(area: string, opts?: ScmAreaGuardOpts): MiddlewareH
   Variables: Variables;
 }> {
   return tagGate(async (c, next) => {
-    // c.get('user') is still the Houzs AuthUser at this point (supabaseAuth has
-    // not run yet — see ordering note above).
     const user = c.get("user") as unknown as AuthUser | undefined;
     if (!user) return c.json({ error: "Your session has expired. Please sign in again." }, 401);
 
-    // 1) Owner / wildcard bypasses the L2 gate entirely.
     if (user.permissions_set?.has("*") || user.permissions?.includes("*")) {
       await next();
       return;
@@ -189,8 +137,6 @@ export function scmAreaGuard(area: string, opts?: ScmAreaGuardOpts): MiddlewareH
     const moneyDenial = moneyWriteDenial(user, area, c.req.method);
     if (moneyDenial) return c.json({ error: moneyDenial }, 403);
 
-    // 3) No explicit SCM L2 config → fall back to the coarse scm.access umbrella
-    //    (already enforced upstream). Never lock out a current scm.access holder.
     if (!user.scm_l2_configured) {
       await next();
       return;
@@ -198,14 +144,11 @@ export function scmAreaGuard(area: string, opts?: ScmAreaGuardOpts): MiddlewareH
 
     const write = isWrite(c.req.method);
 
-    // Reference reads open to every caller who passed the coarse umbrella —
-    // see ScmAreaGuardOpts above. Reads only; writes fall through to the check.
     if (!write && opts?.openRead) {
       await next();
       return;
     }
 
-    // Same hatch, narrowed to named sub-paths — see ScmAreaGuardOpts above.
     if (!write && opts?.openReadPaths?.some((p) => c.req.path.endsWith(p))) {
       await next();
       return;
@@ -222,7 +165,6 @@ export function scmAreaGuard(area: string, opts?: ScmAreaGuardOpts): MiddlewareH
       return;
     }
 
-    // 2) Explicit SCM L2 config → enforce per-area, per-method.
     const requiredLevel: AccessLevel = write ? (opts?.writeLevel ?? "edit") : "view";
     const level: AccessLevel = (user.page_access?.[area] ?? "none") as AccessLevel;
     if (!meetsLevel(level, requiredLevel)) {

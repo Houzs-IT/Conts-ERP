@@ -1,15 +1,8 @@
-// Mail Center access rules that follow the Org Chart (owner 2026-11-21):
-//  - a person's departments are their primary department plus every extra one
-//    (user_departments), and each opens its department mailboxes;
-//  - 'department_all' also opens those departments' colleagues' own mailboxes;
-//  - a member of the Management department reads every mailbox;
-//  - every level change and grant is written to mail_access_changes.
 import type { Context } from "hono";
 import type { Env } from "../types";
 import { activeCompanyId, activeCompanySql } from "../scm/lib/companyScope";
 import { postPersonalNotice } from "../services/personalNotice";
 
-/** The Org Chart department whose members read the whole company's mail. */
 export const MANAGEMENT_DEPARTMENT = "management";
 
 type Db = Env["DB"];
@@ -39,8 +32,6 @@ export async function isInManagement(db: Db, departmentIds: number[]): Promise<b
   return row != null;
 }
 
-/** Department mailboxes (no owner) of these departments; `colleagues` adds the
- *  own mailboxes of everyone in them. `coSql` is the caller's active-company predicate. */
 export async function departmentMailboxes(
   db: Db,
   departmentIds: number[],
@@ -70,14 +61,13 @@ export async function departmentMailboxes(
     try {
       own = await run(`${members} UNION SELECT user_id FROM user_departments WHERE department_id IN (${ph})`, [...departmentIds, ...departmentIds]);
     } catch {
-      own = await run(members, departmentIds); // D1 test mirror: no user_departments
+      own = await run(members, departmentIds);
     }
     out.push(...own.results.map((r) => r.address));
   }
   return out;
 }
 
-/** Best effort: the log must never block the access change itself. */
 export async function recordAccessChange(
   db: Db,
   row: { companyId: number | null; byUserId: number | null; userId: number; change: string },
@@ -101,8 +91,6 @@ export const LEVEL_NAME: Record<string, string> = {
   company: "L3 · Company",
 };
 
-/* Every grant is logged, and a colleague's OWN mailbox being opened to someone
-   tells its owner (owner 2026-11-21). */
 export async function afterGrantChange(
   c: Context<{ Bindings: Env }>,
   addressId: string,
@@ -139,8 +127,6 @@ export async function afterGrantChange(
   });
 }
 
-/** L2 (department_all): the person's own departments plus the OTHER departments
- *  an admin ticked for them (mail_scope_departments). */
 export async function extraScopeDepartments(db: Db, userId: number, own: number[]): Promise<number[]> {
   let extra: number[] = [];
   try {

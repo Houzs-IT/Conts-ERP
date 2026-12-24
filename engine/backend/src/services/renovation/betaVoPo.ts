@@ -1,14 +1,3 @@
-/* Beta workspace, bundle B: the VO, PO and Client PO tabs (owner, 24 Oct 2026). Read only.
-
-   VO: the owner calls every sales order amendment a VO. A project's VOs are
-   - the engine's SO amendments (scm.so_amendments) on any non-cancelled SO of the project, and
-   - the renovation contract's own variation orders (scm.reno_variation_orders, renovation-vo.ts).
-   Approving a renovation VO writes an so_amendments row too (amendment_id); that row is shown once, as the VO,
-   because the VO carries the add / omit lines with their room and amounts.
-   PO: every purchase order line that is for the project (scm.v_po_line_projects, 0491).
-   Client PO: the SO lines a live PO to the supplier CUSTOMER buys. It starts empty: a line comes here once MRP opens
-   that PO (owner, 4 Nov 2026). */
-
 import { readVo } from "../../scm/lib/renovation-vo";
 import { isCustomerSupplied, poPickerOffers, voGoesTo } from "../../scm/lib/renovation-po-split";
 import { renoDbFromD1 } from "./dbBridge";
@@ -26,36 +15,25 @@ async function rows<T>(db: Db, sql: string, ...args: unknown[]): Promise<T[]> {
 
 const TS = (col: string): string => `to_char(${col} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`;
 
-/** The project's live SOs, as a subquery on `so` (the alias the caller joins). */
 const PROJECT_SO = `so.project_id = ? AND so.company_id = ? AND so.status::text <> 'CANCELLED'`;
 
 export type VoBucket = "pending" | "approved" | "closed";
-/** po: we buy it; client: the client buys it (Client PO); works: our own works or service, nothing is bought. */
 export type GoesTo = "po" | "client" | "works";
 
 export interface VoLine {
   itemCode: string | null;
   description: string;
   room: string | null;
-  /** + added, - deducted, 0 a change that keeps the quantity (a different spec or price). */
   qty: number;
-  /** A measured line's size (for example "12.5 sqft"); qty is then 1 or -1. */
   measure: string | null;
-  /** null when finance figures are hidden, or the record does not hold the before value. */
   amountSen: number | null;
   change: "add" | "deduct" | "change";
-  /** The line's quantity after the VO, shown when the VO changes only its price (qty is then 0). */
   lineQty: number | null;
   goesTo: GoesTo;
-  /** The SKU's catalog group and sub-category codes (null: none), for the role's category access. */
   categoryCode: string | null;
   subCode: string | null;
-  /** A spec change: the item code it replaced. */
   fromItemCode: string | null;
-  /** What a change to an existing line moved, in words ("Colour: White -> Grey", "Remark: ..."), so a change that
-      costs nothing (a colour or a remark) still reads as a record. Empty for an added or removed line. */
   changes?: string[];
-  /** What kind of change the line is (renovationVoChanges.ts), headline first: added, removed, sku, qty, price, options. */
   facets?: ChangeFacet[];
   /** The facets in words for this caller ("Qty changed 1 → 2"); a price's figures only when finance is shown. */
   changeLabels?: string[];
@@ -63,13 +41,11 @@ export interface VoLine {
 
 export interface VoRow {
   key: string;
-  /** VO-01, VO-02, ... in the order they were raised on this project. */
   label: string;
   source: "amendment" | "renovation";
   no: string;
   soDocNo: string;
   title: string | null;
-  /** One line saying what the VO does: the title staff typed, else "2 changed, 1 added: SOFA 3S qty 1 → 2; ...". */
   topic?: string;
   status: string;
   statusLabel: string;
@@ -78,10 +54,8 @@ export interface VoRow {
   raisedBy: string | null;
   approvedBy: string | null;
   approvedAt: string | null;
-  /** A sales order VO, recorded and applied at once (no approver): read "Recorded <date> by <raisedBy>". */
   recorded: boolean;
   netSen: number | null;
-  /** The engine screen that shows this VO in full. */
   href: string;
   lines: VoLine[];
 }
@@ -89,17 +63,13 @@ export interface VoRow {
 export interface VoTotals { addedSen: number; deductedSen: number; netSen: number; pendingNetSen: number }
 
 export interface VoAnswer {
-  /** The project's current SO, where "New VO" goes: a renovation contract raises a VO, any other SO its amendment. */
   so: { docNo: string; renovation: boolean } | null;
   finance: boolean;
   vos: VoRow[];
   counts: { pending: number; approved: number; closed: number };
   totals: VoTotals | null;
-  /** True when the caller's role sees only some categories: VO lines of the others are left out. */
   categoryRestricted: boolean;
 }
-
-/* ---------- pure pieces (tested) ---------- */
 
 const num = (v: unknown): number | null => {
   if (v === null || v === undefined || v === "") return null;
@@ -129,13 +99,10 @@ export interface AmendmentLineRow {
   cur_qty: number | null;
   cur_total_sen: number | null;
   product_name: string | null;
-  /** The SO line's room (its renovation line's room, else its own room / location), when the line exists. */
   cur_room?: string | null;
   cur_item_group?: string | null;
-  /** The SKU's catalog category and main supplier code, for where the line goes. */
   product_category?: string | null;
   main_supplier?: string | null;
-  /** The SKU's catalog group and sub-category codes (CATEGORY_SQL). */
   cat_code?: string | null;
   sub_code?: string | null;
 }
@@ -147,8 +114,6 @@ const VARIANT_LABEL: Readonly<Record<string, string>> = {
 
 const shown = (v: unknown): string => (v === null || v === undefined || v === "" ? "none" : typeof v === "object" ? JSON.stringify(v) : String(v));
 
-/** The fields a change to an existing line moved, in words. Variants are compared key by key, the remark key aside
-    (it rides new_remark; amendment-noop-lines.ts). */
 export function lineChangeWords(l: Pick<AmendmentLineRow, "change_type" | "new_item_code" | "new_qty" | "new_remark" | "new_variants" | "old_snapshot">): string[] {
   const type = String(l.change_type ?? "").toUpperCase();
   if (type === "ADD" || type === "REMOVE") return [];
@@ -176,7 +141,6 @@ export function lineChangeWords(l: Pick<AmendmentLineRow, "change_type" | "new_i
   return out;
 }
 
-/** One SO amendment line as a VO line: what it adds or deducts, in quantity and money. */
 export function amendmentLineChange(l: AmendmentLineRow): VoLine {
   const old = snapshotOf(l.old_snapshot);
   const type = String(l.change_type ?? "").toUpperCase();
@@ -191,7 +155,6 @@ export function amendmentLineChange(l: AmendmentLineRow): VoLine {
     itemCode, itemGroup: l.cur_item_group ?? ((old.itemGroup ?? old.item_group ?? null) as string | null) ?? l.product_category ?? null,
     mainSupplierCode: l.main_supplier ?? null,
   });
-  /* An added line has no SO line to read a room from; the VO carries the room it was added in (old_snapshot.room). */
   const room = l.cur_room ?? (typeof old.room === "string" && old.room.trim() ? old.room.trim() : null);
   const base = { itemCode, description, room, measure: null, goesTo, fromItemCode: null, categoryCode: l.cat_code ?? null, subCode: l.sub_code ?? null };
   if (type === "ADD") {
@@ -215,8 +178,6 @@ export function amendmentLineChange(l: AmendmentLineRow): VoLine {
     amount = q * p - d - oldTotal;
   }
   const fromItemCode = l.new_item_code && oldCode && l.new_item_code !== oldCode ? oldCode : null;
-  /* A line whose quantity stays is a change (a price or spec change), never an add or a deduct: VO-03's
-     6000 -> 6500 cabinet read "1 added" (owner run, 24 Oct 2026). The amount still carries the money. */
   const change = qty > 0 ? "add" : qty < 0 ? "deduct" : "change";
   return { ...base, qty, lineQty: newQty ?? oldQty ?? num(l.cur_qty), amountSen: amount, change, fromItemCode, changes: lineChangeWords(l) };
 }
@@ -248,7 +209,6 @@ export function renoVoStatus(status: string): [string, VoBucket] {
   return RENO_STATUS[String(status ?? "").toUpperCase()] ?? ["Draft", "pending"];
 }
 
-/** Dashboard numbers: added, deducted and net over approved VOs; the pending VOs' net on its own. */
 export function voTotals(vos: readonly VoRow[]): VoTotals {
   let addedSen = 0;
   let deductedSen = 0;
@@ -272,8 +232,6 @@ export function voCounts(vos: readonly VoRow[]): VoAnswer["counts"] {
   };
 }
 
-/** The VOs a category scope lets through: lines outside it go, a VO left with none goes (one that never had a line stays),
-    and a VO that lost some lines is netted again from the lines that remain. */
 export function scopeVos<T extends VoRow>(vos: readonly T[], scope: CategoryScope | null): T[] {
   if (scope === null) return [...vos];
   return vos.flatMap((v) => {
@@ -284,7 +242,6 @@ export function scopeVos<T extends VoRow>(vos: readonly T[], scope: CategoryScop
   });
 }
 
-/** The line's change in words, and the VO's topic, for a caller who does or does not see money. */
 export function withWords<T extends VoRow>(v: T, money: boolean): T {
   const lines = v.lines.map((l) => ({ ...l, changeLabels: (l.facets ?? []).map((f) => facetLabel(f, money)) }));
   return { ...v, lines, topic: voTopic(v.title, lines.map((l) => ({ description: l.description, itemCode: l.itemCode, facets: l.facets ?? [] })), money) };
@@ -296,8 +253,6 @@ function hideMoney(v: VoRow): VoRow {
     lines: v.lines.map((l) => ({ ...l, amountSen: null, facets: l.facets?.map((f) => (f.kind === "price" ? { ...f, from: null, to: null } : f)) })),
   };
 }
-
-/* ---------- reads ---------- */
 
 async function customerSupplierIds(db: Db, companyId: number): Promise<Set<string>> {
   const r = await rows<{ id: string }>(db, `SELECT id::text AS id FROM scm.suppliers WHERE code = 'CUSTOMER' AND company_id = ?`, companyId);
@@ -400,7 +355,6 @@ async function renovationVos(db: Db, projectId: number, companyId: number, custo
       netSen: v.totals.netSen, href: `/scm/renovation/variation-orders/${v.id}`, lines,
     });
   }
-  // A renovation VO line carries its SKU only: the catalog codes come from the SKU. Read only when a scope needs them.
   if (scope === null) return out;
   const cats = await skuCategories(db, companyId, out.flatMap((v) => v.lines.flatMap((l) => (l.itemCode ? [l.itemCode] : []))));
   for (const v of out) {
@@ -413,20 +367,14 @@ async function renovationVos(db: Db, projectId: number, companyId: number, custo
   return out;
 }
 
-/* ---------- what each renovation VO line changed ---------- */
-
 type RenoVoOut = Awaited<ReturnType<typeof readVo>>;
 type RenoVoDocLine = RenoVoOut["sections"][number]["lines"][number];
 
-/** A VO line before pairing: the tab's line, the side it stands for, and for an omit of part of a line its qty before and after. */
 export interface RenoVoDraftLine { line: VoLine; side: ChangeSide; partial: { from: number; to: number } | null }
 
 interface TargetRow { id: string; qty: number | null; unit_price_sen: number | null; room: string | null; variants: unknown; remark: string | null }
 interface AddedRow { variants: unknown; room: string | null }
 
-/** The contract line an omit names (its SO line's options and room), and the SO line each approved add became, with
-    its options as they stood when the VO was approved: an option edited afterwards on that line (an SO audit UPDATE
-    of its variants) is undone from the edit's "from", so VO-01's qty change does not read as a later colour change. */
 async function renoVoSides(db: Db, vos: readonly RenoVoOut[]): Promise<{ targets: Map<string, TargetRow>; added: Map<string, AddedRow> }> {
   const targets = new Map<string, TargetRow>();
   const added = new Map<string, AddedRow>();
@@ -472,7 +420,6 @@ async function renoVoSides(db: Db, vos: readonly RenoVoOut[]): Promise<{ targets
   return { targets, added };
 }
 
-/* An approved VO has already cut the contract line it omitted part of: the line held its qty plus the omitted part. */
 function partialQty(l: RenoVoDocLine, t: TargetRow | undefined, approved: boolean): { from: number; to: number } | null {
   if (l.omitQty === null || !t || t.qty === null || l.measureMilli !== null) return null;
   const now = Number(t.qty);
@@ -492,7 +439,6 @@ function renoNewSide(l: RenoVoDocLine, a: AddedRow | undefined): ChangeSide {
   return { itemCode: l.itemCode, description: l.description, room: (l.room || "").trim() || a?.room || null, qty: l.qty, unitPriceSen: l.unitPriceSen, variants: asObject(a?.variants) };
 }
 
-/** One VO line from an omit, an add, or the omit and add that replace one contract line. */
 export function mergeRenoPair(omit: RenoVoDraftLine | null, add: RenoVoDraftLine | null): VoLine {
   if (omit && !add) {
     if (omit.partial) {
@@ -518,7 +464,6 @@ export function mergeRenoPair(omit: RenoVoDraftLine | null, add: RenoVoDraftLine
   };
 }
 
-/** The catalog group and sub-category codes of SKUs, by item code (the active product first when a code repeats). */
 async function skuCategories(db: Db, companyId: number, itemCodes: readonly string[]): Promise<Map<string, { cat_code: string | null; sub_code: string | null }>> {
   const out = new Map<string, { cat_code: string | null; sub_code: string | null }>();
   if (itemCodes.length === 0) return out;
@@ -534,14 +479,12 @@ async function skuCategories(db: Db, companyId: number, itemCodes: readonly stri
   return out;
 }
 
-/** VO-01, VO-02, ... oldest first, so a VO keeps its number when a newer one is raised. */
 export function labelVos<T extends { date: string | null; no: string }>(vos: readonly T[]): Array<T & { label: string }> {
   return [...vos]
     .sort((a, b) => String(a.date ?? "").localeCompare(String(b.date ?? "")) || a.no.localeCompare(b.no))
     .map((v, i) => ({ ...v, label: `VO-${String(i + 1).padStart(2, "0")}` }));
 }
 
-/** `scope`: the caller's category access (categoryAccess.ts). VO numbers are given before it applies, so VO-03 is the same VO for every role. */
 export async function loadProjectVos(db: Db, projectId: number, companyId: number, finance: boolean, scope: CategoryScope | null = null): Promise<VoAnswer> {
   const customerIds = await customerSupplierIds(db, companyId);
   const all = scopeVos(labelVos([...(await renovationVos(db, projectId, companyId, customerIds, scope)), ...(await amendmentVos(db, projectId, companyId))]), scope);
@@ -561,16 +504,11 @@ export async function loadProjectVos(db: Db, projectId: number, companyId: numbe
   };
 }
 
-/* ---------- category labels ---------- */
-
-/** Category group and sub-category of a line: the line's own, else its product's; labels from the catalog tree. */
 const CATEGORY_SQL = (code: string, group: string, sub: string, company: string): string => `
   LEFT JOIN LATERAL (SELECT p.category_group, p.sub_category FROM scm.mfg_products p
                       WHERE p.code = ${code} AND p.company_id = ${company} ORDER BY (p.status::text = 'ACTIVE') DESC LIMIT 1) prod ON true
   LEFT JOIN scm.product_category_groups cg ON cg.code = coalesce(${group}, prod.category_group)
   LEFT JOIN scm.product_sub_categories sc ON sc.group_code = cg.code AND sc.code = coalesce(${sub}, prod.sub_category)`;
-
-/* ---------- PO ---------- */
 
 export type GrState = "yes" | "part" | "no";
 
@@ -593,16 +531,13 @@ export interface PoLine {
   area: string | null;
   poDate: string | null;
   deliveryDate: string | null;
-  /** Goods received against this PO line: all, some, none. */
   gr: GrState;
-  /** A delivery order was issued for the SO line this PO line buys. */
   delivered: boolean;
 }
 
 export interface PoAnswer {
   lines: PoLine[];
   counts: { pos: number; lines: number; received: number; delivered: number; cancelled: number };
-  /** True when the caller's role sees only some categories: lines of the others are left out. */
   categoryRestricted: boolean;
 }
 
@@ -662,18 +597,13 @@ export async function loadProjectPoLines(db: Db, projectId: number, companyId: n
   return { lines, counts: poLineCounts(lines), categoryRestricted: scope !== null };
 }
 
-/* ---------- Client PO ---------- */
-
 export interface ClientItem {
   key: string;
-  /** The supplier's own code for the item, from the PO line (staff answer only: the client link names no supplier). */
   supplierCode: string | null;
   soDocNo: string;
-  /** The SO line id, for its photos. */
   soItemId: string;
   itemCode: string | null;
   description: string;
-  /** The catalog group and sub-category codes (null: none), for the role's category access. */
   categoryCode: string | null;
   subCode: string | null;
   categoryLabel: string;
@@ -685,14 +615,10 @@ export interface ClientItem {
   measure: string | null;
   uom: string | null;
   photoKeys: string[];
-  /** The SKU's own catalog photos (scm.mfg_product_photos), primary first. */
   skuPhotos: SkuPhoto[];
-  /** The VO that added it, when one did. */
   voNo: string | null;
-  /** The Client PO that holds the line: a PO to the supplier CUSTOMER. */
   poId: string;
   poNumber: string;
-  /** The line's processing (buy by) and delivery dates, the plan the PO tab sets (scm.reno_beta_line_plans). */
   orderOn: string | null;
   deliverOn: string | null;
 }
@@ -701,7 +627,6 @@ export interface SkuPhoto { productId: string; key: string; thumbKey: string | n
 
 export interface ClientAnswer {
   items: ClientItem[];
-  /** True when the caller's role sees only some categories: items of the others are left out. */
   categoryRestricted: boolean;
 }
 
@@ -723,12 +648,8 @@ export function photoList(v: unknown): string[] {
   return [];
 }
 
-/* The room of a client line, read the way the PO tab reads it: the renovation line's room, else the SO line's own room
-   (Conts rooms, migration 0112), else its location. A plain sales order has no renovation lines, so reading only the
-   first left every Client PO line without an area while the PO tab showed them (live run, 24 Oct 2026). */
 export const CLIENT_LINE_ROOM = `coalesce(nullif(trim(d.room), ''), nullif(trim(to_jsonb(i)->>'room'), ''), nullif(trim(i.location), ''))`;
 
-/** SO lines on a live PO to the supplier CUSTOMER, which MRP opens (owner, 4 Nov 2026: nothing shows before that PO). */
 export async function loadClientItems(db: Db, projectId: number, companyId: number, scope: CategoryScope | null = null): Promise<ClientAnswer> {
   const r = await rows<{
     id: string; doc_no: string; item_code: string | null; description: string | null; qty: number; uom: string | null; photo_urls: unknown;
@@ -778,7 +699,6 @@ export async function loadClientItems(db: Db, projectId: number, companyId: numb
   return { items, categoryRestricted: scope !== null };
 }
 
-/** The PO tab's dates of these lines; none before the plans table exists (betaLines.ts readPlans reads the same). */
 async function clientPlans(db: Db, ids: readonly string[]): Promise<Map<string, { order_on: string | null; deliver_on: string | null }>> {
   const out = new Map<string, { order_on: string | null; deliver_on: string | null }>();
   if (ids.length === 0) return out;
@@ -794,14 +714,11 @@ async function clientPlans(db: Db, ids: readonly string[]): Promise<Map<string, 
   return out;
 }
 
-/** One photo on the client's link: an opaque reference the link's photo route resolves again, never the storage key. */
 export interface ClientPublicPhoto { ref: string; from: "line" | "sku" }
 
 export type ClientPublicItem = Pick<ClientItem, "key" | "itemCode" | "description" | "categoryLabel" | "subLabel" | "area" | "qty" | "measure" | "uom" | "orderOn" | "deliverOn">
   & { photos: ClientPublicPhoto[] };
 
-/** A storage key's reference on the client link: 24 hex of its SHA-256, so the link names no key and no document
- *  number, and a reference only resolves to a photo of an item on that same link. */
 export async function photoRef(key: string): Promise<string> {
   const d = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`beta-client-photo:${key}`)));
   return [...d.slice(0, 12)].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -809,7 +726,6 @@ export async function photoRef(key: string): Promise<string> {
 
 export interface ClientPhotoTarget { key: string; thumbKey: string | null; from: "line" | "sku" }
 
-/** Every photo the client link may show, by reference: the lines' photos and the SKUs' photos. */
 export async function clientPhotoIndex(items: readonly ClientItem[]): Promise<Map<string, ClientPhotoTarget>> {
   const out = new Map<string, ClientPhotoTarget>();
   for (const i of items) {

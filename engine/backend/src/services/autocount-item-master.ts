@@ -1,9 +1,3 @@
-// GENERATED FILE — do not edit by hand.
-// Source: backend/scripts/data/ac-item-master.tsv (export-ac-item-master.py, live AED_HOUZS)
-// Regenerate: node scripts/gen-autocount-item-master.mjs
-// CI guard:   node scripts/gen-autocount-item-master.mjs --check
-//
-// One record per line: ac_code <TAB> description <TAB> item_group <TAB> base_uom.
 export const AC_ITEM_MASTER_ROWS = 1630;
 export const AC_ITEM_MASTER_TSV = `2376-1A(LHF)	SOFA 2376 1A(LHF)	OTHER	UNIT
 2376-1A(RHF)	SOFA 2376 1A(RHF)	OTHER	UNIT

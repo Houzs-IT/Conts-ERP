@@ -1,17 +1,3 @@
-// GENERATED FILE — do not edit by hand.
-// Source: backend/scripts/data/autocount-so-writeback-mappings.json
-// Regenerate: node scripts/gen-autocount-master-maps.mjs
-// CI guard:   npm run audit:ac-master-maps
-//
-// The four master-data spelling maps the write-back composes with. They are
-// generated so that CONFIRMING A BINDING is an edit to the JSON — the file that
-// also carries the reason, the harvest date and the book's own vocabularies —
-// and never an edit to TypeScript. What each map means, and why BRANDING_MAP is
-// an allow-list while the other three are not, is documented at the point of
-// USE in autocount-writeback.ts, which re-exports all four.
-//
-// Keys are normalised to what `bookSpelling` looks up: uppercase, single-spaced.
-/** ERP salesperson label -> AutoCount Sales Agent (the agent name IS the code). */
 export const AGENT_MAP: Record<string, string> = {
   "ANTHONY": "ANTHONY",
   "YUNY": "YUNY",
@@ -49,7 +35,6 @@ export const AGENT_MAP: Record<string, string> = {
   "LIM": "WEI SIANG",
 };
 
-/** ERP sales_location / warehouse code -> AutoCount location code. */
 export const LOCATION_MAP: Record<string, string> = {
   "KL WAREHOUSE": "KL",
   "PG WAREHOUSE": "PG",
@@ -80,7 +65,6 @@ export const LOCATION_MAP: Record<string, string> = {
   "SRW WAREHOUSE": "SRW",
 };
 
-/** ERP venue -> AutoCount VENUE UDF option (the book appends SOLO, JOHOR, ...). */
 export const VENUE_MAP: Record<string, string> = {
   "SUNWAY PYRAMID CONVENTION CENTRE": "SUNWAY PYRAMID CONVENTION CENTRE",
   "SUTERA MALL": "SUTERA MALL SOLO",
@@ -139,7 +123,6 @@ export const VENUE_MAP: Record<string, string> = {
   "WORLD TRADE CENTRE KUALA LUMPUR": "PWTC",
 };
 
-/** ERP branding -> AutoCount BRANDING UDF option. ALLOW-LIST — see branding_note. */
 export const BRANDING_MAP: Record<string, string> = {
   "AKEMI": "AKEMI",
   "DUNLOPILLO": "DUNLOPILLO",

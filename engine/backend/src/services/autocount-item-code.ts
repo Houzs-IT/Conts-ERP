@@ -31,18 +31,14 @@ import { splitSofaCode } from './autocount-sofa-collapse';
 import { SOFA_MODEL_ALIAS } from '../../scripts/lib/parse-sofa.mjs';
 
 export interface AcItemMapEntry {
-  /** The AutoCount ItemCode. */
   ac: string;
-  /** The ERP item_code it was opened as. */
   erp: string;
   category: string;
-  /** AutoCount creditor code, which is also scm.suppliers.code. */
   supplier: string | null;
 }
 
 export interface AcItemIndex {
   byErp: Map<string, AcItemMapEntry[]>;
-  /** Every ItemCode the account book held at the cutover, uppercased. */
   acCodes: Set<string>;
   rows: number;
 }
@@ -73,7 +69,6 @@ export function acItemIndex(): AcItemIndex {
   return cached;
 }
 
-/** The ERP models that an AutoCount model was folded onto at the cutover. */
 const ALIAS_SOURCES: Map<string, string[]> = (() => {
   const m = new Map<string, string[]>();
   for (const [from, to] of Object.entries(SOFA_MODEL_ALIAS as Record<string, string>)) {
@@ -96,15 +91,6 @@ export type ItemCodeResolution =
  * the document has one — it is what separates the codes the cutover collapsed.
  * A sales order has none, and the honest consequence is that a handful of its
  * lines are refused rather than guessed at.
- */
-/**
- * WHO WINS when the cutover left one ERP code pointing at several AutoCount
- * items and the document cannot say which.
- *
- * Owner's rule, 2026-08-13: prefer HOK, then NB. Both are AutoCount ItemCode
- * prefixes (HOK- is creditor 400-O002, NB- is 400-N002). This is what clears
- * the bulk of it — of the 117 ambiguous ERP codes in the map, 102 are BEDFRAME,
- * and HOK alone settles 103 of the 117.
  */
 const SUPPLIER_PREFERENCE = ['HOK', 'NB'] as const;
 
@@ -139,30 +125,19 @@ const SUPPLIER_PREFERENCE = ['HOK', 'NB'] as const;
  */
 const canonicalOwnCode = (erpItemCode: string): string => erpItemCode.trim();
 
-/**
- * The answer for a document with no creditor to ask — steps 3 to 5 of the
- * owner's chain, in order. Never returns null: step 5 always has an answer.
- */
 function chooseWithoutSupplier(
   erpItemCode: string,
   code: string,
   candidates: AcItemMapEntry[],
 ): { acItemCode: string; via: 'same-name' | 'preferred-supplier' | 'erp-canonical' } {
-  /* 3. The book already calls it what we call it. Worth more than any
-        preference: it is not a guess, it is a match. Recovers HB709NL and the
-        four DL-CS2 mattresses, where the OTHER candidate is a mis-mapped row
-        and an alphabetical tie-break would have picked it. */
   const sameName = candidates.find((e) => up(e.ac) === code);
   if (sameName) return { acItemCode: sameName.ac, via: 'same-name' };
 
-  /* 4. The owner's supplier preference. Only when it narrows to exactly one —
-        two HOK items for one ERP code is still a question nobody answered. */
   for (const prefix of SUPPLIER_PREFERENCE) {
     const hit = candidates.filter((e) => up(e.ac).startsWith(`${prefix}-`));
     if (hit.length === 1) return { acItemCode: hit[0].ac, via: 'preferred-supplier' };
   }
 
-  /* 5. Our own code. */
   return { acItemCode: canonicalOwnCode(erpItemCode), via: 'erp-canonical' };
 }
 
@@ -197,24 +172,6 @@ export function resolveAcItemCode(
   let candidates = index.byErp.get(code) ?? [];
   let via: 'direct' | 'sofa-model' = 'direct';
 
-  /* A sofa compartment has no AutoCount item of its own — the whole point of
-     D9 is that AutoCount holds ONE line for the build. So the compartment
-     resolves through the model's base SKU, plus every AutoCount model the
-     cutover folded onto this ERP model (SOFA_MODEL_ALIAS). Including the alias
-     sources is what makes the answer honest: ERP model 8030 really does stand
-     for three different AutoCount items, and pretending otherwise would pick
-     one of them at random. */
-  /* A BUILD's base code may be in the map only under a model the cutover folded
-     onto this one (SOFA_MODEL_ALIAS), so widen to those before giving up.
-     Base codes ONLY. A compartment is no longer redirected here: since
-     2026-08-13 the shape is decided before the resolver runs — collapseSofaLines
-     folds a build the account book already holds as one line and leaves
-     everything else alone — so a compartment that reaches this function is a
-     line of its own and resolves to its own code. Redirecting it to the model
-     would put the build's item on one compartment's line, and it also made the
-     answer depend on which side of the collapse the caller sat: the alias
-     expansion gave a compartment of 9028 an extra HOK candidate the base never
-     saw, and the HOK preference took it. */
   if (!candidates.length) {
     const split = splitSofaCode(erpItemCode);
     if (split && up(split.compartment) === '1S') {
@@ -280,17 +237,9 @@ export function resolveAcItemCode(
     };
   }
 
-  /* No creditor to ask — and on a SALES ORDER there never is one, because the
-     purchase order does not exist yet when the order is written back. */
   return { ok: true, ...chooseWithoutSupplier(erpItemCode, code, candidates) };
 }
 
-/**
- * Thrown when a document cannot be composed because at least one line has no
- * single AutoCount ItemCode. Carries every failing line, because an operator
- * fixing one and re-saving only to hit the next is how a divergence outlives
- * everyone who remembers it.
- */
 export class ItemCodeError extends Error {
   readonly failures: ReadonlyArray<{ index: number; erpItemCode: string; detail: string }>;
   constructor(failures: Array<{ index: number; erpItemCode: string; detail: string }>) {

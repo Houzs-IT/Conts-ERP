@@ -1,23 +1,9 @@
-/* Beta photos and videos that have no document of their own (owner, 24 Oct 2026): the site team's progress photos,
-   the photos of a site step, and the second and later before / after photos of a defect. Each is one
-   project_activity row (action 'beta_media'):
-     from_value  what it belongs to: "progress", "task:<id>", "defect:<id>:before", "defect:<id>:after:<round>"
-     to_value    the file's key in the project's store (renovation/<projectId>/...), uploaded first through
-                 POST /api/renovation/:id/files
-     note        JSON { name, mime, size, area, note }
-   Why activity rows and not a table of their own: the deploy workflow applies no database update and production
-   cannot be changed from here, so a new table would ship switched off. The activity log is append-only, already
-   scoped to the project and company, and the Timeline reads it, so each upload is also a dated history entry.
-   A defect's after photos carry the round (its redo count) so photos of a fix that was sent back are not shown
-   as the new fix. Pure rules; no database here. */
-
 import type { BetaRefusal } from "./beta";
 
 const no = (error: string, message: string): { ok: false; error: string; message: string } => ({ ok: false, error, message });
 type Json = Record<string, unknown>;
 
 export const MEDIA_ACTION = "beta_media";
-/** Files per upload. */
 export const MEDIA_MAX_ITEMS = 20;
 export const MEDIA_AREA_MAX = 120;
 export const MEDIA_NOTE_MAX = 500;
@@ -44,7 +30,6 @@ export function mediaKindOf(mime: string | null | undefined, name?: string | nul
   return "file";
 }
 
-/** The size cap for a type, or null when the type is not taken. */
 export function mediaCap(mime: string): number | null {
   if (!MEDIA_TYPES[mime]) return null;
   return mime.startsWith("video/") ? MEDIA_VIDEO_SINGLE_MAX_BYTES : MEDIA_IMAGE_MAX_BYTES;
@@ -103,7 +88,6 @@ function keyOk(key: string, projectId: number): boolean {
   return key.startsWith(prefix) && key.length > prefix.length && !key.includes("..");
 }
 
-/** One uploaded file: its key must be in this project's store and its type a photo or a video. */
 export function cleanMediaItem(x: unknown, projectId: number, shared: { area?: unknown; note?: unknown } = {}): BetaRefusal<MediaItemIn> {
   const o = (x ?? {}) as Json;
   const key = typeof o.key === "string" ? o.key.trim() : "";
@@ -126,7 +110,6 @@ export function cleanMediaItem(x: unknown, projectId: number, shared: { area?: u
   };
 }
 
-/** A list of uploaded files (none is fine); refused whole when one is not acceptable. */
 export function cleanMediaList(v: unknown, projectId: number, shared: { area?: unknown; note?: unknown } = {}): BetaRefusal<MediaItemIn[]> {
   if (v == null) return { ok: true, value: [] };
   if (!Array.isArray(v)) return no("media_invalid", "The photos were not sent as a list.");
@@ -140,7 +123,6 @@ export function cleanMediaList(v: unknown, projectId: number, shared: { area?: u
   return { ok: true, value: out };
 }
 
-/** The meta JSON of a stored row; a row that cannot be read still shows, by its key. */
 export function metaOf(note: unknown, key: string): MediaMeta {
   let o: Json = {};
   if (typeof note === "string" && note.startsWith("{")) {
@@ -152,12 +134,10 @@ export function metaOf(note: unknown, key: string): MediaMeta {
   return { name, mime, size: Number.isFinite(size) && size > 0 ? size : null, area: text(o.area, MEDIA_AREA_MAX), note: text(o.note, MEDIA_NOTE_MAX) };
 }
 
-/** The rows to insert for a list, as JSON for jsonb_to_recordset(key text, meta text). */
 export function mediaRowsJson(items: readonly MediaItemIn[]): string {
   return JSON.stringify(items.map((i) => ({ key: i.key, meta: JSON.stringify(i.meta) })));
 }
 
-/** The Timeline line for an upload. */
 export function mediaActivityText(from: string | null, note: string | null): { title: string; body: string | null } {
   const t = parseTarget(from);
   const meta = metaOf(note, "");
@@ -166,30 +146,22 @@ export function mediaActivityText(from: string | null, note: string | null): { t
   return { title: `${what} added${where}`, body: [meta.area, meta.note].filter(Boolean).join(" · ") || null };
 }
 
-/* ---------- Site & photos: one list of every photo and video of the project ---------- */
-
 export type PhotoCategory = "progress" | "production" | "do" | "gr" | "po" | "measure" | "defect";
 
 export interface ProjectPhoto {
   id: string;
-  /** The API path that streams it. */
   path: string;
   kind: MediaKind;
   name: string;
-  /** ISO time it was taken or uploaded (to the minute or better); null when nothing says. */
   at: string | null;
   area: string | null;
   category: PhotoCategory;
-  /** "POD", "Before", "After", the site step's name ... */
   label: string | null;
-  /** The card it sits on in the timeline: one per document, defect, site step or measure; progress photos per upload. */
   group: { key: string; title: string };
   note: string | null;
-  /** The same picture is on its production order's card: its own chip shows it, All does not show it twice. */
   repeat?: boolean;
 }
 
-/** Newest first, to the second; undated last in the order given. */
 export function sortPhotos(list: ProjectPhoto[]): ProjectPhoto[] {
   const t = (p: ProjectPhoto): number => (p.at ? Date.parse(p.at) : NaN);
   return list.map((p, i) => ({ p, i })).sort((a, b) => {

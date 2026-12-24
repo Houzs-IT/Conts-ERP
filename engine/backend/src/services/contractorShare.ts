@@ -25,11 +25,6 @@ export async function getActiveShareToken(env: Env, contractor: string): Promise
   return row?.token ?? null;
 }
 
-/**
- * Get-or-create: reuse the contractor's live token if one exists, otherwise mint
- * a fresh 192-bit one. Idempotent, so repeated "copy link" clicks don't litter
- * the table with dead tokens.
- */
 export async function issueShareToken(
   env: Env,
   contractor: string,

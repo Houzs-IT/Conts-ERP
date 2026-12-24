@@ -1,19 +1,3 @@
-/* Stage views of a renovation project: what each of the 11 stages is right now.
-
-   Stored rows (public.project_stages) hold only what a person decided: started,
-   done, or skipped by hand with a reason. Everything else is worked out here on
-   every read, in this order of precedence:
-     1. manual skip   (stored state 'skipped', always with a reason)
-     2. type skip     (the project type does not run this stage)
-     3. auto skip     (the sales order has no live line in the stage's groups)
-     4. stored state  (not_started / in_progress / done)
-   Because 2 and 3 are derived, a variation order that adds furniture lines
-   re-opens an auto-skipped Furniture stage without any write.
-
-   A line belongs to the stage its group (or the line's stage override) names.
-   When that stage is skipped, the line moves to the next stage that is not
-   skipped, so its proof of delivery and billing still have a home. */
-
 import { categoryGroupOf, defaultStageOf, siteGroupOf, type CatalogGroup } from "../../scm/shared/renovation-catalog";
 import {
   AUTO_SKIP_RULE,
@@ -42,7 +26,6 @@ export interface StoredStage {
   planned_end?: string | null;
 }
 
-/** One live contract line, as the loader reads it (phase 2's reno_doc_lines + SO item + product). */
 export interface ContractLine {
   soItemId: string;
   category: string | null;
@@ -50,7 +33,6 @@ export interface ContractLine {
   subCategory: string | null;
   stageOverride: string | null;
   supplyByOwner: boolean;
-  /** false when the line never gets a PO, so it needs no proof of delivery (see pod.ts). */
   needsPod?: boolean;
   qty: number;
   room: string | null;
@@ -73,26 +55,21 @@ export interface StageView {
   plannedStart: string | null;
   plannedEnd: string | null;
   skippable: boolean;
-  /** SO item ids this stage owns after skipped stages handed theirs on. */
   ownedLineIds: string[];
 }
 
 export interface DeriveStageInput {
-  /** The project type's stage keys; null when the type is unknown (all stages run). */
   typeStageKeys: readonly string[] | null;
   stored: readonly StoredStage[];
-  /** Live contract lines; null when there is no renovation SO yet or its lines cannot be read. */
   lines: readonly ContractLine[] | null;
 }
 
 type GroupFacts = Pick<ContractLine, "group" | "category"> & { subCategory?: string | null };
 
-/** The group a line works as on site: a site-trade service (aircon install, cleaning, project management) counts as WORKS. */
 export function lineGroup(line: GroupFacts): CatalogGroup | null {
   return siteGroupOf(line.group ?? categoryGroupOf(line.category), line.subCategory);
 }
 
-/** The stage a line belongs to before any skip moves it. */
 export function lineHomeStage(line: GroupFacts & Pick<ContractLine, "stageOverride">): StageKey | null {
   if (isStageKey(line.stageOverride)) return line.stageOverride;
   const group = lineGroup(line);
@@ -161,7 +138,6 @@ export function deriveStageViews(input: DeriveStageInput): StageView[] {
   return views;
 }
 
-/** `from` itself when it is not skipped, else the first later stage that is not. */
 export function nextNonSkipped(views: readonly StageView[], from: StageKey): StageKey | null {
   for (let i = stageSeq(from); i < views.length; i++) {
     if (views[i]!.state !== "skipped") return views[i]!.key;
@@ -169,7 +145,6 @@ export function nextNonSkipped(views: readonly StageView[], from: StageKey): Sta
   return null;
 }
 
-/** The first stage that is neither done nor skipped; 'closed' once everything is. */
 export function currentStage(views: readonly StageView[]): StageKey {
   for (const v of views) {
     if (v.state !== "done" && v.state !== "skipped") return v.key;
@@ -179,7 +154,6 @@ export function currentStage(views: readonly StageView[]): StageKey {
 
 export type StageSkipRefusal = "unskippable" | "reason_required" | "already_done" | "unknown_stage";
 
-/** Whether a person may skip this stage by hand. */
 export function manualSkipRefusal(view: StageView | undefined, reason: string | null | undefined): StageSkipRefusal | null {
   if (!view) return "unknown_stage";
   if (!view.skippable) return "unskippable";

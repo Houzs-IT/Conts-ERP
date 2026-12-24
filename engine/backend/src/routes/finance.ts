@@ -21,38 +21,16 @@ function denyFinance(c: any): Response | null {
   return null;
 }
 
-/**
- * Cross-module P&L aggregation.
- *
- * Cash-basis Gross Profit. Source ownership:
- *   • Revenue — sales_orders.local_total by doc_date
- *   • Cost    — project_finance_lines.amount (kind='cost') by occurred_at
- *             + assr_cases.po_amount by completion_date
- *             + purchase_order_docs.local_ex_tax by doc_date
- *
- * Exhibition sales are booked through AutoCount, so project sales
- * reports are deliberately NOT summed here — they'd double-count the
- * same revenue. Cancelled POs are excluded.
- *
- * Supports three granularities:
- *   • yearly   — 5-year bar (current year + 4 prior)
- *   • monthly  — 12 months of the selected year (default)
- *   • weekly   — ~52 weeks of the selected year
- *
- * Bucketing happens in JS so the SQL stays simple (no SQLite week
- * arithmetic) and granularities don't fork the query path.
- */
-
 const app = new Hono<{ Bindings: Env }>();
 
 type Scope = "all" | "sales" | "projects" | "service" | "po";
 type Granularity = "yearly" | "monthly" | "weekly";
 
 interface Bucket {
-  key: string;            // "2024" | "2024-03" | "2024-W12"
-  label: string;          // "2024" | "Jan" | "W12"
-  start: string;          // ISO YYYY-MM-DD
-  endExclusive: string;   // ISO YYYY-MM-DD
+  key: string;
+  label: string;
+  start: string;
+  endExclusive: string;
   revenue: number;
   cost: number;
   gross: number;
@@ -108,7 +86,6 @@ function emptyBuckets(granularity: Granularity, anchorYear: number): Bucket[] {
     }
     return out;
   }
-  // weekly — 7-day chunks starting from Jan 1, last bucket may be partial.
   const out: Bucket[] = [];
   const yearStart = new Date(Date.UTC(anchorYear, 0, 1));
   const yearEnd = new Date(Date.UTC(anchorYear + 1, 0, 1));
@@ -139,9 +116,6 @@ function placeRow(
   key: keyof Bucket["by_source"]
 ): void {
   if (!date || amount == null) return;
-  // Date strings are YYYY-MM-DD or longer; lexicographic compare works.
-  // Bucket array is in ascending order so a linear scan is fine for
-  // 5-53 buckets.
   for (const b of buckets) {
     if (date >= b.start && date < b.endExclusive) {
       b.by_source[key] += amount;
@@ -149,8 +123,6 @@ function placeRow(
     }
   }
 }
-
-// ── Source pulls (raw date+amount tuples within an overall range) ──
 
 // Multi-company (Phase 0b): the P&L is a per-company financial view (design:
 // financial/order data is scoped to the active company). sales_orders +
@@ -243,13 +215,9 @@ const serviceCostFrom = (companyId?: number, alias = "", join = "") => {
           ${companyId != null ? `AND ${p}company_id = ?` : ""}`;
 };
 
-/** The binds every fragment above expects, in order. */
 const costBinds = (start: string, end: string, companyId?: number) =>
   [start, end, ...(companyId != null ? [companyId] : [])] as const;
 
-/* Exported for backend/tests/reviewHighFindings.test.ts: the invariant under test
-   is that a bucket TOTAL and its drill-down apply the same predicate, and that is
-   only checkable by driving both. */
 export async function rawProjectCost(env: Env, start: string, end: string, companyId?: number) {
   const rows = await env.DB.prepare(
     `SELECT COALESCE(l.occurred_at, l.created_at) AS d, COALESCE(l.amount, 0) AS a
@@ -282,13 +250,6 @@ async function rawPoCost(env: Env, start: string, end: string, companyId?: numbe
     .all<{ d: string; a: number }>();
   return rows.results ?? [];
 }
-
-// ── GET /api/finance/pnl ──
-//
-// Query params:
-//   • year=YYYY                — anchor year (default: current UTC year)
-//   • scope=all|sales|projects|service|po (default: all)
-//   • granularity=yearly|monthly|weekly (default: monthly)
 
 app.get("/pnl", requirePermission("projects.read"), async (c) => {
   const denied = denyFinance(c); if (denied) return denied;
@@ -377,7 +338,6 @@ app.get("/pnl", requirePermission("projects.read"), async (c) => {
     granularity,
     scope,
     buckets,
-    // Backwards-compat alias for older clients that read `months`.
     months: buckets.map((b) => ({ ...b, month: b.key })),
     totals: { ...totals, margin_pct },
     notes: {
@@ -387,10 +347,6 @@ app.get("/pnl", requirePermission("projects.read"), async (c) => {
     },
   });
 });
-
-// ── GET /api/finance/pnl/bucket?start=YYYY-MM-DD&end=YYYY-MM-DD ──
-// Drill-down: returns the contributing rows for a single bucket
-// (whatever granularity).
 
 export async function bucketDrilldown(env: Env, start: string, end: string, companyId?: number) {
   const [sales, projectLines, cases, poLines] = await Promise.all([

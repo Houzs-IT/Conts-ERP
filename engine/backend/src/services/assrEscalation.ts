@@ -2,27 +2,6 @@ import type { Env } from "../types";
 import { sendEmail, publicUrl } from "./email";
 import { assrOpenStageSql } from "./assrStages";
 
-/**
- * SLA escalation sweep. Marks open cases as "escalated" once they've
- * been past their deadline for more than 24 hours. Three guards:
- *   - only stamps cases that don't already have escalated_at set
- *   - skips CLOSED cases — BOTH terminal stages, via assrOpenStageSql. This used
- *     to be a hand-written predicate naming only `completed`, which let every
- *     VOIDED case keep escalating: the cron stamped escalated_at, wrote an
- *     activity row and emailed the assignee plus every service_cases.manage
- *     holder about a case somebody had closed precisely so it would stop
- *     demanding attention.
- *   - skips ARCHIVED cases. Archiving is the other way a case leaves the
- *     workload, and it was not checked either, so an archived case past its
- *     deadline mailed the same people.
- * Logs each escalation to assr_activity so the timeline shows it.
- *
- * When emails are enabled (RESEND_API_KEY + email.assr_sla_escalation),
- * each escalated case also fires an alert to the assignee (if any)
- * plus everyone holding service_cases.manage.
- *
- * Called daily by the cron scheduler (see src/index.ts).
- */
 export async function runSlaEscalation(env: Env): Promise<{ escalated: number }> {
   const candidates = await env.DB.prepare(
     `SELECT c.id, c.assr_no, c.deadline_at, c.customer_name,
@@ -50,7 +29,6 @@ export async function runSlaEscalation(env: Env): Promise<{ escalated: number }>
   const rows = candidates.results ?? [];
   if (rows.length === 0) return { escalated: 0 };
 
-  // Managers (hold service_cases.manage) — addressed once, not once per case.
   const managers = await env.DB.prepare(
     `SELECT DISTINCT u.id, u.email, u.name
        FROM users u
@@ -78,7 +56,6 @@ export async function runSlaEscalation(env: Env): Promise<{ escalated: number }>
       .bind(row.id, row.deadline_at, `SLA breached >24h — case auto-escalated`)
       .run();
 
-    // Email alerts — fire-and-forget (sendEmail never throws).
     const subject = `[SLA] ${row.assr_no} — escalated (overdue >24h)`;
     const link = publicUrl(env, `/assr`);
     const html = escalationEmailHtml({
@@ -100,7 +77,6 @@ export async function runSlaEscalation(env: Env): Promise<{ escalated: number }>
         refId: row.id,
       });
     }
-    // Also loop in managers unless they'd get a duplicate from the assignee addr
     for (const m of managerEmails) {
       if (m.toLowerCase() === (row.assignee_email || "").toLowerCase()) continue;
       await sendEmail(env, {

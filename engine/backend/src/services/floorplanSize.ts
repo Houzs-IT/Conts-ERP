@@ -1,20 +1,6 @@
 import type { Env } from "../types";
 import { logProjectActivity } from "./projects";
 
-/**
- * Read the total booth area (m²) off an uploaded Display Floor Plan.
- *
- * Owner 2026-08-04: "add features can read measurement for total size (sqm)
- * from display floorplan". Extracted from routes/projects.ts (2026-08-14) so
- * the route is a thin call — the prompt, the per-kind size ceilings and the
- * write policy are the parts that get re-read.
- *
- * Write policy: a detected size only overwrites an existing one when the caller
- * asks (`overwrite`), and every write is stamped on the project activity log
- * with the file and the model's own evidence, so a wrong read is traceable
- * rather than mysterious.
- */
-
 function arrayBufferToBase64(buf: ArrayBuffer): string {
   const bytes = new Uint8Array(buf);
   let binary = "";
@@ -60,21 +46,10 @@ export type FloorplanSizeResult =
       source_file: string;
     };
 
-/** Does this checklist item hold the floorplan we read sizes from? Templates
- *  use both namings, and titles carry owner-added suffixes. */
 export function isFloorplanTitle(title: string | null | undefined): boolean {
   return /^(display floor\s*plan|blank floorplan)/i.test((title ?? "").trim());
 }
 
-/**
- * `overwrite`:
- *   false  — never touch an existing size (the old post-upload behaviour)
- *   true   — always write (the manual "Auto" button; the user asked for it)
- *   "auto" — write when the box is empty, OR when the value standing there is
- *            the one a previous read wrote. A number a person typed always
- *            wins; a stale auto-read gets refreshed when a corrected plan is
- *            uploaded (owner 2026-08-14).
- */
 async function mayWrite(
   env: Env,
   id: number,
@@ -92,7 +67,7 @@ async function mayWrite(
   )
     .bind(id)
     .first<{ to_value: string | null }>();
-  if (!last?.to_value) return false; // nothing was ever auto-written: a human typed this
+  if (!last?.to_value) return false;
   return Number(last.to_value) === Number(current);
 }
 
@@ -110,8 +85,6 @@ export async function detectFloorplanSize(
     .first<{ id: number; size_sqm: number | null; booth_no: string | null }>();
   if (!project) return { ok: false, status: 404, error: "Not found" };
 
-  // Newest live attachment on a Display Floor Plan item (title tolerates the
-  // "Display Floor Plan" / "Blank Floorplan" naming both used in templates).
   const att = await env.DB.prepare(
     `SELECT a.r2_key, a.file_name, a.content_type
        FROM project_checklist_attachments a
@@ -130,19 +103,12 @@ export async function detectFloorplanSize(
   if (!obj) return { ok: false, status: 404, error: "The floorplan file is missing from storage." };
   const buf = await obj.arrayBuffer();
   const mime = (att.content_type || obj.httpMetadata?.contentType || "").toLowerCase();
-  // Images go as image blocks; PDFs as a document block (both supported by the
-  // model the scan pipeline already uses).
   const isPdf = mime.includes("pdf") || /\.pdf$/i.test(att.file_name);
   const isImage =
     /^image\/(jpeg|png|webp|gif)$/.test(mime) || /\.(jpe?g|png|webp|gif)$/i.test(att.file_name);
   if (!isPdf && !isImage) {
     return { ok: false, status: 400, error: "Only image or PDF floorplans can be read." };
   }
-  // Per-kind ceilings: the API caps an IMAGE block near 5MB, while a PDF
-  // document block may be much larger (the 32MB request budget is the real
-  // limit, and base64 inflates ~33%, so 12MB of PDF is about 16MB on the wire).
-  // A venue master floorplan PDF routinely exceeds 5MB — the flat 5MB cap
-  // rejected them outright (project 187, verified 2026-08-05).
   const maxBytes = isPdf ? 12 * 1024 * 1024 : 5 * 1024 * 1024;
   if (buf.byteLength > maxBytes) {
     return {

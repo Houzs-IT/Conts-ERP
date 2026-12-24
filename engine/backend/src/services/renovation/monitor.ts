@@ -45,12 +45,8 @@ export type FlagKey = "in_defect" | "task_overdue" | "no_so_after_days" | "hande
 
 export interface QueueDef { key: QueueKey; role: MonitorRole; label: string; hint: string }
 
-/** Days a project may sit without a sales order before it is red-flagged. */
 export const NO_SO_FLAG_DAYS = 14;
 
-/** Share of the contract (%) normally received by the time a project reaches each step:
-    deposit at signing, the 2nd payment before ordering carpentry, progress during the
-    works, the balance at handover. A default for the owner to tune, not a contract term. */
 export const PAYMENT_NORM_PCT: Readonly<Record<FlowStepKey, number>> = {
   design: 0,
   signed: 10,
@@ -92,28 +88,21 @@ export interface MonitorFacts {
   step: FlowStepKey;
   hold: HoldFlag | null;
   hasSo: boolean;
-  /** YYYY-MM-DD (or a timestamp) the project was created */
   createdAt: string | null;
-  /** null when there is no SO, billing cannot be read, or money is hidden */
   contractSen: number | null;
   receivedSen: number | null;
   receivedPct: number | null;
-  /** variation orders in DRAFT or SENT */
   voOpen: number;
-  /** quotations in DRAFT or SENT, not converted */
   quotationsOpen: number;
   siteMeasured: boolean;
   has2d: boolean;
   has3d: boolean;
-  /** live (not skipped) site tasks with a planned start or end date */
   scheduledTasks: number;
-  /** site tasks past their planned dates (overdue or late start) */
   overdueTasks: number;
   furniture: SupplyCondition | null;
   renoItem: SupplyCondition | null;
   handedOver: boolean;
   plannedHandoverDate: string | null;
-  /** the project's red flag gate_blocked_works is raised (works started before the gate items) */
   worksBeforeGate: boolean;
 }
 
@@ -159,13 +148,11 @@ export function monitorFlags(f: MonitorFacts, today: string): FlagKey[] {
   if (f.hold === "in_defect") out.push("in_defect");
   if (f.overdueTasks > 0) out.push("task_overdue");
   if (!f.hasSo && f.step !== "closed" && f.createdAt && daysBetween(f.createdAt, today) > NO_SO_FLAG_DAYS) out.push("no_so_after_days");
-  /* closed by hand while money is outstanding is the boss's decision, not a flag */
   if (f.handedOver && f.step !== "closed" && f.contractSen != null && f.contractSen > 0 && f.receivedSen != null && !isFullyPaid(f.contractSen, f.receivedSen)) out.push("handed_over_unpaid");
   if (f.worksBeforeGate) out.push("works_before_gate");
   return out;
 }
 
-/** Who a project belongs to for "my projects": its sales person, designer, renovation PIC, or crew on a site task. */
 export interface ProjectPeople { salesPersonId: number | null; designerPersonId: number | null; renoPicPersonId: number | null; crewIds: readonly number[] }
 
 export function involvesPerson(p: ProjectPeople, personId: number | null): boolean {

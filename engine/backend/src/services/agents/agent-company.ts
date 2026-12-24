@@ -1,30 +1,3 @@
-// ---------------------------------------------------------------------------
-// agent-company.ts — WHICH COMPANY'S BOOKS a headless agent works on.
-//
-// Every request-driven read in the SCM gets its company from companyContext:
-// `scopeToCompany(query, c)`, `activeCompanyId(c)`. An agent has no request, so
-// it has no company — and every scoping parameter in this codebase is OPTIONAL
-// and NO-OPS when omitted. That combination has exactly one default, and the
-// default is "silently plan both companies as one".
-//
-// It is not hypothetical. computeMrp's own doc lists "agent callers" among the
-// cases that pass nothing, and on 2026-07-17 both headless callers did:
-//   - procurement-agent — pooled Houzs + 2990 demand, let one book's stock cover
-//     the other's shortage, and (once approval raised a real PO) would have
-//     filed one company's SO lines under the other's purchase order.
-//   - cs-agent — promised customers delivery dates backed by the other company's
-//     supply.
-// companyScope.ts's header is unambiguous that SO / PO / inventory are
-// PER-COMPANY modules whose books the top-bar switcher ISOLATES. An agent that
-// merges them is not doing less work correctly; it is doing wrong arithmetic.
-//
-// So a headless agent must NAME its company, and this is the one place that
-// answers. One book per agent, explicitly. That is a REDUCTION IN SCOPE and it
-// is the point: serving one company correctly beats serving two by mixing them.
-// Multi-company means a per-company pass and a brief that reports per company —
-// a shape change the console cards read, and the owner's call.
-// ---------------------------------------------------------------------------
-
 import { readAgentSetting } from '../agent-console';
 
 /**
@@ -52,18 +25,8 @@ export type AgentCompany =
   | { state: 'UNRESOLVED' }
   | { state: 'STALE_PIN'; pinnedId: number };
 
-/** The base company every agent falls back to. Resolved by CODE from our own
- *  companies master — never a hardcoded id (the same rule houzsCompanyId
- *  follows). */
 const BASE_COMPANY_CODE = 'HOUZS';
 
-/**
- * The company an agent plans for: `app_settings[<settingKey>].companyId` when it
- * names an ACTIVE company, else the base company.
- *
- * Never throws — the states above are the whole vocabulary, and each names what
- * the caller must do. Use `scopeFor` rather than reading `state` by hand.
- */
 export async function resolveAgentCompany(
   db: D1Database,
   settingKey: string,
@@ -86,7 +49,6 @@ export async function resolveAgentCompany(
   } catch {
     return { state: 'UNRESOLVED' };
   }
-  // Master absent / empty: pre-migration or the D1 test mirror. Degrade.
   if (list.length === 0) return { state: 'UNRESOLVED' };
 
   if (isPinned) {
@@ -107,14 +69,6 @@ export async function resolveAgentCompany(
   return { state: 'RESOLVED', id: Number(base.id), code: String(base.code) };
 }
 
-/**
- * The two things a caller needs, with the three states already handled:
- * `companyId` to pass downstream (undefined = no-op scoping, correct ONLY when
- * unresolved) and `refuse` — a reason string when the agent must not run.
- *
- * Exists so no caller re-implements the switch and gets STALE_PIN wrong the way
- * this file's first draft did.
- */
 export function scopeFor(co: AgentCompany): {
   companyId: number | undefined;
   code: string | null;
@@ -124,7 +78,6 @@ export function scopeFor(co: AgentCompany): {
     case 'RESOLVED':
       return { companyId: co.id, code: co.code, refuse: null };
     case 'UNRESOLVED':
-      // Single-company / cold-start: unscoped is what it always did, and is right.
       return { companyId: undefined, code: null, refuse: null };
     case 'STALE_PIN':
       return {

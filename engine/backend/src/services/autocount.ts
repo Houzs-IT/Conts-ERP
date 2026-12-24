@@ -51,11 +51,6 @@ export class AutoCountClient {
     return (await res.json()) as ACSalesOrder[];
   }
 
-  /**
-   * Full unfiltered list of every Sales Order — no Remark2/Attention/Remark4/
-   * SalesExemptionExpiryDate filters, no checkpoint. Used by the manual
-   * "Sync All" action; not safe to run on a cron.
-   */
   async getAll(): Promise<ACSalesOrder[]> {
     const res = await fetch(this.url(`/SalesOrder/getAll`), {
       headers: headers(this.env, this.rid),
@@ -73,11 +68,6 @@ export class AutoCountClient {
     return arr && arr.length > 0 ? arr[0] : null;
   }
 
-  /**
-   * Fetch the line-item details for a single Sales Order. Returns the
-   * raw array of detail rows from the middleware — typically one row
-   * per item line (ItemCode, Description, Qty, etc.).
-   */
   async getDetail(docNo: string): Promise<ACSalesOrderDetail[]> {
     const res = await fetch(this.url(`/SalesOrder/getDetail/${encodeURIComponent(docNo)}`), {
       headers: headers(this.env, this.rid),
@@ -86,13 +76,6 @@ export class AutoCountClient {
     return (await res.json()) as ACSalesOrderDetail[];
   }
 
-  /**
-   * Raw Response for the full Delivery Order HEADER dump (~70 MB, ~11k
-   * docs, 181 fields each). The DO-mirror sync stream-parses this body
-   * instead of buffering it — JSON.parse of the whole payload would blow
-   * the Worker's memory ceiling. Fallback path; incremental getSince
-   * below is preferred once the middleware carries it.
-   */
   async fetchAllDeliveryOrders(): Promise<Response> {
     const res = await fetch(this.url(`/DeliveryOrder/getAll`), {
       headers: headers(this.env, this.rid),
@@ -101,12 +84,6 @@ export class AutoCountClient {
     return res;
   }
 
-  /**
-   * Incremental DO headers (middleware PR #1): rows modified after the
-   * checkpoint, LastModified-ascending, nine slim columns. Returns null
-   * when the middleware hasn't been upgraded yet (route 404s) so the
-   * caller can fall back to the full dump.
-   */
   async getDeliveryOrdersSince(checkpoint: string): Promise<ACDeliveryOrder[] | null> {
     const res = await fetch(this.url(`/DeliveryOrder/getSince/${encodeURIComponent(checkpoint)}`), {
       headers: headers(this.env, this.rid),
@@ -159,13 +136,6 @@ export class AutoCountClient {
     return (await res.json()) as ACPurchaseOrder[];
   }
 
-  /**
-   * Doc-level list of every Purchase Order — completed, outstanding,
-   * and cancelled. Returns one row per PO header (no line items;
-   * /getAll on the AutoCount middleware is header-only). Carries
-   * doc-total amounts (LocalExTax / LocalNetTotal / FinalTotal) which
-   * are what the P&L module rolls up.
-   */
   async getAllPODocs(): Promise<ACPurchaseOrderDoc[]> {
     const res = await fetch(this.url(`/PurchaseOrder/getAll`), {
       headers: headers(this.env, this.rid),
@@ -174,13 +144,6 @@ export class AutoCountClient {
     return (await res.json()) as ACPurchaseOrderDoc[];
   }
 
-  /**
-   * Line-item details for a single PO. Mirrors the SO `getDetail`
-   * pattern. Each row carries item-level price / discount / tax fields
-   * (UnitPrice, UnitPriceAfterDiscount, SubTotal, LocalSubTotal,
-   * SubTotalExTax, Tax, TransferedQty, etc.). Used by the side panel
-   * "Full Line Details" section.
-   */
   async getPODetail(docNo: string): Promise<Array<Record<string, any>>> {
     const res = await fetch(
       this.url(`/PurchaseOrder/getDetail/${encodeURIComponent(docNo)}`),
@@ -190,12 +153,6 @@ export class AutoCountClient {
     return (await res.json()) as Array<Record<string, any>>;
   }
 
-  /**
-   * Full unfiltered list of every Creditor (procurement supplier) in
-   * AutoCount. Mirrored locally into the `creditors` table so the
-   * dashboard can search, list, and filter without round-tripping
-   * AutoCount on every page view.
-   */
   async getAllCreditors(): Promise<Array<Record<string, any>>> {
     const res = await fetch(this.url(`/Creditor/getAll`), {
       headers: headers(this.env, this.rid),
@@ -204,7 +161,6 @@ export class AutoCountClient {
     return (await res.json()) as Array<Record<string, any>>;
   }
 
-  /** One creditor by code — read-through, no caching. */
   async getSingleCreditor(code: string): Promise<Record<string, any> | null> {
     const res = await fetch(
       this.url(`/Creditor/getSingle/${encodeURIComponent(code)}`),
@@ -216,16 +172,6 @@ export class AutoCountClient {
     return body as Record<string, any>;
   }
 
-  /**
-   * Fetch a single stock item. The key field we care about is
-   * `MainSupplier` — that's the AutoCount creditor code for the
-   * item's default procurement supplier, and it's how we decide
-   * which creditor owns a service case for this item.
-   *
-   * Returns null when AutoCount responds with an empty array or a
-   * 404-ish status, so callers can treat "unknown item" explicitly
-   * rather than through exceptions.
-   */
   async getStockItem(itemCode: string): Promise<Record<string, any> | null> {
     const res = await fetch(
       this.url(`/StockItem/getSingle/${encodeURIComponent(itemCode)}`),
@@ -267,23 +213,10 @@ export class AutoCountClient {
   }
 }
 
-/**
- * Public read-only check — exposed so other modules (status endpoints,
- * UI banners) can detect the kill switch state without poking at the
- * private constant. Returns true when outbound writes are halted.
- */
 export function isAutoCountWritesDisabled(): boolean {
   return AUTOCOUNT_WRITES_DISABLED;
 }
 
-/**
- * Inbound-sync kill switch. When AUTOCOUNT_SYNC_DISABLED="true" (wrangler.toml
- * [vars]), every AutoCount PULL is skipped — the cron handler and the manual
- * /api/sync routes check this so no data is fetched from AutoCount. Non-AutoCount
- * cron work (ASSR alerts, SLA, reminders, points) keeps running. Env-driven so
- * it flips with a one-line var change + deploy, no code edit. Set 2026-06-13 at
- * the owner's request ("暂时关闭, 不需要数据进来"); flip the var to re-enable.
- */
 export function isAutoCountSyncDisabled(env: {
   AUTOCOUNT_SYNC_DISABLED?: string;
 }): boolean {
@@ -295,26 +228,20 @@ function normalizeDate(d: string | null | undefined): string | null {
   return d.replace(/\//g, "-");
 }
 
-// Helper: clean phone string (strip + & - and spaces)
 export function cleanPhone(p: string | null | undefined): string {
   if (!p) return "";
   return String(p).replace(/[+&\- ]/g, "");
 }
 
-// Helper: split ISO datetime on T -> date part
 export function dateOnly(s: string | null | undefined): string | null {
   if (!s) return null;
   return s.split("T")[0];
 }
 
-// Routes a sales order to a region. Returns null if it should be skipped.
 export function routeRegion(o: ACSalesOrder): "WEST" | "EAST" | "SG" | null {
   const addr = (o.InvAddr3 || "").toUpperCase();
   const loc = (o.SalesLocation || "").toUpperCase();
   if (addr.includes("SINGAPORE")) return "SG";
-  // HQ = the Balakong head office — 2023-era SOs carry it instead of a
-  // branch code (owner sighting 2026-07-23: SO-000186, Kedah address,
-  // rejected by the manual pull as "isn't a West/East-Malaysia/SG order").
   if (loc === "KL" || loc === "PG" || loc === "HQ") return "WEST";
   if (loc === "SBH" || loc === "SRW") return "EAST";
   return null;

@@ -2,17 +2,6 @@ import type { Env } from "../types";
 import { hasPermission } from "./permissions";
 import type { PositionPolicyRow } from "./positionPolicyRows";
 
-/**
- * Who may act on a project's checklist — the owner's people rules, extracted
- * from routes/projects.ts (2026-08-14, file-size ratchet).
- *
- * These are the four gates the checklist routes apply on top of the permission
- * middleware: crew scoping, the brand-scoped approver split, the Sales Director
- * floorplan exception, and the two-warehouse defect-review split. They are the
- * rules most likely to be re-read and re-argued, so they live together rather
- * than scattered through a 5,000-line route file.
- */
-
 // Owner 2026-07-21: helpers/storekeepers are CREW-SCOPED — they may view/edit
 // only events they're crewed on (setup/dismantle FK slots or the per-lorry
 // crew JSON). Matched on the EXACT position name (never \b substrings —
@@ -24,12 +13,6 @@ import type { PositionPolicyRow } from "./positionPolicyRows";
 // crewed on.
 const CREW_SCOPED_POSITIONS = new Set(["helper", "storekeeper"]);
 
-// Two-warehouse defect-review split (owner 2026-08-11). Projects in these
-// (canonical, Title-Case) states go to Nancy (Ops Exec) for clean-or-replace;
-// every other state goes to Shukor (Storekeeper Supervisor) — Sabah and Sarawak
-// among them (owner 2026-08-14). Both escalate a Replace to the purchaser (Sim
-// / Farra). "Penang" canonicalises to "Pulau Pinang" (mig 0175), so match that
-// spelling.
 export const DEFECT_REVIEW_REGION_STATES = ["Pulau Pinang", "Kelantan", "Terengganu", "Perak"];
 
 export function isCrewScopedUser(
@@ -46,18 +29,12 @@ export function isCrewScopedUser(
   if (!user) return false;
   const granted = (user as any).permissions_set ?? user.permissions;
   if (hasPermission(granted, "*") || hasPermission(granted, "projects.write")) return false;
-  // The Title's row decides (Roles & Permissions › Titles, Duty column);
-  // the name rule below is the fallback for a Title with no row.
   const row = user.position_policy;
   if (row) return row.duty === "helper" || row.duty === "warehouse";
   const pos = (user.position_name ?? "").trim().toLowerCase();
   return CREW_SCOPED_POSITIONS.has(pos) || pos.startsWith("warehouse crew");
 }
 
-/** The defect REVIEWER position (owner 2026-08-07: the Storekeeper Supervisor
- *  triages fresh defects outside the region states). By the Title's row
- *  (profile storekeeper_supervisor), by exact name for a Title with no row —
- *  the name check is what the 2026-08-28 reorg silently switched off. */
 export function isDefectReviewerPosition(
   user: { position_name?: string | null; position_policy?: PositionPolicyRow | null } | null | undefined,
 ): boolean {
@@ -67,7 +44,6 @@ export function isDefectReviewerPosition(
   return (user.position_name ?? "").trim().toLowerCase() === "storekeeper supervisor";
 }
 
-/** Is this project's state reviewed by the region warehouse (Ops Exec)? */
 export function isDefectRegionState(state: string | null | undefined): boolean {
   const s = (state ?? "").trim().toLowerCase();
   return DEFECT_REVIEW_REGION_STATES.some((r) => r.toLowerCase() === s);
@@ -95,7 +71,7 @@ export async function approverBrandBlocked(
     .bind(userId)
     .all<{ brand: string }>();
   const brands = (rows.results ?? []).map((r) => (r.brand ?? "").trim()).filter(Boolean);
-  if (brands.length === 0) return null; // unrestricted approver
+  if (brands.length === 0) return null;
   const proj = await env.DB.prepare(
     `SELECT p.brand FROM project_checklist pc
        JOIN projects p ON p.id = pc.project_id
@@ -137,9 +113,6 @@ export function roleLabelAdmits(
 ): boolean {
   const r = (roleName ?? "").trim().toUpperCase();
   if (!r) return false;
-  // A combined badge ("SALES PIC & DRIVER" — the Defect List Setup/Dismantle
-  // pair, owner 2026-07-29) admits every listed role; each part keeps the
-  // DRIVER → helper/storekeeper extension.
   return (label ?? "")
     .toUpperCase()
     .split("&")
