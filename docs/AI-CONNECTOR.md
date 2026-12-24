@@ -163,6 +163,50 @@ reaches nobody and the account is locked with no way to open it from here. Reope
 - Field app routes: the ERP's own handlers refuse anyone but the cleaner or technician whose job it is, so a desk
   account could never run them.
 - File uploads, demo mode, and machine feeds.
+- Any route that takes any field at all (the company settings, the payroll rules, the cleaning price table): no card
+  could name what would change, and the fence would admit every key there is. See D2 below.
+
+## Defects found by calling the connector (24 Dec 2026)
+
+Each was found by calling the live connector as a staff member and comparing what the card or the description says
+against what the handler does. One entry per fix.
+
+### D1 — the tool description said deletions were impossible while 38 were offered
+
+`list_write_actions`'s own description, the text an AI reads to decide what it may do, said "Nothing is ever deleted,
+removed, hidden or archived through the AI Connector". The same tool listed 277 proposable actions, 38 of them
+removals: `owners_delete`, `units_delete`, `properties_delete`, `suppliers_delete`, `reservations_payments_delete`,
+`penalties_delete`, `payroll_advances_delete`, `attendance_delete`, `access_credentials_delete` and the rest. The
+connector's own instructions in `mcpServer.ts` carried the same sentence in capitals.
+
+This is worse than a wrong card: an AI that had read it would not have warned the person that approving
+`owners_delete` destroys an owner record. The 38 are real screen actions and stay open — closing them only sends staff
+back to doing the same thing by hand with no card at all. What changed is the sentence: it now states how many
+removals are offered, that every one of them is high-risk, and that the row's own field values are read and shown on
+the approval card first. The number is read off `CATALOG` on every load and never written by hand, and
+`src/lib/mcpCatalog.test.mjs` fails if the description and the catalogue ever part company again.
+
+### D2 — three actions took any field at all, so no card could name what would change
+
+`housekeeping_clean_prices_create` (`POST /api/housekeeping/clean-prices`), `payroll_rules_set`
+(`PUT /api/payroll/rules`) and `settings_set` (`PUT /api/settings`) each carried a field list of `any`, and the
+connector offered all three at high tier. Two of the three are the payroll rules and the company settings.
+
+Two things were wrong at once. An action whose field list is `any` cannot produce an honest before -> after: a `PUT`
+puts every field the message leaves out back to its default, so the card could show one line changing while the
+handler quietly reset the rest. And `bodyAllowed` returns `true` for every key there is when the field list is `any`,
+so the fence - the part of the design that admits only the body keys the entry names - was wide open on all three.
+`PUT /api/settings` writes `security.require2faDepartments`, which is two-step sign-in.
+
+Underneath both sat the real fault: all three were written `excluded` in `mcpCatalogData.ts`, each with the reason its
+own security review had given, and `applyWriteRules` was turning that into `high` because the route had a line in
+`OPEN_RULES`. An open rule was silently overriding a written exclusion.
+
+`applyWriteRules` now shuts any route whose field list is `any`, whatever `mcpCatalogData.ts` or `OPEN_RULES` says,
+and shows the route's own written reason where it has one. The three keep their `OPEN_RULES` lines, so the guard - not
+the absence of a rule - is what holds them, and writing the fields out one by one is what reopens them. The general
+rule was not relaxed for anything: nothing offered anywhere now takes an un-narrowed body, and the test asserts that
+over the whole catalogue rather than for these three by name.
 
 ## Switches
 

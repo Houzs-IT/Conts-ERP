@@ -7,13 +7,12 @@ import { ToastProvider } from './components/Toast';
 import TwoStepPrompt from './components/TwoStepPrompt';
 import AppShell from './components/AppShell';
 import UpdateNotice from './components/UpdateNotice';
-import OwnerShell from './components/OwnerShell';
 // Signed-in visits (nearly all of them) never show it, so it stays out of the entry script.
 const LoginPage = lazy(() => import('./pages/LoginPage'));
 import { HOME, homeFor, screenClosed, switchedOff } from './lib/navigation';
 import { setNavigate } from './lib/go';
 import { BootScreen, PageShown, PageSkeleton } from './components/Loading';
-import { rememberAiConnect } from './lib/aiConnectReturn';
+import { isQuoteAddress, rememberAiConnect } from './lib/aiConnectReturn';
 
 /** react-router (ERP convention) with route-level code splitting — every page is
  *  lazy-loaded so the initial bundle stays small. Plain addresses (/owners/5); main.tsx moves old
@@ -105,6 +104,7 @@ const DreamCrafterAiConnectPage = lazy(() => import('./pages/DreamCrafterAiConne
 const NotDesignedPage = lazy(() => import('./pages/NotDesignedPage'));
 // The portal's shell carries its four-language strings (src/lib/portalI18n.ts): only cleaners and technicians load it.
 const FieldShell = lazy(() => import('./components/FieldShell'));
+const OwnerShell = lazy(() => import('./components/OwnerShell'));
 const FieldHome = lazy(() => import('./pages/FieldHome'));
 const FieldClockPage = lazy(() => import('./pages/FieldClockPage'));
 const FieldMePage = lazy(() => import('./pages/FieldMePage'));
@@ -279,7 +279,7 @@ function Routed() {
   // A guest booking a meeting room through a link someone sent them: no sign-in, signed in or not (MeetingBookPage).
   if (/^\/book\/[^/]+$/.test(location.pathname)) return <div className="meetings-ui"><Suspense fallback={<BootScreen />}><MeetingBookPage /></Suspense></div>;
   // An AI app's "Allow?" screen opened before signing in comes back after sign-in (lib/aiConnectReturn.ts).
-  if (!user && (location.pathname === '/ai-connect' || location.pathname === '/dream-crafter-ai-connect')) rememberAiConnect(location.pathname + location.search);
+  if (!user && (location.pathname === '/ai-connect' || location.pathname === '/dream-crafter-ai-connect' || isQuoteAddress(location.pathname + location.search))) rememberAiConnect(location.pathname + location.search);
   if (!user) return <Suspense fallback={<BootScreen />}><LoginPage /></Suspense>;
   // A temporary password (invite, or management's Reset password) must be replaced before anything else. Sign-in
   // sends the browser to /change-password, which has no screen of its own, so this holds on every address.
@@ -315,8 +315,8 @@ function Routed() {
       <Routes>
         {/* Their own Owner Income Report (the API checks it is theirs and final), printed without the shell. */}
         <Route path="/finance/statements/:id/report" element={<Suspense fallback={<Fallback />}><OwnerIncomeReportPage /></Suspense>} />
-        <Route path="/account" element={<OwnerShell><Suspense fallback={<Fallback />}><AccountPage /></Suspense></OwnerShell>} />
-        <Route path="*" element={<OwnerShell><Suspense fallback={<Fallback />}><OwnerPortalPage /></Suspense></OwnerShell>} />
+        <Route path="/account" element={<Suspense fallback={<Fallback />}><OwnerShell><Suspense fallback={<Fallback />}><AccountPage /></Suspense></OwnerShell></Suspense>} />
+        <Route path="*" element={<Suspense fallback={<Fallback />}><OwnerShell><Suspense fallback={<Fallback />}><OwnerPortalPage /></Suspense></OwnerShell></Suspense>} />
       </Routes>
     );
   }

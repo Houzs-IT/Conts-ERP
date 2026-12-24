@@ -37,6 +37,7 @@ import { mcpPathFence } from "./conts/mcp/fence"; // Conts
 import renovationGlobalSearch from "./routes/renovationGlobalSearch";
 import contsMailWaiting from "./conts/mail-waiting-route";
 import contsMailCron from "./conts/mail-cron";
+import { irCrmKeyRoutes } from "./conts/ir-crm/routes"; // Conts
 import { myClaimsRouter } from "./conts/my-claims-routes";
 import { claimsClient, staffFromAssertion, staffFromSession } from "./conts/staff-identity";
 import totpRoutes from "./routes/totp";
@@ -447,6 +448,8 @@ app.route("/api/conts-search", renovationGlobalSearch);
 // Conts only: Mail Center's waiting count for Property OS's AI Connector daily brief. Read-only: never makes an
 // engine account, session or mailbox (conts/mail-waiting-route.ts).
 app.route("/api/conts-mail-waiting", contsMailWaiting);
+// Conts: the IR CRM reads the SKU master and sends quotations over, server to server with its own key (conts/ir-crm).
+app.route("/api/conts-ir-crm", irCrmKeyRoutes);
 // Conts: the Dream Crafter AI Connector (src/conts/mcp/routes.ts). Above the staff sign-in gate: it checks its own
 // token, and every tool call re-enters this app as a GET that the gate checks as the person.
 app.route("/api/mcp", contsMcp);
