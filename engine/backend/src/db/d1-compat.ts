@@ -26,6 +26,7 @@
 // (getDb) or postgres.js (getSql) directly — do not add new callers here.
 // ---------------------------------------------------------------------------
 import type { Sql } from "postgres";
+import { retryingSql, type RetryingSql } from "./retryingSql";
 
 /**
  * Rewrite SQLite positional placeholders to Postgres `$n`.
@@ -196,96 +197,6 @@ function strftimeToPg(fmt: string): string {
 // Queries slower than this are logged to wrangler tail with their SQL.
 const SLOW_QUERY_MS = 100;
 
-// Cap the FIRST query attempt at ~12s so a hung Hyperdrive connection (one
-// where the socket never errors, the postgres.js promise just never settles —
-// the failure mode behind the recurring "Failed to fetch / server took too long
-// to respond" reports) gets retried on a fresh client instead of riding the
-// Workers runtime's ~30s hang-detector to a kill. The marker message is matched
-// by isConnFailure so the existing retry path catches it. The retry attempt
-// is intentionally NOT timed — a genuinely slow-but-healthy query still
-// completes; Workers' own cap is the backstop.
-const FIRST_ATTEMPT_TIMEOUT_MS = 12_000;
-const FIRST_ATTEMPT_TIMEOUT_MARKER =
-  "d1-compat first attempt timed out — connection appears hung";
-
-// Hyperdrive pools connections to the Supabase pooler origin-side. After a
-// deploy (fresh pool) or a quiet period (pooler reaps idle conns) the first
-// query can hit a dead/cold connection and fail with one of these. We retry
-// ONCE on a FRESH client (a new postgres.js instance with its own slot — never
-// the stuck one, which is what caused the old "waiting for an open slot" hang).
-// A connection error means the query never reached the server, so re-running is
-// safe (no double-write). Real query errors (constraints, syntax) don't match
-// and propagate unchanged.
-//
-// "Cannot perform I/O on behalf of a different request" is also retried here as
-// belt-and-suspenders: the root cause (a DB client shared across request
-// contexts) is fixed in middleware/db.ts, but if any residual cross-context use
-// slips through, the retry runs makeSql() to open a FRESH socket in the CURRENT
-// request's context — which resolves it instead of surfacing a generic 500.
-//
-// SINGLE SOURCE OF TRUTH for "transient connection failure" — exported so
-// index.ts humanizeError() classifies the SAME strings as a retryable 503
-// (not a generic 500). The retry layer and the user-facing classifier must
-// never drift apart. Every string here is a PRE-execution connection failure
-// (the query never reached the server), so re-running is safe — no double-write.
-// NEVER add a real SQL/logic error (constraint/syntax/column does not exist) —
-// those must stay non-retryable so genuine bugs surface immediately.
-// "(EMAXCONNSESSION) max clients reached in session mode - max clients are limited to pool_size: 15": the Supabase
-// session pooler behind Hyperdrive refusing a new connection while a burst of reads holds all 15 (3 Nov 2026: a
-// project workspace's ten parallel reads failed this way about one in five times). Refused before it ran: safe to retry.
-export const TRANSIENT_CONN_RE =
-  /CONNECTION_CLOSED|Network connection lost|ECONNRESET|ECONNREFUSED|connection closed|terminating connection|server closed the connection|EPIPE|Timed out .*pool|d1-compat first attempt timed out|Cannot perform I\/O on behalf of a different request|too many clients already|remaining connection slots are reserved|Connection terminated|ETIMEDOUT|fetch failed|socket hang up|MaxClientsInSessionMode|EMAXCONNSESSION|max clients reached/i;
-
-const POOL_FULL_RE = /EMAXCONNSESSION|max clients reached|MaxClientsInSessionMode/i;
-
-const messageOf = (e: unknown): string => String((e as Error)?.message ?? e ?? "");
-
-/** The connection failed (refused, dropped or hung), not the query. */
-export const isConnFailure = (e: unknown): boolean => TRANSIENT_CONN_RE.test(messageOf(e));
-
-/** The session pooler turned the connection away, so what was asked never ran. */
-export const isPoolFull = (e: unknown): boolean => POOL_FULL_RE.test(messageOf(e));
-
-// A hung connection never errors by itself, so it is given up on here.
-export async function withinFirstAttempt<T>(work: PromiseLike<T>): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timedOut = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(FIRST_ATTEMPT_TIMEOUT_MARKER)), FIRST_ATTEMPT_TIMEOUT_MS);
-  });
-  try {
-    return await Promise.race([work, timedOut]);
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-  }
-}
-
-const RETRIES = 3;
-const pause = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
-
-/** Run `attempt` after `first` failed on the connection: up to 3 tries with a short backoff, each on a client of its
- * own. An error that is not `retryable` (a real query error) is thrown at once; after the last try, the last error. */
-export async function tryAgain<T>(
-  first: unknown,
-  attempt: () => PromiseLike<T>,
-  retryable: (e: unknown) => boolean = isConnFailure,
-): Promise<T> {
-  let lastErr = first;
-  for (let i = 0; i < RETRIES; i++) {
-    console.warn(`[db-retry ${i + 1}/${RETRIES}] ${messageOf(lastErr).slice(0, 70)}`);
-    // A full pool frees up as the burst's other reads finish: wait a moment (spread out, so the waiting requests do
-    // not all come back at once) instead of asking again straight away.
-    if (i === 0 && isPoolFull(lastErr)) await pause(150 + Math.random() * 250);
-    try {
-      return await attempt();
-    } catch (e) {
-      lastErr = e;
-      if (!retryable(e)) throw e;
-      if (i < RETRIES - 1) await pause(250 + i * 400);
-    }
-  }
-  throw lastErr;
-}
-
 export function rewriteDialect(sql: string): string {
   let out = "";
   let inStr = false;
@@ -418,8 +329,7 @@ type D1Result<T> = { results: T[]; success: true; meta: D1Meta };
 class PreparedStatement {
   private args: unknown[] = [];
   constructor(
-    private readonly sql: Sql,
-    private readonly makeSql: () => Sql,
+    private readonly sql: RetryingSql,
     private readonly query: string,
   ) {}
 
@@ -438,22 +348,7 @@ class PreparedStatement {
     // prepare:false is already set on the client (transaction pooler).
     const text = textOverride ?? toPgPlaceholders(rewriteDialect(this.query));
     const t0 = Date.now();
-    let res: T[] & { count?: number };
-    try {
-      // First attempt: capped at FIRST_ATTEMPT_TIMEOUT_MS so a hung connection
-      // (postgres.js promise never settles) fails fast and falls into the retry
-      // path below instead of dragging the request to a Workers hang-kill.
-      res = (await withinFirstAttempt(this.sql.unsafe(text, this.args as never[]))) as unknown as T[] & { count?: number };
-    } catch (e) {
-      if (!isConnFailure(e)) throw e;
-      // Cold/dead/hung Hyperdrive connection — retry on a FRESH client (its own
-      // slot opens a new origin connection, so cold-pool windows self-heal). A
-      // login (or any query) right after an idle period was the visible 503 —
-      // the first request warms the pool, so absorbing the warm-up server-side
-      // means the user never sees the 503. Each attempt is untimed (a
-      // slow-but-healthy query still fits Workers' cap).
-      res = (await tryAgain(e, () => this.makeSql().unsafe(text, this.args as never[]))) as unknown as T[] & { count?: number };
-    }
+    const res = (await this.sql.unsafe(text, this.args as never[])) as unknown as T[] & { count?: number };
     // Every query in the app funnels through here — a single threshold log
     // turns `wrangler tail` into a slow-query dashboard (Hookka pattern).
     const ms = Date.now() - t0;
@@ -530,19 +425,19 @@ export interface D1Like {
 }
 
 /** Wrap a postgres.js client in the D1 surface the routes already use.
- *  Takes a FACTORY (not a client) so exec() can retry a dead connection on a
- *  fresh client (cold-pool self-heal). postgres.js Sql is itself callable, so a
+ *  Takes a FACTORY (not a client) so retryingSql can ask again on a fresh
+ *  client (cold-pool self-heal). postgres.js Sql is itself callable, so a
  *  factory is the only unambiguous shape. Callers with a fixed client pass
  *  `() => sql`. */
 export function d1Compat(makeSql: () => Sql): D1Like {
-  const sql = makeSql();
+  const sql = retryingSql(makeSql);
   return {
-    prepare: (query: string) => new PreparedStatement(sql, makeSql, query),
+    prepare: (query: string) => new PreparedStatement(sql, query),
     batch: (statements: PreparedStatement[]) =>
       sql.begin((tx) =>
         Promise.all(
-          statements.map((statement) => statement.execInTransaction(tx as unknown as Sql)),
+          statements.map((statement) => statement.execInTransaction(tx)),
         ),
-      ) as unknown as Promise<unknown[]>,
+      ),
   };
 }

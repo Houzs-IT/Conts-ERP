@@ -17,6 +17,7 @@
  * seconds (mcpInner.ts). Anything else stays 403.
  */
 import { COMPANY_DOMAINS, DAILY_LIMITS, bodyAllowed, catalogEntry, deletesRowsUnallowed, entryMatches, fenceAdmits, isDeleteAction, isDeleteRoute, isOutside, outsideAddresses, queryAllowed } from './mcpCatalog';
+import { mustNeverOpen } from './mcpOpenActions';
 
 export const ACTION_KINDS = ['meeting', 'email', 'mail_reply', 'reservation_note', 'cleaning_note', 'change'] as const;
 export type ActionKind = typeof ACTION_KINDS[number];
@@ -81,11 +82,13 @@ export function connectorDecision(x: { method: string; path: string; innerOk: bo
   if (!x.actionId || !x.permit || !x.userId) return 'refuse';
   const p = x.permit;
   const e = catalogEntry(p.entryId);
-  // An address the catalog does not know is refused; so is any delete (owner rule, 15 Dec 2026), checked here again
-  // on the request itself, whatever the catalog data says: the method, the address, the entry's own address, an
-  // action word in the body, and a handler that deletes rows beyond its override.
+  // An address the catalog does not know is refused; so is anything on the red line, checked here again on the request
+  // itself, whatever the catalog data says (mcpOpenActions.ts MUST_NEVER_OPEN).
   if (!e || !fenceAdmits(e) || !entryMatches(e, method, x.path)) return 'refuse';
-  if (isDeleteRoute(method, x.path) || isDeleteRoute(e.method, e.path) || deletesRowsUnallowed(e.method, e.path) || isDeleteAction(x.body)) return 'refuse';
+  if (mustNeverOpen(x.path) || mustNeverOpen(e.path)) return 'refuse';
+  // A removal runs only where the owner opened that route (owner, 22 Dec 2026): everywhere else the 15 Dec rule stands,
+  // by the method, the address, the entry's own address, an action word in the body, and a handler that deletes rows.
+  if (!e.open && (isDeleteRoute(method, x.path) || isDeleteRoute(e.method, e.path) || deletesRowsUnallowed(e.method, e.path) || isDeleteAction(x.body))) return 'refuse';
   if (p.exp <= x.now || p.userId !== x.userId || p.method.toUpperCase() !== method) return 'refuse';
   const [path, ...q] = String(x.path).split('?');
   const [ppath, ...pq] = String(p.path).split('?');

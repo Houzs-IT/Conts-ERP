@@ -28,6 +28,8 @@ const EXCLUDED: ReadonlyArray<readonly [string, string]> = [
   ["/api/scm/accounting/staff-bank", "staff bank accounts (where salaries and claims are paid)"],
   ["/api/ai-actions", "approving the AI connector's own high-risk changes: only the person, in the app"],
   ["/api/doc-pdfs", "the printed-PDF copies the screen keeps (only the screen uploads them)"],
+  ["/api/conts-ir-crm", "the IR CRM's own server-to-server door, opened with its key only"],
+  ["/api/scm/mfg-sales-orders/ir-quote", "marks an IR CRM quotation as ordered: only New Sales Order does, after the order is saved"],
 ];
 
 export const CONTS_TIER_RULES: TierRules = {

@@ -10,11 +10,12 @@
 
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import type { ReactNode } from 'react';
 import { describe, expect, test, vi } from 'vitest';
 
 /* Hoisted with the mocks that read them (vi.mock factories run before the
    file's own consts exist). */
-const { updateAsync, linesAsync, idle, DETAIL, shown, notifyMock } = vi.hoisted(() => {
+const { updateAsync, linesAsync, idle, DETAIL, shown, notifyMock, seen } = vi.hoisted(() => {
   const updateAsync = vi.fn(async (_b: Record<string, unknown>) => ({ ok: true }));
   const linesAsync = vi.fn(async (_b: Record<string, unknown>) => ({ ok: true, changed: 1, journal: { id: 'je-1', jeNo: 'JE-2611-0100', rewritten: true } }));
   const idle = () => ({ mutateAsync: vi.fn(async () => ({ ok: true })), isPending: false });
@@ -34,7 +35,9 @@ const { updateAsync, linesAsync, idle, DETAIL, shown, notifyMock } = vi.hoisted(
   /* What the page loads: the AP payment above unless a test swaps it. */
   const shown: { detail: Record<string, unknown> } = { detail: DETAIL };
   const notifyMock = vi.fn();
-  return { updateAsync, linesAsync, idle, DETAIL, shown, notifyMock };
+  /* What the line's paperclip, the print preview and the bills' files were given. */
+  const seen: { also: unknown[]; rows: Array<{ label: string; value: ReactNode }>; print: ((a: string) => unknown) | null; pdf: ReturnType<typeof vi.fn>; billFails: boolean } = { also: [], rows: [], print: null, pdf: vi.fn(async () => undefined), billFails: false };
+  return { updateAsync, linesAsync, idle, DETAIL, shown, notifyMock, seen };
 });
 /* Conts (finance phase 1.5): the project field reads its own queries; it says here which project it shows and whether
    it can be changed. */
@@ -63,7 +66,7 @@ vi.mock('../../conts/projectLimitQueries', () => ({
     { id: 8, code: 'RN-8', name: 'OWN UNIT B-2-3', funding: 'internal', internal_department: 'rental' },
   ] } }),
 }));
-vi.mock('../../components/doc-attachments/DocAttachments', () => ({ LineFilesButton: () => null, DocAttachments: () => null }));
+vi.mock('../../components/doc-attachments/DocAttachments', () => ({ LineFilesButton: ({ also }: { also?: unknown[] }) => { seen.also = also ?? []; return null; }, DocAttachments: () => null }));
 vi.mock('../../lib/docRef', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../lib/docRef')>()), useDocNumberInAddress: () => undefined }));
 vi.mock('../../vendor/scm/lib/payment-voucher-queries', async (importOriginal) => ({
   /* The real constants stay (PV_FILE_ACCEPT for the files card); only the hooks are stubbed. */
@@ -88,9 +91,11 @@ vi.mock('../../vendor/scm/lib/ap-invoice-queries', () => ({
     { kind: 'API', id: 'api-other', invoiceNumber: '2990-API-2609-777', supplierId: 'sup-x', supplierCode: '405-X001', supplierName: 'SOMEONE ELSE', supplierInvoiceRef: null, invoiceDate: '2026-09-02', dueDate: null, currency: 'MYR', totalSen: 5000, paidSen: 0, outstandingSen: 5000, status: 'POSTED' },
   ] }, isLoading: false }),
   /* The META bill carries the supplier's PDF; the voucher shows it (finance, 18 Dec 2026). */
-  useApInvoiceFiles: (id: string | null) => ({ data: { files: id === 'api-meta'
-    ? [{ id: 'f-meta', file_name: 'META-SEP invoice.pdf', mime: 'application/pdf', size_bytes: 1200, sort_no: 1, created_at: '2026-09-01T00:00:00Z' }]
-    : [] } }),
+  useFilesOfApInvoices: (ids: string[]) => ids.map((id) => (seen.billFails
+    ? { data: undefined, isError: true, refetch: async () => ({ data: undefined }) }
+    : { isError: false, data: { files: id === 'api-meta'
+      ? [{ id: 'f-meta', file_name: 'META-SEP invoice.pdf', mime: 'application/pdf', size_bytes: 1200, sort_no: 1, created_at: '2026-09-01T00:00:00Z' }]
+      : [] } })),
   fetchApInvoiceFileBlobUrl: vi.fn(async () => ({ url: 'blob:x', contentType: 'application/pdf' })),
 }));
 vi.mock('../../vendor/scm/lib/purchase-invoice-queries', () => ({
@@ -116,10 +121,12 @@ vi.mock('../../vendor/scm/components/ConfirmDialog', () => ({ useConfirm: () => 
 vi.mock('../../vendor/scm/components/NotifyDialog', () => ({ useNotify: () => notifyMock }));
 vi.mock('./EntityHistoryPanel', () => ({ EntityHistoryPanel: () => null }));
 vi.mock('../../components/scm-v2/PrintPreviewModal', () => ({
-  PrintPreviewModal: () => null,
-  usePrintPreview: () => ({ open: false, close: () => {}, openPreview: () => {} }),
+  PrintPreviewModal: ({ rows }: { rows: typeof seen.rows }) => { seen.rows = rows; return null; },
+  usePrintPreview: (deliver: (a: string) => unknown) => { seen.print = deliver; return { open: false, close: () => {}, openPreview: () => {} }; },
   useOpenPrintPreviewFromUrl: () => {},
 }));
+
+vi.mock('../../vendor/scm/lib/payment-voucher-pdf', () => ({ generatePaymentVoucherPdf: seen.pdf, withLineTargets: (l: unknown) => l }));
 
 import { PaymentVoucherDetail } from './PaymentVoucherDetail';
 
@@ -456,11 +463,35 @@ describe('a voucher for several claims', () => {
 });
 
 describe('the bills a voucher pays bring their files', () => {
-  test('a linked AP invoice\'s file shows on the voucher, view only', async () => {
+  test('a linked AP invoice\'s file is in the voucher\'s one Files card, view only, and under the line\'s paperclip', async () => {
     draw('/scm/payment-vouchers/pv-9');
-    await waitFor(() => expect(screen.getByText('Files on AP invoice 2990-API-2609-004')).toBeTruthy());
-    expect(screen.getByText('META-SEP invoice.pdf')).toBeTruthy();
-    expect(screen.queryByLabelText('Files on AP invoice 2990-API-2609-004')).toBeNull();
+    await waitFor(() => expect(screen.getByText('META-SEP invoice.pdf')).toBeTruthy());
+    expect(screen.getByText(/from AP invoice 2990-API-2609-004 · PDF/)).toBeTruthy();
+    expect(screen.getAllByText('Files')).toHaveLength(1);
+    expect(screen.getByText('1 file')).toBeTruthy();
+    expect(screen.queryByText(/No files yet/)).toBeNull();
     expect(screen.queryByLabelText('Remove META-SEP invoice.pdf')).toBeNull();
+    expect(seen.also).toMatchObject([{ id: 'ev-f-meta', readOnly: true, from: 'AP invoice 2990-API-2609-004', home: { type: 'ap_invoice', id: 'api-meta' } }]);
+  });
+
+  test('the print takes the bill\'s file though the voucher has none of its own', async () => {
+    seen.pdf.mockClear();
+    draw('/scm/payment-vouchers/pv-9');
+    await waitFor(() => expect(screen.getByText('META-SEP invoice.pdf')).toBeTruthy());
+    render(<>{seen.rows.find((r) => r.label === 'Files')!.value}</>);
+    expect((screen.getByLabelText('Include attached files in the print') as HTMLInputElement).checked).toBe(true);
+    await seen.print!('print');
+    expect(seen.pdf.mock.calls[0]![4]).toMatchObject({ withFilesOf: 'pv-9' });
+  });
+
+  test('a bill whose files cannot be read is said, and nothing prints without them', async () => {
+    seen.pdf.mockClear(); notifyMock.mockClear(); seen.billFails = true;
+    try {
+      draw('/scm/payment-vouchers/pv-9');
+      await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/AP invoice 2990-API-2609-004 could not be loaded/));
+      await seen.print!('print');
+      expect(seen.pdf).not.toHaveBeenCalled();
+      expect(notifyMock).toHaveBeenCalledWith(expect.objectContaining({ body: expect.stringContaining('nothing was printed') }));
+    } finally { seen.billFails = false; }
   });
 });
