@@ -151,7 +151,7 @@ describe("normal tier", () => {
     expect(String(r.value.refused)).toContain("ZZTEST refused");
     expect((await proposeChange(ad, caller(ALICE), { action_id: "zz_note_patch", target: "ZZTEST1", changes: { note: "fine" } })).ok).toBe(true);
   });
-  test("propose writes nothing; confirm runs once; the same id again is refused", async () => {
+  test("propose writes nothing; confirm runs once; the same id again writes nothing more", async () => {
     const ad = adapter();
     const p = await proposeChange(ad, caller(ALICE), { action_id: "zz_note_patch", target: "ZZTEST1", changes: { note: "new" } });
     expect(p.ok).toBe(true);
@@ -163,7 +163,7 @@ describe("normal tier", () => {
     expect(writes).toBe(1);
     expect(records.get("ZZTEST1")!.note).toBe("new");
     const c2 = await confirmAction(ad, caller(ALICE), { confirmationId: cid(p.value) });
-    expect(c2.ok).toBe(false);
+    expect(c2.value.alreadyConfirmed).toBe(true);
     expect(writes).toBe(1);
   });
   test("audit row: the person, before, after, via ai_connector", async () => {
