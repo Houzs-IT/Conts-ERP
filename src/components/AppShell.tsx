@@ -1,10 +1,9 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useScrollMemory } from '../lib/useScrollMemory';
 import { useDevice } from '../lib/deviceClass';
 import Sidebar, { LOOKS, readWs, sidebarLookKey, useDarkTheme } from './Sidebar';
 import TopBar, { glassColourVars } from './TopBar';
 import PageTabs from './PageTabs';
-import { DemoBand } from './DemoMode';
 import { Logo } from './Logo';
 import { RefreshLine } from './Loading';
 import MobileTabBar, { TAB_BAR_HEIGHT } from './MobileTabBar';
@@ -12,6 +11,9 @@ import SubNav from './SubNav';
 import { PagePrimaryScope } from './States';
 import { color, dcGlass } from '../theme';
 import { workspaceOf } from '../lib/navigation';
+import { useSession } from '../lib/session';
+
+const DemoBand = lazy(() => import('./DemoBand'));
 
 /** Persisted so the collapse choice survives a reload (BUTTONS §2, Writes = localStorage).
  *  Storage can throw (private mode, blocked cookies), so every access is guarded. */
@@ -57,6 +59,7 @@ export default function AppShell({
   // One device decision (src/lib/deviceClass.ts) replaces the 768px media query:
   // phone → tab bar, tablet → rail by default, dual → shell on the first screen, desktop unchanged.
   const device = useDevice();
+  const { user } = useSession();
   const isNarrow = device.cls === 'phone';
   const [navOpen, setNavOpen] = useState(() => readNavOpen(device.cls !== 'tablet'));
   const toggleNav = () => setNavOpen(v => { const next = !v; persistNavOpen(next); return next; });
@@ -88,7 +91,7 @@ export default function AppShell({
 
       <div data-print-root style={{ position: 'relative', flex: 1, minWidth: 0, height: '100dvh', display: 'flex', flexDirection: 'column', overflow: 'hidden', background: dreamCrafterBackdrop, backgroundAttachment: dreamCrafterBackdrop ? 'fixed' : undefined }}>
         <RefreshLine />
-        <DemoBand />
+        {user?.demo?.on && <Suspense fallback={null}><DemoBand /></Suspense>}
         {isNarrow && (
           // One row on phones: menu, logo, then search / bell / page action. The desk top bar's crumbs are
           // dropped here because each page's own title sits right below.

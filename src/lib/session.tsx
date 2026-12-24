@@ -9,6 +9,7 @@ import { isFieldRole } from './fieldRoles';
 import { clearSnapshots, setSnapshotOwner, snapshotsReady } from './snapshots';
 import { takeAiConnect } from './aiConnectReturn';
 import { forgetEngineSignIn } from './enginePlaces';
+import { forgetNavCounts } from './navBadges';
 
 /** The password was right and the account has two-step sign-in on: the code is asked for next. */
 export interface TwoStep { challenge: string; backupOnly: boolean }
@@ -80,6 +81,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   type SignInAnswer = { user: SessionUser; home: string; twoStep?: undefined } | { twoStep: true; challenge: string; backupOnly: boolean };
   const finish = (res: SignInAnswer): SignedIn => {
     if (res.twoStep) return { twoStep: { challenge: res.challenge, backupOnly: res.backupOnly } };
+    forgetNavCounts();
     setUser(res.user);
     // Signed in from an AI app's "Allow?" screen: back to it, not the home screen.
     go(takeAiConnect() ?? res.home);

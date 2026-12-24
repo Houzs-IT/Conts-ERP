@@ -53,6 +53,7 @@ export interface SessionUser {
   employeeId?: string | null;
   /** Demo mode (src/components/DemoMode.tsx): whether this person may use the switch, and whether it is on in this browser. */
   demo?: { allowed: boolean; on: boolean };
+  hasViewAs?: boolean;
 }
 
 export type AccessLevel = 'none' | 'view' | 'edit' | 'full';

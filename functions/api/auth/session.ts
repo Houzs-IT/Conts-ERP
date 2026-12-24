@@ -6,6 +6,7 @@ import { levelsFor } from '../../_lib/access';
 import { placeOf } from '../../_lib/userSide';
 import { employeeIdOfUser } from '../../_lib/fieldPin';
 import { demoAllowed, demoAsked } from '../../_lib/demo';
+import { hasViewAsHere } from '../../_lib/door';
 
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const s = await readSession(env.SESSION_SECRET, readCookie(request));
@@ -28,6 +29,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       mustChangePassword: !!user.must_change_password, locale: user.locale, employeeId: await employeeIdOfUser(env, user.id),
       twoStepSetupRequired: await twoStepSetupDue(env, await securitySettings(env), { role: user.role, departmentId, extraDepartmentIds: place.extraDepartmentIds }, !!user.totp_enabled_at),
       demo: { allowed: demoMay, on: demoMay && demoAsked(request) },
+      ...(hasViewAsHere(env, request) && { hasViewAs: true }),
       access: await levelsFor(env, { userId: user.id, role: user.role, side, departmentId, positionId, kind }),
     },
   });

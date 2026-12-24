@@ -1,7 +1,7 @@
 import { type Env, json, run, nowIso } from './db';
 import { levelsFor } from './access';
 import { signSession, cookie, sessionLimits, startSession, twoStepRequired, type SecuritySettings } from './auth';
-import { homeFor } from './door';
+import { hasViewAsHere, homeFor } from './door';
 import { placeOf } from './userSide';
 import { logLogin, twoFactorAvailable, twoFactorTables, type LoginMethod } from './twoFactor';
 import { employeeIdOfUser } from './fieldPin';
@@ -33,6 +33,7 @@ export async function completeSignIn(env: Env, request: Request, user: SignInUse
       id: user.id, fullName: user.full_name, email: user.email, role: user.role, side,
       mustChangePassword: !!user.must_change_password, locale: 'en-MY', employeeId: await employeeIdOfUser(env, user.id),
       twoStepSetupRequired: await twoStepSetupDue(env, settings, { role: user.role, departmentId, extraDepartmentIds: place.extraDepartmentIds }, !!user.totp_enabled_at),
+      ...(hasViewAsHere(env, request) && { hasViewAs: true }),
       access: await levelsFor(env, { userId: user.id, role: user.role, side, departmentId, positionId, kind }),
     },
     home: user.must_change_password ? '/change-password' : homeFor({ role: user.role, kind, side, department: place.department }, request),
