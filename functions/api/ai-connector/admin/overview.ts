@@ -72,7 +72,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const person = (r: Person) => ({ userId: r.user_id, name: r.full_name, position: r.place || '' });
   return json({
     connectorUrl: connectorUrl(request),
-    // The four-section page (owner, 14 Dec 2026): the main switch, the daily limits and one row per write switch, with
+    // The four-section page (owner, 14 Dec 2026): the main switch and one row per write switch, with
     // the words each row shows (functions/_lib/mcpSwitches.ts). writeActions and writeCatalog stay for older pages.
     actions: await readActionsState(env),
     writeCatalog: {

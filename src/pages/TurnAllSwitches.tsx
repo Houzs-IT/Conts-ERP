@@ -78,7 +78,7 @@ export function TurnAllSwitches({ a, busy, onWorking, reload }: { a: ActionsStat
               {toChange.map(x => <li key={x.key}>{x.label}</li>)}
             </ul>
             <p className="m-0">{turningOn
-              ? "High-risk actions still need Approve on this page. Every action still uses the person's own permissions, needs their yes, and counts toward the daily limits."
+              ? "High-risk actions still need Approve on this page. Every action still uses the person's own permissions and needs their yes."
               : 'The AI can then only look things up.'}</p>
           </div>
         </Modal>

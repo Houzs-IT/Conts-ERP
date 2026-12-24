@@ -144,7 +144,7 @@ function erp(records) {
         return { id, expiresAt: new Date(NOW + 600_000).toISOString() };
       },
       peekPending: async () => null, arm: async () => null, consumePending: async () => null,
-      finishPending: async () => {}, confirmedToday: async () => ({ normal: 0, high: 0 }),
+      finishPending: async () => {},
       write: async (cid, req) => { st.writes.push({ cid, ...req }); return { status: 200, body: { ok: true } }; },
       audit: async (row) => { st.audits.push(row); }, origin: 'https://zztest.example',
     },

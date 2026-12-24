@@ -67,6 +67,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params, 
     runNamed: (kind, cid, payload) => runApprovedNamed(runner, { label: session.fullName || session.email }, kind, cid, payload),
   };
   const o = decision === 'approve' ? await approveChange(d, id, typed) : await rejectChange(d, id);
-  if (!o.ok) return fail(o.status === 429 ? 'LIMIT' : o.status === 404 ? 'NOT_FOUND' : o.status === 409 ? 'CONFLICT' : o.status === 403 ? 'FORBIDDEN' : 'FAILED', o.message ?? 'Not done.', o.status >= 400 ? o.status : 400);
+  if (!o.ok) return fail(o.status === 404 ? 'NOT_FOUND' : o.status === 409 ? 'CONFLICT' : o.status === 403 ? 'FORBIDDEN' : 'FAILED', o.message ?? 'Not done.', o.status >= 400 ? o.status : 400);
   return json({ ok: true, message: String(o.body?.message ?? 'Done.') });
 };

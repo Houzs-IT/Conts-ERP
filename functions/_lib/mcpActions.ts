@@ -16,15 +16,13 @@
  * entry's body keys (a named action's narrower BODY_FENCE where it has one). The permit is single use and lives 60
  * seconds (mcpInner.ts). Anything else stays 403.
  */
-import { COMPANY_DOMAINS, DAILY_LIMITS, bodyAllowed, catalogEntry, deletesRowsUnallowed, entryMatches, fenceAdmits, isDeleteAction, isDeleteRoute, isOutside, outsideAddresses, queryAllowed } from './mcpCatalog';
+import { COMPANY_DOMAINS, bodyAllowed, catalogEntry, deletesRowsUnallowed, entryMatches, fenceAdmits, isDeleteAction, isDeleteRoute, isOutside, outsideAddresses, queryAllowed } from './mcpCatalog';
 import { mustNeverOpen } from './mcpOpenActions';
 
 export const ACTION_KINDS = ['meeting', 'email', 'mail_reply', 'reservation_note', 'cleaning_note', 'change'] as const;
 export type ActionKind = typeof ACTION_KINDS[number];
 /** A proposal lapses after 10 minutes. */
 export const ACTION_TTL_MS = 10 * 60_000;
-/** Confirmed actions per person in any 24 hours (the normal count of mcpCatalog.ts DAILY_LIMITS, the one rule). */
-export const MAX_CONFIRMED_PER_DAY = DAILY_LIMITS.normal;
 /** The owner's switch on the AI Connector page, in the settings table. Off unless set to '1'. */
 export const ACTIONS_SETTING_KEY = 'mcp.actionsEnabled';
 export const ACTIONS_OFF = 'AI actions are switched off by your admin. Management can turn on "Allow AI actions" on System > AI Connector.';
@@ -434,18 +432,10 @@ export const PENDING_SQL = {
   consume: `UPDATE mcp_pending_actions SET used_at = ?
       WHERE id = ? AND token_id = ? AND user_id = ? AND used_at IS NULL AND expires_at > ?
       RETURNING id, kind, payload_json, summary, expires_at`,
-  /** args: usedAt, id, tokenId, userId, now, userId, since, max. `consume` with the day's count below max in the same
-   *  statement (security review round 2, item C), before migration 0475 (every action normal). */
-  consumeLimited: `UPDATE mcp_pending_actions SET used_at = ?
-      WHERE id = ? AND token_id = ? AND user_id = ? AND used_at IS NULL AND expires_at > ?
-        AND (SELECT count(*) FROM mcp_pending_actions c WHERE c.user_id = ? AND c.used_at > ? AND (c.outcome IS NULL OR c.outcome <> 'cancelled')) < ?
-      RETURNING id, kind, payload_json, summary, expires_at`,
-  /** The same once 0475 is applied: the named actions count as normal, high-risk ones apart. */
-  consumeLimitedTiers: `UPDATE mcp_pending_actions SET used_at = ?
+  /** The same once 0475 is applied: a high-risk proposal is never claimed from the chat, so it is excluded here. */
+  consumeTiers: `UPDATE mcp_pending_actions SET used_at = ?
       WHERE id = ? AND token_id = ? AND user_id = ? AND used_at IS NULL AND expires_at > ? AND kind <> 'change'
         AND tier IS DISTINCT FROM 'high'
-        AND (SELECT count(*) FROM mcp_pending_actions c WHERE c.user_id = ? AND c.used_at > ?
-               AND (c.outcome IS NULL OR c.outcome <> 'cancelled') AND c.tier IS DISTINCT FROM 'high') < ?
       RETURNING id, kind, payload_json, summary, expires_at`,
   /** args: usedAt, id, tokenId, userId */
   cancel: `UPDATE mcp_pending_actions SET used_at = ?, outcome = 'cancelled'
@@ -455,9 +445,6 @@ export const PENDING_SQL = {
   /** args: id, tokenId, userId, now. The kind of a proposal this connection may still confirm; claims nothing. */
   peek: `SELECT kind FROM mcp_pending_actions
       WHERE id = ? AND token_id = ? AND user_id = ? AND used_at IS NULL AND expires_at > ?`,
-  /** args: userId, since */
-  countDay: `SELECT count(*)::int AS n FROM mcp_pending_actions
-      WHERE user_id = ? AND used_at > ? AND (outcome IS NULL OR outcome <> 'cancelled')`,
   /* ---- the write catalog (migration 0475): a 'change' proposal with its tier and catalog entry ---- */
   /** args: id, tokenId, userId, kind, payload, summary, createdAt, expiresAt. A named action that goes OUTSIDE the
    *  company: high tier, so it is only ever sent for approval in the ERP, never claimed from the chat. */
@@ -474,35 +461,31 @@ export const PENDING_SQL = {
   arm: `UPDATE mcp_pending_actions SET armed_at = ?, expires_at = ?
       WHERE id = ? AND token_id = ? AND user_id = ? AND used_at IS NULL AND expires_at > ? AND tier = 'high' AND armed_at IS NULL
       RETURNING id, expires_at`,
-  /** args: usedAt, id, tokenId, userId, now, userId, since, max. confirm_action claims a NORMAL proposal once (a
-   *  high-risk one never from the chat), with the day's normal count below max in the same statement (security review
-   *  round 2, item C; mcpStore runs it under a per-person transaction lock, so parallel confirms cannot pass it). */
+  /** args: usedAt, id, tokenId, userId, now. confirm_action claims a NORMAL proposal once (a high-risk one never from
+   *  the chat): used_at is still empty, in the same statement that fills it, so a second confirm finds nothing. */
   consumeChange: `UPDATE mcp_pending_actions SET used_at = ?
       WHERE id = ? AND token_id = ? AND user_id = ? AND used_at IS NULL AND expires_at > ? AND kind = 'change'
         AND tier IS DISTINCT FROM 'high'
-        AND (SELECT count(*) FROM mcp_pending_actions c WHERE c.user_id = ? AND c.used_at > ?
-               AND (c.outcome IS NULL OR c.outcome <> 'cancelled') AND c.tier IS DISTINCT FROM 'high') < ?
       RETURNING id, kind, payload_json, summary, expires_at, tier, action_id`,
-  /** args: usedAt, id, userId, now, userId, since, max. The person approves THEIR OWN high-risk proposal in the ERP:
-   *  waiting (sent for approval), not expired, claimed once, the day's high count below max in the same statement. */
+  /** args: usedAt, id, userId, now. The person approves THEIR OWN high-risk proposal in the ERP: waiting (sent for
+   *  approval), not expired, claimed once. */
   approveHigh: `UPDATE mcp_pending_actions SET used_at = ?
       WHERE id = ? AND user_id = ? AND used_at IS NULL AND expires_at > ? AND kind IN ('change', 'meeting', 'email', 'mail_reply')
         AND tier = 'high' AND armed_at IS NOT NULL
-        AND (SELECT count(*) FROM mcp_pending_actions c WHERE c.user_id = ? AND c.used_at > ?
-               AND (c.outcome IS NULL OR c.outcome <> 'cancelled') AND c.tier = 'high') < ?
       RETURNING id, kind, payload_json, summary, expires_at, tier, action_id`,
   /** args: usedAt, id, userId. Rejected in the ERP by the person: never runs. */
   rejectHigh: `UPDATE mcp_pending_actions SET used_at = ?, outcome = 'cancelled', result = 'rejected in the ERP'
       WHERE id = ? AND user_id = ? AND used_at IS NULL AND kind IN ('change', 'meeting', 'email', 'mail_reply') AND tier = 'high' AND armed_at IS NOT NULL
       RETURNING id`,
-  /** args: userId. The person's high-risk actions sent for approval (waiting, expired, done, rejected), newest first,
+  /** args: userId, now, userId. The person's high-risk actions sent for approval, newest first: every one still
+   *  waiting, and the latest 50 of any state, so a busy day never pushes a waiting one off the page. Each comes
    *  with the AI app's return address (it names the app; the name an app gives itself is not trusted). */
   listApprovals: `SELECT p.id, p.kind, p.action_id, p.summary, p.payload_json, p.created_at, p.armed_at, p.expires_at, p.used_at, p.outcome, p.result,
         c.redirect_uris, t.redirect_uri, t.client_id
       FROM mcp_pending_actions p LEFT JOIN mcp_tokens t ON t.id = p.token_id LEFT JOIN mcp_oauth_clients c ON c.client_id = t.client_id
       WHERE p.user_id = ? AND p.kind IN ('change', 'meeting', 'email', 'mail_reply') AND p.tier = 'high' AND p.armed_at IS NOT NULL
-      ORDER BY p.armed_at DESC LIMIT 50`,
-  /** args: userId, since. Confirmed actions in 24 hours, normal (the named actions too) and high apart. */
-  countDayTiers: `SELECT count(*) FILTER (WHERE tier IS DISTINCT FROM 'high')::int AS normal, count(*) FILTER (WHERE tier = 'high')::int AS high
-      FROM mcp_pending_actions WHERE user_id = ? AND used_at > ? AND (outcome IS NULL OR outcome <> 'cancelled')`,
+        AND ((p.used_at IS NULL AND p.expires_at > ?) OR p.id IN (SELECT l.id FROM mcp_pending_actions l
+          WHERE l.user_id = ? AND l.kind IN ('change', 'meeting', 'email', 'mail_reply') AND l.tier = 'high' AND l.armed_at IS NOT NULL
+          ORDER BY l.armed_at DESC LIMIT 50))
+      ORDER BY p.armed_at DESC`,
 };

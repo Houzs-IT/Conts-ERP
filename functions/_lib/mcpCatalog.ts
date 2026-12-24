@@ -31,7 +31,8 @@
  *               names: its method, the exact address, the body keys and query keys the entry lists
  *               (mcpActions.ts connectorDecision). The route then runs its own permission and company checks as
  *               the person, as from their browser.
- *   limits      one rule for every confirmed action: DAILY_LIMITS per person per 24 hours, normal and high counted apart.
+ *   limits      no daily ceiling on confirmed actions (owner 25 Dec 2026). Only the per-minute and per-day LOOKUP
+ *               guard in mcpMore.ts, which is the runaway-loop guard.
  *
  * Pure: unit-tested in src/lib/mcpCatalog.test.mjs.
  */
@@ -410,15 +411,9 @@ export const fenceAdmits = (e: CatalogEntry) => !mustNeverOpen(e.path)
 
 /* ---------- limits ---------- */
 
-/** Confirmed actions per person in any 24 hours: normal (every named action and normal-tier change) and high, counted
- *  apart. The one daily rule of the connector. */
-export const DAILY_LIMITS = { normal: 30, high: 10 } as const;
-
-export function dailyLimitRefusal(tier: 'normal' | 'high', done: { normal: number; high: number }): string | null {
-  const max = DAILY_LIMITS[tier];
-  if (done[tier] < max) return null;
-  return `Not done: the limit of ${max} ${tier === 'high' ? 'high-risk ' : ''}AI actions in 24 hours is reached. Do it in the ERP instead.`;
-}
+/* No ceiling on how many actions a person may confirm in a day (owner, 25 Dec 2026; it was 30 normal and 10 high-risk
+ * per 24 hours). Every action still needs its own yes or its own Approve, once, before it lapses. The per-minute and
+ * per-day LOOKUP guard is a different rule and stays: mcpMore.ts RATE_PER_MINUTE, RATE_PER_DAY. */
 
 /* ---------- the switches, said plainly ---------- */
 

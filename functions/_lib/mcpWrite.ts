@@ -32,7 +32,7 @@
  */
 import { serverFault } from './mcpRedact';
 import { ACTIONS_OFF, actionBodyAllowed, outsideRecipients, validConfirmationId, type ActionKind } from './mcpActions';
-import { OUTSIDE_APPROVAL_NOTE, addressesIn, approvalReplyText, dailyLimitRefusal, hasUnsafeText, textRefusal } from './mcpCatalog';
+import { OUTSIDE_APPROVAL_NOTE, addressesIn, approvalReplyText, hasUnsafeText, textRefusal } from './mcpCatalog';
 
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj => (v && typeof v === 'object' && !Array.isArray(v) ? v as Obj : {});
@@ -236,11 +236,9 @@ export interface WriteDeps {
   /** Sends a high proposal for approval in the ERP once: its new expiry, or null. */
   arm: (id: string) => Promise<string | null>;
   peekPending: (id: string) => Promise<ActionKind | null>;
-  /** Claims it once, the daily limit in the same SQL step: the row, 'limit', or null. */
-  consumePending: (id: string) => Promise<PendingRow | 'limit' | null>;
+  /** Claims it once (single use; no daily ceiling): the row, or null. */
+  consumePending: (id: string) => Promise<PendingRow | null>;
   finishPending: (id: string, outcome: 'done' | 'failed', result: string) => Promise<void>;
-  /** Confirmed actions of this person in 24 hours, normal and high apart (mcpCatalog.ts DAILY_LIMITS). */
-  confirmedToday: () => Promise<{ normal: number; high: number }>;
   /** THE one in-process write as the person: a single-use permit for exactly this method, path and body fence. */
   write: (actionId: string, req: { method: 'PATCH'; path: string; body: Obj; fence: 'reservation_note' | 'cleaning_note' }) => Promise<{ status: number; body: unknown }>;
   /** Mail Center: the sign-on (single-use permit), the engine reply, sign out. */
@@ -381,10 +379,7 @@ export async function confirmWrite(d: WriteDeps, rawId: string): Promise<WriteOu
     const message = approvalReplyText(d.origin ?? '', expiresAt, 'it goes outside the company');
     return { ok: true, status: 202, target: `sent for approval ${target}`, message, body: { done: false, awaitingApproval: true, expiresAt, message } };
   }
-  const limit = dailyLimitRefusal('normal', await d.confirmedToday());
-  if (limit) return { ok: false, status: 429, target, message: limit };
   const row = await d.consumePending(cid);
-  if (row === 'limit') return { ok: false, status: 429, target, message: dailyLimitRefusal('normal', { normal: Infinity, high: Infinity }) ?? 'Daily limit reached.' };
   if (!row || !isWriteKind(row.kind)) return { ok: false, status: 404, target, message: 'That confirmation is not open: it was already used or cancelled, lapsed after 10 minutes, or belongs to another connection. Propose it again.' };
   const kind = row.kind;
   const p = obj(row.payload);

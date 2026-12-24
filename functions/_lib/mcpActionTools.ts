@@ -20,11 +20,11 @@ import {
 } from './mcpActions';
 import { parseFetchId } from './mcpQuick';
 import {
-  actionsEnabled, armPending, catalogSwitches, cancelPendingAction, changeReady, confirmedInLastDay, consumePendingChange, createPendingChange, peekPending, consumePendingAction, createPendingAction, finishPendingAction, mcpActionsReady,
+  actionsEnabled, armPending, catalogSwitches, cancelPendingAction, changeReady, consumePendingChange, createPendingChange, peekPending, consumePendingAction, createPendingAction, finishPendingAction, mcpActionsReady,
   peekPendingKind, writeKindsReady, writeSwitches, type McpIdentity,
 } from './mcpStore';
 import { confirmWrite, proposeWrite, runMailReply, type WriteDeps } from './mcpWrite';
-import { OUTSIDE_APPROVAL_NOTE, RELAYED_REASON, approvalReplyText, catalogEntry, fenceAdmits, dailyLimitRefusal, payloadTextRefusal, switchRefusal } from './mcpCatalog';
+import { OUTSIDE_APPROVAL_NOTE, RELAYED_REASON, approvalReplyText, catalogEntry, fenceAdmits, payloadTextRefusal, switchRefusal } from './mcpCatalog';
 import { CHANGE_TOOL_NAMES, confirmChange, runChangeTool, type ChangeDeps, type ChangeOutcome } from './mcpChange';
 import { BAD_PART, filePart, partArg, safeName, type FileItem } from './mcpFileParts';
 import { TEXT_TOO_LARGE, scrubTextFile } from './mcpGetDocument';
@@ -295,7 +295,6 @@ export function writeDeps(c: ToolCtx): WriteDeps {
     peekPending: id => peekPendingKind(c.env, id, c.id.tokenId, uid),
     consumePending: id => consumePendingAction(c.env, id, c.id.tokenId, uid),
     finishPending: (id, outcome, result) => finishPendingAction(c.env, id, outcome, result),
-    confirmedToday: () => confirmedInLastDay(c.env, uid),
     write: async (actionId, req) => {
       grantActionPermit(actionId, { userId: uid, entryId: NAMED_ENTRY[req.fence], method: req.method, path: req.path, fence: req.fence });
       const res = await inner(c, req.method, req.path, { body: req.body, actionId });
@@ -331,7 +330,6 @@ export function changeDeps(c: ToolCtx): ChangeDeps {
     arm: id => armPending(c.env, id, c.id.tokenId, uid),
     consumePending: id => consumePendingChange(c.env, id, c.id.tokenId, uid),
     finishPending: (id, outcome, result) => finishPendingAction(c.env, id, outcome, result),
-    confirmedToday: () => confirmedInLastDay(c.env, uid),
     write: async (actionId, req) => {
       grantActionPermit(actionId, { userId: uid, entryId: req.entryId, method: req.method, path: req.path });
       const res = await inner(c, req.method, req.path, { body: req.body, actionId });
@@ -342,7 +340,7 @@ export function changeDeps(c: ToolCtx): ChangeDeps {
   };
 }
 
-const changeOutcome = (o: ChangeOutcome): Outcome => (o.ok ? done(o.body ?? {}, o.target) : refuse(o.message ?? 'Not done.', o.status, o.target, o.status === 403 ? 'action off' : o.status === 429 ? 'daily limit' : ''));
+const changeOutcome = (o: ChangeOutcome): Outcome => (o.ok ? done(o.body ?? {}, o.target) : refuse(o.message ?? 'Not done.', o.status, o.target, o.status === 403 ? 'action off' : o.status === 429 ? 'rate limited' : ''));
 
 async function proposeWriteTool(c: ToolCtx, name: 'propose_mail_reply' | 'propose_note', args: Record<string, unknown>): Promise<Outcome> {
   if (!(await mcpActionsReady(c.env))) return refuse('AI actions are not set up on this system yet (its database update, migration 0380, has not been applied).', 503, name, 'not set up');
@@ -378,10 +376,7 @@ async function confirmTool(c: ToolCtx, args: Record<string, unknown>): Promise<O
       return done({ done: false, awaitingApproval: true, expiresAt, message }, `sent for approval ${target}`);
     }
   }
-  const limit = dailyLimitRefusal('normal', await confirmedInLastDay(c.env, c.id.user.id));
-  if (limit) return refuse(limit, 429, target, 'daily limit');
   const row = await consumePendingAction(c.env, cid, c.id.tokenId, c.id.user.id);
-  if (row === 'limit') return refuse(dailyLimitRefusal('normal', { normal: Infinity, high: Infinity }) ?? 'Daily limit reached.', 429, target, 'daily limit');
   if (!row) return refuse('That confirmation is not open: it was already used or cancelled, lapsed after 10 minutes, or belongs to another connection. Propose it again.', 404, target, 'not open');
   const first = row.summary.split('\n')[0].slice(0, 120);
   const t = `confirm ${row.kind}: ${row.kind === 'email' ? targetOfEmail(row.payload as EmailPayload) : first}`;

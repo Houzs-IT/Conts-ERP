@@ -212,8 +212,22 @@ over the whole catalogue rather than for these three by name.
 
 Nothing is on until management turns it on, in System > AI Connector: one switch per module
 (`mcp.write.<module>`), plus `mcp.write.high` for every high action, plus the main "Allow AI actions". A high action
-needs both its module and the high switch, at proposal and again at Approve. Each person has a daily limit of 30
-normal and 10 high actions.
+needs both its module and the high switch, at proposal and again at Approve.
+
+### No daily ceiling on actions (25 Dec 2026)
+
+There is no limit on how many actions a person may confirm in a day, normal or high-risk. It was 30 normal and 10
+high-risk per person per 24 hours; the owner asked for it to go. It is removed, not set to a very high number.
+
+What still holds each action back:
+
+- the person's yes in the chat, every time; Approve in the ERP for every high-risk action and anything sent outside
+- each yes or Approve does one action, once; a proposal lapses after 10 minutes, an approval after 24 hours
+- the switches, the closed actions, the removal cards and the red line
+
+The lookup limit is a different rule and stays: 60 connector calls a minute and 3,000 in 24 hours per person
+(`mcpMore.ts`), against a runaway loop. Proposing and confirming are connector calls too, so they count toward it.
+The Dream Crafter connector is separate and has its own limits (`DREAM-CRAFTER-AI-CONNECTOR.md`).
 
 ## Where the code is
 
