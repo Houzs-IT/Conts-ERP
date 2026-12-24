@@ -116,9 +116,18 @@ function fieldOf(rec: Obj, key: string): unknown {
 const WATCH_ALSO = ['updatedAt', 'updated_at', 'state', 'status'];
 /** The watch key holding the whole record (stable JSON) for a high-risk proposal. */
 const WHOLE = '__record';
+/** The answer without the moment it was made. A read that wraps its record ({ generatedAt, unit, ... }) stamps the
+ *  current time on every call, so hashing it refused every Approve on an owner or a unit as "someone else edited it"
+ *  (drill, 25 Dec 2026). Only that stamp, and only on the wrapper: a record's own generatedAt (when a statement was
+ *  made) is part of the record, and everything else in the answer, a unit's contract included, is still compared. */
+const withoutStamp = (rec: unknown): unknown => {
+  if (!isObj(rec) || 'id' in rec || !('generatedAt' in rec)) return rec;
+  const { generatedAt: _stamp, ...rest } = rec;
+  return rest;
+};
 /** SHA-256 (hex) of a record's stable JSON: the high-risk stale check stores only this, never the raw record. */
 export async function recordHash(rec: unknown): Promise<string> {
-  const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(stable(rec))));
+  const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(stable(withoutStamp(rec)))));
   return [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
 }
 const stable = (v: unknown): string => JSON.stringify(v, (_k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x as Obj).sort(([a], [b]) => a.localeCompare(b))) : x));
