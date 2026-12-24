@@ -18,8 +18,10 @@ type Obj = Record<string, unknown>;
 
 /** A body key whose value could open an account or a door: never sent by an AI app, at any depth. */
 export const SECRET_BODY_KEY = /(^|[^a-z])(password|passcode|passphrase|pin|pincode|secret|token|otp|totp|code|credential|apikey|api_key|private_key)([^a-z]|$)/i;
-/** Keys that only look like one: an invoice code, a country code, a status code (checked before SECRET_BODY_KEY). */
-const NOT_A_SECRET = /^(code|contractCode|countryCode|currencyCode|invoiceCode|postCode|postcode|stateCode|unitCode|zipCode|statusCode|errorCode|bankCode|refCode|promoCode)$/;
+/** Keys that only look like one: an invoice code, a country code, a status code (checked before SECRET_BODY_KEY); an
+ *  account's, driver's, fabric's or product model's own number, without which those records could not be added at all
+ *  (drill, 26 Dec 2026). */
+const NOT_A_SECRET = /^(code|contractCode|countryCode|currencyCode|invoiceCode|postCode|postcode|stateCode|unitCode|accountCode|driverCode|fabricCode|modelCode|zipCode|statusCode|errorCode|bankCode|refCode|promoCode)$/;
 
 /** Whether one key names something secret (the camelCase and snake_case words of it). */
 export function isSecretKey(key: string): boolean {

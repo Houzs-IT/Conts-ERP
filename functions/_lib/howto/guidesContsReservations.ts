@@ -19,8 +19,8 @@ export const GUIDES: HowToGuide[] = [
     keywords: [
       'create reservation', 'new reservation', 'add reservation', 'direct reservation', 'walk in', 'owner stay', 'book a unit',
       'booking', 'new booking', // vocab-ok: words staff type when they ask, matched as search keywords only
-      '订房', '新订单', '开订单', '直接订房', '业主自住',
-      'tempahan baru', 'buat tempahan',
+      '订房', '新订单', '新增订单', '新增一个订单', '开订单', '直接订房', '业主自住',
+      'tempahan baru', 'buat tempahan', 'tambah tempahan',
     ],
     module: 'Reservations',
     companies: ['conts'],
@@ -315,7 +315,7 @@ export const GUIDES: HowToGuide[] = [
       'record payment', 'guest paid', 'payment received', 'receipt', 'issue receipt', 'official receipt', 'guest invoice', 'refund guest', 'host payout received',
       '收款', '客人付款', '开收据', '收据', '发票', '退款',
       'rekod bayaran', 'resit', 'bayaran tetamu',
-    ],
+     '付了钱', '付钱'],
     module: 'Reservations',
     companies: ['conts'],
     purpose:
@@ -401,7 +401,7 @@ export const GUIDES: HowToGuide[] = [
       'change dates', 'extend stay', 'move reservation', 'cancel reservation', 'no show', 'shorten stay', 'reinstate',
       '改日期', '延长', '取消订单', '取消订房', '没来',
       'tukar tarikh', 'batal tempahan',
-    ],
+     'cancel'],
     module: 'Reservations',
     companies: ['conts'],
     purpose: 'Move or extend a direct reservation, or cancel one (or mark a no-show) so the dates are free again.',

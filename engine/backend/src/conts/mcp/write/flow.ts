@@ -17,7 +17,7 @@
 // change in full; approveInApp (the proposer only) claims it once and runs the same checked write; rejectInApp drops it.
 //
 // Pure apart from the adapter (./types.ts), so the whole path is unit-tested with a stand-in app.
-import { catalogCounts, checkBody, fillByPosition, fillPattern, parsePattern } from "./catalog";
+import { entriesMatching, catalogCounts, checkBody, fillByPosition, fillPattern, parsePattern } from "./catalog";
 import { beforeFingerprint, comparedKeys, fieldChanges, fieldOf, namedChanges, wholeFingerprint, type ChangeKind, type FieldChange } from "./diff";
 import { NO_DELETE_REASON, isDeleteAction, isDeleteRoute, keepLinesRefusal } from "./classify";
 import { grantWritePermit, sha256Hex } from "./permit";
@@ -159,6 +159,11 @@ export async function proposeChange<P extends WritePerson>(ad: WriteAdapter<P>, 
   const filled = fillPattern(e.path, args.target);
   if (!filled.ok) return refuse(filled.error, 400, tgt);
   if (isDeleteRoute(e.method, filled.path) || isDeleteAction(args.changes)) return refuse(`This action is never available through the AI connector: ${NO_DELETE_REASON}.`, 403, tgt, "delete");
+  /* The door (permit.ts) refuses an address that also fits an action that is not offered, so say it here: "un-archive
+     several cases" was proposed, approved, and only then refused with "not confirmed" (drill, 26 Dec 2026). */
+  if (entriesMatching(ad.catalog, e.method, filled.path).some((x) => !offered(x))) {
+    return refuse(`This cannot be made through the AI connector: its address is shared with an action that is closed to it. Nothing was proposed. Make this change in ${ad.systemName} directly.`, 403, tgt, "address shared with a closed action");
+  }
   const checked = checkBody(e, args.changes);
   if (!checked.ok) return refuse(checked.error, 400, tgt);
   const risky = e.tier === "normal" && ad.normalBodyRefusal ? ad.normalBodyRefusal(e, checked.body) : null;

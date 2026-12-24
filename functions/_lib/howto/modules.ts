@@ -103,7 +103,7 @@ export const MODULES: HowToModule[] = [
       { name: 'Automations', path: '/communication/automations', area: 'automations' },
     ],
     links: ['Prices go to the channels by themselves.', 'Reviews are matched to reservations and cleaners.'],
-    guides: ['set-nightly-prices', 'review-guest-airbnb'],
+    guides: ['set-nightly-prices', 'review-guest-airbnb', 'reply-guest-review'],
   },
   {
     id: 'mail', section: 'MAIL', company: 'both',

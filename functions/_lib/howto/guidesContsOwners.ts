@@ -18,7 +18,7 @@ export const GUIDES: HowToGuide[] = [
   {
     id: 'add-owner',
     title: 'Add a unit owner (with their bank account)',
-    keywords: ['add owner', 'new owner', 'owner bank account', 'landlord', '新业主', '加业主', '业主资料', 'pemilik baru', 'tambah pemilik'],
+    keywords: ['add owner', 'new owner', 'owner bank account', 'landlord', '新业主', '加业主', '业主资料', 'pemilik baru', 'tambah pemilik', '新增业主'],
     module: 'Owners',
     companies: ['conts'],
     purpose: 'Create the owner record that units, contracts, owner statements and payouts hang on.',
@@ -62,7 +62,7 @@ export const GUIDES: HowToGuide[] = [
   {
     id: 'add-unit',
     title: 'Add a new unit and its management contract',
-    keywords: ['add unit', 'new unit', 'onboard unit', 'new listing', 'management contract', '加单位', '新单位', '新房源', '合约', 'unit baru', 'tambah unit'],
+    keywords: ['add unit', 'new unit', 'onboard unit', 'new listing', 'management contract', '加单位', '新单位', '新房源', '合约', 'unit baru', 'tambah unit', '新增单位'],
     module: 'Units',
     companies: ['conts'],
     purpose: 'Put a new unit into the system with its building, owner, layout and the contract that decides the owner split.',
@@ -266,7 +266,7 @@ export const GUIDES: HowToGuide[] = [
   {
     id: 'owner-payout-run',
     title: 'Pay owners: start a payout run and mark payouts paid',
-    keywords: ['owner payout', 'pay owner', 'payout run', 'bank transfer file', 'mark paid', '付业主', '业主付款', '转账给业主', 'bayar pemilik'],
+    keywords: ['owner payout', 'pay owner', 'payout run', 'bank transfer file', 'mark paid', '付业主', '业主付款', '转账给业主', 'bayar pemilik', '付款给业主', '付钱给业主'],
     module: 'Owners',
     companies: ['conts'],
     purpose: 'Move the pending owner payouts (created when statements are sent) into a run, download the bank transfer file, transfer at the bank and mark each one paid.',

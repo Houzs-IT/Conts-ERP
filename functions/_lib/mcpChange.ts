@@ -214,6 +214,13 @@ async function readRecord(d: Pick<ChangeDeps, 'read'>, plan: ReadPlan): Promise<
   return { ok: true, rec: rowsOf(r.value, plan.row?.list).find(x => str(rowKey(x, plan.row?.match)) === plan.pickId) ?? null };
 }
 
+type SetRule = NonNullable<RemovalRule['set']>;
+/** The set a whole-set replace works on, as its rule names it in the read's answer; null when it is not there. */
+const setRows = (v: unknown, set: SetRule): Obj[] | null => (isObj(v) ? set.list(v) : null);
+/** What the approval check compares: every row that can go. The proposal and Approve hash the same thing (drill, 26 Dec
+ *  2026: Approve hashed the whole answer instead, so these actions were always refused as "gone"). */
+const setHash = (rows: Obj[], set: SetRule) => recordHash({ rows: rows.filter(r => (set.scope ? set.scope(r) : true)) });
+
 /** The rows of a set this write would take away: what the card names, one by one. */
 function rowsLeftOut(rows: Obj[], body: unknown, set: NonNullable<RemovalRule['set']>): Obj[] {
   return rows.filter(r => (set.scope ? set.scope(r) : true)).filter(r => set.goes(r, body));
@@ -249,9 +256,9 @@ async function planOf(d: ChangeDeps, e: CatalogEntry, path: string, body: unknow
   return { changes: r.changes, key: r.key };
 }
 
-export function changeSummary(e: CatalogEntry, x: { path: string; body: unknown; before: Obj | null; label: string; tier: Tier; goes?: Obj[] | null; plan?: Planned | null; records?: { rows: RecordLine[]; total: string } | null }): string {
+export function changeSummary(e: CatalogEntry, x: { path: string; body: unknown; before: Obj | null; label: string; tier: Tier; goes?: Obj[] | null; saves?: RemovalCard['saves']; plan?: Planned | null; records?: { rows: RecordLine[]; total: string } | null }): string {
   const lines = [`${e.summary}: ${x.label}`, `Action: ${e.id} (${e.method} ${x.path})`];
-  const card = e.removal?.set && x.goes ? removalSetCard(e.removal, x.goes) : removalCard(e.removal, x.before, x.body);
+  const card = e.removal?.set && x.goes ? removalSetCard(e.removal, x.goes, x.saves) : removalCard(e.removal, x.before, x.body);
   if (card) {
     lines.push(...removalSummaryLines(card, x.label));
     // A whole-set replace also says what the list it sends holds, so the two sides are both on the card.
@@ -394,10 +401,17 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
   // A whole-set replace (PUT /api/leaves/holidays): the rows of the read that this list leaves out are the ones that
   // go, so the card names each of them. Read as the person, so a list their role cannot open stops here.
   let goes: Obj[] | null = null;
+  let saves: RemovalCard['saves'];
   if (e.removal?.set && plan) {
     const r = await d.read(plan.path, Object.keys(plan.query).length ? plan.query : undefined);
     if (!r.ok) return no(r.status === 404 || r.status === 403 ? 404 : r.status, target, `The list this would replace could not be read: ${r.message}`);
-    goes = rowsLeftOut(rowsOf(r.value), changes, e.removal.set);
+    const rows = setRows(r.value, e.removal.set);
+    if (!rows) return no(503, target, 'Not proposed: the list this would replace could not be read, so what goes could not be shown to you. Do it in the ERP.');
+    goes = rowsLeftOut(rows, changes, e.removal.set);
+    saves = isObj(r.value) ? e.removal.set.saves?.(changes, r.value) : undefined;
+    const { key, named } = e.removal.set;
+    const unseen = named ? named(changes).filter(id => !rows.some(x => str(x[key]) === id)) : [];
+    if (unseen.length) return no(404, target, `Not proposed: ${unseen.length} of the rows to remove ${unseen.length === 1 ? 'is' : 'are'} not in ${e.removal.set.label} as it can be read here (this month's), so ${unseen.length === 1 ? 'it' : 'they'} could not be shown to you. Do it in the ERP.`);
   }
   if (plan && !e.removal?.set) {
     const r = await readRecord(d, plan);
@@ -430,7 +444,9 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
     if (!d.readRaw) return no(503, target, 'The list could not be read for the approval check. Do it in the ERP.');
     const raw = await d.readRaw(plan.path, Object.keys(plan.query).length ? plan.query : undefined);
     if (!raw.ok) return no(404, target, 'The list could not be read for the approval check. Do it in the ERP.');
-    rawHash = await recordHash({ rows: rowsOf(raw.value).filter(r => (e.removal!.set!.scope ? e.removal!.set!.scope(r) : true)) });
+    const rows = setRows(raw.value, e.removal.set);
+    if (!rows) return no(503, target, 'The list could not be read for the approval check. Do it in the ERP.');
+    rawHash = await setHash(rows, e.removal.set);
   } else if (tier === 'high' && plan) {
     if (!d.readRaw) return no(503, target, 'The record could not be read for the approval check. Do it in the ERP.');
     const raw = await readRecord({ read: d.readRaw }, plan);
@@ -465,7 +481,7 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
   const label = (hasUnsafeText(label0) ? fallbackLabel : label0) + (before && params.action ? ` (${params.action})` : '');
   const planned = e.preview ? await planOf(d, e, path, changes) : null;
   if (planned && 'refuse' in planned) return no(planned.status, target, `Not proposed: ${planned.refuse}`);
-  const summary = changeSummary(e, { path, body: shown.body, before: cardBefore, label, tier: tier as 'normal' | 'high', goes, plan: planned, records });
+  const summary = changeSummary(e, { path, body: shown.body, before: cardBefore, label, tier: tier as 'normal' | 'high', goes, saves, plan: planned, records });
   const sendBody = e.method === 'DELETE' && isObj(changes) && !Object.keys(changes).length ? undefined : changes;
   const payload: ChangePayload = {
     entryId: e.id, method: e.method, path, body: sendBody, tier: tier as 'normal' | 'high',
@@ -477,7 +493,7 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
     before: cardBefore ? (e.removal || e.method === 'DELETE' ? scalarsOf(cardBefore) : Object.fromEntries(keys.map(k => [k, fieldOf(cardBefore, k) ?? null]))) : null, label,
     ...(shown.body !== changes ? { shown: shown.body } : {}),
     entityId: (bodyId || (e.row?.param ? params[e.row.param] : Object.values(params).pop())) ?? null,
-    removal: e.removal?.set && goes ? removalSetCard(e.removal, goes) : removalCard(e.removal, cardBefore, sendBody),
+    removal: e.removal?.set && goes ? removalSetCard(e.removal, goes, saves) : removalCard(e.removal, cardBefore, sendBody),
     secret: e.secret ? { kind: e.secret.kind, label: e.secret.label, min: e.secret.min, ...(e.secret.optional ? { optional: true as const } : {}) } : null,
     ...(planned?.changes ? { planKey: planned.key, planFields: planFields(planned.changes) } : planned?.note ? { planNote: planned.note } : {}),
     records,
@@ -646,7 +662,12 @@ export async function rejectChange(d: ApprovalDeps, id: string): Promise<ChangeO
 
 async function runChange(d: Pick<ChangeDeps, 'read' | 'write' | 'audit' | 'preview'>, e: CatalogEntry, cid: string, p: ChangePayload, target: string, typed?: string): Promise<ChangeOutcome> {
   // Stale: the record changed since the proposal (or is gone) -> refused, nothing written.
-  if (p.readPath && p.watch) {
+  if (p.readPath && p.watch && e.removal?.set) {
+    const now = await d.read(p.readPath, Object.keys(p.readQuery).length ? p.readQuery : undefined);
+    const rows = now.ok ? setRows(now.value, e.removal.set) : null;
+    if (!rows) return no(409, target, 'Not done: the list this would replace is gone or no longer visible to you since this was proposed. Nothing was changed.');
+    if ((await setHash(rows, e.removal.set)) !== p.watch[WHOLE]) return no(409, target, 'Not done: the list changed since this was proposed (someone else edited it). Nothing was changed. Propose it again to see the current values.');
+  } else if (p.readPath && p.watch) {
     const now = await readRecord(d, { path: p.readPath, query: p.readQuery, pickId: p.pickId, row: p.row });
     if (!now.ok || !now.rec) return no(409, target, 'Not done: the record is gone or no longer visible to you since this was proposed. Nothing was changed.');
     // A removal reads its row again and refuses if it is no longer there to take away (owner, 22 Dec 2026).

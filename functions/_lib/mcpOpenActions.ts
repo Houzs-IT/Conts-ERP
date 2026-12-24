@@ -51,6 +51,14 @@ export interface RemovalRule {
     readonly key: string;
     /** Whether this row of the read is one the write would take away, judged against the body it would send. */
     readonly goes: (row: Record<string, unknown>, body: unknown) => boolean;
+    /** The set in the read's answer. Named, never guessed: the hours page answers its people before its hours, and the
+     *  card said nothing would go while rows were deleted (drill, 26 Dec 2026). Null: refused, nothing is proposed. */
+    readonly list: (answer: Record<string, unknown>) => Record<string, unknown>[] | null;
+    /** The rows the body names to be taken away, by `key`: one the read does not hold cannot be shown, so it is refused. */
+    readonly named?: (body: unknown) => string[];
+    /** What the same body saves, one line each, where it is not a plain list the card shows as it is (drill, 26 Dec
+     *  2026: the hours card named the rows that went and never the hours it would write). */
+    readonly saves?: (body: unknown, answer: Record<string, unknown>) => { field: string; now: unknown; after: unknown }[];
     /** Only these rows of the read can go; the rest the handler never touches. */
     readonly scope?: (row: Record<string, unknown>) => boolean;
     /** What `scope` leaves out, in plain words, so the card can say what is NOT at stake. */
@@ -147,6 +155,10 @@ const idsSent = (body: unknown, key: string): string[] => {
   const v = body && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>)[key] : null;
   return Array.isArray(v) ? v.map(str) : [];
 };
+
+/** One named list of an answer; null when it is not there. */
+const listIn = (answer: Record<string, unknown>, key: string): Record<string, unknown>[] | null =>
+  (Array.isArray(answer[key]) ? (answer[key] as unknown[]).filter((x): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x)) : null);
 
 const PERMANENT = true;
 const KEPT = false;
@@ -413,7 +425,15 @@ export const OPEN_RULES: Readonly<Record<string, OpenRule>> = {
       permanent: KEPT,
       part: true,
       set: {
-        key: 'label', label: "this person's own permissions",
+        key: 'label', label: "this person's own permissions", list: a => listIn(a, 'areas'),
+        saves: (body, a) => {
+          const areas = new Map((listIn(a, 'areas') ?? []).map(r => [str(r.key), r]));
+          const b = body && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+          return [
+            ...(b.resetAll === undefined ? [] : [{ field: 'resetAll', now: 'not set', after: b.resetAll }]),
+            ...asRows(b, 'changes').filter(c => c.level !== null && c.level !== undefined).map(c => ({ field: str(areas.get(str(c.area))?.label) || str(c.area), now: areas.get(str(c.area))?.override ?? 'from their position or department', after: c.level })),
+          ];
+        },
         scope: r => r.override !== null && r.override !== undefined,
         scopeNote: 'an area they get from their position or department, which this never changes',
         goes: (r, body) => {
@@ -434,7 +454,24 @@ export const OPEN_RULES: Readonly<Record<string, OpenRule>> = {
       takes: 'the saved working-hour rows this save removes',
       permanent: PERMANENT,
       part: true,
-      set: { key: 'id', label: 'the working-hours grid', goes: (r, body) => idsSent(body, 'removed').includes(str(r.id)) },
+      set: {
+        key: 'id', label: 'the working-hours grid', named: body => idsSent(body, 'removed'),
+        // Each row with whose hours they are: the grid keeps the person's id beside the list of people.
+        list: a => {
+          const people = new Map((listIn(a, 'people') ?? []).map(p => [str(p.id), str(p.name)]));
+          return listIn(a, 'entries')?.map(({ employeeId, ...r }) => ({ ...r, employee: people.get(str(employeeId)) || str(employeeId) })) ?? null;
+        },
+        goes: (r, body) => idsSent(body, 'removed').includes(str(r.id)),
+        saves: (body, a) => {
+          const people = listIn(a, 'people') ?? [], entries = listIn(a, 'entries') ?? [];
+          return asRows(body, 'rows').map(r => {
+            const who = people.find(p => (r.employeeId ? p.id === r.employeeId : r.cleanerId ? p.cleanerId === r.cleanerId : !!r.technicianId && p.technicianId === r.technicianId));
+            const was = who ? entries.find(x => x.employeeId === who.id && x.date === r.date && x.department === r.department) : undefined;
+            const { employeeId, cleanerId, technicianId, date, department, ...rest } = r;
+            return { field: `${str(who?.name) || str(employeeId ?? cleanerId ?? technicianId)}, ${str(date)}, ${str(department)}`, now: was ? `hours: ${str(was.hours)}` : '(no hours yet)', after: Object.entries(rest).map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : str(v)}`).join(', ') };
+          });
+        },
+      },
     },
   },
 
@@ -448,7 +485,7 @@ export const OPEN_RULES: Readonly<Record<string, OpenRule>> = {
       permanent: PERMANENT,
       part: true,
       set: {
-        key: 'date', label: 'the staff holiday list',
+        key: 'date', label: 'the staff holiday list', list: a => listIn(a, 'data'),
         scope: r => r.state === null || r.state === undefined,
         scopeNote: 'a holiday that belongs to one state only, which this never changes',
         // Every all-state holiday whose date is not in the list sent is deleted.

@@ -266,3 +266,14 @@ Checked by `src/lib/mcpPreview.test.mjs` and, on a throwaway database, `scripts/
 | `functions/_lib/mcpChange.ts` | propose, confirm, approve, run |
 | `functions/api/ai-connector/approvals/` | the approval page's own routes |
 | `src/pages/AiApprovals.tsx` | the approval page, on the desk and on the phone |
+
+## The drill (26 Dec 2026)
+
+`src/lib/mcpDrillMatrix.test.mjs` (The Conts) and `engine/backend/tests/mcpDrillMatrix.test.ts` (Dream Crafter) take
+every open action from the catalogue through each way it can go wrong: no permission, a switched-off part, a record that
+is gone or was changed meanwhile, a second yes, a late yes, a refusal by the ERP, a failure half-way, wrong or missing
+fields. A stand-in answers; nothing real is read, written or sent. An action added later is drilled at once, and one the
+test cannot drive fails it: give it a sample in `SAMPLES` rather than leaving it out.
+
+A whole-list replace (`removal.set`) names its list with `list`, the rows it is asked to remove with `named`, and what it
+saves with `saves`. The card shows both what goes and what is saved, and refuses a row it cannot show.

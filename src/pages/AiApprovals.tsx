@@ -93,11 +93,15 @@ function Details({ a }: { a: Approval }) {
       </dl>
     );
   }
-  if (a.list) return <dl className="m-0 grid gap-1"><Label>New list</Label><dd className="m-0"><Val v={a.list} label="New list" /></dd></dl>;
+  // A list that replaces another: the rows that go first, each by name, then the list that is saved.
+  if (a.list && a.removal && a.fields?.length) return <div className="grid gap-3"><FieldRows rows={a.fields} />{newList(a.list)}</div>;
+  if (a.list) return newList(a.list);
   const rows = a.fields ?? [];
   if (!rows.length) return <p className="m-0 text-copy text-muted-ink">No fields: the action itself.</p>;
   return <FieldRows rows={rows} />;
 }
+
+const newList = (list: unknown[]) => <dl className="m-0 grid gap-1"><Label>New list</Label><dd className="m-0"><Val v={list} label="New list" /></dd></dl>;
 
 function FieldRows({ rows }: { rows: { field: string; now: unknown; after: unknown }[] }) {
   return (

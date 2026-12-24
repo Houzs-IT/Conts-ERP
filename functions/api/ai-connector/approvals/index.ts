@@ -43,11 +43,15 @@ export function namedMessage(kind: string, payload: unknown) {
 export const removesRows = (method: string, path: string, hasCard: boolean): boolean =>
   hasCard || isDeleteRoute(method, path.split('?')[0]);
 
-/** The rows a removal's own card holds, or null when it has none to give (an older waiting row). */
-const cardRows = (removal: { rows?: { field: string; now: unknown; after?: unknown }[] } | null | undefined) =>
-  removal?.rows?.length && removal.rows.every(r => r.after !== undefined)
-    ? removal.rows.map(r => ({ field: r.field, now: r.now, after: r.after }))
+type CardRow = { field: string; now: unknown; after?: unknown };
+/** The rows a removal's own card holds, and what the same write saves; null when it has none to give (an older waiting
+ *  row). */
+const cardRows = (removal: { rows?: CardRow[]; saves?: CardRow[] } | null | undefined) => {
+  const rows = [...(removal?.rows ?? []), ...(removal?.saves ?? [])];
+  return rows.length && rows.every(r => r.after !== undefined)
+    ? rows.map(r => ({ field: r.field, now: r.now, after: r.after }))
     : null;
+};
 
 /** A change as rows of field / now / after (a removal: every field of the row, after "(removed)"). */
 export function changeFields(method: string, before: unknown, after: unknown, removal = false): { field: string; now: unknown; after: unknown }[] | null {
@@ -79,7 +83,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       const e = catalogEntry(r.actionId ?? '');
       const p = obj(r.payload) as {
         method?: string; path?: string; body?: unknown; shown?: unknown; before?: unknown; label?: string;
-        removal?: { takes: string; permanent: boolean; part?: boolean; afterwards: string; rows?: { field: string; now: unknown; after?: unknown }[] } | null;
+        removal?: { takes: string; permanent: boolean; part?: boolean; afterwards: string; rows?: CardRow[]; saves?: CardRow[] } | null;
         secret?: { kind: string; label: string; min: number; optional?: true } | null;
         planFields?: { field: string; now: unknown; after: unknown }[]; planNote?: string;
         records?: { rows: { field: string; now: string }[]; total: string } | null;

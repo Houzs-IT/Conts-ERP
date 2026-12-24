@@ -14,7 +14,7 @@ export const GUIDES: HowToGuide[] = [
   {
     id: 'set-nightly-prices',
     title: "Set a unit's nightly, weekend and holiday prices",
-    keywords: ['set price', 'nightly price', 'weekend price', 'holiday price', 'pricing', 'rate', 'change price', 'channel price', '定价', '改价格', '房价', '周末价', '假日价', 'harga', 'tukar harga'],
+    keywords: ['set price', 'nightly price', 'weekend price', 'holiday price', 'pricing', 'rate', 'change price', 'channel price', '定价', '改价格', '房价', '周末价', '假日价', 'harga', 'tukar harga', 'price'],
     module: 'Pricing',
     companies: ['conts'],
     purpose: 'Set what a unit sells for per night on the direct site and on each channel; the channels are updated by themselves.',
@@ -58,7 +58,7 @@ export const GUIDES: HowToGuide[] = [
   {
     id: 'review-guest-airbnb',
     title: 'Review a guest on Airbnb after checkout',
-    keywords: ['review guest', 'guest review', 'write a review', 'airbnb review', 'bad guest', 'reviews', '评价客人', '写评价', '差评客人', 'ulasan tetamu'],
+    keywords: ['review guest', 'guest review', 'write a review', 'airbnb review', 'bad guest', 'reviews', '评价客人', '写评价', '给客人评价', '差评客人', 'ulasan tetamu'],
     module: 'Reviews',
     companies: ['conts'],
     purpose: "Write (or approve) The Conts' review of an Airbnb guest within Airbnb's review window, or hold a bad guest's review.",
@@ -90,7 +90,38 @@ export const GUIDES: HowToGuide[] = [
     undo: 'Before it is sent: "Edit" or "Drop". After it is sent: not possible.',
     commonMistakes: [{ mistake: 'Waiting too long: the window closes.', fix: 'Review within Airbnb\'s window; "Auto rules" can write good reviews by themselves.' }],
     workedExample: "Jane Tan checked out yesterday: Reviews > Review guests > her reservation > Write a review > Public review 'Jane left the unit spotless.' > send.",
-    related: ['check-in-check-out'],
+    related: ['check-in-check-out', 'reply-guest-review'],
+    contact: 'Operations manager.',
+  },
+  // Drill, 26 Dec 2026: "how do I reply to a review" used to get the guide for reviewing a guest, a different job.
+  {
+    id: 'reply-guest-review',
+    title: 'Reply to a review a guest left',
+    keywords: ['reply review', 'respond review', 'answer review', 'bad review', '回复评价', '回评价', 'review 怎么回', '差评怎么回', 'balas ulasan', 'jawab ulasan'],
+    module: 'Reviews',
+    companies: ['conts'],
+    purpose: 'Answer a guest\'s review in public, from the review itself.',
+    prerequisites: ['A review with no reply yet: a reply that was posted cannot be written again from here.'],
+    who: 'Operations and management.',
+    // functions/api/reviews/[id]/reply.ts:16
+    permission: ['POST /api/reviews/:id/reply'],
+    page: '/performance/reviews?tab=all',
+    sidebar: 'GROWTH > Reviews',
+    steps: [
+      { do: 'Open GROWTH > Reviews and choose "All reviews" (or "Bad reviews").', highlight: 'All reviews' },
+      {
+        do: 'On the review click "Respond" and write the reply, or click "Draft reply" for a suggestion to edit.',
+        highlight: 'Respond',
+        then: 'For a review from a channel the button reads Post to and the channel\'s name; otherwise it is "Save response".',
+      },
+    ],
+    checkBefore: ['The wording: everyone can read it. No guest details, no promise of money.'],
+    result: 'The reply shows under the review.',
+    warnings: ['If it says "Saved here, not posted to" a channel, guests do not see it yet: click "Retry" on the review.'],
+    undo: 'Not possible here once it is posted.',
+    commonMistakes: [{ mistake: 'Looking for the reply box under "Review guests".', fix: 'That tab is where The Conts reviews the guest. Replies are on the review itself.' }],
+    workedExample: "Jane Tan wrote that the lift was slow: Reviews > All reviews > her review > Respond > 'Thank you, Jane. We have told the building.' > post.",
+    related: ['review-guest-airbnb'],
     contact: 'Operations manager.',
   },
 
