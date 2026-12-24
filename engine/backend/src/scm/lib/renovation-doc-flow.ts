@@ -138,8 +138,6 @@ export async function readProjectParty(db: RenoDb, projectId: number | null, com
 
 type PartyFields = Partial<ProjectParty>;
 
-/** The project's typed address (migration 0115). Read through to_jsonb so a database without those columns answers
-    blanks instead of failing. */
 async function projectAddress(db: RenoDb, projectId: number | null, companyId: number): Promise<DeliveryAddress> {
   const saved = projectId == null ? undefined : (await db.q<Record<keyof DeliveryAddress, string | null>>(
     `select to_jsonb(p)->>'address1' as address1, to_jsonb(p)->>'address2' as address2, to_jsonb(p)->>'state' as state, to_jsonb(p)->>'city' as city,

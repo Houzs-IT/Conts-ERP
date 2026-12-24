@@ -290,22 +290,24 @@ await refusal('approved VO cannot be edited', 'not_editable', () => tx((d) => M.
 bv = await M.billingView(db, conv.docNo, 1);
 check('next instalment catches up: 60% x 5,187 - 3,090 = 22.20', bv.instalments[1].amountSen === Math.round(RM(5187) * 0.6) - RM(3090), `${bv.instalments[1].amountSen}`);
 await refusal('a quotation with no delivery address cannot convert', 'delivery_address_missing', async () => {
-  const x = await tx((d) => M.createQuotation(d, actor, { projectId: proj3.id, sections: N([{ heading: 'X', lines: [{ kind: 'ITEM', itemCode: 'RN-SERVICE', unitPriceSen: 100 }] }]), header: { customerName: 'NO ADDRESS', customerPhone: '+60123456789' } }));
-  const xv = await M.getQuotation(db, x.id, 1);
-  let xs = await tx((d) => M.setQuotationStatus(d, actor, x.id, 'SENT', xv.quotation.version));
-  xs = await tx((d) => M.setQuotationStatus(d, actor, x.id, 'ACCEPTED', xs.version));
-  await tx((d) => M.convertQuotationToSo(d, actor, x.id, { version: xs.version }));
+  const sections = N([{ heading: 'X', lines: [{ kind: 'ITEM', itemCode: 'RN-SERVICE', unitPriceSen: 100 }] }]);
+  const created = await tx((conn) => M.createQuotation(conn, actor, { projectId: proj3.id, sections, header: { customerName: 'NO ADDRESS', customerPhone: '+60123456789' } }));
+  const saved = await M.getQuotation(db, created.id, 1);
+  const sent = await tx((conn) => M.setQuotationStatus(conn, actor, created.id, 'SENT', saved.quotation.version));
+  const accepted = await tx((conn) => M.setQuotationStatus(conn, actor, created.id, 'ACCEPTED', sent.version));
+  await tx((conn) => M.convertQuotationToSo(conn, actor, created.id, { version: accepted.version }));
 });
 
 /* ---------- the spec's vector: 100k on 15/50/30/5, VO +10k after #2 ---------- */
 const plan = [{ seq: 1, label: '1ST', pctBp: 1500 }, { seq: 2, label: '2ND', pctBp: 5000 }, { seq: 3, label: '3RD', pctBp: 3000 }, { seq: 4, label: '4TH', pctBp: 500 }];
 const inst = (rows) => { const r = M.normaliseInstalments(rows); if (!r.ok) throw new Error(r.problems.join('; ')); return r.value; };
 async function contractOf(projectId, lines) {
-  const x = await tx((d) => M.createQuotation(d, actor, { projectId, sections: N([{ heading: 'WORKS', lines }]), instalments: inst(plan), header: { customerName: 'VECTOR', customerPhone: '+60123456789', siteAddress: 'B31-09 AVA\nJalan Ampang', state: 'Selangor', city: 'Ampang', postcode: '68000' } }));
-  const xv = await M.getQuotation(db, x.id, 1);
-  let xs = await tx((d) => M.setQuotationStatus(d, actor, x.id, 'SENT', xv.quotation.version));
-  xs = await tx((d) => M.setQuotationStatus(d, actor, x.id, 'ACCEPTED', xs.version));
-  return (await tx((d) => M.convertQuotationToSo(d, actor, x.id, { version: xs.version }))).docNo;
+  const quotation = { projectId, sections: N([{ heading: 'WORKS', lines }]), instalments: inst(plan), header: { customerName: 'VECTOR', customerPhone: '+60123456789', siteAddress: 'B31-09 AVA\nJalan Ampang', state: 'Selangor', city: 'Ampang', postcode: '68000' } };
+  const created = await tx((conn) => M.createQuotation(conn, actor, quotation));
+  const saved = await M.getQuotation(db, created.id, 1);
+  const sent = await tx((conn) => M.setQuotationStatus(conn, actor, created.id, 'SENT', saved.quotation.version));
+  const accepted = await tx((conn) => M.setQuotationStatus(conn, actor, created.id, 'ACCEPTED', sent.version));
+  return (await tx((conn) => M.convertQuotationToSo(conn, actor, created.id, { version: accepted.version }))).docNo;
 }
 async function billNext(docNo, opts = {}) {
   const v = await M.billingView(db, docNo, 1);
