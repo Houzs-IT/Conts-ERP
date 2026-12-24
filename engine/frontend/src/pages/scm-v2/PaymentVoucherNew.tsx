@@ -569,15 +569,19 @@ export const PaymentVoucherNew = () => {
   /* ?pi= naming an AP invoice (Make voucher on a payment request paid through its bill; finance, 10 Dec 2026): ticked
      once for ?amount=, what the request asks, at most what the bill still owes; with no amount, in full. */
   const amountParam = isAp ? Number(searchParams.get('amount')) : NaN;
-  const apiTicked = useRef(false);
+  /* Two, comma separated: both AP invoices of a split request (finance, 24 Dec 2026), each in full. */
+  const apiTicked = useRef(new Set<string>());
   useEffect(() => {
-    if (!piParam || apiTicked.current) return;
-    const row = outstandingApiRows.find((r) => r.id === piParam);
-    if (!row) return;
-    apiTicked.current = true;
-    const left = row.outstandingSen - (reserved.byApInvoice[piParam] ?? 0);
-    const want = Number.isFinite(amountParam) && amountParam > 0 ? Math.min(amountParam, left) : left;
-    setAllocAmounts((prev) => ({ ...prev, [piParam]: want }));
+    const ids = piParam ? piParam.split(',') : [];
+    for (const id of ids) {
+      if (apiTicked.current.has(id)) continue;
+      const row = outstandingApiRows.find((r) => r.id === id);
+      if (!row) continue;
+      apiTicked.current.add(id);
+      const left = row.outstandingSen - (reserved.byApInvoice[id] ?? 0);
+      const want = ids.length === 1 && Number.isFinite(amountParam) && amountParam > 0 ? Math.min(amountParam, left) : left;
+      setAllocAmounts((prev) => ({ ...prev, [id]: want }));
+    }
   }, [piParam, outstandingApiRows, reserved, amountParam]);
 
   const allocations: PiAlloc[] = useMemo(() => {

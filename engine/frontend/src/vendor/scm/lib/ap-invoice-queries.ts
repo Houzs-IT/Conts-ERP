@@ -161,13 +161,19 @@ const invalidate = (qc: ReturnType<typeof useQueryClient>) => {
 
 export type ApInvoiceLineInput = { description?: string; debitAccountCode: string; amountSen: number; unitId?: string | null; sourceRequestLineId?: string | null };
 
+/** One bill of a split request: its own number, dates, lines, and which of the request's papers it takes. */
+export type SplitBillBody = { supplierInvoiceRef?: string; invoiceDate: string; dueDate?: string | null; notes?: string; lines: ApInvoiceLineInput[]; fileIds: string[] };
+
 export const useCreateApInvoice = () => {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ idempotencyKey, ...body }: { supplierId: string; supplierInvoiceRef?: string; invoiceDate: string; dueDate?: string | null; notes?: string; provisional?: boolean; lines: ApInvoiceLineInput[];
       /** Conts: the payment request this bill is made from (it takes the bill on save). */
-      paymentRequestId?: string; idempotencyKey?: string }) =>
-      authedFetch<{ ok: boolean; invoice: ApInvoiceHeader }>(`/ap-invoices`, idempotentInit(idempotencyKey, { method: 'POST', body: JSON.stringify(body) })),
+      paymentRequestId?: string; idempotencyKey?: string }
+      /* The request booked as two bills (finance, 24 Dec 2026), or the second of them made again after one was cancelled. */
+      | { supplierId: string; paymentRequestId: string; splitBills: SplitBillBody[]; idempotencyKey?: string }
+      | (SplitBillBody & { supplierId: string; paymentRequestId: string; secondBill: true; idempotencyKey?: string })) =>
+      authedFetch<{ ok: boolean; invoice: ApInvoiceHeader; invoices?: ApInvoiceHeader[] }>(`/ap-invoices`, idempotentInit(idempotencyKey, { method: 'POST', body: JSON.stringify(body) })),
     onSuccess: () => { invalidate(qc); void qc.invalidateQueries({ queryKey: ['payment-requests'] }); },
   });
 };

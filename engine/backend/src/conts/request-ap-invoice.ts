@@ -2,6 +2,8 @@
 // balance is asked from the deposit request (chew, 15 Nov 2026; spec
 // docs/superpowers/specs/2026-11-15-request-to-ap-invoice-design.md).
 //   POST /accounting/payment-requests/:id/ap-invoice  { debitAccountCode?, provisional? }  a DRAFT bill from the request
+//   POST /ap-invoices with paymentRequestId and splitBills                              a payment request booked as two
+//                                                                                        bills (request-bills.ts, 0534)
 //   POST /requests/:id/balance                        { note?, wantedOn?, files? }          the requester asks for the
 //                                                                                        rest of a paid deposit's bill
 // A request paid through a bill (payment_requests.ap_invoice_id) is paid on the Payment voucher page, against the bill;
@@ -14,6 +16,7 @@ import { todayMyt } from '../scm/lib/my-time';
 import { decodeFiles, removeFiles, storeFiles } from './claims-files';
 import { settleRequest, settleRequestsOfBillBestEffort } from './claims-voucher-hooks';
 import { spreadSen } from './payment-requests';
+import { splitBillsOf } from './request-bills';
 import { requestPayments } from './request-vouchers';
 import { copyPapers, toBill } from './copy-papers';
 import type { Staff } from './staff-identity';
@@ -102,14 +105,19 @@ export async function afterBillSavedBestEffort(sb: Db, billId: string): Promise<
 async function followBill(sb: Db, b: { id: string; total_sen: number; payment_request_id: string | null }): Promise<void> {
   const { data: q } = await sb.from('payment_requests').select('id, type, status, amount_sen, ap_invoice_id, asked_lines').eq('id', b.payment_request_id).maybeSingle();
   const req = q as { id: string; type: string; status: string; amount_sen: number; ap_invoice_id: string | null; asked_lines: unknown } | null;
-  if (!req || req.type !== 'PAYMENT' || req.ap_invoice_id !== b.id || (!OPEN.has(req.status) && req.status !== 'PAID')) return;
+  if (!req || req.type !== 'PAYMENT' || (!OPEN.has(req.status) && req.status !== 'PAID')) return;
+  /* Split into two: it follows both, the first bill's lines and then the second's. */
+  const parts = ((await splitBillsOf(sb, [req.id])).get(req.id) ?? []).map(p => p.id);
+  if (req.ap_invoice_id !== b.id && !parts.includes(b.id)) return;
+  const billIds = parts.length > 0 ? parts : [b.id];
   const [{ data: billRows, error: bErr }, { data: reqRows, error: rErr }] = await Promise.all([
-    sb.from('ap_invoice_lines').select(BILL_LINE).eq('invoice_id', b.id).order('line_no'),
+    sb.from('ap_invoice_lines').select(`${BILL_LINE}, invoice_id`).in('invoice_id', billIds).order('line_no'),
     sb.from('payment_request_lines').select('*').eq('request_id', req.id),
   ]);
   if (bErr) throw new Error(bErr.message);
   if (rErr) throw new Error(rErr.message);
-  const billLines = ((billRows ?? []) as BillLine[]).sort((x, y) => x.line_no - y.line_no);
+  const billLines = ((billRows ?? []) as Array<BillLine & { invoice_id: string }>)
+    .sort((x, y) => billIds.indexOf(x.invoice_id) - billIds.indexOf(y.invoice_id) || x.line_no - y.line_no);
   const had = ((reqRows ?? []) as ReqLine[]).sort((x, y) => x.sort - y.sort);
   if (billLines.length === 0) return;
   const total = billLines.reduce((n, l) => n + Number(l.amount_sen), 0);
@@ -156,9 +164,11 @@ async function followBill(sb: Db, b: { id: string; total_sen: number; payment_re
 }
 
 /** A cancelled bill lets go of every request paid through it: each is paid by its own vouchers again, or gets a new
- *  bill. Best effort. */
+ *  bill. One half of a split request cancelled: the request keeps the other half and goes back to its amount; both
+ *  cancelled, it is what was first asked again. Best effort. */
 export async function releaseRequestsOfBillBestEffort(sb: Db, billId: string): Promise<void> {
   try {
+    if (await releasePart(sb, billId)) return;
     const { data } = await sb.from('payment_requests').select('id').eq('ap_invoice_id', billId);
     for (const r of (data ?? []) as Array<{ id: string }>) {
       await sb.from('payment_requests').update({ ap_invoice_id: null, ap_paid_before_sen: 0, updated_at: now() }).eq('id', r.id).eq('ap_invoice_id', billId);
@@ -168,6 +178,36 @@ export async function releaseRequestsOfBillBestEffort(sb: Db, billId: string): P
     // eslint-disable-next-line no-console
     console.error(`[claims] letting go of the requests of AP invoice ${billId} failed:`, (e as Error).message);
   }
+}
+
+/** The half of a split request just cancelled; false when the bill is no half. */
+async function releasePart(sb: Db, billId: string): Promise<boolean> {
+  const { data } = await sb.from('ap_invoices').select('payment_request_id, request_part').eq('id', billId).maybeSingle();
+  const b = data as { payment_request_id: string | null; request_part?: number | null } | null;
+  if (!b?.payment_request_id || b.request_part == null) return false;
+  const id = b.payment_request_id;
+  const left = (await splitBillsOf(sb, [id])).get(id)?.[0];
+  await sb.from('payment_requests').update({ ap_invoice_id: left?.id ?? null, ap_paid_before_sen: 0, updated_at: now() }).eq('id', id);
+  if (left) await followBill(sb, { id: left.id, total_sen: left.total_sen, payment_request_id: id });
+  else await askedAgain(sb, id);
+  await settleRequest(sb, id);
+  return true;
+}
+
+/** The request as first asked, when a split changed its lines and no bill of it is left. */
+async function askedAgain(sb: Db, requestId: string): Promise<void> {
+  const { data } = await sb.from('payment_requests').select('asked_lines, asked_amount_sen').eq('id', requestId).maybeSingle();
+  const q = data as { asked_lines: unknown; asked_amount_sen: number | null } | null;
+  const asked = (Array.isArray(q?.asked_lines) ? q.asked_lines : []) as Array<{ department?: string; subDepartmentId?: string | null; unitId?: string | null; maintenanceIssueId?: string | null; projectId?: number | null; amountSen: number; description?: string | null }>;
+  if (asked.length === 0 || q?.asked_amount_sen == null) return;
+  const gone = await sb.from('payment_request_lines').delete().eq('request_id', requestId);
+  if (gone.error) throw new Error(gone.error.message);
+  const ins = await sb.from('payment_request_lines').insert(asked.map((l, i) => ({
+    id: crypto.randomUUID(), request_id: requestId, department: l.department ?? 'supply', sub_department_id: l.subDepartmentId ?? null, unit_id: l.unitId ?? null,
+    maintenance_issue_id: l.maintenanceIssueId ?? null, project_id: l.projectId ?? null, account_code: null, amount_sen: Number(l.amountSen), description: l.description ?? null, sort: i,
+  })));
+  if (ins.error) throw new Error(ins.error.message);
+  await sb.from('payment_requests').update({ amount_sen: Number(q.asked_amount_sen), asked_lines: null, asked_amount_sen: null, updated_at: now() }).eq('id', requestId);
 }
 
 type BillableRequest = { id: string; request_no: string; type: string; status: string; supplier_id: string | null; payee_to_check: boolean; wanted_on: string | null; note: string | null; ap_invoice_id: string | null };
@@ -194,9 +234,23 @@ export async function billableRequest(c: Ctx, sb: Db, companyId: number, request
   return { ok: true, r };
 }
 
+/** The request a second bill may be added to again: split before, one half cancelled, the other still standing. The part
+ *  that is free. */
+export async function addableRequest(c: Ctx, sb: Db, companyId: number, requestId: string): Promise<{ ok: true; r: BillableRequest; part: 1 | 2 } | { ok: false; res: Response }> {
+  const { data: q } = await sb.from('payment_requests').select('id, request_no, type, status, supplier_id, payee_to_check, wanted_on, note, ap_invoice_id')
+    .eq('company_id', companyId).eq('id', requestId).maybeSingle();
+  const r = q as BillableRequest | null;
+  if (!r) return { ok: false, res: c.json({ error: 'not_found', message: 'That payment request was not found.' }, 404) };
+  const parts = (await splitBillsOf(sb, [r.id])).get(r.id) ?? [];
+  if (parts.length !== 1 || !(OPEN.has(r.status) || r.status === 'PAID')) {
+    return { ok: false, res: c.json({ error: 'not_split', message: `${r.request_no} is not waiting for its second AP invoice. Open it again.` }, 409) };
+  }
+  return { ok: true, r, part: parts[0]!.request_part === 1 ? 2 : 1 };
+}
+
 /** The request takes the bill just made (only if it has none: a second save loses, and its draft goes), the bill's
  *  supplier when the payee was typed in, and its papers are copied onto the bill. The refusal otherwise. */
-export async function linkBillToRequest(c: Ctx, sb: Db, companyId: number, r: BillableRequest, inv: { id: string; supplier_id?: string | null }): Promise<Response | null> {
+export async function linkBillToRequest(c: Ctx, sb: Db, companyId: number, r: BillableRequest, inv: { id: string; supplier_id?: string | null }, fileIds?: string[]): Promise<Response | null> {
   const patch: Record<string, unknown> = { ap_invoice_id: inv.id, ap_paid_before_sen: 0, updated_at: now() };
   /* A payee typed in is the supplier finance chose on the bill (chew, 16 Nov 2026: 财务这里也可以自行选). */
   if (!r.supplier_id && inv.supplier_id) {
@@ -210,7 +264,7 @@ export async function linkBillToRequest(c: Ctx, sb: Db, companyId: number, r: Bi
     await sb.from('ap_invoices').update({ status: 'CANCELLED', cancelled_at: now(), updated_at: now() }).eq('id', inv.id).eq('status', 'DRAFT');
     return c.json({ error: 'bill_exists', message: `${r.request_no} was just given an AP invoice. Open it again.` }, 409);
   }
-  await copyPapers(c, sb, companyId, { requestIds: [r.id] }, toBill(inv.id));
+  await copyPapers(c, sb, companyId, { requestIds: [r.id], fileIds }, toBill(inv.id));
   return null;
 }
 

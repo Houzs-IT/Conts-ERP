@@ -40,6 +40,7 @@ import { linesStillOwed } from './payment-requests';
 import { needsRenoReview } from './sub-departments';
 import type { Staff } from './staff-identity';
 import { balanceRequestHandler, billRefusal, liveBillOf, makeRequestApInvoiceHandler } from './request-ap-invoice';
+import { splitBillsOf } from './request-bills';
 import { makeCombinedVoucher } from './combined-voucher';
 import { requestPayments, type PvRef } from './request-vouchers';
 import { billDraftVouchers } from './finance-waiting';
@@ -76,7 +77,10 @@ export async function views(sb: any, companyId: number, rows: ReqRow[]) {
   if (ids.length === 0) return [];
   const billIds = [...new Set(rows.map(r => r.ap_invoice_id).filter((x): x is string => !!x))];
   const parentIds = [...new Set(rows.map(r => r.parent_request_id).filter((x): x is string => !!x))];
-  const [lines, files, pvs, names, bills, kids, parents, recovers, pos, billDrafts] = await Promise.all([
+  /* A request split into two AP invoices: both, in order (request-bills.ts). */
+  const splits = await splitBillsOf(sb, rows.filter(r => r.ap_invoice_id).map(r => r.id));
+  const partIds = [...splits.values()].flat().map(b => b.id);
+  const [lines, files, pvs, names, bills, kids, parents, recovers, pos, billDrafts] = await Promise.all([
     inChunks<ReqLine>(ids, (part, f, t) => sb.from('payment_request_lines').select('*').in('request_id', part).order('id').range(f, t)),
     /* A file sent later as the formal invoice is flagged (0499). */
     inChunks<{ id: string; request_id: string; file_name: string; mime: string; official_doc?: boolean | null }>(ids, (part, f, t) => sb.from('payment_request_files').select('id, request_id, file_name, mime, official_doc').in('request_id', part).order('id').range(f, t)),
@@ -93,7 +97,7 @@ export async function views(sb: any, companyId: number, rows: ReqRow[]) {
     /* The PO's number, for finance to see which PO it pays (chew, 2 Dec 2026). */
     poNumbersOf(sb, rows.map(r => r.purchase_order_id)),
     /* The unposted vouchers paying each bill (Make voucher on a balance request; finance, 10 Dec 2026). */
-    billDraftVouchers(sb, billIds),
+    billDraftVouchers(sb, [...new Set([...billIds, ...partIds])]),
   ]);
   const billOf = new Map(bills.filter(b => b.status !== 'CANCELLED').map(b => [b.id, b]));
   const parentNo = new Map(parents.map(p => [p.id, p.request_no]));
@@ -112,6 +116,9 @@ export async function views(sb: any, companyId: number, rows: ReqRow[]) {
         ? { id: b.id, invoiceNumber: b.invoice_number, status: b.status, provisional: b.provisional === true, totalSen: Number(b.total_sen), paidSen: Number(b.paid_sen ?? 0), draftVouchers: billDrafts.get(b.id) ?? [] }
         : null;
     })(),
+    /* Both halves of a split request; one alone once the other is cancelled, and another may then be made. */
+    splitInvoices: (splits.get(r.id) ?? []).map(b => ({ id: b.id, invoiceNumber: b.invoice_number, status: b.status, provisional: b.provisional === true,
+      totalSen: Number(b.total_sen), paidSen: Number(b.paid_sen ?? 0), draftVouchers: billDrafts.get(b.id) ?? [] })),
     /* A formal invoice finance marked as owed, the person sent or finance accepted; or owed on a quotation paid in full
        (chew, 18 Dec 2026; formal-invoice.ts). */
     formalInvoice: requestFormalInvoice(r, r.ap_invoice_id ? billOf.get(r.ap_invoice_id) : null,
