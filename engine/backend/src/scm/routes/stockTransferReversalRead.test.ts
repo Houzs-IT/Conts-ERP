@@ -1,12 +1,6 @@
-// A reversal that cannot even read the movements it should take back answers ok:false with failed:0. The edit and
-// cancel paths checked only `failed > 0`, so a failed read was taken as "nothing to reverse": the edit re-applied
-// the transfer on top of movements never taken back (stock moved twice), and the cancel reported success while the
-// stock stayed moved. The cancel's in-band failure also came back as a bare string, which the screen spread one
-// character per line.
 import { describe, expect, it, vi } from 'vitest';
 import { fakeRunScmPgCommand } from '../../../tests/lib/fake-scm-command';
 
-// The lines' delete-then-insert runs in one transaction (review of #1768): the fake rolls back like the real one.
 vi.mock('../lib/pg-supabase-transaction', async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
   runScmPgCommand: fakeRunScmPgCommand,
@@ -37,7 +31,6 @@ function makeSb() {
         entity_audit_log: [],
         app_config: [],
       },
-      // The read the reversal makes fails, as a transient PostgREST error would.
       { inventory_movements: ['movement_type'] },
     ),
     { rpc: async () => ({ data: true, error: null }) },
@@ -90,7 +83,6 @@ describe('stock transfer: a reversal that could not read its movements', () => {
   });
 });
 
-/* PR #1126 deferred D24. Fails on the code before the fix: a second cancel answered 409 and the stock never came back. */
 describe('stock transfer: a cancel whose stock did not come back can be finished', () => {
   it('Cancel again re-runs the reversal, and the detail says when it is still owed', async () => {
     const missing: Record<string, string[]> = { inventory_movements: ['movement_type'] };
@@ -112,7 +104,6 @@ describe('stock transfer: a cancel whose stock did not come back can be finished
     expect(((await first.json()) as { reversalErrors?: string[] }).reversalErrors?.length).toBe(1);
     expect(sb.tables.stock_transfers[0]!.status).toBe('CANCELLED');
 
-    /* The read works again. The detail offers the finish, and Cancel again moves the stock back. */
     delete missing.inventory_movements;
     const detail = await app().request('/HC-ST-2609-006');
     expect(((await detail.json()) as { stockNotBack?: boolean }).stockNotBack).toBe(true);

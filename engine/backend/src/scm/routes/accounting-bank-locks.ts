@@ -1,30 +1,3 @@
-// ----------------------------------------------------------------------------
-// /accounting/bank/months/:accountCode/:month/lock — closing a reconciled month.
-//
-// Owner, 2026-09-08: 还有lock 起来不可以随便碰.
-//
-// The rules are next door in acc/bank-lock.ts and the doors are here. What this
-// file adds is the two things a rule cannot decide on its own:
-//
-//   • WHAT WAS TRUE AT THE MOMENT OF CLOSING is snapshotted onto the lock —
-//     the two closing balances, the difference, how many files fed the month,
-//     whether it was covered end to end. Deliberately frozen: a lock exists to
-//     fix a claim, and a claim that silently follows today's data is not a
-//     claim. If the ledger later disagrees with the snapshot, THAT DISAGREEMENT
-//     IS THE FINDING — recomputing would erase it.
-//
-//   • WHO MAY REOPEN ONE is not who may close one. Closing is the ordinary end
-//     of a month's work and uses the same key as the rest of layer 4. Reopening
-//     undoes a document somebody filed, which is the shape of decision the PV
-//     approval key already stands for in this system, so that is the key it
-//     asks for — and it asks for a reason as well, which is kept.
-//
-// The lock is never deleted. Releasing sets released_at and the row stays, so
-// "this month was closed on the 2nd and reopened on the 5th because …" is a
-// question the table can answer. A partial unique index keeps exactly one lock
-// live per company × account × month (migration 20260909T0243).
-// ----------------------------------------------------------------------------
-
 import type { Context } from 'hono';
 import type { Env, Variables } from '../env';
 import { hasHouzsPerm } from '../lib/houzs-perms';
@@ -46,7 +19,6 @@ export const LOCK_FIELDS =
   + ' difference_sen, statement_count, was_complete, locked_by, locked_at, lock_note,'
   + ' released_by, released_at, release_note';
 
-/** One stored lock, in the shape the screens and the guards read. */
 export const asLock = (r: Row) => ({
   id: Number(r.id),
   accountCode: textOf(r.account_code) ?? '',
@@ -64,8 +36,6 @@ export const asLock = (r: Row) => ({
   releaseNote: textOf(r.release_note),
 });
 
-/* ── GET /bank/locks — every month ever closed on this company ────────────── */
-
 export const bankLocks = bankGuard(async (c) => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
@@ -77,13 +47,8 @@ export const bankLocks = bankGuard(async (c) => {
     .order('period_month', { ascending: false });
   if (res.error) return c.json({ error: 'load_failed', reason: res.error.message }, 500);
 
-  /* Released locks come back too. A month that was closed and reopened is a
-     thing somebody will ask about, and a list that only shows live locks
-     cannot answer it. */
   return c.json({ locks: rowsOf(res.data).map(asLock) });
 });
-
-/* ── POST /bank/months/:accountCode/:month/lock ───────────────────────────── */
 
 export const bankMonthLock = bankGuard(async (c) => {
   const co = requireActiveCompanyId(c);
@@ -100,8 +65,6 @@ export const bankMonthLock = bankGuard(async (c) => {
 
   const sb = c.get('supabase');
 
-  /* Already closed? Say so rather than writing a second lock and letting the
-     unique index produce a database error nobody can read. */
   const existing = await sb.from('acc_bank_month_locks')
     .select(LOCK_FIELDS)
     .eq('company_id', co.companyId).eq('account_code', accountCode)
@@ -118,8 +81,6 @@ export const bankMonthLock = bankGuard(async (c) => {
     }, 409);
   }
 
-  /* THE MONTH AS IT STANDS RIGHT NOW — assembled by exactly the code the month
-     screen reads, so what is being closed is what he was looking at. */
   const state = await loadMonthForLock(sb, co.companyId, accountCode, month);
   if (!state.ok) return c.json({ error: 'load_failed', reason: state.reason }, 500);
 
@@ -141,21 +102,15 @@ export const bankMonthLock = bankGuard(async (c) => {
     company_id: co.companyId,
     account_code: accountCode,
     period_month: monthAsDate(month),
-    /* Snapshotted, never recomputed — see the header. */
     closing_statement_sen: state.reconciliation.closingStatementSen,
     closing_ledger_sen: state.reconciliation.closingLedgerSen,
     difference_sen: state.reconciliation.differenceSen,
     statement_count: state.statementCount,
     was_complete: state.assembly.complete,
     locked_by: userName(c),
-    /* No reason is taken any more (docs/bugs/0806): a month closes because it
-       tallies, and the snapshot above is the whole record. The column stays
-       for the locks that were closed with one. */
     lock_note: null,
   }).select(LOCK_FIELDS).single();
   if (insert.error) {
-    /* The unique index is the last word, and a race loses to it rather than to
-       the read above. */
     const twice = String((insert.error as { code?: string }).code ?? '') === '23505';
     return c.json({
       error: twice ? 'already_locked' : 'save_failed',
@@ -167,8 +122,6 @@ export const bankMonthLock = bankGuard(async (c) => {
 
   return c.json({ ok: true, lock: asLock(insert.data as unknown as Row) });
 });
-
-/* ── POST /bank/months/:accountCode/:month/unlock ─────────────────────────── */
 
 export const bankMonthUnlock = bankGuard(async (c) => {
   const co = requireActiveCompanyId(c);
@@ -196,8 +149,6 @@ export const bankMonthUnlock = bankGuard(async (c) => {
   try { body = (await c.req.json()) as Record<string, unknown>; } catch { body = {}; }
   const note = textOf(body.note)?.trim() ?? null;
 
-  /* REQUIRED. A month that was closed and is open again with no explanation is
-     the one state this table exists to make impossible. */
   if (note === null) {
     return c.json({
       error: 'reason_required',
@@ -217,7 +168,6 @@ export const bankMonthUnlock = bankGuard(async (c) => {
     return c.json({ error: 'not_locked', message: `${accountCode} ${month} is not closed.` }, 409);
   }
 
-  /* Released, never deleted: the row is the record that this happened. */
   const released = await sb.from('acc_bank_month_locks').update({
     released_by: userName(c),
     released_at: new Date().toISOString(),

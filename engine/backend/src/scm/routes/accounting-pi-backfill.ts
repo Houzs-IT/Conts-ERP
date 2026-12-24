@@ -1,28 +1,3 @@
-// ----------------------------------------------------------------------------
-// accounting-pi-backfill — bring every posted PI's ledger entry into the
-// periodic shape (GL redesign item 3, owner 2026-09-05: 33 张漏账按新记法补,
-// 19 张 Dr 330 反转重开,一次过弄干净).
-//
-// Two debts this pays, both measured on production before the design round:
-//   • 33 POSTED invoices (RM 92,110.60) have NO journal at all — confirmed in
-//     the era before the confirm transition posted the GL (zero audit FAILs:
-//     the hook did not exist yet, docs/bugs/0640 has the timeline).
-//   • 19 invoices posted the old perpetual shape (Dr 330-0000 STOCK); under
-//     the periodic rule (item 2) their debit belongs on the group's own
-//     purchase account.
-//
-// HOW: nothing here re-implements posting. Each invoice goes through the SAME
-// two doors every live document uses — reversePiAccounting for the old entry
-// (a contra JE, never a delete) and postPiAccounting for the new one (engine
-// idempotency, group bindings, the named group_unbound refusal, entry dated by
-// the INVOICE date so the money lands back in its own month). Running it
-// twice is a no-op: a re-shaped invoice reads as 'current' the second time.
-//
-// dryRun=1 answers first — the owner sees the list (invoice, kind, amount)
-// before anything writes; the write pass reports per-invoice outcomes so an
-// unbound group surfaces as itself, not as a silent skip.
-// ----------------------------------------------------------------------------
-
 import { hasHouzsPerm } from '../lib/houzs-perms';
 import { requireActiveCompanyId } from '../lib/companyScope';
 import { postPiAccounting, reversePiAccounting } from './accounting';
@@ -32,7 +7,6 @@ const requirePerm = (c: any): boolean => hasHouzsPerm(c, 'scm.payment_voucher.po
 type PiRow = {
   id: string; invoice_number: string; status: string; total_sen: number | null;
   migrated_no_stock: boolean | null;
-  /* An opening bill (migration 0136): its payable is in the OPENING journal, so there is nothing to backfill. */
   opening_balance?: boolean | null;
 };
 type JeRow = { id: string; source_doc_no: string; reversed: boolean | null; entry_date: string | null };
@@ -42,13 +16,9 @@ export type BackfillItem = {
   invoiceNumber: string;
   totalSen: number;
   kind: 'missing' | 'reshape' | 'current';
-  /** The ACTIVE journal's own date — a reshape's contra takes it, so the
-      invoice's month cancels within itself (bug 0647). Null when missing. */
   jeDate: string | null;
 };
 
-/** What each posted, non-migrated PI needs: no JE → 'missing'; an active JE
-    debiting 330-0000 → 'reshape'; anything else → 'current'. */
 export async function classifyPiBackfill(
   sb: any,
   companyId: number,
@@ -94,16 +64,12 @@ export async function classifyPiBackfill(
   return { ok: true, items };
 }
 
-/* ── POST /accounting/backfill/pi-periodic[?dryRun=1&limit=N] ─────────────── */
 export const piPeriodicBackfill = async (c: any): Promise<Response> => {
   if (!requirePerm(c)) return c.json({ error: "You don't have permission to post to the general ledger." }, 403);
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
   const sb = c.get('supabase');
   const dryRun = c.req.query('dryRun') === '1';
-  /* Batched: each invoice is a handful of reads and up to two engine posts,
-     and the Workers subrequest budget is finite. The caller repeats until
-     `remaining` is 0 — every pass is idempotent. */
   const limit = Math.min(25, Math.max(1, Number(c.req.query('limit') ?? 20) || 20));
 
   const cls = await classifyPiBackfill(sb, co.companyId);

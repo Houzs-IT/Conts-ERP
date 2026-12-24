@@ -1,5 +1,3 @@
-/* Second review of #857: an order that stops being in production stops whoever is on the clock — cancel and reopen (both
-   undo Start) and hold. Otherwise the timer ran on hidden and blocked the next Start's time. */
 import { describe, expect, it } from 'vitest';
 import { Hono } from 'hono';
 import { fakeSb, type Row } from '../lib/fake-postgrest';

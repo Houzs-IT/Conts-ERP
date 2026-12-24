@@ -1,19 +1,3 @@
-// ----------------------------------------------------------------------------
-// sales-invoice-exports — the Sales Invoices list's ONE export, over EVERY page
-// the list's filters match (owner 2026-09-15: one row per line, the grid's
-// visible columns, AutoCount's Detail Listing values).
-//
-//   GET /sales-invoices/export/rows?status=&q=&sort=&from=&to=
-//     -> { salesInvoices, total, lineCount, truncated }
-//        Every invoice the list's filter AND the caller's sales scope match, in
-//        the list's row shape — the same derived columns stamped and the same
-//        finance keys stripped as GET / — each carrying `lines` from
-//        attachSiLines, the same function the paged list uses.
-//
-// Its own router, mounted at the same prefix BEFORE the main router so the
-// static path resolves ahead of `/:id`.
-// ----------------------------------------------------------------------------
-
 import { Hono, type Context } from 'hono';
 import type { Env, Variables } from '../env';
 import { supabaseAuth } from '../middleware/auth';
@@ -29,8 +13,6 @@ import { withSoRefDocNos } from '../lib/so-ref-search';
 
 type Ctx = Context<{ Bindings: Env; Variables: Variables }>;
 
-/* The list's stamps each read with one `in` list sized for a 100-row page, so
-   the whole filtered set is stamped a page-sized batch at a time. */
 const STAMP_BATCH = 100;
 
 /* The list's derived header columns, a page-sized batch at a time. A failed
@@ -51,10 +33,6 @@ async function stampSiHeaders(sb: unknown, rows: Array<Record<string, unknown>>,
   return null;
 }
 
-/* GET /sales-invoices/export/rows — every invoice the list's filter and the
-   caller's sales scope match, each carrying its lines (lib/si-export-rows.ts),
-   with the list's header stamps and finance strip. `{ salesInvoices, total,
-   lineCount, truncated }`. */
 export async function siExportRowsHandler(c: Ctx) {
   const sb = c.get('supabase');
   const scopeIds = await resolveSalesScopeIds(sb, c.env, c.get('houzsUser')?.id, canViewAllSales(c));

@@ -1,6 +1,3 @@
-/* Sub-category settings (Products > SKU Master > Sub-categories): what can be
- * added, renamed and hidden, and what stays fixed (the site-trade services, the rows
- * old Houzs categories map through, the last shown one of a group). */
 import { describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import type { User } from '@supabase/supabase-js';
@@ -131,7 +128,6 @@ describe('sub-category settings', () => {
     expect(await legacy.json()).toMatchObject({ error: 'legacy_mapped' });
     expect((await send('PATCH', '/sub-categories/STYLING', { active: false })).status).toBe(200);
     expect((await send('PATCH', '/sub-categories/CURTAIN_INSTALL', { active: false })).status).toBe(200);
-    /* Service keeps Cleaning (fixed, always shown), so Delivery may go; Lighting's only one may not. */
     expect((await send('PATCH', '/sub-categories/DELIVERY', { active: false })).status).toBe(200);
     const last = await send('PATCH', '/sub-categories/DOWNLIGHT', { active: false });
     expect(await last.json()).toMatchObject({ error: 'last_one' });

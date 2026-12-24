@@ -122,19 +122,9 @@ type DocConfig = {
   keyColumn: string;
   param: string;
   numberColumn: string;
-  /** Extra columns the scope check needs (the SO's salesperson). */
   extraSelect: string;
-  /** The cancel rides the document's STATUS route, which carries every other
-   *  transition too — so the guard wakes only for a body asking for CANCELLED.
-   *  The PO has a cancel route of its own. */
   statusRoute: boolean;
-  /** entity_audit_log's type for the document's history, or null for the SO,
-   *  which keeps a log of its own (mfg_so_audit_log). */
   entityType: 'PURCHASE_ORDER' | 'DELIVERY_ORDER' | null;
-  /** Does the cancel handler write its own history row for the status change?
-   *  The PO's does, so the guard's row adds only the reason. The DO's status
-   *  handler writes none, so the guard's row is the only record of the cancel
-   *  and must carry the status change itself. */
   handlerRecordsCancel: boolean;
 };
 
@@ -188,9 +178,6 @@ const signerOf = (c: AnyCtx): Signer => ({
 
 type DocRow = { key: string; number: string; status: string };
 
-/** Read the document inside the active company, answering the reason it could
- *  not be read. A sales order also honours the salesperson row-scope the rest
- *  of its route family applies (a rep sees only their own orders). */
 async function loadDoc(c: AnyCtx, docType: CancelDocType, key: string): Promise<{ ok: true; doc: DocRow; companyId: number } | { ok: false; res: Response }> {
   const cfg = DOCS[docType];
   const co = requireActiveCompanyId(c);
@@ -216,8 +203,6 @@ async function loadDoc(c: AnyCtx, docType: CancelDocType, key: string): Promise<
   };
 }
 
-/** The columns the gates read off an open request, plus everything else the
- *  row carries for the audit / notice copy. */
 type OpenRequestRow = CancelRequestLike & {
   id: string;
   reason?: string | null;
@@ -240,12 +225,6 @@ async function loadOpenRequest(sb: AnyCtx, docType: CancelDocType, key: string, 
   return (data ?? null) as OpenRequestRow | null;
 }
 
-/** One audit row per step, on the document's own history. The SO has its own
- *  log (mfg_so_audit_log); the PO and the DO ride entity_audit_log. All
- *  best-effort here — the request row is the record, the history is the echo.
- *  `cancelledFrom` is the status the document left when THIS row is the only
- *  record of its cancel (the DO), so the row carries the change; null when the
- *  handler records the change itself or nothing was cancelled. */
 async function audit(c: AnyCtx, docType: CancelDocType, doc: DocRow, action: 'SUBMIT_FOR_APPROVAL' | 'APPROVE' | 'REJECT' | 'WITHDRAW_FROM_APPROVAL' | 'CANCEL', note: string, cancelledFrom: string | null) {
   const sb = c.get('supabase');
   const actor = actorOf(c);
@@ -268,16 +247,12 @@ async function audit(c: AnyCtx, docType: CancelDocType, doc: DocRow, action: 'SU
     action,
     actor: { id: actor.id, name: actor.name, email: c.get('houzsUser')?.email ?? null },
     companyId: activeCompanyId(c) ?? null,
-    /* Spelled `status`, as entity-audit's statusChange spells it: the History
-       drawer's pill keys on that exact field name. */
     ...(cancelledFrom == null
       ? { statusSnapshot: doc.status }
       : { statusSnapshot: 'CANCELLED', fieldChanges: [{ field: 'status', from: cancelledFrom, to: 'CANCELLED' }] }),
     note: `Cancellation: ${note}`,
   });
 }
-
-/* ── Handlers ────────────────────────────────────────────────────────────── */
 
 export function getCancelRequestHandler(docType: CancelDocType) {
   return async (c: AnyCtx) => {
@@ -313,8 +288,6 @@ export function requestCancelHandler(docType: CancelDocType) {
     const why = cancelRequestRefusal(docType, doc.status);
     if (why) return c.json(why, 409);
 
-    /* Fail at the door, not after two people signed: a document that already
-       has a live child cannot be cancelled, so there is nothing to approve. */
     const sb = c.get('supabase');
     const locked = docType === 'SO' ? await soHasDownstream(sb, doc.key)
       : docType === 'PO' ? await poHasDownstream(sb, doc.key) : await doHasDownstream(sb, doc.key);
@@ -343,7 +316,6 @@ export function requestCancelHandler(docType: CancelDocType) {
       .select('*')
       .single();
     if (error) {
-      /* The partial unique index is the floor under the read above. */
       const dup = /uq_document_cancel_request_open|duplicate key/i.test(String(error.message ?? ''));
       return dup
         ? c.json({ error: 'cancel_request_open', message: 'A cancellation request is already open on this document.' }, 409)
@@ -383,8 +355,6 @@ export function approveCancelHandler(docType: CancelDocType) {
     patch[`l${level}_by_name`] = actor.name;
     patch[`l${level}_at`] = at;
 
-    /* CAS on the status the decision was made against — two approvers pressing
-       the same button land one signature, not two on one level. */
     const { data: updated, error } = await sb
       .from(CANCEL_REQUESTS_TABLE)
       .update(patch)
@@ -468,13 +438,10 @@ export function withdrawCancelHandler(docType: CancelDocType) {
     if (!updated) return c.json({ error: 'stale', message: 'This request changed while you were looking at it — reload and try again.' }, 409);
 
     await audit(c, docType, doc, 'WITHDRAW_FROM_APPROVAL', 'request withdrawn', null);
-    /* Withdraw stays silent, as the amendment withdraw does: the requester
-       pulling their own request back is not news to the people it was for. */
     return c.json({ request: updated });
   };
 }
 
-/** GET /cancel-requests?scope=open|all — the inbox, both documents. */
 export const listCancelRequestsHandler = async (c: AnyCtx) => {
   const sb = c.get('supabase');
   const scope = String(c.req.query('scope') ?? 'open');
@@ -483,22 +450,9 @@ export const listCancelRequestsHandler = async (c: AnyCtx) => {
   const { data, error } = await scopeToCompany(q, c).order('requested_at', { ascending: false }).limit(500);
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   const rows = (data ?? []) as Array<{ doc_type: string; doc_key: string }>;
-  /* The Sales Order's own customer reference (owner 2026-09-24: 「为什么 ref 不会
-     出现?每个 SO 都会有的」). A cancellation request shows in the SO Amendment
-     queue beside the amendments, and that queue's Reference column was blank on
-     every cancellation row because this endpoint sent the document NUMBER and
-     nothing else about the order.
-
-     Sent RAW (`ref`, `customer_so_no`) exactly as GET /so-amendments sends it,
-     so the frontend resolves both kinds of row through the one display rule
-     (customerRefOf) and two rows for the same order can never disagree. SO rows,
-     and a DO's source order below; a PO has no single order. A failed read FAILS the
-     list, like the main read: a blank column would claim the order has no
-     reference, which a failed read does not know. */
   const inCompany = (sq: Parameters<typeof scopeToCompany>[0]) => scopeToCompany(sq, c);
   const soRefs = await readSoRefs(sb, rows.filter((r) => r.doc_type === 'SO').map((r) => r.doc_key), inCompany);
   if (soRefs.error) return c.json({ error: 'load_failed', reason: soRefs.error }, 500);
-  /* Owner 2026-09-25: every search finds a record by its SO's reference. */
   const doRefs = await readSoRefsByDoId(sb, rows.filter((r) => r.doc_type === 'DO').map((r) => r.doc_key), inCompany);
   if (doRefs.error) return c.json({ error: 'load_failed', reason: doRefs.error }, 500);
   const requests = rows.map((r) => {
@@ -508,14 +462,6 @@ export const listCancelRequestsHandler = async (c: AnyCtx) => {
   return c.json({ requests });
 };
 
-/* ── Routers ─────────────────────────────────────────────────────────────── */
-
-/* The two routers are written out route by route rather than built from a
-   factory: scripts/generate-route-capability-matrix.mjs reads registrations
-   STATICALLY (a literal path on an exported router identifier) and refuses a
-   mounted router it cannot see into — the path family is the audit surface. */
-
-/** Mounted at /mfg-sales-orders — same prefix, same area guard as the SO router. */
 export const soCancelRequests = new Hono<{ Bindings: Env; Variables: Variables }>();
 soCancelRequests.use('*', supabaseAuth);
 soCancelRequests.get('/:docNo/cancel-request', getCancelRequestHandler('SO'));
@@ -524,7 +470,6 @@ soCancelRequests.post('/:docNo/cancel-request/approve', approveCancelHandler('SO
 soCancelRequests.post('/:docNo/cancel-request/reject', rejectCancelHandler('SO'));
 soCancelRequests.post('/:docNo/cancel-request/withdraw', withdrawCancelHandler('SO'));
 
-/** Mounted at /mfg-purchase-orders — same prefix, same area guard as the PO router. */
 export const poCancelRequests = new Hono<{ Bindings: Env; Variables: Variables }>();
 poCancelRequests.use('*', supabaseAuth);
 poCancelRequests.get('/:id/cancel-request', getCancelRequestHandler('PO'));
@@ -533,12 +478,9 @@ poCancelRequests.post('/:id/cancel-request/approve', approveCancelHandler('PO'))
 poCancelRequests.post('/:id/cancel-request/reject', rejectCancelHandler('PO'));
 poCancelRequests.post('/:id/cancel-request/withdraw', withdrawCancelHandler('PO'));
 
-/** Mounted at /cancel-requests. */
 export const cancelRequestsInbox = new Hono<{ Bindings: Env; Variables: Variables }>();
 cancelRequestsInbox.use('*', supabaseAuth);
 cancelRequestsInbox.get('/', listCancelRequestsHandler);
-
-/* ── Letting an approver in who does not own the document's area ────────── */
 
 /** The document's cancel-request detail is readable by any scm.access holder:
  *  the area guard's `openReadPaths` matches on this suffix. A level-1 Sales
@@ -564,8 +506,6 @@ const APPROVER_VERB = /\/cancel-request\/(approve|reject|withdraw)$/;
  * raising a request, and every other write on the prefix, keeps needing the
  * area's `edit`.
  */
-/** The slice of a Hono context the bypass predicates read. Hono's generic
- *  `get` is assignable to this because every key named here is a Variable. */
 type GuardCtx = {
   req: { method: string; path: string };
   get: (k: 'user' | 'houzsUser' | 'cancelExecutionAdmitted') => unknown;
@@ -578,28 +518,16 @@ export function cancelApproverWriteBypass(docType: CancelDocType) {
   };
 }
 
-/** Does the caller hold one of this document's cancel-approve keys? Reads the
- *  REAL caller wherever the request is: `houzsUser` once the SCM auth bridge
- *  has run, else the intact Houzs `user` the area guard itself reads. */
 function callerHoldsApproveKey(c: Pick<GuardCtx, 'get'>, docType: CancelDocType): boolean {
   const u = (c.get('houzsUser') ?? c.get('user')) as { permissions_set?: Set<string>; permissions?: string[] } | undefined;
   const granted = u?.permissions_set ?? u?.permissions ?? [];
   return approveKeysFor(docType).some((k) => hasPermission(granted, k));
 }
 
-/**
- * The area guard's `writeBypass` for the two document mounts: the approver
- * verbs on the request (above), PLUS the one cancel write that
- * `cancelApprovalGuard` — mounted before the area guard — has already found to
- * be the execution of an APPROVED request by a holder of the document's
- * approve key (`cancelExecutionAdmitted`). Nothing else on the prefix.
- */
 export function cancelExecutionBypass(docType: CancelDocType) {
   const approver = cancelApproverWriteBypass(docType);
   return (c: GuardCtx): boolean => c.get('cancelExecutionAdmitted') === true || approver(c);
 }
-
-/* ── The guard in front of the cancel itself ─────────────────────────────── */
 
 /**
  * The reason-only half of `cancelApprovalGuard` - every cancellable document: the
@@ -632,15 +560,11 @@ async function reasonOnlyCancel(
     sb.from(cfg.table).select(`${cfg.numberColumn}, status`).eq(cfg.keyColumn, key),
     companyId,
   ).maybeSingle();
-  /* A read that FAILED is not "no such document" (the swallowed-reads gate). */
   if (docErr) return c.json({ error: 'load_failed', reason: docErr.message }, 500);
   const before = (docRow ?? null) as Record<string, unknown> | null;
-  /* A draft sales order was never confirmed to anyone, so it is cancelled without a reason or a ledger row. */
   if (docType === 'SO' && String(before?.status ?? '').toUpperCase() === 'DRAFT') return next();
 
   let body: { reason?: unknown } = {};
-  /* Hono caches the parsed body, so the handler's own c.req.json() still gets
-     this object; a body that is not JSON is simply one with no reason. */
   try { body = ((await c.req.json()) as { reason?: unknown } | null) ?? {}; } catch { body = {}; }
   const reason = readReason(body.reason);
   if (!reason.ok) return c.json(reason.refusal, 400);
@@ -652,23 +576,11 @@ async function reasonOnlyCancel(
 
   await next();
   if (!c.res.ok || !before) return;
-  /* Both cancel handlers ANSWER 200 on a document that is already cancelled —
-     they echo the cancelled state rather than refuse. Nothing was cancelled by
-     this call, so nothing is recorded: a second tab must not leave a second
-     "cancelled because" naming a reason that changed nothing (docs/bugs/0894-cancelling-an-already-cancelled-purchase-order-recorded-a-se.md). */
   if (String(before.status ?? '').toUpperCase() === 'CANCELLED') return;
 
   const at = nowIso();
-  /* The document's own history says WHY — the History drawer is where a reader
-     already is. The handler is not edited for this (it is at its size ceiling,
-     and this module's whole shape is that the rule lives at the mount); the row
-     is this module's, written the same way every approval step writes one. On a
-     document whose handler writes no history of its own (the DO) this row is
-     the whole record, so it carries the status change as well. */
   const doc = { key, number: String(before[cfg.numberColumn] ?? key), status: String(before.status ?? '') };
   await audit(c as AnyCtx, docType, doc, 'CANCEL', reason.reason, cfg.handlerRecordsCancel ? null : doc.status);
-  /* A request left open from when the SO needed signatures is closed out rather
-     than shadowed by a second ledger row. */
   let leftoverOpen: OpenRequestRow | null = null;
   try { leftoverOpen = await loadOpenRequest(sb, docType, key, companyId); }
   catch (err) { console.error('[cancel-guard] open request lookup failed', { docType, key, error: err instanceof Error ? err.message : String(err) }); }
@@ -713,8 +625,6 @@ export function cancelApprovalGuard(docType: CancelDocType): MiddlewareHandler<{
   return async (c: Context<{ Bindings: Env; Variables: Variables }>, next: Next) => {
     if (c.req.method.toUpperCase() !== 'PATCH') return next();
     if (cfg.statusRoute) {
-      /* Hono caches the parsed body, so the handler's own c.req.json() gets the
-         same object back; a body that is not JSON is the handler's 400 to give. */
       let body: { status?: unknown } = {};
       try { body = ((await c.req.json()) as { status?: unknown } | null) ?? {}; } catch { return next(); }
       if (!asksToCancel(body.status)) return next();
@@ -724,9 +634,6 @@ export function cancelApprovalGuard(docType: CancelDocType): MiddlewareHandler<{
     const co = requireActiveCompanyId(c as AnyCtx);
     if (!co.ok) return next();
     if (isReasonOnly(docType)) return reasonOnlyCancel(c, docType, key, co.companyId, next);
-    /* Mounted BEFORE the area guard and the router's own supabaseAuth, so the
-       bridge has not stashed a client yet on the first request through; the
-       service client is the same one supabaseAuth would mint. */
     const sb = (c as AnyCtx).get('supabase') ?? getSupabaseService(c.env);
     const { data: doc, error: docErr } = await scopeToCompanyId(sb.from(cfg.table).select('status').eq(cfg.keyColumn, key), co.companyId).maybeSingle();
     /* A read that FAILED is not "no such document": say so rather than let the

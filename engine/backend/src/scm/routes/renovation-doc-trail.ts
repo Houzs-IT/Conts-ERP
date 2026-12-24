@@ -21,7 +21,6 @@ export interface TrailStep { kind: TrailKind; id: string; no: string; word: stri
 
 const ORDER: readonly TrailKind[] = ['so', 'po', 'production', 'gr', 'do'];
 
-/** The plain word for a document's state and the date that goes with it. */
 export function stepOf(r: TrailRow): TrailStep {
   const base = { kind: r.kind, id: r.id, no: r.no, who: r.who };
   const s = r.status.toUpperCase();
@@ -47,7 +46,6 @@ export const trailOf = (rows: readonly TrailRow[]): TrailStep[] => [...rows]
   .sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind) || a.no.localeCompare(b.no))
   .map(stepOf);
 
-/* The SOs behind a document, then every document of those SOs. A PO can serve several SOs in bulk purchase, so a list. */
 const ROOTS = `
   WITH picked AS (SELECT ?::text AS kind, ?::text AS id),
   roots AS (
@@ -61,9 +59,6 @@ const ROOTS = `
   items AS (SELECT si.id FROM scm.mfg_sales_order_items si JOIN sos ON sos.doc_no = si.doc_no),
   pos AS (SELECT DISTINCT po.id FROM scm.purchase_orders po JOIN scm.purchase_order_items i ON i.purchase_order_id = po.id JOIN items ON items.id = i.so_item_id)`;
 
-/* Per sales order line, for the Transfer from Sales Order pickers (owner, 7 Nov 2026): its stock, and the PO,
-   production order, GR and DO that hold it. A line with none of those shows the arrival date of the incoming stock
-   it is counted against. */
 export type LineStock = 'stock' | 'po' | 'shortage' | null;
 export interface LineStatus { stock: LineStock; incomingPo: string | null; eta: string | null; steps: TrailStep[] }
 type LineRow = TrailRow & { line: string };
@@ -111,10 +106,6 @@ renovationDocTrail.get('/lines', async (c) => {
        JOIN scm.mfg_sales_orders so ON so.doc_no = d.so_doc_no AND so.company_id = ?`,
   ).bind(ids.join(','), co.companyId, co.companyId, co.companyId, co.companyId).all<LineRow>();
   routeTimer.lap('documents');
-  // Stock is best effort: when the stock count fails the documents still show.
-  /* The picker asks in pages; the whole-company stock count is the same for each page, so it is worked out once and
-     reused for a few seconds (as the list screens do) instead of once per page. */
-  // stock=0: the caller already has each line's stock from its own run of the same plan.
   if (c.req.query('stock') === '0') {
     c.header('Server-Timing', serverTimingHeader(routeTimer));
     return c.json({ lines: lineStatuses(ids, results ?? [], new Map()) });

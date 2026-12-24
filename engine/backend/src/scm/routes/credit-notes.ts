@@ -1,33 +1,3 @@
-// ----------------------------------------------------------------------------
-// Credit and debit notes — /scm/credit-notes (owner 2026-09-05: CN/DN approved,
-// sales CN + supplier CN first, DN second, prefixes CN / DN / SCN; 2026-09-12:
-// 这个要做). Three documents on one table (migration 20260912T0100):
-//   CN  — to a customer: Dr each line's account (RETURN INWARDS by default)
-//         / Cr AR, party the customer.
-//   DN  — to a customer: Dr AR, party the customer / Cr each line's account.
-//   SCN — from a supplier: Dr the supplier's AP control / Cr each line's
-//         account (PURCHASES RETURN by default).
-// A note is DRAFT until posted; posting writes ONE journal through the engine,
-// keyed (source_type = kind, source_doc_no = note number), so a second post
-// echoes; cancel writes the contra. The customer comes from the sales order
-// or the invoice the note answers (the same party code a payment carries —
-// docs/bugs/0788, one customer one code), else the name typed.
-//
-// Numbering: {co}-CN-YYMM-NNN / {co}-DN-YYMM-NNN / {co}-SCN-YYMM-NNN — NEW
-// series (flagged to the owner 2026-09-12).
-//
-// KNOCK-OFF (ported from Houzs ERP, like AutoCount / an AP Payment): a credit
-// note's credit comes off the party's open invoices — an SCN off the
-// supplier's purchase and AP invoices, a CN off the customer's sales invoices.
-// GET /knock-off?supplierId= | ?so= | ?customer= and GET /:id/knock-off give
-// the table, PUT /:id/allocations sets it whole (untick = give it back),
-// POST /:id/allocations/:allocationId/remove gives one back. A draft carries
-// its ticks as a plan (create and edit take `allocations` too) and the post
-// carries it out; a cancel gives everything back. Nothing here posts: the
-// note's own journal already moved the party's control
-// (acc/credit-note-allocations.ts).
-// ----------------------------------------------------------------------------
-
 import { replaceRowsInOneTransaction } from '../lib/replace-rows';
 import { Hono, type Context } from 'hono';
 import type { Env, Variables } from '../env';
@@ -78,16 +48,12 @@ function buildLines(raw: unknown): { lines: CleanLine[]; total: number } | { err
   return { lines, total: lines.reduce((s, l) => s + l.amountSen, 0) };
 }
 
-/* Read loosely: a caller the bridge did not resolve has neither, and the note records '' rather than throwing. */
 const who = (c: Ctx): string => {
   const caller = c.get('houzsUser') as { name?: string | null } | undefined;
   const user = c.get('user') as { id?: string } | undefined;
   return String(caller?.name ?? user?.id ?? '');
 };
 
-/* A knock-off given back or changed moves what an invoice owes. The pre-flight
-   runs before the first write (entity-audit.ts); the row records each
-   document's applied amount from -> to, in sen, labelled by its number. */
 const knockOffAuditRefusal = async (c: Ctx, companyId: number, note: any, action: AuditAction): Promise<Response | null> => {
   const pf = await assertAuditWritable(c.get('supabase'), { entityType: 'CREDIT_NOTE', entityId: String(note.id), action, companyId });
   return pf.ok ? null : c.json(auditUnavailableBody(), 409);
@@ -126,9 +92,6 @@ async function loadSupplier(c: Ctx, supplierId: string): Promise<{ supplier: { i
   return { supplier: data as { id: string; code: string | null; name: string | null } };
 }
 
-/* WHO THE CUSTOMER IS. The sales order first (2990's every order carries a
-   customer_id; the party code is the one a payment on it carries), the sales
-   invoice next, the typed name last — a note must name somebody. */
 async function resolveCustomer(c: Ctx, body: any): Promise<
   | { party: NoteParty; soDocNo: string | null; salesInvoiceId: string | null }
   | { resp: Response }
@@ -155,10 +118,6 @@ async function resolveCustomer(c: Ctx, body: any): Promise<
   return { party: { code: String(body.partyCode ?? '').trim() || null, name }, soDocNo: null, salesInvoiceId: null };
 }
 
-/** The final invoice's number for a note that answers one (docs/bugs/0834):
-    the print says which invoice a close-out note follows, and the row carries
-    only the id. Read once per list, the way the deposit-invoice page reads
-    its note numbers. */
 async function withInvoiceNumbers(c: Ctx, rows: Row[]): Promise<{ rows: Row[] } | { resp: Response }> {
   const ids = [...new Set(rows.map((r) => r.sales_invoice_id).filter((x): x is string => typeof x === 'string' && x !== ''))];
   const numberOf = new Map<string, string>();
@@ -191,7 +150,6 @@ export const listCreditNotesHandler = async (c: Ctx): Promise<Response> => {
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   const numbered = await withInvoiceNumbers(c, (Array.isArray(data) ? data : []) as Row[]);
   if ('resp' in numbered) return numbered.resp;
-  /* A posted credit note's use: what its knock-offs took, and the credit left. */
   const credited = numbered.rows.filter((r) => (r.kind === 'SCN' || r.kind === 'CN') && r.status === 'POSTED');
   if (credited.length > 0) {
     const used = await appliedByNote(sb, co.companyId, credited.map((r) => String(r.id)));
@@ -202,8 +160,6 @@ export const listCreditNotesHandler = async (c: Ctx): Promise<Response> => {
       r.unusedSen = Math.max(0, Number(r.total_sen ?? 0) - applied);
     }
   }
-  /* A customer note that answers a deposit invoice knocks off nothing — its
-     credit is not the customer's (acc/credit-note-si.ts). */
   const customerNotes = numbered.rows.filter((r) => r.kind === 'CN');
   if (customerNotes.length > 0) {
     const papers = await depositPapers(sb, co.companyId, customerNotes);
@@ -228,14 +184,12 @@ export const creditNoteDetailHandler = async (c: Ctx): Promise<Response> => {
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   const numbered = await withInvoiceNumbers(c, [found.note as unknown as Row]);
   if ('resp' in numbered) return numbered.resp;
-  /* A credit note's applications and the credit it has left. */
   let credit: Row = {};
   if (found.note.kind === 'SCN' || found.note.kind === 'CN') {
     const al = await noteAllocations(sb, co.companyId, found.note);
     if (!al.ok) return c.json({ error: 'load_failed', reason: al.reason }, 500);
     credit = { allocations: al.allocations, appliedSen: al.appliedSen, leftSen: al.leftSen };
   }
-  /* A customer note answering a deposit invoice says what it answers and leaves no credit on the customer. */
   if (found.note.kind === 'CN') {
     const papers = await depositPapers(sb, co.companyId, [found.note]);
     if (!papers.ok) return c.json({ error: 'load_failed', reason: papers.reason }, 500);
@@ -262,7 +216,6 @@ export const createCreditNoteHandler = async (c: Ctx): Promise<Response> => {
   const sb = c.get('supabase');
   const roles = await resolveRoles(sb, co.companyId);
 
-  /* The party, by kind. */
   let party: NoteParty;
   let supplierId: string | null = null;
   let soDocNo: string | null = null;
@@ -280,9 +233,6 @@ export const createCreditNoteHandler = async (c: Ctx): Promise<Response> => {
     party = cust.party; soDocNo = cust.soDocNo; salesInvoiceId = cust.salesInvoiceId;
   }
 
-  /* A line with no account lands on the kind's default (the owner's own
-     RETURN INWARDS / PURCHASES RETURN); every line must be a leaf and never a
-     control (父户不记账, 由模块过账). */
   const fallback = kind === 'SCN' ? roles.PURCHASE_RETURNS : roles.SALES_RETURNS;
   const lines = built.lines.map((l) => ({ ...l, code: l.code ?? fallback }));
   for (const code of [...new Set(lines.map((l) => l.code))]) {
@@ -290,10 +240,6 @@ export const createCreditNoteHandler = async (c: Ctx): Promise<Response> => {
     if (leafErr) return leafErr;
   }
 
-  /* The knock-off — the ticks, carried by the draft as its plan and carried
-     out by the post. A supplier note that names its invoice but brings no
-     ticks plans the credit off that invoice, as much as it owes. Checked
-     before anything is written. */
   const apInvoiceId = String(body.apInvoiceId ?? '').trim() || null;
   const purchaseInvoiceId = String(body.purchaseInvoiceId ?? '').trim() || null;
   let plan: CreditTarget[] = [];
@@ -347,7 +293,6 @@ export const createCreditNoteHandler = async (c: Ctx): Promise<Response> => {
   });
   if (!raised.ok) return c.json({ error: 'save_failed', reason: raised.reason }, 500);
   if (plan.length > 0) {
-    /* The note stands either way — a second Save would raise it twice. */
     const written = await writePlan(sb, { companyId: co.companyId, noteId: String(raised.note.id), targets: plan, actor: who(c) });
     if (!written.ok) {
       return c.json({ ok: true, note: raised.note, knockOffFailed: `${raised.note.note_number} is saved, but its knock-off is not (${written.reason}) — open it and tick again.` }, 201);
@@ -356,8 +301,6 @@ export const createCreditNoteHandler = async (c: Ctx): Promise<Response> => {
   return c.json({ ok: true, note: raised.note }, 201);
 };
 
-/* A DRAFT changes; a posted note is cancelled and raised again — the ledger
-   keeps the trail. */
 export const updateCreditNoteHandler = async (c: Ctx): Promise<Response> => {
   if (!hasHouzsPerm(c, 'scm.payment_voucher.create') && !hasHouzsPerm(c, 'scm.payment_voucher.write')) {
     return c.json(NO_PERM('edit a credit or debit note'), 403);
@@ -374,7 +317,6 @@ export const updateCreditNoteHandler = async (c: Ctx): Promise<Response> => {
   }
   const sb = c.get('supabase');
   const roles = await resolveRoles(sb, co.companyId);
-  /* The lines are checked first — the knock-off below is held against their total. */
   const builtNew = body.lines !== undefined ? buildLines(body.lines) : null;
   if (builtNew && 'error' in builtNew) return c.json({ error: builtNew.error, message: builtNew.message }, 400);
   const newTotal = builtNew ? builtNew.total : Number(note.total_sen ?? 0);
@@ -416,7 +358,6 @@ export const updateCreditNoteHandler = async (c: Ctx): Promise<Response> => {
       const leafErr = await requireLeafAccount(c, co.companyId, code);
       if (leafErr) return leafErr;
     }
-    // One transaction (review of #1768): the note's lines are the new ones or still the old ones, never none.
     const replaced = await replaceRowsInOneTransaction(c, 'acc_credit_note_lines', { company_id: co.companyId, note_id: note.id }, lines.map((l, i) => ({
       company_id: co.companyId, note_id: note.id, line_no: i + 1, description: l.description, account_code: l.code, amount_sen: l.amountSen,
     })));
@@ -447,9 +388,6 @@ export const postCreditNoteHandler = async (c: Ctx): Promise<Response> => {
     if (posted.status === 'load_failed' || posted.status === 'save_failed') return c.json({ error: posted.status, reason: posted.reason }, 500);
     return c.json({ error: 'post_failed', status: posted.status, reason: posted.reason }, 500);
   }
-  /* The draft's knock-off carried out: each planned invoice takes its credit
-     now — as much as it still owes; what it cannot take stays with the
-     supplier, or as credit on the customer. The post stands whatever this says. */
   if ((note.kind !== 'SCN' && note.kind !== 'CN') || posted.status !== 'posted') return c.json({ ok: true, jeNo: posted.jeNo, status: posted.status });
   const done = await carryOutPlan(c.get('supabase'), { companyId: co.companyId, note: { ...note, status: 'POSTED' } });
   if (!done.ok) {
@@ -462,12 +400,6 @@ export const postCreditNoteHandler = async (c: Ctx): Promise<Response> => {
   });
 };
 
-/* ── Knock off like an AP Payment ────────────────────────────────────────── */
-
-/** GET /knock-off?supplierId= | ?so= | ?customer= — a new note's table: the
-    supplier's invoices still owing, or the customer's sales invoices — the
-    customer the note will carry: the sales order's (?so=), else the name typed
-    (?customer=). */
 export const partyKnockOffHandler = async (c: Ctx): Promise<Response> => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
@@ -491,7 +423,6 @@ export const partyKnockOffHandler = async (c: Ctx): Promise<Response> => {
   return c.json({ rows: rows.rows });
 };
 
-/** GET /:id/knock-off — the note's table: what it takes from each invoice, and the credit left. */
 export const creditNoteKnockOffHandler = async (c: Ctx): Promise<Response> => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
@@ -512,9 +443,6 @@ export const creditNoteKnockOffHandler = async (c: Ctx): Promise<Response> => {
   return c.json({ rows: rows.rows, totalSen, takenSen, leftSen: Math.max(0, totalSen - takenSen), posted });
 };
 
-/** PUT /:id/allocations { targets: [{ kind, id, amountSen }] } — the knock-off
-    set whole: a draft's plan (the editor's keys), a posted note's knock-off
-    carried out at once (the poster's key) — untick = give it back. */
 export const setCreditNoteAllocationsHandler = async (c: Ctx): Promise<Response> => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
@@ -537,7 +465,6 @@ export const setCreditNoteAllocationsHandler = async (c: Ctx): Promise<Response>
   return c.json({ ok: true, short: set.short });
 };
 
-/** POST /:id/allocations/:allocationId/remove — the credit given back to the note; the invoice owes it again. */
 export const removeCreditNoteAllocationHandler = async (c: Ctx): Promise<Response> => {
   if (!hasHouzsPerm(c, 'scm.payment_voucher.post')) return c.json(NO_PERM('give a credit back'), 403);
   const co = requireActiveCompanyId(c);
@@ -577,9 +504,6 @@ export const cancelCreditNoteHandler = async (c: Ctx): Promise<Response> => {
 };
 
 export const creditNotes = new Hono();
-/* EVERY SCM router carries the bridge (docs/bugs/0648): it turns the JWT into
-   the real caller as houzsUser — what hasHouzsPerm reads — and hands out the
-   scoped client. */
 creditNotes.use('*', supabaseAuth);
 creditNotes.get('/', listCreditNotesHandler);
 creditNotes.post('/', createCreditNoteHandler);

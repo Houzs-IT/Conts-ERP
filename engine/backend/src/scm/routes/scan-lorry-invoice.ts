@@ -43,8 +43,6 @@ const CLAUDE_MODEL = 'claude-sonnet-5-5';
 const ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages';
 const IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
-/** ArrayBuffer -> base64 (chunked; Workers have no Node Buffer). Inlined from
- *  scan-so.ts's toBase64 — kept private so scan-so's surface does not widen. */
 function toBase64(buf: ArrayBuffer): string {
   const bytes = new Uint8Array(buf);
   const chunkSize = 0x8000;
@@ -56,8 +54,6 @@ function toBase64(buf: ArrayBuffer): string {
   return btoa(binary);
 }
 
-/** Claude sometimes wraps JSON in fences or adds a preamble — take the first `{`
- *  to the last `}`. Inlined verbatim from scan-so.ts's stripJsonFences. */
 function stripJsonFences(text: string): string {
   let trimmed = text.trim();
   const fenceMatch = trimmed.match(/^```(?:json)?\s*\n?([\s\S]*?)\n?```\s*$/);
@@ -70,7 +66,6 @@ function stripJsonFences(text: string): string {
 
 type AnthropicResponse = { content?: Array<{ type?: string; text?: string }>; error?: { message?: string } };
 
-/** One billed line, as the paper prints it. */
 export interface ExtractedRepairLine {
   section: 'PART' | 'LABOUR';
   lineNo: number | null;
@@ -80,12 +75,10 @@ export interface ExtractedRepairLine {
   qty: number | null;
   unitPriceRm: number | null;
   discountPct: number | null;
-  /** The amount PRINTED on the line. Null when the document shows none. */
   amountRm: number | null;
 }
 
 export interface ExtractedRepairDoc {
-  /** QUOTATION or INVOICE — which kind of paper this is. */
   docKind: 'QUOTATION' | 'INVOICE' | null;
   docNo: string | null;
   docDate: string | null;
@@ -98,11 +91,8 @@ export interface ExtractedRepairDoc {
   plate: string | null;
   readyDate: string | null;
   lines: ExtractedRepairLine[];
-  /** The GRAND TOTAL printed on the document — the cross-check, not a leg. */
   grandTotalRm: number | null;
-  /** 0..1. Below ~0.6 the review screen should make the operator look. */
   confidence: number | null;
-  /** Anything the model could not read or had to guess at. */
   warnings: string[];
 }
 
@@ -166,8 +156,6 @@ const str = (v: unknown): string | null => {
 };
 const numOrNull = (v: unknown): number | null => {
   if (v == null || v === '') return null;
-  /* The model is told to send numbers, but a "1,100.00" slips through often
-     enough that stripping separators here is cheaper than a re-ask. */
   const n = typeof v === 'number' ? v : Number(String(v).replace(/[,\s]/g, '').replace(/[^0-9.\-]/g, ''));
   return Number.isFinite(n) ? n : null;
 };
@@ -177,9 +165,6 @@ const dateOrNull = (v: unknown): string | null => {
   return s && ISO_DATE.test(s.slice(0, 10)) ? s.slice(0, 10) : null;
 };
 
-/** Coerce whatever came back into ExtractedRepairDoc. Defensive throughout:
- *  the model occasionally omits a field or returns the wrong primitive, and a
- *  throw here would lose an extraction the operator already paid for. */
 export function normalizeDoc(raw: unknown): ExtractedRepairDoc {
   const o = (raw ?? {}) as Record<string, unknown>;
   const rawLines = Array.isArray(o.lines) ? o.lines : [];
@@ -225,11 +210,6 @@ export function normalizeDoc(raw: unknown): ExtractedRepairDoc {
 
 const rmToSen = (rm: number | null): number | null => (rm == null ? null : Math.round(rm * 100));
 
-/** What one line costs, from what was extracted. Same precedence the stored
- *  record uses (services/fleet-status.ts workOrderLineSen): a printed amount
- *  wins, else qty x unit x (1 - disc). Duplicated rather than imported because
- *  that module is DB-row shaped and this one is document shaped; the two are
- *  kept honest by the reconciliation below, which fails loudly on a drift. */
 export function lineSen(l: ExtractedRepairLine): number {
   if (l.amountRm != null) return Math.max(0, Math.round(l.amountRm * 100));
   const gross = (l.qty ?? 0) * (l.unitPriceRm ?? 0) * 100;
@@ -255,7 +235,6 @@ export function reconcile(doc: ExtractedRepairDoc): { linesSen: number; printedS
   return { linesSen, printedSen, matches: Math.abs(delta) <= Math.max(1, doc.lines.length), deltaSen: delta };
 }
 
-// ── POST /extract ────────────────────────────────────────────────────────────
 scanLorryInvoice.post('/extract', async (c) => {
   const apiKey = c.env.ANTHROPIC_API_KEY;
   if (!apiKey) {
@@ -302,8 +281,6 @@ scanLorryInvoice.post('/extract', async (c) => {
 
   try {
     const resp = await fetch(ANTHROPIC_URL, {
-      /* One document, one shot, an operator waiting. 110s matches scan-so's
-         own ceiling and sits under the frontend's 120s scan allowance. */
       signal: AbortSignal.timeout(110_000),
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
@@ -353,13 +330,9 @@ scanLorryInvoice.post('/extract', async (c) => {
   const check = reconcile(parsed);
   return c.json({
     document: parsed,
-    /* Everything below is DERIVED for the review screen. The record is not
-       written here — the operator confirms first. */
     totals: {
       linesSen: check.linesSen,
       printedTotalSen: check.printedSen,
-      /* null = the document printed no total, so there was nothing to check
-         against. That is not the same as "checked and agreed". */
       reconciles: check.matches,
       deltaSen: check.deltaSen,
     },

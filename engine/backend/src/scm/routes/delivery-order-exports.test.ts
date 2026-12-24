@@ -1,9 +1,3 @@
-// GET /delivery-orders-mfg/export/rows and the line attach it shares with the
-// list page (owner 2026-09-15: ONE Export, one row per line, NO prices, values as
-// AutoCount holds them).
-//
-// buildDoListRows (the list handler's verbatim per-row builder,
-// lib/do-list-rows.ts) is replaced: its reads are the list's, not this file's.
 import { Hono } from 'hono';
 import { describe, expect, it, vi } from 'vitest';
 import type { Env, Variables } from '../env';

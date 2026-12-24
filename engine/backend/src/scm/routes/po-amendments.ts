@@ -1,28 +1,3 @@
-// /po-amendments — Purchase Order amendment / revision workflow.
-//
-// The PO-side sibling of routes/so-amendments.ts, built to the owner's SIMPLIFIED
-// model: an amendment is one request and one approval. A purchaser raises a
-// change against a Purchase Order (line qty / cost / spec / delivery, add or
-// remove a line, or the header supplier / delivery / notes); an authorized
-// approver either APPROVES it — which snapshots the current PO into po_revisions,
-// applies the diffs in place, bumps purchase_orders.revision, and writes an
-// AMENDMENT_PO_APPROVED audit row (lib/po-revision.ts applyPoAmendment) — or
-// closes it REJECTED. The requester may WITHDRAW their own still-open request.
-//
-// There is deliberately NO supplier-confirm / two-gate / send chain here (unlike
-// the SO amendment): the whole point of this module is the single-approver gate.
-// The pure state machine lives in ../shared/po-amendment.ts.
-//
-// Gates (hasHouzsPerm against the REAL Houzs caller — the SCM bridge pins
-// c.get('user') to one system row, so every finer decision keys off houzsUser):
-//   • create  → scm.po_amendment.create
-//   • approve → scm.po_amendment.approve
-//   • reject  → scm.po_amendment.approve (an approver's refusal)
-//   • withdraw→ the requester themselves, or scm.po_amendment.approve
-//
-// PO amendments are Houzs-NATIVE — there is no 2990 mirror / command dispatch
-// here (that machinery is SO-specific), so every handler applies locally.
-
 import { Hono } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
@@ -31,9 +6,6 @@ import { canTransition, nextStatus, type PoAmendStatus, type PoAmendAction } fro
 import { applyPoAmendment, ReceivedFloorError } from '../lib/po-revision';
 import { recomputePoReceived } from './grns';
 import { planStockRelease, type AllocationRow } from '../lib/po-allocations';
-/* Two-lane rework: a follow-up row's approve re-derives its PO from the SO's
-   current truth. po-revision re-exports so-revision's ReceivedFloorError (same
-   class), so the one imported above already covers both engines. */
 import { reviseBoundPo } from '../lib/so-revision';
 import { enqueueEdit } from '../lib/autocount-outbox';
 import { hasHouzsPerm, holdsHouzsPermLiterally } from '../lib/houzs-perms';
@@ -60,11 +32,6 @@ import { poAmendmentAppliesOnRaise } from '../lib/renovation-vo-rule';
 export const poAmendments = new Hono<{ Bindings: Env; Variables: Variables }>();
 poAmendments.use('*', supabaseAuth);
 
-/* The gate columns (approved_by / rejected_by) are scm.staff FKs the UI renders
-   as "who did this". c.get('user').id is the bridge's pinned system row shared by
-   EVERY caller, so stamping it makes them all read as one identity. Resolve the
-   caller's real mig-0066 staff row; fall back to the pinned row so the FK stays
-   valid when the sync row is missing (identical to so-amendments.gateActorStaffId). */
 async function gateActorStaffId(sb: any, houzsUserId: number | null | undefined, fallbackStaffId: string): Promise<string> {
   return (await resolveCallerStaffId(sb, houzsUserId)) ?? fallbackStaffId;
 }
@@ -77,10 +44,6 @@ type AmendmentForWrite = {
   status: PoAmendStatus;
   version: number;
   requested_by: string | null;
-  /* Two-lane rework (2026-07-27): set on a FOLLOW-UP row auto-raised by an SO
-     amendment's LINES-lane apply. Its approve re-derives the PO from the SO's
-     CURRENT truth (reviseBoundPo, scoped to this po) instead of applying the
-     preview lines; see lib/amendment-po-followup.ts. */
   source_so_amendment_id: string | null;
   source_so_amendment_no: string | null;
 };
@@ -100,10 +63,6 @@ async function loadAmendmentForWrite(
   return { ok: true, amendment: data as AmendmentForWrite };
 }
 
-/* ── GET / — amendment list (newest first) ─────────────────────────────────
-   Company-scoped (mig 0192 company_id); a PO is not salesperson-owned, so there
-   is no per-rep row scope like the SO amendment list carries. .limit(500) bounds
-   the result below PostgREST's default cap (SO/DO/GRN list convention). */
 poAmendments.get('/', async (c) => {
   const sb = c.get('supabase');
   const poIdFilter = c.req.query('poId')?.trim();
@@ -116,22 +75,6 @@ poAmendments.get('/', async (c) => {
   return c.json({ amendments: data ?? [] });
 });
 
-/* ── GET /pending-count — PO amendments waiting for THIS caller ────────────
-   Twin of the SO route's /pending-count, feeding the red count on the "PO
-   Amendments" sidebar entry (owner 2026-09-09, added alongside the SO one:
-   "PO Amendments 也一起加").
-
-   SIMPLER THAN ITS SO SIBLING, and the difference is real rather than an
-   oversight: a PO amendment has ONE approver key (scm.po_amendment.approve —
-   see the header of the approve gate), no lanes and no legacy chain, so there
-   is nothing to split. Someone without that key gets 0 and the badge never
-   renders, which is the same "only on accounts that must approve" rule.
-
-   The follow-up rows an approved SO amendment auto-raises land here too, and
-   those are exactly the ones nobody asked for by hand — the count is the only
-   thing that says they arrived.
-
-   Registered BEFORE `/:id` (Hono matches in order) and fails SOFT with 0. */
 poAmendments.get('/pending-count', async (c) => {
   /* Literal holder only — see the SO twin. The `*` wildcard opens every gate but
      does not make the work yours (owner 2026-09-09). */
@@ -153,9 +96,6 @@ poAmendments.get('/pending-count', async (c) => {
   }
 });
 
-/* ── GET /:id — amendment detail ───────────────────────────────────────────
-   Returns the amendment row + its po_amendment_lines + a light PO header summary
-   (po_number, status, revision). */
 poAmendments.get('/:id', async (c) => {
   const sb = c.get('supabase'); const id = c.req.param('id');
 
@@ -180,8 +120,6 @@ poAmendments.get('/:id', async (c) => {
     .select('id, po_number, status, revision, supplier_id, expected_at')
     .eq('id', amendment.po_id).maybeSingle();
 
-  /* Whether the caller raised it — see the twin note on GET /so-amendments/:id.
-     Same identity rule PATCH /:id/withdraw enforces. */
   const callerStaffId = await resolveCallerStaffId(sb, c.get('houzsUser')?.id);
   const viewerIsRequester = callerStaffId != null && amendment.requested_by != null
     && callerStaffId === amendment.requested_by;
@@ -189,13 +127,6 @@ poAmendments.get('/:id', async (c) => {
   return c.json({ amendment, lines, purchaseOrder: poRow ?? null, viewerIsRequester });
 });
 
-/* ── POST / — raise a PO amendment ─────────────────────────────────────────
-   Guards, in order:
-     1. body has a poId + at least one change (line or header) → else 400
-     2. PO exists (company-scoped)                             → else 404
-     3. PO is not cancelled                                    → else 409
-     4. no OPEN (REQUESTED) amendment on this PO               → else 409
-        (the partial unique index uq_po_amendment_open is the DB backstop) */
 poAmendments.post('/', async (c) => {
   const sb = c.get('supabase'); const user = c.get('user');
 
@@ -256,8 +187,6 @@ poAmendments.post('/', async (c) => {
     return c.json({ error: 'po_cancelled', reason: 'This Purchase Order is cancelled — it cannot be amended.' }, 409);
   }
 
-  // Guard 4 — one OPEN (REQUESTED) amendment per PO. The partial unique index is
-  // the backstop; pre-check here for a clean 409 + the amendment_no counter.
   const { data: priorRows } = await scopeToCompany(sb.from('po_amendments')
     .select('id, status').eq('po_id', poId), c);
   const prior = (priorRows ?? []) as Array<{ id: string; status: string }>;
@@ -267,8 +196,6 @@ poAmendments.post('/', async (c) => {
 
   const amendmentNo = `${po.po_number}/A${prior.length + 1}`;
 
-  // Header before-snapshot — only the keys actually being changed, read off the
-  // PO row we already hold (mirror so_amendments.old_header_snapshot).
   const oldHeaderSnapshot: Record<string, string | null> = {};
   if (hasHeaderChanges) {
     const cur = po as unknown as Record<string, unknown>;
@@ -292,7 +219,6 @@ poAmendments.post('/', async (c) => {
     old_header_snapshot: hasHeaderChanges ? oldHeaderSnapshot : null,
   }).select('id, po_id, po_number, amendment_no, status, reason, requested_by, created_at').single();
   if (insErr) {
-    // The partial unique index raced us — a clean 409, not a 500.
     if (/uq_po_amendment_open|duplicate key/i.test(insErr.message)) {
       return c.json({ error: 'amendment_already_open', reason: 'An amendment is already open on this Purchase Order.' }, 409);
     }
@@ -310,15 +236,11 @@ poAmendments.post('/', async (c) => {
       new_variants:           (l.newVariants ?? null) as Record<string, unknown> | null,
       new_qty:                l.newQty ?? null,
       new_unit_price_sen:   l.newUnitPriceSen ?? null,
-      // `??` is nullish — a blank <input type="date"> posts "" and would reach
-      // po_amendment_lines.new_delivery_date (DATE, mig 0194:87), 500ing the
-      // insert and rolling the header amendment back at :268.
       new_delivery_date:      dateOrNull(l.newDeliveryDate),
       old_snapshot:           (l.oldSnapshot ?? null) as Record<string, unknown> | null,
     }));
     const { error: lineErr } = await sb.from('po_amendment_lines').insert(stampCompany(lineRows, c));
     if (lineErr) {
-      // Roll back the header so a half-written amendment can't wedge the one-open gate.
       await sb.from('po_amendments').delete().eq('id', amendment.id);
       return c.json({ error: 'create_failed', reason: lineErr.message }, 500);
     }
@@ -341,10 +263,6 @@ poAmendments.post('/', async (c) => {
     return c.json({ amendment: created, applyError }, 201);
   }
 
-  /* Tell the desk that has to confirm it (owner 2026-09-02) — a PO amendment
-     used to appear in the module and wait for somebody to look. Best-effort:
-     notifyPoAmendmentRaised never throws, so a notify outage cannot 500 a
-     created amendment. */
   await raisedNotice();
 
   return c.json({ amendment: created }, 201);
@@ -437,7 +355,6 @@ export async function approvePoAmendmentHandler(
       appliedWarnings = applied.warnings;
     }
   } catch (e) {
-    // Release the lease so a retry is clean.
     await sb.from('po_amendments').update({ apply_lease_token: null, apply_lease_expires_at: null })
       .eq('id', id).eq('version', applyVersion + 1).eq('apply_lease_token', applyToken);
     if (e instanceof ReceivedFloorError) {
@@ -488,9 +405,6 @@ export async function approvePoAmendmentHandler(
   if (updErr) return c.json({ error: 'update_failed', reason: updErr.message }, 500);
   if (!updated) return c.json({ error: 'amendment_version_conflict' }, 409);
 
-  /* Sourced confirms audit here (applyPoAmendment writes its own audit on the
-     manual path; reviseBoundPo audits on the SO trail, so the PO's own history
-     needs this row to show the second signature). */
   if (amendment.source_so_amendment_id) {
     await recordEntityAudit(sb, {
       entityType: 'PURCHASE_ORDER',
@@ -508,12 +422,6 @@ export async function approvePoAmendmentHandler(
     });
   }
 
-  /* ERP -> AutoCount edit. The PO mirror of the SO amendment leg: both apply
-     engines (applyPoAmendment on the manual path, reviseBoundPo on the SO-sourced
-     one) rewrite the PO's header and lines in place, and neither told AutoCount.
-     Queued after the amendment's own optimistic-lock flip won, so one edit per
-     applied amendment. `enqueueEdit` swallows its own failures by design — an
-     approval that has already committed must not fail on a write-back. */
   await enqueueEdit(sb, {
     companyId: activeCompanyId(c),
     docType: 'PO',
@@ -522,9 +430,6 @@ export async function approvePoAmendmentHandler(
     createdBy: c.get('houzsUser')?.id ?? null,
   });
 
-  /* Notice AFTER COMMIT — the requester learns their PO revision went through
-     (owner 2026-09-02). The staff -> user lookup runs here, inside the
-     transaction, because `sb` does not outlive the deferred callback. */
   {
     const requesterUserId = await resolveUserIdByStaffId(sb, amendment.requested_by);
     const actorUserId = c.get('houzsUser')?.id ?? null;
@@ -549,12 +454,7 @@ poAmendments.patch('/:id/approve', (c) => {
   return runScmPgCommand(c, (sb) => approvePoAmendmentHandler(c, sb));
 });
 
-/* ── PATCH /:id/reject ─────────────────────────────────────────────────────
-   An approver refusing the request. NO document changes — the PO is untouched,
-   the amendment simply closes REJECTED (freeing uq_po_amendment_open). The reason
-   is REQUIRED and persisted so the requester can see WHY (mirror so-amendments). */
 poAmendments.patch('/:id/reject', async (c) => {
-  // WRITE: the company must RESOLVE (companyScope.ts strict rule).
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
   const sb = c.get('supabase'); const id = c.req.param('id'); const user = c.get('user');
@@ -590,9 +490,6 @@ poAmendments.patch('/:id/reject', async (c) => {
     rejected_at:      new Date().toISOString(),
     updated_at:       new Date().toISOString(),
   }).eq('id', id)
-    /* loadAmendmentForWrite scoped the LOAD; the predicate is repeated on the
-       WRITE because nothing re-checks between two PostgREST round trips - the
-       SCM client is service-role, so RLS never sees this statement. */
     .eq('company_id', co.companyId)
     .eq('status', amendment.status)
     .eq('version', Number(amendment.version ?? 1))
@@ -616,17 +513,6 @@ poAmendments.patch('/:id/reject', async (c) => {
     note: `PO amendment rejected: ${reason}`,
   });
 
-  /* ── Auto-release to STOCK on a rejected FOLLOW-UP ─────────────────────────
-     A follow-up (source_so_amendment_id set) exists because the SO was revised;
-     rejecting it means the supplier will NOT follow the revision, so the goods
-     will arrive as ORIGINALLY ordered — for the revised SO line they are simply
-     no longer its goods. Owner's rule (2026-08-06): that mismatch is a fact,
-     not a decision — "SO amendment 了之后,我那张 PO 就直接废了…他就变了". So the
-     un-allocated remainder of every affected line is re-pointed to STOCK
-     automatically; MRP then re-shows the shortage on the corrected spec and a
-     fresh PO can be raised. Existing slices (someone's deliberate split) are
-     never touched, and a failure here never un-rejects the amendment — the
-     release is reported, retryable via the allocation editor. */
   const releasedToStock: Array<{ poItemId: string; itemCode: string; qty: number }> = [];
   const releaseWarnings: string[] = [];
   if (amendment.source_so_amendment_id) {
@@ -684,10 +570,6 @@ poAmendments.patch('/:id/reject', async (c) => {
     }
   }
 
-  /* The reason is required precisely so the requester knows what to change —
-     carry it to them instead of leaving it on a screen they have no reason to
-     reopen (owner 2026-09-02). Plain route, so this fires inline; it never
-     throws. */
   {
     const requesterUserId = await resolveUserIdByStaffId(sb, amendment.requested_by);
     await notifyPoAmendmentResolved(c.env, {
@@ -708,13 +590,7 @@ poAmendments.patch('/:id/reject', async (c) => {
   });
 });
 
-/* ── PATCH /:id/withdraw ───────────────────────────────────────────────────
-   The REQUESTER pulling their own request back (as distinct from an approver
-   refusing it). Lands on the same terminal REJECTED (resolution = 'WITHDRAWN'),
-   which releases uq_po_amendment_open so a corrected request can be raised.
-   REQUESTED only — the state machine enforces it. */
 poAmendments.patch('/:id/withdraw', async (c) => {
-  // WRITE: the company must RESOLVE (companyScope.ts strict rule).
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
   const sb = c.get('supabase'); const id = c.req.param('id'); const user = c.get('user');
@@ -727,9 +603,6 @@ poAmendments.patch('/:id/withdraw', async (c) => {
   if (!loaded.ok) return c.json({ error: 'not_found' }, 404);
   const { amendment } = loaded;
 
-  // Only the person who raised it, or someone who could reject it anyway. Checked
-  // against the caller's REAL scm.staff uuid — the bridge pins user.id to one
-  // shared system row, so comparing that would let ANY caller withdraw ANY one.
   const callerStaffId = await resolveCallerStaffId(sb, c.get('houzsUser')?.id);
   const isRequester = callerStaffId != null && amendment.requested_by != null && callerStaffId === amendment.requested_by;
   if (!isRequester && !hasHouzsPerm(c, 'scm.po_amendment.approve')) {
@@ -757,9 +630,6 @@ poAmendments.patch('/:id/withdraw', async (c) => {
     rejected_at:      new Date().toISOString(),
     updated_at:       new Date().toISOString(),
   }).eq('id', id)
-    /* loadAmendmentForWrite scoped the LOAD; the predicate is repeated on the
-       WRITE because nothing re-checks between two PostgREST round trips - the
-       SCM client is service-role, so RLS never sees this statement. */
     .eq('company_id', co.companyId)
     .eq('status', amendment.status)
     .eq('version', Number(amendment.version ?? 1))

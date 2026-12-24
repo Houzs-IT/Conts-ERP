@@ -1,5 +1,3 @@
-// The Self-check card's "not drafted" rows name the receipt, the document and the customer, and say why in plain words
-// with what to do (finance, 22 Dec 2026: the card named only record ids).
 import { describe, expect, test } from 'vitest';
 import { notDraftedRow } from './accounting-receipts';
 

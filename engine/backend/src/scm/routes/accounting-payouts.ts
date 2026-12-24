@@ -1,18 +1,3 @@
-// ----------------------------------------------------------------------------
-// /accounting/settlement/payouts — the acquirer's own payment advice.
-//
-// Owner, 2026-08-20: for pbb 就是几份 excel 对一份 pdf. Public Bank sends a
-// transaction file per settlement date and, when it pays, ONE IBG advice
-// covering several of them. That advice is the answer to "which reports does
-// this bank credit pay", written down by the party paying — so it is uploaded,
-// checked against the reports already here, and kept for the bank side to read
-// instead of guessing.
-//
-// Handlers here, registered one path each in accounting.ts, for the same reason
-// as the other two files in this module: the route-capability audit follows
-// `app.route` only, and a sub-router would take these out of the matrix.
-// ----------------------------------------------------------------------------
-
 /* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client, untyped throughout the acc layer (as in Houzs, where this code comes from) */
 import type { Context } from 'hono';
 import type { Env, Variables } from '../env';
@@ -37,7 +22,6 @@ async function sha256Hex(text: string): Promise<string> {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-/** Base64 (what the page sends a PDF as) -> bytes. */
 function fromBase64(b64: string): Uint8Array {
   const clean = b64.includes(',') ? b64.slice(b64.indexOf(',') + 1) : b64;
   const bin = atob(clean.replace(/\s/g, ''));
@@ -46,7 +30,6 @@ function fromBase64(b64: string): Uint8Array {
   return out;
 }
 
-/** Every merchant report of one acquirer, as the comparison needs it. */
 async function reportsFor(sb: any, companyId: number, acquirerCode: string): Promise<
   { ok: true; reports: ReportForPayout[] } | { ok: false; reason: string }
 > {
@@ -78,8 +61,6 @@ async function reportsFor(sb: any, companyId: number, acquirerCode: string): Pro
   };
 }
 
-/* ── POST /settlement/payouts — upload one advice ─────────────────────────── */
-
 export const payoutUpload = guard(async (c) => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
@@ -92,8 +73,6 @@ export const payoutUpload = guard(async (c) => {
   if (!acquirerCode) return c.json({ error: 'no_acquirer', message: 'Choose which acquirer sent this advice.' }, 400);
   if (!contentBase64.trim()) return c.json({ error: 'empty_file', message: 'The file is empty.' }, 400);
 
-  /* Only Public Bank sends one of these so far. Refused by name rather than
-     read as an empty advice, which is the §2.14 rule for every reader here. */
   if (acquirerCode !== 'PBB') {
     return c.json({
       error: 'no_advice_reader',
@@ -157,7 +136,6 @@ export const payoutUpload = guard(async (c) => {
   return c.json({ ok: true, payoutId, advice, status });
 });
 
-/* The charge choices alone (brought over from Houzs with its bank reconciliation, 14 Dec 2026). */
 async function chargeChoices(sb: any, companyId: number): Promise<
   | { ok: true; chargeAccounts: Array<{ accountCode: string; accountName: string }>; feeAccountByAcquirer: Record<string, string | null> }
   | { ok: false; reason: string }
@@ -172,8 +150,6 @@ async function chargeChoices(sb: any, companyId: number): Promise<
   return { ok: true, chargeAccounts: accounts.accounts, feeAccountByAcquirer };
 }
 
-/* ── GET /settlement/charge-accounts — the choices alone, for a charge kept
-   off a bank credit (owner 2026-09-30: GHL sends no advice) ─────────────── */
 export const chargeAccountsHandler = guard(async (c) => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
@@ -181,8 +157,6 @@ export const chargeAccountsHandler = guard(async (c) => {
   if (!choices.ok) return c.json({ error: 'load_failed', reason: choices.reason }, 500);
   return c.json({ chargeAccounts: choices.chargeAccounts, feeAccountByAcquirer: choices.feeAccountByAcquirer });
 });
-
-/* ── GET /settlement/payouts — the list, each re-checked live ─────────────── */
 
 export const payoutList = guard(async (c) => {
   const co = requireActiveCompanyId(c);
@@ -205,8 +179,6 @@ export const payoutList = guard(async (c) => {
     const at = daysByPayout.get(id) ?? [];
     at.push({
       settledOn: String(d.settled_on).slice(0, 10), netSen: Number(d.net_sen ?? 0),
-      /* A charge the bank deducted from that day (docs/bugs/0787), so the
-         status can count it as paid and the screen can show where it went. */
       chargeSen: Number(d.charge_sen ?? 0),
       chargeAccountCode: d.charge_account_code == null ? null : String(d.charge_account_code),
       chargeNote: d.charge_note == null ? null : String(d.charge_note),
@@ -214,9 +186,6 @@ export const payoutList = guard(async (c) => {
     });
     daysByPayout.set(id, at);
   }
-  /* The accounts a charge may be booked to — active expense leaves of this
-     company, the same list the Setup page offers for the merchant fee — and
-     each acquirer's fee account, which the dialog defaults to. */
   const chargeAccounts = await expenseLeafAccounts(sb, co.companyId);
   if (!chargeAccounts.ok) return c.json({ error: 'load_failed', reason: chargeAccounts.reason }, 500);
   const { data: acqRaw, error: acqErr } = await sb.from('acc_acquirers')
@@ -229,10 +198,6 @@ export const payoutList = guard(async (c) => {
   for (const p of payouts) {
     const reports = await reportsFor(sb, co.companyId, String(p.acquirer_code));
     if (!reports.ok) return c.json({ error: 'load_failed', reason: reports.reason }, 500);
-    /* RE-CHECKED, not read back from the day rows: a report uploaded since the
-       advice was must count, and one whose lines were decided since must stop
-       blocking it. The stored rows say what the ADVICE said; whether that is
-       satisfied is a question about today. */
     const status = statusOfPayout(
       { netSen: Number(p.net_sen ?? 0), batches: daysByPayout.get(Number(p.id)) ?? [] },
       reports.reports,
@@ -242,13 +207,6 @@ export const payoutList = guard(async (c) => {
   return c.json({ payouts: out, chargeAccounts: chargeAccounts.accounts, feeAccountByAcquirer });
 });
 
-/* ── POST /settlement/payouts/:id/days/:settledOn/charge — the bank deducted a
-   charge from this day's payout (docs/bugs/0787). Owner 2026-09-10: 「银行的卡机
-   application fees … 可以让我点了后选这笔进什么户口吗」. The amount defaults to
-   the whole difference; the account is Finance's choice, checked the way the
-   merchant fee account is; the note is required because the corrections
-   report prints it. Everything that can go wrong is a named refusal from
-   acc/payout-charge, answered in a sentence. */
 const dayParams = (c: Ctx): { payoutId: number; settledOn: string } | null => {
   const payoutId = Number(c.req.param('id'));
   const settledOn = String(c.req.param('settledOn') ?? '').trim();

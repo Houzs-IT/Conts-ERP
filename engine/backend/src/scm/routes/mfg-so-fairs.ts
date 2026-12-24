@@ -1,29 +1,3 @@
-// ----------------------------------------------------------------------------
-// mfg-so-fairs — the SO fair picker's three endpoints.
-//
-// Mounted at /mfg-sales-orders BEFORE the main router so `/fair-options` is not
-// swallowed by its `/:docNo`. It lives in its own file rather than in
-// mfg-sales-orders.ts because that file is already OVER its recorded file-size
-// ceiling, so anything that grows it is charged by the ratchet. Moving
-// `/active-venue` here is what paid for the new endpoints.
-//
-// WHAT THIS IS FOR (owner, 2026-09-13). Until now a sales order recorded its
-// exhibition as free text and nothing else, so none of Houzs Century's 2,946
-// orders could say which FAIR it was written at. The picker replaces that field
-// with a list of real events — one row per place + organizer — and the server
-// re-derives the brand booth from the order's own lines. There is no free-text
-// venue anywhere in the flow: *"dont let them write in manual, third option just
-// pick others"*, and Others is a second PICK from the company's venue master.
-//
-//   GET  /fair-options          the dropdown, for one order date
-//   GET  /fair-pending          orders whose fair link still needs a person
-//   POST /:docNo/fair           a person settles one of them
-//   GET  /active-venue          the rep's bound venue (moved here, unchanged)
-//
-// The RULE is in scm/lib/fair-options.ts (pure, tested); the SQL is in
-// scm/lib/fair-binding.ts. This file only wires them to HTTP.
-// ----------------------------------------------------------------------------
-
 import { Hono } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import { activeCompanySql, scopeToCompany, activeCompanyId } from '../lib/companyScope';
@@ -35,11 +9,6 @@ import {
   type FairDb,
 } from '../lib/fair-binding';
 import { buildFairOptions, isPickableFair } from '../lib/fair-options';
-/* GET /active-venue moved here from mfg-sales-orders.ts on 2026-09-13. It is the
-   same concern as the picker — which exhibition is this rep at — and that file
-   is over its size ceiling, so the endpoint could not stay beside its new
-   siblings AND leave room for them. Behaviour is unchanged; the mount order in
-   scm/index.ts keeps it ahead of `/:docNo` exactly as before. */
 import {
   resolveVenueBinding,
   loadVenueBindingInputs,
@@ -52,32 +21,15 @@ export const mfgSoFairs = new Hono<{ Bindings: Env; Variables: Variables }>();
 
 mfgSoFairs.use('*', supabaseAuth);
 
-/** The order's own date when the form supplies one — a backdated slip must offer
- *  the fair that was running the day it was written — else today in MYT, never
- *  the UTC date, which is yesterday until 08:00 local. */
 function orderDate(raw: string | undefined): string {
   return typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}/.test(raw) ? raw.slice(0, 10) : todayMyt();
 }
 
-/**
- * GET /mfg-sales-orders/fair-options?date=YYYY-MM-DD
- *
- * `running` is where the rep almost certainly is; the client pre-selects the
- * first one. `month` is the rest of the same calendar month. `venues` is the
- * Others list.
- *
- * Answers 200 with empty lists on any failure rather than an error status. A
- * broken picker must degrade to "nothing to offer" — which the operator can
- * still get past via Others — and never to a screen that cannot take an order.
- */
 mfgSoFairs.get('/fair-options', async (c) => {
   const soDate = orderDate(c.req.query('date'));
   const empty = { date: soDate, running: [], earlier: [], venues: [] };
   try {
     const db = c.env.DB as unknown as FairDb;
-    /* Company scope is the ENTIRE tenant boundary on both reads: the fair list
-       names other companies' venues and organizers, and the venue master is the
-       same list the 2026-08-20 sweep found leaking across companies. */
     const [fairs, venues] = await Promise.all([
       loadFairsInWindow(db, activeCompanySql(c, 'p.company_id'), soDate),
       loadVenueMaster(db, activeCompanySql(c)),
@@ -89,30 +41,11 @@ mfgSoFairs.get('/fair-options', async (c) => {
   }
 });
 
-/* What the pending screen shows. Every value here is already on the order — this
-   endpoint joins nothing and computes nothing, so it cannot disagree with the
-   list view about an order's state. */
 const PENDING_COLUMNS =
   'doc_no, so_date, venue, branding, project_id, fair_match, status, local_total_sen, salesperson_id';
 
 const NEEDS_A_PERSON = ['PENDING', 'AMBIGUOUS', 'UNMATCHED'];
 
-/**
- * GET /mfg-sales-orders/fair-pending?limit=200
- *
- * The orders the reconcile job could not settle on its own. Three different
- * reasons live here and the screen must keep them apart — see the `fair_match`
- * column comment (mig 20260913T1900):
- *
- *   PENDING    the fair is not in PMS yet. Usually resolves itself when it is.
- *   AMBIGUOUS  two booths fit. Only a person knows which.
- *   UNMATCHED  the order's brand has no booth at that event. Usually a missing
- *              brand on the SKU rather than a wrong venue.
- *
- * NULL `fair_match` is deliberately NOT in this list: those are the 2,946 orders
- * that predate the picker, and dumping them here would bury the handful that
- * actually need attention under three years of history.
- */
 mfgSoFairs.get('/fair-pending', async (c) => {
   const sb = c.get('supabase');
   const limitRaw = Number(c.req.query('limit'));
@@ -195,21 +128,6 @@ mfgSoFairs.post('/:docNo/fair', async (c) => {
       status: (row.status as string | null) ?? null,
     };
     if (!isPickableFair(fair)) return c.json({ error: 'fair_cancelled_or_incomplete' }, 409);
-    /* THE "WAS IT RUNNING THAT DAY" REFUSAL IS GONE (owner 2026-09-19).
-       It used to answer 409 `fair_not_running_on_so_date` here. The intent was
-       right — an order attributed to a fair that was not on is invisible once
-       written — but the rule was enforced against the wrong date. `so_date` is
-       the day the order was KEYED, and the New Sales Order form has no date
-       field at all, so it is always the day of keying. The owner writes orders
-       up after the fact — *"我可能是下个星期，才开给上个星期 event 的 sales
-       order"* — which made this screen refuse every one of them. A person
-       settling a fair link BY HAND, on a screen that exists for nothing else,
-       was told no because a date the form never let them set disagreed.
-       The period is now part of the pick rather than a veto over it: the row
-       names its event, and an order dated outside that event's run is still
-       recorded against it. Such an order stays visible — `so_date` against the
-       project's own start/end says so at any time, with no flag to keep in
-       step — so a report can find them without this route having to guess. */
   }
 
   const { error: updErr } = await scopeToCompany(
@@ -226,35 +144,10 @@ mfgSoFairs.post('/:docNo/fair', async (c) => {
 
   return c.json({ ok: true, docNo, projectId, companyId: activeCompanyId(c) ?? null });
 });
-// Houzs — resolve the venue the logged-in salesperson is BOUND to on a given
-// date, so the New-SO / OCR form (desktop AND mobile) can pre-select it in the
-// Venue dropdown. MUST be registered BEFORE "/:docNo" (single-segment static
-// path, else Hono treats "active-venue" as a docNo).
-//
-// The rule itself lives in lib/venue-binding.ts and is shared with the SO create
-// path — this endpoint only fetches, calls it, and maps the venue NAME onto the
-// project_venues master id the dropdown compares against. The route name is
-// kept as "active-venue" (rather than renamed to match the resolver) because the
-// desktop form, the mobile form and the vendored SCM client all call this exact
-// path; the concept it returns is now "the rep's bound venue", of which the
-// active exhibition is one of two sources.
-//
-// ZERO PMS DATA IS THE NORMAL CASE: showroom parking is the primary binding, and
-// a rep on no projects at all must still get their showroom's venue back here.
-// Nothing on this path warns, errors or degrades because no project has a team.
-//
-// venueId is null when the resolved venue text isn't in the project_venues
-// master — a KNOWN and tolerated gap (projects reference ~60 distinct venues,
-// the master holds ~38). The form stamps the text anyway and hints that it is
-// unmastered; it does NOT reject the order. Rejecting unmastered venues would
-// block real sales to enforce a list nobody has finished filling in.
 mfgSoFairs.get('/active-venue', async (c) => {
   const hu = c.get('houzsUser');
   const uid = hu?.id != null ? Number(hu.id) : NaN;
   const dateRaw = c.req.query('date');
-  /* The ORDER's date when the form supplies one (a backdated slip must resolve
-     against the fair that was running the day it was written), else today in
-     MYT — never the UTC date, which is yesterday until 08:00 local. */
   const soDate =
     typeof dateRaw === 'string' && /^\d{4}-\d{2}-\d{2}/.test(dateRaw)
       ? dateRaw.slice(0, 10)
@@ -273,10 +166,6 @@ mfgSoFairs.get('/active-venue', async (c) => {
     const binding = resolveVenueBinding({ soDate, pmsCandidates, showroom });
     if (!binding.venueName) return c.json(EMPTY);
 
-    /* Map the resolved venue TEXT onto the project_venues master id, so the
-       dropdown can SELECT the row rather than only display the text. Lives here
-       and not in the resolver because it is a presentation concern — the venue
-       that gets stamped is the text either way. */
     let venueId: string | null = null;
     try {
       /* Company-scoped (mig 0093): venue NAMES are not unique across the two
@@ -290,7 +179,7 @@ mfgSoFairs.get('/active-venue', async (c) => {
         .first<{ id?: number | null }>();
       venueId = row?.id != null ? String(row.id) : null;
     } catch {
-      venueId = null; // unmastered venue — the text still stands
+      venueId = null;
     }
     return c.json({
       venueId,

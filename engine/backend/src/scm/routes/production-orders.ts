@@ -1,9 +1,3 @@
-/* Production orders: /api/scm/production-orders (owner, 4 Nov 2026: "copy the purchase order exactly into production
-   order"). The Purchase Order routes cloned onto their own tables (migration 0208), same request and response shapes, so
-   the cloned screens work unchanged. What the PO's handlers did to OTHER documents is left out on purpose, because a
-   production order shares no state with them: no SO quota (po_qty_picked), no allocations, no AutoCount, no GRN lock, no
-   amendments, no email to a supplier. An order made from a PO to INHOUSE is created by the trigger in that migration. */
-
 import { runScmPgCommand } from '../lib/pg-supabase-transaction';
 import { Hono, type Context } from 'hono';
 import type { Env, Variables } from '../env';
@@ -67,7 +61,6 @@ const RAW_CATEGORY = 'RAW';
 
 export type MaterialPick = { materialId: string; orderId: string; qty: number; supplierId: string; warehouseId: string; projectId: number | null };
 
-/* Combined: one PO per supplier and warehouse. Per SO: one per production order as well. */
 export function groupMaterialPicks<T extends MaterialPick>(picks: readonly T[], perOrder: boolean): T[][] {
   const by = new Map<string, T[]>();
   for (const p of picks) {
@@ -77,7 +70,6 @@ export function groupMaterialPicks<T extends MaterialPick>(picks: readonly T[], 
   return [...by.values()];
 }
 
-/** The first Built-in SKU among `codes`, or null. */
 async function builtInAmong(sb: Variables['supabase'], companyId: number, codes: readonly string[]): Promise<string | null> {
   const { data, error } = await scopeToCompanyId(sb.from('mfg_products').select('code, category, category_group').in('code', [...new Set(codes)]), companyId);
   if (error) throw new Error(`built_in_read_failed: ${error.message}`);
@@ -86,7 +78,6 @@ async function builtInAmong(sb: Variables['supabase'], companyId: number, codes:
 export const builtInRefusal = (code: string) => ({ error: 'built_in_no_production', message: `${code} is Built-in: it goes on a PO from MRP, not a production order.` });
 
 const toProduction = (select: string): string => select.replace('items:purchase_order_items', 'items:production_order_items');
-// project_id comes with PO_HEADER_COLS, which every read below puts in front of these.
 const PRODUCTION_COLS = 'production_time_days, production_time_hours, plan_start, actual_start_at, source_po_id';
 const PRODUCTION_LIST_SELECT = `${toProduction(PO_LIST_SELECT)}, ${PRODUCTION_COLS}`;
 export const productionListSelect = (f: Parameters<typeof poListSelect>[0]): string => `${toProduction(poListSelect(f))}, ${PRODUCTION_COLS}`;
@@ -99,8 +90,6 @@ const PO_AUDIT_FIELDS: Array<[string, string]> = [
   ['supplierDeliveryDate4', 'supplier_delivery_date_4'],
 ];
 
-/* The BEFORE half of the header PATCH's from->to pairs, plus the identity
-   columns every audit row on this entity needs. */
 const PO_AUDIT_SELECT =
   `id, po_number, status, company_id, ${PO_AUDIT_FIELDS.map(([, snake]) => snake).join(', ')}`;
 
@@ -110,7 +99,6 @@ const ITEM_COLS = 'line_no, id, production_order_id, binding_id, material_kind, 
   'custom_specials, line_suffix, special_order_price_sen, variants, delivery_date, warehouse_id, supplier_delivery_date_2, supplier_delivery_date_3, supplier_delivery_date_4, ' +
   'so_item_id, photo_urls, room, category_group, sub_category';
 
-/** His estimate in days: blank is no estimate. */
 const productionTime = (v: unknown): number | null => {
   if (v === undefined || v === null || v === '') return null;
   const n = Number(v);
@@ -150,10 +138,6 @@ async function recomputePoTotals(sb: any, poId: string) {
   }
 }
 
-/* Keep header expected_at in sync with the lines: earliest non-null line
-   delivery_date, else null. Mirrors the PO-create rule so a per-line Delivery
-   Date edit shows on the PO list + PDF (both read the header expected_at).
-   Best-effort: never fail the line write on this. (Commander 2026-06-18 #2/#3) */
 export async function recomputePoExpectedAt(sb: any, poId: string) {
   try {
     const { data: lines } = await sb.from('production_order_items')
@@ -175,8 +159,6 @@ export async function recomputePoExpectedAt(sb: any, poId: string) {
 
 type MaterialCols = { id: string; production_order_id: string; item_code: string; qty_needed: number | string; qty_issued: number; qty_issued_short: number };
 
-/* One read for every material's verdict, the list's and the order page's, so the two cannot disagree. A failed plan read
-   leaves the plan out rather than failing the page: what the material itself has still counts. */
 async function materialVerdicts(c: any, sb: any, materials: MaterialCols[], companyId: number | null) {
   if (materials.length === 0) return new Map<string, ReturnType<typeof materialVerdict>>();
   const { data: linked, error } = await sb.from('purchase_order_items')
@@ -198,8 +180,6 @@ async function materialVerdicts(c: any, sb: any, materials: MaterialCols[], comp
   return new Map(materials.map((m) => [m.id, materialVerdict(m, own.get(m.id) ?? [], lines.get(m.id))]));
 }
 
-/* The Stock Status of each order on a list (owner, 6 Nov 2026): READY when every raw material is here, else NOT READY. An
-   order with no materials has nothing to wait for and stays blank. */
 async function attachMaterialReadiness(c: any, sb: any, rows: Array<Record<string, unknown>>, companyId: number | null): Promise<void> {
   const open = rows.filter((r) => r.status === 'SUBMITTED' || r.status === 'DRAFT' || r.status === 'RECEIVED');
   if (open.length === 0) return;
@@ -214,7 +194,6 @@ async function attachMaterialReadiness(c: any, sb: any, rows: Array<Record<strin
   }
 }
 
-/* Sundays and public holidays are not schedule days. A failed read leaves Sundays only rather than failing the page. */
 type HolidayRow = { holiday_date: string; state: string | null };
 async function loadHolidays(sb: any): Promise<HolidayRow[]> {
   const { data, error } = await sb.from('production_holidays').select('holiday_date, state');
@@ -222,7 +201,6 @@ async function loadHolidays(sb: any): Promise<HolidayRow[]> {
   return (data ?? []) as HolidayRow[];
 }
 
-/** Status, Progress and Assigned To for the page of rows the list is about to send. */
 async function attachProgress(sb: any, rows: Array<Record<string, unknown>>, stateOf: (r: Record<string, unknown>) => string | null): Promise<void> {
   if (rows.length === 0) return;
   const holidays = await loadHolidays(sb);
@@ -232,7 +210,6 @@ async function attachProgress(sb: any, rows: Array<Record<string, unknown>>, sta
     actualMinutesByOrder(sb, rows.map((r) => String(r.id))),
   ]);
   for (const r of rows) {
-    /* Worker hours so far (production-hours.ts); the budget is the row's own production_time_hours. */
     r.actual_minutes = actual.get(String(r.id)) ?? 0;
     r.progress = progressOf(r as never, today, holidaySet(holidays, stateOf(r)));
     r.assigned_to = ((people ?? []) as Array<{ production_order_id: string; name: string }>).filter((p) => p.production_order_id === r.id).map((p) => p.name);
@@ -258,11 +235,6 @@ productionOrders.get('/', async (c) => {
   const supplierId = c.req.query('supplierId');
   const supabase = c.get('supabase');
 
-  /* Opt-in server-side pagination + search + sort + status-counts (mirrors the
-     SO list in mfg-sales-orders.ts). The PRESENCE of `page` switches paging on;
-     when it is absent/empty the query below is BYTE-IDENTICAL to the historical
-     behavior (order po_date desc, created_at desc, limit 500, status + supplierId
-     params, company scope, `{ purchaseOrders }` shape). */
   const pageRaw = c.req.query('page');
   const paginate = pageRaw !== undefined && pageRaw !== '';
 
@@ -272,26 +244,22 @@ productionOrders.get('/', async (c) => {
   let page = 0;
   let pageSize = 50;
   let statusCounts: Record<string, number> | undefined;
-  let countError: string | null = null; // held, not returned here, so the LIST read's own error still wins the report
+  let countError: string | null = null;
 
   if (!paginate) {
-    /* --- LEGACY PATH (unchanged) --- */
     let q = supabase
       .from('production_orders')
       .select(PRODUCTION_LIST_SELECT)
       .order('po_date', { ascending: false })
       .order('created_at', { ascending: false })
-      // Bound the result so PostgREST's default 1000-row cap can't silently
-      // truncate the PO list — match the SO/DO/SI list convention.
       .limit(500);
     if (status && VALID_STATUSES.has(status)) q = q.eq('status', status);
     if (supplierId) q = q.eq('supplier_id', supplierId);
-    q = scopeToCompany(q, c); // multi-company: isolate to the active company
+    q = scopeToCompany(q, c);
     const res = await q;
     data = res.data;
     error = res.error;
   } else {
-    /* --- PAGINATED PATH (opt-in via `page`) --- */
     page = Math.max(0, Math.trunc(Number(pageRaw)) || 0);
     const psRaw = Number(c.req.query('pageSize'));
     pageSize = Number.isFinite(psRaw) && psRaw > 0 ? Math.min(100, Math.max(1, Math.trunc(psRaw))) : 50;
@@ -304,18 +272,12 @@ productionOrders.get('/', async (c) => {
       VALID_STATUSES,
     ).range(page * pageSize, page * pageSize + pageSize - 1);
 
-    /* Status counts mirror the FE filter-pill buckets (draft / outstanding /
-       open / partial / received / cancelled) over the SAME company + supplier
-       filters but WITHOUT status / search / pagination. `outstanding` overlaps
-       open + partial by design — see PO_STATUS_BUCKETS. */
     const countBase = () => {
       let cq = supabase.from('production_orders').select('*', { count: 'exact', head: true });
       if (supplierId) cq = cq.eq('supplier_id', supplierId);
       cq = scopeToCompany(cq, c);
       return cq;
     };
-    /* PERF: the seven head-only counts read nothing the page query produces, so
-       they are issued alongside it rather than after it. Semantics unchanged. */
     const countsProm = eager(Promise.all([
       countBase(),
       countBase().in('status', PO_STATUS_BUCKETS.draft),
@@ -332,14 +294,12 @@ productionOrders.get('/', async (c) => {
     error = res.error;
     total = res.count ?? (res.data?.length ?? 0);
     const [allC, draftC, outstandingC, openC, partialC, receivedC, cancelledC, onHoldC, pendingC, inProgressC, overdueC, completedC] = (await countsProm)();
-    // A count that could not be READ is reported, never served as 0; an empty bucket still answers 0 (lib/status-counts.ts).
     const counted = readStatusCounts({ all: allC, draft: draftC, outstanding: outstandingC, open: openC, partial: partialC, received: receivedC, cancelled: cancelledC, on_hold: onHoldC, pending: pendingC!, in_progress: inProgressC!, overdue: overdueC!, completed: completedC! });
     if (counted.ok) statusCounts = counted.counts; else countError = counted.reason;
   }
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   if (countError) return c.json({ error: 'status_counts_failed', reason: countError }, 500);
 
-  /* Nothing is received against a production order: no downstream lock, no GRN column. */
   const stamped = { rows: ((data ?? []) as Array<{ id: string } & Record<string, unknown>>).map((r) => ({ ...r, has_children: false, transfer_to_grns: [] })) };
   if (paginate) {
     const projectStates = new Map<number, string | null>();
@@ -351,12 +311,6 @@ productionOrders.get('/', async (c) => {
       for (const x of list) projectStates.set(Number(x.id), x.state);
       for (const r of stamped.rows) (r as Record<string, unknown>).project_label = labels.get(Number((r as { project_id?: number | null }).project_id)) ?? null;
     }
-    /* The page's lines, for the grid's line columns (Item Code, Qty, Delivery
-       Date, ...) — the same read the export uses (lib/po-line-export.ts), so the
-       screen and the file agree cell for cell. The legacy unpaged path does not
-       carry them: its callers never render a line column. */
-    /* Each order's customer, from its lines' sales orders, for the list's "project - customer" heading (owner,
-       24 Nov 2026). A label: a failed read leaves it blank rather than failing the list. */
     type SoHead = { debtor_name: string | null };
     type SoLine = { so: SoHead | SoHead[] | null };
     type OrderSo = { production_order_id: string; so: SoLine | SoLine[] | null };
@@ -379,7 +333,6 @@ productionOrders.get('/', async (c) => {
     return c.json({ purchaseOrders: withLines.rows, total, page, pageSize, statusCounts });
   }
   const purchaseOrders = stamped.rows as Array<{ id: string } & Record<string, unknown>>;
-  /* The phone's list: no project state on this path, so a state-only holiday is not counted here. */
   await attachProgress(supabase, purchaseOrders, () => null);
   const projectRows = [...new Set(purchaseOrders.map((r) => Number(r.project_id)).filter(Boolean))];
   if (projectRows.length > 0) {
@@ -393,8 +346,6 @@ productionOrders.get('/', async (c) => {
 
 
 
-/* The sales order a production order belongs to, for the customer and site on its page: its lines' SO, else its
-   project's live one. The SO is read, never written. */
 const LINKED_SO_COLS = 'doc_no, status, debtor_name, phone, email, customer_type, agent, salesperson_id, ref, customer_so_no, '
   + 'address1, address2, city, postcode, customer_state, customer_country, sales_location, building_type, venue, processing_date, '
   + 'customer_delivery_date, branding, payment_method, project_id, so_kind';
@@ -429,7 +380,6 @@ productionOrders.get('/facets', async (c) => {
   return c.json(out);
 });
 
-/* The production orders behind a PO or a sales order, for those pages' links. */
 productionOrders.get('/links', async (c) => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
@@ -456,7 +406,6 @@ productionOrders.get('/links', async (c) => {
   return c.json({ productionOrders: [...seen.values()] });
 });
 
-/* The raw material SKUs a material can be: the catalog's Raw material category. */
 const RAW_SKU_DEFAULT_LIMIT = 50;
 const RAW_SKU_MAX_LIMIT = 100;
 const RAW_SKU_MAX_TERM_LENGTH = 100;
@@ -467,7 +416,6 @@ const clampedInt = (raw: string | undefined, fallback: number, max: number): num
   return Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, max) : fallback;
 };
 
-/* Item codes whose supplier binding matches the term: the supplier SKU, or a supplier whose code or name matches. */
 async function boundCodesMatching(sb: Variables['supabase'], companyId: number, term: string): Promise<{ codes: string[]; error: string | null }> {
   const { data: matchedSuppliers, error: supplierError } = await scopeToCompanyId(sb.from('suppliers').select('id').or(`code.ilike.%${term}%,name.ilike.%${term}%`), companyId).limit(RAW_SKU_MAX_BINDING_MATCHES);
   if (supplierError) return { codes: [], error: supplierError.message };
@@ -509,7 +457,6 @@ export async function rawSkusHandler(c: Context<{ Bindings: Env; Variables: Vari
     scopeToCompanyId(sb.from('suppliers').select('id, code, name').in('id', batch), co.companyId).order('id').range(from, to));
   if (supErr) return c.json({ error: 'load_failed', reason: supErr.message }, 500);
   const supById = new Map(sups.map((s) => [s.id, s]));
-  /* Bindings arrive main supplier first, so each list keeps the main one at the front. */
   const suppliersOf = new Map<string, Array<{ code: string; name: string | null; sku: string | null }>>();
   for (const b of binds) {
     const s = supById.get(b.supplier_id);
@@ -528,8 +475,6 @@ const positiveQty = (v: unknown): number | null => {
   return Number.isFinite(n) && n > 0 && n < 1e8 ? Math.round(n * 1000) / 1000 : null;
 };
 
-/* ── SKU Composition (owner, 5 Nov 2026) ──
-   Which raw materials one unit of a SKU uses. Read on its own screen; nothing fills a production order from it yet. */
 type ProductName = { code: string; name: string | null; uom: string | null };
 
 productionOrders.get('/sku-composition/skus', async (c) => {
@@ -606,8 +551,6 @@ productionOrders.delete('/sku-composition/:rowId', async (c) => {
   return c.json({ ok: true });
 });
 
-/* Purchase Orders > Transfer from Production Order (owner, 23 Nov 2026): every raw material of an open order still to be
-   bought. Only orders /material-pos accepts are listed (submitted, not held), so a ticked line can always be ordered. */
 productionOrders.get('/materials-to-order', async (c) => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
@@ -628,7 +571,6 @@ productionOrders.get('/materials-to-order', async (c) => {
   const { data: poLines, error: lineErr } = await chunkIn<PickerPoLine>(materials.map((m) => m.id), async (batch, from, to) => {
     const r = await sb.from('purchase_order_items').select('production_material_id, qty, po:purchase_orders!inner (status)')
       .in('production_material_id', batch).order('id').range(from, to);
-    /* A to-one embed: PostgREST answers an object, the generated type says an array. */
     return { data: r.data as unknown as PickerPoLine[] | null, error: r.error };
   });
   if (lineErr) return c.json({ error: 'load_failed', reason: lineErr.message }, 500);
@@ -638,7 +580,6 @@ productionOrders.get('/materials-to-order', async (c) => {
     codes, companyId: co.companyId, select: 'item_code, supplier_id',
   });
   if (bindErr) return c.json({ error: 'load_failed', reason: bindErr.message }, 500);
-  /* Bindings arrive main supplier first: the first per code is the one /material-pos orders from. */
   const supplierIdOf = new Map<string, string>();
   for (const b of binds) if (!supplierIdOf.has(b.item_code)) supplierIdOf.set(b.item_code, b.supplier_id);
   const { data: sups, error: supErr } = await chunkIn<PickerSupplier>([...new Set(supplierIdOf.values())], (batch, from, to) =>
@@ -669,7 +610,6 @@ productionOrders.get('/materials-to-order', async (c) => {
     if (!list.includes(doc)) list.push(doc);
     soDocsOf.set(i.production_order_id, list);
   }
-  /* Where /material-pos would deliver it, so the New PO form opens on that Purchase Location. */
   const { data: wh } = await scopeToCompanyId(sb.from('warehouses').select('id, code, is_default').eq('is_active', true), co.companyId).order('code');
   const warehouses = (wh ?? []) as Array<{ id: string; code: string; is_default: boolean | null }>;
   const codeOfWh = new Map(warehouses.map((w) => [w.id, w.code]));
@@ -680,10 +620,6 @@ productionOrders.get('/materials-to-order', async (c) => {
   return c.json({ rows: materialsToOrder({ materials, orders, poLines, mainSupplierOf, projectOf, soDocsOf, warehouseOf }) });
 });
 
-/* ── MRP shortages -> raw-material POs ──
-   MRP's Proceed PO sends raw-material picks here; SO picks keep going to /mfg-purchase-orders/from-sos. Each PO goes
-   through createMfgPurchaseOrderHandler, the create a PO typed by hand goes through, and lands as MRP's POs do:
-   confirmed, not emailed. A pick is capped at what the material still has no PO for, so a repeat press orders nothing. */
 productionOrders.post('/material-pos', async (c) => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
@@ -727,7 +663,6 @@ productionOrders.post('/material-pos', async (c) => {
     if (m.order.status !== 'SUBMITTED' || m.order.on_hold) return c.json({ error: 'validation', message: `${m.order.po_number} is not open for ordering.` }, 409);
     const warehouseId = materialPoWarehouse([m.warehouse_id, m.order.purchase_location_id], warehouses);
     if (!warehouseId) return c.json({ error: 'validation', message: 'Add a warehouse first.' }, 409);
-    /* A PO line counts whole units; a material may need 2.5 bags. */
     const qty = Math.min(Math.ceil(Number(p.qty)), Math.ceil(Number(m.qty_needed) - (onPo.get(m.id) ?? 0)));
     if (qty <= 0) continue;
     const own = binds.filter((x) => x.item_code === m.item_code);
@@ -768,8 +703,6 @@ productionOrders.post('/material-pos', async (c) => {
   return c.json({ total: created.length, created }, 201);
 });
 
-/* What changed after Start, for the notice at the top of the order (owner, 6 Nov 2026): workers keep going, so they must
-   see it. A VO counts when it touches this order's lines; a PO change arrives through migration 0236's trigger. */
 export type OrderChange = { source: string; text: string; at: string; href: string | null };
 async function changesAfterStart(sb: any, header: Record<string, unknown>, soItemIds: string[]): Promise<OrderChange[]> {
   const started = header.actual_start_at as string | null;
@@ -795,8 +728,6 @@ async function changesAfterStart(sb: any, header: Record<string, unknown>, soIte
   return out.sort((a, b) => b.at.localeCompare(a.at));
 }
 
-/* An order made from a PO takes new lines through that PO: Complete receives PO lines and the SO quota is counted there, so
-   a line only on the order would be neither. Migration 0208's trigger copies it across. */
 type AddedLine = { ok: true; item: unknown } | { ok: false; status: number; body: { error: string; message: string } };
 async function addLineThroughPo(c: any, sb: any, poId: string, line: unknown): Promise<AddedLine> {
   const out = await callHandler(c, addPoLineHandler, line, { id: poId });
@@ -807,7 +738,6 @@ async function addLineThroughPo(c: any, sb: any, poId: string, line: unknown): P
   return { ok: true, item: data };
 }
 
-/* In-house technicians, for Assign. */
 productionOrders.get('/workers', async (c) => {
   const { data, error } = await c.get('supabase').from('production_workers').select('id, name, trade').order('name');
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
@@ -840,7 +770,6 @@ productionOrders.get('/:id', async (c) => {
     sortLinesByStoredLineNo((itemsRes.data ?? []) as unknown as Array<Record<string, unknown> & { id: string; item_code: string }>),
     (r) => r.item_group as string | null | undefined,
   ));
-  /* "For SO" on the page and the PDF: the SO lines are read, never written. */
   const soItemIds = [...new Set(itemRows.map((it) => it.so_item_id as string | null).filter(Boolean))] as string[];
   const soDocByItem = new Map<string, string>();
   if (soItemIds.length > 0) {
@@ -870,8 +799,6 @@ productionOrders.get('/:id', async (c) => {
 });
 
 productionOrders.get('/:id/revisions', (c) => c.json({ revisions: [] }));
-
-/* ── Raw materials ── */
 
 const loadOrderHead = async (sb: any, companyId: number, id: string) => {
   const { data } = await scopeToCompanyId(sb.from('production_orders').select('id, status, expected_at, po_number, actual_start_at, on_hold').eq('id', id), companyId).maybeSingle();
@@ -960,8 +887,6 @@ productionOrders.delete('/:id/materials/:materialId', async (c) => {
   return c.json({ ok: true });
 });
 
-/* Each material's stock status, from the same allocation the MRP page shows, so the two cannot disagree, and where it
-   sits: where it left from once issued, else the warehouse holding the most, else where its PO is arriving. */
 export type { MaterialState } from '../lib/renovation-production';
 productionOrders.get('/:id/material-status', async (c) => {
   const co = requireActiveCompanyId(c);
@@ -994,8 +919,6 @@ productionOrders.get('/:id/material-status', async (c) => {
 });
 
 const createProductionOrder = async (c: any) => {
-  /* Every refusal before the header insert writes nothing, so it releases the form's idempotency key: the corrected
-     Save goes through instead of answering idempotency_key_reused until reload (same fix as the SO create, Houzs #5131). */
   let body: Record<string, unknown>;
   try { body = (await c.req.json()) as Record<string, unknown>; } catch { return refuseWithoutWriting(c, { error: 'invalid_json' }, 400); }
   const supplierId = body.supplierId as string | undefined;
@@ -1052,7 +975,6 @@ const createProductionOrder = async (c: any) => {
     plan_start: dateOrNull(body.planStart),
     notes: (body.notes as string | undefined) ?? null, subtotal_sen: subtotal, tax_sen: 0, total_sen: subtotal, created_by: await resolveCreatorStaffId(supabase, c.get('houzsUser')?.id, user.id), purchase_location_id: purchaseLocationId,
   };
-  /* The column's default is the database's UTC date, a day behind in Malaysia until 8am. */
   headerInsert.po_date = body.poDate || todayMyt();
   let poNumber = '';
   const { data: headerData, error: hErr } = await insertWithDocNoRetry(
@@ -1081,11 +1003,7 @@ const createProductionOrder = async (c: any) => {
 };
 productionOrders.post('/', createProductionOrder);
 
-/* Transfer from Sales Order (owner, 6 Nov 2026): it raises an in-house PO in between, through the PO's own create, so every
-   order has a PO, the SO quota and its guards are the PO's, and migration 0208's trigger makes the order. One PO per SO:
-   Works and Built-in are bound to one unit. A PO and an order to anyone but the In-house Production Team do not mix here. */
 productionOrders.post('/from-sos', async (c) => {
-  // Refusals before the first append or insert write nothing and release the key (see createProductionOrder).
   const co = requireActiveCompanyId(c);
   if (!co.ok) return refuseWithoutWriting(c, co.refusal, 409);
   const sb = c.get('supabase');
@@ -1242,7 +1160,6 @@ productionOrders.post('/bulk-supplier-date', async (c) => {
   return c.json({ slot, date, applyToLines, updated, skipped, slotColumn: SUPPLIER_DATE_SLOT_COL[slot as SupplierDateSlot] });
 });
 
-/* A finished or cancelled order's lines stay as they were (audit item 10): they are what its GR and DO were raised from. */
 const linesClosed = (status: string): boolean => status === 'RECEIVED' || status === 'CANCELLED';
 const LINES_CLOSED = { error: 'lines_closed', message: 'This production order is finished: its lines can no longer change.' };
 
@@ -1410,16 +1327,10 @@ export const proItemPhotoSignedHandler = async (c: any) => {
   try {
     const bindings = soItemPhotoBindings(c.env);
     const { signedUrl, expiresAt } = await signSoItemPhotoUrl(bindings, photoKey);
-    // Signed thumb sibling. A photo uploaded before thumbnails existed has no
-    // `.thumb` object — the URL 404s and the client falls back to signedUrl.
     const { signedUrl: thumbUrl } = await signSoItemPhotoUrl(bindings, thumbKeyFor(photoKey));
     const payload: PhotoUrlPayload = { mode: 'signed', signedUrl, thumbUrl, expiresAt };
     return c.json(payload);
   } catch (e) {
-    /* 2026-08-10: R2 S3 creds unset in prod => signing throws for every photo.
-       Fall back to the proxy route below (R2 binding, no creds needed) rather
-       than 500. See scm/lib/photoProxyFallback.ts for why this is not returned
-       as `signedUrl`. */
     return c.json(
       proxyFallbackPayload(
         'pro-item-photo',
@@ -1461,8 +1372,6 @@ export const proItemPhotoProxyHandler = async (c: any) => {
   return new Response(obj.body, {
     headers: {
       'content-type': obj.httpMetadata?.contentType ?? 'application/octet-stream',
-      // Keys are immutable per object (uuid / ac-<DtlKey>-<n>), so a replaced
-      // photo is a different key. `private` — PO photos are not public.
       'cache-control': 'private, max-age=31536000, immutable',
     },
   });
@@ -1504,20 +1413,15 @@ productionOrders.patch('/:id/confirm', async (c) => {
 
 const START_CLEARED = { actual_start_at: null, actual_start_by: null, actual_start_by_name: null };
 
-/* Puts a started order back to not started: its stock returns first, so a stop here leaves it started and repeatable. */
 export async function undoStart(c: any, sb: any, orderId: string): Promise<string | null> {
   const back = await reverseIssues(sb, orderId, c.get('user')?.id ?? null);
   if (!back.ok) return back.reason;
   deferAllocationRecompute(c, sb, 'production-undo-start');
-  /* No longer started: nobody stays on the clock, or the timer would run on hidden and block the next Start's time. */
   await stopRunningTimers(sb, orderId, actorName(c));
   const { error } = await sb.from('production_order_workers').delete().eq('production_order_id', orderId).eq('how', 'STARTED');
   return error ? error.message : null;
 }
 
-/* The reason is mandatory, as on a PO; it is kept on the order's history. An order partly through Complete cannot be
-   cancelled while its GR or DO is live (audit item 11); once they are cancelled the step means nothing and is cleared. The
-   issued stock comes back, and the in-house PO goes with the order, so nothing is left open behind it. */
 productionOrders.patch('/:id/cancel', async (c) => {
   const body = (await c.req.json().catch(() => ({}))) as { reason?: unknown };
   const reason = String(body.reason ?? '').trim();
@@ -1548,7 +1452,6 @@ productionOrders.patch('/:id/cancel', async (c) => {
   return notes.length > 0 ? c.json({ purchaseOrder: { id: c.req.param('id'), status: 'CANCELLED' }, openMaterialPos, warning: notes.join(' ') }) : res;
 });
 
-/* Bought for this order and not yet all in. A cancelled order does not stop a supplier, so whoever cancels is told. */
 async function openMaterialPosOf(sb: any, orderId: string): Promise<string[]> {
   const { data: mats } = await sb.from('production_order_materials').select('id').eq('production_order_id', orderId);
   const ids = ((mats ?? []) as Array<{ id: string }>).map((m) => m.id);
@@ -1559,8 +1462,6 @@ async function openMaterialPosOf(sb: any, orderId: string): Promise<string[]> {
   return [...new Set(open.map((l) => l.po.po_number))];
 }
 
-/* A completed order reopens only once its GR and DO are undone: they are real documents with stock behind them. Reopened,
-   it is not started again: its stock is back and the next Start issues it afresh. */
 productionOrders.patch('/:id/reopen', async (c) => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
@@ -1595,9 +1496,6 @@ async function liveCompletionDocs(sb: any, o: { completion_grn_id: string | null
   return out;
 }
 
-/* Production Order is the truth for Works and project tasks follow it (owner, 6 Nov 2026): Start stamps the task's actual
-   start, Complete closes it, undoing Start opens it again. A task is linked by the PO line it was raised on. A failed
-   update never stops the order: it is logged and the task can still be closed by hand. */
 async function touchProjectTasks(sb: any, orderId: string, what: 'start' | 'done' | 'reopen'): Promise<void> {
   try {
     const { data: lines } = await sb.from('production_order_items').select('source_po_item_id').eq('production_order_id', orderId).not('source_po_item_id', 'is', null);
@@ -1656,21 +1554,17 @@ const movedStock = async (sb: any, doc: 'GRN' | 'DO', id: string, type: 'IN' | '
   return (count ?? 0) > 0;
 };
 
-/** A completion receipt left as a DRAFT by an earlier failed try, which the PO -> GRN cap (migration 0272) now refuses
-    because the line was received by hand meanwhile: it is stale, to be dropped and re-raised for what is still open. */
 export function staleCompletionDraft(status: string | undefined, postFailure: string): boolean {
   return status === 'DRAFT' && postFailure === 'qty_exceeds_remaining';
 }
 
 async function completeGrnStep(c: any, sb: any, companyId: number, o: CompletionOrder): Promise<string | null> {
-  /* Anything listed after Start (a line added, a composition change) leaves stock here, so nothing finishes unissued. */
   const issued = await issueMaterials(sb, { orderId: o.id, poNumber: o.po_number, companyId, performedBy: c.get('user')?.id ?? null });
   if (!issued.ok) return issued.reason;
   if (o.completion_grn_id) {
     const { data: grn } = await sb.from('grns').select('status').eq('id', o.completion_grn_id).maybeSingle();
     const status = (grn as { status?: string } | null)?.status;
     if (status && status !== 'CANCELLED') {
-      /* Posted with no stock behind it is an earlier failed move: posting again books only what is missing. */
       if (status === 'POSTED' && await movedStock(sb, 'GRN', o.completion_grn_id, 'IN')) return null;
       const posted = await postGrnAndRollup(sb, o.completion_grn_id, c.get('user').id, companyId);
       if (!posted.ok && !staleCompletionDraft(status, posted.reason)) return `The goods receipt was raised but not posted: ${posted.reason}`;
@@ -1688,7 +1582,6 @@ async function completeGrnStep(c: any, sb: any, companyId: number, o: Completion
   const picks = ((lines ?? []) as Array<{ id: string; qty: number; received_qty: number | null }>)
     .map((l) => ({ poItemId: l.id, qty: Number(l.qty) - Number(l.received_qty ?? 0) })).filter((p) => p.qty > 0);
   if (picks.length === 0) {
-    /* Already received by hand, nothing to double. The receipt is still this order's, so its photos reach that GR. */
     const { data: line } = await sb.from('grn_items').select('grn_id, grn:grns!inner (status), poi:purchase_order_items!inner (purchase_order_id)')
       .eq('poi.purchase_order_id', o.source_po_id).eq('grn.status', 'POSTED').limit(1).maybeSingle();
     const grnId = (line as { grn_id?: string } | null)?.grn_id;
@@ -1703,7 +1596,6 @@ async function completeGrnStep(c: any, sb: any, companyId: number, o: Completion
   const draft = core.created[0];
   if (!draft) return 'The goods receipt could not be raised.';
   await sb.from('production_orders').update({ completion_grn_id: draft.id }).eq('id', o.id);
-  /* The team's own works carry no purchase cost until labour is costed, and the receipt says so. */
   await sb.from('grn_items').update({ zero_cost_ack: true, zero_cost_reason: `In-house works, ${o.po_number}`, zero_cost_ack_by: c.get('user').id, zero_cost_ack_at: new Date().toISOString() })
     .eq('grn_id', draft.id).eq('unit_price_sen', 0);
   const posted = await postGrnAndRollup(sb, draft.id, c.get('user').id, draft.companyId);
@@ -1715,12 +1607,10 @@ async function completeGrnStep(c: any, sb: any, companyId: number, o: Completion
 
 type DoCarrying = { delivery_order_id: string; dord: { status: string } };
 
-/** The DO to tie a completed order to when its lines were delivered without it: a live one before a draft. */
 export function deliveryOfDeliveredLines(rows: readonly DoCarrying[]): string | null {
   return (rows.find((r) => r.dord.status !== 'DRAFT') ?? rows[0])?.delivery_order_id ?? null;
 }
 
-/* A production line's photos join the DO line of the same SO line, keeping what the SO line brought. */
 async function carryLinePhotos(sb: any, orderId: string, doId: string): Promise<void> {
   const { data } = await sb.from('production_order_items').select('so_item_id, photo_urls').eq('production_order_id', orderId).not('so_item_id', 'is', null);
   const made = ((data ?? []) as Array<{ so_item_id: string; photo_urls: string[] | null }>).filter((l) => (l.photo_urls ?? []).length > 0);
@@ -1747,17 +1637,16 @@ export async function completeDoStep(c: any, sb: any, o: CompletionOrder): Promi
   const { data: lines, error } = await sb.from('production_order_items').select('so_item_id, qty').eq('production_order_id', o.id).not('so_item_id', 'is', null);
   if (error) return error.message;
   const wanted = (lines ?? []) as Array<{ so_item_id: string; qty: number }>;
-  if (wanted.length === 0) return null;   // no SO behind it: nothing to deliver
+  if (wanted.length === 0) return null;
   const { data: soLines } = await sb.from('mfg_sales_order_items').select('id, doc_no').in('id', wanted.map((l) => l.so_item_id));
   const docNos = [...new Set(((soLines ?? []) as Array<{ doc_no: string }>).map((l) => l.doc_no))];
   const remaining = await soDeliverableRemaining(sb, docNos);
   const picks = wanted.flatMap((l) => {
     const left = Number(remaining.get(l.so_item_id)?.remaining ?? 0);
     const qty = Math.min(left, Number(l.qty));
-    return qty > 0 ? [{ soItemId: l.so_item_id, qty }] : [];   // already delivered: skipped, not doubled
+    return qty > 0 ? [{ soItemId: l.so_item_id, qty }] : [];
   });
   if (picks.length === 0) {
-    /* Already delivered: nothing to double, but the delivery is still this order's, so its photos and POD reach it. */
     const { data: carried, error: carriedErr } = await sb.from('delivery_order_items').select('delivery_order_id, dord:delivery_orders!inner (status)').in('so_item_id', wanted.map((l) => l.so_item_id)).neq('dord.status', 'CANCELLED');
     if (carriedErr) return carriedErr.message;
     const existing = deliveryOfDeliveredLines((carried ?? []) as unknown as DoCarrying[]);
@@ -1816,7 +1705,6 @@ productionOrders.post('/:id/complete', async (c) => {
     const waiting = await voChangeWaiting(sb, ((poLines ?? []) as Array<{ id: string }>).map((l) => l.id));
     if (waiting) return c.json(waiting, 409);
   }
-  /* One step at a time: a second press, or a retry while the first still runs, finds the lock and stops. */
   const stale = new Date(Date.now() - 120_000).toISOString();
   const { data: locked } = await scopeToCompanyId(sb.from('production_orders').update({ completion_lock_at: new Date().toISOString() }).eq('id', o.id), co.companyId)
     .or(`completion_lock_at.is.null,completion_lock_at.lt.${stale}`).select('id');
@@ -1834,8 +1722,6 @@ productionOrders.post('/:id/complete', async (c) => {
     ...(problem ? {} : { completion_step: step === 'deliver' ? 'done' : step }),
   }).eq('id', o.id);
   if (problem) return c.json({ error: 'step_failed', step, message: problem }, 409);
-  /* The work is done: whoever is still on the clock is stopped now, and again after each later step (Start time is
-     refused once completion has begun, production-hours.ts; this catches a timer that slipped in between). */
   await stopRunningTimers(sb, o.id, actorName(c));
   return c.json({ ok: true, step });
 });
@@ -1877,7 +1763,6 @@ productionOrders.post('/:id/start', async (c) => {
   const now = new Date().toISOString();
   const { error: startErr } = await sb.from('production_orders').update({ actual_start_at: now, actual_start_by: staffId, actual_start_by_name: name, start_lock_at: null, updated_at: now }).eq('id', id);
   if (startErr) return c.json({ error: 'update_failed', reason: startErr.message }, 500);
-  /* Start takes stock out like a DO does, so the SO lines that counted on it are walked again (after the answer). */
   if (issued.issuedLines > 0) deferAllocationRecompute(c, sb, 'production-start');
   const { data: named } = await sb.from('production_order_workers').select('name').eq('production_order_id', id);
   if (!((named ?? []) as Array<{ name: string }>).some((w) => w.name.toLowerCase() === name.toLowerCase())) {
@@ -1891,8 +1776,6 @@ productionOrders.post('/:id/start', async (c) => {
   return c.json({ ok: true, startedAt: now, issuedLines: issued.issuedLines, shortLines: issued.shortLines });
 });
 
-/* Extra material after Start: it lands on the order's raw materials and leaves stock as Start's did, so a request with no
-   stock behind it reads Short and MRP buys it. */
 productionOrders.post('/:id/request-more', async (c) => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
@@ -1926,7 +1809,6 @@ productionOrders.post('/:id/request-more', async (c) => {
   return c.json({ ok: true, id: materialId, short: issued.shortLines > 0 }, 201);
 });
 
-/* Used less than listed: back into the warehouse picked. Every line is checked before the first one moves. */
 productionOrders.post('/:id/return-stock', async (c) => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
@@ -1964,7 +1846,6 @@ productionOrders.post('/:id/return-stock', async (c) => {
   return c.json({ ok: true, moved });
 });
 
-/* Assign (owner, 6 Nov 2026): the picked people replace the assigned ones. Whoever pressed Start stays. */
 productionOrders.put('/:id/workers', async (c) => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
@@ -1978,8 +1859,6 @@ productionOrders.put('/:id/workers', async (c) => {
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   const known = new Map(((roster ?? []) as Array<{ id: string; name: string; trade: string | null }>).map((w) => [w.id, w]));
   if (ids.some((x) => !known.has(x))) return c.json({ error: 'validation', message: 'Pick people from the list.' }, 422);
-  /* One transaction (review of #1768): the assigned list is either the new one or still the old one, never empty
-     because the insert after the delete failed. */
   const saved = await runScmPgCommand(c, async (tx) => {
     const { error: delErr } = await tx.from('production_order_workers').delete().eq('production_order_id', order.id).eq('how', 'ASSIGNED');
     if (delErr) return c.json({ error: 'save_failed', reason: delErr.message }, 500);
@@ -1999,7 +1878,6 @@ productionOrders.put('/:id/workers', async (c) => {
   return c.json({ ok: true });
 });
 
-/* Worker actual hours (TODO item 16): production-hours.ts. */
 productionOrders.get('/:id/hours', hoursGetHandler);
 productionOrders.post('/:id/hours/start', timerStartHandler);
 productionOrders.post('/:id/hours/stop', timerStopHandler);
@@ -2007,7 +1885,6 @@ productionOrders.post('/:id/hours', entryAddHandler);
 productionOrders.patch('/:id/hours/:entryId', entryEditHandler);
 productionOrders.delete('/:id/hours/:entryId', entryDeleteHandler);
 
-/* Production Time is management's budget in hours. Days and hours are never converted. */
 productionOrders.patch('/:id/production-time', async (c) => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
@@ -2028,7 +1905,6 @@ productionOrders.patch('/:id/production-time', async (c) => {
 });
 
 const holdHandler = makeHoldHandler({ table: 'production_orders', keyColumn: 'id', param: 'id', responseKey: 'purchaseOrder', echoColumns: 'po_number, status' });
-/* On hold, the work stops: whoever is on the clock is stopped (Start time is refused while it is held). */
 export const productionHoldHandler = async (c: any): Promise<Response> => {
   const res = await holdHandler(c);
   if (res.status < 300) {

@@ -1,29 +1,3 @@
-// ----------------------------------------------------------------------------
-// accounting-chart — the Chart of Accounts maintenance surface (roadmap A).
-//
-// The owner's design (2026-09-02), his words: 我要做选择性公用是因为往后可能会
-// 在加公司，所以要可以公用，可能类似recon setup 我tick 后选择这个公司要不要用.
-// One master picture of every account any company carries, a tick column per
-// company — tick = that company uses the account, untick = it does not — and
-// an import door for the accountant's AutoCount export, so a future company
-// is a new tick column, never a new spreadsheet exercise.
-//
-// Three handlers, exported bare for the vitest harness (the supabaseAuth
-// bridge cannot run there — same precedent as accountRoles):
-//   GET  /accounting/chart         — the union across the caller's companies
-//   PUT  /accounting/chart/tick    — enable/disable one code for one company
-//   POST /accounting/chart/import  — bulk upsert the accountant's rows
-//
-// Permission: the same scm.payment_voucher.post key the rest of the chart
-// surface uses (POST/PATCH /accounts, the roles window) — one key for "may
-// shape the books".
-//
-// 父户不记账 is enforced at the GL gate (acc/engine rule 3: a header with
-// children takes no money); requireLeafAccount here is the EARLY door for
-// voucher drafts, so the operator hears the refusal at typing time, not at
-// approval time.
-// ----------------------------------------------------------------------------
-
 import { canReadBooks, hasHouzsPerm } from '../lib/houzs-perms';
 import { ACCOUNT_SECTIONS, defaultSectionFor, isAccountSection, sectionType } from '../lib/account-sections';
 import { importParties, suggestSupplierMatches, type ParsedParty, type PartyImportResult } from '../../conts/parties';
@@ -40,9 +14,7 @@ const ACCOUNT_TYPES = new Set(['ASSET', 'LIABILITY', 'EQUITY', 'INCOME', 'EXPENS
 const SPECIAL_RE = /^[A-Z]{2,4}$/;
 const CONTROL_SPECIALS = new Set(['SDC', 'SCC', 'SBS']);
 const ACCOUNT_CODE_RE = /^\d{3}-[A-Za-z0-9]{4}$/;
-/* A customer or supplier code: AutoCount's shape, with a running number of any length (301-M1000; SOP 2.1). */
 const PARTY_CODE_RE = /^\d{3}-[A-Za-z0-9]+$/;
-/* Accounts plus the customers and suppliers riding along (Conts's chart: 450 + 439). */
 const CHART_IMPORT_MAX = 3000;
 
 type AccountRow = {
@@ -54,14 +26,9 @@ type AccountRow = {
   is_active: boolean;
   acc_money: boolean | null;
   special_type: string | null;
-  /** The AutoCount top node the account hangs under — decides account_type
-      (lib/account-sections.ts). NULL only on a row older than the migration. */
   section: string | null;
 };
 
-/* Every field a definition COPY carries (tick-ON, create chains, re-parent
-   instantiation) — one list, so a new column cannot be copied in one walk and
-   forgotten in another. */
 const DEFINITION_FIELDS = 'account_code, account_name, account_type, parent_code, acc_money, special_type, section';
 
 /** The caller's company allow-list, fail-CLOSED like every scoping helper:
@@ -73,7 +40,6 @@ const allowedIds = (c: any): number[] => {
   return typeof active === 'number' ? [active] : [];
 };
 
-/* ── GET /accounting/chart — the union, one row per code ─────────────────── */
 export const chartUnionHandler = async (c: any): Promise<Response> => {
   if (!canReadBooks(c)) {
     return c.json({ error: "You don't have permission to manage the chart of accounts." }, 403);
@@ -87,9 +53,6 @@ export const chartUnionHandler = async (c: any): Promise<Response> => {
     .in('company_id', ids);
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
 
-  /* One row per code. Definition fields prefer the LOWEST company id that
-     carries the code (company 1 = the master book where the accountant's
-     import lands), so a rename there leads the union. */
   const byCode = new Map<string, { code: string; name: string; type: string; parentCode: string | null; accMoney: boolean; special: string | null; section: string | null; definedBy: number; perCompany: Record<number, { active: boolean }> }>();
   for (const raw of (data ?? []) as AccountRow[]) {
     const cur = byCode.get(raw.account_code);
@@ -114,15 +77,11 @@ export const chartUnionHandler = async (c: any): Promise<Response> => {
     .map((co) => ({ id: co.id, code: co.code }));
   return c.json({
     companies,
-    /* The section vocabulary rides along, in render order — the page's
-       headers, its Section pickers and the import's heading check all read
-       THIS list, never a copy of their own. */
     sections: ACCOUNT_SECTIONS,
     accounts: [...byCode.values()].map(({ definedBy: _d, ...row }) => row),
   });
 };
 
-/* ── PUT /accounting/chart/tick — {companyId, code, active} ──────────────── */
 export const chartTickHandler = async (c: any): Promise<Response> => {
   if (!requireChartPerm(c)) {
     return c.json({ error: "You don't have permission to manage the chart of accounts." }, 403);
@@ -140,9 +99,6 @@ export const chartTickHandler = async (c: any): Promise<Response> => {
   const sb = c.get('supabase');
 
   if (active) {
-    /* Ticking may have to INSTANTIATE the row (and its parent — a child never
-       arrives without its header, the tree stays whole) from the master
-       definition: the lowest-company row that carries the code. */
     const chain: string[] = [];
     let cursor: string | null = code;
     for (let depth = 0; cursor && depth < 4; depth += 1) {
@@ -184,10 +140,6 @@ export const chartTickHandler = async (c: any): Promise<Response> => {
     return c.json({ ok: true, companyId, code, active: true, instantiated: chain });
   }
 
-  /* Unticking cascades DOWN (owner's rule: untick 父 connects 子 — the
-     confirm lives in the UI): the code and every active descendant in THAT
-     company go inactive. Depth 2 today (the chart is two tiers), written as
-     a loop so a deeper tree tomorrow still drains. */
   const toDisable = [code];
   let frontier = [code];
   for (let depth = 0; frontier.length > 0 && depth < 4; depth += 1) {
@@ -210,7 +162,6 @@ export const chartTickHandler = async (c: any): Promise<Response> => {
   return c.json({ ok: true, companyId, code, active: false, disabled: toDisable });
 };
 
-/* ── POST /accounting/chart/import — the accountant's export, upserted ───── */
 export const chartImportHandler = async (c: any): Promise<Response> => {
   if (!requireChartPerm(c)) {
     return c.json({ error: "You don't have permission to manage the chart of accounts." }, 403);
@@ -224,7 +175,6 @@ export const chartImportHandler = async (c: any): Promise<Response> => {
   }
   const rows = Array.isArray(body.rows) ? body.rows : [];
   if (rows.length === 0) return c.json({ error: 'no_rows' }, 400);
-  /* Conts: the customers and suppliers AutoCount keeps as sub-accounts ride along as parties (conts/parties.ts). */
   const partiesIn: unknown[] = Array.isArray(body.parties) ? body.parties : [];
   if (rows.length + partiesIn.length > CHART_IMPORT_MAX) {
     return c.json({ error: 'too_many_rows', message: `At most ${CHART_IMPORT_MAX} accounts, customers and suppliers per import.` }, 400);
@@ -235,10 +185,6 @@ export const chartImportHandler = async (c: any): Promise<Response> => {
   for (const [i, r] of rows.entries()) {
     const code = String(r?.code ?? '').trim();
     const name = String(r?.name ?? '').trim();
-    /* The section HEADING the file put the row under, when it is one of the
-       vocabulary; it decides the type. A row without one (an unknown heading
-       — the screen names those) keeps the type it was sent with and takes the
-       default shelf for it. */
     const sectionRaw = r?.section != null ? String(r.section).trim().toUpperCase() : '';
     const section = isAccountSection(sectionRaw) ? sectionRaw : null;
     const type = section ? String(sectionType(section)) : String(r?.accountType ?? '').trim().toUpperCase();
@@ -278,8 +224,6 @@ export const chartImportHandler = async (c: any): Promise<Response> => {
     parties.push({ code, name: String(p?.name).trim(), controlCode, kind });
   }
 
-  /* Parents must be rows of the same file (or already known) — a child that
-     points nowhere would orphan the tree. */
   for (const r of clean) {
     if (r.parent && !seen.has(r.parent)) {
       return c.json({ error: 'bad_row', message: `${r.code} names parent ${r.parent}, which is not in the file.` }, 400);
@@ -321,12 +265,6 @@ export const chartImportHandler = async (c: any): Promise<Response> => {
     .upsert(toUpsert(targetId, clean), { onConflict: 'company_id,account_code' });
   if (mainErr) return c.json({ error: 'save_failed', reason: mainErr.message }, 500);
 
-  /* 选择性公用: rows the caller marked shared land in EVERY granted company
-     (the classification — skeleton shared, banks/related-party/director
-     specific — is decided on the screen, per row, before this call; a parent
-     of a shared row rides along even when itself unmarked, the tree stays
-     whole). Nothing is ever un-ticked here — the screen's tick column is
-     where a person narrows. */
   const sharedCodes = new Set(clean.filter((r) => r.shared).map((r) => r.code));
   for (const r of clean) {
     if (r.shared && r.parent) sharedCodes.add(r.parent);
@@ -405,13 +343,6 @@ export const requireLeafAccount = async (
   return null;
 };
 
-/* ── POST /accounting/chart/account — ONE door to open an account ───────────
-   The owner (2026-09-03): 照理说应该维护 overall chart of account 罢了. The
-   old Accounting tab created the row in whichever company the caller stood
-   in; this creates the DEFINITION once and lands it in every company the
-   caller ticks (granted only, parents instantiated per company so the tree
-   stays whole everywhere). A code that exists anywhere is refused — turning
-   it on elsewhere is the tick column's job, changing it is rename's. */
 export const chartCreateHandler = async (c: any): Promise<Response> => {
   if (!requireChartPerm(c)) {
     return c.json({ error: "You don't have permission to manage the chart of accounts." }, 403);
@@ -422,9 +353,6 @@ export const chartCreateHandler = async (c: any): Promise<Response> => {
   if (ids.length === 0) return c.json({ error: 'no_companies', message: 'No company grants resolve for this session.' }, 409);
   const code = String(body.code ?? '').trim();
   const name = String(body.name ?? '').trim();
-  /* The SECTION decides the type (CAPITAL is EQUITY, COST OF GOODS SOLD is
-     EXPENSE — lib/account-sections.ts); a caller naming only a type lands on
-     that type's default shelf, the way the migration seeded the old rows. */
   const sectionRaw = body.section != null ? String(body.section).trim().toUpperCase() : '';
   const sectionShown = sectionRaw;
   if (sectionRaw && !isAccountSection(sectionRaw)) {
@@ -453,11 +381,6 @@ export const chartCreateHandler = async (c: any): Promise<Response> => {
     }
   }
 
-  /* 固定资产带折旧 (the owner, 2026-09-03, the SFA/SAD pairs in hand: create
-     new fixed assets 时照理就需要 create depreciation account): an SFA may
-     bring its SAD twin in the SAME call — both validated up front, both
-     created into the same companies, so a fixed asset never lands without
-     somewhere for its depreciation to accumulate. */
   let dep: { code: string; name: string } | null = null;
   if (body.depreciation != null) {
     if (special !== 'SFA') {
@@ -486,9 +409,6 @@ export const chartCreateHandler = async (c: any): Promise<Response> => {
     }
   }
 
-  /* The parent chain, from the master definition (lowest company carrying
-     each code) — same walk as tick-ON, so a child never lands without its
-     header in ANY company that receives it. */
   const chain: AccountRow[] = [];
   let cursor: string | null = parent;
   for (let depth = 0; cursor && depth < 4; depth += 1) {
@@ -504,15 +424,11 @@ export const chartCreateHandler = async (c: any): Promise<Response> => {
     chain.unshift(lookRes.data as AccountRow);
     cursor = (lookRes.data as AccountRow).parent_code;
   }
-  /* A child sits where its header sits — a parent in another section would
-     split the tree across two headers on the page. */
   const header = chain.length > 0 ? chain[chain.length - 1] : undefined;
   if (header?.section && header.section !== section) {
     return c.json({ error: 'section_mismatch', message: `${parent} sits under ${header.section} — a child takes its header's section (子户跟着 header 走).` }, 400);
   }
 
-  /* SBK/SCH ARE money — the import applies the same equivalence; a manual
-     create must not be able to disagree with the vocabulary. */
   const money = special === 'SBK' || special === 'SCH' ? true : body.accMoney === true;
 
   for (const companyId of targets) {
@@ -543,7 +459,6 @@ export const chartCreateHandler = async (c: any): Promise<Response> => {
     }, { onConflict: 'company_id,account_code' });
     if (insErr) return c.json({ error: 'save_failed', reason: insErr.message }, 500);
     if (dep) {
-      /* The twin lives beside the asset — same parent, same type, SAD. */
       const { error: depErr } = await sb.from('accounts').upsert({
         company_id: companyId,
         account_code: dep.code,
@@ -589,11 +504,6 @@ export const chartRenameHandler = async (c: any): Promise<Response> => {
   return c.json({ ok: true, oldCode, newCode, moved: data ?? {} });
 };
 
-/* ── PUT /accounting/chart/update — {code, name?, accountType?, accMoney?} ──
-   Definition edits that DON'T change identity: they apply to the code in
-   EVERY company carrying it, because the union screen shows one definition
-   per code and two companies disagreeing about what 310-0010 is called would
-   be a lie in both books. */
 export const chartUpdateHandler = async (c: any): Promise<Response> => {
   if (!requireChartPerm(c)) {
     return c.json({ error: "You don't have permission to manage the chart of accounts." }, 403);
@@ -619,13 +529,6 @@ export const chartUpdateHandler = async (c: any): Promise<Response> => {
 
   const sb = c.get('supabase');
 
-  /* ── 换节 (the owner, 2026-09-06: 你先帮我分类,然后我自己还能调动 — 用拖拉式).
-     Dropping an account on a section header moves it there, its TYPE follows
-     the section (CAPITAL is EQUITY — the section decides), and its whole
-     subtree rides along so a header and its children never straddle two
-     sections. A CHILD does not move on its own: drag its header instead —
-     the tree, not the row, is the unit (子户跟着 header 走). Every company
-     carrying the code moves at once: the section is part of the definition. */
   let sectionCodes: string[] | null = null;
   if (body.section !== undefined) {
     const section = String(body.section ?? '').trim().toUpperCase();
@@ -641,7 +544,6 @@ export const chartUpdateHandler = async (c: any): Promise<Response> => {
     if (self.parent_code && (body.parentCode === undefined || body.parentCode)) {
       return c.json({ error: 'section_child', message: `${code} sits under ${self.parent_code} — drag its header instead (子户跟着 header 走), or move it to the root first.` }, 400);
     }
-    /* The subtree: every code whose parent chain reaches this one. */
     const kidsOf = new Map<string, string[]>();
     for (const r of rows) {
       if (!r.parent_code) continue;
@@ -668,7 +570,7 @@ export const chartUpdateHandler = async (c: any): Promise<Response> => {
   if (body.parentCode !== undefined) {
     const parent = body.parentCode == null ? '' : String(body.parentCode).trim();
     if (parent === '') {
-      newParent = null; // move to root
+      newParent = null;
     } else {
       if (parent === code) return c.json({ error: 'bad_parent', message: 'An account cannot be its own parent.' }, 400);
       const { data: pRow, error: pErr } = await sb.from('accounts')
@@ -684,7 +586,6 @@ export const chartUpdateHandler = async (c: any): Promise<Response> => {
       if ((pRow as { account_type: string }).account_type !== selfType) {
         return c.json({ error: 'bad_parent', message: `A parent shares the child's type — ${parent} is ${(pRow as { account_type: string }).account_type}, ${code} is ${String(selfType)}.` }, 400);
       }
-      /* No cycles: the target may not sit anywhere BELOW the moved code. */
       let cursor: string | null = (pRow as { parent_code: string | null }).parent_code;
       for (let depth = 0; cursor && depth < 6; depth += 1) {
         if (cursor === code) return c.json({ error: 'bad_parent', message: `${parent} sits under ${code} — that loop would swallow the tree.` }, 400);
@@ -693,7 +594,6 @@ export const chartUpdateHandler = async (c: any): Promise<Response> => {
         if (upErr) return c.json({ error: 'load_failed', reason: upErr.message }, 500);
         cursor = (up as { parent_code: string | null } | null)?.parent_code ?? null;
       }
-      /* Already a header? Then it already takes no postings — pass. */
       const { data: kids, error: kErr } = await sb.from('accounts')
         .select('account_code').eq('parent_code', parent).eq('is_active', true).limit(1);
       if (kErr) return c.json({ error: 'load_failed', reason: kErr.message }, 500);
@@ -731,8 +631,6 @@ export const chartUpdateHandler = async (c: any): Promise<Response> => {
 
   if (Object.keys(patch).length === 0) return c.json({ error: 'nothing_to_change' }, 400);
 
-  /* A section move carries the subtree: the children take ONLY the section
-     and the type it decides — their names, parents and flags are their own. */
   if (sectionCodes && sectionCodes.length > 1) {
     const { error: subErr } = await sb
       .from('accounts')
@@ -750,9 +648,6 @@ export const chartUpdateHandler = async (c: any): Promise<Response> => {
   const touched = ((data ?? []) as Array<{ company_id: number }>);
   if (touched.length === 0) return c.json({ error: 'code_unknown', message: `${code} exists in no company's chart.` }, 404);
 
-  /* A re-parented child must find its header in EVERY company it lives in —
-     instantiate the parent chain from the master definition where missing
-     (the tick-ON walk, reused in spirit). */
   if (typeof newParent === 'string') {
     for (const t of touched) {
       const chain: string[] = [];
@@ -841,7 +736,6 @@ export const chartDeleteHandler = async (c: any): Promise<Response> => {
   return c.json({ ok: true, code, companies: removed });
 };
 
-/* ── POST /accounting/chart/import/match — which ERP supplier each AutoCount creditor is (Conts) ── */
 export const chartImportMatchHandler = async (c: any): Promise<Response> => {
   if (!requireChartPerm(c)) {
     return c.json({ error: "You don't have permission to manage the chart of accounts." }, 403);

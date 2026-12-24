@@ -1,22 +1,3 @@
-// ----------------------------------------------------------------------------
-// mfg-so-vp-brand -- a person answers "which brand is this bill for?"
-// (owner 2026-09-27).
-//
-//   PUT /:docNo/vp-brand   { brand: string | null }
-//
-// The order form asks after a save whose products name no brand (a bed frame or
-// an accessory bill written at a brand's fair); the save's own response carries
-// the question and its choices (lib/vp-brand-ask.ts). This is where the answer
-// lands: mfg_sales_orders.vp_brand, read by nothing in this system -- the
-// Venture Portal feed sends it as `vpBrand` and the portal's margin ladder
-// follows it. `branding` is never touched. `brand: null` clears an answer.
-//
-// Mounted at /mfg-sales-orders BEFORE the main router, like the fair picker, so
-// it sits behind the same area guard (a PUT needs Sales Orders at `edit`) and
-// the migrated-order lock. In its own file because mfg-sales-orders.ts is on
-// its size ceiling.
-// ----------------------------------------------------------------------------
-
 import { Hono } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import { activeCompanySql, requireActiveCompanyId, scopeToCompanyId } from '../lib/companyScope';
@@ -42,9 +23,6 @@ mfgSoVpBrand.put('/:docNo/vp-brand', async (c) => {
   }
   if (body.brand != null && typeof body.brand !== 'string') return c.json({ error: 'bad_brand' }, 400);
 
-  /* STRICT company scope for a write -- refuse when unresolved rather than run
-     wide (companyScope.ts). The order is read under it, so another company's
-     doc_no is "not found". */
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
   const { data, error } = await scopeToCompanyId(

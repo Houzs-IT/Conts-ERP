@@ -23,16 +23,9 @@ import type { Env, Variables } from '../env';
 
 type AppContext = Context<{ Bindings: Env; Variables: Variables }>;
 
-// Exported name avoids clashing with the shared `fabricTierAddon` pure function.
 export const fabricTierAddonConfig = new Hono<{ Bindings: Env; Variables: Variables }>();
 
 fabricTierAddonConfig.use('*', supabaseAuth);
-
-// Houzs-flavoured: gate via canWriteScmConfig (flat `scm.config.write` OR the position policy canWriteConfig flag, see houzs-perms.ts) against
-// the REAL caller (the 2990 staff_role lookup is dead in Houzs — the SCM
-// bridge pins every caller to one super_admin row). Owner + IT Admin pass via
-// `*`; grant the flat key to a ROLE, or set the Title's canWriteConfig flag,
-// under Team > Roles & Permissions (the Roles and Titles tabs).
 
 const patchSchema = z.object({
   sofaTier2Delta:     z.number().int().nonnegative().optional(),
@@ -41,7 +34,6 @@ const patchSchema = z.object({
   bedframeTier3Delta: z.number().int().nonnegative().optional(),
 });
 
-// GET — every authenticated staff role can read.
 fabricTierAddonConfig.get('/', async (c) => {
   const supabase = c.get('supabase');
   // Read by company_id (each company has one row). NOT `.eq('id',1)` — 2990's
@@ -65,7 +57,6 @@ fabricTierAddonConfig.get('/', async (c) => {
   });
 });
 
-// PATCH — editors only. Server role check + RLS defence-in-depth (migration 0124).
 fabricTierAddonConfig.patch('/', async (c) => {
   if (!canWriteScmConfig(c)) {
     return c.json({ error: 'forbidden', reason: 'missing_scm_config_write' }, 403);
@@ -96,19 +87,12 @@ fabricTierAddonConfig.patch('/', async (c) => {
   return c.json({ ok: true });
 });
 
-/* ─── Per-Model fabric-tier Δ overrides (migration 0172) ───────────────────
-   A row gives a Model its own selling fabric-tier Δ that REPLACES the global
-   config for that Model; NULL tier = inherit. Read by all staff (the SO POST
-   recomputes from it); write for the same editor set as the global config.
-   Mirrors delivery-fees.ts /special. */
-
 const specialSchema = z.object({
   modelId:    z.string().uuid(),
   tier2Delta: z.number().int().nonnegative().nullable(),
   tier3Delta: z.number().int().nonnegative().nullable(),
 });
 
-// Reused gate for the per-Model writes — Houzs flat-key permission.
 const requireFabricEditor = async (c: AppContext) => {
   if (!canWriteScmConfig(c)) {
     return { error: c.json({ error: 'forbidden', reason: 'missing_scm_config_write' }, 403) };
@@ -120,7 +104,6 @@ const requireFabricEditor = async (c: AppContext) => {
   return { userId, supabase };
 };
 
-// GET — list every override row with its Model's name + code + category.
 fabricTierAddonConfig.get('/special', async (c) => {
   const supabase = c.get('supabase');
   const { data, error } = await scopeToCompany(
@@ -145,7 +128,6 @@ fabricTierAddonConfig.get('/special', async (c) => {
   return c.json(rows);
 });
 
-// PUT — upsert one Model's override (tier deltas may be null = inherit global).
 fabricTierAddonConfig.put('/special', async (c) => {
   const gate = await requireFabricEditor(c);
   if ('error' in gate) return gate.error;
@@ -173,7 +155,6 @@ fabricTierAddonConfig.put('/special', async (c) => {
   return c.json({ ok: true });
 });
 
-// DELETE — un-tag a Model (reverts to the global Δ).
 fabricTierAddonConfig.delete('/special/:modelId', async (c) => {
   const gate = await requireFabricEditor(c);
   if ('error' in gate) return gate.error;
@@ -221,21 +202,12 @@ fabricTierAddonConfig.delete('/special/:modelId', async (c) => {
   return c.json({ ok: true });
 });
 
-/* ─── Per-compartment fabric-tier Δ overrides (migration 0025, ports 2990 0184) ─
-   A row gives a sofa compartment code its own selling fabric-tier Δ. The SO
-   recompute resolves the effective Δ by TAKING THE HIGHEST over the model
-   override and every matching compartment override (custom-build cells only);
-   NULL tier = not set (inherit global). Read by all staff (the SO POST
-   recomputes from it); write for the same editor set as the global config.
-   Mirrors the per-Model /special handlers above. */
-
 const compartmentSpecialSchema = z.object({
   compartmentId: z.string().min(1),
   tier2Delta:    z.number().int().nonnegative().nullable(),
   tier3Delta:    z.number().int().nonnegative().nullable(),
 });
 
-// GET — list every compartment override row.
 fabricTierAddonConfig.get('/compartment-special', async (c) => {
   const supabase = c.get('supabase');
   const { data, error } = await scopeToCompany(
@@ -254,7 +226,6 @@ fabricTierAddonConfig.get('/compartment-special', async (c) => {
   return c.json(rows);
 });
 
-// PUT — upsert one compartment's override (tier deltas may be null = not set).
 fabricTierAddonConfig.put('/compartment-special', async (c) => {
   const gate = await requireFabricEditor(c);
   if ('error' in gate) return gate.error;
@@ -304,14 +275,10 @@ fabricTierAddonConfig.put('/compartment-special', async (c) => {
   return c.json({ ok: true });
 });
 
-// DELETE — un-tag a compartment (reverts to model/global resolution).
 fabricTierAddonConfig.delete('/compartment-special/:compartmentId', async (c) => {
   const gate = await requireFabricEditor(c);
   if ('error' in gate) return gate.error;
   const compartmentId = c.req.param('compartmentId');
-  // Scoped like its model-level twin above. The single-column-PK problem this
-  // comment used to record was REAL here (unlike the model twin) and is closed:
-  // mig 0287 re-keyed the table (compartment_id, company_id).
   const { data: deleted, error } = await scopeToCompany(gate.supabase
     .from('compartment_fabric_tier_overrides')
     .delete()

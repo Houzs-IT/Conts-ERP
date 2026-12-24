@@ -91,14 +91,8 @@ const nextAdjustmentNo = (db: ScopedDb, c: Ctx): Promise<string> =>
     'library hand-off: mintMonthlyDocNo partitions by the per-company DOC-NUMBER PREFIX, not by a predicate — its .like() for HC-SA-2610-% never matches another company\'s numbers',
   ), 'stock_adjustments', 'adjustment_no', `${companyDocPrefix(c)}SA-${docMonthTag(null)}`);
 
-/* ONE read per table for the whole document, never one per line: a 40-line
-   adjustment that read its lots line by line spent the Worker's 50-subrequest
-   budget between the header insert and the movement insert, leaving a document
-   whose lines never moved stock. */
 type LotReads = {
-  /** Open qty per bucket (bucketKeyOf). A null batch means the un-batched lots only. */
   open: Map<string, number>;
-  /** Every lot (open + consumed) per item_code + variant_key, for the found-stock cost. */
   lots: Map<string, LotCostRow[]>;
 };
 
@@ -131,7 +125,6 @@ async function readLots(db: ScopedDb, c: Ctx, warehouseId: string, codes: readon
   return out;
 }
 
-/** Every bucket whose net goes DOWN by more than it holds, as one sentence. */
 function shortages(reads: LotReads, deltas: readonly BucketDelta[]): string[] {
   const out: string[] = [];
   for (const d of deltas) {
@@ -156,9 +149,6 @@ const costRequired = (b: Bucket) => ({
 });
 
 async function performerStaffId(c: Ctx & { get(k: 'houzsUser'): unknown; get(k: 'supabase'): unknown; get(k: 'user'): unknown }): Promise<string> {
-  /* Stamp the caller's REAL scm.staff uuid (mig-0066 bridge), not the pinned
-     system uuid the scm auth sets as user.id — that one resolves to nobody, and
-     "Performed By" read "Unknown user" for every adjustment until 2026-08-08. */
   let staffId: string | null = null;
   try {
     staffId = await resolveCallerStaffId(c.get('supabase'), (c.get('houzsUser') as { id?: number } | null)?.id ?? null);
@@ -168,8 +158,6 @@ async function performerStaffId(c: Ctx & { get(k: 'houzsUser'): unknown; get(k: 
 
 type MovementRow = Record<string, unknown> & { movement_type: 'ADJUSTMENT'; warehouse_id: string; item_code: string; variant_key: string; qty: number };
 
-/** Two timestamps name the same instant (PostgREST may print +00:00 where the
-    client kept Z, or drop trailing zeros). */
 const sameInstant = (a: string, b: string): boolean => {
   if (a === b) return true;
   const ta = Date.parse(a);
@@ -185,7 +173,6 @@ const STALE_DOCUMENT = {
 const lineSummary = (lines: ReadonlyArray<{ item_code: string; qty: number; reason_code: string | null }>) =>
   lines.map((l) => `${l.item_code} ${l.qty > 0 ? '+' : ''}${l.qty}${l.reason_code ? ` ${l.reason_code}` : ''}`).join('; ');
 
-// ── List ──────────────────────────────────────────────────────────────
 inventoryAdjustments.get('/', async (c) => {
   const db = scmDb(c);
   const warehouseId = c.req.query('warehouseId');
@@ -225,7 +212,6 @@ inventoryAdjustments.get('/', async (c) => {
   return c.json({ adjustments: headers.map((h) => ({ ...h, lines: byDoc.get(h.id) ?? [] })) });
 });
 
-// ── Detail ────────────────────────────────────────────────────────────
 inventoryAdjustments.get('/:id', async (c) => {
   const db = scmDb(c);
   const id = c.req.param('id');
@@ -240,7 +226,6 @@ inventoryAdjustments.get('/:id', async (c) => {
   return c.json({ adjustment: { ...(header as Record<string, unknown>), lines } });
 });
 
-// ── Create + post ─────────────────────────────────────────────────────
 inventoryAdjustments.post('/', async (c) => {
   const db = scmDb(c);
   let body: Record<string, unknown>;
@@ -284,8 +269,6 @@ inventoryAdjustments.post('/', async (c) => {
     costs.set(l.line_no, sen);
   }
 
-  /* Everything above is read-only, so refusing here leaves nothing changed. The
-     audit row below cannot say that: it runs after stock has moved. */
   const pf = await assertAuditWritable(db.unscoped(AUDIT_CLIENT), { entityType: 'INVENTORY_ADJUSTMENT', action: 'CREATE', companyId: co.companyId });
   if (!pf.ok) return refuseWithoutWriting(c, auditUnavailableBody(), 409);
 
@@ -317,9 +300,6 @@ inventoryAdjustments.post('/', async (c) => {
     .insert(lines.map((l) => lineRow(header.id, l, costs.get(l.line_no) ?? null)));
   if (lErr) return failAfterHeader({ error: 'lines_insert_failed', reason: lErr.message });
 
-  /* ONE insert statement, so the FIFO trigger runs every line inside one
-     transaction: a failure moves nothing at all. Found stock goes first so a
-     write-off in the same bucket consumes lots that already exist. */
   const movements: MovementRow[] = [...lines]
     .sort((a, b) => Number(b.qty > 0) - Number(a.qty > 0))
     .map((l) => ({
@@ -332,7 +312,6 @@ inventoryAdjustments.post('/', async (c) => {
       batch_no: l.batch_no,
       product_name: l.product_name,
       qty: l.qty,
-      // A write-off's cost is stamped by the trigger from the lots it consumes.
       unit_cost_sen: l.qty > 0 ? costs.get(l.line_no) ?? 0 : 0,
       source_doc_type: 'ADJUSTMENT',
       source_doc_id: header.id,
@@ -365,8 +344,6 @@ inventoryAdjustments.post('/', async (c) => {
     ]),
   });
 
-  /* Every stock-mutating path re-walks the SO allocation (audit 2026-06-10
-     #12): a write-off must un-READY lines whose stock just vanished. */
   try { await queueAllocationRecompute(c.get('supabase'), 'post-adjustment'); } catch { /* best-effort */ }
   return c.json({ id: header.id, adjustmentNo: header.adjustment_no }, 201);
 });
@@ -389,7 +366,6 @@ function lineRow(docId: string, l: AdjustmentLine, costSen: number | null) {
   };
 }
 
-// ── Edit ──────────────────────────────────────────────────────────────
 inventoryAdjustments.patch('/:id', async (c) => {
   const db = scmDb(c);
   const id = c.req.param('id');
@@ -399,8 +375,6 @@ inventoryAdjustments.patch('/:id', async (c) => {
   const hasNotes = Object.hasOwn(body, 'notes');
   const raw = Array.isArray(body.lines) ? body.lines : null;
   if (!hasNotes && !raw) return c.json({ error: 'nothing_to_update' }, 400);
-  /* The version the editor opened. Required: without it two saves of the same
-     version cannot be told apart, and each would post the same delta. */
   const expectedUpdatedAt = typeof body.expectedUpdatedAt === 'string' ? body.expectedUpdatedAt : '';
   if (!expectedUpdatedAt) return c.json({ error: 'expected_updated_at_required', message: 'Reload this adjustment and make your edit again.' }, 400);
 
@@ -412,10 +386,7 @@ inventoryAdjustments.patch('/:id', async (c) => {
   if (hErr) return c.json({ error: 'load_failed', reason: hErr.message }, 500);
   if (!headerData) return c.json(NOT_THIS_COMPANY, 404);
   const header = headerData as unknown as { id: string; adjustment_no: string; warehouse_id: string; notes: string | null; updated_at: string };
-  /* The version THIS request validated, kept as its own string at read time —
-     the claim below compares against exactly what was checked here. */
   const readVersion = header.updated_at;
-  // Cheap early answer; the conditional claim below is what actually decides.
   if (!sameInstant(readVersion, expectedUpdatedAt)) return c.json(STALE_DOCUMENT, 409);
 
   let lines: AdjustmentLine[] = [];
@@ -476,10 +447,6 @@ inventoryAdjustments.patch('/:id', async (c) => {
   const performedBy = await performerStaffId(c);
   const newNotes = hasNotes ? (String(body.notes ?? '').trim() || null) : header.notes;
 
-  /* THE CLAIM — before any movement. Compare-and-set on the version the editor
-     opened: of two saves of the same version exactly one gets the row back; the
-     other moved nothing and is told to reload. The value is sent back exactly as
-     the header read returned it, so PostgREST compares the same timestamp. */
   const { data: claimed, error: claimErr } = await db.from('stock_adjustments', companyScope(c))
     .update({ notes: newNotes, updated_at: new Date().toISOString() })
     .eq('id', id).eq('updated_at', readVersion)
@@ -511,14 +478,11 @@ inventoryAdjustments.patch('/:id', async (c) => {
   });
 
   if (movements.length) {
-    // One statement — every bucket's correction lands, or none does.
     const { error: mErr } = await db.from('inventory_movements', companyScope(c)).insert(movements);
     if (mErr) return c.json({ error: 'update_failed', reason: mErr.message }, 500);
   }
 
   if (raw) {
-    /* New lines in BEFORE the old ones go, so a failure part-way leaves the
-       document with too many lines (visible, fixable) rather than none. */
     const costFor = (l: AdjustmentLine) => (l.qty > 0 ? costs.get(bucketKeyOf(l)) ?? null : null);
     const { error: insErr } = await db.from('stock_adjustment_lines', companyScope(c))
       .insert(lines.map((l) => lineRow(id, l, costFor(l))));

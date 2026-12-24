@@ -1,25 +1,3 @@
-// ----------------------------------------------------------------------------
-// Photos and documents on every document of the transaction flow, on the whole
-// document and on each line (owner, 16 Oct 2026; migration 0119
-// scm.doc_attachments; rules in lib/doc-attachments.ts).
-//
-//   GET    <document>/:id/attachments            the document's files and each line's (with the files its lines
-//                                                 show from upstream, read-only)
-//   PUT    <document>/:id/attachments?name=&caption=&sha256=&source=&lineId=
-//                                                 one file, the raw bytes as the body, its type as Content-Type;
-//                                                 lineId puts it on that line
-//   PATCH  <document>/:id/attachments/:fileId    { caption }
-//   DELETE <document>/:id/attachments/:fileId    hides it; the row keeps who removed it and when
-//   GET    <document>/:id/attachments/:fileId    the bytes (Range requests answered, so videos play)
-//   POST   /doc-attachments/resolve              the import's check: document numbers (and line numbers / SKUs)
-//                                                 -> documents and lines, and which files are already attached
-//
-// One small router per document, mounted on that document's own prefix in
-// scm/index.ts (the pattern of renovation-doc-flow.ts), so the document's area
-// guard decides who may read and who may add or remove, and no Houzs route file
-// is edited. Before 0119 is applied every call answers 409 not_ready and the
-// pages say attachments are not switched on.
-// ----------------------------------------------------------------------------
 import { Hono, type Context, type Next } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import { activeCompanySql } from '../lib/companyScope';
@@ -48,7 +26,6 @@ async function docOr404(c: C, type: DocType): Promise<DocRef | Response> {
   const doc = await loadDoc(db, type, c.req.param('id') ?? '', activeCompanySql(c, 'd.company_id'));
   if (!doc) {
     const label = DOC_TYPES[type].label;
-    /* "purchase order", but "AP invoice". */
     const said = /^[A-Z]{2}/.test(label) ? label : label.charAt(0).toLowerCase() + label.slice(1);
     return c.json({ error: 'not_found', message: `That ${said} is not in the company you are working in.` }, 404);
   }
@@ -57,7 +34,6 @@ async function docOr404(c: C, type: DocType): Promise<DocRef | Response> {
 
 export async function streamObject(bucket: R2Bucket | undefined, key: string, mime: string, name: string, range: string | undefined): Promise<Response | null> {
   if (!bucket) return null;
-  /* A video plays only when the player can ask for a part of it. */
   const m = range ? /^bytes=(\d+)-(\d*)$/.exec(range) : null;
   if (m) {
     const head = await bucket.head(key);
@@ -87,12 +63,9 @@ export async function streamObject(bucket: R2Bucket | undefined, key: string, mi
 
 export interface LineFiles { id: string; lineNo: number; sku: string; description: string; files: DocFile[] }
 
-/** A document's files by level: its own, and per line its own plus those its line shows from upstream. */
 export async function readDocFiles(db: Db, doc: DocRef): Promise<{ files: DocFile[]; lines: LineFiles[] }> {
   const [own, lines] = await Promise.all([listFiles(db, doc), listLines(db, doc)]);
   const carried = await carriedFiles(db, doc, lines).catch((e) => { console.error('[doc-attachments] carried files', e); return new Map(); });
-  /* Some documents rewrite their lines on every save (receipts, credit notes, AP invoices), so a line can be gone
-     while its files are not: those show with the whole document, marked, rather than vanish. */
   const lineIds = new Set(lines.map((l) => l.id));
   const docFiles = own.filter((f) => !f.lineId || !lineIds.has(f.lineId))
     .map((f) => (f.lineId ? { ...f, from: 'a line since changed' } : f));
@@ -116,12 +89,8 @@ export async function readDocFiles(db: Db, doc: DocRef): Promise<{ files: DocFil
   };
 }
 
-/* The renovation quotation and variation order sit under /renovation, whose area guard lets a viewer through and
-   leaves writes to a permission inside each handler; their files follow the same permission. */
 const WRITE_PERM: Partial<Record<DocType, string>> = { quotation: 'scm.renovation.quote', variation_order: 'scm.renovation.quote' };
 
-/* `sub` puts the document under a prefix that already exists (quotations and variation orders under /renovation,
-   official receipts under /accounting), so scm/index.ts gains no new top-level prefix for the write freeze to map. */
 function router(type: DocType, sub = '') {
   const app = new Hono<{ Bindings: Env; Variables: Variables }>();
   const P = `${sub}/:id/attachments`;
@@ -147,7 +116,6 @@ function router(type: DocType, sub = '') {
   app.put(P, async (c: C) => {
     const doc = await docOr404(c, type);
     if (doc instanceof Response) return doc;
-    /* Typed as always bound; a worker deployed without the binding should answer, not crash. */
     const bucket = c.env.SO_ITEM_PHOTOS as R2Bucket | undefined;
     if (!bucket) return c.json({ error: 'bucket_not_configured' }, 500);
     const db = dbOf(c);
@@ -165,7 +133,6 @@ function router(type: DocType, sub = '') {
     const sha = (c.req.query('sha256') ?? '').toLowerCase();
     const sha256 = SHA.test(sha) ? sha : null;
     const asked = c.req.query('source');
-    // 'pod' only on a goods receipt: its proof-of-receipt photos. A delivery's POD comes from the driver's phone.
     const source = asked === 'import' ? 'import' : asked === 'pod' && type === 'goods_received' ? 'pod' : 'upload';
     const caption = (c.req.query('caption') ?? '').trim().slice(0, 500);
     const name = cleanName(c.req.query('name') ?? '', mime);
@@ -189,7 +156,6 @@ function router(type: DocType, sub = '') {
       ).bind(doc.companyId, type, doc.id, lineId, key, name, mime, size, sha256, caption, source, u.id, u.name).first<{ id: string }>();
       return c.json({ ok: true, duplicate: false, id: row?.id }, 201);
     } catch (e) {
-      /* Two uploads of the same file racing: the unique index keeps one; the second's bytes go. */
       await bucket.delete(key).catch(() => undefined);
       if (/doc_attachments_same_file_idx|duplicate key/i.test(String((e as Error | null)?.message ?? e))) {
         return c.json({ ok: true, duplicate: true, message: `${name} is already attached to ${where}.` });
@@ -221,7 +187,6 @@ function router(type: DocType, sub = '') {
       return c.json({ error: 'not_found', message: 'That file is not kept on this document; remove it where it was added.' }, 404);
     }
     const u = who(c);
-    /* Hidden, not deleted: the row and the stored file are the record of what was attached and who removed it. */
     await dbOf(c).prepare(`UPDATE scm.doc_attachments SET deleted_at = now(), deleted_by = ?, deleted_by_name = ? WHERE id = ?::uuid AND deleted_at IS NULL`)
       .bind(u.id, u.name, fileId).run();
     return c.json({ ok: true });
@@ -274,11 +239,6 @@ export const depositInvoiceAttachments = router('deposit_invoice');
 export const paymentVoucherAttachments = router('payment_voucher');
 export const apInvoiceAttachments = router('ap_invoice');
 
-/* ── The import's check (Supply chain > Import document files) ──
-   POST { items: [{ docType, docNo, line?, sha256 }] } -> per item: the document it names (or none), the line when
-   `line` is given (its line number on the document, counted from 1, or its item code / SKU), and whether that file
-   is already there (or was there and removed). Reads only; the upload itself goes through the document's own PUT
-   above, under the document's own guard. */
 export type ResolveStatus = 'new' | 'attached' | 'removed' | 'no_document' | 'ambiguous' | 'bad_type' | 'no_line' | 'ambiguous_line' | 'no_lines';
 
 export function matchLine(lines: DocLine[], ref: string): { lineId: string } | { status: 'no_line' | 'ambiguous_line' } {

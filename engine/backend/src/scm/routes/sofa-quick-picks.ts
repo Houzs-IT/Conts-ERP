@@ -1,32 +1,3 @@
-// ============================================================================
-// ⚠️  EXTERNAL CLIENT — no screen in THIS repo calls this route. That is
-//     expected, not evidence it is dead.
-//
-//     The consumer is the 2990 POS (pos.2990shome.com, repo wenwei4046/2990s),
-//     which has built against this API since the 2026-07-21 cutover. Neither
-//     repo compiles against the other, so a repo-wide "find usages" here
-//     returns nothing while the route is serving live tablet traffic.
-//
-//     Deleted as dead code on 2026-08-18 (#2422); the POS 404'd in production.
-//     Restored 2026-08-19 (#2459). Before removing it again, grep the POS repo.
-//     POS call sites: apps/pos/src/lib/queries.ts:2237,2267,2294
-// ============================================================================
-// ----------------------------------------------------------------------------
-// /sofa-quick-picks — global Quick Pick layouts (Phase 5).
-//
-// Chairman 2026-05-31: Quick Pick != Combo. A Quick Pick is a VISIBLE saved
-// sofa LAYOUT for easy selection (it may be unpriced). The card price is
-// computed by the POS pricing engine — this table stores NO price.
-//
-//   GET    /sofa-quick-picks?baseModel=  — list active picks (for the POS)
-//   POST   /sofa-quick-picks             — create (Master Admin curates)
-//   DELETE /sofa-quick-picks/:id         — soft-delete
-//
-// Writes are role-gated to sales_director + backend admins (the global layer is
-// Master-Admin-curated). The personal layer lives client-side in
-// apps/pos/src/state/quickpicks.ts (localStorage) and never touches this route.
-// ----------------------------------------------------------------------------
-
 import { Hono, type Context } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import { canWriteScmConfig } from '../lib/houzs-perms';
@@ -40,15 +11,11 @@ export const sofaQuickPicks = new Hono<{ Bindings: Env; Variables: Variables }>(
 
 sofaQuickPicks.use('*', supabaseAuth);
 
-// Houzs-flavoured: gate via canWriteScmConfig (flat `scm.config.write` OR the position policy canWriteConfig flag, see houzs-perms.ts) against
-// the REAL caller (the 2990 staff_role lookup is dead in Houzs — the SCM
-// bridge pins every caller to one super_admin row).
-
 type Row = {
   id: string;
   base_model: string;
   label: string | null;
-  modules: ComboSlots;   // jsonb string[][]
+  modules: ComboSlots;
   depth: string;
   sort_order: number;
   deleted_at: string | null;
@@ -70,10 +37,6 @@ function rowToWire(r: Row) {
   };
 }
 
-/** Accept string[][] (OR-set slots) or a legacy flat string[] (each code → a
- *  singleton slot). Returns null on a malformed payload. A Quick Pick is a
- *  LAYOUT, so PRESERVE the built left-to-right slot order (unlike combos, which
- *  alphabetically sort — that moved a middle Console to the end on render). */
 function validateModules(v: unknown): ComboSlots | null {
   if (!Array.isArray(v) || v.length === 0) return null;
   for (const entry of v) {
@@ -93,15 +56,10 @@ async function requireWriteRole(c: AppContext) {
   return { ok: true as const };
 }
 
-// ── GET / ──────────────────────────────────────────────────────────────
-// Active picks (deleted_at IS NULL), optionally filtered to one base model.
 sofaQuickPicks.get('/', async (c) => {
   const supabase = c.get('supabase');
   const baseModel = (c.req.query('baseModel') ?? '').trim();
 
-  // An absent base model must not fan out to EVERY Model's picks (a sofa SKU
-  // with no base_model would otherwise show layouts from other Models — Phase 5
-  // review). Require the scope; the POS always passes it for a real sofa Model.
   if (!baseModel) return c.json({ picks: [] });
 
   const q = scopeToCompany(
@@ -120,9 +78,6 @@ sofaQuickPicks.get('/', async (c) => {
   return c.json({ picks: ((data ?? []) as unknown as Row[]).map(rowToWire) });
 });
 
-// ── POST / ─────────────────────────────────────────────────────────────
-// Create a global Quick Pick. body: { baseModel, modules: string[][], depth,
-// label?, sortOrder? }. No price — the engine computes it.
 sofaQuickPicks.post('/', async (c) => {
   const gate = await requireWriteRole(c);
   if (!gate.ok) return gate.res;
@@ -183,8 +138,6 @@ sofaQuickPicks.post('/', async (c) => {
   return c.json(rowToWire(data as unknown as Row), 201);
 });
 
-// ── DELETE /:id ────────────────────────────────────────────────────────
-// Soft-delete (deleted_at = now). Active lookup skips it.
 sofaQuickPicks.delete('/:id', async (c) => {
   const gate = await requireWriteRole(c);
   if (!gate.ok) return gate.res;

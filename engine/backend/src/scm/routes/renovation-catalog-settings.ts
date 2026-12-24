@@ -1,24 +1,3 @@
-// ----------------------------------------------------------------------------
-// /api/scm/renovation-catalog — the renovation catalog's sub-categories, edited
-// from Products > SKU Master > Sub-categories (Conts, 2026-10-15).
-//
-// Reads the two tables of migration 0061. Groups are renamed, reordered and hidden
-// here (migration 0348), but a new one is born under Accounting > Item Groups
-// (accounting-item-groups.ts), which extends the category enum and adds it to this
-// list. Sub-categories can be added, renamed, reordered
-// and hidden, never deleted: SKUs, PO/GRN lines and procurement dates store the
-// code. A WORKS sub-category is a site trade; one added here gets its task laid
-// out after the built-in trade order. The site-trade services under SERVICE stay
-// fixed (isFixedSub). The list is shared by every company, like the table.
-// Writes need the same permission as editing a SKU (canWriteScmConfig).
-//
-// Units (migration 0118) are edited here too. A unit's code is what prints and
-// what an import sheet names, and its measure flag decides whether a line asks
-// for a length or area, so both are fixed once added. The eight built-in units
-// can be hidden but not deleted (code falls back to them); UNIT and FT, the
-// fallbacks themselves, cannot be hidden. An added unit can be deleted while no
-// SKU and no document line uses it.
-// ----------------------------------------------------------------------------
 import { Hono, type Context } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import { canWriteScmConfig } from '../lib/houzs-perms';
@@ -49,14 +28,12 @@ const toDef = (r: SubRow): SubCategoryDef => ({
   active: r.active,
 });
 
-/** The master list of categories (groups). */
 export async function loadCategoryGroups(sb: Sb): Promise<Array<{ code: string; label: string }>> {
   const { data, error } = await sb.from('product_category_groups').select('code, label').order('sort_order');
   if (error) throw new Error(`categories could not be read: ${error.message}`);
   return (data ?? []) as Array<{ code: string; label: string }>;
 }
 
-/** Every sub-category in the database, hidden ones included (a SKU may still carry one). */
 export async function loadSubCategories(sb: Sb): Promise<SubCategoryDef[]> {
   const { data, error } = await sb
     .from('product_sub_categories')
@@ -81,19 +58,16 @@ const toUom = (r: UomRow): UomDef => ({
 
 const UOM_COLS = 'code, label, print_label, measure, builtin, sort_order, active';
 
-/** Every unit in the database, hidden ones included (a SKU or line may still carry one). */
 export async function loadUoms(sb: Sb): Promise<UomDef[]> {
   const { data, error } = await sb.from('product_uoms').select(UOM_COLS).order('sort_order');
   if (error) throw new Error(`units could not be read: ${error.message}`);
   return ((data ?? []) as UomRow[]).map(toUom);
 }
 
-/** The same list for the document routes, which talk SQL. */
 export async function loadUomsSql(db: RenoDb): Promise<UomDef[]> {
   return (await db.q<UomRow>(`select ${UOM_COLS} from scm.product_uoms order by sort_order`)).map(toUom);
 }
 
-/* Code fallbacks: a SKU with no unit is UNIT, a measured line with no unit is FT. */
 const UNHIDEABLE_UOMS = ['UNIT', 'FT'];
 
 export const renovationCatalogSettings = new Hono<{ Bindings: Env; Variables: Variables }>();
@@ -112,7 +86,6 @@ const cleanLabel = (v: unknown): string | null => {
 
 interface GroupRow { code: string; label: string; sort_order: number; active?: boolean }
 
-/* select('*'): `active` arrives with migration 0348; before it every group reads as shown. */
 async function loadGroupRows(sb: Sb): Promise<Array<Required<GroupRow>>> {
   const { data, error } = await sb.from('product_category_groups').select('*').order('sort_order');
   if (error) throw new Error(`categories could not be read: ${error.message}`);
@@ -129,8 +102,6 @@ renovationCatalogSettings.get('/', async (c) => {
   }
 });
 
-/* Groups are renamed, reordered and hidden here, never added or deleted: a new group needs its accounts, so it is
-   born under Accounting > Item Groups, and SKUs, documents and accounting keep the code of a hidden one. */
 renovationCatalogSettings.patch('/groups/:code', async (c) => {
   if (!canWriteScmConfig(c)) return refuse(c, 403, 'forbidden', 'You cannot change the catalog.');
   const b = await body(c);
@@ -180,7 +151,6 @@ renovationCatalogSettings.post('/sub-categories', async (c) => {
   if (!label) return refuse(c, 400, 'invalid_label', 'Type a name of up to 60 characters.');
   const code = subCategoryCodeOf(label);
   if (code.length < 2 || !/^[A-Z]/.test(code)) return refuse(c, 400, 'invalid_label', 'The name needs to start with a letter.');
-  /* A code that is also a category (SOFA, SERVICE, ...) would read as a legacy category on import. */
   if ((CATALOG_GROUPS as readonly string[]).includes(code) || groups.some((g) => g.code === code)) return refuse(c, 409, 'code_taken', `"${label}" is already a group name.`);
   const taskCategory = group === 'WORKS' ? taskCategoryDef(code) : null;
   if (taskCategory) return refuse(c, 409, 'task_category_taken', `"${label}" is already the site task "${taskCategory.label}". Pick another name for the trade.`);
@@ -232,7 +202,6 @@ renovationCatalogSettings.patch('/sub-categories/:code', async (c) => {
   }
   if (b.active !== undefined) {
     if (typeof b.active !== 'boolean') return refuse(c, 400, 'invalid_active', 'active must be true or false.');
-    /* Old Houzs categories (SOFA, BEDLINES, ...) map to their sub-category through this row. */
     if (!b.active && (cur.legacy?.length ?? 0) > 0) {
       return refuse(c, 400, 'legacy_mapped', `"${cur.label}" holds the older ${cur.legacy!.join(', ')} SKUs and cannot be hidden.`);
     }
@@ -329,7 +298,6 @@ renovationCatalogSettings.delete('/uoms/:code', async (c) => {
   if (!cur) return refuse(c, 404, 'not_found', 'That unit does not exist.');
   if (cur.builtin) return refuse(c, 400, 'builtin_unit', `${cur.label} is a built-in unit. Hide it instead.`);
 
-  /* Every company's SKUs count, the list is shared. A measured line keeps its unit in measure_uom. */
   const used = async (table: string, col: string) => {
     const { count, error } = await sb.from(table).select(col, { count: 'exact', head: true }).eq(col, code);
     if (error) throw new Error(`${table} could not be read: ${error.message}`);

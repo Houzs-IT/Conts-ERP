@@ -106,11 +106,6 @@ reports.get('/sales-order-detail-listing', async (c) => {
      lookup is the documented non-admin 500. */
   const scopeIds = await resolveSalesScopeIds(sb, c.env, c.get('houzsUser')?.id, canViewAllSales(c));
 
-  // Pull SO header + items as nested join. supabase-js renders the nested
-  // table as a property on the item row — we flatten it back out below so
-  // the client doesn't need to traverse mfg_sales_orders.*.
-  // PostgREST's 1000-row cap silently truncated this listing — page through so
-  // a wide date range returns every line, not just the first 1000.
   const { data, error } = await paginateAll((pFrom, pTo) => {
     let q = sb
       .from('mfg_sales_order_items')
@@ -138,15 +133,9 @@ reports.get('/sales-order-detail-listing', async (c) => {
     if (docNo)      q = q.ilike('doc_no', `%${docNo}%`);
     if (itemCode)   q = q.ilike('item_code', `%${itemCode}%`);
     if (debtorCode) q = q.eq('debtor_code', debtorCode);
-    /* salesperson_id lives on the HEADER — filter the EMBEDDED table. The
-       `!inner` join makes an embedded filter narrow the parent rows (same
-       mechanism the DO/SI listings below already use for docNo/debtorCode). */
     if (scopeIds) q = q.in('mfg_sales_orders.salesperson_id', scopeIds);
-    q = scopeToCompany(q, c); // multi-company: isolate to the active company
-    /* A cancelled line is no longer part of the order: listing it made the export's lines add up to more than the
-       order total (owner, 16 Nov 2026: 517 cancelled lines on 17 orders). */
+    q = scopeToCompany(q, c);
     q = q.not('cancelled', 'is', true);
-    // Sort: line-level for item_code, header-level (joined) for date/doc_no.
     if (sortBy === 'item_code') {
       q = q.order('item_code', { ascending: true });
     } else if (sortBy === 'doc_no') {
@@ -159,8 +148,6 @@ reports.get('/sales-order-detail-listing', async (c) => {
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
 
   type ItemRow = Record<string, unknown> & {
-    // Supabase's foreign-table join can return either a single object or an
-    // array — both shapes are normalised in the flatten pass below.
     mfg_sales_orders: Record<string, unknown> | Record<string, unknown>[] | null;
     line_date: string | null;
     doc_no: string;
@@ -171,11 +158,6 @@ reports.get('/sales-order-detail-listing', async (c) => {
   };
   const itemsRaw = (data ?? []) as unknown as ItemRow[];
 
-  // paid_sen is derived live from the mfg_sales_order_payments ledger.
-  // Aggregate once for all docs in this result and attach as paid_total_sen.
-  // Also capture per-doc: last_payment_at (MAX paid_at) + the most-recent
-  // payment's account_sheet / approval_code / collected_by. collected_by is a
-  // staff.id uuid, so resolve once via a second batch query to staff.
   const docNos = Array.from(new Set(itemsRaw.map((i) => i.doc_no))).filter(Boolean);
   const paidByDoc = new Map<string, number>();
   type PaymentMeta = {
@@ -185,8 +167,6 @@ reports.get('/sales-order-detail-listing', async (c) => {
     collectedById: string | null;
   };
   const paymentMetaByDoc = new Map<string, PaymentMeta>();
-  // The Approval Code column aggregates EVERY ledger code (a doc can be paid
-  // in multiple instalments, each with its own code).
   const approvalCodesByDoc = new Map<string, Array<{ paidAt: string | null; code: string }>>();
   if (docNos.length > 0) {
     // chunkIn — docNos can exceed 1000 (un-truncated listing) and a doc can have
@@ -215,8 +195,6 @@ reports.get('/sales-order-detail-listing', async (c) => {
         approvalCodesByDoc.set(key, arr);
       }
       const prev = paymentMetaByDoc.get(key);
-      // "Most recent" = max paid_at; on tie keep first seen. Null paid_at
-      // sorts older than any real date.
       const isNewer = !prev || !prev.lastPaidAt || (row.paid_at && row.paid_at > prev.lastPaidAt);
       if (isNewer) {
         paymentMetaByDoc.set(key, {
@@ -229,15 +207,11 @@ reports.get('/sales-order-detail-listing', async (c) => {
     }
   }
 
-  // Resolve collected_by uuids → staff.name in a single batch query so
-  // each row can display a human-readable collector name.
   const collectorIds = Array.from(new Set(
     [...paymentMetaByDoc.values()].map((m) => m.collectedById).filter((v): v is string => Boolean(v))
   ));
   const staffNameById = new Map<string, string>();
   if (collectorIds.length > 0) {
-    // chunkIn — bound the collector-name resolve so the .in() list never exceeds
-    // 1000 and PostgREST's cap can't drop names (unresolved collector → blank).
     const { data: staffRows, error: staffErr } = await chunkIn(collectorIds, (batch, pFrom, pTo) => sb
       .from('staff')
       .select('id, name')
@@ -250,37 +224,23 @@ reports.get('/sales-order-detail-listing', async (c) => {
     }
   }
 
-  // Flatten the join + apply the header-level date range filters in JS
-  // (supabase-js can't .gte() across a joined table without rpc).
   const rows = itemsRaw
     .map((r) => {
-      // Supabase returns the joined header as either a single object or
-      // a one-element array depending on selection — normalise to single.
       const rawHeader = r.mfg_sales_orders;
       const h: Record<string, unknown> = Array.isArray(rawHeader)
         ? ((rawHeader[0] as Record<string, unknown>) ?? {})
         : ((rawHeader as Record<string, unknown>) ?? {});
       const flat: Record<string, unknown> = { ...r };
       delete flat.mfg_sales_orders;
-      // Header fields fill any line field that's empty (debtor_code, agent, etc.).
       for (const [k, v] of Object.entries(h)) {
         if (k in flat && flat[k] != null && flat[k] !== '') continue;
         flat[k] = v;
       }
-      // Always expose so_date + currency + status under canonical names too.
       flat.so_date  = h.so_date  ?? flat.so_date  ?? flat.line_date ?? null;
       flat.currency = h.currency ?? 'MYR';
       flat.status   = h.status   ?? null;
       flat.customer_delivery_date = h.customer_delivery_date ?? null;
-      // Per-doc paid total from the payments ledger (replaces legacy paid_sen).
       flat.paid_total_sen = paidByDoc.get(r.doc_no) ?? 0;
-      /* Light the Fabric / Divan / Leg columns from what SO lines ACTUALLY
-         carry. Fabric: three sources, most specific first — fabricColor
-         (GRN hand-keyed) ?? colourLabel (POS human label) ?? fabricCode (the
-         shared code). Divan/Leg: real column (GRN paths) ?? the variants the
-         SO paths write — legHeight / sofaLegHeight / divanHeight. Values can
-         be strings ('4"', 'No Leg'): normalise to a NUMBER when parseable
-         (frontend renders n″ + numeric sort) else pass the raw string. */
       const variantsObj = (r.variants ?? null) as Record<string, unknown> | null;
       const vStr = (k: string): string | null => {
         const v = variantsObj?.[k];
@@ -293,13 +253,12 @@ reports.get('/sales-order-detail-listing', async (c) => {
           const raw = vStr(k);
           if (!raw) continue;
           const m = raw.match(/^(-?\d+(?:\.\d+)?)\s*(?:"|”|inch(?:es)?)?$/i);
-          return m && m[1] ? Number(m[1]) : raw; // '4"' → 4; 'No Leg' → as-is
+          return m && m[1] ? Number(m[1]) : raw;
         }
         return null;
       };
       flat.divan_height = heightVal(r.divan_height_inches, 'divanHeight');
       flat.leg_height   = heightVal(r.leg_height_inches, 'legHeight', 'sofaLegHeight');
-      // Per-doc payment meta (last receipt only).
       const pm = paymentMetaByDoc.get(r.doc_no);
       flat.last_payment_at = pm?.lastPaidAt   ?? null;
       flat.account_sheet   = pm?.accountSheet ?? null;
@@ -334,41 +293,6 @@ reports.get('/sales-order-detail-listing', async (c) => {
   return c.json({ rows });
 });
 
-// ----------------------------------------------------------------------------
-// L2 line-level Detail Listings for Delivery Order / Sales Invoice / Delivery
-// Return. Same shape as /sales-order-detail-listing: flatten the header onto
-// every line, apply filter params, return { rows: [...] }.
-//
-//   DO  : delivery_order_items     joined with delivery_orders
-//   SI  : sales_invoice_items      joined with sales_invoices
-//   DR  : delivery_return_items    joined with delivery_returns
-//
-// Delivery Return has a `refund_sen` instead of revenue — surfaced as
-// `total_sen` so the column reuse is straightforward.
-//
-// FINANCE: none of these three SELECT a cost or margin column (DO/SI carry
-// unit_price/discount/tax/line_total, DR carries unit_price/refund) — all
-// selling-side money the customer's own document shows them. Audited row by row
-// against lib/finance-keys.ts; no strip is needed. Add one the moment a cost
-// column joins a SELECT here.
-//
-// SCOPE: DO + SI ARE row-scoped below, because delivery-orders-mfg.ts and
-// sales-invoices.ts row-scope their own list handlers — leaving the report open
-// would let a rep read through the report exactly what the module page denies
-// them. DR is deliberately NOT scoped: delivery-returns.ts does not row-scope
-// its own list either, so scoping only the report would invent a rule the DR
-// module does not have. That module-level gap is real and flagged in
-// BUG-HISTORY (fix/c1-reports) rather than half-fixed here.
-//   DR UPDATE (feat/dead-cells-and-returns, 2026-07-17): the Sales cohort is now
-//   DENIED this listing outright (salesJdDenial — the owner's returns rule, which
-//   /delivery-returns/* enforces at its mount and this router could not). That is
-//   a COHORT gate, not a row scope: the "who may open the DR module at all"
-//   question, answered the same way in both places. It does NOT close the scoping
-//   gap above — a non-Sales caller with scm.access still reads every DR row here,
-//   exactly as they read every DR row on the module page. Still one gap, still
-//   flagged, still not half-fixed.
-// ----------------------------------------------------------------------------
-
 type AnyRow = Record<string, unknown>;
 
 const flattenJoin = (item: AnyRow, headerKey: string): AnyRow => {
@@ -378,8 +302,6 @@ const flattenJoin = (item: AnyRow, headerKey: string): AnyRow => {
     : ((rawHeader as AnyRow) ?? {});
   const flat: AnyRow = { ...item };
   delete flat[headerKey];
-  // Item columns win over header columns when both exist (line-level
-  // debtor_code etc.); fall through to header values otherwise.
   for (const [k, v] of Object.entries(h)) {
     if (k in flat && flat[k] != null && flat[k] !== '') continue;
     flat[k] = v;
@@ -387,7 +309,6 @@ const flattenJoin = (item: AnyRow, headerKey: string): AnyRow => {
   return flat;
 };
 
-/* ── Delivery Order Detail Listing ──────────────────────────────────── */
 reports.get('/delivery-order-detail-listing', async (c) => {
   const sb = c.get('supabase');
   const dateFrom    = c.req.query('dateFrom');
@@ -396,11 +317,8 @@ reports.get('/delivery-order-detail-listing', async (c) => {
   const debtorCode  = c.req.query('debtorCode');
   const itemCode    = c.req.query('itemCode');
 
-  /* Same own+downline scope the DO list handler applies (delivery-orders-mfg.ts
-     `.in('salesperson_id', scopeIds)`); resolved once, outside the pager. */
   const scopeIds = await resolveSalesScopeIds(sb, c.env, c.get('houzsUser')?.id, canViewAllSales(c));
 
-  // PostgREST's 1000-row cap silently truncated this listing — page through.
   const { data, error } = await paginateAll((pFrom, pTo) => {
     let q = sb
       .from('delivery_order_items')
@@ -419,7 +337,7 @@ reports.get('/delivery-order-detail-listing', async (c) => {
     if (itemCode)   q = q.ilike('item_code', `%${itemCode}%`);
     if (debtorCode) q = q.eq('delivery_orders.debtor_code', debtorCode);
     if (scopeIds)   q = q.in('delivery_orders.salesperson_id', scopeIds);
-    q = scopeToCompany(q, c); // multi-company: isolate to the active company
+    q = scopeToCompany(q, c);
     return q.range(pFrom, pTo);
   });
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
@@ -427,7 +345,6 @@ reports.get('/delivery-order-detail-listing', async (c) => {
   const rows = ((data ?? []) as unknown as AnyRow[])
     .map((r) => {
       const flat = flattenJoin(r, 'delivery_orders');
-      // Normalise common field names used by the L2 page.
       flat.doc_no = flat.do_number;
       flat.line_date = flat.do_date;
       flat.total_sen = flat.line_total_sen ?? 0;
@@ -439,13 +356,11 @@ reports.get('/delivery-order-detail-listing', async (c) => {
       if (dateTo   && (!d || d > dateTo))   return false;
       return true;
     });
-  // The order's customer reference, for the listing's row search.
   await stampSoRefs(sb, rows, 'so_doc_no', (q) => scopeToCompany(q, c), 'do-detail-listing');
 
   return c.json({ rows });
 });
 
-/* ── Sales Invoice Detail Listing ───────────────────────────────────── */
 reports.get('/sales-invoice-detail-listing', async (c) => {
   const sb = c.get('supabase');
   const dateFrom    = c.req.query('dateFrom');
@@ -454,11 +369,8 @@ reports.get('/sales-invoice-detail-listing', async (c) => {
   const debtorCode  = c.req.query('debtorCode');
   const itemCode    = c.req.query('itemCode');
 
-  /* Same own+downline scope the SI list handler applies (sales-invoices.ts
-     `.in('salesperson_id', scopeIds)`); resolved once, outside the pager. */
   const scopeIds = await resolveSalesScopeIds(sb, c.env, c.get('houzsUser')?.id, canViewAllSales(c));
 
-  // PostgREST's 1000-row cap silently truncated this listing — page through.
   const { data, error } = await paginateAll((pFrom, pTo) => {
     let q = sb
       .from('sales_invoice_items')
@@ -477,7 +389,7 @@ reports.get('/sales-invoice-detail-listing', async (c) => {
     if (itemCode)   q = q.ilike('item_code', `%${itemCode}%`);
     if (debtorCode) q = q.eq('sales_invoices.debtor_code', debtorCode);
     if (scopeIds)   q = q.in('sales_invoices.salesperson_id', scopeIds);
-    q = scopeToCompany(q, c); // multi-company: isolate to the active company
+    q = scopeToCompany(q, c);
     return q.range(pFrom, pTo);
   });
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
@@ -490,7 +402,6 @@ reports.get('/sales-invoice-detail-listing', async (c) => {
      A failed stamp leaves the slice at 0 and the balance UN-adjusted, which is
      the only direction a report of what is owed may be wrong in. */
   const depositByInvoice = new Map<string, number>();
-  /* The credit notes knocked off the invoice (si-credit-notes.ts) come off like the deposit. */
   const creditByInvoice = new Map<string, number>();
   {
     const stubs: Array<Record<string, unknown>> = [];
@@ -527,9 +438,7 @@ reports.get('/sales-invoice-detail-listing', async (c) => {
       const flat = flattenJoin(r, 'sales_invoices');
       flat.doc_no = flat.invoice_number;
       flat.line_date = flat.invoice_date;
-      // Use the LINE total, not the header total, for revenue column on L2.
       flat.total_sen = flat.line_total_sen ?? 0;
-      // Outstanding = header total − header paid (per doc, repeated per line).
       flat.header_total_sen    = headerTotal;
       flat.header_paid_sen     = headerPaid;
       flat.header_discount_sen = headerDiscount;
@@ -547,13 +456,11 @@ reports.get('/sales-invoice-detail-listing', async (c) => {
       if (dateTo   && (!d || d > dateTo))   return false;
       return true;
     });
-  // The order's customer reference, for the listing's row search.
   await stampSoRefs(sb, rows, 'so_doc_no', (q) => scopeToCompany(q, c), 'si-detail-listing');
 
   return c.json({ rows });
 });
 
-/* ── Delivery Return Detail Listing ────────────────────────────────── */
 reports.get('/delivery-return-detail-listing', async (c) => {
   /* THE SECOND DOOR TO DELIVERY RETURNS, and closing only the first would have
      been a fake close. /reports is mounted on the COARSE umbrella (scm/index.ts
@@ -576,7 +483,6 @@ reports.get('/delivery-return-detail-listing', async (c) => {
   const debtorCode  = c.req.query('debtorCode');
   const itemCode    = c.req.query('itemCode');
 
-  // PostgREST's 1000-row cap silently truncated this listing — page through.
   const { data, error } = await paginateAll((pFrom, pTo) => {
     let q = sb
       .from('delivery_return_items')
@@ -592,7 +498,7 @@ reports.get('/delivery-return-detail-listing', async (c) => {
     if (docNo)      q = q.ilike('delivery_returns.return_number', `%${docNo}%`);
     if (itemCode)   q = q.ilike('item_code', `%${itemCode}%`);
     if (debtorCode) q = q.eq('delivery_returns.debtor_code', debtorCode);
-    q = scopeToCompany(q, c); // multi-company: isolate to the active company
+    q = scopeToCompany(q, c);
     return q.range(pFrom, pTo);
   });
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
@@ -613,8 +519,6 @@ reports.get('/delivery-return-detail-listing', async (c) => {
       flat.doc_no = flat.return_number;
       flat.line_date = flat.return_date;
       flat.total_sen = lineRefund;
-      // "Outstanding" for a return = pending payout (status not yet REFUNDED
-      // / CREDIT_NOTED / REJECTED).
       const headerStatus = String(flat.status ?? '');
       const settled = headerStatus === 'REFUNDED' || headerStatus === 'CREDIT_NOTED' || headerStatus === 'REJECTED';
       flat.balance_sen = settled ? 0 : headerRefund;
@@ -666,7 +570,6 @@ function fairCaller(c: { get(key: 'houzsUser'): Variables['houzsUser'] }): AuthU
   return { position_name: hu.position_name ?? null, permissions_set: hu.permissions_set } as AuthUser;
 }
 
-/* The SO-header columns every stage needs — fair dims + the money split. */
 const FAIR_SO_COLS = `
   doc_no, so_date, ref, venue, venue_id, customer_state, salesperson_id, project_id, branding,
   local_total_sen, total_revenue_sen, deposit_sen,
@@ -691,7 +594,6 @@ type FairSoHeader = {
   total_cost_sen: number | null;
 };
 
-/* Read the `stage` + shared filter query params off the request. */
 function readFairFilters(c: { req: { query(k: string): string | undefined } }): FairFilters {
   const projectRaw = c.req.query('project');
   const project = projectRaw != null && projectRaw.trim() !== '' && Number.isFinite(Number(projectRaw)) ? Number(projectRaw) : null;
@@ -707,8 +609,6 @@ function readFairFilters(c: { req: { query(k: string): string | undefined } }): 
   };
 }
 
-/* Fetch the CONFIRMED SOs of a fair matching the filters. The single source of
-   truth for "which orders are in scope" — all three stages start here. */
 async function fetchFairSos(
   c: any,
   filters: FairFilters,
@@ -716,28 +616,10 @@ async function fetchFairSos(
   const sb = c.get('supabase');
   const { from, to } = resolveDateWindow(filters);
   const { data, error } = await paginateAll((pFrom: number, pTo: number) => {
-    /* SCOPE (owner 2026-08-31: 「很多单都没进得来…可能因为我还没 delivered」).
-       This read anchored on status='CONFIRMED' alone, so an order LEFT the
-       report the moment the floor delivered it: measured on 2990, 34 of 49
-       delivery orders were invisible for exactly that reason, and doing more
-       business made the report emptier. A fair's completed business is still
-       its business — only a DRAFT (not yet a sale) and a CANCELLED order are
-       out. */
     let q = sb.from('mfg_sales_orders').select(FAIR_SO_COLS).not('status', 'in', '(DRAFT,CANCELLED)');
     if (filters.project != null) q = q.eq('project_id', filters.project);
-    /* Filter by the venue TEXT, not venue_id. mfg_sales_orders.venue_id is a UUID
-       FK to the empty/unused scm.venues; the SO write path NULLs it for every
-       venue picked from public.project_venues (the modern New-SO path) and keeps
-       only the `venue` TEXT column, which routes/mfg-sales-orders.ts documents as
-       "the source of truth for the venue". So an eq on venue_id matched almost
-       nothing and the Venue dropdown built off it was always empty (BUG-HISTORY
-       2026-07-24). Match STATE/BRANDING: the dropdown lists distinct venue TEXT
-       and filters on it. */
     if (filters.venue)       q = q.eq('venue', filters.venue);
     if (filters.state)       q = q.eq('customer_state', filters.state);
-    /* NO branding predicate here: header branding is blank on nearly every SO
-       (the create form has no branding field), so an eq matched nothing. The
-       handler derives display branding after this fetch and filters there. */
     if (filters.salesperson) q = q.eq('salesperson_id', filters.salesperson);
     if (from) q = q.gte('so_date', from);
     if (to)   q = q.lte('so_date', to);
@@ -749,7 +631,6 @@ async function fetchFairSos(
   return { rows: (data ?? []) as unknown as FairSoHeader[] };
 }
 
-/* Resolve salesperson uuid → staff.name for a set of ids (batched). */
 async function resolveStaffNames(c: any, ids: string[]): Promise<Map<string, string>> {
   const sb = c.get('supabase');
   const out = new Map<string, string>();
@@ -763,9 +644,6 @@ async function resolveStaffNames(c: any, ids: string[]): Promise<Map<string, str
   return out;
 }
 
-/* Resolve project_id (int) → { name, start_date, end_date } from the PUBLIC
-   schema (projects lives in public, not scm — read via c.env.DB, the same
-   binding createSalesOrderCore stamps the link from). */
 type ProjectMeta = { name: string | null; start_date: string | null; end_date: string | null };
 async function resolveProjects(c: any, ids: number[]): Promise<Map<number, ProjectMeta>> {
   const out = new Map<number, ProjectMeta>();
@@ -809,7 +687,6 @@ async function fetchPaymentsByDoc(c: any, docNos: string[]): Promise<Map<string,
   return byDoc;
 }
 
-/* Shared "fair identity" columns emitted on every stage row. */
 function fairDims(
   h: FairSoHeader,
   staffNames: Map<string, string>,
@@ -830,11 +707,6 @@ function fairDims(
   };
 }
 
-/* Resolve a fair (project_id) → its brand and the brand's cost-rate card, both
-   from the PUBLIC schema via c.env.DB (project_cost_rates + projects live there,
-   the same binding resolveProjects + services/projectCostRates.ts read). A fair
-   whose project has no brand, or whose brand has no rate row, yields rate=null —
-   the P&L then reports zero overhead rather than blocking. Never throws. */
 async function resolveFairRate(c: any, projectId: number): Promise<{ brand: string | null; rate: FairCostRate | null }> {
   try {
     const proj = (await c.env.DB.prepare('SELECT brand FROM projects WHERE id = ?')
@@ -857,10 +729,6 @@ async function resolveFairRate(c: any, projectId: number): Promise<{ brand: stri
 
 type FairCtx = Context<{ Bindings: Env; Variables: Variables }>;
 
-/* Exported so the route test can drive the handler DIRECTLY on a bare Hono app
-   (injecting supabase + houzsUser + env.DB via its own middleware), without the
-   supabaseAuth bridge — which cannot run in the test harness. Registered on the
-   real router with supabaseAuth in front, below. */
 export const fairReportHandler = async (c: FairCtx) => {
   const stage = parseStage(c.req.query('stage'));
   if (!stage) return c.json({ error: 'The `stage` parameter is required and must be one of: so, do, invoice.' }, 400);
@@ -874,15 +742,7 @@ export const fairReportHandler = async (c: FairCtx) => {
 
   const sb = c.get('supabase');
 
-  /* Header `branding` is blank on essentially every SO (the create form has
-     never had a branding field — see lib/derive-line-branding.ts), so the raw
-     column rendered a dash on every report row. Derive the display branding
-     the SO LIST shows (first MAIN line's brand -> catalog mattress fallback ->
-     bedframe-only "BEDFRAME"), and apply the branding FILTER against the
-     derived value — the old SQL eq on the raw header column matched nothing. */
   {
-    /* "Blank" includes the book's PLACEHOLDER spellings — "NONE" sits on 170
-       imported orders and is not a brand (owner 2026-08-31, HC-SO-013402). */
     const blank = soRowsAll.filter((r) => isPlaceholderBrandText(r.branding)).map((r) => r.doc_no);
     if (blank.length > 0) {
       const derived = await deriveDisplayBrandingByDoc(sb, c, blank);
@@ -909,10 +769,8 @@ export const fairReportHandler = async (c: FairCtx) => {
     month: filters.month ?? null, date_from: filters.dateFrom ?? null, date_to: filters.dateTo ?? null,
   };
 
-  // ── stage=so ──────────────────────────────────────────────────────────────
   if (stage === 'so') {
     const payByDoc = await fetchPaymentsByDoc(c, soRows.map((r) => r.doc_no));
-    /* Paid on the order's invoices counts as paid on the order (so-outstanding soPaidSen). */
     const invRec = await readSoInvoiceReceipts(c.get('supabase'), soRows.map((r) => r.doc_no), activeCompanyId(c) ?? null);
     if (!invRec.ok) return c.json({ error: 'load_failed', reason: invRec.reason }, 500);
     const rows = soRows.map((h) => {
@@ -951,10 +809,6 @@ export const fairReportHandler = async (c: FairCtx) => {
     return c.json({ stage, rows, summary, filters: filtersEcho, meta: { access_tier: access.tier } });
   }
 
-  // ── stage=pnl ───────────────────────────────────────────────────────────────
-  // Per fair: revenue (confirmed SO amount) vs the three-way fulfillment cost
-  // (most-progressed booked stage per order) vs the project_cost_rates overhead.
-  // REQUIRES a fair (project) so the per-brand rate card resolves to one row.
   if (stage === 'pnl') {
     if (filters.project == null) {
       return c.json({
@@ -968,8 +822,6 @@ export const fairReportHandler = async (c: FairCtx) => {
 
     const pnlDocNos = soRows.map((r) => r.doc_no);
 
-    // DO cost per SO — Σ COALESCE(ship_cost_sen, unit_cost_sen) × qty over
-    // the SO's delivery-order lines. Absent (null) when the SO has no DO.
     const doCostBySo = new Map<string, number>();
     if (pnlDocNos.length > 0) {
       const { data: doData, error: doErr } = await chunkIn(pnlDocNos, (batch: string[], pFrom: number, pTo: number) => scopeToCompany(sb
@@ -1002,8 +854,6 @@ export const fairReportHandler = async (c: FairCtx) => {
       }
     }
 
-    // SI (landed) cost per SO — Σ line cost over the SO's sales-invoice lines.
-    // Absent (null) when the SO has no SI.
     const siCostBySo = new Map<string, number>();
     if (pnlDocNos.length > 0) {
       const { data: siData, error: siErr } = await chunkIn(pnlDocNos, (batch: string[], pFrom: number, pTo: number) => scopeToCompany(sb
@@ -1091,9 +941,7 @@ export const fairReportHandler = async (c: FairCtx) => {
     return c.json({ stage, rows: [], summary, filters: filtersEcho, meta: { access_tier: access.tier } });
   }
 
-  // ── stage=do ──────────────────────────────────────────────────────────────
   if (stage === 'do') {
-    // DOs whose SO is in the fair (link by so_doc_no text — no FK to embed on).
     const { data: doData, error: doErr } = await chunkIn(docNos, (batch: string[], pFrom: number, pTo: number) => scopeToCompany(sb
       .from('delivery_orders')
       .select('id, do_number, so_doc_no, do_date, delivered_at, status')
@@ -1102,7 +950,6 @@ export const fairReportHandler = async (c: FairCtx) => {
     if (doErr) return c.json({ error: 'load_failed', reason: doErr.message }, 500);
     const dos = (doData ?? []) as Array<{ id: string; do_number: string; so_doc_no: string | null; do_date: string | null; delivered_at: string | null; status: string | null }>;
 
-    // Their lines (cost), grouped per DO id.
     const linesByDo = new Map<string, Array<{ qty: number | null; unit_cost_sen: number | null; ship_cost_sen: number | null }>>();
     const doIds = dos.map((d) => d.id);
     if (doIds.length > 0) {
@@ -1131,14 +978,10 @@ export const fairReportHandler = async (c: FairCtx) => {
         so_no: d.so_doc_no,
         status: d.status,
         qty: doCost.qty,
-        // The linked SO's amount (product + service) — same value the SO tab
-        // shows in its Amount column, so the two stages reconcile per SO.
         so_amount_sen: h ? fairSoMoney(h).amount_sen : null,
         total_so_cost_sen: totalSoCost,
         total_do_cost_sen: doCost.total_do_cost_sen,
         do_cost_is_legacy: doCost.is_legacy,
-        /* Stock left before any lot existed, so FIFO froze it at zero — the row
-           would otherwise read as a naked 100% margin (2990-DO-2607-021). */
         do_cost_ship_anyway: doCost.has_zero_frozen,
         cost_delta_sen: costDelta,
         so_margin_pct: marginPct(Number(h?.local_total_sen ?? 0), totalSoCost),
@@ -1149,9 +992,6 @@ export const fairReportHandler = async (c: FairCtx) => {
     return c.json({ stage, rows, summary, filters: filtersEcho, meta: { access_tier: access.tier } });
   }
 
-  // ── stage=invoice ───────────────────────────────────────────────────────────
-  // SIs whose SO is in the fair. so_cost = SO total_cost; do_cost = the linked
-  // DO's cost; landed(SI) cost = Σ SI line cost.
   const { data: siData, error: siErr } = await chunkIn(docNos, (batch: string[], pFrom: number, pTo: number) => scopeToCompany(sb
     .from('sales_invoices')
     .select('id, invoice_number, so_doc_no, delivery_order_id, invoice_date, total_sen, status')
@@ -1160,7 +1000,6 @@ export const fairReportHandler = async (c: FairCtx) => {
   if (siErr) return c.json({ error: 'load_failed', reason: siErr.message }, 500);
   const sis = (siData ?? []) as Array<{ id: string; invoice_number: string; so_doc_no: string | null; delivery_order_id: string | null; invoice_date: string | null; total_sen: number | null; status: string | null }>;
 
-  // SI line costs grouped per SI id.
   const siLinesById = new Map<string, Array<{ qty: number | null; unit_cost_sen: number | null; line_cost_sen: number | null }>>();
   const siIds = sis.map((s) => s.id);
   if (siIds.length > 0) {
@@ -1177,7 +1016,6 @@ export const fairReportHandler = async (c: FairCtx) => {
     }
   }
 
-  // DO cost for each linked delivery_order_id (for the do_cost column of the progression).
   const linkedDoIds = Array.from(new Set(sis.map((s) => s.delivery_order_id).filter((v): v is string => Boolean(v))));
   const doCostById = new Map<string, number>();
   if (linkedDoIds.length > 0) {
@@ -1220,14 +1058,6 @@ export const fairReportHandler = async (c: FairCtx) => {
 };
 reports.get('/fair-report', fairReportHandler);
 
-// ----------------------------------------------------------------------------
-// GET /reports/fair-report/:docNo — per-order DETAIL for the quick-view.
-// docNo = the SO doc_no. Gated exactly like stage=so (management OR Sales
-// Director — both are finance-viewers, so the per-line cost + deposit-by-tender
-// this returns are theirs to see). Returns order lines, cost-by-category,
-// deposit-by-tender (+ merchant bank / instalment plan), and the SO→DO→Invoice
-// linkage doc numbers.
-// ----------------------------------------------------------------------------
 export const fairReportDetailHandler = async (c: FairCtx) => {
   const access = fairReportAccess('so', fairCaller(c));
   if (!access.allowed) return c.json({ error: access.error }, 403);
@@ -1241,8 +1071,6 @@ export const fairReportDetailHandler = async (c: FairCtx) => {
   if (!headerData) return c.json({ error: 'Sales Order not found.' }, 404);
   const h = headerData as unknown as FairSoHeader;
 
-  /* Same display-branding derivation as the list handler above, so the
-     quick-view drawer agrees with the row it was opened from. */
   if (!h.branding || !String(h.branding).trim()) {
     const derived = await deriveDisplayBrandingByDoc(sb, c, [h.doc_no]);
     h.branding = derived.get(h.doc_no) ?? h.branding;
@@ -1251,13 +1079,8 @@ export const fairReportDetailHandler = async (c: FairCtx) => {
   const staffNames = await resolveStaffNames(c, h.salesperson_id ? [h.salesperson_id] : []);
   const projects = await resolveProjects(c, h.project_id != null ? [h.project_id] : []);
 
-  // Order lines — item, qty, unit sell, amount, unit cost, line cost.
   const { data: itemData, error: iErr } = await paginateAll((pFrom: number, pTo: number) => scopeToCompany(sb
     .from('mfg_sales_order_items')
-    // item_group + variants + description2 carry the VARIANT summary so the
-    // Fair Report's "Order lines · selling & cost" line reads the same
-    // "code / SEAT / LEG / fabric" subtitle every other order-line surface shows
-    // (owner 2026-07-24: the variant must appear consistently system-wide).
     .select('item_group, item_code, description, description2, variants, qty, unit_price_sen, total_sen, unit_cost_sen, line_cost_sen, cancelled')
     .eq('doc_no', docNo), c)
     .range(pFrom, pTo));
@@ -1269,11 +1092,8 @@ export const fairReportDetailHandler = async (c: FairCtx) => {
     unit_cost_sen: r.unit_cost_sen, line_cost_sen: r.line_cost_sen,
     cancelled: r.cancelled,
   }));
-  // Stamp each line's supplier fabric code so the Fair Report line reads
-  // "BF-01 (PC151-01)" too — same enrichment the SO/PO/DO/SI detail endpoints do.
   await enrichLinesWithFabricSupplierCode(sb, c, lines);
 
-  // Deposit-by-tender + merchant bank / plan.
   const { data: payData, error: pErr } = await paginateAll((pFrom: number, pTo: number) => scopeToCompany(sb
     .from('mfg_sales_order_payments')
     .select('method, amount_sen, merchant_provider, installment_months, approval_code, paid_at, is_deposit')
@@ -1281,8 +1101,6 @@ export const fairReportDetailHandler = async (c: FairCtx) => {
     .range(pFrom, pTo));
   if (pErr) return c.json({ error: 'load_failed', reason: pErr.message }, 500);
   const payments = (payData ?? []) as Array<{ method: string | null; amount_sen: number | null; merchant_provider: string | null; installment_months: number | null; approval_code: string | null; paid_at: string | null; is_deposit: boolean | null }>;
-  /* Same ledger rule as the list — the header's balance_sen/paid_sen columns
-     are not maintained (fairBalanceSen, scm/shared/so-outstanding.ts). */
   const invRec = await readSoInvoiceReceipts(sb, [String(docNo)], activeCompanyId(c) ?? null);
   if (!invRec.ok) return c.json({ error: 'load_failed', reason: invRec.reason }, 500);
   const paidTotal = soPaidSen(soPaidInputsOf(h as unknown as Record<string, unknown>,
@@ -1291,7 +1109,6 @@ export const fairReportDetailHandler = async (c: FairCtx) => {
   const money = fairSoMoney(h);
   const balanceSen = fairBalanceSen(money.amount_sen, paidTotal);
 
-  // SO → DO → Invoice linkage doc numbers.
   const { data: doData } = await scopeToCompany(sb
     .from('delivery_orders').select('do_number').eq('so_doc_no', docNo), c);
   const { data: siData } = await scopeToCompany(sb

@@ -1,14 +1,3 @@
-// BUG-66 (Sim 2026-10-07): a stock adjustment became a numbered document that
-// can be opened and edited. This drives the REAL routes through the fake
-// PostgREST client and asserts:
-//   - POST writes ONE header + its lines, and every movement carries the
-//     document's id and number
-//   - an edit moves only the DIFFERENCE per bucket (-3 -> -5 writes one -2)
-//   - an edit that would take out more than the bucket holds is refused
-//     before anything is written (Sim's "-3 edited to -12" example)
-//   - putting written-off stock back enters at the cost it was written off at
-//   - a reason / notes-only edit moves no stock
-//   - another company's document 404s and nothing is written
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { Hono } from 'hono';
 import type { User } from '@supabase/supabase-js';
@@ -31,7 +20,6 @@ function makeSb() {
           item_group: null, variants: null, description2: null, variant_key: '', batch_no: null, qty: -3,
           reason_code: 'DAMAGE', notes: null },
       ],
-      // The original -3 already went out at RM10 a unit; 7 remain open.
       inventory_movements: [
         { id: 'm-1', movement_type: 'ADJUSTMENT', warehouse_id: 'wh-1', item_code: 'CH-1', variant_key: '', batch_no: null,
           qty: -3, unit_cost_sen: 1000, source_doc_type: 'ADJUSTMENT', source_doc_id: 'sa-1',
@@ -95,7 +83,6 @@ describe('POST /inventory/adjustments — one document', () => {
     expect(body.adjustmentNo).toMatch(/^TC-SA-\d{4}-\d{3}$/);
     expect(docLines(body.id).map((l) => [l.item_code, l.qty])).toEqual([['CH-1', -1], ['CH-2', 2]]);
     const mv = docMovements(body.id);
-    // Found stock first, so a write-off in the same bucket finds the lot.
     expect(mv.map((m) => [m.item_code, m.qty])).toEqual([['CH-2', 2], ['CH-1', -1]]);
     expect(new Set(mv.map((m) => m.source_doc_no))).toEqual(new Set([body.adjustmentNo]));
   });
@@ -104,7 +91,6 @@ describe('POST /inventory/adjustments — one document', () => {
     const before = (sb.tables.stock_adjustments as Row[]).length;
     const res = await call('POST', '/', { warehouseId: 'wh-1', lines: [line('CH-2', -5)] });
     expect(res.status).toBe(422);
-    // Nothing written, so the Idempotency-Key claim is released for the corrected resubmit.
     expect(res.headers.get('Idempotency-Outcome')).toBe('no-write');
     expect((sb.tables.stock_adjustments as Row[]).length).toBe(before);
     expect(movements()).toHaveLength(1);
@@ -164,8 +150,6 @@ describe('PATCH /inventory/adjustments/:id — two saves of one version post the
   });
 
   it('two saves racing past the header read: only the one that claims the version writes', async () => {
-    // Both requests read the header before either claims it: hold the first
-    // one's claim until the second has read, then let them both run.
     const fire = () => call('PATCH', '/sa-1', { expectedUpdatedAt: V0, lines: [line('CH-1', -5)] });
     const [a, b] = await Promise.all([fire(), fire()]);
     expect([a.status, b.status].sort()).toEqual([200, 409]);
@@ -194,11 +178,9 @@ describe('a long adjustment stays inside the Worker budget', () => {
     let calls = 0;
     (sb as { from: typeof sb.from }).from = ((t: string) => { calls += 1; return orig(t); }) as typeof sb.from;
     const lines = Array.from({ length: 40 }, (_, i) => line(i % 2 ? 'CH-1' : 'CH-2', i % 2 ? 1 : -1, i % 2 ? 'FOUND' : 'DAMAGE'));
-    // 20 write-offs of CH-2 need 20 open; give it 30.
     (sb.tables.v_inventory_lots_open as Row[]).push({ warehouse_id: 'wh-1', item_code: 'CH-2', variant_key: '', batch_no: null, qty_remaining: 26, company_id: 1 });
     const res = await call('POST', '/', { warehouseId: 'wh-1', lines });
     expect(res.status).toBe(201);
-    // Was 2 + one lot read per line (40+); now a fixed handful whatever the line count.
     expect(calls).toBeLessThanOrEqual(15);
     const id = ((await res.json()) as { id: string }).id;
     expect(docMovements(id)).toHaveLength(40);

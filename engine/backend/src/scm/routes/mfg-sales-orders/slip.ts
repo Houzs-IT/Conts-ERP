@@ -4,21 +4,7 @@ import { scopeToCompany } from '../../lib/companyScope';
 import { mimeFromKey } from '../../lib/r2';
 import { slipBindings } from '../../lib/slip';
 
-/* GET /:docNo/slip-url — moved out of mfg-sales-orders.ts, which calls this where the block
-   stood, so registration order is unchanged. The body is moved verbatim and left
-   unindented on purpose: source tests anchor on `\nmfgSalesOrders.<verb>(`. */
 export function registerSlipRoutes(mfgSalesOrders: Hono<{ Bindings: Env; Variables: Variables }>): void {
-/* P1 (Owner 2026-06-03, migration 0143) — serve an SO's payment slip so the
-   Backend SO detail page can display the proof. (Mirrored the legacy
-   /orders/:id/slip-url route, removed 2026-06-12.) Auth is router-level (same
-   as the SO detail GET); RLS governs which SOs the caller can read.
-
-   2026-07-04 — converted from returning a presigned S3 GET URL (JSON {url})
-   to STREAMING the object through the SLIPS binding, part of killing the
-   never-provisioned R2 S3 creds (see routes/slips.ts header). The frontend
-   (vendor/scm/lib/slip.ts fetchSoSlipUrl / fetchPaymentSlipUrl) blob-fetches
-   this and hands consumers an object URL, keeping their {url, contentType}
-   contract intact. */
 mfgSalesOrders.get('/:docNo/slip-url', async (c) => {
   const sb = c.get('supabase');
   const docNo = c.req.param('docNo');

@@ -1,19 +1,3 @@
-/* The PUT that rewrites per-category / per-warehouse MRP lead times is SCM
- * master-data, so it must be config-write gated on the wire — not only in the
- * FE "Lead Times" button (PR #4179).
- *
- * Symptom: any SCM user (e.g. a Sales Executive with scm.access) could PUT
- * /api/scm/mrp-lead-times and change the ordering lead times by direct call.
- * Cause: the route applied supabaseAuth only; its /mrp-lead-times/* area guard
- * (scm.procurement.mrp) FALLS THROUGH for a non-L2-configured caller, so the
- * coarse requireScmAccess umbrella was the only thing in front of the write.
- * Fix: gate PUT on canWriteScmConfig (flat scm.config.write OR the position
- * policy canWriteConfig flag) — the same predicate the FE reads as
- * scm_config_writer and the sibling config writes use. GET stays open.
- *
- * Route-level, over the in-memory PostgREST fake, with supabaseAuth stubbed to a
- * passthrough so this suite owns `supabase` / `houzsUser` (same shape as
- * document-cancel-routes.test.ts). */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import type { SupabaseClient, User } from '@supabase/supabase-js';
@@ -21,8 +5,6 @@ import type { SupabaseClient, User } from '@supabase/supabase-js';
 import { fakeSb } from '../lib/fake-postgrest';
 import type { Env, Variables } from '../env';
 
-// supabaseAuth in production only attaches the scm service-role client; stub it so
-// the test's own middleware sets the context the handler and canWriteScmConfig read.
 vi.mock('../middleware/auth', () => ({ supabaseAuth: async (_c: unknown, next: () => Promise<void>) => next() }));
 
 const { mrpLeadTimes } = await import('./mrp-lead-times');
@@ -31,11 +13,8 @@ const CO = 1;
 const CALLER = { id: 'staff-uuid', email: 'x@houzs.test', app_metadata: {}, user_metadata: {}, aud: 'authenticated', created_at: '' } as unknown as User;
 
 type Who = { perms: string[] };
-// An SCM user who can reach the module but is NOT a config writer.
 const SALES: Who = { perms: ['scm.access', 'scm.so.view_all'] };
-// Flat-key config writer (Owner grants scm.config.write to a role).
 const CONFIG_WRITER: Who = { perms: ['scm.access', 'scm.config.write'] };
-// Owner / IT Admin — the `*` wildcard.
 const OWNER: Who = { perms: ['*'] };
 
 let sb: ReturnType<typeof fakeSb>;
@@ -72,7 +51,6 @@ describe('PUT /mrp-lead-times — config-write gated', () => {
     expect(res.status).toBe(403);
     const body = (await res.json()) as { error: string; reason: string };
     expect(body).toMatchObject({ error: 'forbidden', reason: 'missing_scm_config_write' });
-    // SCM humanApiError convention: refusal strings stay short (<200 chars).
     expect(body.reason.length).toBeLessThan(200);
     expect(tables.mrp_category_lead_times).toHaveLength(0);
   });

@@ -1,26 +1,3 @@
-// ----------------------------------------------------------------------------
-// /accounting/bank/months — the same reconciliation, asked of a MONTH.
-//
-// Owner, 2026-09-08: 每天我上传bank statement 和 merchant report 测试，但是有办法
-// 选这个是几月的？因为我发现好像没有.
-//
-// Layer 4 reconciled one FILE. That is right for a monthly statement and wrong
-// for the way he works — Hong Leong's any-day export is a file per day, so a
-// month was thirty separate answers and none of them was the answer to "did
-// September agree".
-//
-// These doors are that answer (the third, POST …/closing, takes the month-end
-// figure typed off the bank's own statement for an account whose files print
-// none — docs/bugs/0858). None of them decides anything: the month
-// is assembled by acc/bank-month (which month a movement is in, which file may
-// speak for a balance, where the chain of files breaks) and judged by
-// acc/bank-reconcile (the identity that makes a difference falsifiable). This
-// file fetches, groups, and hands over.
-//
-// Registered one handler at a time in routes/accounting.ts, like the rest of
-// layer 4, so the route-capability audit can see them.
-// ----------------------------------------------------------------------------
-
 import type { Context } from 'hono';
 import type { Env, Variables } from '../env';
 import { requireActiveCompanyId } from '../lib/companyScope';
@@ -43,19 +20,10 @@ import { bankGuard, freshDecisions, withQrSales } from './accounting-bank';
 
 type Ctx = Context<{ Bindings: Env; Variables: Variables }>;
 
-/** A row as it comes back: keys known, values not. Read through the helpers
-    below rather than trusted, so a column that changes shape fails here and
-    not three screens later. */
 type Row = Record<string, unknown>;
 
-/* The Supabase client this tree passes around is untyped, and acc/bank.ts
-   already declares what it takes. Borrowing that type rather than writing a
-   fresh one keeps the two from drifting and adds no new unchecked surface —
-   it is the same client, named once. */
 type Db = Parameters<typeof loadAccountLedger>[0];
 
-/** Whatever came back, as rows. Null, undefined and a non-array are all "no
-    rows" — the alternative is a read that half-succeeds and is counted. */
 const rowsOf = (data: unknown): Row[] => (Array.isArray(data) ? (data as Row[]) : []);
 const textOf = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
 const dayOf = (v: unknown): string | null => {
@@ -72,7 +40,6 @@ const LINE_FIELDS =
   + ' kind, state, posted_je_no, note, acquirer_code, trading_date, merchant_no,'
   + ' matched_batch_id, split, contra_line_id';
 
-/** The statement shape acc/bank-month wants, off a database row. */
 const asMonthStatement = (s: Row): MonthStatement => ({
   id: Number(s.id),
   fileName: textOf(s.file_name) ?? '',
@@ -82,11 +49,6 @@ const asMonthStatement = (s: Row): MonthStatement => ({
   closingBalanceSen: s.closing_balance_sen == null ? null : Number(s.closing_balance_sen),
 });
 
-/** The files that speak for a month: the ones a line of the month came from,
-    and an EMPTY statement filed under it (docs/bugs/0794 — a quiet month's file
-    has no line to arrive by, so it is found by the period it was filed with,
-    which lies wholly inside the month by construction). A file with lines all
-    in other months still has no business speaking for this one. */
 const feedersOf = (all: Row[], lineStatementIds: Set<number>, window: { from: string; to: string }): Row[] =>
   all.filter((s) => lineStatementIds.has(Number(s.id))
     || (Number(s.line_count ?? 0) === 0
@@ -106,14 +68,12 @@ const claimedOutside = (
   for (const l of allLines) {
     if (inWindow.has(Number(l.id)) || String(l.state) !== 'POSTED') continue;
     if ((dayOf(l.booked_on) ?? '') > upTo) continue;
-    /* Every entry the line names — a split's "A, B" is two (docs/bugs/0809). */
     for (const je of jeNosOf(l.posted_je_no)) out.add(je);
     for (const m of matchesByLine.get(Number(l.id)) ?? []) { const je = textOf(m.je_no); if (je) out.add(je); }
   }
   return out;
 };
 
-/** The movement shape the reconciliation wants, off a line row. */
 const asMovement = (l: Row, jeNo: string | null, jeNos: string[] = []): StatementMovement => ({
   id: Number(l.id),
   bookedOn: dayOf(l.booked_on) ?? '',
@@ -122,14 +82,9 @@ const asMovement = (l: Row, jeNo: string | null, jeNos: string[] = []): Statemen
   amountSen: Number(l.amount_sen ?? 0),
   state: String(l.state) as StatementMovement['state'],
   jeNo,
-  /* Every entry a POSTED line claims (docs/bugs/0803) — one movement can be
-     several vouchers, and the second is claimed too; a split payout's "A, B"
-     in posted_je_no is two as well (docs/bugs/0809). */
   jeNos: String(l.state) === 'POSTED' ? [...new Set([...jeNosOf(l.posted_je_no), ...jeNos])] : [],
 });
 
-/** The match rows by line — ONE index for both readers of a month
-    (docs/bugs/0818: the lock indexed nothing and carried a claimed entry). */
 const matchesByLineOf = (matches: Row[]): Map<number, Row[]> => {
   const out = new Map<number, Row[]>();
   for (const m of matches) {
@@ -140,7 +95,6 @@ const matchesByLineOf = (matches: Row[]): Map<number, Row[]> => {
   return out;
 };
 
-/** The entries a line's match rows name, by line. */
 const jeNosByLine = (matches: Row[]): Map<number, string[]> => {
   const out = new Map<number, string[]>();
   for (const m of matches) {
@@ -152,8 +106,6 @@ const jeNosByLine = (matches: Row[]): Map<number, string[]> => {
   return out;
 };
 
-/* ── The month-end figures somebody typed (docs/bugs/0858) ─────────────────── */
-
 const BALANCE_FIELDS = 'id, account_code, period_month, closing_sen, note, typed_by, typed_at';
 
 const asTypedBalance = (r: Row): TypedBalance => ({
@@ -164,8 +116,6 @@ const asTypedBalance = (r: Row): TypedBalance => ({
   note: textOf(r.note),
 });
 
-/** Every typed month-end figure of the company — or of one account — keyed
-    account|month. One read for a whole list, the same as the locks. */
 async function loadTypedBalances(
   sb: Db, companyId: number, accountCode?: string,
 ): Promise<{ ok: true; byKey: Map<string, TypedBalance> } | { ok: false; reason: string }> {
@@ -180,10 +130,6 @@ async function loadTypedBalances(
   return { ok: true, byKey };
 }
 
-/** What can speak for a month beyond its own files: its own typed closing,
-    and the previous month's closing — as that month's files printed it, else
-    as typed — which is where it opens (rule 5, owner 2026-11-03: 「不能9月close
-    了就直接带bank balance过来吗」). `statements` are the account's files. */
 const balancesFor = (byKey: Map<string, TypedBalance>, statements: MonthStatement[], accountCode: string, month: string): MonthBalances => {
   const prev = previousMonth(month);
   return {
@@ -194,8 +140,6 @@ const balancesFor = (byKey: Map<string, TypedBalance>, statements: MonthStatemen
 };
 
 const userName = (c: Ctx) => (c.get('houzsUser') as { name?: string } | undefined)?.name ?? null;
-
-/* ── GET /bank/months — every account × month that has anything in it ─────── */
 
 export const bankMonths = bankGuard(async (c) => {
   const co = requireActiveCompanyId(c);
@@ -213,10 +157,6 @@ export const bankMonths = bankGuard(async (c) => {
     .eq('company_id', co.companyId).order('id').range(lo, hi));
   if (lineRes.error) return c.json({ error: 'load_failed', reason: lineRes.error.message }, 500);
 
-  /* Which months are already closed. One read for the whole list rather than
-     one per month: the list is the screen that decides whether to offer a
-     Reconcile button at all, and a month that looks workable and is not wastes
-     the press and the trip. */
   const lockRes = await sb.from('acc_bank_month_locks')
     .select('account_code, period_month, locked_by, locked_at')
     .eq('company_id', co.companyId).is('released_at', null);
@@ -231,16 +171,11 @@ export const bankMonths = bankGuard(async (c) => {
     });
   }
 
-  /* And which months have a figure typed for them — the list has to say
-     whether a Maybank month can be trusted without opening it. */
   const typedRes = await loadTypedBalances(sb, co.companyId);
   if (!typedRes.ok) return c.json({ error: 'load_failed', reason: typedRes.reason }, 500);
 
   const byId = new Map<number, Row>(statements.map((s) => [Number(s.id), s]));
 
-  /* A month is a bucket of LINES (rule 1: a movement belongs to the month its
-     own date falls in), and the files that fed it come out of which lines
-     landed there — not out of a label on the file. */
   type Bucket = {
     accountCode: string;
     month: string;
@@ -279,8 +214,6 @@ export const bankMonths = bankGuard(async (c) => {
     const state = String(l.state);
     at.statementIds.add(Number(stmt.id));
     at.lines += 1;
-    /* IGNORED is out of both sides — a movement somebody has declared none of
-       our business, most often a repeat of one already recorded. */
     if (state !== 'IGNORED') {
       if (amount >= 0) at.inSen += amount; else at.outSen += -amount;
     }
@@ -293,8 +226,6 @@ export const bankMonths = bankGuard(async (c) => {
     buckets.set(key, at);
   }
 
-  /* A QUIET MONTH has no line to bucket by (docs/bugs/0794): its empty
-     statement is listed under the month it was filed with. */
   for (const s of statements) {
     if (Number(s.line_count ?? 0) !== 0) continue;
     const from = dayOf(s.period_from);
@@ -310,14 +241,12 @@ export const bankMonths = bankGuard(async (c) => {
     buckets.set(key, at);
   }
 
-  /* Each account's files, for the month a previous month's printed closing opens (rule 5). */
   const filesOfAccount = new Map<string, MonthStatement[]>();
   for (const s of statements) {
     const code = textOf(s.account_code) ?? '';
     filesOfAccount.set(code, [...(filesOfAccount.get(code) ?? []), asMonthStatement(s)]);
   }
 
-  /* Newest first — the month he is working is the one he just uploaded into. */
   const months = [...buckets.values()]
     .sort((a, b) => b.month.localeCompare(a.month) || a.accountCode.localeCompare(b.accountCode))
     .map((b) => {
@@ -337,16 +266,12 @@ export const bankMonths = bankGuard(async (c) => {
         openPayoutCount: b.openPayouts,
         inSen: b.inSen,
         outSen: b.outSen,
-        /* Enough for the list to say whether a month can be trusted, without
-           making it fetch every month's full reconciliation. */
         periodFrom: assembly?.periodFrom ?? null,
         periodTo: assembly?.periodTo ?? null,
         openingBalanceSen: assembly?.statementOpeningSen ?? null,
         closingBalanceSen: assembly?.statementClosingSen ?? null,
         complete: assembly?.complete ?? false,
         gapCount: assembly?.gaps.length ?? 0,
-        /* Null means open, and the list says WHO closed it — the operator who
-           finds a month he cannot work needs the name, not a padlock. */
         locked: lockedMonths.get(`${b.accountCode}|${b.month}`) ?? null,
       };
     });
@@ -354,14 +279,6 @@ export const bankMonths = bankGuard(async (c) => {
   return c.json({ months });
 });
 
-/**
- * The month as it stands, for the LOCK route to judge.
- *
- * The same assembly and the same reconciliation the month screen reads, so what
- * gets closed is what the operator was looking at. A second, simpler count
- * written beside the lock route would be a second opinion about whether a month
- * is finished, and the two would part company on the first change to either.
- */
 export async function loadMonthForLock(
   sb: Db, companyId: number, accountCode: string, month: string,
 ): Promise<
@@ -404,7 +321,6 @@ export async function loadMonthForLock(
 
   const ledger = await loadAccountLedger(sb, companyId, accountCode, assembly.periodTo);
   if (!ledger.ok) return { ok: false, reason: ledger.reason };
-  /* Named the way a person knows them (docs/bugs/0918) — see the statement detail. */
   const named = await withJournalRefs(sb, companyId, ledger.movements);
   if (!named.ok) return { ok: false, reason: named.reason };
   ledger.movements = named.entries;
@@ -437,8 +353,6 @@ export async function loadMonthForLock(
   };
 }
 
-/* ── GET /bank/months/:accountCode/:month — one month, reconciled ─────────── */
-
 export const bankMonthDetail = bankGuard(async (c) => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
@@ -460,11 +374,6 @@ export const bankMonthDetail = bankGuard(async (c) => {
   const allStatements = rowsOf(stmtRes.data);
   const ids = allStatements.map((s) => Number(s.id));
 
-  /* An account with no statements still gets a reconciliation: the books may
-     hold entries the bank has never been asked about, and saying so is the
-     point. So this is an empty read, not an early return. */
-  /* By the day, then by where it sat in its file: the reader is holding a
-     month and reads it downwards. Paged, as is every read below (Conts #334). */
   const linesP = loadStatementLines(sb, co.companyId, ids, LINE_FIELDS);
 
   const matchP = loadCompanyMatches(sb, co.companyId, 'id, bank_line_id, je_no, amount_sen, match_reason');
@@ -472,7 +381,6 @@ export const bankMonthDetail = bankGuard(async (c) => {
   const [linesRes, matchRes, batches, rules, payouts, typedRes, qrReports] = await Promise.all([
     linesP, matchP, loadPayableBatches(sb, co.companyId), loadRecognitionRules(sb), loadPayoutAdvices(sb, co.companyId),
     loadTypedBalances(sb, co.companyId, accountCode),
-    /* The QR reports, so the day's QR credit is matched to its sales (owner 2026-11-09). */
     loadQrReports(sb, co.companyId),
   ]);
   if (linesRes.error) return c.json({ error: 'load_failed', reason: linesRes.error.message }, 500);
@@ -486,9 +394,6 @@ export const bankMonthDetail = bankGuard(async (c) => {
 
   const matchesByLine = matchesByLineOf(rowsOf(matchRes.data));
 
-  /* Rule 1: the month takes the lines whose own date is in it, from whichever
-     file they arrived in. Each OPEN card movement is decided again against
-     today's reports and advices (docs/bugs/0815). */
   const everyLine = rowsOf(linesRes.data);
   const fresh = freshDecisions(everyLine, rules.rules, batches.batches, payouts.payouts);
   const lines = everyLine
@@ -498,9 +403,6 @@ export const bankMonthDetail = bankGuard(async (c) => {
     })
     .map((l): Row => ({ ...l, ...(fresh.get(Number(l.id)) ?? {}) }));
 
-  /* The entry a movement claims: its own first, and the match table only where
-     it has none. Two sources for one fact, in a fixed order, so the answer
-     cannot depend on which read came back first. */
   /* Only a POSTED line claims anything — a match row on an OPEN line is what
      an older undo left behind (docs/bugs/0802), not a claim. */
   const jeOf = (l: Row): string | null =>
@@ -509,10 +411,6 @@ export const bankMonthDetail = bankGuard(async (c) => {
   const jesOf = jeNosByLine(rowsOf(matchRes.data));
   const movements = lines.map((l) => asMovement(l, jeOf(l), jesOf.get(Number(l.id)) ?? []));
 
-  /* The files that fed this month — the ones a line came from, plus an empty
-     statement filed under it. A file uploaded against this account whose every
-     movement is in another month has no business speaking for this one's
-     balances. */
   const fed = feedersOf(allStatements, new Set(lines.map((l) => Number(l.statement_id))), window);
   const assembly = assembleMonth(month, fed.map(asMonthStatement), movements, balances);
   if (!assembly) return c.json({ error: 'bad_month' }, 400);
@@ -522,17 +420,9 @@ export const bankMonthDetail = bankGuard(async (c) => {
     loadLiveMonthLock(sb, co.companyId, accountCode, month),
   ]);
   if (!ledger.ok) return c.json({ error: 'load_failed', reason: ledger.reason }, 500);
-  /* Named the way a person knows them (docs/bugs/0918), as the statement
-     detail and the lock already name them: the month's outstanding list showed
-     a customer's transfer as "SOPAY · <payment uuid>" with no customer (owner
-     2026-09-30) because only this door skipped the naming. */
   const named = await withJournalRefs(sb, co.companyId, ledger.movements);
   if (!named.ok) return c.json({ error: 'load_failed', reason: named.reason }, 500);
   ledger.movements = named.entries;
-  /* A LOCK THE SCREEN CANNOT READ IS A REFUSAL, not an omission. A month that
-     draws its buttons as though it were open, because the lock read quietly
-     failed, is the one way this can mislead somebody into attempting a write
-     the server will then bounce. */
   if (!held.ok) return c.json({ error: 'load_failed', reason: held.reason }, 500);
 
   const firstPeriodFrom = allStatements.map((s) => dayOf(s.period_from) ?? '').filter(Boolean).sort()[0] ?? null;
@@ -551,8 +441,6 @@ export const bankMonthDetail = bankGuard(async (c) => {
   });
 
   const claimed = new Set(movements.flatMap((m) => [m.jeNo, ...(m.jeNos ?? [])]).filter(Boolean));
-  /* This month's, and the earlier ones still waiting for a bank to show them
-     (owner 2026-09-11: 之前 in book 还没有 recon 的也要带下来). */
   const unmatchedEntries = ledger.movements
     .filter((l) => l.entryDate <= assembly.periodTo)
     .filter((l) => !claimed.has(l.jeNo))
@@ -564,24 +452,12 @@ export const bankMonthDetail = bankGuard(async (c) => {
     return s === undefined ? null : textOf(s.file_name);
   };
 
-  /* This month's movements still to decide that an earlier file of the account
-     already recorded (owner 2026-10-14; acc/bank-repeats.ts) — what the screen's
-     "leave out" button offers, and the files to ask it of. */
   const repeated = repeatsAmong(everyLine.map((l) => lineForRepeats(l, '')));
   const repeatLines = lines.filter((l) => repeated.has(Number(l.id)));
   const repeats = { count: repeatLines.length, statementIds: [...new Set(repeatLines.map((l) => Number(l.statement_id)))] };
-  /* The day's QR money is matched to its sales, not booked as a payout. Only a
-     real claim — a POSTED line of the account holding the entry — stands in
-     its way; the books-start rule above is the reconciliation's, not a match. */
   const claimedAnywhere = claimedOutside(everyLine, new Set<number>(), matchesByLine, '9999-12-31');
   const decided = withQrSales(lines, rules.rules, qrReports.reports, claimedAnywhere, accountCode);
 
-  /* Which LEDGER ENTRY each open line could be — the week's, and for a payment
-     the voucher written up to half a year before the bank paid it (owner
-     2026-12-15). Past the week the books-start rule does not hide an entry: a
-     voucher of October paid in November is exactly what is being looked for;
-     only a real claim by a line of this account does. Each named with what it
-     was for, the one whose account number the bank's line carries first. */
   const offerClaimed = new Set<string>([...claimed, ...claimedAnywhere].filter((n): n is string => typeof n === 'string'));
   const offered = new Map<number, EntryCandidate[]>();
   for (const l of decided) {
@@ -591,9 +467,6 @@ export const bankMonthDetail = bankGuard(async (c) => {
       ledger.movements, offerClaimed, { paidLaterDays: ENTRY_PAID_LATER_DAYS },
     ));
   }
-  /* And which WAITING RECEIPT a line of customer money could be (finance, 21 Dec 2026): a cash or transfer receipt
-     not confirmed yet has no entry in the books to offer, so it is offered itself; choosing it confirms it on this
-     bank and matches the line to the entry it posts (POST /bank/lines/:id/confirm-receipt). */
   const openIn = decided.filter((l) => String(l.state) === 'OPEN' && String(l.kind) === 'OTHER' && Number(l.amount_sen ?? 0) > 0);
   const receiptsOffered = new Map<number, ReceiptCandidate[]>();
   const rWindow = receiptWindow(openIn.map((l) => dayOf(l.booked_on) ?? ''));
@@ -605,11 +478,6 @@ export const bankMonthDetail = bankGuard(async (c) => {
       if (fits.length > 0) receiptsOffered.set(Number(l.id), fits);
     }
   }
-  /* The payment vouchers the list below hides because they are older than the
-     first statement — still unpaid as far as any bank line says (owner
-     2026-12-18: HPV-2610-360, RM 144.20 for C10-13's October and November wifi,
-     paid as two RM 72.10 lines on 02/11 — one voucher, two movements, and
-     neither line could reach it). Ticked like the list's own entries. */
   const shownJes = new Set(unmatchedEntries.map((e) => e.jeNo));
   const olderEntries = olderPaymentsWaiting(ledger.movements, {
     periodFrom: assembly.periodFrom, shown: shownJes, claimed: offerClaimed, days: ENTRY_PAID_LATER_DAYS,
@@ -623,16 +491,9 @@ export const bankMonthDetail = bankGuard(async (c) => {
     month,
     assembly,
     reconciliation,
-    /* Null means open. The screen renders the LOCK rather than inferring one
-       from a disabled button, so a closed month says who closed it and why. */
     lock: held.lock,
     repeats,
-    /* The typed month-end figures as stored — this month's and the previous
-       month's — so the screen can show what was typed even where a file
-       printed the balance and the typed one was not used (docs/bugs/0858). */
     balances,
-    /* Named, in the order they cover the month, so a break can be chased to the
-       two files it is between. */
     statements: [...fed]
       .sort((a, b) => String(a.period_from).localeCompare(String(b.period_from)))
       .map((s) => ({ ...s, spanning: assembly.spanningIds.includes(Number(s.id)) })),
@@ -640,18 +501,11 @@ export const bankMonthDetail = bankGuard(async (c) => {
       const acquirer = textOf(l.acquirer_code);
       return {
         ...l,
-        /* Which file this movement came off — a month mixes them, and "line 12"
-           means nothing until you know of what. */
         file_name: fileNameOf(Number(l.statement_id)),
         matches: String(l.state) === 'POSTED' ? (matchesByLine.get(Number(l.id)) ?? []) : [],
-        /* Recomputed live, exactly as the single-statement view does it: a
-           batch paid since the upload must not still be offered. */
         candidates: String(l.kind).startsWith('PAYOUT')
           ? batches.batches.filter((b) => b.acquirerCode === acquirer)
           : [],
-        /* And which LEDGER ENTRY it could be — the answer for everything on a
-           statement that is not card money, which is most of it. Same ranking
-           as the single-file view, from the same function. */
         entryCandidates: withDetail(offered.get(Number(l.id)) ?? [],
           `${textOf(l.description) ?? ''} ${textOf(l.reference) ?? ''}`, details.detailOf),
         receiptCandidates: receiptsOffered.get(Number(l.id)) ?? [],
@@ -661,15 +515,6 @@ export const bankMonthDetail = bankGuard(async (c) => {
     olderEntries: olderEntries.map((e) => ({ ...e, detail: details.detailOf.get(e.jeNo) ?? null })),
   });
 });
-
-/* ── POST /bank/months/:accountCode/:month/closing — the month-end figure typed
-   off the bank's own statement (docs/bugs/0858) ──────────────────────────────
-   Maybank's Account Activity Report prints no balance, so the month had
-   nothing to tally against and could never close. The figure is typed ONCE
-   per month; the next month opens at it. Body: { closingSen: integer sen, or
-   null to remove; note?: string }. A figure a FILE prints still wins over it
-   (acc/bank-month rule 4), so typing one against a Hong Leong month is
-   harmless and unused. */
 
 export const bankMonthClosing = bankGuard(async (c) => {
   const co = requireActiveCompanyId(c);
@@ -690,9 +535,6 @@ export const bankMonthClosing = bankGuard(async (c) => {
   const note = noteText ? noteText : null;
   const sb = c.get('supabase');
 
-  /* Only an account set up to take a statement. A figure typed against an
-     account nobody reconciles is a stray row, and the refusal names what IS
-     set up. */
   const config = await loadBankConfig(sb, co.companyId, accountCode);
   if (!config.ok) return c.json({ error: 'no_such_account', message: config.reason }, 400);
 
@@ -718,8 +560,6 @@ export const bankMonthClosing = bankGuard(async (c) => {
   if (existing.error) return c.json({ error: 'load_failed', reason: existing.error.message }, 500);
   const current = existing.data ? (existing.data as unknown as Row) : null;
 
-  /* Null removes the figure — the one way to take back a typed number once a
-     file that prints the balance has arrived, or a wrong month was typed. */
   if (closingSen == null) {
     if (current) {
       const gone = await sb.from('acc_bank_month_balances').delete()

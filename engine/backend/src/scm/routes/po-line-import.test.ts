@@ -1,10 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 
-/* The IO half of the PO line import: that every read and every write carries the
-   company predicate (the service role bypasses RLS, so the predicate IS the
-   isolation — R105), that the PO-level date goes through the cascade, and that
-   one purchase order queues one AutoCount edit however many of its lines moved. */
-
 const enqueueEdit = vi.fn(async () => true);
 const recomputePoExpectedAt = vi.fn(async () => undefined);
 vi.mock('../lib/autocount-outbox', () => ({ enqueueEdit: (...a: unknown[]) => enqueueEdit(...(a as [])) }));
@@ -85,7 +80,6 @@ describe('company scope', () => {
     expect(p.lineChanges.map((c) => c.lineId)).toEqual([L1]);
     const dataReads = ops.filter((o) => o.op === 'select' && (o.table === 'purchase_orders' || o.table === 'purchase_order_items'));
     const unscoped = dataReads.filter((o) => !o.filters.some(([c, k, v]) => c === 'company_id' && k === 'eq' && v === 1));
-    /* The ONE unscoped read is the "does this id exist elsewhere" probe, and it asks for ids only. */
     expect(unscoped).toHaveLength(1);
     expect(unscoped[0]!.filters).toEqual([['id', 'in', [LX]]]);
   });
@@ -153,7 +147,6 @@ describe('apply', () => {
     expect(tables.purchase_order_items.filter((r) => r.purchase_order_id === PO_A).map((r) => r.supplier_delivery_date_3)).toEqual(['2026-11-01', '2026-11-01']);
     expect(tables.purchase_order_items.find((r) => r.id === LX)!.supplier_delivery_date_3).toBeNull();
     expect(tables.entity_audit_log[0]).toMatchObject({ note: 'Imported from file', field_changes: [{ field: 'supplierDeliveryDate3', from: null, to: '2026-11-01' }] });
-    /* The write-back sends the estimate dates as header UDFs (#3907), so the PO is queued once. */
     expect(enqueueEdit).toHaveBeenCalledTimes(1);
   });
 

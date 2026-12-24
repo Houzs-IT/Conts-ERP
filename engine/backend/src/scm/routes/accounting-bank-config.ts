@@ -1,20 +1,3 @@
-// ----------------------------------------------------------------------------
-// /accounting/bank/config — which bank accounts take a statement, and how each
-// one's file reads (owner 2026-09-08: the Bank Recon screen said "No bank
-// account is set up to take a statement in this company yet" and nothing on
-// any screen could set one up — the table had been seed-only since layer 4).
-//
-// The shape is the reader's own (acc/bank-parse.ts): per account, the bank,
-// the account number the file must mention, the file format and delimiter,
-// how amounts are written, and the HEADINGS that hold each role — several
-// names per role, because the owner will not have the reader 卡死 on one
-// caption (我怕未来 bank 可能换 format). The reader carries built-in synonyms
-// on top, so a config may leave a role blank and still read.
-//
-// Registered by routes/accounting.ts like every other bank handler, for the
-// route-capability audit. Same key as reconciling (scm.payment_voucher.post).
-// ----------------------------------------------------------------------------
-
 import type { Context } from 'hono';
 import type { Env, Variables } from '../env';
 import { hasHouzsPerm } from '../lib/houzs-perms';
@@ -33,8 +16,6 @@ const guard = (handler: (c: Ctx) => Promise<Response>) => async (c: Ctx): Promis
 
 const ROLES = ['date', 'description', 'reference', 'amount', 'debit', 'credit', 'indicator', 'balance', 'valueDate'] as const;
 
-/** A heading list from whatever the screen sent — a string, a comma-separated
-    string, or an array — trimmed, deduplicated, empties dropped. */
 const headings = (raw: unknown): string[] => {
   const list = Array.isArray(raw) ? raw : String(raw ?? '').split(',');
   const out: string[] = [];
@@ -45,9 +26,6 @@ const headings = (raw: unknown): string[] => {
   return out;
 };
 
-/* ── GET /bank/config — this company's statement accounts, and the built-in
-   headings the reader knows, so the screen can show what a blank role falls
-   back to. ───────────────────────────────────────────────────────────────── */
 export const bankConfigList = guard(async (c) => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
@@ -56,7 +34,6 @@ export const bankConfigList = guard(async (c) => {
   return c.json({ configs: cfgs.configs, defaultHeadings: DEFAULT_HEADINGS });
 });
 
-/* ── POST /bank/config — add or change one account's statement setup ──────── */
 export const bankConfigSave = guard(async (c) => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
@@ -100,8 +77,6 @@ export const bankConfigSave = guard(async (c) => {
     const list = headings(rawMap[role]);
     if (list.length > 0) columnMap[role] = list;
   }
-  /* A config may leave every role to the reader's built-in names; what it
-     cannot do is name an amount BOTH ways — one column or a pair, not both. */
   if (columnMap.amount && (columnMap.debit || columnMap.credit)) {
     return c.json({ error: 'amount_both_ways', message: 'Name either one signed amount column, or a money-in and a money-out column — not both.' }, 400);
   }

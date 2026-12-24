@@ -1,10 +1,3 @@
-// A purchase order's project, named by hand (chew, 16 Dec 2026: "开manual po的时候要可以连接project"). Pinned:
-//   1. the create saves the project named on the form, only one of this company's, and an order the lines come from wins;
-//   2. a saved PO names, changes or clears it, received or not, and what took it from the PO goes with it;
-//   3. a PO raised from a sales order or a production order keeps that order's project, and a cancelled one is left alone;
-//   4. the projects to choose from are read under the Purchase Orders right, not the Ledger's;
-//   5. each line can name its own project, on a new PO and a saved one (chew, the same day: "per item line 可能多个project
-//      呢？"); one that names none follows the PO's, and one raised from an order keeps that order's.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import type { User } from '@supabase/supabase-js';

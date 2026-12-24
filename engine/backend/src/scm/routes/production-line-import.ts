@@ -1,28 +1,3 @@
-/* PO line import — POST /production-orders/line-import/preview and /apply.
- *
- * Owner ruling 2026-09-15 (option A): edit the exported PO lines in Excel and
- * import the file back. Only Delivery Date, Estimate Delivery Date 1/2/3,
- * Item Description 2 and Remarks can change; qty, price and item never do
- * (lib/po-line-import.ts is the only column list, lib/po-line-import-classify.ts
- * drops every other key before anything is read).
- *
- * Mounted on the /production-orders prefix, so it rides the same area guard as
- * the PO editor: `edit` on scm.procurement.po for both calls (preview is a POST).
- * A separate file because the PO router is at its size ceiling.
- *
- * The writes are the PO editor's own, in one transaction:
- *   · a line field is the same column the line PATCH writes, refused by the same
- *     rule the editor locks on (CANCELLED / RECEIVED / a live Goods Receipt), and
- *     audited as a PURCHASE_ORDER UPDATE row per line, like the PATCH;
- *   · an estimate date goes through lib/po-supplier-date-cascade.ts, the bulk
- *     supplier-date writer (header + every line + audit);
- *   · expected_at is recomputed like the PATCH does;
- *   · the ERP -> AutoCount edit is queued ONCE per purchase order, after all of
- *     that order's writes, and only when something the write-back sends moved:
- *     a line Delivery Date (DeliveryDate) or an estimate date (header UDF
- *     EDate/EDate2/EDate3, sent since #3907). Owner 2026-09-15: an imported Item
- *     Description 2 is NOT pushed to AutoCount, so it alone queues nothing; line
- *     notes are not in PO_ITEM_COLS either. */
 import { Hono } from 'hono';
 import type { Env, Variables } from '../env';
 import { supabaseAuth } from '../middleware/auth';
@@ -61,7 +36,6 @@ const PO_COLS =
   'id, po_number, linked_ac_docno, revision, status, company_id, '
   + 'supplier_delivery_date_2, supplier_delivery_date_3, supplier_delivery_date_4';
 
-/* PostgREST puts an `in` list in the URL; 150 uuids stay well under its limit. */
 const CHUNK = 150;
 const chunks = <T,>(xs: T[]): T[][] => {
   const out: T[][] = [];
@@ -71,13 +45,8 @@ const chunks = <T,>(xs: T[]): T[][] => {
 
 class ReadFailed extends Error {}
 
-/** The LINE fields whose change queues a write-back (the PO-level estimate dates
-    always do). description2 is carried by the write-back too, but the owner ruled
-    an imported one is not pushed. */
 const AUTOCOUNT_CARRIED: ReadonlySet<PoLineImportField> = new Set(['deliveryDate']);
 
-/* The audit field names the PO's History drawer already labels (the line PATCH's
-   PO_LINE_AUDIT_FIELDS spelling; description2 gets its own label). */
 const AUDIT_FIELD: Record<PoLineImportField, string> = {
   deliveryDate: 'deliveryDate',
   description2: 'description2',
@@ -114,9 +83,6 @@ async function loadWorld(sb: any, companyId: number, lineIds: string[], extraPoI
     for (const r of (data ?? []) as ImportPoRow[]) pos.set(String(r.id).toLowerCase(), r);
   }
 
-  /* The downstream lock (lib/downstream-lock.ts poHasDownstream), read for a page
-     of POs at once: any non-cancelled Goods Receipt locks the lines. A failed read
-     locks, never unlocks. */
   const poLocks = new Map<string, string | null>();
   for (const id of pos.keys()) poLocks.set(id, null);
   const poLines = new Map<string, ImportLineRow[]>();
@@ -143,17 +109,11 @@ const readFailedResponse = (c: { json: (body: unknown, status?: number) => Respo
   throw e;
 };
 
-/** Preview: classify every row against the current rows. Reads only. */
 export async function previewPoLineImport(sb: any, companyId: number, rows: PoLineImportRow[]): Promise<PoLineImportPreview> {
   const ids = [...new Set(rows.map((r) => (r.lineId ?? '').trim().toLowerCase()).filter((id) => UUID_RE.test(id)))];
   return classifyPoLineImport(rows, await loadWorld(sb, companyId, ids, []));
 }
 
-/**
- * Apply: re-check the confirmed change set against the CURRENT rows, then write.
- * `sb` is the transaction client from runScmPgCommand; a non-2xx return rolls
- * the whole import back.
- */
 export async function applyPoLineImport(
   c: { json: (body: unknown, status?: number) => Response },
   sb: any,

@@ -1,11 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { HANDOVER_BATCH_MAX, SHARE_STAFF_MAX, parseHandoverBody, parseShareBody } from './so-handover';
 
-/* The apply endpoint rewrites who owns an order — and SO visibility keys off
-   that column, so a bad payload does not just write junk, it makes orders
-   disappear from the list of whoever should see them. This pins the guard; the
-   per-order "still theirs?" re-check lives in the handler around it. */
-
 const ok = (body: Record<string, unknown>) => {
   const r = parseHandoverBody(body);
   if (!r.ok) throw new Error(`expected ok, got ${r.payload.error}`);
@@ -59,12 +54,6 @@ describe('parseHandoverBody — the orders', () => {
   });
 });
 
-/* SHARING is the other operation on this router, and it is deliberately not a
-   flag on the one above: it grants ACCESS and never touches attribution (owner
-   2026-09-09, 全部平等，不设主). The guard matters for the same reason — the
-   array it writes feeds `access_staff_ids`, which is what every scoped SO read
-   filters on, so a bad payload here hands people the wrong order book. */
-
 const okShare = (body: Record<string, unknown>) => {
   const r = parseShareBody(body);
   if (!r.ok) throw new Error(`expected ok, got ${r.payload.error}`);
@@ -98,10 +87,6 @@ describe('parseShareBody — the people being given access', () => {
       .toHaveLength(SHARE_STAFF_MAX);
   });
 
-  /* Unlike the handover there is no same_staff rule: sharing an order with the
-     person already attributed to it is harmless (the derived access column
-     de-duplicates), and refusing it would make a bulk grant fail because one
-     order in the batch happened to be theirs already. */
   it('allows sharing with the person the order is already attributed to', () => {
     expect(okShare({ ...shareBase, staffIds: ['staff-a'] }).staffIds).toEqual(['staff-a']);
   });

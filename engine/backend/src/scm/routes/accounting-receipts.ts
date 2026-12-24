@@ -1,14 +1,3 @@
-// ----------------------------------------------------------------------------
-// accounting-receipts — the Official Receipts surface (GL redesign item 9).
-// The receipts themselves are born inside the payment writers and formalised
-// by the money-confirmation hooks (acc/receipts.ts); this file is the screen's
-// three doors: list them, fetch-or-heal one for a payment (the print button's
-// path), and FINANCE'S CONFIRM (Conts, chew 29 Oct 2026; SOP 4.2/4.5): finance
-// checked the bank statement, names the bank the money landed in, and the
-// receipt goes formal — which is the payment received: it posts, its deposit
-// invoice issues and the project limit counts it (acc/receipt-confirm.ts).
-// ----------------------------------------------------------------------------
-
 import { canReadBooks, hasHouzsPerm } from '../lib/houzs-perms';
 import { requireActiveCompanyId } from '../lib/companyScope';
 import { confirmBankRefusal, confirmBanks, ensureReceiptForPayment, formaliseReceipt, loadReceiptParties, withApprovalCodes, withReceiptParty } from '../../acc/receipts';
@@ -23,18 +12,10 @@ import { monthRange } from './accounting-receipts-check';
 import { fmtSen } from '../shared/format';
 import { withInstalments } from '../../acc/receipt-for';
 
-/* Receipts are a sales-side paper: the writer key covers recording payments,
-   so it covers seeing and printing the receipt for one. */
 const requirePerm = (c: any): boolean =>
   hasHouzsPerm(c, 'scm.payment_voucher.post') || hasHouzsPerm(c, 'scm.sales_order.write');
-/* Confirming the money is finance's alone: the salesperson records, finance
-   checks the bank (SOP 4.2). */
 const requireConfirmPerm = (c: any): boolean => hasHouzsPerm(c, 'scm.payment_voucher.post');
 
-/* ── GET /accounting/receipts?status=&limit=&month=YYYY-MM ─────────────────
-   Without a month: the newest `limit` receipts. With one: every receipt whose
-   payment day falls in it, oldest first, so the month reads whole beside its
-   check (accounting-receipts-check.ts). */
 export const receiptsList = async (c: any): Promise<Response> => {
   if (!(canReadBooks(c) || hasHouzsPerm(c, 'scm.sales_order.write'))) return c.json({ error: "You don't have permission to see receipts." }, 403);
   const co = requireActiveCompanyId(c);
@@ -47,12 +28,9 @@ export const receiptsList = async (c: any): Promise<Response> => {
   if (month && !range) return c.json({ error: 'bad_month', message: 'Which month? YYYY-MM.' }, 400);
 
   const BASE_COLS = 'id, or_number, status, payment_source, payment_id, doc_no, customer_name, method, amount_sen, paid_at, channel_account_code, issued_at, issued_by, created_at';
-  /* The instalment invoice a renovation receipt is for (migration 0358, acc/receipt-invoice). A database without the
-     columns yet answers the list without them rather than not at all. */
   const COLS = `${BASE_COLS}, sales_invoice_id, invoice_no`;
   const noInvoiceCols = (e: { message?: string } | null | undefined) => /sales_invoice_id|invoice_no/.test(String(e?.message ?? ''));
   const scoped = (q: any) => (status === 'DRAFT' || status === 'FORMAL' ? q.eq('status', status) : q);
-  /* Each row carries its customer's name, phone, address, order and brand for the print (ported from Houzs, 2026-11-09). */
   const withParties = async (rows: Array<Record<string, unknown>>) => {
     const parties = await loadReceiptParties(sb, co.companyId, rows);
     return withInstalments(c.env, sb, co.companyId, await withApprovalCodes(sb, co.companyId, rows.map((r) => withReceiptParty(r, parties))));
@@ -75,7 +53,6 @@ export const receiptsList = async (c: any): Promise<Response> => {
   return c.json({ receipts: await withParties((data ?? []) as Array<Record<string, unknown>>) });
 };
 
-/* ── POST /accounting/receipts/ensure — {source, paymentId} ──────────────── */
 export const receiptEnsure = async (c: any): Promise<Response> => {
   if (!requirePerm(c)) return c.json({ error: "You don't have permission to issue receipts." }, 403);
   const co = requireActiveCompanyId(c);
@@ -91,20 +68,13 @@ export const receiptEnsure = async (c: any): Promise<Response> => {
   // company-scope: ensureReceiptForPayment reads the receipt and the payment with co.companyId
   const r = await ensureReceiptForPayment(sb, source as 'SOPAY' | 'SIPAY', paymentId, co.companyId);
   if (!r.ok) return c.json({ error: 'ensure_failed', reason: r.reason }, r.reason.endsWith('not found') ? 404 : 500);
-  /* A draft renovation receipt names its invoice as things stand now (a formal one keeps its own). */
   if (r.status === 'DRAFT' && source === 'SOPAY') await linkReceiptInvoiceBestEffort(sb, r.id);
-  /* The caller is about to PRINT: hand back the whole row (customer, method,
-     amounts, issued-by), not just the number — one round trip, server truth. */
   const { data: row, error: rowErr } = await sb.from('acc_official_receipts').select('*').eq('id', r.id).maybeSingle();
   if (rowErr || !row) return c.json({ error: 'ensure_failed', reason: rowErr?.message ?? 'receipt vanished after ensure' }, 500);
-  /* RECEIVED FROM on the print: the order's phone and address, its name where the receipt has none, its brand. */
   const withParty = withReceiptParty(row as Record<string, unknown>, await loadReceiptParties(sb, co.companyId, [row as Record<string, unknown>]));
   return c.json({ receipt: (await withInstalments(c.env, sb, co.companyId, await withApprovalCodes(sb, co.companyId, [withParty])))[0] });
 };
 
-/* ── GET /accounting/receipts/banks ─────────────────────────────────────────
-   The banks the confirm may name (active money accounts, never CASH or a
-   petty cash float) and the default one — the confirm dialog's choice. */
 export const receiptConfirmBanks = async (c: any): Promise<Response> => {
   if (!requireConfirmPerm(c)) return c.json({ error: "You don't have permission to confirm receipts." }, 403);
   const co = requireActiveCompanyId(c);
@@ -114,11 +84,6 @@ export const receiptConfirmBanks = async (c: any): Promise<Response> => {
   return c.json({ defaultCode: r.defaultCode, banks: r.banks });
 };
 
-/* ── POST /accounting/receipts/:id/formalise — {accountCode?} ─────────────
-   Finance checked the bank: the money is real. accountCode names the bank it
-   landed in; left out, the company's default bank answers (BANK_DEFAULT). The
-   payment then posts at once, best-effort — the answer says what posted, or
-   why not; the receipt is formal either way. */
 export const receiptFormalise = async (c: any): Promise<Response> => {
   if (!requireConfirmPerm(c)) return c.json({ error: "Only finance can confirm customer payments." }, 403);
   const co = requireActiveCompanyId(c);
@@ -129,8 +94,6 @@ export const receiptFormalise = async (c: any): Promise<Response> => {
   try { body = await c.req.json(); } catch { /* empty body = default bank */ }
   const sb = c.get('supabase');
 
-  /* The checks, the formal number and the posting are the one door bank reconciliation confirms through too
-     (acc/receipt-confirm-money; finance, 21 Dec 2026). */
   const actor = (c.get('houzsUser') as { name?: string } | undefined)?.name ?? null;
   const r = await confirmReceiptMoney(sb, { companyId: co.companyId, receiptId: id, accountCode: String(body?.accountCode ?? '').trim() || null, actor });
   if (!r.ok) {
@@ -151,16 +114,8 @@ export const receiptFormalise = async (c: any): Promise<Response> => {
   return c.json({ ok: true, orNumber: r.orNumber, already: r.already === true, posting, ...(billNext ? { billNext } : {}) });
 };
 
-/* ── GET / POST /accounting/receipts/draft-entries ───────────────────────────
-   Finance, 21 Dec 2026: money in is drafted as a journal entry when it is recorded (acc/receipt-draft-entry). The
-   receipts already waiting before that have none: GET counts them, POST drafts them, a batch at a time. Body
-   { skip }: how many the earlier batches could not draft (a customer with no account yet, a payment dated before the
-   books start), stepped past so the run moves on; call again while `remaining` is above nought. Idempotent: a
-   receipt that has its draft is never touched. */
 const DRAFT_BATCH = 60;
 
-/** A receipt the run could not draft, as finance reads it: the receipt, the document, the customer, the amount, and
-    why in plain words with what to do (finance, 22 Dec 2026: the card named only record ids). */
 export type NotDrafted = {
   paymentId: string; source: 'SOPAY' | 'SIPAY'; orNumber: string | null; docNo: string | null; customerName: string | null;
   amountSen: number; paidAt: string | null; kind: 'no_account' | 'nothing_to_draft' | 'other'; reason: string;

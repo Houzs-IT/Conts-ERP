@@ -30,11 +30,8 @@ import { DEFAULT_DEPARTMENT, isDepartment, splitByDepartment, type Department, t
 import { readLineTags, unknownTags } from '../../conts/line-tags';
 import { checkProjectsFit, resolveLinesSub, type SubDepartment } from '../../conts/sub-departments';
 
-/** One receipt line as the form sends it; a refusal names the line. Conts: the department (spec 3.5), none is Supply chain. */
 type ReceiptLine = { description: string | null; code: string; amountSen: number; department: Department; projectId: number | null; unitId: string | null; subDepartmentId?: string | null };
 
-/** The lines with each named sub-department's department set (SOP 1.1; chew 4 Nov 2026), ready for parseReceiptLine;
-    `saved`: each line's own sub-department by position, kept even after it was retired. */
 async function withSubs(sb: any, companyId: number, rawLines: unknown[], saved: ReadonlyArray<string | null> = []):
   Promise<{ ok: true; raws: unknown[]; subs: Array<string | null>; list: SubDepartment[] } | { ok: false; status: 400 | 500; body: { error: string; message: string } }> {
   const r = await resolveLinesSub(sb, companyId, rawLines as Array<{ subDepartmentId?: unknown }>, saved);
@@ -53,14 +50,11 @@ function parseReceiptLine(raw: unknown, i: number): ReceiptLine | { error: strin
     return { error: 'bad_line', message: `Line ${i + 1}: the department must be Rental, Renovation or Shared.` };
   }
   const department = isDepartment(l?.department) ? l.department : DEFAULT_DEPARTMENT;
-  /* Conts (chew 2 Nov 2026): the project or unit the money is for, e.g. a building deposit coming back. */
   const tags = readLineTags(l, department, i + 1);
   if ('error' in tags) return tags;
   return { description: l?.description ? String(l.description).trim() : null, code, amountSen: amount, department, ...tags };
 }
 
-/** Dr the bank, Cr each line. The bank is debited per department (one line when the receipt has one), so each
-    department's books balance on their own. */
 function receiptRuleLines(bank: string, payer: string, receiptNumber: string, lines: ReceiptLine[]): RuleLine[] {
   return [
     ...splitByDepartment(lines.map((l) => ({ department: l.department, sen: l.amountSen }))).map((part) => ({
@@ -80,10 +74,6 @@ import { readSoRefs } from '../lib/so-ref-lookup';
 
 type Row = Record<string, any>;
 
-/* Month window "YYYY-MM" → [first day, first day of next month). Absent (or
-   "all") means EVERY month: the page opens on everything that ever came in and
-   the month is a filter (owner 2026-09-08: 月份只是筛选 — it used to default to
-   this month). A malformed value is refused, never read as "this month". */
 const monthWindow = (raw: string | undefined): { from: string; to: string } | null | 'bad' => {
   const s = String(raw ?? '').trim();
   if (s === '' || s.toLowerCase() === 'all') return null;
@@ -97,12 +87,10 @@ const monthWindow = (raw: string | undefined): { from: string; to: string } | nu
   return { from, to };
 };
 
-/* ── GET /receipts[?month=YYYY-MM] — the unified money-in list ───────────── */
 export const listReceiptsHandler = async (c: any): Promise<Response> => {
   const win = monthWindow(c.req.query('month'));
   if (win === 'bad') return c.json({ error: 'bad_month', message: 'month must look like 2026-09, or be left out for every month.' }, 400);
   const sb = c.get('supabase');
-  /* No month asked for = the three reads are whole. */
   const windowed = (q: any, col: string) => (win ? q.gte(col, win.from).lt(col, win.to) : q);
 
   const [general, debtor, customer] = await Promise.all([
@@ -120,8 +108,6 @@ export const listReceiptsHandler = async (c: any): Promise<Response> => {
   if (debtor.error) return c.json({ error: 'load_failed', reason: debtor.error.message }, 500);
   if (customer.error) return c.json({ error: 'load_failed', reason: customer.error.message }, 500);
 
-  /* A customer receipt's number is its order's; the order's customer reference
-     rides along so the page's search finds the payment by it. */
   const customerRows = ((customer.data ?? []) as Row[]).filter((r) => Number(r.amount_sen ?? 0) >= 0);
   const refs = await readSoRefs(sb, customerRows.map((r) => r.so_doc_no), (q) => scopeToCompany(q, c));
   if (refs.error) console.error('[receipts] SO reference read failed; customer rows carry no SO reference:', refs.error);
@@ -137,7 +123,6 @@ export const listReceiptsHandler = async (c: any): Promise<Response> => {
       payer: (r.debtor as Row | null)?.name ?? '(debtor)', moneyAccount: r.bank_account_code,
       totalSen: Number(r.total_sen ?? 0), status: r.status, debtorId: r.debtor_id,
     })),
-    /* Money that LEFT an order (a mirror row, negative) is no receipt. */
     ...customerRows.map((r) => ({
       kind: 'CUSTOMER' as const, id: r.id, number: r.so_doc_no,
       date: String(r.paid_at ?? '').slice(0, 10),
@@ -151,7 +136,6 @@ export const listReceiptsHandler = async (c: any): Promise<Response> => {
   return c.json({ month: win ? win.from.slice(0, 7) : null, receipts: rows });
 };
 
-/* ── POST /receipts — record + post, one motion (不需要走四层) ────────────── */
 export const createReceiptHandler = async (c: any): Promise<Response> => {
   if (!hasHouzsPerm(c, 'scm.payment_voucher.create')) {
     return c.json({ error: "You don't have permission to do that." }, 403);
@@ -189,7 +173,6 @@ export const createReceiptHandler = async (c: any): Promise<Response> => {
     if ('error' in parsed) return c.json(parsed, 400);
     lines.push({ ...parsed, subDepartmentId: ws.subs[i] ?? null });
   }
-  /* Each named project fits its line's sub-department (SOP 1.1). */
   const fit = await checkProjectsFit(c.get('supabase'), coId, ws.list, lines);
   if (fit) return c.json({ error: 'project_mismatch', message: fit }, 400);
   const badTag = await unknownTags(sb, coId, lines);
@@ -244,7 +227,6 @@ export const createReceiptHandler = async (c: any): Promise<Response> => {
     lines: ruleLines,
   });
   if (!r.ok) {
-    /* Direct-post means BOTH or NEITHER — the receipt leaves with its journal. */
     await sb.from('acc_receipt_lines').delete().eq('company_id', coId).eq('receipt_id', receipt.id);
     await sb.from('acc_receipts').delete().eq('company_id', coId).eq('id', receipt.id);
     return c.json({ error: 'post_failed', reason: (r as { reason?: string }).reason ?? r.status }, 500);
@@ -252,7 +234,6 @@ export const createReceiptHandler = async (c: any): Promise<Response> => {
   return c.json({ ok: true, receipt: { id: receipt.id, receiptNumber: receipt.receipt_number, totalSen } }, 201);
 };
 
-/* ── POST /receipts/:id/void — the one undo (错就 void) ─────────────────── */
 export const voidReceiptHandler = async (c: any): Promise<Response> => {
   if (!hasHouzsPerm(c, 'scm.payment_voucher.cancel')) {
     return c.json({ error: "You don't have permission to do that." }, 403);
@@ -278,7 +259,6 @@ export const voidReceiptHandler = async (c: any): Promise<Response> => {
   return c.json({ ok: true });
 };
 
-/* ── GET /receipts/:id — the general receipt with its lines (the edit form's seed) */
 export const getReceiptHandler = async (c: any): Promise<Response> => {
   const sb = c.get('supabase');
   const { data: receipt, error } = await scopeToCompany(
@@ -293,15 +273,6 @@ export const getReceiptHandler = async (c: any): Promise<Response> => {
   return c.json({ receipt, lines: lines ?? [] });
 };
 
-/* ── PATCH /receipts/:id — edit and RE-POST (owner 2026-09-07, four receipts
-   keyed on the wrong day: 收钱的日期错了 → 做 b). A posted receipt may change
-   its date, payer, landing account and lines; the ledger keeps the trail the
-   way an edited AP invoice does — the engine's contra voids the old RCT entry
-   (dated as the receipt WAS) and a fresh RCT books it as it now reads (dated
-   as it now is). THE NUMBER STAYS (his rule: 改日期号码不重发) — a receipt
-   dated back into August keeps its September series number; the entry_date
-   is what the reports and the reconciliation read. A cancelled receipt is
-   left alone: raise it again. */
 export const updateReceiptHandler = async (c: any): Promise<Response> => {
   if (!hasHouzsPerm(c, 'scm.payment_voucher.write') && !hasHouzsPerm(c, 'scm.payment_voucher.create')) {
     return c.json({ error: "You don't have permission to do that." }, 403);
@@ -321,9 +292,6 @@ export const updateReceiptHandler = async (c: any): Promise<Response> => {
   if (receipt.status === 'CANCELLED') {
     return c.json({ error: 'receipt_cancelled', message: `${receipt.receipt_number} is void — raise it again instead.` }, 409);
   }
-  /* Snapshot BEFORE the update: a client that hands out live row references
-     (the test fake does) would otherwise show the edited date here, and the
-     contra must be dated as the OLD receipt was. */
   const oldDate = String(receipt.receipt_date).slice(0, 10);
 
   const payer = body.payerName !== undefined ? String(body.payerName ?? '').trim() : receipt.payer_name;
@@ -388,8 +356,6 @@ export const updateReceiptHandler = async (c: any): Promise<Response> => {
      write: a failure part-way left a receipt whose lines, total and journal disagreed. */
   return runScmPgCommand(c, async (tx) => {
     const { data: upd, error: upErr } = await tx.from('acc_receipts').update({
-      /* The coercion sits at the write (tests/dateWriteCoercion.test.ts): a
-         missing or unreadable date keeps the receipt's own. */
       payer_name: payer, receipt_date: dateOrNull(body.receiptDate) ?? oldDate, bank_account_code: bank, total_sen: totalSen, notes,
     }).eq('company_id', coId).eq('id', receipt.id).neq('status', 'CANCELLED').select('id');
     if (upErr) return c.json({ error: 'save_failed', reason: upErr.message }, 500);
@@ -411,9 +377,6 @@ export const updateReceiptHandler = async (c: any): Promise<Response> => {
       return c.json({ ok: true, reposted: false, receipt: { id: receipt.id, receiptNumber: receipt.receipt_number, totalSen, receiptDate } });
     }
 
-    /* The re-post: contra the entry the old receipt wrote, then book it as it
-       now reads — through the one gate, so numbering and the one-active-entry
-       rule hold exactly as on the first post. */
     const rev = await reverseJournal(tx, {
       companyId: coId,
       sourceType: 'RCT',
@@ -435,8 +398,6 @@ export const updateReceiptHandler = async (c: any): Promise<Response> => {
     return c.json({ ok: true, reposted: true, jeNo: r.jeNo, receipt: { id: receipt.id, receiptNumber: receipt.receipt_number, totalSen, receiptDate } });
   });
 };
-
-/* ── Router ───────────────────────────────────────────────────────────────── */
 
 export const receipts = new Hono();
 /* The SCM bridge is PER ROUTER (scm/index.ts mounts no global one): it stashes

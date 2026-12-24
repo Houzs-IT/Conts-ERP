@@ -1,39 +1,8 @@
-// ----------------------------------------------------------------------------
-// A PURCHASE ORDER'S LINES KEEP THE SALES ORDER'S ORDER.
-//
-// The owner, 2026-09-10, on a purchase order that printed a three-piece sofa
-// with the armless module first: 「我们的 Sales Order 都是从 L 到 R（L 在第一，R
-// 在最后）」 — and 「照片是根据 line item 的顺序来的」, so the same scramble hits
-// the ITEM PHOTOS block on the printed PO, not only the line table.
-//
-// WHY IT SCRAMBLED. `scm.mfg_sales_order_items` has `line_no`;
-// `scm.purchase_order_items` had NO line-order column at all. Every one of a
-// converted sofa's PO lines is written by ONE insert, so they share a
-// `created_at` to the microsecond (measured on prod for HC-PO-2609-053:
-// 2026-09-10 02:53:25.121542+00 on all three rows), and the detail read's
-// `.order('created_at')` has nothing left to break the tie with — Postgres
-// answers in whatever physical order it likes, and an UPDATE moves a row's
-// physical position, so the same document can print two ways on two days.
-// Measured on production 2026-09-10: 214 purchase orders carry more than one
-// sofa line and 43 of them put an armless piece (1NA / 2NA / CNR) at an end of
-// the run, which no sofa can physically be.
-//
-// WHAT THESE PIN. `line_no` is carried from the SOURCE SO line at PO-line
-// BIRTH — the same boundary the owner drew for the sofa handedness rule
-// (「只针对新的order生效」, sofaOrderForNewLines.test.ts): the order is decided
-// where lines are born and STORED, never recomputed by a display path.
-//
-// The fake `select()` PROJECTS the requested columns on purpose. Without that
-// these tests pass against a convert that never asks the database for
-// `line_no` — the fake would hand back the whole row regardless, and the suite
-// would be green about a column production never reads.
 import { describe, expect, test } from 'vitest';
 import { convertSosToPosCore, type PoConvertContext } from './mfg-purchase-orders';
 
 type Row = Record<string, unknown>;
 
-/** Top-level column names of a PostgREST select string. `so:t!inner ( a, b )`
- *  yields its ALIAS (`so`); nested commas are skipped. */
 function selectedColumns(cols: string): string[] {
   const out: string[] = [];
   let depth = 0;
@@ -53,9 +22,6 @@ function selectedColumns(cols: string): string[] {
 }
 
 function fakeSb(tables: Record<string, Row[]>, captured: Row[]) {
-  /* Across the WHOLE fake, not per insert call: the convert emits one header
-     insert per bucket, and a per-call counter would hand every bucket the same
-     id — which reads as "one PO" and would hide a per-document assertion. */
   let poSeq = 0;
   class Q {
     rows: Row[];
@@ -64,9 +30,6 @@ function fakeSb(tables: Record<string, Row[]>, captured: Row[]) {
     private projection: string[] | null = null;
     constructor(table: string, rows: Row[]) { this.table = table; this.rows = [...rows]; }
     select(cols?: string) {
-      /* Recorded, applied in result(): a filter may legitimately name a column
-         the caller did not select (`.eq('is_main_supplier', true)`), so
-         projecting here would empty the read instead of narrowing it. */
       if (typeof cols === 'string' && cols.trim() !== '' && cols.trim() !== '*') {
         this.projection = selectedColumns(cols);
       }
@@ -74,11 +37,6 @@ function fakeSb(tables: Record<string, Row[]>, captured: Row[]) {
     }
     eq(col: string, val: unknown) { this.rows = this.rows.filter((r) => r[col] === val); return this; }
     in(col: string, vals: unknown[]) { this.rows = this.rows.filter((r) => vals.includes(r[col])); return this; }
-    /* pgrest-in-list (bug 0780 / PR #3545) calls .filter(col,'in','("A","B")')
-       instead of .in() so a value with a comma or quote is escaped safely. The
-       real client understands it; this fake must too, or a convert that reads
-       supplier bindings throws "filter is not a function" before it ever stamps
-       a line_no. Parse the PostgREST in-list back to values. */
     filter(col: string, op: string, val: unknown) {
       if (op === 'in' && typeof val === 'string') {
         const inner = val.replace(/^\(/, '').replace(/\)$/, '');
@@ -152,7 +110,6 @@ function fakeSb(tables: Record<string, Row[]>, captured: Row[]) {
 const SUPPLIER_ID = 'sup-1';
 const SO_DOC = 'HC-SO-013503';
 
-/** One SO line as the convert reads it. `line_no` is what these tests are about. */
 const soLine = (id: string, itemCode: string, lineNo: number, docNo = SO_DOC): Row => ({
   id,
   doc_no: docNo,
@@ -171,7 +128,6 @@ const soLine = (id: string, itemCode: string, lineNo: number, docNo = SO_DOC): R
   so: { sales_location: 'KL', customer_delivery_date: '2026-09-30' },
 });
 
-/** Runs the real convert; returns the rows it writes to purchase_order_items. */
 async function convertAndCapture(
   soLines: Row[],
   opts?: { pickOrder?: string[]; mode?: 'combined' | 'per-so'; targetPo?: { id: string; existing: Row[] } },
@@ -181,7 +137,7 @@ async function convertAndCapture(
   const target = opts?.targetPo;
   const sb = fakeSb({
     mfg_sales_order_items: soLines,
-    mfg_products: soLines.map((l) => ({ code: l.item_code, company_id: 1, status: 'ACTIVE' })), // Conts C6: codes must be in Products
+    mfg_products: soLines.map((l) => ({ code: l.item_code, company_id: 1, status: 'ACTIVE' })),
     mfg_sales_orders: docNos.map((doc_no) => ({ doc_no, status: 'CONFIRMED' })),
     warehouses: [{ id: 'wh-kl', code: 'KL', name: 'KL' }],
     suppliers: [{ id: SUPPLIER_ID, code: 'SUP1', name: 'Supplier One' }],
@@ -229,9 +185,6 @@ async function convertAndCapture(
   return captured;
 }
 
-/* The three modules of the owner's example, HC-SO-013503 -> HC-PO-2609-053.
-   The SO holds them at line_no 1 / 4 / 5 (the last two were added two days
-   later), with an accessory and a service line at 2 and 3 in between. */
 const LHF = soLine('si-lhf', '8030-L(LHF)', 1);
 const NA = soLine('si-na', '8030-1NA', 4);
 const RHF = soLine('si-rhf', '8030-1A(RHF)', 5);
@@ -244,17 +197,12 @@ describe('a converted PO line carries the source SO line order', () => {
   });
 
   test('L leads and R closes even when the picks arrive scrambled', async () => {
-    /* The MRP picker groups by item, not by document, so the pick array is NOT
-       in SO line order. The PO must still read L -> armless -> R. */
     const rows = await convertAndCapture([LHF, NA, RHF], { pickOrder: ['si-na', 'si-rhf', 'si-lhf'] });
     const printed = [...rows].sort((a, b) => (a.line_no as number) - (b.line_no as number));
     expect(printed.map((r) => r.item_code)).toEqual(['8030-L(LHF)', '8030-1NA', '8030-1A(RHF)']);
   });
 
   test('the numbers are dense and 1-based, not the SO’s own gaps', async () => {
-    /* The SO holds these at 1, 4, 5. The PO has three lines, so it numbers them
-       1, 2, 3 — its own order, derived from the SO's, never a copy of it (two
-       source SOs would otherwise collide on one number). */
     const rows = await convertAndCapture([LHF, NA, RHF], { pickOrder: ['si-rhf', 'si-lhf', 'si-na'] });
     expect([...rows].map((r) => r.line_no).sort((a, b) => (a as number) - (b as number))).toEqual([1, 2, 3]);
   });
@@ -267,9 +215,6 @@ describe('a converted PO line carries the source SO line order', () => {
   });
 
   test('two sales orders Per SO become two POs, each numbered from 1 in ITS order', async () => {
-    /* Per SO (lib/po-grouping.ts), so this convert
-       emits two documents. Each is numbered independently — line_no is a
-       position ON A DOCUMENT, never a global sequence. */
     const other = [
       soLine('sj-lhf', '9058-1A(LHF)', 1, 'HC-SO-013900'),
       soLine('sj-rhf', '9058-1A(RHF)', 2, 'HC-SO-013900'),
@@ -291,10 +236,6 @@ describe('a converted PO line carries the source SO line order', () => {
   });
 
   test('a MERGED PO keeps each sales order together, in document order', async () => {
-    /* Accessories are a category the owner did not rule on, so they follow the
-       caller's toggle and default to one PO per (warehouse, supplier) — several
-       SOs on one document. The sort is (SO doc_no, SO line_no), so the merged
-       document reads one sales order at a time rather than interleaving them. */
     const acc = (id: string, code: string, lineNo: number, doc: string): Row =>
       ({ ...soLine(id, code, lineNo, doc), item_group: 'accessory' });
     const rows = await convertAndCapture([
@@ -331,9 +272,6 @@ describe('a converted PO line carries the source SO line order', () => {
   });
 
   test('appending to a PO whose lines predate the column starts at 1', async () => {
-    /* Historical POs the migration could not derive keep line_no NULL, and the
-       read puts NULLs FIRST — so a line appended to one takes 1 and lands
-       AFTER them, which is where an appended line belongs. */
     const rows = await convertAndCapture([RHF], {
       targetPo: {
         id: 'po-existing',

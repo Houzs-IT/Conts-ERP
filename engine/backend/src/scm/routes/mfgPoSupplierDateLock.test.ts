@@ -1,6 +1,3 @@
-// Houzs 2e66d226b (#5035): a recorded Supplier Date 2/3/4 is history. The header PATCH may fill
-// an empty slot but not rewrite/clear a filled one, and the bulk writer's slot
-// write is conditional on the slot still being empty.
 import { describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import type { User } from '@supabase/supabase-js';
@@ -67,7 +64,6 @@ describe('supplierDatePatchGate', () => {
 describe('PATCH header: concurrent fill of the same empty slot', () => {
   it('the second writer gets 409 and does not overwrite', async () => {
     sb.tables.purchase_orders[0]!.supplier_delivery_date_4 = null;
-    // Simulates A winning between B's read and B's write: B's update is conditional on Date 4 still NULL.
     const a = await patch({ supplierDeliveryDate4: '2026-11-01' });
     expect(a.status).toBe(200);
     const b = await patch({ supplierDeliveryDate4: '2026-11-09' });

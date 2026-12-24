@@ -1,15 +1,3 @@
-/* The Performance P&L (owner 2026-09-12; docs/bugs/0835): sales and cost of
-   sales from the SALES ORDERS dated in the period (every status except DRAFT
-   and CANCELLED, delivered or not), per group — bedframe / mattress / sofa /
-   dining / accessory / service — with gross profit and %; operating expense
-   as an adjustable rate (16%) of sales excluding service IN PLACE OF the one
-   ledger account the company names (900-O001), every other expense — and
-   the other income (owner 2026-09-12: performance GL 要放 other income) — as
-   the ledger booked it by journal date; net. Computed live on every read.
-   GET /accounting/reports/performance?from&to;
-   POST /accounting/reports/performance/settings {rateBp, account}.
-   The arithmetic is acc/performance-pnl.ts; see accounting.md. */
-
 import type { Context } from 'hono';
 import type { Env, Variables } from '../env';
 import { canReadBooks, hasHouzsPerm } from '../lib/houzs-perms';
@@ -32,36 +20,23 @@ const who = (c: Ctx): string | null =>
   (c.get('houzsUser') as { name?: string } | undefined)?.name ?? (c.get('user') as { id?: string } | undefined)?.id ?? null;
 const failed = (e: unknown): string => String((e as { message?: string })?.message ?? e);
 
-/* ── Where the report reads from (the route: the database; the Dashboard: its preloaded window) ── */
-/* The PostgREST client is untyped throughout the acc layer; borrow its type rather than write any. */
 type Sb = Parameters<typeof loadSums>[0];
 export type PerfSources = {
   sums: (from: string | null, to: string | null) => Promise<{ ok: true; sums: SumRow[] } | { ok: false; reason: string }>;
   accounts: () => Promise<{ ok: true; accounts: AccountRow[] } | { ok: false; reason: string }>;
   layout: () => Promise<({ ok: true } & ResolvedLayout) | { ok: false; reason: string }>;
-  /** The company's rate and account. */
   settings: () => Promise<{ ok: true; settings: PerformanceSettings } | { ok: false; reason: string }>;
-  /** Every sales order dated in [from, to], any status, by SO date then doc_no. */
   orders: (from: string, to: string) => Promise<{ ok: true; orders: PerfOrder[] } | { ok: false; reason: string }>;
-  /** The lines of the named orders. */
   lines: (docNos: string[]) => Promise<{ ok: true; lines: PerfLine[] } | { ok: false; reason: string }>;
-  /** The account the rate stands in for, as the chart names it; null when the chart has no such code. */
   rateAccount: (code: string) => Promise<{ ok: true; account: { code: string; name: string } | null } | { ok: false; reason: string }>;
-  /** Renovation by completion for the period (Conts). Absent = no renovation block. */
   renovation?: (from: string, to: string) => Promise<{ ok: true; renovation: PerfRenovationInput } | { ok: false; reason: string }>;
 };
-/** The database, as the route reads it. Every read the report needs is a
-    source, so the Dashboard can answer all of them from one preloaded window
-    (2026-09-22, the owner's "loading 很慢": the orders, their lines, the
-    settings and the rate's account were read again for every period). */
 export const perfDbSources = (sb: Sb, companyId: number, layoutIds: number[]): PerfSources => ({
   sums: (from, to) => loadSums(sb, companyId, from, to),
   accounts: () => loadAccounts(sb, companyId),
   layout: () => resolveLayout(sb, layoutIds, 'performance'),
   settings: () => loadPerformanceSettings(sb, companyId),
   orders: async (from, to) => {
-    /* The orders of the period, by SO date. Status is an enum the fake client
-       cannot be trusted to compare; the DRAFT/CANCELLED filter is in code. */
     const sos = await paginateAll<PerfOrder>((f, t) =>
       sb.from('mfg_sales_orders')
         .select('doc_no, so_date, status, delivery_fee_sen, so_kind')
@@ -71,7 +46,6 @@ export const perfDbSources = (sb: Sb, companyId: number, layoutIds: number[]): P
     return { ok: true, orders: (sos.data ?? []) as PerfOrder[] };
   },
   lines: async (docNos) => {
-    /* Their lines, in chunks — PostgREST's `in` list has a length limit. */
     const its = await chunkIn<PerfLine>(docNos, (batch, f, t) =>
       sb.from('mfg_sales_order_items')
         .select('doc_no, item_group, item_code, qty, total_sen, unit_cost_sen, line_cost_sen, cancelled')
@@ -95,7 +69,6 @@ export const perfDbSources = (sb: Sb, companyId: number, layoutIds: number[]): P
 });
 export type PerformancePayload = PerformanceReport & { layout: PerformanceLayout };
 
-/** The Performance P&L for [from, to] — the route's figures, and the Dashboard's. */
 export async function buildPerformance(companyId: number, from: string, to: string, src: PerfSources): Promise<{ ok: true; report: PerformancePayload } | { ok: false; reason: string }> {
   const st = await src.settings();
   if (!st.ok) return { ok: false, reason: st.reason };
@@ -108,8 +81,6 @@ export async function buildPerformance(companyId: number, from: string, to: stri
   if (!its.ok) return { ok: false, reason: its.reason };
   const lines = its.lines;
 
-  /* The expense side: the ledger's EXPENSES section for the same dates, the
-     way the standard P&L reads it (one source, one section rule). */
   const [sums, accs] = await Promise.all([src.sums(from, to), src.accounts()]);
   if (!sums.ok) return { ok: false, reason: sums.reason };
   if (!accs.ok) return { ok: false, reason: accs.reason };
@@ -117,19 +88,15 @@ export async function buildPerformance(companyId: number, from: string, to: stri
   const expenses: PerfExpense[] = sums.sums
     .filter((r) => secOf(r) === 'EXPENSES')
     .map((r) => ({ code: r.code, name: r.name, amountSen: r.drSen - r.crSen }));
-  /* The other income the standard P&L shows — the same two sections, credit-positive. */
   const otherIncome: PerfExpense[] = sums.sums
     .filter((r) => ['OTHER INCOMES', 'EXTRA-ORDINARY INCOME'].includes(secOf(r)))
     .map((r) => ({ code: r.code, name: r.name, amountSen: r.crSen - r.drSen }));
 
-  /* The account the rate stands in for, as the chart names it. */
   const acct = await src.rateAccount(st.settings.account);
   if (!acct.ok) return { ok: false, reason: acct.reason };
 
-  /* The account part on the report's own layout (docs/bugs/0912). */
   const laid = await src.layout();
   if (!laid.ok) return { ok: false, reason: laid.reason };
-  /* Renovation by completion (acc/reno-completion), when the sources carry it. */
   let renovation: PerfRenovationInput | null = null;
   if (src.renovation) {
     const ren = await src.renovation(from, to);
@@ -140,7 +107,6 @@ export async function buildPerformance(companyId: number, from: string, to: stri
   return { ok: true, report: { ...report, layout: performanceLayout(report, laid.layout, companyId, laid.stored) } };
 }
 
-/* ── GET /accounting/reports/performance?from=YYYY-MM-DD&to=YYYY-MM-DD ───── */
 export const performanceReport = async (c: Ctx): Promise<Response> => {
   if (!canReadBooks(c)) return c.json(NO_PERM, 403);
   const co = requireActiveCompanyId(c);
@@ -156,7 +122,6 @@ export const performanceReport = async (c: Ctx): Promise<Response> => {
   return c.json(r.report);
 };
 
-/* ── POST /accounting/reports/performance/settings {rateBp, account} ─────── */
 export const savePerformanceSettingsHandler = async (c: Ctx): Promise<Response> => {
   if (!requirePerm(c)) return c.json(NO_PERM, 403);
   const co = requireActiveCompanyId(c);
