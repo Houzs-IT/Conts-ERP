@@ -22,6 +22,7 @@
  * (src/lib/mcpCatalog.test.mjs).
  */
 import { MONEY_NOTE, fieldWithRm, moneyFields, moneyRefusal, withRm } from './mcpMoney';
+import { type RecordLine, readRecords } from './mcpRecords';
 import { serverFault } from './mcpRedact';
 import type { RemovalRule } from './mcpOpenActions';
 import { removalCard, removalGoneRefusal, removalRefusal, removalSetCard, removalSummaryLines, type RemovalCard } from './mcpRemoval';
@@ -83,6 +84,8 @@ export interface ChangePayload {
   removal?: RemovalCard | null;
   /** The route sets a password, PIN or door code: the person types it on the approval card, never the AI. */
   secret?: { kind: 'password' | 'pin' | 'code'; label: string; min: number; optional?: true } | null;
+  /** The records a bulk money action names by id, as the person was shown them, and the hash Approve compares. */
+  records?: { rows: RecordLine[]; total: string; hash: string } | null;
 }
 
 export type ChangeOutcome = { ok: boolean; status: number; target: string; message?: string; body?: Obj };
@@ -184,7 +187,7 @@ function rowsLeftOut(rows: Obj[], body: unknown, set: NonNullable<RemovalRule['s
 /** Every value in full (security review round 2, item B): a value too large to show is refused at proposal instead. */
 const show = (v: unknown) => (v === undefined ? '(not shown)' : v === null || v === '' ? '(empty)' : typeof v === 'string' ? v : JSON.stringify(v));
 
-export function changeSummary(e: CatalogEntry, x: { path: string; body: unknown; before: Obj | null; label: string; tier: Tier; goes?: Obj[] | null }): string {
+export function changeSummary(e: CatalogEntry, x: { path: string; body: unknown; before: Obj | null; label: string; tier: Tier; goes?: Obj[] | null; records?: { rows: RecordLine[]; total: string } | null }): string {
   const lines = [`${e.summary}: ${x.label}`, `Action: ${e.id} (${e.method} ${x.path})`];
   const card = e.removal?.set && x.goes ? removalSetCard(e.removal, x.goes) : removalCard(e.removal, x.before, x.body);
   if (card) {
@@ -205,6 +208,7 @@ export function changeSummary(e: CatalogEntry, x: { path: string; body: unknown;
       lines.push(x.before ? `${k}: ${show(fieldWithRm(e.id, k, fieldOf(x.before, k)))} -> ${to}` : `${k}: none -> ${to}`);
     }
   }
+  if (x.records) lines.push(`The ${x.records.rows.length === 1 ? 'record' : `${x.records.rows.length} records`} as ${x.records.rows.length === 1 ? 'it is' : 'they are'} now, total ${x.records.total}:`, ...x.records.rows.map(r => `${r.field}: ${r.now}`));
   if (e.secret) {
     lines.push(`The ${secretNoun(e.secret.kind)} ("${e.secret.label}") is not sent by the AI: you type it yourself on the approval card in the ERP.`);
     if (e.secret.optional) lines.push(`Leave that box empty and the ${secretNoun(e.secret.kind)} this record has now is kept.`);
@@ -359,6 +363,15 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
     if (!raw.ok || !raw.rec) return no(404, target, 'That record was not found, or your account cannot see it. Do it in the ERP.');
     rawHash = await recordHash(raw.rec);
   }
+  // A bulk money action names its records by id only: each is read, as the person, and shown (mcpRecords.ts).
+  let records: ChangePayload['records'] = null;
+  const named = await readRecords(d.read, e.id, changes);
+  if (named) {
+    if (!named.ok) return no(named.status, target, `Not proposed: ${named.message}`);
+    const raw = d.readRaw ? await readRecords(d.readRaw, e.id, changes) : null;
+    if (!raw?.ok) return no(503, target, 'The records could not be read for the approval check. Do it in the ERP.');
+    records = { rows: named.rows, total: named.total, hash: await recordHash(raw.seen) };
+  }
   const keys = isObj(changes) ? Object.keys(changes) : [];
   const bigBefore = before ? valueRefusal(Object.fromEntries(keys.map(k => [k, fieldOf(before!, k)]))) : null;
   if (bigBefore) return no(400, target, `Not proposed: the current ${bigBefore}`);
@@ -366,7 +379,7 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
   // A label carrying hidden or direction characters is not shown; the record's id is.
   const label0 = labelOf(before, fallbackLabel);
   const label = hasUnsafeText(label0) ? fallbackLabel : label0;
-  const summary = changeSummary(e, { path, body: changes, before, label, tier: tier as 'normal' | 'high', goes });
+  const summary = changeSummary(e, { path, body: changes, before, label, tier: tier as 'normal' | 'high', goes, records });
   const sendBody = e.method === 'DELETE' && isObj(changes) && !Object.keys(changes).length ? undefined : changes;
   const payload: ChangePayload = {
     entryId: e.id, method: e.method, path, body: sendBody, tier: tier as 'normal' | 'high',
@@ -379,6 +392,7 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
     entityId: Object.values(params).pop() ?? null,
     removal: e.removal?.set && goes ? removalSetCard(e.removal, goes) : removalCard(e.removal, before, sendBody),
     secret: e.secret ? { kind: e.secret.kind, label: e.secret.label, min: e.secret.min, ...(e.secret.optional ? { optional: true as const } : {}) } : null,
+    records,
   };
   const row = await d.createPending({ tier: tier as 'normal' | 'high', actionId: e.id, payload, summary });
   // A high-risk proposal is in the audit trail from the start: proposed (here), sent for approval, approved or
@@ -550,6 +564,10 @@ async function runChange(d: Pick<ChangeDeps, 'read' | 'write' | 'audit'>, e: Cat
     if (wholeMoved || keys.some(k => JSON.stringify(fresh[k]) !== JSON.stringify(p.watch![k]))) {
       return no(409, target, 'Not done: the record changed since this was proposed (someone else edited it). Nothing was changed. Propose it again to see the current values.');
     }
+  }
+  if (p.records) {
+    const now = await readRecords(d.read, e.id, p.body);
+    if (!now?.ok || (await recordHash(now.seen)) !== p.records.hash) return no(409, target, 'Not done: one of these records changed since this was proposed (its owner, state or amount), or can no longer be read. Nothing was changed. Propose it again to see the current values.');
   }
   // The typed password, PIN or code fills the route's own key for this one write and goes nowhere else.
   const sendBody = e.secret && typed !== undefined ? withTypedSecret(p.body, e.secret, typed) : p.body;

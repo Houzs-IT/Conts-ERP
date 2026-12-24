@@ -62,6 +62,10 @@ export function changeFields(method: string, before: unknown, after: unknown, re
 export const inRm = (actionId: string | null, rows: ReturnType<typeof changeFields>): ReturnType<typeof changeFields> =>
   rows?.map(r => ({ field: r.field, now: fieldWithRm(actionId ?? '', r.field, r.now), after: fieldWithRm(actionId ?? '', r.field, r.after) })) ?? null;
 
+/** The records a bulk money action names, first, as they were when it was proposed (mcpRecords.ts). */
+export const withRecords = (records: { rows: { field: string; now: string }[]; total: string } | null | undefined, rows: ReturnType<typeof changeFields>): ReturnType<typeof changeFields> =>
+  records?.rows.length ? [{ field: 'Total', now: records.total, after: '(checked again at Approve)' }, ...records.rows.map(r => ({ field: r.field, now: r.now, after: '(in this action)' })), ...(rows ?? [])] : rows;
+
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const refused = refuseConnectorSession(request);
   if (refused) return refused;
@@ -77,6 +81,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
         method?: string; path?: string; body?: unknown; before?: unknown; label?: string;
         removal?: { takes: string; permanent: boolean; part?: boolean; afterwards: string; rows?: { field: string; now: unknown; after?: unknown }[] } | null;
         secret?: { kind: string; label: string; min: number; optional?: true } | null;
+        records?: { rows: { field: string; now: string }[]; total: string } | null;
       };
       const named = NAMED[r.kind];
       const status = r.usedAt ? (r.outcome === 'cancelled' ? 'rejected' : r.outcome === 'failed' ? 'failed' : r.outcome === 'done' ? 'approved' : 'running') : r.expiresAt <= now ? 'expired' : 'waiting';
@@ -89,7 +94,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
         // A removal's rows come from the card stored at the proposal, so this page says exactly what the chat said:
         // what each field becomes, including the values this action sends (the guest kept, the reason written down).
         // An older waiting row, stored before the card carried that, falls back to the fields as they were built then.
-        fields: named ? null : (cardRows(p.removal) ?? inRm(r.actionId, changeFields(method, p.before, p.body, !!p.removal))),
+        fields: named ? null : withRecords(p.records, cardRows(p.removal) ?? inRm(r.actionId, changeFields(method, p.before, p.body, !!p.removal))),
         list: !named && Array.isArray(p.body) ? withRm(r.actionId ?? '', p.body) as unknown[] : null,
         // A removal: what it takes away, and whether it can be found again afterwards (owner, 22 Dec 2026).
         removal: named ? null : p.removal ?? null,
