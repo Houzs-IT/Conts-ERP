@@ -58,6 +58,8 @@ import { voChangeWaiting } from '../lib/renovation-po-change-guard';
 import { refuseWithoutWriting } from '../lib/no-write-refusal';
 import { resolveCreatorStaffId } from '../lib/salesScope';
 import { heldSoBehindLines, soOnHoldResponse } from '../lib/source-document-gates';
+import { projectChange, projectOfSoLines, readNamedProject } from '../lib/po-project';
+import { listProjectsHandler } from '../../conts/project-limit-routes';
 import { actualMinutesByOrder, entryAddHandler, entryDeleteHandler, entryEditHandler, hoursGetHandler, stopRunningTimers, timerStartHandler, timerStopHandler } from './production-hours';
 
 export const productionOrders = new Hono<{ Bindings: Env; Variables: Variables }>();
@@ -518,6 +520,7 @@ export async function rawSkusHandler(c: Context<{ Bindings: Env; Variables: Vari
   return c.json({ skus: skus.map((s) => ({ ...s, suppliers: suppliersOf.get(s.code) ?? [] })), total: count ?? skus.length, more: rows.length > limit });
 }
 productionOrders.get('/raw-skus', rawSkusHandler);
+productionOrders.get('/project-options', listProjectsHandler);
 
 const rawSkuOf = async (sb: any, companyId: number, code: string) => {
   const { data } = await scopeToCompanyId(sb.from('mfg_products').select('code, name, uom, category').eq('code', code), companyId).limit(1);
@@ -1024,6 +1027,13 @@ const createProductionOrder = async (c: any) => {
     if (!VALID_KINDS.has(it.materialKind as string)) return refuseWithoutWriting(c, { error: 'invalid_material_kind', reason: `Line ${i + 1}` }, 400);
     if (!it.itemCode || !it.materialName) return refuseWithoutWriting(c, { error: 'item_code_required', reason: `Line ${i + 1}` }, 400);
   }
+  const formProject = await readNamedProject(supabase, activeCompanyId(c), body.projectId);
+  if (!formProject.ok) return refuseWithoutWriting(c, formProject.body, formProject.status);
+  const soItemIds = items.map((orderLine) => orderLine.soItemId).filter((soItemId): soItemId is string => typeof soItemId === 'string' && soItemId !== '');
+  const soProject = await projectOfSoLines(supabase, activeCompanyId(c), soItemIds);
+  if (soProject.error) return refuseWithoutWriting(c, { error: 'load_failed', reason: soProject.error }, 500);
+  const orderProject = soProject.projectId == null ? formProject : await readNamedProject(supabase, activeCompanyId(c), soProject.projectId);
+  if (!orderProject.ok) return refuseWithoutWriting(c, orderProject.body, orderProject.status);
   let subtotal = 0;
   const itemRows = items.map((it) => {
     const qty = Math.max(0, Number(it.qty ?? 0));
@@ -1049,7 +1059,7 @@ const createProductionOrder = async (c: any) => {
     company_id: activeCompanyId(c), supplier_id: supplierId, status: asDraft ? 'DRAFT' : 'SUBMITTED', submitted_at: asDraft ? null : new Date().toISOString(),
     currency, expected_at: expectedAt, supplier_delivery_date_2: headerD2, supplier_delivery_date_3: headerD3, supplier_delivery_date_4: headerD4,
     production_time_days: productionTime(body.productionTimeDays), production_time_hours: productionTime(body.productionTimeHours),
-    plan_start: dateOrNull(body.planStart),
+    plan_start: dateOrNull(body.planStart), project_id: orderProject.project?.id ?? null,
     notes: (body.notes as string | undefined) ?? null, subtotal_sen: subtotal, tax_sen: 0, total_sen: subtotal, created_by: await resolveCreatorStaffId(supabase, c.get('houzsUser')?.id, user.id), purchase_location_id: purchaseLocationId,
   };
   /* The column's default is the database's UTC date, a day behind in Malaysia until 8am. */
@@ -1075,7 +1085,7 @@ const createProductionOrder = async (c: any) => {
   await recordEntityAudit(supabase, {
     entityType: 'PRODUCTION_ORDER', entityId: header.id, entityDocNo: header.po_number, action: 'CREATE', actor: c.get('houzsUser'), companyId: activeCompanyId(c),
     statusSnapshot: String(headerInsert.status),
-    fieldChanges: compactChanges([fieldChange('status', null, headerInsert.status), fieldChange('supplierId', null, supplierId), fieldChange('totalSen', null, subtotal), fieldChange('lineCount', null, itemRows.length)]),
+    fieldChanges: compactChanges([fieldChange('status', null, headerInsert.status), fieldChange('supplierId', null, supplierId), fieldChange('totalSen', null, subtotal), fieldChange('lineCount', null, itemRows.length), ...await projectChange(supabase, null, orderProject.project)]),
   });
   return c.json({ id: header.id, poNumber: header.po_number }, 201);
 };
