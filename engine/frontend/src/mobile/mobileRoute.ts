@@ -53,6 +53,23 @@ export type MobileRoute =
 
 export type MobileDestination = { to: string; label: string };
 
+export type RenovationPageAccess = { area: string; label: string };
+
+const RENOVATION_PAGE_ACCESS: Readonly<Record<string, RenovationPageAccess>> = {
+  quotations: { area: "scm.sales.quotations", label: "Quotations" },
+  templates: { area: "scm.sales.quotations", label: "Quotations" },
+  packages: { area: "scm.sales.packages", label: "Packages" },
+  "variation-orders": { area: "scm.sales.amendments", label: "VO" },
+  contracts: { area: "scm.sales.orders", label: "Sales Orders" },
+  settings: { area: "scm.sales.orders", label: "SO Maintenance" },
+};
+
+export function renovationPageAccess(pathname: string): RenovationPageAccess | null {
+  const section = /^\/scm\/renovation\/([^/]+)/.exec(pathname)?.[1];
+  if (section === undefined) return null;
+  return RENOVATION_PAGE_ACCESS[section] ?? RENOVATION_PAGE_ACCESS.quotations;
+}
+
 const RECORD_PATH = /^(\/scm\/(?:purchase-orders|grns|delivery-orders|sales-invoices))\/([0-9a-f-]{36})$/;
 const PROJECT_PATH = /^\/(?:renovation\/)?projects\/(\d+)$/;
 const SERVICE_CASE_PATH = /^\/assr\/(\d+)$/;

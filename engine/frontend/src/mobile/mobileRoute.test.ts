@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   mobileDestinationMatches,
+  renovationPageAccess,
   resolveMobileRoute,
   type MobileDestination,
 } from "./mobileRoute";
@@ -26,6 +27,29 @@ const ALL: MobileDestination[] = [
   { to: "/team?tab=members", label: "Members" },
   { to: "/team?tab=departments", label: "Departments" },
 ];
+
+describe("renovationPageAccess", () => {
+  it.each([
+    ["/scm/renovation/quotations", "scm.sales.quotations"],
+    ["/scm/renovation/quotations/QT-1", "scm.sales.quotations"],
+    ["/scm/renovation/templates", "scm.sales.quotations"],
+    ["/scm/renovation/packages", "scm.sales.packages"],
+    ["/scm/renovation/packages/new", "scm.sales.packages"],
+    ["/scm/renovation/variation-orders/VO-1", "scm.sales.amendments"],
+    ["/scm/renovation/contracts/SO-1", "scm.sales.orders"],
+    ["/scm/renovation/settings", "scm.sales.orders"],
+  ])("asks for the computer's access area on %s", (pathname, area) => {
+    expect(renovationPageAccess(pathname)?.area).toBe(area);
+  });
+
+  it("falls back to Quotations for an unknown renovation page, which redirects there", () => {
+    expect(renovationPageAccess("/scm/renovation/unknown")?.area).toBe("scm.sales.quotations");
+  });
+
+  it("has no rule outside the renovation pages", () => {
+    expect(renovationPageAccess("/scm/sales-orders")).toBeNull();
+  });
+});
 
 describe("resolveMobileRoute", () => {
   it("keeps the app's landing on the default tab", () => {

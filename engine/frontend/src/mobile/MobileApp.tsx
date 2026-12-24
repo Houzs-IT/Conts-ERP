@@ -28,7 +28,7 @@ import { AndroidInstallGuide } from "../components/AndroidInstallGuide";
 // form logic below, so it can't be deferred without splitting those out first.
 import { MobileModuleList, MODULE_CONFIGS, FORM_MEMBERS_EDIT } from "./MobileModuleList";
 import { MobileInvitations } from "./MobileInvitations";
-import { mobileDestinationMatches, resolveMobileRoute, type MobileRoute } from "./mobileRoute";
+import { mobileDestinationMatches, renovationPageAccess, resolveMobileRoute, type MobileRoute } from "./mobileRoute";
 import { CONTS_EMBEDDED } from "../conts/embed";
 import { isContsHiddenPath } from "../conts/navOnly";
 import type { FlowDocNav, FlowNav } from "./relationship-map-model";
@@ -697,10 +697,8 @@ function MobileAppInner() {
   };
   const tabFor = (route: MobileRoute): Tab => (route.t === "tab" ? route.tab : contsView(route)?.tab ?? firstTab);
   const screenFor = (route: MobileRoute): Screen => {
-    /* A quotation, its sales order or a variation order has its own address under the list's; the menu row
-       only names the list, so any of them opens the renovation documents when the list may be opened. */
     if (typeof window !== "undefined" && window.location.pathname.startsWith("/scm/renovation/")) {
-      return allowed("/scm/renovation/quotations") ? { t: "renovation-docs" } : { t: "locked", label: "Quotations" };
+      return { t: "renovation-docs" };
     }
     const named = contsView(route);
     if (named) return named.screen;
@@ -1103,7 +1101,13 @@ function MobileAppInner() {
     overlay = <MobilePOD docNo={screen.docNo} onBack={leavePod} onDone={donePod} />;
   }
   else if (screen.t === "mileage-capture") overlay = <MobileMileageCapture onBack={back} />;
-  else if (screen.t === "renovation-docs") overlay = <MobileRenovationDocs onBack={back} />;
+  else if (screen.t === "renovation-docs") {
+    const pageAccessRule = renovationPageAccess(pathname);
+    const canOpenPage = !pageAccessRule || can("scm.access") || pageAccess(pageAccessRule.area) !== "none";
+    overlay = canOpenPage
+      ? <MobileRenovationDocs onBack={back} />
+      : <UrlLocked label={pageAccessRule.label} onHome={leaveUrlDeadEnd} />;
+  }
   else if (screen.t === "service") overlay = <MobileServiceCase key={screen.caseId ?? "list"} onBack={back} startNew={screen.startNew} initialCaseId={screen.caseId} />;
   else if (screen.t === "delivery-planning") overlay = <MobileDeliveryPlanning onBack={back} completedDoNumber={screen.completedDoNumber ?? null} onOpen={(doc) => setScreen({ t: "so-detail", docNo: doc })} onPod={(doNumber) => setScreen({ t: "pod", docNo: doNumber, from: "delivery-planning" })} />;
   else if (screen.t === "pms") overlay = <MobileProjectsEntry key={screen.projectId ?? "list"} onBack={back} initialProjectId={screen.projectId} initialView={screen.view} exhibition={() => <MobilePMS onBack={back} initialProjectId={screen.projectId} />} />;
