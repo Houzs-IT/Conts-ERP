@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '../components/Button';
+import { PasswordField } from '../components/Field';
 import { useToast } from '../components/Toast';
 import { api, errorMessage } from '../lib/api';
 import { dateTimeShort } from '../lib/format';
+import { bulkApprovable, secretNotReady } from '../lib/aiApprovalRules';
 import { refreshNavCounts } from '../lib/navBadges';
 
 /**
@@ -20,6 +22,12 @@ type Approval = {
   message: Message | null; outside: string[];
   /** A change: one row per field, as it is now and as it would be. */
   fields: { field: string; now: unknown; after: unknown }[] | null; list: unknown[] | null;
+  /** Whether this takes a row away, judged by the route (an archive or a cancel does too, not only a DELETE). */
+  removes: boolean;
+  /** A removal: what it takes away, and whether it can be found again in the ERP afterwards. */
+  removal: { takes: string; permanent: boolean; afterwards: string } | null;
+  /** A password, PIN or door code you type here. The AI never sent one, and Approve waits for it. */
+  needsSecret: { kind: string; label: string; min: number; optional?: true } | null;
   /** Some text carries a hidden or control character: shown, never approvable. */
   unsafe: boolean; app: string;
   proposedAt: string; sentAt: string; expiresAt: string; decidedAt: string | null; result: string | null;
@@ -31,6 +39,9 @@ const STATUS: Record<Approval['status'], string> = {
   waiting: 'Waiting for you', expired: 'Expired: it can no longer run', approved: 'Approved and done', rejected: 'Rejected: nothing was changed',
   failed: 'Approved, but the ERP refused it', running: 'Running',
 };
+
+/** The rules the button follows, shared with src/lib/aiApprovalRules.ts so they are tested as themselves. */
+export { secretNotReady, bulkApprovable };
 
 /** A value as plain preformatted text in its own bordered box: its line breaks are its own, never a new label. */
 function Val({ v, label }: { v: unknown; label: string }) {
@@ -110,6 +121,9 @@ export function AiApprovals({ showEmpty = false }: { showEmpty?: boolean } = {})
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
+  /** What the person typed on each card that needs a password, PIN or door code. Kept in this component only: it is
+   *  sent with that one Approve and never stored anywhere. */
+  const [typed, setTyped] = useState<Record<string, string>>({});
   const ref = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -126,25 +140,34 @@ export function AiApprovals({ showEmpty = false }: { showEmpty?: boolean } = {})
 
   const decide = useCallback(async (a: Approval, decision: 'approve' | 'reject') => {
     if (busy) return; // one click at a time; the server claims it once as well
+    const secret = typed[a.id] ?? '';
+    if (decision === 'approve' && secretNotReady(a.needsSecret, secret)) return;
     setBusy(a.id);
     try {
-      const r = await api.post<{ message: string }>(`/ai-connector/approvals/${encodeURIComponent(a.id)}`, { decision });
+      const r = await api.post<{ message: string }>(`/ai-connector/approvals/${encodeURIComponent(a.id)}`, {
+        decision, ...(decision === 'approve' && a.needsSecret ? { secret } : {}),
+      });
       toast({ tone: 'success', title: decision === 'approve' ? 'Approved' : 'Rejected', body: r.message });
     } catch (e) {
       toast({ tone: 'critical', title: decision === 'approve' ? 'Not done' : 'Not rejected', body: errorMessage(e) });
     } finally {
+      // The typed password, PIN or code is dropped as soon as the click is over, whatever the outcome.
+      setTyped(t => { const { [a.id]: _gone, ...rest } = t; return rest; });
       setBusy(null);
       setTick(t => t + 1);
       void refreshNavCounts();
     }
-  }, [busy, toast]);
+  }, [busy, toast, typed]);
 
   if (!rows && !error && !showEmpty) return null;
   const waiting = (rows ?? []).filter(r => r.status === 'waiting');
   const rest = (rows ?? []).filter(r => r.status !== 'waiting');
   if (!error && !waiting.length && !rest.length && !showEmpty) return null;
 
-  const card = (a: Approval) => (
+  const card = (a: Approval) => {
+    const secret = typed[a.id] ?? '';
+    const notReady = a.status === 'waiting' ? secretNotReady(a.needsSecret, secret) : null;
+    return (
     <div key={a.id} className="py-3 border-0 border-t border-solid border-line first:border-t-0 flex flex-col gap-2 min-w-0">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
@@ -157,16 +180,45 @@ export function AiApprovals({ showEmpty = false }: { showEmpty?: boolean } = {})
         </div>
         {a.status === 'waiting' && (
           <div className="flex gap-2">
-            {!a.unsafe && <Button variant="primary" size="sm" loading={busy === a.id} disabled={!!busy} disabledReason="Working" onClick={() => void decide(a, 'approve')}>Approve</Button>}
+            {!a.unsafe && (
+              <Button
+                variant="primary" size="sm" loading={busy === a.id} disabled={!!busy || !!notReady}
+                disabledReason={notReady ?? 'Working'}
+                onClick={() => void decide(a, 'approve')}
+              >
+                {a.removal ? 'Approve and remove' : 'Approve'}
+              </Button>
+            )}
             <Button variant="secondary" size="sm" disabled={!!busy} disabledReason="Working" onClick={() => void decide(a, 'reject')}>Reject</Button>
           </div>
         )}
       </div>
       {a.unsafe && <div role="alert" className="rounded-control border border-solid border-danger-line bg-danger-bg text-danger text-copy p-2">Some text in this action contains a hidden or control character that can make it look like something else. It cannot be approved here: Reject it, and do it in the ERP yourself.</div>}
+      {a.removal && (
+        <div className="rounded-control border border-solid border-danger-line bg-danger-bg p-3 flex flex-col gap-1">
+          <div className="text-copy font-semibold text-danger">This takes away: {a.removal.takes}</div>
+          <div className="text-copy text-ink">{a.removal.afterwards}</div>
+          <div className="text-meta text-muted-ink">Every field of the row as it is now is below. It is read again when you click Approve: if it has changed or gone, nothing is done.</div>
+        </div>
+      )}
       <Details a={a} />
+      {a.status === 'waiting' && a.needsSecret && (
+        <div className="rounded-control border border-solid border-line bg-page p-3 flex flex-col gap-2 max-w-sm">
+          <PasswordField
+            label={a.needsSecret.label}
+            value={secret}
+            autoComplete="off"
+            onChange={ev => setTyped(t => ({ ...t, [a.id]: ev.target.value }))}
+            help={notReady ?? (a.needsSecret.optional ? 'Leave this empty to keep the one this record has now. Used for this one action and nothing else.' : 'Used for this one action and nothing else.')}
+            error={secret && notReady ? notReady : undefined}
+          />
+          <p className="m-0 text-meta text-muted-ink">The AI app never sent this and never sees it. It is not kept on the waiting action, in the activity trail, or anywhere else.</p>
+        </div>
+      )}
       {a.result && a.status !== 'waiting' && <p className="m-0 text-meta text-muted-ink whitespace-pre-wrap break-words">{a.result}</p>}
     </div>
-  );
+    );
+  };
 
   return (
     <section ref={ref} id="approvals" className="rounded-card border border-solid border-line bg-card p-4 sm:p-5 flex flex-col gap-3 min-w-0">
