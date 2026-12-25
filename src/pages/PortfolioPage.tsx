@@ -5,6 +5,7 @@ import { StatusBadge } from '../components/StatusBadge';
 import Icon from '../components/Icon';
 import { DataTable, type Column } from '../components/DataTable';
 import { useApi } from '../lib/useApi';
+import { StaleBanner } from '../components/DataState';
 import { rm, percent, rating as fmtRating, todayMyt, monthLabel, plural, count, buildingName, personName } from '../lib/format';
 import { Button } from '../components/Button';
 import { StatTile, Segmented } from '../components/Metric';
@@ -204,6 +205,8 @@ export default function PortfolioPage() {
           </div>
         ))}
       </div>
+
+      {view === 'buildings' && error && !data && <StaleBanner message={`Some information could not be loaded. ${error}`} onRetry={reload} />}
 
       {view === 'buildings' && (
         <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-4">
