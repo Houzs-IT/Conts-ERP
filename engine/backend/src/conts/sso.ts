@@ -7,6 +7,7 @@
 import { Hono } from "hono";
 import type { Env } from "../types";
 import { createSession, mintSessionPass } from "../services/auth";
+import { revokeUser } from "../services/session-revocation";
 import { type ContsAccess, LEDGER_AREA, MAIL_AREA, parseContsAccess, isFullEverywhere, hasAnyAccess, contsPermissions, contsRoleName, saveContsRoleAccess } from "./access";
 import { ledgerPermissions } from "./ledger-access";
 import { provisionPersonalMailbox } from "../lib/mail-provision";
@@ -19,7 +20,7 @@ export const mayUseMailCenter = (access: ContsAccess) => (access[MAIL_AREA] ?? "
 type ContsEnv = Env & { CONTS_SSO_SECRET?: string };
 /** A statement signed by Property OS. `purpose` marks one made for something other than sign-on (the Dream Crafter AI
  *  Connector's Allow screen and its hourly re-check, conts/mcp/): such a statement never signs anyone in. */
-export interface Assertion { email: string; name: string; role: string; exp: number; access?: unknown; purpose?: unknown; aud?: unknown; request?: unknown; allowed?: unknown; refusal?: unknown; new_email?: unknown }
+export interface Assertion { email: string; name: string; role: string; exp: number; access?: unknown; purpose?: unknown; aud?: unknown; request?: unknown; allowed?: unknown; refusal?: unknown; new_email?: unknown; jti?: unknown }
 
 const MAX_AGE_MS = 60_000;
 const b64url = (bytes: ArrayBuffer | Uint8Array) =>
@@ -38,6 +39,24 @@ export async function verifyAssertion(secret: string, token: string): Promise<As
     if (!a.email || typeof a.exp !== "number" || a.exp < Date.now() || a.exp > Date.now() + MAX_AGE_MS) return null;
     return a;
   } catch { return null; }
+}
+
+/** A statement that carries an id (`jti`) is taken once; one without is taken as before (Property OS does not send one
+ *  yet). Remembered in KV for twice the statement's minute. With no KV, or a KV error, the statement is taken: its
+ *  minute still limits it. */
+export async function takeStatementOnce(env: Env, a: Assertion): Promise<boolean> {
+  if (a.jti === undefined) return true;
+  if (typeof a.jti !== "string" || a.jti.length < 16 || a.jti.length > 128) return false;
+  const kv = env.SESSION_CACHE;
+  if (!kv) return true;
+  const key = `sso-jti:${a.jti}`;
+  try {
+    if (await kv.get(key)) return false;
+    await kv.put(key, "1", { expirationTtl: Math.ceil((2 * MAX_AGE_MS) / 1000) });
+  } catch (e) {
+    console.warn("[conts-sso] statement replay check unavailable", e);
+  }
+  return true;
 }
 
 /** The engine role for a Property OS account. Full in every area gets the full-access role, as before the
@@ -64,6 +83,10 @@ async function upsertRole(env: Env, name: string, description: string, permissio
       .bind(name, description, permissions).run();
   } else if (found.permissions !== permissions) {
     await env.DB.prepare(`UPDATE roles SET permissions = ? WHERE id = ?`).bind(permissions, found.id).run();
+    // A signed pass carries the role's rights until it runs out, so everyone holding the role has theirs voided.
+    const holders = await env.DB.prepare(`SELECT id FROM users WHERE role_id = ?`).bind(found.id).all<{ id: number }>();
+    const now = Date.now();
+    for (const h of holders.results) await revokeUser(env, Number(h.id), now);
   }
   if (found) return { id: found.id, isNew: false };
   const created = await env.DB.prepare(`SELECT id FROM roles WHERE name = ?`).bind(name).first<{ id: number }>();
@@ -130,6 +153,7 @@ export async function prepareAccount(env: Env, a: Assertion, access: ContsAccess
     if (user.role_id !== roleId) {
       // The role follows Property OS: a promotion or demotion there applies here at the next sign-in.
       await env.DB.prepare(`UPDATE users SET role_id = ? WHERE id = ?`).bind(roleId, user.id).run();
+      await revokeUser(env, user.id, Date.now());
     }
     if (user.status !== "active" && user.status_reason === CONTS_ACCESS_ENDED) {
       // Property OS ended the access earlier (POST /end) and now vouches for the person again: switch it back on.
@@ -165,6 +189,7 @@ app.post("/", async (c) => {
   // A statement made for something else (an AI Connector purpose, or an `aud` such as the end-of-access message
   // below) never signs anyone in.
   if (!a || a.purpose !== undefined || a.aud !== undefined) return c.json({ error: "Sign-in could not be verified." }, 401);
+  if (!(await takeStatementOnce(c.env, a))) return c.json({ error: "Sign-in could not be verified." }, 401);
   const once = body?.once === true;
 
   const access = parseContsAccess(a.access);
@@ -209,6 +234,7 @@ app.post("/end", async (c) => {
   const body = await c.req.json<{ statement?: string }>().catch(() => null);
   const a = body?.statement ? await verifyAssertion(secret, body.statement) : null;
   if (!a || a.aud !== "end-access") return c.json({ error: "The request could not be verified." }, 401);
+  if (!(await takeStatementOnce(c.env, a))) return c.json({ error: "The request could not be verified." }, 401);
   const found = await endContsAccess(c.env, a.email);
   return c.json({ ok: true, found });
 });
@@ -223,6 +249,7 @@ app.post("/rename", async (c) => {
   if (!a || a.aud !== "rename-account" || typeof a.new_email !== "string" || !a.new_email.includes("@")) {
     return c.json({ error: "The request could not be verified." }, 401);
   }
+  if (!(await takeStatementOnce(c.env, a))) return c.json({ error: "The request could not be verified." }, 401);
   const result = await renameContsAccount(c.env, a.email, a.new_email);
   if (result === "taken") return c.json({ error: "Another account here already uses the new email." }, 409);
   return c.json({ ok: true, result });
