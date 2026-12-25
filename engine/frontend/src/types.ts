@@ -582,6 +582,8 @@ export interface TeamMember {
   status: "invited" | "active" | "disabled";
   /** Why the account was disabled (cleared on re-enable). */
   status_reason?: string | null;
+  /** 1 when two-step sign-in is on. */
+  totp_enabled?: number | boolean | null;
   role_id: number;
   role_name: string;
   /** Who this user reports to in the org chart. null = root. */

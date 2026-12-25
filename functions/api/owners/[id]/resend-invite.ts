@@ -28,7 +28,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   }
 
   const temp = crypto.randomUUID().slice(0, 12) + 'A1';
-  await run(env, 'UPDATE users SET password_hash = ?, must_change_password = 1, updated_at = ? WHERE id = ?',
+  await run(env, 'UPDATE users SET password_hash = ?, must_change_password = 1, failed_attempts = 0, locked_until = NULL, updated_at = ? WHERE id = ?',
     await hashPassword(temp), nowIso(), user.id);
   await cancelResetLinks(env, user.id);
   await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'owner.resend_invite', entityTable: 'owners', entityId: id, after: { userId: user.id, email: user.email } });

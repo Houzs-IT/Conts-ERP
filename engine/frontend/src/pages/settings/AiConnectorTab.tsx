@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ListSkeleton } from "../../components/Skeleton";
 import { useQuery } from "../../hooks/useQuery";
 import { api } from "../../api/client";
-import { AiApprovalsSection } from "../AiActions";
+import { AiApprovalsSection, AiAppsSection } from "../AiActions";
 import { AiActionSwitches } from "./AiActionSwitches";
 import { SwitchHistory } from "./SwitchHistory";
 import { SETTINGS_PATH, type ActionsState } from "./aiConnectorKit";
@@ -33,6 +33,7 @@ export function AiConnectorTab() {
       )}
       {q.data && <AiActionSwitches a={q.data.actions} reload={reload} />}
       <AiApprovalsSection />
+      <AiAppsSection />
       <SwitchHistory tick={tick} />
     </div>
   );

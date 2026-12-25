@@ -856,6 +856,23 @@ function MembersTab({
     }
   }
 
+  // For a lost authenticator: two-step sign-in goes off and they sign in with the password alone.
+  async function resetTwoStep(u: TeamMember) {
+    if (
+      !(await dialog.confirm(
+        `Reset two-step sign-in for ${u.email}?\n\nUse this when they lost their phone. Their authenticator code and backup codes stop working, and they sign in with their password alone until they set it up again.`
+      ))
+    )
+      return;
+    try {
+      await api.post(`/api/users/${u.id}/totp/disable`);
+      toast.success(`Two-step sign-in is off for ${u.email}.`);
+      reload();
+    } catch (e: any) {
+      toast.error(e?.message || "Could not reset two-step sign-in. Try again.");
+    }
+  }
+
   // Admin set / clear a member's POS PIN (backend /api/pos/admin-*-pin/:userId,
   // users.manage-gated). The admin TYPES the 6-digit PIN — a login credential is
   // entered into the tool by the person, not stored or defaulted by us. The
@@ -1901,6 +1918,7 @@ function MembersTab({
           onEdit={() => setEditing(viewing)}
           onSendReset={() => sendReset(viewing)}
           onSetPin={() => setPosPin(viewing)}
+          onResetTwoStep={viewing.totp_enabled ? () => resetTwoStep(viewing) : null}
           onResendInvite={() => resendInviteForUser(viewing)}
           onToggleStatus={async () => {
             await toggleStatus(viewing);
@@ -2548,6 +2566,7 @@ function MemberDetail({
   onEdit,
   onSendReset,
   onSetPin,
+  onResetTwoStep,
   onResendInvite,
   onToggleStatus,
   onRemove,
@@ -2564,6 +2583,8 @@ function MemberDetail({
   onEdit: () => void;
   onSendReset: () => void;
   onSetPin?: () => void;
+  /** null when this member has no two-step sign-in to reset. */
+  onResetTwoStep: (() => void) | null;
   onResendInvite: () => void;
   onToggleStatus: () => void | Promise<void>;
   onRemove: () => void | Promise<void>;
@@ -2777,6 +2798,11 @@ function MemberDetail({
               {canManage && onSetPin && (
                 <button type="button" onClick={onSetPin} className={actionCls}>
                   <KeyRound size={13} /> Set POS PIN
+                </button>
+              )}
+              {canManage && onResetTwoStep && (
+                <button type="button" onClick={onResetTwoStep} className={actionCls}>
+                  <KeyRound size={13} /> Reset two-step sign-in
                 </button>
               )}
               {canManage && user.status === "invited" && (

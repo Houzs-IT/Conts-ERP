@@ -300,6 +300,33 @@ export async function refreshOwner(db: Db, refreshToken: string, clientId: strin
   return { tokenId: str(r, "id"), userId: Number(str(r, "user_id")) };
 }
 
+export type Connection = { id: string; clientName: string; redirectUri: string; connectedAt: string };
+
+/** One person's AI apps that are still connected, newest first. */
+export async function userConnections(db: Db, userId: number): Promise<Connection[]> {
+  const r = await db
+    .prepare(
+      `SELECT t.id, c.client_name, t.redirect_uri, t.created_at
+         FROM mcp_tokens t LEFT JOIN mcp_oauth_clients c ON c.client_id = t.client_id
+        WHERE t.user_id = ? AND t.revoked_at IS NULL AND t.refresh_expires_at > ?
+        ORDER BY t.created_at DESC`,
+    )
+    .bind(userId, new Date().toISOString())
+    .all<Record<string, unknown>>();
+  return (r.results ?? []).map((row) => ({
+    id: str(row, "id"), clientName: str(row, "client_name"), redirectUri: str(row, "redirect_uri"), connectedAt: str(row, "created_at"),
+  }));
+}
+
+/** Disconnects one AI app of this person; false when it is not theirs or already gone. */
+export async function revokeConnection(db: Db, userId: number, tokenId: string): Promise<boolean> {
+  const r = await db
+    .prepare("UPDATE mcp_tokens SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL RETURNING id")
+    .bind(new Date().toISOString(), tokenId, userId)
+    .first();
+  return !!r;
+}
+
 /** Ends every connection of one person: Property OS no longer lets them connect. */
 export async function revokeUserTokens(db: Db, userId: number): Promise<void> {
   await db.prepare("UPDATE mcp_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(new Date().toISOString(), userId).run();

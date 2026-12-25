@@ -96,27 +96,29 @@ const FALLBACK: Payload = {
   ],
 };
 
+/** An account that was invited and never signed in: the invitation can be sent again or cancelled. */
+const neverSignedIn = (u: Row): boolean => u.mustChangePassword && !u.lastLoginAt;
+
 /** Invited but never signed in is a distinct state from active — an account on
  *  a temporary password is a security item, not a neutral one. Owners are portal
  *  users, never part of the staff account states. */
 function status(u: Row): { label: string; tone: Tone } {
   if (!u.isActive) return { label: 'Inactive', tone: 'neutral' };
   if (u.isLocked) return { label: 'Locked', tone: 'critical' };
-  if (u.role === 'owner') return { label: 'Portal only', tone: 'neutral' };
+  if (u.role === 'owner') return neverSignedIn(u) ? { label: 'Has not signed in yet', tone: 'warning' } : { label: 'Portal only', tone: 'neutral' };
   if (u.mustChangePassword && !u.lastLoginAt) return { label: 'Invited', tone: 'warning' };
   return { label: 'Active', tone: 'success' };
 }
 
 const isFieldLogin = (u: Pick<Row, 'role'>): boolean => isFieldRole(u.role);
-const isInvited = (u: Row) => status(u).label === 'Invited' && !isFieldLogin(u);
+// A locked invitee still counts: they need the invitation, and sending it again unlocks them. Owners are not staff invitees.
+const isInvited = (u: Row) => u.isActive && neverSignedIn(u) && u.role !== 'owner' && !isFieldLogin(u);
 /** "7 active, 7 invited, 2 switched off": the same states as the table's Status column, so the numbers add up. */
 function accountsBreakdown(rows: Row[]) {
   const by = (label: string) => rows.filter(r => status(r).label === label).length;
-  return ([['Active', 'active'], ['Invited', 'invited'], ['Locked', 'locked'], ['Inactive', 'switched off'], ['Portal only', 'owner logins']] as const)
+  return ([['Active', 'active'], ['Invited', 'invited'], ['Locked', 'locked'], ['Inactive', 'switched off'], ['Portal only', 'owner logins'], ['Has not signed in yet', 'owner invitations not used']] as const)
     .map(([label, word]) => [by(label), word] as const).filter(([n]) => n > 0).map(([n, word]) => `${count(n)} ${word}`).join(', ');
 }
-/** An account that was invited and never signed in, so the invitation can still be cancelled. */
-const neverSignedIn = (u: Row): boolean => u.mustChangePassword && !u.lastLoginAt;
 const SIGNED_OUT_NOTE = 'They have been signed out on every device. When they sign in with this, they must choose their own password before they can do anything else.';
 const FIRST_PIN_NOTE = 'Give this to them in person. On the field app they sign in with the employee ID and this PIN, then choose their own PIN.';
 const NO_MAIL_INVITE = 'To get them in now, use Reset password in their row menu and pass the temporary password on yourself.';
@@ -483,7 +485,7 @@ export default function UsersPage() {
   actionsRef.current = u => actionsFor(u);
   function actionsFor(u: Row): RowAction[] {
     const self = u.id === me?.id;
-    const invited = status(u).label === 'Invited';
+    const invited = neverSignedIn(u);
     // Only management may change an account (functions/api/users/[id].ts); others read the list.
     if (!canManage) return [];
     const items: RowAction[] = [{ key: 'edit', label: 'Edit user info', icon: 'Pencil', run: () => openEdit(u) }];

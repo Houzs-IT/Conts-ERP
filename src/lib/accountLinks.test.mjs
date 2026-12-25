@@ -29,3 +29,24 @@ test('away from the live addresses (staging, a developer machine) the link stays
     assert.equal(from(at, 'manager'), at);
   }
 });
+
+test('sending an invitation again unlocks the account, and an owner gets the owner portal invitation', async () => {
+  const A = await import('../../functions/_lib/auth.ts');
+  const { onRequestPost } = await import('../../functions/api/users/[id]/resend-invite.ts');
+  const ran = [];
+  const invited = { id: 'ZZ-owner', email: 'zztest.owner@example.test', full_name: 'ZZTEST Owner', role: 'owner', must_change_password: 1, last_login_at: null, is_active: 1 };
+  const unsafe = async (sql, params) => {
+    ran.push({ sql: String(sql).replace(/\s+/g, ' '), params });
+    if (/SELECT id, email, full_name, role/.test(sql)) return [invited];
+    return /information_schema|to_regclass|pg_attribute/.test(sql) ? [{ x: 1, n: 1, ok: 1, there: 1 }] : [];
+  };
+  const env = { TX: { unsafe }, SESSION_SECRET: 'zztest-secret' };
+  const token = await A.signSession('zztest-secret', { userId: 'ZZ-boss', email: 'zztest.boss@example.test', role: 'management', fullName: 'ZZTEST Boss' }, 1, 1);
+  const request = new Request('https://erp.theconts.com/api/users/ZZ-owner/resend-invite', { method: 'POST', headers: { cookie: `tc_session=${token}` } });
+  const res = await onRequestPost({ request, env, params: { id: 'ZZ-owner' } });
+  assert.equal(res.status, 200);
+  assert.ok(ran.some(r => /UPDATE users SET password_hash = .*failed_attempts = 0, locked_until = NULL/.test(r.sql)));
+  const sent = JSON.stringify(ran.map(r => r.params));
+  assert.match(sent, /Your Conts owner portal/);
+  assert.match(sent, /https:\/\/owner\.theconts\.com/);
+});

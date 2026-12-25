@@ -12,7 +12,7 @@
 import { Hono, type Context } from "hono";
 import type { Env } from "../../../types";
 import type { AuthUser } from "../../../services/auth";
-import { MCP_TOKEN_PREFIX } from "../store";
+import { MCP_TOKEN_PREFIX, appIdentity, revokeConnection, userConnections } from "../store";
 import { approveInApp, listAwaitingApprovals, rejectInApp } from "../write/flow";
 import type { ReadResult } from "../write/types";
 import { readThrough } from "../routes";
@@ -63,6 +63,19 @@ app.post("/:id/approve", async (c) => {
 app.post("/:id/reject", async (c) => {
   const r = await rejectInApp(sessionAdapter(c), personOf(c.get("user")), c.req.param("id"));
   return c.json(r.value, r.ok ? 200 : (r.status as 400));
+});
+
+/* The person's own connected AI apps, to see and disconnect (the same door as the approvals: their session only). */
+app.get("/apps", async (c) => {
+  const found = await userConnections(c.env.DB, c.get("user").id);
+  return c.json({
+    items: found.map((x) => ({ id: x.id, app: x.redirectUri ? appIdentity(x.clientName, x.redirectUri).app : x.clientName || "AI app", connectedAt: x.connectedAt })),
+  });
+});
+
+app.post("/apps/:id/disconnect", async (c) => {
+  const done = await revokeConnection(c.env.DB, c.get("user").id, c.req.param("id"));
+  return done ? c.json({ ok: true }) : c.json({ error: "That AI app is already disconnected." }, 404);
 });
 
 export default app;
