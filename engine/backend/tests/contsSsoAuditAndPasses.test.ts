@@ -57,12 +57,23 @@ const signOn = async (access: Record<string, string>, extra: Record<string, unkn
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ assertion: await sign({ email: EMAIL, name: "ZZTEST Clerk", role: "operations_staff", access, exp: Date.now() + 45_000, ...extra }), once: true }),
   }), env(), ctx);
+const audits = () => raw.prepare("SELECT action, actor_email FROM audit_events ORDER BY id").all() as Array<{ action: string; actor_email: string }>;
 const userId = () => (raw.prepare("SELECT id FROM users WHERE email = ?").get(EMAIL) as { id: number }).id;
 
 beforeEach(() => {
   raw = new Database(":memory:");
   raw.exec(DDL);
   kvStore = new Map();
+});
+
+describe("the sign-on's account and role changes are logged", () => {
+  it("making the account and its role, then a move to another role", async () => {
+    await signOn(levels("view"));
+    expect(audits().map((r) => r.action)).toEqual(expect.arrayContaining(["role.create", "user.create"]));
+    await signOn(levels("edit"));
+    expect(audits().map((r) => r.action)).toContain("user.role_change");
+    expect(audits().every((r) => r.actor_email === "Property OS sign-on")).toBe(true);
+  });
 });
 
 describe("a role change voids signed passes", () => {
@@ -81,6 +92,7 @@ describe("a role change voids signed passes", () => {
     const before = Date.now() - 1000;
     kvStore.clear();
     await signOn(levels("view"));
+    expect(audits().map((r) => r.action)).toContain("role.permissions_update");
     expect(await passIsRevoked(env(), userId(), null, before)).toBe(true);
   });
 });

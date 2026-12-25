@@ -7,6 +7,7 @@
 import { Hono } from "hono";
 import type { Env } from "../types";
 import { createSession, mintSessionPass } from "../services/auth";
+import { ssoAudit } from "./sso-account";
 import { revokeUser } from "../services/session-revocation";
 import { type ContsAccess, LEDGER_AREA, MAIL_AREA, parseContsAccess, isFullEverywhere, hasAnyAccess, contsPermissions, contsRoleName, saveContsRoleAccess } from "./access";
 import { ledgerPermissions } from "./ledger-access";
@@ -84,12 +85,14 @@ async function upsertRole(env: Env, name: string, description: string, permissio
   } else if (found.permissions !== permissions) {
     await env.DB.prepare(`UPDATE roles SET permissions = ? WHERE id = ?`).bind(permissions, found.id).run();
     // A signed pass carries the role's rights until it runs out, so everyone holding the role has theirs voided.
+    await ssoAudit(env, "role.permissions_update", "role", found.id, `Property OS sign-on rewrote the rights of role ${name}`, { before: found.permissions, after: permissions });
     const holders = await env.DB.prepare(`SELECT id FROM users WHERE role_id = ?`).bind(found.id).all<{ id: number }>();
     const now = Date.now();
     for (const h of holders.results) await revokeUser(env, Number(h.id), now);
   }
   if (found) return { id: found.id, isNew: false };
   const created = await env.DB.prepare(`SELECT id FROM roles WHERE name = ?`).bind(name).first<{ id: number }>();
+  await ssoAudit(env, "role.create", "role", created?.id ?? null, `Property OS sign-on made role ${name}`, { after: permissions });
   return { id: created?.id ?? null, isNew: true };
 }
 
@@ -110,6 +113,7 @@ export async function roleIdFor(
       await env.DB.prepare(`INSERT INTO roles (name, description, permissions, is_system, scope_to_pic) VALUES (?, ?, ?, 1, 0)`)
         .bind("Owner", "Full access, for accounts with Full in every area of Property OS", JSON.stringify(["*"])).run();
       r = await full();
+      await ssoAudit(env, "role.create", "role", r?.id ?? null, "Property OS sign-on made the full-access role Owner", { after: ["*"] });
     }
     const ledger = access[LEDGER_AREA] ?? "none";
     if (!r || ledger === "none") return r?.id ?? null;
@@ -149,21 +153,25 @@ export async function prepareAccount(env: Env, a: Assertion, access: ContsAccess
     // Made here, so Property OS owns it: no password, no reset link, no invitation ever opens it (DC-02).
     await env.DB.prepare(`INSERT INTO users (email, name, role_id, status, sso_source) VALUES (?, ?, ?, 'active', ?)`).bind(email, a.name || email, roleId, CONTS_SSO_SOURCE).run();
     user = await read();
+    await ssoAudit(env, "user.create", "user", user?.id ?? null, `Property OS sign-on made the account ${email}`, { email, role_id: roleId, conts_role: a.role });
   } else {
     if (user.role_id !== roleId) {
       // The role follows Property OS: a promotion or demotion there applies here at the next sign-in.
       await env.DB.prepare(`UPDATE users SET role_id = ? WHERE id = ?`).bind(roleId, user.id).run();
       await revokeUser(env, user.id, Date.now());
+      await ssoAudit(env, "user.role_change", "user", user.id, `Property OS sign-on moved ${email} to another role`, { before: { role_id: user.role_id }, after: { role_id: roleId }, conts_role: a.role });
     }
     if (user.status !== "active" && user.status_reason === CONTS_ACCESS_ENDED) {
       // Property OS ended the access earlier (POST /end) and now vouches for the person again: switch it back on.
       // An account switched off in the engine itself has another reason and stays off.
       await env.DB.prepare(`UPDATE users SET status = 'active', status_reason = NULL WHERE id = ? AND status_reason = ?`).bind(user.id, CONTS_ACCESS_ENDED).run();
+      await ssoAudit(env, "user.reactivate", "user", user.id, `Property OS sign-on switched ${email} back on`, null);
       user = { ...user, status: "active" };
     } else if (user.status === "invited") {
       // Invited here before they ever signed on: Property OS vouches for them, so the invitation is no longer needed.
       await env.DB.prepare(`UPDATE users SET status = 'active' WHERE id = ? AND status = 'invited'`).bind(user.id).run();
       await env.DB.prepare(`DELETE FROM invitations WHERE email = ? AND accepted_at IS NULL`).bind(email).run();
+      await ssoAudit(env, "user.activate", "user", user.id, `Property OS sign-on activated the invited account ${email}`, null);
       user = { ...user, status: "active" };
     }
   }

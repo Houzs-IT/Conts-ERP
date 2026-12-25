@@ -10,6 +10,7 @@
 //   · a sign-on session lives about a day (SSO_SESSION_TTL_SECONDS), not the 7 days of a password session, so even a
 //     missed "end" message stops working within a day.
 import type { Env } from "../types";
+import { writeAudit } from "../services/audit";
 import { bustUserSessions } from "../services/sessionCache";
 import { revokeUserTokens } from "./mcp/store";
 
@@ -34,6 +35,11 @@ export const SSO_ONE_READ_TTL_SECONDS = 5 * 60;
 
 export const isContsSsoAccount = (row: { sso_source?: string | null } | null | undefined): boolean =>
   (row?.sso_source ?? null) === CONTS_SSO_SOURCE;
+
+/** A log row for a change the Property OS sign-on makes. No engine user is acting: the actor is the sign-on itself. */
+export async function ssoAudit(env: Env, action: string, entityType: string, entityId: number | null, summary: string, meta: unknown): Promise<void> {
+  await writeAudit(env, { action, entityType, entityId, summary, meta, actorId: null, actorEmail: "Property OS sign-on" });
+}
 
 /**
  * The status_reason an admin's PATCH /api/users/:id writes, or undefined to leave it. Re-enabling clears it. Disabling
@@ -62,11 +68,12 @@ export async function endContsAccess(env: Env, email: string): Promise<boolean> 
     .first<{ id: number; sso_source: string | null }>();
   if (!user) return false;
   if (isContsSsoAccount(user)) {
-    await env.DB.prepare(
+    const off = await env.DB.prepare(
       `UPDATE users SET status = 'disabled', status_reason = ? WHERE id = ? AND status = 'active'`,
     )
       .bind(CONTS_ACCESS_ENDED, user.id)
       .run();
+    if (off.meta?.changes) await ssoAudit(env, "user.disable", "user", user.id, "Property OS ended this person's access", null);
   }
   // Cached users and signed passes first (it reads the live tokens), then the rows themselves.
   await bustUserSessions(env, user.id);
@@ -96,5 +103,6 @@ export async function renameContsAccount(env: Env, email: string, newEmail: stri
     `UPDATE password_resets SET consumed_at = datetime('now') WHERE user_id = ? AND consumed_at IS NULL`,
   ).bind(user.id).run();
   await bustUserSessions(env, user.id);
+  await ssoAudit(env, "user.rename", "user", user.id, `Property OS changed the sign-in email ${from} to ${to}`, { before: from, after: to });
   return "renamed";
 }
