@@ -21,7 +21,7 @@ export function LoadFailedBanner() {
   return (
     <div
       role="status"
-      className="fixed left-1/2 top-[calc(env(safe-area-inset-top)+56px)] z-[90] flex w-[calc(100vw-1.5rem)] -translate-x-1/2 items-center gap-3 rounded-xl border border-border bg-surface px-4 py-2 text-[12.5px] text-ink shadow-slab sm:w-auto"
+      className="fixed bottom-[calc(env(safe-area-inset-bottom)+90px)] left-1/2 z-[90] flex w-[calc(100vw-1.5rem)] -translate-x-1/2 items-center gap-3 rounded-xl border border-border bg-surface px-4 py-2 text-[12.5px] text-ink shadow-slab sm:w-auto lg:bottom-6"
     >
       <span className="min-w-0">Some information could not be loaded. What you see may not be complete.</span>
       <button
