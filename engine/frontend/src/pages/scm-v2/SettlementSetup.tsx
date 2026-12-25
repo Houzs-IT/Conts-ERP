@@ -115,7 +115,7 @@ const EMPTY_CONFIG: ConfigForm = {
 const joinHeadings = (h: string | string[] | undefined): string => (h == null ? '' : Array.isArray(h) ? h.join(', ') : h);
 const splitHeadings = (s: string): string[] => s.split(',').map((x) => x.trim()).filter(Boolean);
 
-const BankStatementsCard = () => {
+export const BankStatementsCard = () => {
   const cfgQ = useBankConfigs();
   const save = useSaveBankConfig();
   const accountsQ = useAccounts();
@@ -147,13 +147,30 @@ const BankStatementsCard = () => {
     });
   };
 
+  const head = (
+    <div className={css.cardHead}>
+      <span className={css.cardTitle}>Bank statements</span>
+      <span className={css.hint}>Which of this company's accounts take a statement file, and how each file reads. Headings, never positions — name every caption the bank has used, comma-separated.</span>
+    </div>
+  );
+  /* Saving replaces an account's whole setup, so nothing is offered until what is already there has been read. */
+  if (cfgQ.isError || !cfgQ.data) {
+    return (
+      <section className={css.card}>
+        {head}
+        {cfgQ.isError ? (
+          <div style={{ ...softText, color: danger }}>
+            The statement setup could not be read. <button type="button" style={btn()} onClick={() => { void cfgQ.refetch(); }}>Try again</button>
+          </div>
+        ) : <div style={softText}>loading…</div>}
+      </section>
+    );
+  }
+
   return (
     <section className={css.card}>
-      <div className={css.cardHead}>
-        <span className={css.cardTitle}>Bank statements</span>
-        <span className={css.hint}>Which of this company's accounts take a statement file, and how each file reads. Headings, never positions — name every caption the bank has used, comma-separated.</span>
-      </div>
-      {configs.length === 0 && !cfgQ.isLoading && (
+      {head}
+      {configs.length === 0 && (
         <div style={softText}>No account takes a statement yet — Bank Recon cannot read a file until one does.</div>
       )}
       {configs.length > 0 && (

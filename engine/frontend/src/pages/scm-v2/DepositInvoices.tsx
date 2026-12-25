@@ -149,17 +149,20 @@ export const DepositInvoices = () => {
 
 /* The per-company switch and its start day, with the backlog the start day
    leaves behind. Saved as a pair: switching on needs a day. */
-const SwitchCard = () => {
+export const SwitchCard = () => {
   const q = useDepositInvoiceSettings();
   const save = useSaveDepositInvoiceSettings();
   const issue = useIssueMissingDepositInvoices();
   const invoiceDelivered = useInvoiceDeliveredOrders();
-  const [draft, setDraft] = useState<{ enabled: boolean; fromDate: string } | null>(null);
+  /* Only what was changed here: the rest follows the latest read. */
+  const [draft, setDraft] = useState<{ enabled?: boolean; fromDate?: string } | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const saved = q.data?.settings;
   const missing = q.data?.missingCount ?? 0;
   const delivered = q.data?.deliveredUninvoicedCount ?? 0;
-  const v = draft ?? { enabled: saved?.enabled ?? false, fromDate: saved?.fromDate ?? '' };
+  /* No switch and no Save without the saved pair: a guess sent back would overwrite it. */
+  const read = !q.isError && saved != null;
+  const v = { enabled: draft?.enabled ?? saved?.enabled ?? false, fromDate: draft?.fromDate ?? saved?.fromDate ?? '' };
   const busy = save.isPending || issue.isPending || invoiceDelivered.isPending;
 
   return (
@@ -167,16 +170,19 @@ const SwitchCard = () => {
       <div style={{ display: 'flex', gap: 'var(--space-3)', alignItems: 'center', flexWrap: 'wrap', fontSize: 'var(--fs-13)' }}>
         <span>
           <strong>Auto-issue for this company:</strong>{' '}
-          {q.isLoading ? 'loading…' : q.isError ? <span style={{ color: danger }}>not read — {errText(q.error)}</span>
-            : saved?.enabled ? <span style={{ color: good }}>On — payments dated from {fmtDateOrDash(saved.fromDate)}</span> : 'Off'}
+          {q.isError ? <span style={{ color: danger }}>The setting could not be read. {errText(q.error)}</span>
+            : saved == null ? 'loading…'
+            : saved.enabled ? <span style={{ color: good }}>On — payments dated from {fmtDateOrDash(saved.fromDate)}</span> : 'Off'}
         </span>
+        {q.isError && <Button variant="ghost" size="sm" onClick={() => { void q.refetch(); }}>Try again</Button>}
+        {read && <>
         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-          <input type="checkbox" checked={v.enabled} onChange={(e) => setDraft({ ...v, enabled: e.target.checked })} aria-label="Issue a deposit invoice for every customer payment" />
+          <input type="checkbox" checked={v.enabled} onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })} aria-label="Issue a deposit invoice for every customer payment" />
           issue a deposit invoice for every customer payment
         </label>
         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
           <span style={soft}>from</span>
-          <DateField value={v.fromDate} onChange={(d) => setDraft({ ...v, fromDate: d })} aria-label="Deposit invoices start from" />
+          <DateField value={v.fromDate} onChange={(d) => setDraft({ ...draft, fromDate: d })} aria-label="Deposit invoices start from" />
         </label>
         <Button size="sm" disabled={draft == null || busy}
           onClick={() => save.mutate({ enabled: v.enabled, fromDate: v.fromDate.trim() || null }, {
@@ -185,6 +191,7 @@ const SwitchCard = () => {
           })}>
           {save.isPending ? 'Saving…' : 'Save'}
         </Button>
+        </>}
       </div>
       {saved?.enabled && missing > 0 && (
         <div style={{ marginTop: 'var(--space-2)', display: 'flex', gap: 'var(--space-3)', alignItems: 'center', flexWrap: 'wrap', fontSize: 'var(--fs-13)' }}>
