@@ -1404,7 +1404,7 @@ function PoAmendmentHistory({ poId, onOpen }: { poId: string; onOpen: (row: Amen
   );
 }
 
-function DocumentDetail({ map, row, moduleKey, onBack, onEdit, onPOD, flowNav, onOpenPoAmendment }: { map: DocMap; row: unknown; moduleKey: string; onBack: () => void; onEdit?: () => void; onPOD?: () => void; flowNav?: FlowNav; onOpenPoAmendment: (row: AmendmentHistoryRow) => void }) {
+function DocumentDetail({ map, row, moduleKey, onBack, onEdit, onPOD, flowNav, onOpenPoAmendment }: { map: DocMap; row: unknown; moduleKey: string; onBack: () => void; onEdit?: () => void; onPOD?: (deliveryOrderNo: string) => void; flowNav?: FlowNav; onOpenPoAmendment: (row: AmendmentHistoryRow) => void }) {
   const id = docId(row);
   const qc = useQueryClient();
   const detailNotify = useNotify();
@@ -1435,6 +1435,8 @@ function DocumentDetail({ map, row, moduleKey, onBack, onEdit, onPOD, flowNav, o
   // While loading / on error, keep the header populated from the list `row` so
   // the screen never flashes empty.
   const header = (data?.[map.headerKey] as any) ?? row ?? {};
+  const deliveryOrderNo = header.do_number ?? header.doNumber;
+  const openPod = onPOD && deliveryOrderNo ? () => onPOD(String(deliveryOrderNo)) : undefined;
   const items = (data?.items as any[]) ?? [];
   const meta = map.meta(header).filter(([, v]) => v && v !== "—");
   const stats = map.stats(header);
@@ -1505,7 +1507,7 @@ function DocumentDetail({ map, row, moduleKey, onBack, onEdit, onPOD, flowNav, o
   const mayOperate = useMayOperateDoc(moduleKey);
   // POD entry is gated on the operate helper (same as DocActionFooter) so a
   // view-only user gets no POD button — and the footer/scroll padding agree.
-  const podEnabled = !!onPOD && mayOperate;
+  const podEnabled = !!openPod && mayOperate;
   const hasStatusActions = !!id && (statusActionsFor(moduleKey, id, header, mayOperate).length > 0 || offersRecordPayment(moduleKey, header) || piPaymentHint(moduleKey, header) !== null);
   const hasFooter = hasStatusActions || podEnabled;
   const invalidate = () => { void qc.invalidateQueries({ queryKey: ["mobile-module-detail", map.path, id] }); };
@@ -1630,7 +1632,7 @@ function DocumentDetail({ map, row, moduleKey, onBack, onEdit, onPOD, flowNav, o
       {/* CANCELLED = no lifecycle bar (spec); only the desktop-parity recovery
           actions (Reopen / Delete, the sole actions statusActionsFor returns for
           a cancelled doc) survive so a mis-cancel is still recoverable. */}
-      {hasFooter && <DocActionFooter moduleKey={moduleKey} id={id} header={header} invalidate={invalidate} onPOD={onPOD} onDeleted={onBack} />}
+      {hasFooter && <DocActionFooter moduleKey={moduleKey} id={id} header={header} invalidate={invalidate} onPOD={openPod} onDeleted={onBack} />}
       {mapOpen && mapAnchor && !!id && (
         <MobileRelationshipMap
           type={mapAnchor}
@@ -1963,7 +1965,7 @@ function SimpleDetail({ moduleKey, row, title, onBack, onEdit }: { moduleKey: st
 // ---------------------------------------------------------------------------
 
 export function MobileModuleDetail({ moduleKey, row, title, onBack, onPOD, onEdit, flowNav, onOpenPoAmendment }: {
-  moduleKey: string; row: any; title: string; onBack: () => void; onPOD?: () => void;
+  moduleKey: string; row: any; title: string; onBack: () => void; onPOD?: (deliveryOrderNo: string) => void;
   onOpenPoAmendment: (row: AmendmentHistoryRow) => void;
   /** Wired by the parent when the module's form supports edit (updatePath).
    *  The header "Edit" button calls this. MobileApp passes the current row's
