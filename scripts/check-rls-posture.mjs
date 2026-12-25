@@ -95,7 +95,7 @@ fn as (
     and exists (select 1 from api a where has_schema_privilege(a.oid, n.oid, 'USAGE') and has_function_privilege(a.oid, p.oid, 'EXECUTE'))
 ),
 logins as (
-  select r.oid, r.rolname, r.rolsuper, r.rolbypassrls, r.rolsuper or r.rolbypassrls as bypasses from pg_roles r where r.rolcanlogin
+  select r.oid, r.rolname, r.rolsuper, r.rolbypassrls, r.rolvaliduntil, r.rolconnlimit, r.rolsuper or r.rolbypassrls as bypasses from pg_roles r where r.rolcanlogin
 )
 select json_build_object(
   'checked', json_build_object('database', current_database(), 'as_role', current_user, 'at', now(), 'server', version()),
@@ -113,7 +113,8 @@ select json_build_object(
     'rls_off_reachable_names', json_agg(label order by label) filter (where not rls and (open_read or open_write))) from tab where not managed),
   'tables_by_schema', (select json_agg(s order by s.schema) from (select schema, count(*) as tables, count(*) filter (where not rls) as rls_off,
     count(*) filter (where not rls and (open_read or open_write)) as rls_off_reachable from tab where not managed group by schema) s),
-  'supabase_own_tables', (select json_build_object('total', count(*), 'rls_off_reachable', count(*) filter (where not rls and (open_read or open_write))) from tab where managed),
+  'supabase_own_tables', (select json_build_object('total', count(*), 'rls_off_reachable', count(*) filter (where not rls and (open_read or open_write)),
+    'rls_off_reachable_names', json_agg(label order by label) filter (where not rls and (open_read or open_write))) from tab where managed),
   'policies_for_public_api_roles', (select json_agg(json_build_object('table', t.label, 'policy', p.polname, 'command', p.polcmd, 'using', pg_get_expr(p.polqual, p.polrelid)) order by t.label, p.polname)
     from pg_policy p join tab t on t.oid = p.polrelid where not t.managed and (0 = any(p.polroles) or exists (select 1 from api a where a.oid = any(p.polroles)))),
   'views', (select json_build_object(
@@ -128,6 +129,13 @@ select json_build_object(
   'schemas_served_by_the_data_api', (select json_agg(c) from pg_db_role_setting s join pg_roles r on r.oid = s.setrole cross join unnest(s.setconfig) c where r.rolname = 'authenticator' and c like 'pgrst.db_schemas=%'),
   'login_roles', (select json_agg(json_build_object(
     'role', l.rolname, 'superuser', l.rolsuper, 'bypasses_rls', l.bypasses,
+    -- Is the login in use, and what holds on to it: enough to decide whether it can be narrowed or removed.
+    'password_expires', l.rolvaliduntil, 'password_expired', coalesce(l.rolvaliduntil < now(), false), 'connection_limit', l.rolconnlimit,
+    'open_connections', (select count(*) from pg_stat_activity s where s.usesysid = l.oid),
+    'latest_connection_started', (select max(s.backend_start) from pg_stat_activity s where s.usesysid = l.oid),
+    'members', (select json_agg(g.rolname order by g.rolname) from pg_auth_members m join pg_roles g on g.oid = m.member where m.roleid = l.oid),
+    'objects_owned', (select count(*) from pg_shdepend d where d.refclassid = 'pg_authid'::regclass and d.refobjid = l.oid and d.deptype = 'o'),
+    'other_dependencies', (select count(*) from pg_shdepend d where d.refclassid = 'pg_authid'::regclass and d.refobjid = l.oid and d.deptype <> 'o'),
     'member_of', (select json_agg(g.rolname order by g.rolname) from pg_auth_members m join pg_roles g on g.oid = m.roleid where m.member = l.oid),
     'may_switch_to_a_bypassing_role', exists (select 1 from pg_roles g where g.oid <> l.oid and (g.rolsuper or g.rolbypassrls) and pg_has_role(l.oid, g.oid, 'MEMBER')),
     'owns_tables', (select count(*) from tab t where not t.managed and t.owner = l.oid),

@@ -9,7 +9,7 @@ import { costNotice, editNotices } from '../../../_lib/lockGuards';
 import { costStageOf, monthLabel } from '../../../_lib/stageLocks';
 import { isExpenseLocked } from '../../../_lib/expenses';
 import { CLEAN_PAYER_LABEL, isCleanPayer, payerOf } from '../../../../src/lib/cleanPayer';
-import { hasCleanPrices, cleanAmounts } from '../../../_lib/cleaningPrices';
+import { hasCleanPrices, cleanBook } from '../../../_lib/cleaningPrices';
 import { mayEditCredentials, usedBySql } from '../../../_lib/credentials';
 import { cleanStage } from '../../../_lib/media';
 import { reviseInvoice } from '../../../_lib/cleaningBilling';
@@ -57,14 +57,15 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
       : (await isExpenseLocked(env, charged)) ? `The owner statement for ${monthLabel(charged.deduct_month)} is final, so who pays cannot change.` : null,
   };
   // The job's own amount, else the price table's, else (price not set) the old pricing. An external job has only its own.
-  const table = t.unit_id && priced ? await cleanAmounts(env, t.unit_id, t.kind, t.day_at) : null;
+  const clean = t.unit_id && priced ? await cleanBook(env, t.unit_id) : null;
+  const table = clean ? clean(t.kind, t.day_at) : null;
   const own = t.amount ?? table?.external ?? null;
   const price = own != null ? { amount: Number(own), source: t.amount != null ? 'job' : table?.source ?? 'table' }
     : t.unit_id ? await cleanPrice(env, t.unit_id, t.kind) : { amount: 0, source: 'job' };
   // What the clean is charged and paid as each type the office picks between, on its own day (as priceForKind prices a
   // type change), so a change of type shows its figures before it is saved. Office only.
-  const asKind = t.unit_id && priced && !field ? Object.fromEntries(await Promise.all(PICKABLE.map(async k => {
-    const a = await cleanAmounts(env, t.unit_id, k, t.day_at);
+  const asKind = clean && !field ? Object.fromEntries(await Promise.all(PICKABLE.map(async k => {
+    const a = clean(k, t.day_at);
     return [k, { amount: a.external ?? (await cleanPrice(env, t.unit_id, k)).amount, cleanerPay: maySeeCleanerPay(session) ? a.internal : null }] as const;
   }))) : null;
   const damage = await all<any>(env, `SELECT id, title, state, reported_at FROM maintenance_issues WHERE source_task_id = ? ORDER BY reported_at`, id);

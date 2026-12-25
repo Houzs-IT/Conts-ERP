@@ -19,6 +19,7 @@ import { sizeLine } from '../lib/unitSize';
 import SplitPane from '../components/SplitPane';
 import { useToast } from '../components/Toast';
 import { useApi } from '../lib/useApi';
+import { shownFor, type JustGiven } from '../lib/justGiven';
 import { refreshNavCounts } from '../lib/navBadges';
 import { api, errorMessage } from '../lib/api';
 import { useCleaners, type Cleaner } from '../lib/useCleaners';
@@ -277,8 +278,8 @@ function BoardView({ onTab }: { onTab: (t: Tab) => void }) {
 
   async function act(key: string, fn: () => Promise<unknown>, ok: { title: string; body?: string }) {
     setBusy(key);
-    try { await fn(); toast({ tone: 'success', ...ok }); reload(); }
-    catch (e) { toast({ tone: 'critical', title: 'Not saved.', body: errorMessage(e, 'Try again in a moment.') }); }
+    try { await fn(); toast({ tone: 'success', ...ok }); reload(); return true; }
+    catch (e) { toast({ tone: 'critical', title: 'Not saved.', body: errorMessage(e, 'Try again in a moment.') }); return false; }
     finally { setBusy(null); }
   }
   const guestLeft = (body: { taskId?: string; reservationId?: string }, unit: string) =>
@@ -556,7 +557,7 @@ function BuildingCard({ group, now, future, selected, busy, onSelect, onGuestLef
   group: { id: string; name: string; rows: Row[]; departures: Departure[]; repairs: RepairOnDay[] }; now: number; future: boolean; selected: string | null; busy: string | null;
   onSelect: (id: string) => void; onGuestLeft: (b: { taskId?: string; reservationId?: string }, unit: string) => void; onUndoLeft: (taskId: string, unit: string) => void;
   onCheckIn: (reservationId: string, time: string, unit: string) => void; onPlan: (d: Departure) => void; onAssign?: () => void; picks?: Picks;
-  cleaners: Cleaner[]; onAssignOne: (taskId: string, unit: string, cleanerIds: string[], label: string) => void;
+  cleaners: Cleaner[]; onAssignOne: (taskId: string, unit: string, cleanerIds: string[], label: string) => Promise<boolean>;
 }) {
   const external = group.id === 'external';
   const doneN = group.rows.filter(r => r.status === 'done').length;
@@ -680,13 +681,15 @@ function CardLine({ icon, className, children }: { icon: string; className?: str
 
 /** The chip under the lines: "Assign cleaner" opens a small list where you tick one or more cleaners (the first ticked is the
  *  main one), then press Apply. A started or finished job only shows its names: change those in the job's panel. */
-function CleanerChip({ r, cleaners, assigning, onAssign }: { r: Row; cleaners: Cleaner[]; assigning: boolean; onAssign: (cleanerIds: string[], label: string) => void }) {
+function CleanerChip({ r, cleaners, assigning, onAssign }: { r: Row; cleaners: Cleaner[]; assigning: boolean; onAssign: (cleanerIds: string[], label: string) => Promise<boolean> }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
-  const current = useMemo(() => [...new Set([r.cleanerId, ...r.cleaners.map(c => c.cleanerId)].filter((id): id is string => !!id))], [r.cleanerId, r.cleaners]);
+  const savedIds = useMemo(() => [...new Set([r.cleanerId, ...r.cleaners.map(c => c.cleanerId)].filter((id): id is string => !!id))], [r.cleanerId, r.cleaners]);
+  const [given, setGiven] = useState<JustGiven<Row, { ids: string[]; names: string[] }> | null>(null);
+  const savedNames = r.cleaners.length ? r.cleaners.map(c => c.name) : r.assigneeName ? [r.assigneeName] : [];
+  const { ids: current, names } = shownFor(given, r, { ids: savedIds, names: savedNames });
   const [picked, setPicked] = useState<string[]>(current);
   const anchor = useRef<HTMLButtonElement>(null);
-  const names = r.cleaners.length ? r.cleaners.map(c => c.name) : r.assigneeName ? [r.assigneeName] : [];
   const text = names.length ? `${names[0]}${names.length > 1 ? ` +${names.length - 1}` : ''}` : 'Assign cleaner';
   const editable = r.status !== 'cleaning' && r.status !== 'done';
   const close = useCallback(() => { setOpen(false); setQ(''); }, []);
@@ -699,7 +702,10 @@ function CleanerChip({ r, cleaners, assigning, onAssign }: { r: Row; cleaners: C
   const changed = picked.length !== current.length || picked.some((id, i) => id !== current[i]);
   const apply = () => {
     close();
-    if (changed) onAssign(picked, picked.map(id => cleaners.find(c => c.id === id)?.name ?? 'cleaner').join(', '));
+    if (!changed) return;
+    const people = picked.map(id => cleaners.find(c => c.id === id)?.name ?? 'cleaner');
+    setGiven({ row: r, value: { ids: picked, names: people } });
+    void onAssign(picked, people.join(', ')).then(ok => { if (!ok) setGiven(null); });
   };
   const chip = cx('inline-flex items-center gap-1.5 h-8 px-2.5 max-w-full min-w-0 rounded-control border border-solid border-line bg-card text-meta font-medium', names.length ? 'text-ink' : 'text-muted-ink');
   if (!editable) return <span title={names.join(', ') || undefined} className={chip}><Icon name="UserPlus" size="sm" /><span className="truncate">{text}</span></span>;
@@ -708,7 +714,7 @@ function CleanerChip({ r, cleaners, assigning, onAssign }: { r: Row; cleaners: C
       <button ref={anchor} type="button" disabled={assigning} aria-haspopup="dialog" aria-expanded={open} aria-label={`Cleaners for ${r.unitNumber}: ${text}`}
         onClick={e => { e.stopPropagation(); if (!open) setPicked(current); setOpen(o => !o); }} onKeyDown={e => e.stopPropagation()} title={names.join(', ') || undefined}
         className={cx(chip, 'cursor-pointer [font-family:inherit] hover:border-ink disabled:opacity-60 disabled:cursor-default', open && 'border-ink bg-page')}>
-        <Icon name="UserPlus" size="sm" /><span className="truncate">{assigning ? 'Saving...' : text}</span>
+        <Icon name="UserPlus" size="sm" /><span className="truncate">{text}</span>
         <span className={cx('grid transition-transform duration-150', open && 'rotate-180')}><Icon name="ChevronDown" size="sm" /></span>
       </button>
       <Floating anchor={anchor} open={open} onClose={close} width={296} maxHeight={420} label={`Pick cleaners for ${r.unitNumber}`}>
@@ -768,7 +774,7 @@ const CARD_NOTE = 'pl-6 text-meta';
  *  status, leaving guest, arriving guest, cleaner, then the one action that is next), so they line up across the grid. */
 function CleanCard({ r, now, active, busy, assigning, savingIn, cleaners, onSelect, onGuestLeft, onUndoLeft, onCheckIn, onAssign, picked, onPick }: {
   r: Row; now: number; active: boolean; busy: boolean; assigning: boolean; savingIn: boolean; cleaners: Cleaner[]; onSelect: () => void; onGuestLeft: () => void; onUndoLeft: () => void;
-  onCheckIn: (time: string) => void; onAssign: (cleanerIds: string[], label: string) => void; picked?: boolean; onPick?: (on: boolean) => void;
+  onCheckIn: (time: string) => void; onAssign: (cleanerIds: string[], label: string) => Promise<boolean>; picked?: boolean; onPick?: (on: boolean) => void;
 }) {
   const st = statusOf('cleaning', r.status);
   const files = r.photoCount + r.videoCount;

@@ -1,6 +1,7 @@
 import type { MiddlewareHandler } from "hono";
 import type { Env } from "../types";
 import { withoutLinkKeys } from "../lib/link-tokens";
+import { ReadMeter, readScope } from "../lib/readMeter";
 
 // One structured access-log line per request + a request id echoed back in the
 // `X-Request-Id` header. Turns `wrangler tail` into a greppable log and lets a
@@ -34,13 +35,16 @@ export const requestLog: MiddlewareHandler<{ Bindings: Env }> = async (c, next) 
   const id = normalizeRequestId(c.req.header("X-Request-Id"));
   c.header("X-Request-Id", id);
   c.set("requestId", id);
+  const reads = new ReadMeter();
   const t0 = Date.now();
-  await next();
+  await readScope.run(reads, () => next());
   const ms = Date.now() - t0;
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- unset on routes without sign-in, whatever the type says
+  if (c.get("user")) c.header("x-db-read", `${reads.bytes};q=${reads.statements}`);
   const path = withoutLinkKeys(new URL(c.req.url).pathname);
   if (path === "/health") return; // skip keep-alive noise
   const uid = c.get("user")?.id ?? "-";
-  console.log(`[req] ${c.req.method} ${path} ${c.res.status} ${ms}ms id=${id} user=${uid}`);
+  console.log(`[req] ${c.req.method} ${path} ${c.res.status} ${ms}ms id=${id} user=${uid} read=${reads.bytes} q=${reads.statements}`);
 
   // Analytics Engine timing point for System Health (phase 2). Guarded so it's
   // a no-op when the binding is absent. Route uses the matched Hono pattern
@@ -54,7 +58,7 @@ export const requestLog: MiddlewareHandler<{ Bindings: Env }> = async (c, next) 
     c.env.ERP_METRICS?.writeDataPoint?.({
       indexes: [`req|${route}|${status}`],
       blobs: ["req", route, String(status), id, c.req.method, ""],
-      doubles: [ms, 0, 0],
+      doubles: [ms, reads.ms, reads.statements],
     });
   } catch {
     /* never let observability break a request */

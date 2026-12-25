@@ -23,6 +23,26 @@ jobs:
   backend:
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: engine/backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: engine/backend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - name: Typecheck
+        run: npx tsc -b
+      - name: Lint ratchet
+        run: npm run lint
+      - name: AI connector write catalog up to date
+        run: npm run audit:mcp-write-catalog
+  backend-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
     # A throwaway Postgres for the AI connector's atomic-limit race (tests-pg/mcpAtomicLimits.pg.test.ts): the rate
     # limit and /register statements use Postgres arrays, jsonb and data-modifying CTEs no stand-in can run.
     services:
@@ -49,18 +69,12 @@ jobs:
           cache: npm
           cache-dependency-path: engine/backend/package-lock.json
       - run: npm ci --no-audit --no-fund
-      - name: Typecheck
-        run: npx tsc -b
-      - name: Lint ratchet
-        run: npm run lint
       - name: Tests
         run: npm test
       # The AI Connector (src/conts/mcp): the write catalog ratchet (every registered write route has an entry, read
       # from app.routes at test time), the confirm-first write flow per tier, the write fence, and the help tools.
       - name: AI connector tests
         run: npm run test:mcp
-      - name: AI connector write catalog up to date
-        run: npm run audit:mcp-write-catalog
       - name: AI connector limits race and switches on real Postgres
         run: npx vitest run --config vitest.pg.config.ts tests-pg/mcpAtomicLimits.pg.test.ts tests-pg/mcpSwitchesAll.pg.test.ts
         env:
@@ -87,5 +101,22 @@ jobs:
         run: npm run test:hex-ratchet
       - name: Raw fetch inventory
         run: npm run check:raw-fetch
-      - name: Tests
-        run: npm test
+  frontend-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    defaults:
+      run:
+        working-directory: engine/frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: engine/frontend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm test -- --shard=${{ matrix.shard }}/2

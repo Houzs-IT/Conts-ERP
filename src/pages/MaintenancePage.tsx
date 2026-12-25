@@ -14,6 +14,7 @@ import SplitPane from '../components/SplitPane';
 import { useToast } from '../components/Toast';
 import { useConfirm } from '../components/ConfirmDialog';
 import { useApi } from '../lib/useApi';
+import { shownFor, type JustGiven } from '../lib/justGiven';
 import { useSeedOnce } from '../lib/useSeedOnce';
 import { refreshNavCounts } from '../lib/navBadges';
 import { api, ApiFailure, errorMessage } from '../lib/api';
@@ -376,10 +377,12 @@ function IssueTable({ tab, rows, loading, error, onRetry, selected, onSelect, mo
   }
 
   const technicians = useTechnicians();
+  const [given, setGiven] = useState<JustGiven<Issue, string> | null>(null);
   async function assignOne(issue: Issue, name: string) {
-    if (name === issue.vendorName) return;
+    if (name === shownFor(given, issue, issue.vendorName ?? '')) return;
+    setGiven({ row: issue, value: name });
     try { await api.patch(`/maintenance/issues/${issue.id}`, { assigneeName: name }); toast({ tone: 'success', title: `${jobLabel(issue)} assigned to ${name}.` }); onChanged(); }
-    catch (e) { toast({ tone: 'critical', title: 'Not assigned.', body: errorMessage(e, 'Try again in a moment.') }); }
+    catch (e) { setGiven(g => (g?.row === issue ? null : g)); toast({ tone: 'critical', title: 'Not assigned.', body: errorMessage(e, 'Try again in a moment.') }); }
   }
   const assigneeOptions = useMemo<FilterOption[]>(() => {
     const groupOf = (kind: string | null | undefined): string => (kind === 'in_house' ? 'In-house' : 'Contractors');
@@ -413,15 +416,18 @@ function IssueTable({ tab, rows, loading, error, onRetry, selected, onSelect, mo
       filter: { kind: 'select', options: Object.entries(CATEGORY).map(([value, label]) => ({ value, label, count: n(i => i.category === value) })) } },
     { key: 'assignee', label: 'Assigned to', value: i => i.vendorName ?? 'Unassigned', text: i => (i.vendorName ? `${i.vendorName} ${i.assigneeKind === 'in_house' ? '(in-house)' : '(contractor)'}` : 'Unassigned'), width: 160,
       filter: { kind: 'select', display: 'menu', options: assigneeOptions },
-      render: i => (canBulk && i.state !== 'resolved'
-        ? <span className="block" onClick={e => e.stopPropagation()}>
-            <SearchSelect label={`Assign ${jobLabel(i)}`} value={i.vendorName ?? ''} onChange={name => void assignOne(i, name)} allLabel={i.vendorName ?? 'Unassigned'}
-              placeholder="Search technicians and contractors" buttonClassName={cx('max-sm:h-11', !i.vendorName && '[&>span]:text-danger!')}
-              options={technicians.map(t => ({ value: t.name, label: t.name, group: t.kind === 'in_house' ? 'In-house' : 'Contractors' }))} />
-          </span>
-        : i.vendorName
-        ? <span className="block truncate">{i.vendorName}<span className="text-muted-ink"> {i.assigneeKind === 'in_house' ? '(in-house)' : '(contractor)'}</span></span>
-        : <span className="text-danger">Unassigned</span>) },
+      render: i => {
+        const who = shownFor(given, i, i.vendorName ?? '');
+        return canBulk && i.state !== 'resolved'
+          ? <span className="block" onClick={e => e.stopPropagation()}>
+              <SearchSelect label={`Assign ${jobLabel(i)}`} value={who} onChange={name => void assignOne(i, name)} allLabel={who || 'Unassigned'}
+                placeholder="Search technicians and contractors" buttonClassName={cx('max-sm:h-11', !who && '[&>span]:text-danger!')}
+                options={technicians.map(t => ({ value: t.name, label: t.name, group: t.kind === 'in_house' ? 'In-house' : 'Contractors' }))} />
+            </span>
+          : i.vendorName
+          ? <span className="block truncate">{i.vendorName}<span className="text-muted-ink"> {i.assigneeKind === 'in_house' ? '(in-house)' : '(contractor)'}</span></span>
+          : <span className="text-danger">Unassigned</span>;
+      } },
     { key: 'due', label: 'Due', type: 'date', value: i => i.dueOn ?? null, width: 110, hidden: true, filter: false },
     { key: 'approval', label: 'Owner approval', type: 'status', value: i => i.approvalStatus ?? 'not_needed',
       filter: { kind: 'select', options: Object.entries(APPROVAL).map(([value, { label }]) => ({ value, label, count: n(i => (i.approvalStatus ?? 'not_needed') === value) })) },
@@ -449,7 +455,7 @@ function IssueTable({ tab, rows, loading, error, onRetry, selected, onSelect, mo
           </button>
         </span>
       ) }] : []),
-  ], [showsMoney, buildingOptions, unitOptions, assigneeOptions, canBulk, technicians, rows]); // rows: the filter counts
+  ], [showsMoney, buildingOptions, unitOptions, assigneeOptions, canBulk, technicians, rows, given]); // rows: the filter counts
 
   return (
     <>
@@ -593,10 +599,10 @@ function IssueDetail({ issue: i, billing, money, skus, onClose, onChanged }: { i
     label: d.kind === 'purchase' || d.kind === 'pod' ? dateShort(d.uploadedAt) : `${DOC_KIND[d.kind] ?? 'File'} · ${dateShort(d.uploadedAt)}`,
     // A claim was also handed in to finance as a receipt: it is cancelled there, not here.
     onRemove: done || d.kind === 'purchase' ? undefined : () => void removeFile(d) });
-  const assignTo = (name: string) => void act('assign', () => api.patch(`/maintenance/issues/${i.id}`, { assigneeName: name }), `Assigned to ${name}.`);
+  const assignTo = (name: string) => act('assign', () => api.patch(`/maintenance/issues/${i.id}`, { assigneeName: name }), `Assigned to ${name}.`);
   function pickAssignee(name: string) {
     setAssignee(name);
-    if (name !== (i.vendorName ?? '') && techs.some(t => t.name === name)) assignTo(name);
+    if (name !== (i.vendorName ?? '') && techs.some(t => t.name === name)) void assignTo(name).then(ok => { if (!ok) setAssignee(i.vendorName ?? ''); });
   }
   async function act(key: string, fn: () => Promise<unknown>, ok: string, body?: string) {
     setBusy(key);
@@ -778,7 +784,7 @@ function IssueDetail({ issue: i, billing, money, skus, onClose, onChanged }: { i
           <h3 className="m-0 text-copy font-semibold">Assigned to</h3>
           <div className="max-sm:[&>div>span:last-child>button]:min-h-11"><AssigneePicker key={i.vendorName ?? ''} value={assignee} onChange={pickAssignee} techs={techs} /></div>
           {isTypedAssignee && <Button size="sm" variant="secondary" className="self-start" disabled={assignee.trim() === (i.vendorName ?? '')} disabledReason="Type a different name."
-            loading={busy === 'assign'} onClick={() => assignTo(assignee.trim())}>Save</Button>}
+            loading={busy === 'assign'} onClick={() => void assignTo(assignee.trim())}>Save</Button>}
         </section>
       )}
       {!isPassKey && <section className="flex flex-col gap-2 rounded-card border border-solid border-line p-3.5">
