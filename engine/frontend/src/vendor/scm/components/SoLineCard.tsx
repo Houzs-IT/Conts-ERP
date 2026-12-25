@@ -1236,7 +1236,7 @@ const SoLineCardInner = ({
             tone: 'info',
           })}
         />
-        <span title="Unit" style={{ flex: 'none', fontSize: 11, fontWeight: 600, color: 'var(--c-ink-muted, #6b7280)' }}>{(draft.uom || skuUomNow || '').toUpperCase()}</span>
+        <span title="Unit" style={{ flex: 'none', fontSize: 11, fontWeight: 600, color: 'var(--c-ink)', opacity: 0.6 }}>{(draft.uom || skuUomNow || '').toUpperCase()}</span>
         </span>
 
         {/* 5. Unit Price — D4: locked to the SKU Master sell price below admin.
