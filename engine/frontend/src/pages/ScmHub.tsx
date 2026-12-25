@@ -57,7 +57,7 @@ export function ScmHub() {
 
       {groups.length === 0 ? (
         <div className="rounded-lg border border-border bg-surface p-8 text-center text-[12px] text-ink-muted shadow-stone">
-          You don't have access to any supply-chain modules yet.
+          You cannot open Supply chain. Ask your manager or an administrator for access.
         </div>
       ) : (
         <div className="space-y-6">
