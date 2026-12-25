@@ -1,7 +1,7 @@
 // Conts only (not part of Houzs's code): Debtors — finance's customers under their controls (finance phase 1.5;
 // backend conts/debtors-routes.ts, GET/POST/PATCH /accounting/debtors).
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { authedFetch } from "../vendor/scm/lib/authed-fetch";
+import { authedFetch, humanApiError } from "../vendor/scm/lib/authed-fetch";
 
 export type Debtor = {
   id: string; code: string; name: string; control_account: string; customer_id: string | null;
@@ -40,8 +40,8 @@ export function refusalOf(err: unknown): { status?: number; error?: string; mess
   const e = err as Error & { status?: number; body?: string };
   try {
     const body = e.body ? (JSON.parse(e.body) as { error?: string; message?: string }) : {};
-    // The screen sentence (authedFetch already chose the server's own when it is plain words), never raw internals.
-    return { status: e.status, ...body, message: e.message || body.message };
+    // The body read by the screen rules: the server's own sentence when it is plain words, never raw internals.
+    return { status: e.status, ...body, message: e.body ? humanApiError(e.status ?? 400, e.body) : (e.message || body.message) };
   } catch {
     return { status: e.status, message: e.message };
   }
