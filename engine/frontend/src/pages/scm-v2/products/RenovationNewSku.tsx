@@ -36,6 +36,7 @@ export function RenovationNewSku({
   const [sub, setSub] = useState<string | null>(initialSub);
   const [uom, setUom] = useState(defaultUom(initialSub));
   const [uomTouched, setUomTouched] = useState(false);
+  const [branding, setBranding] = useState<'conts' | 'dream_crafter' | null>(null);
   // A trade's default unit may have been hidden under Units; a new SKU then starts on UNIT.
   const catalog = useRenovationCatalog();
   const pickable = catalog.pickableUoms(null);
@@ -55,6 +56,7 @@ export function RenovationNewSku({
         subCategory: sub ?? undefined,
         uom: unit,
         description: description.trim() || undefined,
+        ...(branding ? { companySide: branding } : {}),
       },
       {
         onSuccess: (res) => {
@@ -96,6 +98,14 @@ export function RenovationNewSku({
             <label className={styles.field}>
               <span className={styles.fieldLabel}>Unit</span>
               <UomSelect value={unit} keep={null} onChange={(v) => { setUom(v); setUomTouched(true); }} />
+            </label>
+            <label className={styles.field}>
+              <span className={styles.fieldLabel}>Branding</span>
+              <select aria-label="Branding" className={styles.fieldInput} value={branding ?? ''} onChange={(e) => setBranding(e.target.value === 'conts' || e.target.value === 'dream_crafter' ? e.target.value : null)}>
+                <option value="">All (open to everyone)</option>
+                <option value="conts">The Conts</option>
+                <option value="dream_crafter">Dream Crafter</option>
+              </select>
             </label>
             <label className={`${styles.field} ${styles.formGridFull}`}>
               <span className={styles.fieldLabel}>Description</span>
