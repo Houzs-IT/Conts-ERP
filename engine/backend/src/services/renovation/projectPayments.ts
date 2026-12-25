@@ -22,7 +22,7 @@ export const PROJECT_SO_SQL = (where: string): string =>
 /** Payments recorded on these orders, oldest first, grouped by order. `confirmed`: finance has confirmed the money
     (its official receipt is FORMAL, it posted before confirmation existed, or it is not money arriving; acc/receipts
     awaitsConfirmation); a renovation contract counts only those as received (chew, 21 Nov 2026). */
-async function receiptsOf(db: Db, docNos: readonly string[]): Promise<Map<string, BetaReceipt[]>> {
+export async function receiptsOf(db: Db, docNos: readonly string[]): Promise<Map<string, BetaReceipt[]>> {
   const out = new Map<string, BetaReceipt[]>();
   if (docNos.length === 0) return out;
   const rows = (await db.prepare(
