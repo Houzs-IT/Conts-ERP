@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
@@ -59,6 +59,8 @@ import { RenoProjects } from "./RenoProjects";
 const page = () => render(<MemoryRouter><RenoProjects /></MemoryRouter>);
 
 describe("Renovation projects", () => {
+  // The tab is remembered for the browser tab (hooks/useListMemory): each test starts on the first tab.
+  beforeEach(() => sessionStorage.clear());
   it("KPI row sums the rows", () => {
     page();
     expect(within(screen.getByLabelText("Revised contracts (RM)")).getByText("160K")).toBeTruthy();

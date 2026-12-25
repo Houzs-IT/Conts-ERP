@@ -15,7 +15,8 @@
 // chosen on the voucher (chew, 30 Nov 2026: 选account的动作本来就应该是在pv 还是ap invoice).
 // Formal invoices (chew, 18 Dec 2026): finance marks one with no formal invoice in its detail; the person sends it from
 // My claims, and the Formal invoices tab lists every one owed or sent, petty cash receipts too (FormalInvoiceControl).
-import { useMemo, useState, type ReactNode } from "react";
+import { isString, oneOf, useListMemory } from "../hooks/useListMemory";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { PageHeader } from "../components/Layout";
 import { Button } from "../components/Button";
@@ -148,12 +149,15 @@ const actionGrid: React.CSSProperties = { display: "grid", gridTemplateColumns: 
 const slotBtn = "h-8 w-full justify-center";
 
 export function PaymentRequests() {
-  const [status, setStatus] = useState("SUBMITTED");
+  const [status, setStatus] = useListMemory("payment-requests", "status", "SUBMITTED", isString);
   /* Utility bills on a tab of their own (chew, 18 Nov 2026): they are paid against their accrual, by due date. */
   /* Staff claims on a tab of their own too (3 Dec 2026), apart from payment requests.
      ?tab=utilities and ?tab=claims (Finance's To do) open on them. */
   const [searchParams] = useSearchParams();
-  const [tab, setTab] = useState<Tab>(TABS.find((t) => t === searchParams.get("tab")) ?? "requests");
+  /* The tab is remembered; a ?tab= link (Finance's To do) opens its tab and becomes the remembered one. */
+  const [tab, setTab] = useListMemory<Tab>("payment-requests", "tab", "requests", oneOf(...TABS));
+  const linkedTab = TABS.find((t) => t === searchParams.get("tab"));
+  useEffect(() => { if (linkedTab) setTab(linkedTab); }, [linkedTab, setTab]);
   /* Within utilities, by kind (chew, 18 Nov 2026): electricity, water, wifi, Indah Water. */
   const [utilKind, setUtilKind] = useState<UtilKind | "">("");
   const q = usePaymentRequests(serverStatus(status));
