@@ -9,8 +9,8 @@ import { cx } from '../lib/design-tokens';
 
 /** Human labels for the Connect contact-field keys, in the order they are shown. */
 const FIELD_LABELS: Record<string, string> = {
-  unit_no: 'Unit', mailbox: 'Mailbox', mailbox_no: 'Mailbox no.', mailbox_passcode: 'Mailbox passcode',
-  maindoor: 'Main door', maindoor2: 'Lockbox', wifi: 'Wi-Fi password', wifi_username: 'Wi-Fi name',
+  unit_no: 'Unit', mailbox: 'Mailbox code', mailbox_no: 'Mailbox no.', mailbox_passcode: 'Mailbox passcode',
+  maindoor: 'Main door', maindoor2: 'Lockbox code', wifi: 'Wi-Fi password', wifi_username: 'Wi-Fi name',
   checkin_date: 'Check-in', checkout_date: 'Checkout',
 };
 

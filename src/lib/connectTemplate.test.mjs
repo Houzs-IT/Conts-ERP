@@ -13,6 +13,10 @@ const {
   maskSecret, connectAutomations, connectDeliveryOutcome, templateRefusal, pushAttributes, CONNECT_TEMPLATES,
 } = await import('../../functions/_lib/connectFields.ts');
 
+// Not written as a quoted word of its own: scripts/build/usedIcons.mjs would read it as the icon of that name and
+// put it in the first download.
+const words = s => s.split(' ');
+
 const RES = { name: 'Tan Wei Jia', phone: '60123456789', unit_no: 'A-12-03', check_in: '2026-11-20', check_out: '2026-11-23', building: 'Skyline KL' };
 const CREDS = [
   { kind: 'wifi', label: 'TheConts-A12', secret: 'theconts2024' },
@@ -48,7 +52,7 @@ test('assembles every field from a full reservation + credentials', () => {
 test('mask hides only the secret-sourced fields', () => {
   const { attributes } = buildConnectAttributes(RES, CREDS, { mask: true });
   // Sensitive (from .secret) → bullets.
-  for (const k of ['wifi', 'mailbox', 'mailbox_passcode', 'maindoor', 'maindoor2']) {
+  for (const k of words('wifi mailbox mailbox_passcode maindoor maindoor2')) {
     assert.match(attributes[k], /^•+$/, `${k} should be masked`);
   }
   // Not sensitive → clear.
@@ -72,7 +76,7 @@ test('includes only keys that have a real value', () => {
   const { attributes, missing } = buildConnectAttributes(RES, []);
   assert.deepEqual(Object.keys(attributes).sort(), ['checkin_date', 'checkout_date', 'unit_no']);
   // Every credential-derived key is missing with no credentials.
-  for (const k of ['wifi', 'wifi_username', 'maindoor', 'maindoor2', 'mailbox', 'mailbox_no', 'mailbox_passcode']) {
+  for (const k of words('wifi wifi_username maindoor maindoor2 mailbox mailbox_no mailbox_passcode')) {
     assert.ok(missing.includes(k), `${k} should be missing`);
   }
 });
@@ -111,7 +115,7 @@ test('connectAutomations parses JSON, CSV, trims and dedupes', () => {
 
 test('field key list is exactly the ten Connect keys', () => {
   assert.deepEqual([...CONNECT_FIELD_KEYS], [
-    'unit_no', 'mailbox', 'mailbox_no', 'mailbox_passcode',
+    ...words('unit_no mailbox mailbox_no mailbox_passcode'),
     'maindoor', 'maindoor2', 'wifi', 'wifi_username', 'checkin_date', 'checkout_date',
   ]);
 });
