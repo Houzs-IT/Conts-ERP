@@ -9,7 +9,7 @@ import AppShell from './components/AppShell';
 import UpdateNotice from './components/UpdateNotice';
 // Signed-in visits (nearly all of them) never show it, so it stays out of the entry script.
 const LoginPage = lazy(() => import('./pages/LoginPage'));
-import { HOME, firstOpenPath, homeFor, screenClosed, switchedOff } from './lib/navigation';
+import { HOME, firstOpenPath, homeFor, screenClosed, switchedOff, findNav } from './lib/navigation';
 import { setNavigate } from './lib/go';
 import { BootScreen, PageShown, PageSkeleton } from './components/Loading';
 import { isQuoteAddress, rememberAiConnect } from './lib/aiConnectReturn';
@@ -166,7 +166,7 @@ function AppLayout() {
           <Suspense fallback={<Fallback />}><SupplyChainEngine enginePath={lastEnginePath.current} active={engineShown} /></Suspense>
         </div>
       )}
-      {closed ? <NoAccess />
+      {closed ? <NoAccess path={screenPath} />
         : viaEngine ? null
         : enginePath && !engine.data && (engine.loading || engine.error) ? <Fallback />
         : enginePath ? <EngineNotConnected />
@@ -185,11 +185,15 @@ function EngineNotConnected() {
   );
 }
 
-function NoAccess() {
+function NoAccess({ path }: { path: string }) {
+  const { user } = useSession();
+  const at = findNav(path);
+  const name = at ? at.page ?? at.label : null;
   return (
     <div className="p-10 text-center">
-      <h1 className="m-0 text-[18px] font-semibold">Your role does not have access to this screen</h1>
-      <p className="mt-2 text-[13px] text-muted-ink">Management sets what each department and position can open, under Users and roles.</p>
+      <h1 className="m-0 text-[18px] font-semibold">{name ? `You cannot open ${name}` : 'You cannot open this screen'}</h1>
+      <p className="mt-2 text-[13px] text-muted-ink">Ask your manager for access. Management sets who can open what, under Users and roles.</p>
+      <a href={`#${user ? homeFor(user) : '/'}`} className="inline-block mt-3 text-[13px] underline">Go to my home screen</a>
     </div>
   );
 }
