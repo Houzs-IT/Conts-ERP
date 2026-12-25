@@ -15,6 +15,7 @@ import {
 } from "../services/auth";
 import { bustUserSessions } from "../services/sessionCache";
 import { lookupKeys, storedTokenKey } from "../services/token-hash";
+import { isServiceKey } from "../middleware/auth";
 import { isFinanceViewer, isProductCostViewer } from "../services/pmsAccess";
 import { userCanWriteScmConfig } from "../services/positionPolicy";
 import { resolveCapabilities } from "../services/capabilities";
@@ -641,7 +642,7 @@ app.get("/me", async (c) => {
   if (!token) return c.json({ error: "Unauthorized" }, 401);
 
   // Legacy shared key — service identity, no DB lookup.
-  if (c.env.DASHBOARD_API_KEY && timingSafeEqualStr(token, c.env.DASHBOARD_API_KEY)) {
+  if (isServiceKey(c.env, token) && c.env.DASHBOARD_API_KEY && timingSafeEqualStr(token, c.env.DASHBOARD_API_KEY)) {
     return c.json({
       user: {
         id: 0,
