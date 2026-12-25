@@ -684,7 +684,7 @@ export function MobileDeliveryPlanning({
               padding: "26px 0",
             }}
           >
-            Couldn't load delivery planning. Pull to retry.
+            Couldn't load delivery planning. Pull to try again.
           </div>
         )}
 

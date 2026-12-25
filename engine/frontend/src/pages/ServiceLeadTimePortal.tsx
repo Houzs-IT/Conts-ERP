@@ -97,7 +97,7 @@ function PriorityTargetsSection({
         </h2>
         <p className="mt-0.5 text-[12px] leading-relaxed text-ink-secondary">
           Per-priority stage targets in days. The priority a case is created with
-          drives its per-stage SLA snapshot. Edit a cell to flex how aggressive
+          drives its own copy of the stage targets. Edit a cell to flex how aggressive
           that priority is — changes affect new cases and future stages of
           in-flight cases. Leave a cell blank to fall back to the system default.
         </p>

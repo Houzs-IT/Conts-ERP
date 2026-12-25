@@ -276,7 +276,7 @@ function RoleDetail({
           <div className="card" style={{ padding: 12, marginBottom: 10, border: "1px solid var(--amber)", background: "var(--amber-bg)" }}>
             <div style={{ fontSize: 12.5, fontWeight: 700, color: "var(--amber)" }}>
               {role.unknown_permissions!.length} stored key
-              {role.unknown_permissions!.length === 1 ? "" : "s"} this build does not recognise
+              {role.unknown_permissions!.length === 1 ? "" : "s"} this version does not know
             </div>
             <div style={{ fontSize: 11.5, color: "var(--ink2)", marginTop: 4, lineHeight: 1.4 }}>
               They grant nothing. Clear them from the desktop editor.

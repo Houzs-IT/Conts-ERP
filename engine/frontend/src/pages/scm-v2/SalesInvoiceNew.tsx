@@ -350,7 +350,7 @@ export const SalesInvoiceNew = () => {
       if (!writePaymentRetryHandoff('si', createdInvoice.id, intents)) {
         notify({
           title: `Invoice ${createdInvoice.number} already exists; payments were not sent.`,
-          body: 'Browser storage is still unavailable. This page is keeping the payment rows; retry Save after storage is available.',
+          body: 'Browser storage is still unavailable. This page is keeping the payment rows; press Save again after storage is available.',
           tone: 'error',
         });
         return;
@@ -445,8 +445,8 @@ export const SalesInvoiceNew = () => {
               title: `Invoice ${res.invoiceNumber} was created, but ${failed} payment ` +
                 `row${failed === 1 ? '' : 's'} ${staged ? 'failed to save' : 'was not sent'}.`,
               body: staged
-                ? 'The failed rows will be available to retry on the Detail page.'
-                : 'Browser storage was unavailable, so no payment request was attempted. The rows are carried to the Detail page for a safe retry.',
+                ? 'The failed rows will be ready to save again on the Detail page.'
+                : 'Browser storage was unavailable, so no payment request was attempted. The rows are carried to the Detail page so you can safely save them there.',
               tone: 'error',
             });
           }

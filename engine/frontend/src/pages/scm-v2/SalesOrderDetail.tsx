@@ -3009,7 +3009,7 @@ export const SalesOrderDetail = () => {
           {paymentRetryDrafts.length > 0 && (
             <div className={styles.bannerWarn} role="status">
               This order exists, but {paymentRetryDrafts.length} payment row{paymentRetryDrafts.length === 1 ? '' : 's'} were not confirmed saved.
-              The rows below are a temporary retry copy; save each payment to confirm it on the server.
+              The rows below are a temporary copy; save each payment to confirm it on the server.
             </div>
           )}
           <div ref={paymentsRef}>

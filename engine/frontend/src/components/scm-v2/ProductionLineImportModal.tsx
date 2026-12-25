@@ -292,7 +292,7 @@ export function ProductionLineImportModal({ open, onClose }: { open: boolean; on
             <li>{state.result.linesUpdated} {state.result.linesUpdated === 1 ? "line" : "lines"} updated</li>
             <li>{state.result.poLevelChanges} estimate delivery {state.result.poLevelChanges === 1 ? "date" : "dates"} set on the whole production order</li>
             <li>{state.result.purchaseOrdersUpdated} purchase {state.result.purchaseOrdersUpdated === 1 ? "order" : "orders"} touched</li>
-            <li>{state.result.autocountEditsQueued} queued for AutoCount (one per production order whose delivery date or estimate date changed)</li>
+            <li>{state.result.autocountEditsQueued} waiting to be sent to AutoCount (one per production order whose delivery date or estimate date changed)</li>
           </ul>
           <p className="text-[12px] text-ink-muted">Each change is in the production order's History.</p>
         </div>

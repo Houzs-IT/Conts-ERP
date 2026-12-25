@@ -110,7 +110,7 @@ export function SlaDefaultsManager() {
         How many days a project may stay in each step. A project takes the number when it enters the step and keeps it; it can be changed on the project itself.
         Blank means no SLA. A project over its days shows "Overdue" on the project page and in the list.
       </p>
-      {!ready && <p className="mb-2 text-sm text-ink-secondary">SLA needs a database update that is not applied yet.</p>}
+      {!ready && <p className="mb-2 text-sm text-ink-secondary">Time targets are not switched on yet. Ask IT to finish the system update.</p>}
       {error && <p role="alert" className="mb-2 text-sm text-err">{error}</p>}
       {saved && <p role="status" className="mb-2 text-sm text-synced">{saved}</p>}
       {q.loading && !q.data && <p className="text-sm text-ink-secondary">Loading...</p>}

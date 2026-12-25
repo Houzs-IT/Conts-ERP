@@ -285,7 +285,7 @@ const BankRulesCard = () => {
           <thead>
             <tr>
               <th className={css.head}>Acquirer</th>
-              <th className={css.head}>Pattern (regex, case-insensitive)</th>
+              <th className={css.head}>Text pattern (for IT; capital letters do not matter)</th>
               <th className={css.head}>Looks in</th>
               <th className={css.head}>Order</th>
               <th className={css.head}>Active</th>

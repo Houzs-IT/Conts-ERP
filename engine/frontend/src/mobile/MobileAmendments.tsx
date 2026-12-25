@@ -223,7 +223,7 @@ export function MobileAmendments({
         )}
         {error && !isLoading && (
           <div style={{ textAlign: "center", color: "var(--red)", fontSize: 12, padding: "26px 0" }}>
-            Couldn't load VOs. Pull to retry.
+            Couldn't load VOs. Pull to try again.
           </div>
         )}
 

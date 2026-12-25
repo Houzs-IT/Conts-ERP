@@ -989,7 +989,7 @@ const SkuMasterTab = () => {
           rows={isLoading || searching ? null : rows}
           onFilteredRowsChange={setGridRows}
           loading={isLoading || searching}
-          emptyLabel="No products yet. Run the seed import if you just migrated the schema."
+          emptyLabel="No products yet. If products should be here, ask IT to import them."
           getRowKey={(r) => r.id}
           columns={gridColumns}
           onRowClick={(r) => setSuppliersRow(r)}
@@ -1090,7 +1090,7 @@ const SkuMasterTab = () => {
                   <Package size={32} strokeWidth={1.5} />
                   <div style={{ marginTop: 8 }}>No products yet.</div>
                   <div style={{ marginTop: 4, fontSize: 'var(--fs-12)' }}>
-                    Run the seed import if you just migrated the schema.
+                    If products should be here, ask IT to import them.
                   </div>
                 </td>
               </tr>
@@ -1433,7 +1433,7 @@ export const MaintenanceTab = ({
         const ok = await askConfirm({
           title: `Rename compartment code${renames.length > 1 ? 's' : ''}?`,
           body: `${summary}\n\n` +
-            `This cascades EVERYWHERE: SKU codes + names, sales orders (incl. history), ` +
+            `This changes EVERYWHERE: SKU codes + names, sales orders (incl. history), ` +
             `delivery orders, invoices, GRN/PO lines, Modular ticks, Combos and Quick Picks.`,
           confirmLabel: 'Rename',
           danger: true,
@@ -1480,18 +1480,16 @@ export const MaintenanceTab = ({
   // query is DISABLED, so an unguarded check would hang this spinner forever on
   // the master scope, where the fallback is permanently disabled.
   if (resolved.isLoading || (wantMasterFallback && masterFallback.isPending)) {
-    return <p className={styles.eyebrow}>Loading maintenance config…</p>;
+    return <p className={styles.eyebrow}>Loading maintenance setup…</p>;
   }
 
   if (resolved.isError) {
     return (
       <div className={styles.bannerErr}>
-        <strong>Failed to load maintenance config.</strong>{' '}
+        <strong>Could not load the maintenance setup.</strong>{' '}
         {resolved.error instanceof Error ? resolved.error.message : String(resolved.error)}
         <div style={{ marginTop: 6, fontSize: 'var(--fs-12)', color: '#767b6e' }}>
-          The <code>maintenance_config_history</code> table likely doesn't exist
-          yet. Run migration <code>0039_hookka_products_port.sql</code> against
-          Supabase, then refresh.
+          This part is not switched on yet. Ask IT to finish the system update, then refresh.
         </div>
       </div>
     );
@@ -1502,8 +1500,7 @@ export const MaintenanceTab = ({
       <div className={styles.bannerWarn}>
         {emptyHint ?? (
           <>
-            No maintenance config baseline found. The migration ran but the master
-            baseline row is missing — re-apply migration 0039 to seed it.
+            The starting maintenance setup is missing. Ask IT to finish the system update.
           </>
         )}
       </div>
@@ -1516,7 +1513,7 @@ export const MaintenanceTab = ({
   if (!active) {
     return (
       <div className={styles.bannerWarn}>
-        No maintenance sections visible for this scope.
+        No maintenance sections visible here.
       </div>
     );
   }
@@ -2362,7 +2359,7 @@ const SofaQuickPresetsList = ({
   const removeAt = async (idx: number) => {
     if (!(await askConfirm({
       title: `Remove preset "${items[idx]?.label ?? '?'}"?`,
-      body: '(Existing combos with this preset_id keep working.)',
+      body: '(Existing combos made with it keep working.)',
       confirmLabel: 'Remove',
       danger: true,
     }))) return;
@@ -2394,9 +2391,8 @@ const SofaQuickPresetsList = ({
     <div className={styles.maintList}>
       {isUsingFallback && editMode && (
         <div className={styles.bannerWarn} style={{ marginBottom: 8 }}>
-          Showing the default 11-entry list. Hit Save to lift these into the
-          stored config and start customising — existing combos that reference
-          preset_id will keep resolving against the same ids.
+          Showing the default 11-entry list. Press Save to keep these as your own
+          list, then change them. Combos already made keep working.
         </div>
       )}
       {items.map((p, i) => (
@@ -3910,7 +3906,7 @@ const ProductSuppliersDrawer = ({
                 </h3>
                 {groups.length === 0 ? (
                   <p style={{ fontSize: 'var(--fs-13)', color: 'var(--fg-muted)' }}>
-                    No variant options configured for this model{row.category ? ` (${mfgCategoryLabel(row.category)})` : ''}.
+                    No variant options set up for this model{row.category ? ` (${mfgCategoryLabel(row.category)})` : ''}.
                   </p>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
@@ -4398,7 +4394,7 @@ const SpecialsHistoryDialog = ({
       </header>
       <div style={{ flex: 1, overflowY: 'auto', padding: 'var(--space-4)' }}>
         {history.length === 0 && (
-          <p style={{ textAlign: 'center', color: '#767b6e' }}>No specials changes yet — the baseline snapshot is the only entry.</p>
+          <p style={{ textAlign: 'center', color: '#767b6e' }}>No specials changes yet — the starting copy is the only entry.</p>
         )}
         {history.map((entry) => {
           const slice = (entry.addons ?? []).filter((a) => Array.isArray(a.categories) && a.categories.includes(category));
@@ -4468,7 +4464,7 @@ const MaintenanceHistoryDialog = ({
       <div style={{ flex: 1, overflowY: 'auto', padding: 'var(--space-4)' }}>
         {history.length === 0 && (
           <p style={{ textAlign: 'center', color: '#767b6e' }}>
-            No maintenance changes yet — the baseline migration row is the only entry.
+            No maintenance changes yet — the starting setup is the only entry.
           </p>
         )}
         {history.map((entry) => {

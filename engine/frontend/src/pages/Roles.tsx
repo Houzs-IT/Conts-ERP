@@ -640,7 +640,7 @@ export function RolesTab({
                     <AlertTriangle size={13} className="flex-none" />
                     <span className="flex-1 font-semibold">
                       {current.unknown_permissions!.length} stored key
-                      {current.unknown_permissions!.length === 1 ? "" : "s"} this build does not recognise — they grant nothing
+                      {current.unknown_permissions!.length === 1 ? "" : "s"} this version does not know — they grant nothing
                     </span>
                     <ChevronDown
                       size={14}
@@ -650,7 +650,7 @@ export function RolesTab({
                   {bannerOpen && (
                     <div className="px-4 pb-3">
                       <p className="mb-2 text-[11.5px] text-warning-text">
-                        These keys are stored on the role but this build no longer recognises them, so they grant nothing. Clear them to keep the role tidy.
+                        These permissions are saved on the role but this version no longer knows them, so they grant nothing. Clear them to keep the role tidy.
                       </p>
                       <div className="flex flex-wrap gap-1.5">
                         {current.unknown_permissions!.map((k) => (
@@ -928,7 +928,7 @@ function RoleRow({
           {(role.unknown_permissions?.length ?? 0) > 0 && (
             <span
               className="flex-none leading-none"
-              title={`${role.unknown_permissions!.length} stored key${role.unknown_permissions!.length === 1 ? "" : "s"} this build does not recognise: ${role.unknown_permissions!.join(", ")}`}
+              title={`${role.unknown_permissions!.length} saved permission${role.unknown_permissions!.length === 1 ? "" : "s"} this version does not know: ${role.unknown_permissions!.join(", ")}`}
             >
               <AlertTriangle size={11} className="text-warning-text" />
             </span>

@@ -550,7 +550,7 @@ export function MaintenanceSpend() {
             <p role="status" style={note}>Listed from November 2026. Until October, AutoCount and the owner workbook settled what owners paid back.</p>
           )}
           {finance?.listed && !finance.ready && (
-            <p role="status" style={note}>Owners cannot be charged here yet: the database update for it is not in.</p>
+            <p role="status" style={note}>Owners cannot be charged here yet: IT still has a system update to do.</p>
           )}
           {financeListed && (
             <DataTable<FinanceRow>

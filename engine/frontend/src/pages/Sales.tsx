@@ -1747,7 +1747,7 @@ function FieldConfigPanel({
     const key = newKey.trim().toLowerCase();
     const label = newLabel.trim();
     if (!/^[a-z][a-z0-9_]{0,39}$/.test(key)) {
-      toast.error("Key must be snake_case, start with a letter");
+      toast.error("Short code: small letters, numbers and _ only, starting with a letter");
       return;
     }
     if (!label) {
@@ -1806,7 +1806,7 @@ function FieldConfigPanel({
       <PanelSection title={`Existing fields (${udf.fields.length})`}>
         {udf.fields.length === 0 ? (
           <div className="rounded-md border border-dashed border-border bg-bg/40 px-3 py-4 text-center text-[11px] text-ink-muted">
-            No extra fields configured. The form will only ask for the
+            No extra fields added. The form will only ask for the
             built-in customer / amount / date / project / notes.
           </div>
         ) : (
@@ -1845,7 +1845,7 @@ function FieldConfigPanel({
 
       <PanelSection title="Add field">
         <div>
-          <Label>Key (snake_case)</Label>
+          <Label>Short code (small letters and _)</Label>
           <input
             value={newKey}
             onChange={(e) => setNewKey(e.target.value.toLowerCase())}

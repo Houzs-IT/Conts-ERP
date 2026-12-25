@@ -576,7 +576,7 @@ export function MobileCalendar({
           />
         )}
         {!renoWeek && isLoading && <div style={emptyBox}>Loading…</div>}
-        {!renoWeek && error && <div style={{ ...emptyBox, color: "var(--red)" }}>Couldn't load the calendar. Pull to retry.</div>}
+        {!renoWeek && error && <div style={{ ...emptyBox, color: "var(--red)" }}>Couldn't load the calendar. Pull to try again.</div>}
 
         {/* Month AND Week share the prototype's single .wk grid — week mode just
             renders the one week containing today (computed above) with every bar

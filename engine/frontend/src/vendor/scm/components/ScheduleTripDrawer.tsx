@@ -200,7 +200,7 @@ export function ScheduleTripDrawer({
         setOrder([]);
         setRoute(null);
         notify({
-          title: res.configured ? "Could not propose a route" : "Smart scheduling not configured",
+          title: res.configured ? "Could not propose a route" : "Smart scheduling is not set up",
           body: res.reason || "No route could be proposed.",
           tone: "error",
         });
@@ -478,8 +478,8 @@ export function ScheduleTripDrawer({
               />
             ) : (
               <div className="rounded-lg border border-dashed border-border bg-surface-dim px-4 py-3 text-[12px] text-ink-muted">
-                Map key not configured. Set <span className="font-mono">VITE_GOOGLE_MAPS_API_KEY</span> (a referrer-restricted
-                browser key) to render the interactive map. The proposed sequence + times below are unaffected.
+                The map is not switched on yet. Ask IT to add the Google Maps key.
+                The proposed order and times below are unaffected.
               </div>
             )}
 

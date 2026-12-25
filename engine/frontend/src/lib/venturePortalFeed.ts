@@ -138,7 +138,7 @@ export function vpVerdict(s: VpStatus | null): VpVerdict {
     return {
       tone: "wait",
       headline: "On, but not wired up yet",
-      detail: "Deliveries start once the receiver address and the shared secret are both set. Anything already queued waits; nothing is lost.",
+      detail: "Deliveries start once the receiver address and the shared secret are both set. Anything already waiting stays; nothing is lost.",
     };
   }
   if (s.queue.failed > 0) {
@@ -344,7 +344,7 @@ export interface VpProbeResult {
  */
 export function vpProbeNote(res: VpProbeResult): VpNote {
   if (res.ok) return { tone: "good", text: `Reached the portal. It answered: ${res.body.slice(0, 160)}` };
-  if (res.reason === "not_configured") return { tone: "wait", text: "The receiver address or the API key is still empty." };
+  if (res.reason === "not_configured") return { tone: "wait", text: "The receiver address or the access key is still empty." };
   /* A 401 and a 503 mean the same two things here as they do on a queue row, and
      the operator is standing in front of the same one button either way. */
   if (res.status === 401) {
@@ -431,7 +431,7 @@ export function useVpActions(onChanged: () => void) {
         },
         () => ({
           tone: "good",
-          text: "A new API key is ready. Copy it now and paste it in the Venture Portal — it is not shown again. Until the portal holds the same key, deliveries are refused and that costs an order nothing: they go out on their own once the two agree.",
+          text: "A new access key is ready. Copy it now and paste it in the Venture Portal — it is not shown again. Until the portal holds the same key, deliveries are refused and that costs an order nothing: they go out on their own once the two agree.",
         }),
       ),
     [run],
@@ -504,7 +504,7 @@ export function useVpActions(onChanged: () => void) {
           ),
         (r) => {
           const res = r as { requeued: number; skipped?: string };
-          if (res.skipped === "feed_off") return { tone: "off", text: "The feed is off, so nothing was queued." };
+          if (res.skipped === "feed_off") return { tone: "off", text: "The feed is off, so nothing was sent." };
           if (res.skipped === "not_configured") return { tone: "wait", text: "The address or the secret is still empty." };
           /* NOT "everything in scope has been delivered" — that sentence was
              here and it was WRONG, and check-empty-state-claims is what found
@@ -514,8 +514,8 @@ export function useVpActions(onChanged: () => void) {
              those alone. Reporting a completion from a zero is the exact
              mistake the gate exists to catch; the counts and the verdict above
              are what actually say where things stand. */
-          if (!res.requeued) return { tone: "good", text: "Nothing new to queue. Whatever is already waiting or parked stays as it is — the counts above say where things stand." };
-          return { tone: "good", text: `${res.requeued} undelivered ${res.requeued === 1 ? "order" : "orders"} queued.` };
+          if (!res.requeued) return { tone: "good", text: "Nothing new to send. Whatever is already waiting or set aside stays as it is — the counts above say where things stand." };
+          return { tone: "good", text: `${res.requeued} undelivered ${res.requeued === 1 ? "order" : "orders"} waiting to be sent.` };
         },
       ),
     [run],
@@ -551,7 +551,7 @@ export function useVpActions(onChanged: () => void) {
       run(
         `row:${id}`,
         () => api.post(`/api/scm/venture-portal-feed/rows/${id}/requeue`, {}),
-        () => ({ tone: "good", text: `${docNo} is queued again.` }),
+        () => ({ tone: "good", text: `${docNo} will be sent again.` }),
       ),
     [run],
   );

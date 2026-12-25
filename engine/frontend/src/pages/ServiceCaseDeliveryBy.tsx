@@ -55,8 +55,8 @@ export function DeliveryByCard({
           />
           <div className="rounded-md bg-bg/60 px-3 py-2 text-[11.5px] leading-relaxed text-ink-secondary">
             {c.do_date
-              ? "Own-team delivery — syncs to the HC Delivery sheet as a delivery job on this date."
-              : "Set the delivery date — the own-team delivery then syncs to the HC Delivery sheet."}
+              ? "Own-team delivery — is copied to the HC Delivery sheet as a delivery job on this date."
+              : "Set the delivery date — the own-team delivery is then copied to the HC Delivery sheet."}
           </div>
         </>
       )}

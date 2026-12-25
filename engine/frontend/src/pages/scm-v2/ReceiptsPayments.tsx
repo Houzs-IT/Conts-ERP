@@ -140,7 +140,7 @@ export const ReceiptsPaymentsTab = () => {
       )}
 
       {!monthly && q.isLoading && <div style={soft}>Working the period out…</div>}
-      {!monthly && q.isError && <div style={{ fontSize: 'var(--fs-13)', color: 'var(--c-danger, #a33)' }}>The report did not load — adjust the dates to retry.</div>}
+      {!monthly && q.isError && <div style={{ fontSize: 'var(--fs-13)', color: 'var(--c-danger, #a33)' }}>The report did not load — adjust the dates to try again.</div>}
       {!monthly && r && r.columns.length === 0 && <div style={soft}>This company has no active bank or cash account.</div>}
       {!monthly && r && r.columns.length > 0 && (
         <div style={{ ...card, padding: 0, overflowX: 'auto' }}>

@@ -280,7 +280,7 @@ export function fairReportErrorInfo(error: unknown): { denied: boolean; message:
       message: 'You do not have access to the Sales Report. Ask an administrator if you need it.',
     };
   }
-  return { denied: false, message: 'Could not load the Sales Report. Please retry.' };
+  return { denied: false, message: 'Could not load the Sales Report. Please try again.' };
 }
 
 // ── per-order detail (quick-view drawer) ─────────────────────────────────────

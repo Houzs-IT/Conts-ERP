@@ -622,7 +622,7 @@ export const GoodsReceivedDetail = () => {
                   title: `Cancel GRN ${grn.grn_number}?`,
                   body: isDraft
                     ? 'This voids the draft. Nothing was committed, so no stock or PO change is reversed. Line items stay for audit.'
-                    : `This reverses the receipt — stock is taken back out and the source PO's received qty is rolled back. Line items stay for audit.`,
+                    : `This reverses the receipt — stock is taken back out and the source PO's received qty is reduced again. Line items stay for audit.`,
                   confirmLabel: 'Cancel GRN',
                   danger: true,
                 }))) return;
