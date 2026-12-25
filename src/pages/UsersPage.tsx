@@ -326,7 +326,7 @@ export default function UsersPage() {
       });
       toast(res.delivery === 'sent'
         ? { tone: 'success', title: `Invitation sent to ${fullName.trim()}.`, body: 'A temporary password was emailed. They must change it on first sign-in.' }
-        : { tone: 'warning', title: `${fullName.trim()}'s account was created, but the email was not delivered.`, body: res.reason ?? 'The email service is not connected, so the invitation is queued. Ask them to use Forgot password once email works.' });
+        : { tone: 'warning', title: `${fullName.trim()}'s account was created, but the email was not delivered.`, body: res.reason ?? 'The email service is not connected, so the invitation is waiting to be sent. Ask them to use Forgot password once email works.' });
       reload();
       resetInvite();
     } catch (err) {
@@ -442,7 +442,7 @@ export default function UsersPage() {
     if (noMail) toast({ tone: 'critical', title: 'Invitations were not emailed: email is not set up on this system.',
       body: `New temporary passwords were made for ${plural(list.length - refused.length, 'person', 'people')}, but no mail provider key is set here, so nothing went out. ${NO_MAIL_INVITE}${tail}` });
     else if (other || refused.length) toast({ tone: 'warning', title: `${sent} of ${list.length} invitations sent.`,
-      body: `${other ? `${other} queued or failed and will be retried.` : ''}${tail}`.trim() });
+      body: `${other ? `${other} still waiting or failed, and will be sent again.` : ''}${tail}`.trim() });
     else toast({ tone: 'success', title: `${plural(sent, 'invitation')} re-sent.`, body: 'Each person has a fresh temporary password by email.' });
   }
 
@@ -452,8 +452,8 @@ export default function UsersPage() {
       const res = (await call()) as { delivery?: string; reason?: string } | undefined;
       if (res?.delivery && res.delivery !== 'sent') {
         toast(res.delivery === 'failed'
-          ? { tone: 'critical', title: 'The email could not be sent.', body: res.reason ?? 'The email provider is not configured.' }
-          : { tone: 'warning', title: 'Email queued, not yet delivered.', body: res.reason ?? 'It will send shortly.' });
+          ? { tone: 'critical', title: 'The email could not be sent.', body: res.reason ?? 'Email sending is not set up on this system.' }
+          : { tone: 'warning', title: 'The email is waiting to be sent.', body: res.reason ?? 'It will send shortly.' });
       } else toast({ tone: 'success', title: done, body });
       reload();
       setConfirm(null);

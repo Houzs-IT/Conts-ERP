@@ -431,7 +431,7 @@ function EmployeeForm({ person, onClose, onSaved }: {
           )}
           <MoneyInput label="Eff. allowance (RM)" valueSen={d.efficiencyAllowanceSen || null} onChangeSen={v => set('efficiencyAllowanceSen', v ?? 0)}
             help="Paid once production time is decided." error={errors.efficiencyAllowanceSen} />
-          <NumberInput label="Eff. threshold %" value={d.efficiencyThresholdPct} onChange={v => set('efficiencyThresholdPct', v ?? 100)} min={0} max={200} error={errors.efficiencyThresholdPct} />
+          <NumberInput label="Efficiency target %" value={d.efficiencyThresholdPct} onChange={v => set('efficiencyThresholdPct', v ?? 100)} min={0} max={200} error={errors.efficiencyThresholdPct} />
         </Section>
 
         <Section title="How they are paid">

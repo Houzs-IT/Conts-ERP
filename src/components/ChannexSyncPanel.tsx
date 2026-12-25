@@ -106,7 +106,7 @@ export default function ChannexSyncPanel({ onState }: { onState?: (state: Channe
                     <td className="py-2 px-[22px] text-copy">{c.unit ?? '—'}</td>
                     <td className="py-2 px-[22px] text-copy">{c.kind === 'availability' ? 'Availability' : 'Prices and restrictions'}{c.fullSync ? ' (all 500 days)' : ''}</td>
                     <td className="py-2 px-[22px] text-copy tabular-nums">{c.rows}</td>
-                    <td className={cx('py-2 px-[22px] text-copy', ok ? 'text-[var(--color-ink-2)]' : 'text-danger')}>{ok ? 'Accepted' : c.status === 429 ? 'Busy, retrying' : c.status === 0 ? 'No connection, retrying' : `Refused (${c.status})`}</td>
+                    <td className={cx('py-2 px-[22px] text-copy', ok ? 'text-[var(--color-ink-2)]' : 'text-danger')}>{ok ? 'Accepted' : c.status === 429 ? 'Busy, trying again' : c.status === 0 ? 'No connection, trying again' : `Refused (${c.status})`}</td>
                     <td className="py-2 px-[22px] text-meta whitespace-nowrap [font-family:var(--font-mono,ui-monospace,monospace)] select-all">{c.taskId ?? '—'}</td>
                   </tr>
                 );

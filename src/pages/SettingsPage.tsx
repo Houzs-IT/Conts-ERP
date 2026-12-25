@@ -404,21 +404,21 @@ export default function SettingsPage() {
     </> },
 
     security: { saveLabel: 'Save security', rows: <>
-      <Row label="Staff inactivity timeout" description="A staff account is signed out after this long with no activity.">
+      <Row label="Sign staff out when not used for" description="A staff account is signed out after this long with no activity.">
         <div className="max-w-[240px]">
-          <Select label="Staff inactivity timeout" size="md" value={String(draft.security.staffInactivityTimeoutMins)}
+          <Select label="Sign staff out when not used for" size="md" value={String(draft.security.staffInactivityTimeoutMins)}
             onChange={v => patch('security', { staffInactivityTimeoutMins: Number(v) })} options={INACTIVITY_OPTIONS} />
         </div>
       </Row>
-      <Row label="Owner inactivity timeout" description="An owner-portal account is signed out after this long with no activity. Owners only check in briefly, so it is usually shorter.">
+      <Row label="Sign owners out when not used for" description="An owner-portal account is signed out after this long with no activity. Owners only check in briefly, so it is usually shorter.">
         <div className="max-w-[240px]">
-          <Select label="Owner inactivity timeout" size="md" value={String(draft.security.ownerInactivityTimeoutMins)}
+          <Select label="Sign owners out when not used for" size="md" value={String(draft.security.ownerInactivityTimeoutMins)}
             onChange={v => patch('security', { ownerInactivityTimeoutMins: Number(v) })} options={INACTIVITY_OPTIONS} />
         </div>
       </Row>
-      <Row label="Absolute session timeout" description="Maximum session length before a fresh sign-in is required, however active.">
+      <Row label="Longest time signed in" description="Maximum session length before a fresh sign-in is required, however active.">
         <div className="max-w-[240px]">
-          <Select label="Absolute session timeout" size="md" value={String(draft.security.absoluteTimeoutHours)}
+          <Select label="Longest time signed in" size="md" value={String(draft.security.absoluteTimeoutHours)}
             onChange={v => patch('security', { absoluteTimeoutHours: Number(v) })} options={ABSOLUTE.map(o => ({ value: String(o.value), label: o.label }))} />
         </div>
       </Row>
