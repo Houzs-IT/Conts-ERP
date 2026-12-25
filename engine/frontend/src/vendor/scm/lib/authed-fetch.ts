@@ -764,7 +764,9 @@ export function codeToWords(code: string): string {
    `so_migrated_readonly` earns it because since 2026-09-08 the answer differs
    per order — one still differs from the account book on `document total`, its
    neighbour matches and is open — and a class-level sentence cannot say which. */
-const SERVER_SENTENCE_WINS: ReadonlySet<string> = new Set(['so_migrated_readonly', 'payment_edit_locked', 'already_on_report']);
+/* qty_exceeds_remaining: goods receipt sends no sentence (the curated one below is about receiving), a purchase
+   order sends its own about ordering, which must win (staff list, 25 Dec 2026). */
+const SERVER_SENTENCE_WINS: ReadonlySet<string> = new Set(['so_migrated_readonly', 'payment_edit_locked', 'already_on_report', 'qty_exceeds_remaining']);
 
 /* A machine CODE, not a sentence: snake_case, no spaces. Mirrors the guard in
    api/client.ts. Without it an UNCURATED code that the backend echoes into both

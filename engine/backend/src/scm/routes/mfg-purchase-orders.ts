@@ -72,7 +72,7 @@ import {
   LEAD_OVERRIDE_SELECT,
 } from '../lib/lead-time';
 import { takesOnSiteDefault, groupKeyFor, loadPoGroupFacts } from '../lib/po-grouping';
-import { findOverConvertOffender, soLineHeadroom, type OverConvertOffender, loadBoundOrderedQty, boundAwarePicked, isBoundForCompany } from '../lib/po-over-convert';
+import { findOverConvertOffender, soLineHeadroom, type OverConvertOffender, loadBoundOrderedQty, boundAwarePicked, isBoundForCompany, overConvertMessage } from '../lib/po-over-convert';
 import {
   planAllocationCreate,
   planAllocationQtyUpdate,
@@ -1298,7 +1298,7 @@ export const createMfgPurchaseOrderHandler = async (c: any) => {
       if (!confirmOverConvert) {
         const offender = findOverConvertOffender(items, soRows);
         if (offender) {
-          return refuseWithoutWriting(c, { error: 'qty_exceeds_remaining', ...offender }, 409);
+          return refuseWithoutWriting(c, { error: 'qty_exceeds_remaining', ...offender, message: overConvertMessage(offender) }, 409);
         }
       }
     }
@@ -1842,7 +1842,7 @@ export async function convertSosToPosCore(c: PoConvertContext): Promise<PoConver
       // pooled picker decides). A company-1 BOUND line is capped on every path against
       // every live PO on it, MRP-origin included (owner 2026-09-14; lib/bound-line-ordered.ts).
       if ((!fromMrp || isBoundForCompany(activeCompanyId(c) ?? null, row, unitBound)) && p.qty > remaining)
-        return c.json({ error: 'qty_exceeds_remaining', soItemId: p.soItemId, requested: p.qty, remaining }, 409);
+        return c.json({ error: 'qty_exceeds_remaining', soItemId: p.soItemId, requested: p.qty, remaining, message: overConvertMessage({ requested: p.qty, remaining }) }, 409);
       pickedItems.push({ row, qty: p.qty, pickSupplierId: p.supplierId ?? null });
     }
   } else {
@@ -3173,7 +3173,7 @@ export const addPoLineHandler = async (c: any) => {
      its own headroom is the raw remainder (ownCurrentQty = 0). */
   if (it.confirmOverConvert !== true) {
     const over = await soLineOverConvertRefusal(sb, soItemId, qty, 0);
-    if (over) return c.json({ error: 'qty_exceeds_remaining', ...over }, 409);
+    if (over) return c.json({ error: 'qty_exceeds_remaining', ...over, message: overConvertMessage(over) }, 409);
   }
 
   const row: Record<string, unknown> = {
@@ -3395,7 +3395,7 @@ mfgPurchaseOrders.patch('/:id/items/:itemId', async (c) => {
       ? Number(prev.qty ?? 0)
       : 0;
     const over = await soLineOverConvertRefusal(sb, nextSoItemId, qty, ownCurrentQty);
-    if (over) return c.json({ error: 'qty_exceeds_remaining', ...over }, 409);
+    if (over) return c.json({ error: 'qty_exceeds_remaining', ...over, message: overConvertMessage(over) }, 409);
   }
 
   const save = (db: typeof sb) => scopeToCompanyId(db.from('purchase_order_items').update(coerceEmptyDates(updates)).eq('id', itemId), co.companyId);

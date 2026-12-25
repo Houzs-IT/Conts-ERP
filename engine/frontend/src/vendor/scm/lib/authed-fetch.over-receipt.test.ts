@@ -19,3 +19,13 @@ describe('over-receipt refusal reaches the operator', () => {
     expect(shown).toMatch(/refresh/i); // tells them refreshing will not help
   });
 });
+
+/* The same code from a PURCHASE ORDER (ordering more than the sales-order line still needs) carries its own sentence,
+   which must win over the goods-receipt one (staff list, 25 Dec 2026). */
+describe('over-order refusal on a purchase order', () => {
+  test('the server sentence about ordering is shown, not the receiving one', () => {
+    const message = 'Only 2 of this sales-order line is still to be ordered, but 5 was entered. Lower the quantity to 2 or less.';
+    const shown = humanApiError(409, body({ error: 'qty_exceeds_remaining', soItemId: 'soi-1', requested: 5, remaining: 2, message }));
+    expect(shown).toBe(message);
+  });
+});
