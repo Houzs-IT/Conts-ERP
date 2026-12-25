@@ -96,6 +96,7 @@ import { warehouse } from "./routes/warehouse";
 import { stockTransfers } from "./routes/stock-transfers";
 import { stockTakes } from "./routes/stock-takes";
 import { accounting } from "./routes/accounting";
+import { auditWrites } from "../middleware/auditWrites";
 import { accountingRecordReads } from "./routes/accounting-record-reads";
 import { mrp } from "./routes/mrp";
 import { hinlimStock } from "./routes/hinlim-stock";
@@ -644,6 +645,7 @@ scm.route("/stock-takes", stockTakes);
 // ── SCM Finance (scm.finance.accounting) ────────────────────────────────────
 scm.use("/accounting/*", scmAreaGuard("scm.finance.accounting"));
 scm.use("/accounting/*", requireLedgerAccess({ except: ACCOUNTING_OPEN_PATHS })); // Conts: the Ledger area
+scm.use("/accounting/*", auditWrites("accounting"));
 scm.route("/accounting", officialReceiptAttachments); // photos and documents (mig 0119)
 scm.route("/accounting", accountingRecordReads); // one movement, settlement line or credit, for the AI connector (gap brief)
 scm.route("/accounting", aiUsageRoutes); // AI usage: what the bill reader costs (mig 0298)

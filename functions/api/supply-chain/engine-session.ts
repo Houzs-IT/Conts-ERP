@@ -1,6 +1,6 @@
 import { type Env, json, fail } from '../../_lib/db';
 import { requireSession } from '../../_lib/auth';
-import { scmEngineConfigured, mayUseScmEngine, scmEngineAssertion } from '../../_lib/scmEngine';
+import { scmEngineConfigured, mayUseScmEngine, scmEngineAssertion, sessionRef } from '../../_lib/scmEngine';
 
 /** POST /api/supply-chain/engine-session — signs the person into the supply chain engine on their behalf,
  *  so the engine's screens open inside this app with no second sign-in. Returns the engine's site and a
@@ -17,7 +17,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   let assertionMs = 0;
   const ssoStartedMs = Date.now();
   try {
-    const assertion = await scmEngineAssertion(env, session);
+    const assertion = await scmEngineAssertion(env, session, session.sid ? { session: await sessionRef(session.sid) } : null);
     assertionMs = Date.now() - ssoStartedMs;
     res = await fetch(`${env.SCM_ENGINE_API!.replace(/\/+$/, '')}/api/conts-sso`, {
       method: 'POST', headers: { 'content-type': 'application/json' },

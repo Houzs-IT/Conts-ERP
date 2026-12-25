@@ -52,7 +52,7 @@ address is set by the `MCP_PUBLIC_URL` var in `engine/backend/wrangler*.toml`. T
    `purpose: "mcp-consent"`, names this one request, and carries the person's current Permissions chart levels.
 3. The engine verifies the statement. It sets up the person's engine account and role exactly as sign-on does
    (`sso.ts` `prepareAccount`), then issues a one-time code (PKCE S256).
-   - The sign-on route `/api/conts-sso` refuses any statement that has a `purpose`.
+   - The sign-on route `/api/conts-sso` refuses any statement that has a `purpose` or an `aud`.
 4. Access tokens last **one hour**. At every refresh, the engine asks Property OS at
    `POST /api/supply-chain/mcp-recheck` whether the person may still connect. The request is a signed statement
    at most a minute old. Property OS answers with a signed statement:

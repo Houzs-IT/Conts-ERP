@@ -3,6 +3,8 @@
 // 'end-access', so their engine sessions end at once instead of running out up to 7 days later. Pinned:
 //   · switching an office account off on Users (PATCH /api/users/:id) tells the engine, after the change is saved;
 //   · the statement is signed and names the account's email; field accounts and owners (no engine) are skipped;
+//   · a new job or a changed Permissions chart sends the person's new rights, and signing out ends this browser's
+//     supply chain sign-in;
 //   · an engine that refuses is logged, one that is down never fails the change, no engine configured sends nothing.
 // A stand-in database and engine; synthetic ZZTEST data only.
 import { test } from 'node:test';
@@ -20,6 +22,9 @@ const { endEngineAccess } = await import('../../functions/_lib/engineAccessEnd.t
 const { signSession } = await import('../../functions/_lib/auth.ts');
 const { onRequestPatch, onRequestDelete } = await import('../../functions/api/users/[id].ts');
 const departments = await import('../../functions/api/departments/[id].ts');
+const personAccess = await import('../../functions/api/users/[id]/access.ts');
+const { onRequestPost: logOut } = await import('../../functions/api/auth/logout.ts');
+const { sessionRef } = await import('../../functions/_lib/scmEngine.ts');
 
 const SECRET = 'zztest-sso-secret-0123456789abcdef0123456789';
 const SESSION_SECRET = 'zztest-session-secret-0123456789abcdef';
@@ -42,6 +47,15 @@ const env = {
     unsafe: async (sql, args) => {
       log.push(sql.replace(/\s+/g, ' ').trim());
       if (/information_schema\.columns/.test(sql)) return [{ n: 1 }];
+      if (/^SELECT u\.id, u\.email, u\.role/.test(sql.trim())) return [
+        { id: 'u-boss', email: 'zztest.boss@zztest.invalid', role: 'management', department_side: 'both', department_id: null, position_id: null, kind: 'management' },
+        { id: 'u-office', email: USERS['u-office'].email, role: 'operations_staff', department_side: 'both', department_id: 'd-desk', position_id: null, kind: 'staff' },
+        { id: 'u-field', email: USERS['u-field'].email, role: 'housekeeper', department_side: 'both', department_id: 'd-clean', position_id: null, kind: 'cleaning' },
+      ];
+      if (/^SELECT u\.id, u\.full_name, u\.department_id/.test(sql.trim())) return [{
+        id: args[0], full_name: 'ZZTEST Clerk', department_id: 'd-desk', position_id: null, dept_name: 'ZZTEST Desk', kind: 'staff', dept_side: 'both', pos_name: null, department_side: 'both', own_side: 'both',
+      }];
+      if (/^SELECT scope, scope_id, area, level FROM access_rules$/.test(sql.trim())) return [{ scope: 'department', scope_id: 'd-desk', area: 'scSales', level: 'view' }];
       if (/SELECT email, role FROM users WHERE id = \$1/.test(sql)) return USERS[args[0]] ? [USERS[args[0]]] : [];
       // Departments: a Cleaning department (d-clean) that still holds an office account, and an office one (d-desk).
       if (/FROM departments d ORDER BY/.test(sql)) return [
@@ -201,4 +215,54 @@ test('an invitation is cancelled only for an account that has never signed in', 
   signedInMeanwhile = false;
   assert.equal((await cancel('u-invited')).status, 200);
   assert.ok(log.some(s => /^DELETE FROM users/.test(s)));
+});
+
+const claimsOf = call => JSON.parse(new TextDecoder().decode(fromB64url(JSON.parse(call.init.body).statement.split('.')[0])));
+
+test('a new job sends the new rights after the save, and signs nobody out', async () => {
+  log = [];
+  const calls = await withEngine(async () => { assert.equal((await patch('u-office', { departmentId: 'd-desk' })).status, 200); });
+  assert.deepEqual(calls.map(c => c.url), [`${ENGINE}/api/conts-sso/rights`]);
+  const claims = claimsOf(calls[0]);
+  assert.equal(claims.aud, 'rights');
+  assert.deepEqual(claims.people.map(p => p.email), ['zztest.clerk@zztest.invalid']);
+  assert.equal(claims.people[0].access.scSales, 'view');
+  assert.equal(claims.people[0].access.scProcurement, 'none');
+  const saved = log.findIndex(s => /^UPDATE users SET department_id/.test(s));
+  assert.ok(saved >= 0 && saved < log.indexOf('<fetch>'), 'the engine is told only after the job is saved');
+});
+
+test("one person's own setting on the Permissions chart sends that person's rights", async () => {
+  const calls = await withEngine(async () => {
+    const res = await personAccess.onRequestPut({ request: await asBoss('https://erp.zztest.invalid/api/users/u-office/access', 'PUT', { resetAll: true }), env, params: { id: 'u-office' } });
+    assert.equal(res.status, 200);
+  });
+  assert.deepEqual(calls.map(c => claimsOf(c).people.map(p => p.email)), [['zztest.clerk@zztest.invalid']]);
+});
+
+test('a department moved to one side of the business sends the rights of every office account, not the cleaners', async () => {
+  const calls = await withEngine(async () => {
+    const res = await departments.onRequestPatch({ request: await asBoss('https://erp.zztest.invalid/api/departments/d-desk', 'PATCH', { side: 'conts' }), env, params: { id: 'd-desk' } });
+    assert.equal(res.status, 200);
+  });
+  assert.deepEqual(claimsOf(calls[0]).people.map(p => p.email), ['zztest.boss@zztest.invalid', 'zztest.clerk@zztest.invalid']);
+});
+
+test("signing out ends this browser's supply chain sign-in, named by a fingerprint of its session", async () => {
+  const signedInAs = async who => {
+    const token = await signSession(SESSION_SECRET, { fullName: 'ZZTEST', ...who }, 1, 1);
+    const later = [];
+    const calls = await withEngine(async () => {
+      const res = await logOut({ request: new Request('https://erp.zztest.invalid/api/auth/logout', { method: 'POST', headers: { cookie: `tc_session=${token}` } }), env, waitUntil: p => later.push(p) });
+      assert.equal(res.status, 204);
+      await Promise.all(later);
+    });
+    return calls;
+  };
+  const calls = await signedInAs({ userId: 'u-office', email: 'ZZTest.Clerk@zztest.invalid', role: 'operations_staff', sid: 'zztest-sid-1' });
+  assert.deepEqual(calls.map(c => c.url), [`${ENGINE}/api/conts-sso/sign-out`]);
+  const claims = claimsOf(calls[0]);
+  assert.deepEqual([claims.aud, claims.email, claims.session], ['sign-out', 'zztest.clerk@zztest.invalid', await sessionRef('zztest-sid-1')]);
+  assert.ok(!JSON.stringify(claims).includes('zztest-sid-1'), 'the session id itself never leaves');
+  assert.equal((await signedInAs({ userId: 'u-field', email: 'zztest.field@zztest.invalid', role: 'housekeeper', sid: 'zztest-sid-2' })).length, 0);
 });

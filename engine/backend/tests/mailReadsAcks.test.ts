@@ -1,4 +1,5 @@
 import { env } from "cloudflare:test";
+import { storedTokenKey } from "../src/services/token-hash";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { app } from "../src/index";
 import { ingestInboundEmail } from "../src/routes/mail-center";
@@ -73,7 +74,7 @@ beforeAll(async () => {
 afterAll(async () => {
   for (const key of Object.keys(tokens) as Array<keyof typeof tokens>) {
     await env.SESSION_CACHE.delete(`sess:${tokens[key]}`);
-    await env.DB.prepare(`DELETE FROM sessions WHERE token = ?`).bind(tokens[key]).run();
+    await env.DB.prepare(`DELETE FROM sessions WHERE token IN (?, ?)`).bind(tokens[key], await storedTokenKey(tokens[key])).run();
   }
   await env.DB.prepare(`DELETE FROM email_address_access WHERE user_id = ?`).bind(ids.colleague).run();
   await env.DB.prepare(`DELETE FROM email_addresses WHERE address = ?`).bind(MAILBOX).run();

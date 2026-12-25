@@ -68,8 +68,8 @@ declare module "hono" {
     companyCode?: string;
     /** Companies this caller may see/act in. Phase 0e, multi-company active:
      *  the user's granted set from `user_companies` when they have >=1 grant;
-     *  `[]` (fail-CLOSED, §6.1) when a resolved user has ZERO grants; ALL
-     *  active companies only on a grant-read error (never lock out on a blip).
+     *  `[]` (fail-CLOSED, §6.1) when a resolved user has ZERO grants. A grant
+     *  read that fails refuses that one request (503).
      *  Single-company / pre-activation this is left unset. */
     allowedCompanyIds?: number[];
     /** All active companies — lets cross-company views map company_id -> code
@@ -101,6 +101,8 @@ let cache: { at: number; rows: CompanyRow[]; degraded: boolean } | null = null;
 // one company's list show the other's rows. Only ever set from a real
 // successful read, so it can never invent a company.
 let lastGood: CompanyRow[] | null = null;
+const NO_SUCH_TABLE = /no such table|relation "[^"]*" does not exist/i;
+const CANNOT_CHECK = { error: "Could not check which companies you may open. Please try again." };
 const TTL_MS = 5 * 60 * 1000;
 // Shorter re-check when the master is absent/unreadable or we are serving
 // last-known-good, so recovery (or first activation after migration 0077) lands
@@ -206,18 +208,18 @@ export const companyContext = createMiddleware<{ Bindings: Env }>(async (c, next
             // scoping helpers already read (isRestrictedToNoCompany / the `1=0`
             // / empty-`.in` MATCH_NOTHING paths in scm/lib/companyScope.ts), so
             // a zero-grant user sees no company rather than all of them. This
-            // only fires on a CONFIRMED empty grant read: a DB error / absent
-            // table throws to the catch below and keeps the ALL-companies
-            // default (a transient blip must not lock everyone out), and an
+            // only fires on a CONFIRMED empty grant read: a DB error throws to
+            // the catch below, which refuses the request, and an
             // unresolvable uid skips this block entirely. Safe today because a
             // live audit found 0 users with zero grants, so nobody is locked
             // out — it is a safety default for the future.
             allowed = [];
           }
         }
-      } catch {
-        // user_companies absent (pre-0f) or a transient DB error — keep the
-        // ALL-companies default. Never lock anyone out.
+      } catch (e) {
+        // The check could not be made: "please try again" for this request, never every company.
+        console.warn("[company] grants unreadable", e);
+        return c.json(CANNOT_CHECK, 503);
       }
     }
 
@@ -289,10 +291,10 @@ export const companyContext = createMiddleware<{ Bindings: Env }>(async (c, next
     //     leave the active company unset, so the per-company reads FAIL CLOSED
     //     (empty, self-heals) rather than showing every company. Cross-company
     //     views still widen to the caller's own grants.
-    // NO readable grants (table also unreadable, or a 0-grant admin) leaves
+    // NO grants (a 0-grant account, or a database with no such table) leaves
     // everything unset -> legacy no-op: we cannot prove multi-company from here,
-    // so a genuine single-company install is preserved. This one narrow window
-    // self-heals the moment the master read succeeds.
+    // so a genuine single-company install is preserved. A grant read that FAILS
+    // here means the check cannot be made at all: refuse this one request.
     const uid = Number(
       (c.get("user") as { id?: number | string } | undefined)?.id,
     );
@@ -315,9 +317,11 @@ export const companyContext = createMiddleware<{ Bindings: Env }>(async (c, next
           // already falls back to bare numbering when it is absent — the same
           // reconstructed-context shape the headless scan job runs under.
         }
-      } catch {
-        // user_companies unreadable too (the DB is genuinely down) — leave
-        // everything unset (legacy no-op). Reads self-heal on the next request.
+      } catch (e) {
+        if (!NO_SUCH_TABLE.test(e instanceof Error ? e.message : String(e))) {
+          console.warn("[company] grants unreadable", e);
+          return c.json(CANNOT_CHECK, 503);
+        }
       }
     }
   }

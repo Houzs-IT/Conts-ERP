@@ -6,7 +6,7 @@ import { checkPhone } from '../../_lib/validate';
 import { forgetRules, isFieldKind, isSide, roleForKind, sideFits, userRolesReady } from '../../_lib/access';
 import { loadDepartment, otherManagers, parseExtraPositions } from '../../_lib/accessRules';
 import { followLogin } from '../../_lib/fieldAccess';
-import { endEngineAccess, renameEngineAccount, roleMayUseEngine } from '../../_lib/engineAccessEnd';
+import { endEngineAccess, pushEngineRights, renameEngineAccount, roleMayUseEngine } from '../../_lib/engineAccessEnd';
 
 interface Before {
   role: string; is_active: number; manager_id: string | null; full_name: string; email: string; phone: string | null;
@@ -174,6 +174,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   const email = isEmailChange ? b.email!.trim().toLowerCase() : before.email;
   if (isEmailChange) await renameEngineAccount(env, id, { email: before.email, newEmail: email, role: before.role });
   if (hadEngine && !hasEngine) await endEngineAccess(env, id, { email, role: before.role });
+  else if (hasEngine && (job || extraRoles)) await pushEngineRights(env, [id]);
   return json({ ok: true });
 };
 
