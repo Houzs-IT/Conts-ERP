@@ -149,7 +149,7 @@ export default function LoginPage({ forceChangePassword = false, resetToken = nu
     try {
       if (screen === 'forgot') { await requestReset(email); setSent(true); }
       else if (screen === 'change') { await changePassword(password); }
-      else if (screen === 'code') { await verifyCode(twoStep!.challenge, code); }
+      else if (screen === 'code') { await verifyCode(twoStep!.challenge, code, remember); }
       else {
         const res = screen === 'reset' ? await resetPassword(resetToken!, password)
           : screen === 'pin' ? await loginPin(`EMP-${empNo}`, password) : await login(email, password, remember);

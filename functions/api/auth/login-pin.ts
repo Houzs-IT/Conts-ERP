@@ -63,5 +63,5 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       200, { 'cache-control': 'no-store' });
   }
 
-  return completeSignIn(env, request, user, settings, 'pin');
+  return completeSignIn(env, request, user, settings, 'pin', true);
 };

@@ -1,5 +1,5 @@
 import { type Env, all, one, run, json, fail, audit, nowIso, transaction } from '../../_lib/db';
-import { requireSession, isFieldRole, cancelResetLinks } from '../../_lib/auth';
+import { requireSession, isFieldRole, cancelResetLinks, revokeSessions } from '../../_lib/auth';
 import { isRenovationWorkerPosition } from '../../_lib/fieldPin';
 import { checkPhone } from '../../_lib/validate';
 import { forgetRules, isFieldKind, isSide, roleForKind, sideFits, userRolesReady } from '../../_lib/access';
@@ -156,6 +156,8 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   });
   if (job || extraRoles) forgetRules();
   if (isEmailChange) await cancelResetLinks(env, id);
+  // Switched off: every sign-in and AI app connection ends for good, so switching back on revives none of them.
+  if (b.isActive === false && before.is_active) await revokeSessions(env, id);
   // Switched off, or moved to a role with no supply chain: their engine sessions end now (DC-02), after the commit
   // because it waits on the engine. The email and role as they were name the engine account.
   const hadEngine = !!before.is_active && roleMayUseEngine(before.role);

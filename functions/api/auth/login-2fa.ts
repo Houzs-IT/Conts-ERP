@@ -12,7 +12,7 @@ import { completeSignIn, takeTry, tryFailed, tryReleased, lockedMessage, type Si
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const busy = await addressRefusal(env, request);
   if (busy) return fail('TOO_MANY_ATTEMPTS', busy, 429);
-  const body = await request.json<{ challenge?: string; code?: string }>().catch(() => null);
+  const body = await request.json<{ challenge?: string; code?: string; remember?: boolean }>().catch(() => null);
   const userId = await readChallenge(env, body?.challenge);
   if (!userId || !(await twoFactorTables(env))) return fail('CHALLENGE_EXPIRED', 'This sign-in took too long. Enter your email and password again.', 401);
   const code = String(body?.code ?? '').trim();
@@ -36,7 +36,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     const step = secret ? await matchTotp(secret, digits, user.totp_last_step === null ? null : Number(user.totp_last_step)) : null;
     if (step !== null) {
       await run(env, 'UPDATE users SET totp_last_step = ? WHERE id = ?', step, user.id);
-      return completeSignIn(env, request, user, settings, 'totp');
+      return completeSignIn(env, request, user, settings, 'totp', body?.remember !== false);
     }
     if (!secret) {
       // The server key is missing or changed: no authenticator code can be checked, only backup codes.
@@ -45,7 +45,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       return fail('TOTP_UNAVAILABLE', 'Authenticator codes cannot be checked right now. Use one of your backup codes, or ask management to reset your two-step sign-in.', 503);
     }
   } else if (await useBackupCode(env, user.id, code)) {
-    return completeSignIn(env, request, user, settings, 'backup_code');
+    return completeSignIn(env, request, user, settings, 'backup_code', body?.remember !== false);
   }
 
   const locked = await tryFailed(env, settings, user.id, turn);

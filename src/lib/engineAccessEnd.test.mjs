@@ -103,6 +103,13 @@ test('switching an office account off on Users ends its engine access, after the
   assert.equal(claims.email, 'zztest.clerk@zztest.invalid');
 });
 
+test('switching an account off ends its sign-ins and AI app connections for good', async () => {
+  log = [];
+  await withEngine(async () => { assert.equal((await patch('u-office', { isActive: false })).status, 200); });
+  assert.ok(log.some(s => /^UPDATE users SET sessions_revoked_at/.test(s)));
+  assert.ok(log.some(s => /^UPDATE mcp_tokens SET revoked_at/.test(s)));
+});
+
 test('an edit that keeps the account on leaves the engine alone', async () => {
   const calls = await withEngine(async () => { assert.equal((await patch('u-office', { fullName: 'ZZTEST Renamed' })).status, 200); });
   assert.equal(calls.length, 0);

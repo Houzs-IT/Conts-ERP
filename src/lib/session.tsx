@@ -23,7 +23,7 @@ interface SessionCtx {
   loading: boolean;
   login: (email: string, password: string, remember: boolean) => Promise<SignedIn>;
   loginPin: (employeeId: string, pin: string) => Promise<SignedIn>;
-  verifyCode: (challenge: string, code: string) => Promise<SignedIn>;
+  verifyCode: (challenge: string, code: string, remember: boolean) => Promise<SignedIn>;
   logout: () => Promise<void>;
   requestReset: (email: string) => Promise<void>;
   changePassword: (password: string) => Promise<void>;
@@ -110,8 +110,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const loginPin = async (employeeId: string, pin: string) => finish(await api.post<SignInAnswer>('/auth/login-pin', { employeeId, pin }));
 
   /** The second step: a code from the authenticator app or a backup code. */
-  const verifyCode = async (challenge: string, code: string) =>
-    finish(await api.post<SignInAnswer>('/auth/login-2fa', { challenge, code }));
+  const verifyCode = async (challenge: string, code: string, remember: boolean) =>
+    finish(await api.post<SignInAnswer>('/auth/login-2fa', { challenge, code, remember }));
 
   const logout = async () => {
     // Asked here, not on the move below: clearing the user removes the form that would ask.

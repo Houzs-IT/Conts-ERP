@@ -158,3 +158,18 @@ test('the last allowed wrong try locks; a right one waiting for its code is give
   t = await S.takeTry(env, from('203.0.113.7'), RULES, me());
   assert.deepEqual([t.refusal, t.count], [null, 1]);
 });
+
+test('without "Keep me signed in" the cookie goes with the browser and ends after 12 hours at most', async () => {
+  const request = new Request('https://erp.zztest.invalid/api/x');
+  const who = { userId: 'u', email: 'zztest@zztest.invalid', role: 'management', fullName: 'ZZTEST' };
+  const short = await A.signSession('zztest-secret', { ...who, short: true }, 7 * 24, 30);
+  const read = await A.readSession('zztest-secret', short);
+  assert.equal(read.short, true);
+  assert.ok(JSON.parse(atob(short.split('.')[0])).exp <= read.iat + 12 * 36e5);
+  assert.doesNotMatch(A.cookie(request, short, 3600), /Max-Age/);
+  // Sliding the session forward keeps both rules.
+  const slid = await A.signSession('zztest-secret', read, 7 * 24, 30, read.iat - 11 * 36e5);
+  assert.ok(JSON.parse(atob(slid.split('.')[0])).exp <= read.iat + 36e5);
+  const kept = await A.signSession('zztest-secret', who, 7 * 24, 30);
+  assert.match(A.cookie(request, kept, 3600), /Max-Age=3600/);
+});
