@@ -2,6 +2,7 @@ import { type Env, all, json, fail, run, audit, nowIso, transaction } from '../.
 import { requireSession } from '../../../_lib/auth';
 import { isSetting, type Setting, forgetRules } from '../../../_lib/access';
 import { parsePersonChanges, personAccess, ruleKeyLabel, type PersonAccess } from '../../../_lib/accessRules';
+import { pushEngineRights } from '../../../_lib/engineAccessEnd';
 
 const refusal = (found: 'no-user' | 'no-department'): Response =>
   found === 'no-user'
@@ -75,6 +76,7 @@ export const onRequestPut: PagesFunction<Env> = async ({ request, env, params })
     }
   });
   forgetRules();
+  await pushEngineRights(env, [id]);
 
   const after = await personAccess(env, id, true);
   if (after.found !== 'ok') return refusal(after.found);

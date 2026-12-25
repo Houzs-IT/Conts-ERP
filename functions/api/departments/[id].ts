@@ -1,5 +1,5 @@
 import { type Env, all, one, run, json, fail, audit, nowIso, transaction } from '../../_lib/db';
-import { endEngineAccess, roleMayUseEngine } from '../../_lib/engineAccessEnd';
+import { endEngineAccess, pushEngineRights, roleMayUseEngine } from '../../_lib/engineAccessEnd';
 import { requireSession } from '../../_lib/auth';
 import { isFieldKind, isKind, isSide, roleForKind, forgetRules, userRolesReady } from '../../_lib/access';
 import { type Department, type Position, IN_DEPARTMENT, cleanName, isRecord, isSort, isUniqueViolation, loadDepartment, managersIn, otherManagers, parseDepartmentMove } from '../../_lib/accessRules';
@@ -70,6 +70,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   }
   if (kind !== undefined && kind !== cur.kind) forgetRules();
   await endEngineForLost(env, members, roleForKind(kind ?? cur.kind));
+  if ((kind !== undefined && kind !== cur.kind) || (side !== undefined && side !== cur.side)) await pushEngineRights(env);
   return json({ department: await loadDepartment(env, id) });
 };
 
@@ -144,6 +145,7 @@ export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params
   });
   forgetRules();
   if (moveTarget) await endEngineForLost(env, movers, roleForKind(moveTarget.kind));
+  await pushEngineRights(env);
   return json({ ok: true, moved: count });
 };
 

@@ -15,15 +15,26 @@ export const mayUseScmEngine = (session: Session) => !isFieldRole(session.role) 
 const b64url = (bytes: ArrayBuffer | Uint8Array) =>
   btoa(String.fromCharCode(...new Uint8Array(bytes as ArrayBuffer))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
+/** The engine areas' part of a person's levels: what every statement about their rights carries. */
+export const engineLevels = (levels: Record<string, string>): Record<string, string> =>
+  Object.fromEntries(ENGINE_AREAS.map(k => [k, levels[k]]));
+
+/** The mark an engine session keeps of the browser session it was opened from: a fingerprint, never the session id.
+ *  Signing out here ends the sessions carrying it (engineAccessEnd.ts endEngineSignIn). */
+export async function sessionRef(sid: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`engine-session:${sid}`));
+  return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
 /** A one-minute statement of who is signed in here, signed with the secret only the two servers hold.
- *  The engine checks it and opens a session for that person (engine/backend/src/conts/sso.ts). `extra` marks a
- *  statement made for something else (the Dream Crafter AI Connector's `purpose`, api/supply-chain/mcp-*.ts), which the
- *  engine never takes as a sign-on. */
+ *  The engine checks it and opens a session for that person (engine/backend/src/conts/sso.ts). `extra` adds the
+ *  browser's sessionRef, or marks a statement made for something else (the Dream Crafter AI Connector's `purpose`,
+ *  api/supply-chain/mcp-*.ts), which the engine never takes as a sign-on. */
 export async function scmEngineAssertion(env: Env, session: Session, extra: Record<string, unknown> | null = null): Promise<string> {
   const enc = new TextEncoder();
   // The role's level in each engine area travels with the sign-on, so the engine enforces the same chart.
   const levels = await levelsFor(env, session);
-  const access = Object.fromEntries(ENGINE_AREAS.map(k => [k, levels[k]]));
+  const access = engineLevels(levels);
   const body = b64url(enc.encode(JSON.stringify({ email: session.email, name: session.fullName, role: session.role, access, exp: Date.now() + 45_000, ...(extra ?? {}) })));
   const key = await crypto.subtle.importKey('raw', enc.encode(env.SCM_ENGINE_SSO_SECRET!), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   return `${body}.${b64url(await crypto.subtle.sign('HMAC', key, enc.encode(body)))}`;

@@ -28,6 +28,7 @@
 // next mutation, and the pass expires in 8h regardless.
 // ----------------------------------------------------------------------------
 import type { Env } from '../types';
+import { HASHED_TOKEN_PREFIX } from './token-hash';
 
 /** Pass TTL (8h, session-pass.ts) + 1h buffer. */
 const REVOKE_TTL_SECONDS = 9 * 60 * 60;
@@ -44,6 +45,14 @@ export async function sidFor(token: string): Promise<string> {
   let hex = '';
   for (let i = 0; i < 12; i++) hex += bytes[i].toString(16).padStart(2, '0');
   return hex;
+}
+
+/** The same id from the token's stored form (token-hash.ts: `h1:` + base64url of the same SHA-256); null for any other
+ *  value. For ending a session whose token only the browser holds. */
+export function sidFromStoredToken(stored: string): string | null {
+  if (!stored.startsWith(HASHED_TOKEN_PREFIX)) return null;
+  const digest = atob(stored.slice(HASHED_TOKEN_PREFIX.length).replace(/-/g, '+').replace(/_/g, '/'));
+  return [...digest.slice(0, 12)].map((ch) => ch.charCodeAt(0).toString(16).padStart(2, '0')).join('');
 }
 
 /** Void one session's passes from now (logout). */

@@ -6,7 +6,9 @@
 //   · POST /api/conts-sso/end (sent by Property OS when the person's access ends there) ends every session and AI
 //     connector token and switches the account off, and only a valid end-access statement does it;
 //   · the next sign-on from Property OS switches it back on; an account switched off in the engine itself stays off;
-//   · a sign-on session lives about a day (not 7), and a one-read session five minutes.
+//   · a sign-on session lives about a day (not 7), and a one-read session five minutes;
+//   · a change of rights in Property OS (POST /rights) reaches the account at once and signs nobody out; signing out
+//     there in one browser (POST /sign-out) ends that browser's sessions here and nothing else.
 import Database from "better-sqlite3";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -25,6 +27,7 @@ vi.mock("../src/services/email", async (importOriginal) => {
 import sso from "../src/conts/sso";
 import authRoutes from "../src/routes/auth";
 import { hashPassword } from "../src/services/auth";
+import { sidFor } from "../src/services/session-revocation";
 import { storedTokenKey } from "../src/services/token-hash";
 import { CONTS_AREAS } from "../src/conts/access";
 import { CONTS_ACCESS_ENDED, statusReasonPatch } from "../src/conts/sso-account";
@@ -37,7 +40,8 @@ CREATE TABLE roles (id integer primary key, name text unique, description text, 
 CREATE TABLE users (id integer primary key, email text unique not null, name text, password_hash text, role_id integer not null,
   status text not null default 'invited', status_reason text, invited_by integer, invited_at text, joined_at text, last_login_at text,
   department_id integer, position_id integer, manager_id integer, totp_enabled integer default 0, sso_source text);
-CREATE TABLE sessions (token text primary key, user_id integer not null, expires_at text not null, origin text, renew_seconds integer);
+CREATE TABLE sessions (token text primary key, user_id integer not null, expires_at text not null, origin text, renew_seconds integer, sso_ref text);
+CREATE TABLE app_settings (key text primary key, value text, updated_at text);
 CREATE TABLE password_resets (id integer primary key, user_id integer, token text, requested_by integer, expires_at text, consumed_at text, created_at text default (datetime('now')));
 CREATE TABLE invitations (id integer primary key, email text, role_id integer, token text, invited_by integer, expires_at text, accepted_at text, created_at text, department_id integer, position_id integer, manager_id integer);
 CREATE TABLE mcp_tokens (id text primary key, user_id integer not null, revoked_at text);
@@ -58,7 +62,14 @@ const DB = {
     return { ...exec([]), bind: (...v: unknown[]) => exec(v) };
   },
 };
+const kv = new Map<string, string>();
+const SESSION_CACHE = {
+  get: async (k: string) => kv.get(k) ?? null,
+  put: async (k: string, v: string) => void kv.set(k, v),
+  delete: async (k: string) => void kv.delete(k),
+};
 const env = { DB, CONTS_SSO_SECRET: SECRET, PUBLIC_APP_URL: "https://engine.zztest.invalid" } as never;
+const envWithBoard = { DB, SESSION_CACHE, CONTS_SSO_SECRET: SECRET } as never;
 const ctx = { waitUntil: (p: Promise<unknown>) => void p.catch(() => undefined), passThroughOnException: () => undefined } as never;
 
 const b64url = (bytes: ArrayBuffer | Uint8Array) =>
@@ -228,5 +239,86 @@ describe("an account follows the person", () => {
     expect((await rename(EMAIL, "zztest.other@zztest.invalid")).status).toBe(409);
     expect((await rename(EMAIL, "zztest.new@zztest.invalid")).status).toBe(200);
     expect(raw.prepare("SELECT email FROM users WHERE id = ?").get(id)).toEqual({ email: "zztest.new@zztest.invalid" });
+  });
+});
+
+describe("what changes in Property OS reaches a supply chain screen already open", () => {
+  const LOWER = { ...ACCESS, ...Object.fromEntries(CONTS_AREAS.map((k) => [k, "view"])) };
+  const NOTHING = Object.fromEntries(Object.keys(ACCESS).map((k) => [k, "none"]));
+  const signOnAs = async (email: string, ref?: string) =>
+    (await (await post(sso, "/", { assertion: await sign({ email, name: "ZZTEST", role: "management", access: ACCESS, exp: Date.now() + 45_000, ...(ref ? { session: ref } : {}) }) })).json()) as { token: string };
+  const rights = async (people: unknown[], claims: Record<string, unknown> = {}) =>
+    sso.fetch(new Request("https://engine.zztest.invalid/rights", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ statement: await sign({ aud: "rights", email: EMAIL, people, exp: Date.now() + 45_000, ...claims }) }) }), envWithBoard, ctx);
+  const roleOf = (email: string) => (raw.prepare("SELECT role_id FROM users WHERE email = ?").get(email) as { role_id: number }).role_id;
+  beforeEach(() => kv.clear());
+
+  it("lowered rights move the account to another role now, void its passes, and leave everyone signed in", async () => {
+    await signOnAs(EMAIL);
+    await signOnAs("zztest.other@zztest.invalid");
+    const res = await rights([
+      { email: "ZZTest.Clerk@zztest.invalid", role: "operations_staff", access: LOWER },
+      { email: "zztest.other@zztest.invalid", role: "management", access: ACCESS },
+    ]);
+    expect(await res.json()).toEqual({ ok: true, changed: 1 });
+    expect(roleOf(EMAIL)).not.toBe(1);
+    const permissions = JSON.parse((raw.prepare("SELECT permissions FROM roles WHERE id = ?").get(roleOf(EMAIL)) as { permissions: string }).permissions) as string[];
+    expect(permissions).not.toContain("*");
+    expect(roleOf("zztest.other@zztest.invalid")).toBe(1);
+    expect(count("SELECT COUNT(*) AS n FROM sessions")).toBe(2);
+    expect(kv.has(`sess:revoked-uid:${user().id}`)).toBe(true);
+    expect([...kv.keys()].filter((k) => k.startsWith("sess:revoked-uid:"))).toHaveLength(1);
+    // Nothing left to change the second time.
+    expect(await (await rights([{ email: EMAIL, role: "operations_staff", access: LOWER }])).json()).toEqual({ ok: true, changed: 0 });
+  });
+
+  it("rights that open nothing end the access", async () => {
+    await signOnAs(EMAIL);
+    expect(await (await rights([{ email: EMAIL, role: "operations_staff", access: NOTHING }])).json()).toEqual({ ok: true, changed: 1 });
+    expect(user()).toMatchObject({ status: "disabled", status_reason: CONTS_ACCESS_ENDED });
+    expect(count("SELECT COUNT(*) AS n FROM sessions")).toBe(0);
+  });
+
+  it("makes no account, and leaves one alone that is switched off or that Property OS does not own", async () => {
+    raw.prepare("INSERT INTO users (email, name, role_id, status, sso_source) VALUES ('zztest.off@zztest.invalid', 'ZZTEST', 1, 'disabled', 'conts')").run();
+    raw.prepare("INSERT INTO users (email, name, role_id, status) VALUES ('zztest.own@zztest.invalid', 'ZZTEST', 1, 'active')").run();
+    const people = ["zztest.off", "zztest.own", "zztest.new"].map((n) => ({ email: `${n}@zztest.invalid`, role: "operations_staff", access: LOWER }));
+    expect(await (await rights(people)).json()).toEqual({ ok: true, changed: 0 });
+    expect(roleOf("zztest.off@zztest.invalid")).toBe(1);
+    expect(roleOf("zztest.own@zztest.invalid")).toBe(1);
+    expect(count("SELECT COUNT(*) AS n FROM users")).toBe(2);
+  });
+
+  it("signing out in one browser ends the sessions it opened, and nothing else of the person", async () => {
+    const [here, there] = ["a".repeat(64), "b".repeat(64)];
+    const mine = await signOnAs(EMAIL, here);
+    const other = await signOnAs(EMAIL, there);
+    raw.prepare("INSERT INTO mcp_tokens (id, user_id) VALUES ('zztest-mcp', ?)").run(user().id);
+    const signOut = async (claims: Record<string, unknown>) =>
+      sso.fetch(new Request("https://engine.zztest.invalid/sign-out", { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ statement: await sign({ aud: "sign-out", email: EMAIL, exp: Date.now() + 45_000, ...claims }) }) }), envWithBoard, ctx);
+    expect(await (await signOut({ session: here })).json()).toEqual({ ok: true, ended: 1 });
+    expect(count("SELECT COUNT(*) AS n FROM sessions WHERE token = ?", await storedTokenKey(mine.token))).toBe(0);
+    expect(count("SELECT COUNT(*) AS n FROM sessions WHERE token = ?", await storedTokenKey(other.token))).toBe(1);
+    expect(kv.has(`sess:revoked-sid:${await sidFor(mine.token)}`)).toBe(true);
+    expect(kv.has(`sess:revoked-sid:${await sidFor(other.token)}`)).toBe(false);
+    expect(kv.has(`sess:revoked-uid:${user().id}`)).toBe(false);
+    expect(count("SELECT COUNT(*) AS n FROM mcp_tokens WHERE revoked_at IS NULL")).toBe(1);
+    expect(user().status).toBe("active");
+    // Somebody else's email never reaches these sessions.
+    expect(await (await signOut({ session: there, email: "zztest.other@zztest.invalid" })).json()).toEqual({ ok: true, ended: 0 });
+  });
+
+  it("each message is taken only with its own mark", async () => {
+    await signOnAs(EMAIL, "a".repeat(64));
+    const claims = { email: EMAIL, exp: Date.now() + 45_000, people: [{ email: EMAIL, role: "operations_staff", access: LOWER }], session: "a".repeat(64) };
+    for (const aud of ["end-access", "rename-account", undefined]) {
+      const statement = await sign({ ...claims, ...(aud ? { aud } : {}) });
+      expect((await post(sso, "/rights", { statement })).status).toBe(401);
+      expect((await post(sso, "/sign-out", { statement })).status).toBe(401);
+    }
+    expect((await post(sso, "/sign-out", { statement: await sign({ ...claims, aud: "sign-out", session: "not a mark" }) })).status).toBe(401);
+    expect(roleOf(EMAIL)).toBe(1);
+    expect(count("SELECT COUNT(*) AS n FROM sessions")).toBe(1);
   });
 });

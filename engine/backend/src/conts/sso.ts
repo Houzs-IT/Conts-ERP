@@ -8,12 +8,13 @@ import { Hono } from "hono";
 import type { Env } from "../types";
 import { createSession, mintSessionPass } from "../services/auth";
 import { ssoAudit } from "./sso-account";
+import { bustUserSessions } from "../services/sessionCache";
 import { revokeUser } from "../services/session-revocation";
 import { type ContsAccess, LEDGER_AREA, MAIL_AREA, parseContsAccess, isFullEverywhere, hasAnyAccess, contsPermissions, contsRoleName, saveContsRoleAccess } from "./access";
 import { ledgerPermissions } from "./ledger-access";
 import { provisionPersonalMailbox } from "../lib/mail-provision";
 import { createStepTimer, serverTimingHeader } from "../scm/lib/step-timer";
-import { CONTS_ACCESS_ENDED, CONTS_SSO_SOURCE, SSO_ONE_READ_TTL_SECONDS, SSO_SESSION_TTL_SECONDS, endContsAccess, renameContsAccount } from "./sso-account";
+import { CONTS_ACCESS_ENDED, CONTS_SSO_SOURCE, SSO_ONE_READ_TTL_SECONDS, SSO_SESSION_TTL_SECONDS, endContsAccess, endContsSessions, isContsSsoAccount, isSessionRef, markSession, renameContsAccount } from "./sso-account";
 
 /** Mail Center opens for View / Edit / Full on Mail, and for Full everywhere (the "*" role). */
 export const mayUseMailCenter = (access: ContsAccess) => (access[MAIL_AREA] ?? "none") !== "none" || isFullEverywhere(access);
@@ -21,7 +22,7 @@ export const mayUseMailCenter = (access: ContsAccess) => (access[MAIL_AREA] ?? "
 type ContsEnv = Env & { CONTS_SSO_SECRET?: string };
 /** A statement signed by Property OS. `purpose` marks one made for something other than sign-on (the Dream Crafter AI
  *  Connector's Allow screen and its hourly re-check, conts/mcp/): such a statement never signs anyone in. */
-export interface Assertion { email: string; name: string; role: string; exp: number; access?: unknown; purpose?: unknown; aud?: unknown; request?: unknown; allowed?: unknown; refusal?: unknown; new_email?: unknown; jti?: unknown }
+export interface Assertion { email: string; name: string; role: string; exp: number; access?: unknown; purpose?: unknown; aud?: unknown; request?: unknown; allowed?: unknown; refusal?: unknown; new_email?: unknown; jti?: unknown; session?: unknown; people?: unknown }
 
 const MAX_AGE_MS = 60_000;
 const b64url = (bytes: ArrayBuffer | Uint8Array) =>
@@ -134,6 +135,37 @@ export async function roleIdFor(
   return role.id;
 }
 
+/** The person's role here becomes `roleId`: their signed passes are void and the cached copy goes, so a screen already
+ *  open has the new rights at its next request. Their sessions stay. */
+async function moveToRole(env: Env, user: { id: number; role_id: number }, roleId: number, email: string, contsRole: string): Promise<void> {
+  await env.DB.prepare(`UPDATE users SET role_id = ? WHERE id = ?`).bind(roleId, user.id).run();
+  await bustUserSessions(env, user.id);
+  await ssoAudit(env, "user.role_change", "user", user.id, `Property OS moved ${email} to another role`, { before: { role_id: user.role_id }, after: { role_id: roleId }, conts_role: contsRole });
+}
+
+/** What Property OS says these people may open now. Only accounts it owns that are switched on; nobody is signed on or
+ *  made here. A person whose levels open nothing has their access ended. Returns how many changed. */
+export async function applyRights(env: Env, people: unknown): Promise<number> {
+  const roles = new Map<string, number | null>();
+  let changed = 0;
+  for (const p of Array.isArray(people) ? (people as { email?: unknown; role?: unknown; access?: unknown }[]) : []) {
+    const access = parseContsAccess(p?.access);
+    if (!access || typeof p.email !== "string" || typeof p.role !== "string") continue;
+    const email = p.email.toLowerCase().trim();
+    const user = await env.DB.prepare(`SELECT id, status, role_id, sso_source FROM users WHERE email = ?`).bind(email)
+      .first<{ id: number; status: string; role_id: number; sso_source: string | null }>();
+    if (!user || user.status !== "active" || !isContsSsoAccount(user)) continue;
+    const levels = `${p.role} ${await accessFingerprint(access)}`;
+    if (!roles.has(levels)) roles.set(levels, await roleIdFor(env, p.role, access));
+    const roleId = roles.get(levels) ?? null;
+    if (roleId === user.role_id) continue;
+    if (roleId) await moveToRole(env, user, roleId, email, p.role);
+    else await endContsAccess(env, email);
+    changed++;
+  }
+  return changed;
+}
+
 const app = new Hono<{ Bindings: ContsEnv }>();
 
 /** POST /api/conts-sso { assertion } -> { token, session_pass? }. Server to server only. */
@@ -155,12 +187,9 @@ export async function prepareAccount(env: Env, a: Assertion, access: ContsAccess
     user = await read();
     await ssoAudit(env, "user.create", "user", user?.id ?? null, `Property OS sign-on made the account ${email}`, { email, role_id: roleId, conts_role: a.role });
   } else {
-    if (user.role_id !== roleId) {
-      // The role follows Property OS: a promotion or demotion there applies here at the next sign-in.
-      await env.DB.prepare(`UPDATE users SET role_id = ? WHERE id = ?`).bind(roleId, user.id).run();
-      await revokeUser(env, user.id, Date.now());
-      await ssoAudit(env, "user.role_change", "user", user.id, `Property OS sign-on moved ${email} to another role`, { before: { role_id: user.role_id }, after: { role_id: roleId }, conts_role: a.role });
-    }
+    // The role follows Property OS: a promotion or demotion there applies here at the next sign-in, if /rights below
+    // has not brought it already.
+    if (user.role_id !== roleId) await moveToRole(env, user, roleId, email, a.role);
     if (user.status !== "active" && user.status_reason === CONTS_ACCESS_ENDED) {
       // Property OS ended the access earlier (POST /end) and now vouches for the person again: switch it back on.
       // An account switched off in the engine itself has another reason and stays off.
@@ -222,6 +251,7 @@ app.post("/", async (c) => {
   // About a day, not the 7 days of a password session: a person Property OS switched off loses it within a day even
   // if the end-of-access message below never arrived (DC-02).
   const token = await createSession(c.env, userId, undefined, once ? SSO_ONE_READ_TTL_SECONDS : SSO_SESSION_TTL_SECONDS);
+  if (isSessionRef(a.session)) await markSession(c.env, token, a.session);
   routeTimer.lap("session");
   const sessionPass = once ? null : await mintSessionPass(c.env, token, Date.now(), userId);
   routeTimer.lap("pass");
@@ -245,6 +275,32 @@ app.post("/end", async (c) => {
   if (!(await takeStatementOnce(c.env, a))) return c.json({ error: "The request could not be verified." }, 401);
   const found = await endContsAccess(c.env, a.email);
   return c.json({ ok: true, found });
+});
+
+/** POST /api/conts-sso/rights { statement } -> { ok, changed }. Server to server only. Property OS changed what some people
+ *  may open (their job, or the Permissions chart): each moves to the role for their levels now, instead of at their next
+ *  sign-on. Marked `aud: 'rights'`, with `people: [{ email, role, access }]`. */
+app.post("/rights", async (c) => {
+  const secret = c.env.CONTS_SSO_SECRET;
+  if (!secret || secret.length < 32) return c.json({ error: "Single sign-on is not set up." }, 503);
+  const body = await c.req.json<{ statement?: string }>().catch(() => null);
+  const a = body?.statement ? await verifyAssertion(secret, body.statement) : null;
+  if (!a || a.aud !== "rights" || !Array.isArray(a.people)) return c.json({ error: "The request could not be verified." }, 401);
+  if (!(await takeStatementOnce(c.env, a))) return c.json({ error: "The request could not be verified." }, 401);
+  return c.json({ ok: true, changed: await applyRights(c.env, a.people) });
+});
+
+/** POST /api/conts-sso/sign-out { statement } -> { ok, ended }. Server to server only. The person signed out of Property
+ *  OS in one browser: the sessions that browser opened here end with it. Their other devices, AI connector and account
+ *  stay. Marked `aud: 'sign-out'`, with the `session` the sign-on carried. */
+app.post("/sign-out", async (c) => {
+  const secret = c.env.CONTS_SSO_SECRET;
+  if (!secret || secret.length < 32) return c.json({ error: "Single sign-on is not set up." }, 503);
+  const body = await c.req.json<{ statement?: string }>().catch(() => null);
+  const a = body?.statement ? await verifyAssertion(secret, body.statement) : null;
+  if (!a || a.aud !== "sign-out" || !isSessionRef(a.session)) return c.json({ error: "The request could not be verified." }, 401);
+  if (!(await takeStatementOnce(c.env, a))) return c.json({ error: "The request could not be verified." }, 401);
+  return c.json({ ok: true, ended: await endContsSessions(c.env, a.email, a.session) });
 });
 
 /** POST /api/conts-sso/rename { statement } -> { ok, result }. Server to server only. Property OS changed this person's
