@@ -351,12 +351,14 @@ export const SERVER_ERROR_TEXT = "Dream Crafter ERP could not answer this just n
 /** A refused read as the AI app sees it. Security review 13: a server error's own text (stack, SQL, internals) is
  *  logged here and never sent; a 4xx route message (written for people) is passed on. */
 export function readFailure(status: number, body: unknown): { message: string; note: string } {
-  const msg = body && typeof body === "object" && typeof (body as { error?: unknown }).error === "string" ? (body as { error: string }).error : `HTTP ${status}`;
+  const b = body && typeof body === "object" ? (body as { error?: unknown; message?: unknown }) : {};
+  const msg = typeof b.error === "string" ? b.error : `HTTP ${status}`;
   if (status >= 500) {
     console.error("[mcp] read failed:", status, msg.slice(0, 500));
     return { message: SERVER_ERROR_TEXT, note: `HTTP ${status}` };
   }
-  return { message: `Dream Crafter ERP answered: ${msg}`, note: msg.slice(0, 120) };
+  const why = typeof b.message === "string" && b.message.trim() ? b.message.trim() : msg.replace(/_/g, " ");
+  return { message: `Dream Crafter ERP answered: ${why}`, note: msg.slice(0, 120) };
 }
 
 export const NO_PERMISSION = "Not available to your role: you do not have permission for this in Dream Crafter ERP.";

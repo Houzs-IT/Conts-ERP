@@ -2815,7 +2815,7 @@ deliveryOrdersMfg.get('/', async (c) => {
     let q = sb.from('delivery_orders').select(HEADER).order('do_date', { ascending: false }).limit(500);
     q = scopeToCompany(q, c); // DO is a per-company document — never leak the other company's DOs.
     if (scopeIds) q = q.in('salesperson_id', scopeIds);
-    const status = c.req.query('status'); if (status) q = q.eq('status', status);
+    const status = c.req.query('status'); if (status) q = q.eq('status', status.toUpperCase());
     const res = await q;
     data = res.data;
     error = res.error;
