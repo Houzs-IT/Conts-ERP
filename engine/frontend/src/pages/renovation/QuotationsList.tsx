@@ -220,7 +220,7 @@ function QuotationDrawer({ row, onClose }: { row: QuotationListRow | null; onClo
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center justify-end gap-2 border-t border-border bg-surface px-5 py-3">
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border bg-surface px-5 py-3">
             <Button variant="primary" icon={<Edit3 size={14} />} onClick={openFull}>{view.data?.editable ? 'Edit quotation' : 'View quotation'}</Button>
           </div>
         </>
@@ -316,7 +316,7 @@ export function QuotationsList() {
         onRowClick={setSelected}
         onRowDoubleClick={(r) => navigate(`/scm/renovation/quotations/${r.id}`)}
         expandable={{ render: (r) => <QuotationLinesExpansion id={r.id} /> }}
-        mobileCard={{ primary: 'docNo', cells: ['status', 'customer', 'unit', 'date', 'total'] }}
+        mobileCard={{ primary: 'docNo', sub: 'customer', state: 'status', cells: ['unit', 'date', 'total'] }}
         emptyLabel={q || status ? 'No quotations match.' : 'No quotations yet.'}
         search={{
           value: q,

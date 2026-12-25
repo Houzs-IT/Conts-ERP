@@ -143,7 +143,7 @@ export function SkuCompositionPage() {
         getRowKey={(r) => r.code}
         getRowClassName={(r) => (r.code === sku ? "bg-accent-soft/40" : undefined)}
         onRowClick={(r) => open(r.code)}
-        mobileCard={{ primary: "code", cells: ["name", "count"] }}
+        mobileCard={{ primary: "code", sub: "name", cells: ["count"] }}
         emptyLabel={q ? "Nothing matches." : view === "with" ? "None yet. Press New Composition to start." : "Every SKU has a composition."}
         search={{ value: q, onChange: setQ, placeholder: "Search SKU or raw material", scope: "server", totalRecords: shown.length, countPending: pending }}
       />
@@ -223,7 +223,7 @@ export function SkuCompositionPage() {
             </div>
 
             {sku && mine.length > 0 && (
-              <div className="flex shrink-0 items-center justify-end gap-2 border-t border-border bg-surface px-5 py-3">
+              <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border bg-surface px-5 py-3">
                 <Button variant="secondary" icon={<Trash2 size={14} />} onClick={() => void dropAll(sku)}>Delete composition</Button>
               </div>
             )}

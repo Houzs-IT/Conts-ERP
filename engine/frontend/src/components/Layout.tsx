@@ -13,6 +13,9 @@ import { RowActionsMenu, type MenuItem } from "./RowActionsMenu";
 import { useBranding } from "../hooks/useBranding";
 import { CompanyMark } from "./CompanyMark";
 import { usePageHeaderOffset } from "./usePageHeaderOffset";
+import { InfoToggle } from "./InfoToggle";
+import { useSmallViewport } from "../hooks/useSmallViewport";
+import { useFrameHead } from "../mobile/phoneFrame";
 
 interface Props {
   children: ReactNode;
@@ -234,6 +237,8 @@ export function PageHeader({
   const hasActions = !!actions || !!primaryAction || hasSecondary;
 
   const navigate = useNavigate();
+  const phone = useSmallViewport();
+  const [aboutOpen, setAboutOpen] = useState(false);
   // Opt-in back affordance (see the `back` prop doc) — detail-type pages only.
   const showBack = back === true || typeof back === "string";
   async function goBack() {
@@ -263,6 +268,19 @@ export function PageHeader({
      resolved `top` is read from the cascade, so this stays correct across the
      top-14/lg:top-12 switch without duplicating those numbers here. */
   const hostRef = usePageHeaderOffset();
+
+  /* Inside the phone frame its top bar holds the title and Back; on any phone the description waits behind "i". */
+  const framed = useFrameHead(title, showBack ? () => { void goBack(); } : null);
+  const about = phone && description ? <InfoToggle open={aboutOpen} onToggle={() => setAboutOpen((o) => !o)} /> : null;
+  const aboutText = description && (!phone || aboutOpen) ? (
+    <p className="mt-1 max-w-2xl text-[12px] leading-relaxed text-ink-secondary sm:mt-1.5 sm:text-sm">
+      {description}
+    </p>
+  ) : null;
+
+  if (framed && !hasActions && eyebrowMeta == null) {
+    return about ? <div className="mb-2"><div className="flex justify-end">{about}</div>{aboutText}</div> : null;
+  }
 
   return (
     <div
@@ -306,7 +324,7 @@ export function PageHeader({
           never squeeze the title to a per-character column — the rail wraps
           to its own row instead (container is md:flex-wrap). */}
       <div className="page-head-text min-w-0 md:flex-1 md:basis-72">
-        {showBack && (
+        {!framed && showBack && (
           <button
             type="button"
             onClick={() => { void goBack(); }}
@@ -317,7 +335,7 @@ export function PageHeader({
             <ArrowLeft size={14} strokeWidth={2.2} />
           </button>
         )}
-        {eyebrow && (
+        {!framed && eyebrow && (
           <div className="mb-1.5 flex items-center gap-2 sm:mb-2">
             <span className="h-px w-5 bg-accent sm:w-6" />
             <span className="font-mono text-[10.5px] font-semibold uppercase tracking-brand text-accent sm:text-[10px]">
@@ -335,20 +353,22 @@ export function PageHeader({
         )}
         {/* Two literal class strings, not an interpolated one — Tailwind only
             emits classes it can see whole in the source. */}
-        <h1
-          className={
-            titleSize === "sm"
-              ? "font-display text-[15px] font-extrabold leading-tight tracking-tight text-ink max-[359px]:text-[14px] sm:text-[16px] lg:text-[17px]"
-              : "font-display text-[19px] font-extrabold leading-tight tracking-tight text-ink max-[359px]:text-[17px] sm:text-[26px] lg:text-[28px]"
-          }
-        >
-          {title}
-        </h1>
-        {description && (
-          <p className="mt-1 max-w-2xl text-[12px] leading-relaxed text-ink-secondary sm:mt-1.5 sm:text-sm">
-            {description}
-          </p>
+        {!framed && (
+          <h1
+            className={
+              titleSize === "sm"
+                ? "font-display text-[15px] font-extrabold leading-tight tracking-tight text-ink max-[359px]:text-[14px] sm:text-[16px] lg:text-[17px]"
+                : "font-display text-[19px] font-extrabold leading-tight tracking-tight text-ink max-[359px]:text-[17px] sm:text-[26px] lg:text-[28px]"
+            }
+          >
+            {title}
+            {about}
+          </h1>
         )}
+        {framed && (eyebrowMeta != null || about) && (
+          <div className="flex items-center gap-1 text-[12px] text-ink-muted">{eyebrowMeta}{about}</div>
+        )}
+        {aboutText}
       </div>
       {hasActions && (
         <div className="flex max-w-full flex-wrap items-center gap-1.5 sm:gap-2 md:shrink-0">

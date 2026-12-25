@@ -112,6 +112,7 @@ export type DataGridCompatProps<T> = {
   onColFiltersChange?: (colFilters: Record<string, string[]>) => void;
   /** Export every row the server filter matches (DataTable `exportLines`). */
   exportLines?: DataTableLineExport<T, never>;
+  mobileCard?: DataTableProps<T>["mobileCard"];
 };
 
 /** A ReactNode cell as text: strings and numbers only, as DataGrid read it. */
@@ -218,6 +219,7 @@ export function DataGridCompat<T>({
   onSortChange,
   onColFiltersChange,
   exportLines,
+  mobileCard,
 }: DataGridCompatProps<T>) {
   const tableColumns = useMemo(() => columns.map((c) => gridColumnToTableColumn(c, serverSort)), [columns, serverSort]);
   const layoutSeeds = useMemo(
@@ -227,6 +229,7 @@ export function DataGridCompat<T>({
   return (
     <DataTable<T>
       tableId={storageKey}
+      mobileCard={mobileCard}
       legacyGridKey={storageKey}
       columns={tableColumns}
       rows={rows}

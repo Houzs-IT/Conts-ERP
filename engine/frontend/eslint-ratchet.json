@@ -40,7 +40,7 @@
       "@typescript-eslint/no-unnecessary-condition": 13
     },
     "src/components/DataTable.tsx": {
-      "@typescript-eslint/no-unnecessary-condition": 14
+      "@typescript-eslint/no-unnecessary-condition": 12
     },
     "src/components/DataTableLayoutSync.test.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 1

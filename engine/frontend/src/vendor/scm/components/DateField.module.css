@@ -27,8 +27,9 @@
 
 .textInput {
   flex: 1 1 auto;
-  min-width: 0;
-  width: 86px;
+  /* Ten characters of dd/mm/yyyy in whatever size the text is: a phone draws it at 16px, where 86px cut the year. */
+  min-width: 10ch;
+  width: 10.5ch;
   border: 0;
   outline: 0;
   padding: 0;

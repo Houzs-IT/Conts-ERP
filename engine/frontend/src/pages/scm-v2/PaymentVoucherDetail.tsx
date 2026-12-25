@@ -122,7 +122,7 @@ const newLine = (purpose: PurposeDraft = purposeOfNew([]), pays?: LinePays): Edi
 
 function InfoCell({ label, value }: { label: string; value: ReactNode }) {
   return (
-    <div>
+    <div className={value ? undefined : "max-md:!hidden"}>
       <div style={{ fontSize: 'var(--fs-11)', textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--fg-muted)', marginBottom: 2 }}>{label}</div>
       <div style={{ color: value ? 'var(--fg)' : 'var(--fg-muted)' }}>{value || '—'}</div>
     </div>

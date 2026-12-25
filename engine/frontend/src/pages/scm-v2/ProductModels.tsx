@@ -405,6 +405,7 @@ export const ProductModels = () => {
         rows={filtered}
         columns={gridColumns}
         storageKey={PM_GRID_KEY}
+        mobileCard={{ lead: 'sel', primary: 'name', sub: 'code', state: 'active', cells: ['category', 'sku_count', 'description'] }}
         exportName="Product Models"
         rowKey={(m) => m.id}
         searchPlaceholder="Search code, name, category…"
