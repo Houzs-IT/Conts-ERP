@@ -13,7 +13,8 @@ import { peopleWithAccess } from './access';
  * problems is told on the first report, since a person published it. Each card's last state is kept in settings
  * under health.alert.<key> (the Settings screen reads only its own keys), so an incident is announced once and
  * its end once, whichever browser or worker measured it. A problem with the booking channels stops business and
- * goes to management; anything else goes to whoever holds Full on System health by name (management when nobody does).
+ * goes to management; anything else goes to whoever holds Full on System health by name, the tick on the whole
+ * System category not counting (management when nobody does).
  */
 const PREFIX = 'health.alert.';
 const REPORTS_BEFORE_ALERT = 2;
@@ -46,7 +47,7 @@ const STOPS_BUSINESS = new Set(['channels', 'channex', 'bookings', 'queue', 'hos
 
 async function alertTarget(env: Env, key: string) {
   if (!STOPS_BUSINESS.has(key)) {
-    const named = (await peopleWithAccess(env, 'health', 'full')).filter(p => p.kind === 'staff').map(p => p.id);
+    const named = (await peopleWithAccess(env, 'health', 'full', true)).filter(p => p.kind === 'staff').map(p => p.id);
     if (named.length) return named;
   }
   return { roles: ['management'] };

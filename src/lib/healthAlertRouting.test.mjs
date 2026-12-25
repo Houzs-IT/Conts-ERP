@@ -42,3 +42,16 @@ test('a booking channel problem goes to management; anything else to whoever hol
   await db.exec(`update users set is_active = 0 where id = 'it'`);
   assert.deepEqual(await incident('jobs'), both('boss'));
 });
+
+test('a tick on the whole System category does not make somebody the one who hears; naming System health does', async () => {
+  await db.exec(`
+    insert into departments values ('fin', null, 'staff');
+    insert into users (id, role, department_id, position_id) values ('clerk', 'operations_staff', 'fin', null), ('keeper', 'operations_staff', 'fin', 'desk');
+    insert into access_rules values ('department', 'fin', 'group:System', 'full');
+  `);
+  assert.deepEqual(await incident('jobs'), both('boss'));
+  await db.exec(`insert into access_rules values ('position', 'desk', 'health', 'full')`);
+  assert.deepEqual(await incident('jobs'), both('keeper'));
+  await db.exec(`insert into access_rules values ('user', 'keeper', 'health', 'none')`);
+  assert.deepEqual(await incident('jobs'), both('boss'), 'switched off for this person');
+});

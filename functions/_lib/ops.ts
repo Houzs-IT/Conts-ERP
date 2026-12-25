@@ -75,7 +75,7 @@ export async function assignTask(env: Env, session: Session, taskId: string, ass
     actorId: session.userId, actorLabel: session.fullName, action: 'task.assign', entityTable: 'tasks', entityId: taskId,
     before: { assigneeId: task.assignee_id, state: task.state }, after: { assigneeId, state: 'assigned' },
   });
-  await cleaningNotice(env, taskId, 'assigned', session.userId);
+  if (task.assignee_id !== assigneeId) await cleaningNotice(env, taskId, 'assigned', session.userId);
   return json({ ok: true, assigneeName: assignee.full_name });
 }
 

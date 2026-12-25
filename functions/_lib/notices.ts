@@ -15,12 +15,14 @@ export const day = (d: string) => numericDay(d.slice(0, 10));
 export const when = (iso: string) => { const t = new Date(Date.parse(iso) + 8 * 3600e3).toISOString(); return `${day(t)} ${t.slice(11, 16)}`; };
 const stay = (a: string, b: string) => `${day(a)} – ${day(b)} ${b.slice(0, 4)}`;
 
-interface Booking { id: string; channel: string; check_in: string; check_out: string; guest: string | null; unit: string; unit_id: string }
+/** `changed_at` is the record's own time of its last change. In a dedupe key it names this change rather than the record, so
+ *  the same thing happening again later (moved back and moved again, dropped and given back) is told again. */
+interface Booking { id: string; channel: string; check_in: string; check_out: string; guest: string | null; unit: string; unit_id: string; changed_at: string }
 
 async function booking(env: Env, id: string): Promise<Booking | null> {
   try {
     return await one<Booking>(env, `
-      SELECT r.id, r.unit_id, r.channel, r.check_in, r.check_out, g.full_name AS guest, trim(coalesce(p.name, '') || ' ' || COALESCE(NULLIF(u.unit_code, ''), u.unit_number)) AS unit
+      SELECT r.id, r.unit_id, r.channel, r.check_in, r.check_out, r.updated_at::text AS changed_at, g.full_name AS guest, trim(coalesce(p.name, '') || ' ' || COALESCE(NULLIF(u.unit_code, ''), u.unit_number)) AS unit
       FROM reservations r JOIN units u ON u.id = r.unit_id LEFT JOIN properties p ON p.id = u.property_id LEFT JOIN guests g ON g.id = r.guest_id
       WHERE r.id = ?`, id);
   } catch { return null; }
@@ -91,12 +93,12 @@ export async function bookingNotice(env: Env, id: string, event: BookingEvent, b
   if (event === 'created') {
     await change({ ...base, kind: 'booking.created', title: `New reservation: ${b.unit}`, body: `${who}, ${stay(b.check_in, b.check_out)} (${via}).`, dedupeKey: `booking-created-${id}` });
   } else if (event === 'cancelled') {
-    await change({ ...base, kind: 'booking.cancelled', title: `Reservation cancelled: ${b.unit}`, body: `${who}, ${stay(b.check_in, b.check_out)} (${via}). The nights are open again.`, dedupeKey: `booking-cancelled-${id}-${b.check_in}` });
+    await change({ ...base, kind: 'booking.cancelled', title: `Reservation cancelled: ${b.unit}`, body: `${who}, ${stay(b.check_in, b.check_out)} (${via}). The nights are open again.`, dedupeKey: `booking-cancelled-${id}-${b.changed_at}` });
   } else if (event === 'no_show') {
-    await change({ ...base, kind: 'booking.no_show', title: `No-show: ${b.unit}`, body: `${who} did not arrive (${stay(b.check_in, b.check_out)}).`, dedupeKey: `booking-noshow-${id}` });
+    await change({ ...base, kind: 'booking.no_show', title: `No-show: ${b.unit}`, body: `${who} did not arrive (${stay(b.check_in, b.check_out)}).`, dedupeKey: `booking-noshow-${id}-${b.changed_at}` });
   } else if (event === 'dates') {
     const from = extra.from ? `${stay(extra.from.checkIn, extra.from.checkOut)} to ` : '';
-    await change({ ...base, kind: 'booking.dates_changed', title: `Reservation dates changed: ${b.unit}`, body: `${who} moved from ${from}${stay(b.check_in, b.check_out)}.`, dedupeKey: `booking-dates-${id}-${b.check_in}-${b.check_out}` });
+    await change({ ...base, kind: 'booking.dates_changed', title: `Reservation dates changed: ${b.unit}`, body: `${who} moved from ${from}${stay(b.check_in, b.check_out)}.`, dedupeKey: `booking-dates-${id}-${b.changed_at}` });
   } else if (event === 'checked_out') {
     let cleaners: string[] = [];
     let taskId: string | null = null;
@@ -111,17 +113,20 @@ export async function bookingNotice(env: Env, id: string, event: BookingEvent, b
     } catch { /* no clean found: ops are still told */ }
     const cleanLink = taskId ? `/operations/cleaning?task=${encodeURIComponent(taskId)}` : '/operations/cleaning';
     // Named after the clean, so a cleaner's tap on the phone opens it.
-    const notice = { kind: 'booking.checked_out', title: `Guest checked out: ${b.unit}`, body: `${who} has left. Cleaning can start${type}.`, link: cleanLink, entityTable: taskId ? 'tasks' : 'reservations', entityId: taskId ?? id, except: by, dedupeKey: `checked-out-${id}` };
+    const notice = { kind: 'booking.checked_out', title: `Guest checked out: ${b.unit}`, body: `${who} has left. Cleaning can start${type}.`, link: cleanLink, entityTable: taskId ? 'tasks' : 'reservations', entityId: taskId ?? id, except: by, dedupeKey: `checked-out-${id}-${b.changed_at}` };
     await notifyUsers(env, cleaners.length ? cleaners : 'ops', notice);
   }
 }
 
-interface Task { id: string; title: string; kind: string; unit: string; scheduled_for: string | null; due_at: string | null }
+/** To the minute: these saves do not check the state again as they write, so a double tap must stay one notice. */
+const minute = (changedAt: string) => changedAt.slice(0, 16);
+
+interface Task { id: string; title: string; kind: string; unit: string; scheduled_for: string | null; due_at: string | null; changed_at: string }
 
 async function task(env: Env, id: string): Promise<Task | null> {
   try {
     return await one<Task>(env, `
-      SELECT t.id, t.title, t.kind, t.scheduled_for, t.due_at, COALESCE(trim(coalesce(p.name, '') || ' ' || COALESCE(NULLIF(u.unit_code, ''), u.unit_number)), 'External job') AS unit
+      SELECT t.id, t.title, t.kind, t.scheduled_for, t.due_at, t.updated_at::text AS changed_at, COALESCE(trim(coalesce(p.name, '') || ' ' || COALESCE(NULLIF(u.unit_code, ''), u.unit_number)), 'External job') AS unit
       FROM tasks t LEFT JOIN units u ON u.id = t.unit_id LEFT JOIN properties p ON p.id = u.property_id WHERE t.id = ?`, id);
   } catch { return null; }
 }
@@ -144,22 +149,22 @@ export async function cleaningNotice(env: Env, id: string, event: 'assigned' | '
   const base = { link, entityTable: 'tasks', entityId: id, except: by };
   if (event === 'assigned') {
     const people = await taskPeople(env, id);
-    if (people.length) await notifyUsers(env, people, { ...base, kind: 'cleaning.assigned', title: `Cleaning job assigned to you: ${t.unit}`, body: `${t.title}${when}.`, dedupeKey: `clean-assigned-${id}-${people.join('-')}` });
+    if (people.length) await notifyUsers(env, people, { ...base, kind: 'cleaning.assigned', title: `Cleaning job assigned to you: ${t.unit}`, body: `${t.title}${when}.`, dedupeKey: `clean-assigned-${id}-${people.join('-')}-${minute(t.changed_at)}` });
   } else if (event === 'completed') {
-    if (await arrivalToday(env, id)) await notifyUsers(env, 'ops', { ...base, kind: 'cleaning.completed', title: `Cleaning job done: ${t.unit}`, body: `${t.title} is finished; the unit is ready.`, dedupeKey: `clean-done-${id}` });
+    if (await arrivalToday(env, id)) await notifyUsers(env, 'ops', { ...base, kind: 'cleaning.completed', title: `Cleaning job done: ${t.unit}`, body: `${t.title} is finished; the unit is ready.`, dedupeKey: `clean-done-${id}-${minute(t.changed_at)}` });
   } else {
     const people = await taskPeople(env, id);
     await notifyUsers(env, { roles: ['ops_managers'], userIds: people }, { ...base, kind: 'cleaning.overdue', title: `Cleaning job overdue: ${t.unit}`, body: `${t.title}${when} is not finished: the next guest's check-in time has passed, or, with no check-in, its day is over.`, dedupeKey: `clean-overdue-${id}`, except: null });
   }
 }
 
-interface Issue { id: string; title: string; unit: string; urgency: string | null; vendor_name: string | null; assignee_user_id: string | null; reported_by: string | null; quoted_amount: number | null; owner_user: string | null }
+interface Issue { id: string; title: string; unit: string; urgency: string | null; vendor_name: string | null; assignee_user_id: string | null; reported_by: string | null; quoted_amount: number | null; owner_user: string | null; changed_at: string }
 
 async function issue(env: Env, id: string): Promise<Issue | null> {
   try {
     const placeJoin = await jobPlaceJoin(env);
     return await one<Issue>(env, `
-      SELECT m.id, m.title, m.urgency, m.vendor_name, m.assignee_user_id, m.reported_by, m.quoted_amount, o.user_id AS owner_user,
+      SELECT m.id, m.title, m.urgency, m.vendor_name, m.assignee_user_id, m.reported_by, m.quoted_amount, m.updated_at::text AS changed_at, o.user_id AS owner_user,
              trim(coalesce(p.name, '') || ' ' || COALESCE(COALESCE(NULLIF(u.unit_code, ''), u.unit_number), '${BUILDING_JOB_LABEL}')) AS unit
       FROM maintenance_issues m ${placeJoin}
       LEFT JOIN owners o ON o.id = u.owner_id WHERE m.id = ?`, id);
@@ -194,20 +199,20 @@ export async function repairNotice(env: Env, id: string, event: RepairEvent, by:
     case 'assigned': {
       // A job held for the owner (or its parts) is not in the technician's app yet, so they are not told about it yet.
       const shown = await one(env, `SELECT 1 AS x FROM maintenance_issues m WHERE m.id = ? AND ${fieldVisibleSql(await hasJobType(env).catch(() => false))}`, id).catch(() => ({ x: 1 }));
-      await notifyUsers(env, shown ? tech : [], { ...base, kind: 'maintenance.assigned', title: `Maintenance job assigned: ${m.unit}`, body: `${m.title}${m.vendor_name ? ` – ${m.vendor_name}` : ''}.`, dedupeKey: `repair-assigned-${id}-${(m.vendor_name ?? '').toLowerCase()}` });
+      await notifyUsers(env, shown ? tech : [], { ...base, kind: 'maintenance.assigned', title: `Maintenance job assigned: ${m.unit}`, body: `${m.title}${m.vendor_name ? ` – ${m.vendor_name}` : ''}.`, dedupeKey: `repair-assigned-${id}-${(m.vendor_name ?? '').toLowerCase()}-${minute(m.changed_at)}` });
       break;
     }
     case 'dropped':
       await notifyUsers(env, { roles: ['ops_managers'] }, { ...base, kind: 'maintenance.assigned', title: `Maintenance job dropped: ${m.unit}`, body: `${m.title} – ${detail ?? 'a technician'} gave it back before starting. It is open to pick up again.`, dedupeKey: `repair-dropped-${id}-${Date.now()}` });
       break;
     case 'ended':
-      await notifyUsers(env, { roles: ['ops_managers'], userIds: [m.reported_by] }, { ...base, kind: 'maintenance.done', title: `Repair finished, ready to close: ${m.unit}`, body: `${m.title}${m.vendor_name ? ` – ${m.vendor_name}` : ''}.`, dedupeKey: `repair-ended-${id}` });
+      await notifyUsers(env, { roles: ['ops_managers'], userIds: [m.reported_by] }, { ...base, kind: 'maintenance.done', title: `Repair finished, ready to close: ${m.unit}`, body: `${m.title}${m.vendor_name ? ` – ${m.vendor_name}` : ''}.`, dedupeKey: `repair-ended-${id}-${minute(m.changed_at)}` });
       break;
     case 'window':
       await notifyUsers(env, visitPeople(), { ...base, kind: 'maintenance.window', title: `Maintenance visit scheduled: ${m.unit}`, body: `${m.title}${detail ? `. ${detail}` : ''}.` });
       break;
     case 'done':
-      await notifyUsers(env, [m.reported_by ?? ''], { ...base, kind: 'maintenance.done', title: `Maintenance job done: ${m.unit}`, body: m.title, dedupeKey: `repair-done-${id}` });
+      await notifyUsers(env, [m.reported_by ?? ''], { ...base, kind: 'maintenance.done', title: `Maintenance job done: ${m.unit}`, body: m.title, dedupeKey: `repair-done-${id}-${minute(m.changed_at)}` });
       break;
     case 'overdue':
       await notifyUsers(env, { roles: ['ops_managers'], userIds: tech }, { ...base, kind: 'maintenance.overdue', title: `Maintenance job overdue: ${m.unit}`, body: `${m.title} is still open.`, dedupeKey: `repair-overdue-${id}`, except: null });

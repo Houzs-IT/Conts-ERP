@@ -28,11 +28,11 @@ await db.exec(`
   create table units (id text primary key, property_id text, unit_code text, unit_number text, owner_id text);
   create table guests (id text primary key, full_name text);
   create table owners (id text primary key, user_id text);
-  create table reservations (id text primary key, unit_id text, guest_id text, channel text, state text, check_in text, check_out text);
-  create table tasks (id text primary key, reservation_id text, unit_id text, kind text, state text, title text, assignee_id text, cleaner_id text, scheduled_for text, due_at text, created_at text);
+  create table reservations (id text primary key, unit_id text, guest_id text, channel text, state text, check_in text, check_out text, updated_at text default '2026-01-01T00:00:00.000Z');
+  create table tasks (id text primary key, reservation_id text, unit_id text, kind text, state text, title text, assignee_id text, cleaner_id text, scheduled_for text, due_at text, created_at text, updated_at text default '2026-01-01T00:00:00.000Z');
   create table cleaners (id text primary key, user_id text);
   create table maintenance_issues (id text primary key, unit_id text, title text, urgency text, vendor_name text, assignee_user_id text, reported_by text,
-    quoted_amount int, reservation_id text, state text, owner_approval_required int default 0, charge_to text, owner_approved_at text);
+    quoted_amount int, reservation_id text, state text, owner_approval_required int default 0, charge_to text, owner_approved_at text, updated_at text default '2026-01-01T00:00:00.000Z');
   insert into properties values ('p', 'ZZTEST Tower');
   insert into units values ('u1', 'p', 'A1', '1', null);
 `);
@@ -129,6 +129,37 @@ test('pass key today: the technician of the visit, else the operations leads', a
   await job('k2', { vendor_name: null, assignee_user_id: null });
   assert.deepEqual(await who(() => N.repairNotice(env, 'k1', 'pass_key_today', null)), ['tech']);
   assert.deepEqual(await who(() => N.repairNotice(env, 'k2', 'pass_key_today', null)), ['lead']);
+});
+
+test('the same change is told once, the same thing happening again is told again', async () => {
+  await db.exec(`delete from reservations; delete from tasks; delete from maintenance_issues; delete from user_notifications`);
+  await stay('back', plus(40), plus(42));
+  await clean('cBack', 'back', 'cleaner', plus(42));
+  await job('jBack');
+  let minute = 0;
+  const save = table => db.query(`update ${table} set updated_at = $1`, [`2026-02-01T00:${String(++minute).padStart(2, '0')}:00.000Z`]);
+  const added = async send => {
+    const count = async () => Number((await db.query('select count(*) as n from user_notifications')).rows[0].n);
+    const before = await count();
+    await send();
+    return await count() - before;
+  };
+  const from = { checkIn: plus(41), checkOut: plus(43) };
+  for (const [table, send, people] of [
+    ['reservations', () => N.bookingNotice(env, 'back', 'dates', null, { from }), 1],
+    ['reservations', () => N.bookingNotice(env, 'back', 'cancelled', null), 1],
+    ['reservations', () => N.bookingNotice(env, 'back', 'no_show', null), 1],
+    ['reservations', () => N.bookingNotice(env, 'back', 'checked_out', null), 1],
+    ['tasks', () => N.cleaningNotice(env, 'cBack', 'assigned', null), 1],
+    ['maintenance_issues', () => N.repairNotice(env, 'jBack', 'assigned', null), 1],
+    ['maintenance_issues', () => N.repairNotice(env, 'jBack', 'ended', null), 2],
+    ['maintenance_issues', () => N.repairNotice(env, 'jBack', 'done', null), 1],
+  ]) {
+    for (let round = 0; round < 3; round++) {
+      await save(table);
+      assert.deepEqual([await added(send), await added(send)], [people, 0], String(send));
+    }
+  }
 });
 
 test('a phone push is never reported as sent: there is no push service', async () => {

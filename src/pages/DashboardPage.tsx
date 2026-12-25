@@ -15,7 +15,8 @@ import { DataTable, type Column } from '../components/DataTable';
 import { useApi } from '../lib/useApi';
 import { useCrew } from '../lib/useCrew';
 import { useSession } from '../lib/session';
-import { api, notifyFailure } from '../lib/api';
+import { api, ApiFailure, notifyFailure } from '../lib/api';
+import { deliveryToast, type Delivery } from '../lib/emailDelivery';
 import { rm, rmCompact, time, percent, monthLabel, MONTHS, plural, count, humanize, weekdayDate, buildingName, personName, todayMyt } from '../lib/format';
 import ChannelMark from '../components/ChannelMark';
 import type { BookingChannel } from '../lib/types';
@@ -403,8 +404,9 @@ export default function DashboardPage() {
 
   // Optimistic overlay: resolved exceptions vanish so each action visibly lands.
   const [handled, setHandled] = useState<Set<string>>(new Set());
-  const [assign, setAssign] = useState<{ ex: Exception; cleanerId: string } | null>(null);
+  const [assign, setAssign] = useState<{ ex: Exception; cleanerId: string; clash?: string } | null>(null);
   const [notify, setNotify] = useState<Exception | null>(null);
+  const [isSaving, setSaving] = useState(false);
 
   // The API lists occupancy first (every role gets it; money only with manage), so revenue is moved to the front here.
   const kpis = [...(kpi.data?.kpis ?? [])].sort((a, b) => Number(b.key === HERO_KPI) - Number(a.key === HERO_KPI));
@@ -440,31 +442,45 @@ export default function DashboardPage() {
     }
   }
 
-  function doAssign() {
-    if (!assign) return;
+  async function doAssign() {
+    if (!assign || isSaving) return;
     const cleaner = CREW.find(c => c.id === assign.cleanerId);
     if (!cleaner) return;
-    const ex = assign.ex;
-    resolve(ex.id);
-    toast({ tone: 'success', title: 'Cleaner assigned.', body: `${cleaner.name} sees it when they open the app.` });
-    setAssign(null);
-    if (ex.action.taskId) api.post(`/housekeeping/tasks/${ex.action.taskId}/assign`, { assigneeId: cleaner.id }).catch(notifyFailure);
+    const { ex } = assign;
+    setSaving(true);
+    try {
+      await api.post(`/housekeeping/tasks/${ex.action.taskId}/assign`, { assigneeId: cleaner.id, force: !!assignClash });
+      resolve(ex.id);
+      setAssign(null);
+      toast({ tone: 'success', title: 'Cleaner assigned.', body: `${cleaner.name} sees it when they open the app.` });
+    } catch (e) {
+      if (e instanceof ApiFailure && e.code === 'ASSIGNEE_BUSY') setAssign({ ...assign, clash: e.message });
+      else notifyFailure(e);
+    } finally { setSaving(false); }
   }
 
-  function doNotify() {
-    if (!notify || !notify.owner) return;
+  async function doNotify() {
+    if (!notify || !notify.owner || isSaving) return;
     const ex = notify;
     const owner = ex.owner!;
-    resolve(ex.id);
-    toast({ tone: 'success', title: 'Owner notified.', body: `${personName(owner.name)} was sent the blocked-unit notice.` });
-    setNotify(null);
-    api.post(`/owners/${owner.id}/notify`, {
-      unitLabel: ex.unitLabel, reason: ex.reason, datesBlocked: ex.datesBlocked,
-      revenueAtRisk: ex.revenueAtRisk, expectedReturn: ex.expectedReturn,
-    }).catch(notifyFailure);
+    setSaving(true);
+    try {
+      const res = await api.post<Delivery>(`/owners/${owner.id}/notify`, {
+        unitLabel: ex.unitLabel, reason: ex.reason, datesBlocked: ex.datesBlocked,
+        revenueAtRisk: ex.revenueAtRisk, expectedReturn: ex.expectedReturn,
+      });
+      resolve(ex.id);
+      setNotify(null);
+      toast(deliveryToast(res, { title: 'Owner notified.', body: `${personName(owner.name)} was sent the blocked-unit notice.` },
+        'blocked-unit', `Call ${personName(owner.name)} if it cannot wait.`));
+    } catch (e) { notifyFailure(e); }
+    finally { setSaving(false); }
   }
 
-  const assignBusy = assign ? (CREW.find(c => c.id === assign.cleanerId)?.busy ?? 0) : 0;
+  const assignPick = assign && CREW.find(c => c.id === assign.cleanerId);
+  // The day's count is a first warning; the server knows which jobs really overlap and says so in its own words.
+  const assignClash = assign?.clash
+    ?? (assignPick?.busy ? `${assignPick.name} already has ${plural(assignPick.busy, 'overlapping task')} today. Assign anyway?` : null);
 
   // --- Render ----------------------------------------------------------------
 
@@ -703,34 +719,32 @@ export default function DashboardPage() {
         <Modal
           title={`Assign a cleaner to ${assign.ex.unitLabel ?? 'this unit'}?`}
           sub="They see it when they open the app. The unit stays in its current state until they mark it ready with a photo."
-          onClose={() => setAssign(null)}
+          onClose={() => { if (!isSaving) setAssign(null); }}
           footer={<>
-            <Button variant="secondary" size="sm" onClick={() => setAssign(null)}>Cancel</Button>
-            <Button variant={assignBusy > 0 ? 'danger' : 'primary'} size="sm" onClick={doAssign}>
-              {assignBusy > 0 ? 'Assign anyway' : 'Assign cleaner'}
+            <Button variant="secondary" size="sm" disabled={isSaving} onClick={() => setAssign(null)}>Cancel</Button>
+            <Button variant={assignClash ? 'danger' : 'primary'} size="sm" loading={isSaving} onClick={doAssign}>
+              {assignClash ? 'Assign anyway' : 'Assign cleaner'}
             </Button>
           </>}
         >
           <Select label="Cleaner" showLabel size="md" value={assign.cleanerId}
-            onChange={v => setAssign(a => a && { ...a, cleanerId: v })}
+            onChange={v => setAssign(a => a && { ex: a.ex, cleanerId: v })}
             options={CREW.map(c => ({ value: c.id, label: c.name }))} />
           {assign.ex.nextGuestAt && (
             <div className="py-[9px] px-[11px] rounded-control bg-page border border-solid border-line text-meta">
               Next guest arrives {assign.ex.nextGuestAt}{assign.ex.slaLabel ? ` · ${assign.ex.slaLabel}` : ''}
             </div>
           )}
-          {assignBusy > 0 && (
-            <div role="status" className={cx('py-[9px] px-[11px] rounded-control text-meta', TONE.warning.bg, TONE.warning.text)}>
-              {CREW.find(c => c.id === assign.cleanerId)?.name} already has {plural(assignBusy, 'overlapping task')} today. Assign anyway?
-            </div>
+          {assignClash && (
+            <div role="status" className={cx('py-[9px] px-[11px] rounded-control text-meta', TONE.warning.bg, TONE.warning.text)}>{assignClash}</div>
           )}
         </Modal>
       )}
 
       {/* Notify owner — confirmation-only, so the shared Dialog fits. */}
       <ConfirmDialog
-        busy={false}
-        onClose={() => setNotify(null)}
+        busy={isSaving}
+        onClose={() => { if (!isSaving) setNotify(null); }}
         spec={!notify || !notify.owner ? null : {
           title: `Send a blocked-unit notice to ${personName(notify.owner.name)}?`,
           body: 'The owner receives the dates blocked, the reason, the earnings at risk and the expected return date. Nothing is charged and no work is approved by this notice.',

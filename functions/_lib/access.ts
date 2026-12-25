@@ -512,10 +512,12 @@ export const mayReviewRenoClaims = (s: { role?: string; levels?: Record<string, 
   s.role === 'management' || can(s, 'renoClaimReview', 'edit');
 
 /** Every active desk account whose level in an area reaches `min`, side closing included: the people a notice for
- *  that area goes to ("people whose department or position grants it"). Read in two queries however many people. */
-export async function peopleWithAccess(env: Env, areaKey: string, min: Level): Promise<{ id: string; kind: DepartmentKind }[]> {
-  const area = BY_KEY.get(areaKey);
-  if (!area) return [];
+ *  that area goes to ("people whose department or position grants it"). Read in two queries however many people.
+ *  `byName` leaves out those who reach it only through the tick on the area's whole category. */
+export async function peopleWithAccess(env: Env, areaKey: string, min: Level, byName = false): Promise<{ id: string; kind: DepartmentKind }[]> {
+  const found = BY_KEY.get(areaKey);
+  if (!found) return [];
+  const area = byName ? { ...found, ownGrant: true } : found;
   const withRoles = await userRolesReady(env);
   const [people, rows, extraRoles] = await Promise.all([
     all<{ id: string; role: string; department_side: string | null; department_id: string | null; position_id: string | null; kind: string | null }>(env,
