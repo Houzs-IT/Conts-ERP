@@ -3,6 +3,7 @@
 // chew connects MyInvois and switches it on. Finance keeps the seller's details and the codes, sees what is ready,
 // and follows a not-ready row to the customer account to fill in what is missing.
 import { useEffect, useMemo, useState } from "react";
+import { useListMemory } from "../hooks/useListMemory";
 import { Link } from "react-router-dom";
 import { Button } from "@2990s/design-system";
 import { PageHeader } from "../components/Layout";
@@ -51,7 +52,7 @@ export function EInvoice() {
   const save = useSaveEInvoiceSettings();
   const refresh = useRefreshOutbox();
   const canWrite = useAuth().can("scm.payment_voucher.post");
-  const [status, setStatus] = useState("");
+  const [status, setStatus] = useListMemory<string>("e-invoice", "status", "", (v): v is string => typeof v === "string" && (v === "" || v in STATUS_LABEL));
   const outbox = useOutbox(status);
   const [v, setV] = useState<EInvoiceSettings | null>(null);
   const [note, setNote] = useState<{ field?: string; text: string; ok?: boolean } | null>(null);

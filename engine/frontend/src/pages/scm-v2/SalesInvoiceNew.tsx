@@ -632,7 +632,7 @@ export const SalesInvoiceNew = () => {
               <input className={styles.fieldInput} value={venue} onChange={(e) => setVenue(e.target.value)} />
             </label>
             <label className={styles.field} style={{ gridColumn: 'span 4' }}>
-              <span className={styles.fieldLabel}>Note</span>
+              <span className={styles.fieldLabel}>Remarks</span>
               <input className={styles.fieldInput} value={note} onChange={(e) => setNote(e.target.value)}
                 placeholder="Internal notes — visible on the invoice detail page only" />
             </label>

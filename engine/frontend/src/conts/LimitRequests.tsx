@@ -1,6 +1,7 @@
 // Conts only (not part of Houzs's code): /scm/limit-requests — requests for extra project limit or budget (finance phase
 // 1.5; SOP 3.4). Anyone with the Ledger sees them; a holder of the approve key decides, never on their own request.
 import { useMemo, useState } from "react";
+import { oneOf, useListMemory } from "../hooks/useListMemory";
 import { PageHeader } from "../components/Layout";
 import { Button } from "../components/Button";
 import { DataTable, type Column } from "../components/DataTable";
@@ -14,7 +15,7 @@ const asked = (r: LimitRequest): string =>
   r.kind === "pct" ? `Limit to ${((r.pct_bp ?? 0) / 100).toFixed(1)}% of what was paid` : `${r.kind === "budget" ? "Budget" : "Limit"} + RM ${fmtSenPlain(r.amount_sen ?? 0)}`;
 
 export function LimitRequests() {
-  const [status, setStatus] = useState("PENDING");
+  const [status, setStatus] = useListMemory<string>("limit-requests", "status", "PENDING", oneOf("PENDING", "APPROVED", "REJECTED", ""));
   const q = useLimitRequests(status);
   const decide = useDecideLimit();
   const askConfirm = useConfirm();

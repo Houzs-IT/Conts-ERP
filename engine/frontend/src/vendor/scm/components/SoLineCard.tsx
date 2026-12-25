@@ -1232,11 +1232,11 @@ const SoLineCardInner = ({
           onBlur={() => { if (draft.qty <= 0) onChange({ qty: 1 }); }}
           onDecimalRefused={() => void notify({
             title: 'Whole numbers only',
-            body: `${draft.description || draft.itemCode || 'This item'} is sold per ${skuUomNow || draft.uom || 'UNIT'}, so its qty is a whole number. Only an item sold by length or area (FT, M, SQFT...) takes a qty like 2.5; to sell this one by the foot, change its unit to FT in Procurement > Products (open the item, Unit).`,
+            body: `${draft.description || draft.itemCode || 'This item'} is sold per ${skuUomNow || draft.uom || 'UNIT'}, so its qty is a whole number. Only an item sold by length or area (FT, M, SQFT...) takes a qty like 2.5; to sell this one by the foot, change its UOM to FT in Procurement > Products (open the item, UOM).`,
             tone: 'info',
           })}
         />
-        <span title="Unit" style={{ flex: 'none', fontSize: 11, fontWeight: 600, color: 'var(--c-ink)', opacity: 0.6 }}>{(draft.uom || skuUomNow || '').toUpperCase()}</span>
+        <span title="UOM" style={{ flex: 'none', fontSize: 11, fontWeight: 600, color: 'var(--c-ink)', opacity: 0.6 }}>{(draft.uom || skuUomNow || '').toUpperCase()}</span>
         </span>
 
         {/* 5. Unit Price — D4: locked to the SKU Master sell price below admin.

@@ -1513,7 +1513,7 @@ export function SalesInvoicesListV2() {
     },
     {
       key: "note",
-      label: "Note",
+      label: "Remarks",
       width: "200px",
       defaultHidden: true,
       disableSort: true,

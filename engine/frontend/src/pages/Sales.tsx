@@ -1547,7 +1547,7 @@ export function EntryPanel({
               {payments.length > 0 && (
                 <>
                   <tr className="text-[11px]">
-                    <td colSpan={2} className="px-2 py-1.5 text-right text-ink-secondary">Deposit Paid</td>
+                    <td colSpan={2} className="px-2 py-1.5 text-right text-ink-secondary">Paid to date</td>
                     <td className="px-2 py-1.5 text-right font-mono font-bold">{fmtMoney(paidTotal)}</td>
                     <td colSpan={4} />
                   </tr>

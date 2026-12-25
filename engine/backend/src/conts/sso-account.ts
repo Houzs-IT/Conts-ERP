@@ -11,7 +11,9 @@
 //     missed "end" message stops working within a day.
 import type { Env } from "../types";
 import { writeAudit } from "../services/audit";
-import { bustUserSessions } from "../services/sessionCache";
+import { bustCachedUser, bustUserSessions } from "../services/sessionCache";
+import { revokeSession, sidFromStoredToken } from "../services/session-revocation";
+import { storedTokenKey } from "../services/token-hash";
 import { revokeUserTokens } from "./mcp/store";
 
 /** users.sso_source for an account Property OS owns. */
@@ -85,6 +87,29 @@ export async function endContsAccess(env: Env, email: string): Promise<boolean> 
     .bind(user.id)
     .run();
   return true;
+}
+
+/** The Property OS browser a session was opened from: a hash of its session id there, never the id itself. */
+export const isSessionRef = (v: unknown): v is string => typeof v === "string" && /^[0-9a-f]{64}$/.test(v);
+
+/** Keeps which Property OS browser opened this session, so signing out there ends it here (endContsSessions). */
+export async function markSession(env: Env, token: string, ref: string): Promise<void> {
+  await env.DB.prepare(`UPDATE sessions SET sso_ref = ? WHERE token = ?`).bind(ref, await storedTokenKey(token)).run();
+}
+
+/** Signed out of Property OS in one browser: every session that browser opened here ends, with its signed pass and
+ *  cached copy. The person's other devices and their AI connector stay. Returns how many ended. */
+export async function endContsSessions(env: Env, email: string, ref: string): Promise<number> {
+  const rows = await env.DB.prepare(
+    `SELECT s.token FROM sessions s JOIN users u ON u.id = s.user_id WHERE u.email = ? AND s.sso_ref = ?`,
+  ).bind(email.toLowerCase().trim(), ref).all<{ token: string }>();
+  for (const { token } of rows.results) {
+    await env.DB.prepare(`DELETE FROM sessions WHERE token = ?`).bind(token).run();
+    const sid = sidFromStoredToken(token);
+    if (sid) await revokeSession(env, sid, Date.now());
+    await bustCachedUser(env, token);
+  }
+  return rows.results.length;
 }
 
 /** Property OS changed this person's sign-in email: the engine account is renamed, so it is not left behind with their

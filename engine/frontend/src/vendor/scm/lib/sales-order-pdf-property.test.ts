@@ -46,7 +46,7 @@ describe('sales order PDF: property rows', () => {
     const drawn = await printedTextByPage({ quotation: true, propertyRows });
     const firstPageTexts = drawn.filter((entry) => entry.page === 1).map((entry) => entry.text);
     expect(firstPageTexts).toEqual(expect.arrayContaining([
-      'Building', 'Sky Residence', 'Unit', 'A-12-3',
+      'Building', 'Sky Residence', 'Unit No.', 'A-12-3',
       'Layout', 'TYPE A BUILD IN (1+1 bed, 1 bath)',
     ]));
     expect(drawn.filter((entry) => /sq ft|Built-up|Property|Condominium/.test(entry.text))).toEqual([]);

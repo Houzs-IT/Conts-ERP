@@ -480,8 +480,8 @@ function DetailDrawer({
                 {/* Owner 2026-07-24 — Processing date (linked SO's
                     processing_date) must be visible in every quick view. */}
                 <MetaItem k="Processing" v={fmtDate(row.so_processing_date ?? null)} />
-                <MetaItem k="Delivery Date" v={fmtDate(row.customer_delivery_date)} />
-                <MetaItem k="Expected at" v={fmtDate(row.expected_delivery_at)} />
+                <MetaItem k="Customer delivery date" v={fmtDate(row.customer_delivery_date)} />
+                <MetaItem k="Delivery date" v={fmtDate(row.expected_delivery_at)} />
                 <MetaItem k="Driver" v={row.driver_name || "—"} />
                 <MetaItem k="Vehicle" v={row.vehicle || "—"} />
                 <MetaItem k="Location" v={shipFrom || "—"} />
@@ -1299,7 +1299,9 @@ export function MfgDeliveryOrdersListV2() {
     },
     {
       key: "debtor_name",
-      label: DO_LABELS.debtorName,
+      // On screen the owner's word (25 Dec 2026); the file keeps AutoCount's caption.
+      label: "Customer",
+      exportLabel: DO_LABELS.debtorName,
       getValue: (r) => r.debtor_name,
       // Server-filterable: seed the checklist with every customer (not just the
       // loaded page's), so a customer whose DOs are all on a later page is pickable.
@@ -1312,8 +1314,11 @@ export function MfgDeliveryOrdersListV2() {
     },
     {
       key: "delivery_date",
-      label: DO_LABELS.deliveryDate,
-      width: "128px",
+      /* The customer's date, named as on the DO page; "Delivery date" there and on the printed DO is
+         expected_delivery_at (the column below). The file keeps AutoCount's caption. */
+      label: "Customer delivery date",
+      exportLabel: DO_LABELS.deliveryDate,
+      width: "170px",
       exportFormat: "date",
       getValue: (r) => r.customer_delivery_date ?? "",
       lineValue: (_r, l) => l.delivery_date, // the file: the line's own date, else the order's
@@ -1399,7 +1404,7 @@ export function MfgDeliveryOrdersListV2() {
     },
     {
       key: "expected_delivery_at",
-      label: "Expected",
+      label: "Delivery date",
       width: "128px",
       defaultHidden: true,
       disableSort: true,
@@ -1461,7 +1466,8 @@ export function MfgDeliveryOrdersListV2() {
     },
     {
       key: "debtor_code",
-      label: DO_LABELS.debtorCode,
+      label: "Customer code",
+      exportLabel: DO_LABELS.debtorCode,
       width: "120px",
       defaultHidden: true,
       disableSort: true,
@@ -1540,7 +1546,7 @@ export function MfgDeliveryOrdersListV2() {
     },
     {
       key: "note",
-      label: "Note",
+      label: "Remarks",
       width: "200px",
       defaultHidden: true,
       disableSort: true,

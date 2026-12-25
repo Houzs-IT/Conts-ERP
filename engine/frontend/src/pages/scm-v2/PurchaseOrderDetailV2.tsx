@@ -955,8 +955,8 @@ function PurchaseOrderDetailV2ReadOnly() {
     },
     {
       key: "eta",
-      label: "ETA",
-      width: "96px",
+      label: "Delivery date",
+      width: "132px",
       align: "right",
       getValue: (l) => l.delivery_date ?? "",
       render: (l) => (
@@ -1224,7 +1224,7 @@ function PurchaseOrderDetailV2ReadOnly() {
                 {(purchaseOrder.expected_asap || purchaseOrder.expected_at) && (
                   <>
                     <Divider />
-                    <span>Expected {purchaseOrder.expected_asap ? "ASAP" : fmtDate(purchaseOrder.expected_at)}</span>
+                    <span>Delivery date {purchaseOrder.expected_asap ? "ASAP" : fmtDate(purchaseOrder.expected_at)}</span>
                   </>
                 )}
                 <Divider />
@@ -1413,7 +1413,7 @@ function PurchaseOrderDetailV2ReadOnly() {
               <div className="grid grid-cols-1 gap-x-5 gap-y-4 sm:grid-cols-4">
                 <Field label="PO date" value={fmtDate(purchaseOrder.po_date)} />
                 <Field
-                  label="Expected"
+                  label="Delivery date"
                   value={
                     purchaseOrder.expected_asap
                       ? "ASAP"
@@ -1452,7 +1452,7 @@ function PurchaseOrderDetailV2ReadOnly() {
               {purchaseOrder.notes && (
                 <div className="mt-4 rounded-lg border border-warning-text/25 bg-warning-bg px-4 py-3">
                   <div className="font-mono text-[9.5px] font-semibold uppercase tracking-brand text-warning-text">
-                    Note
+                    Remarks
                   </div>
                   <p className="mt-1.5 text-[13px] leading-relaxed text-warning-text">
                     {purchaseOrder.notes}
@@ -1524,7 +1524,7 @@ function PurchaseOrderDetailV2ReadOnly() {
               <AsideCard title="Key dates">
                 <KeyDateRow k="PO date" v={fmtDate(purchaseOrder.po_date)} />
                 <KeyDateRow
-                  k="Expected"
+                  k="Delivery date"
                   v={purchaseOrder.expected_asap ? "ASAP" : purchaseOrder.expected_at ? fmtDate(purchaseOrder.expected_at) : "Not set"}
                   muted={!purchaseOrder.expected_asap && !purchaseOrder.expected_at}
                 />
@@ -1714,7 +1714,7 @@ function PurchaseOrderDetailV2ReadOnly() {
           { label: "Supplier", value: supplierNameOf(purchaseOrder) },
           { label: "PO date", value: fmtDate(purchaseOrder.po_date) },
           {
-            label: "Expected",
+            label: "Delivery date",
             value: purchaseOrder.expected_asap ? "ASAP" : purchaseOrder.expected_at ? fmtDate(purchaseOrder.expected_at) : "Not set",
           },
           { label: "Items", value: `${items.length} line${items.length === 1 ? "" : "s"}` },

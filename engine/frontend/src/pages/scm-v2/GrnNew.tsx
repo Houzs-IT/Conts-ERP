@@ -915,7 +915,7 @@ export const GrnNew = () => {
               <input type="text" value={deliveryNoteRef} onChange={(e) => setDeliveryNoteRef(e.target.value)} placeholder="Supplier's DN # (optional)" className={styles.fieldInput} />
             </label>
             <label className={styles.field}>
-              <span className={styles.fieldLabel}>Notes</span>
+              <span className={styles.fieldLabel}>Remarks</span>
               <textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Receiving notes — visible on the GRN detail page" className={styles.fieldInput} rows={2} style={{ resize: 'vertical', minHeight: 60 }} />
             </label>
 

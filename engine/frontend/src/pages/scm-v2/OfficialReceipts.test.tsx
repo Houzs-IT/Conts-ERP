@@ -63,6 +63,7 @@ vi.mock('../../vendor/scm/components/NotifyDialog', () => ({ useNotify: () => no
 vi.mock('../../vendor/scm/lib/receipt-pdf', () => ({ generateReceiptPdf: pdfMock }));
 
 import { OfficialReceipts, monthWord, mytMonth } from './OfficialReceipts';
+import { LIST_MEMORY_KEY } from '../../hooks/useListMemory';
 
 const draw = () => {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -241,6 +242,25 @@ describe('the OR book', () => {
     await waitFor(() => expect(listPaths()).toContain('/accounting/receipts'));
     expect(screen.queryByLabelText('Receipts check')).toBeNull();
     expect(screen.getByText('This month')).toBeTruthy();
+  });
+
+  test('the list opens again on the month it was left on (owner, 25 Dec 2026)', async () => {
+    const first = draw();
+    await waitFor(() => expect(screen.getByText('HCDraftOR-2609-002')).toBeTruthy());
+    fireEvent.click(screen.getByText('Any month'));
+    await waitFor(() => expect(listPaths()).toContain('/accounting/receipts'));
+    first.unmount();
+    fetchMock.mockClear();
+    draw();
+    await waitFor(() => expect(listPaths()[0]).toBe('/accounting/receipts'));
+  });
+
+  test('the To do link opens on the drafts of any month, whatever the list showed last', async () => {
+    sessionStorage.setItem(LIST_MEMORY_KEY, JSON.stringify({ 'official-receipts.status': 'FORMAL', 'official-receipts.month': '2026-01' }));
+    fetchMock.mockClear();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<MemoryRouter initialEntries={['/scm/official-receipts?status=DRAFT']}><QueryClientProvider client={qc}><OfficialReceipts /></QueryClientProvider></MemoryRouter>);
+    await waitFor(() => expect(listPaths()).toContain('/accounting/receipts?status=DRAFT'));
   });
 
   test('monthWord', () => {

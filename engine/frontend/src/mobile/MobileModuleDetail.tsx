@@ -488,7 +488,7 @@ const DOC_MODULES: Record<string, DocMap> = {
     status: (h) => h.status, statusDoc: "po",
     meta: (h) => [
       ["PO Date", dmy(h.po_date)],
-      ["Expected", dmy(h.expected_at)],
+      ["Delivery date", dmy(h.expected_at)],
       ["Supplier", firstOf(nested(h.supplier)?.code)],
       ["Contact", firstOf(nested(h.supplier)?.contact_person, nested(h.supplier)?.phone)],
       ["Currency", firstOf(h.currency)],

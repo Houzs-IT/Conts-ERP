@@ -1410,7 +1410,7 @@ export function SalesInvoiceDetailV2() {
                 <DateField fullWidth value={hdrDueDate} onChange={(iso) => setHdrDueDate(iso)} />
               </label>
               <label className="flex flex-col gap-1 sm:col-span-3">
-                <span className="text-[12px] text-ink-muted">Notes</span>
+                <span className="text-[12px] text-ink-muted">Remarks</span>
                 <textarea
                   value={hdrNotes}
                   rows={2}

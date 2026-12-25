@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { LIST_MEMORY_KEY, isString, oneOf, useListMemory } from './useListMemory';
+import { LIST_MEMORY_KEY, isMonth, isMonthOrEmpty, isString, oneOf, useListMemory } from './useListMemory';
 
 describe('useListMemory', () => {
   beforeEach(() => sessionStorage.clear());
@@ -17,6 +17,14 @@ describe('useListMemory', () => {
     sessionStorage.setItem(LIST_MEMORY_KEY, JSON.stringify({ 'credit-notes.status': 'GONE' }));
     const { result } = renderHook(() => useListMemory('credit-notes', 'status', 'ALL', oneOf('ALL', 'DRAFT')));
     expect(result.current[0]).toBe('ALL');
+  });
+
+  it('a remembered month is a YYYY-MM month, or every month where the list allows it', () => {
+    expect(isMonth('2026-12')).toBe(true);
+    expect(isMonth('2026-13')).toBe(false);
+    expect(isMonth('')).toBe(false);
+    expect(isMonthOrEmpty('')).toBe(true);
+    expect(isMonthOrEmpty('Dec 2026')).toBe(false);
   });
 
   it('keeps each list apart', () => {

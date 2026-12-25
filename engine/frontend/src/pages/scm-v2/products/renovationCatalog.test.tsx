@@ -193,7 +193,7 @@ describe('RenovationNewSku', () => {
     fireEvent.change(screen.getByLabelText('Code'), { target: { value: 'EL-PT' } });
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Lighting point' } });
     fireEvent.change(screen.getByLabelText('Trade *'), { target: { value: 'ELECTRICAL' } });
-    expect((screen.getByLabelText('Unit') as HTMLSelectElement).value).toBe('POINT');
+    expect((screen.getByLabelText('UOM') as HTMLSelectElement).value).toBe('POINT');
     fireEvent.click(screen.getByText('Create SKU'));
     expect(h.create).toHaveBeenCalledTimes(1);
     expect(h.create.mock.calls[0][0]).toMatchObject({ code: 'EL-PT', name: 'Lighting point', category: 'WORKS', subCategory: 'ELECTRICAL', uom: 'POINT' });
@@ -360,7 +360,7 @@ describe('units from SKU Master > Units', () => {
     fireEvent.change(screen.getByLabelText('Code'), { target: { value: 'EL-2' } });
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Switch point' } });
     fireEvent.change(screen.getByLabelText('Trade *'), { target: { value: 'ELECTRICAL' } });
-    expect((screen.getByLabelText('Unit') as HTMLSelectElement).value).toBe('UNIT');
+    expect((screen.getByLabelText('UOM') as HTMLSelectElement).value).toBe('UNIT');
     fireEvent.click(screen.getByText('Create SKU'));
     expect(h.create.mock.calls[0][0]).toMatchObject({ subCategory: 'ELECTRICAL', uom: 'UNIT' });
 

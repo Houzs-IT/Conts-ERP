@@ -1516,7 +1516,7 @@ export const SalesOrderDetail = () => {
       .filter((line) => line.item_code !== CONTRACT_DISCOUNT_CODE && !line.cancelled)
       .reduce((sumSen, line) => sumSen + line.total_sen + line.discount_sen, 0);
     if (discountSen !== undefined && discountSen > contractWorkSen) {
-      setSaveError(`The discount cannot be more than the contract's work, ${fmtMoney(contractWorkSen, header.currency)}.`);
+      setSaveError(`The total discount cannot be more than the contract's work, ${fmtMoney(contractWorkSen, header.currency)}.`);
       return;
     }
     for (const l of discount.lineChanges) {
@@ -1570,7 +1570,7 @@ export const SalesOrderDetail = () => {
       notify({
         title: 'Saved',
         body: vo
-          ? `${vo.voNo} raised and applied: ${edits.length + adds.length} line change${edits.length + adds.length === 1 ? '' : 's'}.${discountSen !== undefined ? ` Discount set to ${fmtMoney(discountSen, header.currency)}.` : ''}${vo.flags ? ` ${vo.flags} PO line${vo.flags === 1 ? '' : 's'} flagged for purchasing to change.` : ''}`
+          ? `${vo.voNo} raised and applied: ${edits.length + adds.length} line change${edits.length + adds.length === 1 ? '' : 's'}.${discountSen !== undefined ? ` Total discount set to ${fmtMoney(discountSen, header.currency)}.` : ''}${vo.flags ? ` ${vo.flags} PO line${vo.flags === 1 ? '' : 's'} flagged for purchasing to change.` : ''}`
           : lines.length ? `${lines.length} line${lines.length === 1 ? '' : 's'} updated.${poFlags ? ` ${poFlags} PO line${poFlags === 1 ? '' : 's'} flagged for purchasing to tell the supplier.` : ''}` : contractRoomsMoved && !headerMoved && !handle.hasDirectHeaderChanges() ? 'Rooms saved.' : 'Order information saved.',
         tone: 'info',
       });
@@ -2481,7 +2481,8 @@ export const SalesOrderDetail = () => {
      their stock coverage laid over them, for the read-only table, the totals and the PDF. */
   const statusShown = displayStatusFor(header);
   const isContractDiscountLine = (line: (typeof lineRows)[number]) => line.item_code === CONTRACT_DISCOUNT_CODE;
-  const documentDiscountSen = -lineRows.filter(isContractDiscountLine).reduce((sumSen, line) => sumSen + line.total_sen, 0);
+  // `|| 0` keeps "no discount" a plain 0, not -0 (which prints as "RM -0.00").
+  const documentDiscountSen = -lineRows.filter(isContractDiscountLine).reduce((sumSen, line) => sumSen + line.total_sen, 0) || 0;
   const subtotalSen = lineRows.filter((line) => !isContractDiscountLine(line)).reduce((sumSen, line) => sumSen + line.total_sen + line.discount_sen, 0);
   const discountSen = (header.discount_sen ?? lineRows.reduce((sumSen, line) => sumSen + line.discount_sen, 0)) + documentDiscountSen;
   const totalSen = header.local_total_sen;
@@ -2656,7 +2657,7 @@ export const SalesOrderDetail = () => {
               <span>
                 <strong>Draft — not yet confirmed.</strong>{' '}
                 {printLayoutState.renoMode
-                  ? 'Confirm it and it becomes its project\'s contract. It needs its project, payment terms and price first.'
+                  ? 'Confirm it and it becomes its project\'s contract. It needs its project, payment schedule and price first.'
                   : 'Review and Confirm to make it a live order (it stays out of MRP / PO / DO until then).'}
               </span>
             </span>
@@ -2886,6 +2887,7 @@ export const SalesOrderDetail = () => {
                 header={header}
                 subtotalSen={subtotalSen}
                 discountSen={discountSen}
+                totalDiscountSen={documentDiscountSen}
                 totalSen={totalSen}
                 slipImageKey={slipImageKey}
                 renoMode={renoMode}
@@ -3038,7 +3040,7 @@ export const SalesOrderDetail = () => {
                   ? <SoInstalmentsEdit docNo={header.doc_no} view={instalmentsQ.data} totalSen={instalmentsQ.data.revisedContractSen}
                       brandId={termsBrandId} canCustomise={can('scm.renovation.terms')} onClose={() => setIsEditingInstalments(false)}
                       onError={(message) => { void notify({ title: 'Payment percentages did not save', body: message, tone: 'error' }); }} />
-                  : <div className="mb-2 flex justify-end"><Button variant="secondary" className="min-h-11 md:h-7 md:min-h-0" onClick={() => setIsEditingInstalments(true)}>Change payment term</Button></div>)}
+                  : <div className="mb-2 flex justify-end"><Button variant="secondary" className="min-h-11 md:h-7 md:min-h-0" onClick={() => setIsEditingInstalments(true)}>Change payment schedule</Button></div>)}
                 {!isEditingInstalments && <SoInstalments
                   rows={instalments.length > 0 ? instalments : instalmentsQ.data ? paymentSlots(printPaymentsQ.data ?? []) : []}
                   money={(sen) => fmtMoney(sen, header.currency)}

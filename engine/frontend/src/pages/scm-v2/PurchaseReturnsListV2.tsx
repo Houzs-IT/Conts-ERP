@@ -109,6 +109,8 @@ const fmtRm = (centi: number): string => fmtSen(centi);
 
 const supplierNameOf = (r: PrRow): string => r.supplier?.name || "—";
 const supplierCodeOf = (r: PrRow): string => r.supplier?.code || "—";
+/** The supplier columns' on-screen words (owner, 25 Dec 2026); the file keeps AutoCount's captions. */
+const SUPPLIER_WORDS = { code: "Supplier code", name: "Supplier" } as const;
 const sourceOf = (r: PrRow): string => r.grn?.grn_number || r.purchase_order?.po_number || "—";
 const refundOf = (r: PrRow): number => r.refund_sen ?? 0;
 
@@ -738,8 +740,9 @@ export function PurchaseReturnsListV2() {
       render: (r) => <span className={cn("font-docno text-[12.5px] font-semibold text-ink", cancelledDocNoClass(r.status))}>{r.return_number}</span>,
     },
     doc_date: { doc: (r) => r.return_date ?? null, width: "108px" },
-    creditor_code: { doc: (r) => r.supplier?.code || null, width: "120px", mono: true },
+    creditor_code: { label: SUPPLIER_WORDS.code, doc: (r) => r.supplier?.code || null, width: "120px", mono: true },
     creditor_name: {
+      label: SUPPLIER_WORDS.name,
       doc: (r) => r.supplier?.name || null,
       width: "220px",
       render: (r) => <div className="min-w-0 truncate text-[13px] font-semibold text-ink">{supplierNameOf(r)}</div>,

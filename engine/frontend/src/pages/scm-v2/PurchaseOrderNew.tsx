@@ -805,15 +805,15 @@ export const PurchaseOrderNew = () => {
       if (followed) {
         setDialog({
           title: 'Main supplier stays',
-          body: 'These raw materials follow their main supplier ' + followed + '. Only materials with no main supplier can be bought from another creditor; change the main supplier on the item first.',
+          body: 'These raw materials follow their main supplier ' + followed + '. Only materials with no main supplier can be bought from another supplier; change the main supplier on the item first.',
         });
         return;
       }
-      const name = (suppliers.data ?? []).find((s) => s.id === nextSupplierId)?.name ?? 'this creditor';
+      const name = (suppliers.data ?? []).find((s) => s.id === nextSupplierId)?.name ?? 'this supplier';
       const proceed = await serviceConfirm({
-        title: 'Change creditor?',
+        title: 'Change supplier?',
         body: `The ${filled.length} raw material line${filled.length === 1 ? '' : 's'} move to ${name}. Each material is bound to ${name} and its price starts over from that supplier.`,
-        confirmLabel: 'Change creditor',
+        confirmLabel: 'Change supplier',
       });
       if (!proceed) return;
       try {
@@ -832,7 +832,7 @@ export const PurchaseOrderNew = () => {
       try {
         next = await fetchSupplierDetail(nextSupplierId);
       } catch (e) {
-        void notify({ title: 'Could not load the creditor’s items', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+        void notify({ title: 'Could not load the supplier’s items', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
         return;
       }
       const { supplier: nextSupplier, bindings: nextBindings } = next;
@@ -840,9 +840,9 @@ export const PurchaseOrderNew = () => {
         lines, nextBindings, pickableBindings(nextBindings, allSkus.data ?? []), nextSupplier.code,
       );
       const proceed = await serviceConfirm({
-        title: 'Change creditor?',
+        title: 'Change supplier?',
         body: <CreditorRematchSummary creditorName={nextSupplier.name} kept={kept} removed={removed} />,
-        confirmLabel: removed.length > 0 ? `Change and remove ${removed.length}` : 'Change creditor',
+        confirmLabel: removed.length > 0 ? `Change and remove ${removed.length}` : 'Change supplier',
         danger: removed.length > 0,
       });
       if (!proceed) return;
@@ -853,8 +853,8 @@ export const PurchaseOrderNew = () => {
     }
     if (lines.length > 0) {
       const proceed = await serviceConfirm({
-        title: nextSupplierId ? 'Change creditor?' : 'Remove creditor?',
-        body: `The ${lines.length} item line${lines.length === 1 ? '' : 's'} below will be removed, because their supplier SKU and price belong to the current creditor.`,
+        title: nextSupplierId ? 'Change supplier?' : 'Remove supplier?',
+        body: `The ${lines.length} item line${lines.length === 1 ? '' : 's'} below will be removed, because their supplier SKU and price belong to the current supplier.`,
         confirmLabel: 'Remove lines',
         danger: true,
       });
@@ -1072,7 +1072,7 @@ export const PurchaseOrderNew = () => {
   // keeps the original "Create Purchase Order" -> SUBMITTED behaviour.
   const onSave = (asDraft = false) => {
     if (!supplierId) {
-      notify({ title: 'Pick a Creditor (supplier) first.', tone: 'error' });
+      notify({ title: 'Pick a supplier first.', tone: 'error' });
       return;
     }
     // Owner 2026-08-20 ("越松越好"): Expected Delivery must NOT block opening a PO.
@@ -1295,9 +1295,9 @@ export const PurchaseOrderNew = () => {
 
       {newShop && !supplierId && (
         <div style={{ padding: 'var(--space-3) var(--space-4)', background: 'var(--c-cream)', border: '1px solid var(--line)', borderRadius: 'var(--radius-md)', fontSize: 'var(--fs-13)', color: 'var(--fg)', display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap' }}>
-          <span style={{ flex: 1, minWidth: 240 }}>The receipt's shop <strong>{newShop.name}</strong> is not in the creditor list. Pick it above if it is there under another name, or add it.</span>
+          <span style={{ flex: 1, minWidth: 240 }}>The receipt's shop <strong>{newShop.name}</strong> is not in the supplier list. Pick it above if it is there under another name, or add it.</span>
           <Button variant="secondary" disabled={createSupplier.isPending} onClick={addShopAsCreditor}>
-            {createSupplier.isPending ? 'Adding…' : `Add ${newShop.name} as a new creditor`}
+            {createSupplier.isPending ? 'Adding…' : `Add ${newShop.name} as a new supplier`}
           </Button>
         </div>
       )}
@@ -1318,7 +1318,7 @@ export const PurchaseOrderNew = () => {
               fontSize: 'var(--fs-13)',
               color: 'var(--fg)',
             }}>
-              <strong style={{ fontFamily: 'var(--font-mono)' }}>{pendingItemPick.code}</strong> isn't bound to any supplier yet. Pick any Creditor above for a one-off purchase, or add a binding from the supplier detail page first.
+              <strong style={{ fontFamily: 'var(--font-mono)' }}>{pendingItemPick.code}</strong> isn't bound to any supplier yet. Pick any supplier above for a one-off purchase, or add a binding from the supplier detail page first.
             </div>
           );
         }
@@ -1386,7 +1386,7 @@ export const PurchaseOrderNew = () => {
                 <Plus {...ICON} /> {allSkus.isLoading ? 'Loading items…' : isSupplierScoped ? 'Add items from supplier' : 'Add items'}
               </Button>
             )}
-            <Button variant="secondary" size="md" onClick={() => setIsPackagePickerOpen(true)} disabled={!canAddPackage} title={canAddPackage ? undefined : 'Choose the creditor first'} style={{ minHeight: 44 }}>
+            <Button variant="secondary" size="md" onClick={() => setIsPackagePickerOpen(true)} disabled={!canAddPackage} title={canAddPackage ? undefined : 'Choose the supplier first'} style={{ minHeight: 44 }}>
               <Package {...ICON} /> From package
             </Button>
             <PackagePickerDialog open={isPackagePickerOpen} onClose={() => setIsPackagePickerOpen(false)} onPick={(hit) => { void addPackageLines(hit); }} />
@@ -1862,7 +1862,7 @@ export const PurchaseOrderNew = () => {
           currentCode={lines[replacingLineIndex]?.itemCode}
           subtitle={isSupplierScoped
             ? `${supplier?.code ?? ''} · ${supplier?.name ?? ''} · ${pickable.length} items offered`
-            : `All ${itemPickerRows.length} SKUs · pick a creditor first to see only theirs with prices`}
+            : `All ${itemPickerRows.length} SKUs · pick a supplier first to see only theirs with prices`}
           rows={itemPickerRows}
           onPick={(row) => (itemPicker.mode === 'replace' ? replacePickedItem(itemPicker.rid, row) : addPickedItem(row))}
           onClose={() => setItemPicker(null)}

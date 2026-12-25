@@ -8,7 +8,8 @@
 // screen is the queue that tells them what to scan. Backed by GET
 // /api/scm/loading-list, whose payload carries no money by construction
 // (backend routes/loading-list.ts).
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
+import { isString, oneOf, useListMemory } from '../../hooks/useListMemory';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { Loader2, PackageSearch, Search, Truck, MapPin, CalendarDays, QrCode } from 'lucide-react';
@@ -58,8 +59,8 @@ const useLoadingList = (status: StatusFilter) =>
   });
 
 export const LoadingList = () => {
-  const [status, setStatus] = useState<StatusFilter>('to_load');
-  const [search, setSearch] = useState('');
+  const [status, setStatus] = useListMemory<StatusFilter>('loading-list', 'status', 'to_load', oneOf('to_load', 'loaded', 'all'));
+  const [search, setSearch] = useListMemory('loading-list', 'search', '', isString);
   const listQ = useLoadingList(status);
 
   const rows = useMemo(() => {

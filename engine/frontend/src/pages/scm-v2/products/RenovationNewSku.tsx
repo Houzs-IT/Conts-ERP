@@ -96,7 +96,7 @@ export function RenovationNewSku({
               }}
             />
             <label className={styles.field}>
-              <span className={styles.fieldLabel}>Unit</span>
+              <span className={styles.fieldLabel}>UOM</span>
               <UomSelect value={unit} keep={null} onChange={(v) => { setUom(v); setUomTouched(true); }} />
             </label>
             <label className={styles.field}>

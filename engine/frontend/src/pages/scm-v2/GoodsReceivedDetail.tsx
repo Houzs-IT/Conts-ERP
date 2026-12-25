@@ -1338,7 +1338,7 @@ const SupplierCard = ({
                 return wh ? wh.code : null;
               })()} />
             <div style={{ gridColumn: 'span 2' }}>
-              <InfoCell label="Notes" value={grn.notes || null} />
+              <InfoCell label="Remarks" value={grn.notes || null} />
             </div>
           </div>
         ) : (
@@ -1408,7 +1408,7 @@ const SupplierCard = ({
             </span>
           </label>
           <label className={styles.field} style={{ gridColumn: 'span 2' }}>
-            <span className={styles.fieldLabel}>Notes</span>
+            <span className={styles.fieldLabel}>Remarks</span>
             <input className={styles.fieldInput} value={draft.notes} disabled={locked}
               onChange={(e) => onField('notes', e.target.value)} />
           </label>
