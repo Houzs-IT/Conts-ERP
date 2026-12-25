@@ -316,7 +316,7 @@
       "@typescript-eslint/no-unnecessary-condition": 1
     },
     "src/mobile/MobileModuleList.tsx": {
-      "@typescript-eslint/no-explicit-any": 36,
+      "@typescript-eslint/no-explicit-any": 35,
       "@typescript-eslint/no-unnecessary-condition": 9
     },
     "src/mobile/MobileNewSO.tsx": {

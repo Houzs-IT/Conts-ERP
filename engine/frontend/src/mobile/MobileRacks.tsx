@@ -34,6 +34,7 @@
  * entry, so the phone and the desktop are gated by one declaration, not two.
  * ------------------------------------------------------------------------- */
 
+import { FullPageButton } from "./FullPageButton";
 import { useMemo, useState } from "react";
 import { fmtDate, fmtQty } from "@2990s/shared";
 import {
@@ -199,7 +200,7 @@ export function MobileRacks({ onBack }: { onBack: () => void }) {
       <header className="hdr">
         <div className="hdr-row">
           <button className="back" onClick={onBack}><span className="chev">‹</span> Back</button>
-          <span className="eyebrow">Warehouse · Find a rack</span>
+          <span style={{ display: "flex", alignItems: "center", gap: 8 }}><span className="eyebrow">Warehouse · Find a rack</span><FullPageButton /></span>
         </div>
         <div className="hdr-row" style={{ marginTop: 2 }}>
           <div className="scr-title">Racks</div>

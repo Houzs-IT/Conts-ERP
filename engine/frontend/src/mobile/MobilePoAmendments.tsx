@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { FullPageButton } from "./FullPageButton";
 import { usePoAmendments } from "../vendor/scm/lib/po-amendment-queries";
 import { useAmendments } from "../vendor/scm/lib/so-amendment-queries";
 import {
@@ -103,7 +104,7 @@ export function MobilePoAmendments({
           <button className="back" onClick={onBack}>
             <span className="chev">‹</span> Menu
           </button>
-          <span className="eyebrow">PO Revision Inbox</span>
+          <span style={{ display: "flex", alignItems: "center", gap: 8 }}><span className="eyebrow">PO Revision Inbox</span><FullPageButton /></span>
         </div>
         <div className="hdr-row" style={{ marginTop: 2 }}>
           <div className="scr-title">PO Amendments</div>

@@ -1,4 +1,5 @@
 import { rmFromText } from "../lib/money";
+import { FullPageButton } from "./FullPageButton";
 import { useMemo, useState, type ReactElement } from "react";
 import { siCreditNotesSen, siDepositAppliedSen, siOutstandingSen } from "../vendor/scm/lib/si-outstanding";
 import { offersRecordPayment, piPaymentHint } from "./doc-payment";
@@ -308,6 +309,7 @@ function DetailHeader({ eyebrow, title, subtitle, status, statusDoc, onBack, onE
         </span>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <StatusPill status={status} statusDoc={statusDoc} />
+          <FullPageButton />
           {onMap && (
             <button className="tinybtn" onClick={onMap} style={{ background: "#f4f6f3", border: "1px solid var(--line2)", color: "var(--ink)" }}>
               Map

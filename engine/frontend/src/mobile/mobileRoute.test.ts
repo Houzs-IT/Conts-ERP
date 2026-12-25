@@ -52,22 +52,22 @@ describe("resolveMobileRoute", () => {
   });
 
   it("says so plainly when there is no mobile screen at all", () => {
-    // Two desktop-only URLs from the incident report. Neither has a mobile
+    // Two computer-only URLs from the incident report. Neither has a mobile
     // screen; both used to render the Sales Orders list. (/scm/stock-transfers
     // was the third such example here until it was given a mobile menu row —
     // it is a real destination now, so asserting the opposite would make this
     // test itself the lie it was written to catch.)
     expect(resolveMobileRoute("/scm/lorry-capacity", ALL, ALL))
-      .toEqual({ t: "desktop-only", path: "/scm/lorry-capacity" });
+      .toEqual({ t: "staff-page", to: "/scm/lorry-capacity" });
     expect(resolveMobileRoute("/scm/hr/settings", ALL, ALL))
-      .toEqual({ t: "desktop-only", path: "/scm/hr/settings" });
+      .toEqual({ t: "staff-page", to: "/scm/hr/settings" });
     // A path that exists nowhere must also NOT fall through to a document list
     // or claim that a desktop page exists.
     expect(resolveMobileRoute("/nonsense", ALL, ALL))
       .toEqual({ t: "not-found", path: "/nonsense" });
     // Dynamic desktop routes are recognised from the executable manifest.
     expect(resolveMobileRoute("/scm/purchase-orders/PO-2607-001", ALL, ALL))
-      .toEqual({ t: "desktop-only", path: "/scm/purchase-orders/PO-2607-001" });
+      .toEqual({ t: "staff-page", to: "/scm/purchase-orders/PO-2607-001" });
   });
 
   it("locks a real destination the user's position may not open", () => {
@@ -83,15 +83,15 @@ describe("resolveMobileRoute", () => {
       .toEqual({ t: "so-detail", docNo: "SO-2607-001" });
     // Reserved segments are creation flows / their own destinations, not docNos.
     expect(resolveMobileRoute("/scm/sales-orders/new", ALL, ALL))
-      .toEqual({ t: "desktop-only", path: "/scm/sales-orders/new" });
+      .toEqual({ t: "staff-page", to: "/scm/sales-orders/new" });
     expect(resolveMobileRoute("/scm/sales-orders/generate", ALL, ALL))
-      .toEqual({ t: "desktop-only", path: "/scm/sales-orders/generate" });
+      .toEqual({ t: "staff-page", to: "/scm/sales-orders/generate" });
     // maintenance is an exact destination and must win before the docNo rule.
     expect(resolveMobileRoute("/scm/sales-orders/maintenance", ALL, ALL))
       .toEqual({ t: "menu", to: "/scm/sales-orders/maintenance", label: "SO Maintenance" });
     // Deeper than one segment is a desktop wizard, not a document.
     expect(resolveMobileRoute("/scm/sales-orders/new/guided", ALL, ALL))
-      .toEqual({ t: "desktop-only", path: "/scm/sales-orders/new/guided" });
+      .toEqual({ t: "staff-page", to: "/scm/sales-orders/new/guided" });
   });
 
   it("gates the SO deep link on the SO list being visible", () => {
@@ -120,7 +120,7 @@ describe("resolveMobileRoute", () => {
     // Positions is intentionally absent from every implemented mobile
     // destination: the owner manages it through backend/tooling only.
     expect(resolveMobileRoute("/team?tab=positions", membersOnly, ALL))
-      .toEqual({ t: "desktop-only", path: "/team" });
+      .toEqual({ t: "staff-page", to: "/team?tab=positions" });
   });
 
   it("treats query-bearing Team destinations as separate identities", () => {

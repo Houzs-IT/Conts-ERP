@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { FullPageButton } from "./FullPageButton";
 import { useAmendments, type AmendmentRow } from "../vendor/scm/lib/so-amendment-queries";
 import {
   AMENDMENT_LIST_CHIPS,
@@ -201,7 +202,7 @@ export function MobileAmendments({
           <button className="back" onClick={onBack}>
             <span className="chev">‹</span> Menu
           </button>
-          <span className="eyebrow">SO Revision Inbox</span>
+          <span style={{ display: "flex", alignItems: "center", gap: 8 }}><span className="eyebrow">SO Revision Inbox</span><FullPageButton /></span>
         </div>
         <div className="hdr-row" style={{ marginTop: 2 }}>
           <div className="scr-title">VO</div>
