@@ -33,7 +33,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (!can(session, 'airbnbRecon', 'full')) return fail('FORBIDDEN', 'Only people with full access to Airbnb reconciliation change its accounts.', 403);
-  if (!(await hasPayoutJournals(env))) return fail('NOT_READY', 'Airbnb journal entries are not set up on this database yet (migration 0503).', 503);
+  if (!(await hasPayoutJournals(env))) return fail('NOT_READY', 'Airbnb journal entries are not set up on this system yet.', 503);
   const b = await request.json<{ key?: unknown; accountCode?: unknown }>().catch(() => null);
   const key = typeof b?.key === 'string' ? b.key.trim() : '';
   const accountCode = typeof b?.accountCode === 'string' ? b.accountCode.trim().toUpperCase() : '';

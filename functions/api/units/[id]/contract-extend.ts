@@ -19,7 +19,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (!session.manage) return fail('FORBIDDEN', 'Only finance and management can extend a contract.', 403);
-  if (!(await purposeReady(env))) return fail('NOT_READY', 'Contract renewals need the latest database update. Ask an administrator to apply it.', 501);
+  if (!(await purposeReady(env))) return fail('NOT_READY', 'Contract renewals need the latest system update from IT. Ask an administrator to apply it.', 501);
   const id = String(params.id);
   const b = await request.json<{ documentId?: string; startsOn?: string; endsOn?: string | null; renewsOn?: string | null }>().catch(() => null);
   if (!b) return fail('VALIDATION', 'Nothing to save.', 422);

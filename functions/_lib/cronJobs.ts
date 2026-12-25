@@ -163,7 +163,7 @@ export async function drainOutbox(env: Env, o: RunOptions = {}): Promise<JobRepo
   const rows = [...queued, ...failed];
   const items = rows.map(r => `${r.state === 'queued' ? 'send' : `retry #${r.attempts + 1}`}: ${r.template} by ${r.channel}`);
   const lead = quiet ? 'Quiet hours (22:00-08:00): queued messages wait. ' : '';
-  if (!retryable) items.push('Retries need migration 0095 (notification_log.attempts); not applied here.');
+  if (!retryable) items.push('Retries are not switched on yet. IT has a system update still to do.');
   if (o.dryRun) return { job: 'notification-outbox', summary: `${lead}Would send ${plural(queued.length, 'queued message')} and retry ${plural(failed.length, 'failed one')}.`, items };
 
   let sent = 0, failedAgain = 0;
@@ -378,7 +378,7 @@ export async function autoGuestLeft(env: Env, o: RunOptions = {}): Promise<JobRe
  *  phone stop counting it up and payroll pays it as a normal shift. No clock-out time is made up: the office keys the real
  *  one on Attendance. The phone's next clock-in or clock-out does the same; this catches the people who do neither. */
 export async function forgottenClockOuts(env: Env, o: RunOptions = {}): Promise<JobReport> {
-  if (!(await hasAttendance(env))) return { job: 'forgotten-clock-outs', summary: 'Attendance is not set up on this database (migration 0166).' };
+  if (!(await hasAttendance(env))) return { job: 'forgotten-clock-outs', summary: 'Attendance is not set up on this system.' };
   const cutoff = new Date((o.now ?? new Date()).getTime() - FORGOTTEN_AFTER_HOURS * 3600e3).toISOString();
   const open = await all<{ id: string; employee_id: string; work_date: string; clock_in_at: string }>(env, `
     SELECT id, employee_id, work_date, clock_in_at FROM attendance WHERE clock_out_at IS NULL AND forgot_out = 0 AND clock_in_at < ?`, cutoff);

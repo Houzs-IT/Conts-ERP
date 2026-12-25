@@ -116,7 +116,7 @@ export function ServicePrices({ domain, above, onChanged }: { domain?: Domain; a
     { key: 'active', label: 'Status', type: 'status', width: 100, value: i => (i.active ? 'active' : 'retired'), status: i => ({ label: i.active ? 'Active' : 'Retired', tone: i.active ? 'success' : 'warning' }) },
   ], [domain, layouts]);
 
-  if (d && !d.ready) return <EmptyState icon="Tag" title="Service prices are not switched on yet." body="They need a database update (migration 0127). Until then the old cleaning price table and maintenance catalog are used." />;
+  if (d && !d.ready) return <EmptyState icon="Tag" title="Service prices are not switched on yet." body="Ask IT to finish the system update. Until then the old cleaning price table and maintenance catalog are used." />;
   const unset = items.filter(i => i.active && !priced(inUseOf(i, layouts).map(l => i.current[l] ?? { ownerPrice: null, internalCost: null, effectiveFrom: null })).length).length;
 
   return (

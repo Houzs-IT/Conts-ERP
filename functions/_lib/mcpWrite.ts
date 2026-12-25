@@ -56,7 +56,7 @@ export const WRITE_ACTION_LABELS: Record<WriteAction, string> = {
 export const writeSettingKey = (a: WriteAction) => `mcp.action.${a}`;
 export const actionOffMessage = (a: WriteAction) =>
   `"${WRITE_ACTION_LABELS[a]}" is switched off by your admin. Management can turn it on under AI write actions on System > AI Connector.`;
-export const NOT_READY = 'This AI action is not set up on this system yet (its database update, migration 0396, has not been applied).';
+export const NOT_READY = 'This AI action is not set up on this system yet (IT still has a system update to do).';
 
 export type WriteKind = 'mail_reply' | 'reservation_note' | 'cleaning_note';
 export const WRITE_KINDS: readonly WriteKind[] = ['mail_reply', 'reservation_note', 'cleaning_note'];
@@ -317,7 +317,7 @@ export async function proposeWrite(d: WriteDeps, tool: 'propose_mail_reply' | 'p
     const { threadId, to } = p.payload;
     // The Connect rule (owner, 14 Dec 2026): a reply leaving the company is never sent from the chat.
     const outside = outsideRecipients('mail_reply', p.payload);
-    if (outside.length && !(await d.approvalReady())) return { ok: false, status: 503, target, message: 'Not proposed: a reply outside the company needs the in-app approval, which is not set up on this system yet (migration 0475). Reply in Mail Center instead.' };
+    if (outside.length && !(await d.approvalReady())) return { ok: false, status: 503, target, message: 'Not proposed: a reply outside the company needs the in-app approval, which is not set up on this system yet. Reply in Mail Center instead.' };
     const sw = outside.length ? await d.outsideSendRefusal('mail_reply') : null;
     if (sw) return { ok: false, status: 403, target, message: sw };
     const summary = outside.length ? `${p.summary}\n\nOUTSIDE the company: ${outside.join(', ')}. ${OUTSIDE_APPROVAL_NOTE}` : p.summary;

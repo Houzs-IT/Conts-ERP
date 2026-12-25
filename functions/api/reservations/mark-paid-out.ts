@@ -17,7 +17,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   if (!session) return response!;
   if (!can(session, 'finance', 'edit')) return fail('FORBIDDEN', 'Only people who can edit Finance record host payouts.', 403);
   const schema = await moneySchema(env);
-  if (!schema.payments) return fail('NOT_READY', 'Payments are not set up on this database yet (migration 0091).', 503);
+  if (!schema.payments) return fail('NOT_READY', 'Payments are not set up on this system yet.', 503);
 
   const b = await request.json<any>().catch(() => null);
   const ids = Array.isArray(b?.ids) ? [...new Set(b.ids.filter((x: unknown) => typeof x === 'string'))] as string[] : [];

@@ -13,7 +13,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (!mayWork(session, CONTACT_ROLES)) return fail('FORBIDDEN', 'Only operations and management can merge guests.', 403);
-  if (!(await hasGuestColumns(env))) return fail('NOT_READY', 'Guest details are not set up on this database yet (migration 0091).', 503);
+  if (!(await hasGuestColumns(env))) return fail('NOT_READY', 'Guest details are not set up on this system yet.', 503);
 
   const fromId = String(params.id);
   const b = await request.json<any>().catch(() => null);

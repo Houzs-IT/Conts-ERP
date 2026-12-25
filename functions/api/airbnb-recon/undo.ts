@@ -28,7 +28,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const code = typeof b?.code === 'string' ? b.code.trim().toUpperCase() : '';
   if (!MONTH.test(month)) return fail('VALIDATION', 'Choose a month.', 422, { month: 'Choose a month.' });
   if (!code) return fail('VALIDATION', 'Choose the reservation to undo.', 422, { code: 'Choose a reservation.' });
-  if (!(await hasAirbnbRecon(env)) || !(await hasIncomeTypes(env))) return fail('NOT_READY', 'Confirming is not set up on this database yet (migration 0259).', 503);
+  if (!(await hasAirbnbRecon(env)) || !(await hasIncomeTypes(env))) return fail('NOT_READY', 'Confirming is not set up on this system yet.', 503);
 
   const d = await one<{ id: string; rule: string; action: string; applied: string | null }>(env,
     `SELECT id, rule, action, applied FROM airbnb_recon_decisions WHERE month = ? AND code = ?`, month, code);

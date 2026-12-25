@@ -9,7 +9,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (isFieldRole(session.role)) return fail('FORBIDDEN', 'Only the office sees service prices.', 403);
-  if (!(await hasServicePrices(env))) return fail('NOT_CONFIGURED', 'Service prices need a database update (migration 0127) that is not applied yet.', 501);
+  if (!(await hasServicePrices(env))) return fail('NOT_CONFIGURED', 'Service prices need a system update from IT.', 501);
   const item = await one<any>(env, 'SELECT * FROM service_items WHERE id = ?', String(params.id));
   if (!item) return fail('NOT_FOUND', 'That item no longer exists.', 404);
   const rows = (await loadPrices(env)).get(item.id) ?? [];
@@ -34,7 +34,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (!session.manage && !mayWork(session, ITEM_WRITERS)) return fail('FORBIDDEN', 'Only operations and management change the service list.', 403);
-  if (!(await hasServicePrices(env))) return fail('NOT_CONFIGURED', 'Service prices need a database update (migration 0127) that is not applied yet.', 501);
+  if (!(await hasServicePrices(env))) return fail('NOT_CONFIGURED', 'Service prices need a system update from IT.', 501);
   const id = String(params.id);
   const cur = await one<any>(env, 'SELECT * FROM service_items WHERE id = ?', id);
   if (!cur) return fail('NOT_FOUND', 'That item no longer exists.', 404);

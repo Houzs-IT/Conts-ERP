@@ -194,7 +194,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   }
 
   if (b?.amount !== undefined) {
-    if (!(await hasCleanPrices(env))) return fail('NOT_CONFIGURED', 'Cleaning amounts need a database update (migration 0126) that is not applied yet.', 501);
+    if (!(await hasCleanPrices(env))) return fail('NOT_CONFIGURED', 'Cleaning amounts need a system update from IT.', 501);
     if (b.amount !== null && (!Number.isInteger(b.amount) || b.amount < 0)) return fail('VALIDATION', 'Enter the amount, RM 0.00 or more.', 422, { amount: 'Enter the amount.' });
     const cur = await one<{ amount: number | null; unit_id: string | null; cleaning_invoice_id: string | null }>(env, 'SELECT amount, unit_id, cleaning_invoice_id FROM tasks WHERE id = ?', id);
     if (b.amount === null && !cur?.unit_id) return fail('VALIDATION', 'An external job needs its amount.', 422, { amount: 'Enter the amount.' });
@@ -216,7 +216,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   let payerCharge: { id: string; unit_id: string; deduct_month: string; charge_to: string; category: string; description: string | null } | null = null;
   if (b?.chargeTo !== undefined) {
     if (!isCleanPayer(b.chargeTo)) return fail('VALIDATION', 'Pick who pays: the owner or the company.', 422, { chargeTo: 'Owner or Company.' });
-    if (!(await hasTaskPayer(env))) return fail('NOT_CONFIGURED', 'Who pays for a clean needs a database update (migration 0455) that is not applied yet.', 501);
+    if (!(await hasTaskPayer(env))) return fail('NOT_CONFIGURED', 'Who pays for a clean needs a system update from IT.', 501);
     if (!t.unit_id) return fail('VALIDATION', 'An external job is paid by its client.', 422, { chargeTo: 'An external job is paid by its client.' });
     const job = await one<{ charge_to: string | null }>(env, 'SELECT charge_to FROM tasks WHERE id = ?', id);
     const c = await one<{ id: string; unit_id: string; deduct_month: string; charge_to: string; category: string; description: string | null }>(env,

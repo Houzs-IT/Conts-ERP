@@ -87,7 +87,7 @@ export default function ScheduledChangesPage() {
       <PageHeader title="Scheduled changes" sub={data ? `${plural(rows.length, 'change')} waiting for a date` : 'Loading…'}
         actions={data?.mayEdit ? <Button size="sm" variant="secondary" onClick={() => setAddingKind('maintenance')}>Maintenance price change</Button> : undefined}
         primary={data?.mayEdit ? <Button size="sm" variant="primary" icon={<Icon name="Plus" size="sm" />} onClick={() => setAddingKind('cleaning')}>Cleaning price change</Button> : undefined} />
-      {data && !data.dated && <div className="py-[10px] px-[14px] rounded-control bg-gold-tint text-copy">Dated unit prices are not switched on yet. They need a database update (migration 0186). Contracts and list prices still show here.</div>}
+      {data && !data.dated && <div className="py-[10px] px-[14px] rounded-control bg-gold-tint text-copy">Dated unit prices are not switched on yet. Ask IT to finish the system update. Contracts and list prices still show here.</div>}
       <DataTable<ScheduledRow> id="scheduled-changes" columns={columns} rows={data ? visible : null} rowKey={r => r.id} loading={loading} error={error} onRetry={reload}
         onRowClick={open} viewParams={['kind', 'q']} filtered={filter !== 'all' || !!q} onClearFilters={() => url.set({ kind: null, q: null, page: null })}
         noun={['change', 'changes']} exportName="scheduled-changes"

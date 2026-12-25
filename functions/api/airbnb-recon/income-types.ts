@@ -35,7 +35,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (!can(session, 'airbnbRecon', 'full')) return fail('FORBIDDEN', 'Only people with full access to Airbnb reconciliation change its income types.', 403);
-  if (!(await hasIncomeTypes(env))) return fail('NOT_READY', 'Income types are not set up on this database yet (migration 0259).', 503);
+  if (!(await hasIncomeTypes(env))) return fail('NOT_READY', 'Income types are not set up on this system yet.', 503);
   const b = await request.json<any>().catch(() => null);
   const name = clean(b?.name, 80);
   if (!name) return fail('VALIDATION', 'Give the type a name.', 422, { name: 'Give the type a name.' });

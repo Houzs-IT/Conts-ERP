@@ -23,7 +23,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   }
   const accountId = b.accountId || null;
 
-  if (!(await bankAccountsReady(env))) return fail('NOT_READY', 'Several bank accounts need the latest database update.', 501);
+  if (!(await bankAccountsReady(env))) return fail('NOT_READY', 'Several bank accounts need the latest system update from IT.', 501);
   const unit = await one<{ owner_id: string; bank_account_id: string | null; bank_account_chosen: boolean }>(env,
     'SELECT owner_id, bank_account_id, bank_account_chosen FROM units WHERE id = ?', id);
   if (!unit) return fail('NOT_FOUND', 'That unit no longer exists.', 404);

@@ -49,7 +49,7 @@ export default function AgreementTemplateSettings({ readOnly }: { readOnly: bool
 
   if (loading && !data) return <Card><TableSkeleton rows={5} cols={2} /></Card>;
   if (error && !data) return <Card><div className="p-6 text-copy text-muted-ink">{error}</div></Card>;
-  if (!data?.ready) return <Card><div className="p-6 text-copy text-muted-ink">The agreement template needs the latest database update. Ask an administrator to apply it.</div></Card>;
+  if (!data?.ready) return <Card><div className="p-6 text-copy text-muted-ink">The agreement template needs the latest system update from IT. Ask an administrator to apply it.</div></Card>;
   const placeholderText = /PLACEHOLDER TEMPLATE/.test(data.current?.body ?? '');
   return (
     <div className="flex flex-col gap-4">

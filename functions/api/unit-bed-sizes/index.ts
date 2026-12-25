@@ -18,7 +18,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (!session.manage) return fail('FORBIDDEN', 'Only management, finance and operations managers can change the bed size list.', 403);
-  if (!(await bedSizesReady(env))) return fail('NOT_READY', 'The bed size list cannot be changed on this database yet.', 409);
+  if (!(await bedSizesReady(env))) return fail('NOT_READY', 'The bed size list cannot be changed on this system yet.', 409);
 
   const b = await request.json<{ label?: unknown }>().catch(() => null);
   const label = String(b?.label ?? '').trim();

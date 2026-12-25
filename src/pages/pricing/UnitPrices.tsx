@@ -129,7 +129,7 @@ export function UnitPrices({ unit, levelsReady, commission, onSaved }: { unit: P
               <div className="flex items-center gap-2"><span className="text-meta text-muted-ink">{LEVEL_LABEL[level]}</span><Tag text="SELL" kind="external" /></div>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-caption text-faint">{LEVEL_HINT[level]}{level !== 'base' && sen == null ? (level === 'weekend' ? ' · uses nightly' : ' · uses weekend or nightly') : ''}</span>
-                {off ? <span className="text-caption text-faint">Needs a database update</span> : (
+                {off ? <span className="text-caption text-faint">Needs a system update from IT</span> : (
                   <EditableMoney sen={sen} ariaLabel={LEVEL_LABEL[level].toLowerCase()} minSen={1} clearable={level !== 'base'}
                     tone={level === 'base' && sen != null && sen <= 0 ? 'warn' : undefined} onCommit={s => setDirect(level, s)} />
                 )}
@@ -277,7 +277,7 @@ function RuleModal({ unit, rate, levelsReady, onClose, onSave }: { unit: PricedU
                 <input type="radio" name="mode" className="mt-[3px] accent-ink" checked={d.mode === m.key} disabled={off} onChange={() => setD(x => ({ ...x, mode: m.key }))} />
                 <span className="flex flex-col gap-0.5 flex-1 min-w-0">
                   <span className="text-copy font-medium">{m.title}</span>
-                  <span className="text-meta text-muted-ink">{off ? 'Needs a database update first.' : m.sub}</span>
+                  <span className="text-meta text-muted-ink">{off ? 'Needs a system update from IT first.' : m.sub}</span>
                   {d.mode === 'percent' && m.key === 'percent' && <div className="max-w-[160px] mt-1"><PercentInput aria-label="Percent above direct" value={d.percent} onChange={v => setD(x => ({ ...x, percent: v }))} max={300} /></div>}
                   {d.mode === 'amount' && m.key === 'amount' && <div className="max-w-[160px] mt-1"><MoneyInput aria-label="Amount above direct" valueSen={d.uplift} onChangeSen={v => setD(x => ({ ...x, uplift: v }))} minSen={0} /></div>}
                   {d.mode === 'fixed' && m.key === 'fixed' && (

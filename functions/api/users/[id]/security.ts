@@ -57,9 +57,9 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
     const revoked = await revokeSessions(env, id);
     result = { tempPassword: temp, signedOut: revoked };
   } else if (action === 'revoke_sessions') {
-    if (!(await revokeSessions(env, id))) return fail('NOT_MIGRATED', 'Sign out everywhere needs a database update (migration 0055) that has not been applied yet.', 503);
+    if (!(await revokeSessions(env, id))) return fail('NOT_MIGRATED', 'Sign out everywhere needs a system update from IT.', 503);
   } else if (action === 'reset_2fa') {
-    if (!(await twoFactorTables(env))) return fail('NOT_MIGRATED', 'Two-step sign-in needs a database update (migration 0098) that has not been applied yet.', 503);
+    if (!(await twoFactorTables(env))) return fail('NOT_MIGRATED', 'Two-step sign-in needs a system update from IT.', 503);
     await run(env, 'UPDATE users SET totp_secret = NULL, totp_enabled_at = NULL, totp_last_step = NULL, updated_at = ? WHERE id = ?', nowIso(), id);
     await run(env, 'DELETE FROM user_backup_codes WHERE user_id = ?', id);
   } else {

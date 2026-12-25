@@ -165,7 +165,7 @@ export async function postSettledPayouts(env: Env, session: Session, month: stri
 
 async function ready(env: Env): Promise<Response | null> {
   if (!(await hasAirbnbRecon(env)) || !(await hasIncomeTypes(env)) || !(await hasPayoutJournals(env))) {
-    return fail('NOT_READY', 'Airbnb journal entries are not set up on this database yet (migration 0503).', 503);
+    return fail('NOT_READY', 'Airbnb journal entries are not set up on this system yet.', 503);
   }
   return null;
 }

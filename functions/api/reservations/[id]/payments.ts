@@ -12,7 +12,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (!can(session, 'finance', 'view')) return fail('FORBIDDEN', 'Payments are for people with Finance access.', 403);
-  if (!(await moneySchema(env)).payments) return fail('NOT_READY', 'Payments are not set up on this database yet (migration 0091).', 503);
+  if (!(await moneySchema(env)).payments) return fail('NOT_READY', 'Payments are not set up on this system yet.', 503);
   const rows = await all<any>(env, `
     SELECT bp.*, u.full_name AS created_by_name FROM booking_payments bp LEFT JOIN users u ON u.id = bp.created_by
     WHERE bp.reservation_id = ? ORDER BY bp.status = 'expected', COALESCE(bp.received_on, '9999'), bp.created_at, bp.id`, String(params.id));
@@ -27,7 +27,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   if (!session) return response!;
   if (!can(session, 'finance', 'edit')) return fail('FORBIDDEN', 'Only people who can edit Finance record payments.', 403);
   const schema = await moneySchema(env);
-  if (!schema.payments) return fail('NOT_READY', 'Payments are not set up on this database yet (migration 0091).', 503);
+  if (!schema.payments) return fail('NOT_READY', 'Payments are not set up on this system yet.', 503);
 
   const id = String(params.id);
   const r = await one<{ id: string; channel: string; state: string; external_ref: string | null }>(env, 'SELECT id, channel, state, external_ref FROM reservations WHERE id = ?', id);

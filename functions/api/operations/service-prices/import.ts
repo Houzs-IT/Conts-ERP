@@ -13,7 +13,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (!session.manage && !mayWork(session, ITEM_WRITERS)) return fail('FORBIDDEN', 'Only operations and management change the service list.', 403);
-  if (!(await hasServicePrices(env))) return fail('NOT_CONFIGURED', 'Service prices need a database update (migration 0127) that is not applied yet.', 501);
+  if (!(await hasServicePrices(env))) return fail('NOT_CONFIGURED', 'Service prices need a system update from IT.', 501);
   const b = await request.json<any>().catch(() => null);
   if (!Array.isArray(b?.rows) || !b.rows.length) return fail('VALIDATION', 'The file has no rows.', 422, { file: 'Pick a file with rows.' });
   if (b.rows.length > 2000) return fail('VALIDATION', 'Keep one file under 2,000 rows.', 422, { file: 'Too many rows.' });

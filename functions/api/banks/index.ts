@@ -20,7 +20,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (!mayEditBanks(session)) return fail('FORBIDDEN', 'Only people who may change owners\' payout details can change the bank list.', 403);
-  if (!(await banksReady(env))) return fail('NOT_READY', 'The bank list cannot be changed on this database yet.', 409);
+  if (!(await banksReady(env))) return fail('NOT_READY', 'The bank list cannot be changed on this system yet.', 409);
 
   const b = await request.json<{ code?: unknown; name?: unknown }>().catch(() => null);
   const code = bankCodeOf(String(b?.code ?? ''));

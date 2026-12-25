@@ -44,7 +44,7 @@ export function UnitCleaning({ data, loading, error, reload }: {
 }) {
   if (error) return <div className="mb-[22px]"><StaleBanner message={`Cleaning prices could not be loaded: ${error}`} onRetry={reload} /></div>;
   if (!data) return loading ? <div className="mb-[22px]"><Skeleton height={120} /></div> : null;
-  if (!data.ready) return <p className="m-0 mb-[22px] text-copy text-muted-ink">Cleaning prices are not switched on yet. They need a database update (migration 0126).</p>;
+  if (!data.ready) return <p className="m-0 mb-[22px] text-copy text-muted-ink">Cleaning prices are not switched on yet. Ask IT to finish the system update.</p>;
   const row = data.rows[0];
   const prices = row?.prices;
   if (!prices) return <p className="m-0 mb-[22px] text-copy text-muted-ink">This unit has no cleaning prices to show yet.</p>;

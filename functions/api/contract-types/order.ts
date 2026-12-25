@@ -8,7 +8,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (!session.manage) return fail('FORBIDDEN', 'Only management, finance and operations managers can change the contract types.', 403);
-  if (!(await contractTypesReady(env))) return fail('NOT_READY', 'The contract types cannot be changed on this database yet.', 409);
+  if (!(await contractTypesReady(env))) return fail('NOT_READY', 'The contract types cannot be changed on this system yet.', 409);
 
   const b = await request.json<{ codes?: unknown }>().catch(() => null);
   const codes = Array.isArray(b?.codes) && b.codes.every((c): c is string => typeof c === 'string') ? b.codes : null;

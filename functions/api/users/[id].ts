@@ -88,7 +88,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
     if (current.length) extraRoles = { before: current.map(r => r.position_id), after: [] };
   }
   if (extras?.ok) {
-    if (!(await userRolesReady(env))) return fail('NOT_READY', 'Extra roles need database migration 0349 first.', 409);
+    if (!(await userRolesReady(env))) return fail('NOT_READY', 'Extra roles need a system update from IT first.', 409);
     const role = job?.role ?? before.role;
     if (extras.value.length && (role === 'management' || role === 'owner')) {
       return fail('VALIDATION', 'Only desk staff can hold extra roles. Management has full access already.', 422, { extraPositionIds: 'Not for this account.' });

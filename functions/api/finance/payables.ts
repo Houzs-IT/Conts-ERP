@@ -70,7 +70,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (!session.manage) return fail('FORBIDDEN', 'Only finance and management can record a payment.', 403);
-  if (!(await hasBilling(env))) return fail('NOT_CONFIGURED', 'Contractor payments need a database update (migration 0108) that is not applied yet.', 501);
+  if (!(await hasBilling(env))) return fail('NOT_CONFIGURED', 'Contractor payments need a system update from IT.', 501);
 
   const b = await request.json<any>().catch(() => null);
   const id = typeof b?.maintenanceId === 'string' ? b.maintenanceId : '';

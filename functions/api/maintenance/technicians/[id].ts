@@ -14,7 +14,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (!mayWork(session, MANAGE)) return fail('FORBIDDEN', 'Only operations can change the technician list.', 403);
-  if (!(await hasTechnicianList(env))) return fail('NOT_MIGRATED', 'The technician list needs a database update (migration 0144) that has not been applied yet.', 503);
+  if (!(await hasTechnicianList(env))) return fail('NOT_MIGRATED', 'The technician list needs a system update from IT.', 503);
 
   const id = String(params.id);
   const b = await request.json<Record<string, unknown>>().catch(() => null);

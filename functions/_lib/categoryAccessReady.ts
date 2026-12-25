@@ -13,4 +13,4 @@ export const categoryAccessReady = (env: Env): Promise<boolean> =>
     .catch(() => false);
 
 export const notMigrated = () =>
-  fail('NOT_MIGRATED', 'Category access needs a database update (migrations 0176 and 0317) that has not been applied yet.', 503);
+  fail('NOT_MIGRATED', 'Category access needs a system update from IT.', 503);

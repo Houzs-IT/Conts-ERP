@@ -14,7 +14,7 @@ export const onRequestPut: PagesFunction<Env> = async ({ request, env, params })
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (isFieldRole(session.role)) return fail('FORBIDDEN', 'The office picks the items of a job.', 403);
-  if (!(await hasJobInvoices(env))) return fail('NOT_CONFIGURED', 'Job items need a database update (migration 0127) that is not applied yet.', 501);
+  if (!(await hasJobInvoices(env))) return fail('NOT_CONFIGURED', 'Job items need a system update from IT.', 501);
   const id = String(params.id);
   const job = await one<any>(env, 'SELECT * FROM maintenance_issues WHERE id = ?', id);
   if (!job) return fail('NOT_FOUND', 'That job no longer exists.', 404);

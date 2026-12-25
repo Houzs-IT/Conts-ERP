@@ -9,7 +9,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (!mayEditBanks(session)) return fail('FORBIDDEN', 'Only people who may change owners\' payout details can change the bank list.', 403);
-  if (!(await banksReady(env))) return fail('NOT_READY', 'The bank list cannot be changed on this database yet.', 409);
+  if (!(await banksReady(env))) return fail('NOT_READY', 'The bank list cannot be changed on this system yet.', 409);
 
   const code = bankCodeOf(String(params.code));
   const cur = await one<{ code: string; name: string; is_active: boolean }>(env, 'SELECT code, name, is_active FROM banks WHERE code = ?', code);
