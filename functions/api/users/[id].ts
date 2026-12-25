@@ -1,6 +1,7 @@
 import { type Env, all, one, run, json, fail, audit, nowIso, transaction } from '../../_lib/db';
 import { requireSession, isFieldRole, cancelResetLinks, revokeSessions } from '../../_lib/auth';
-import { isRenovationWorkerPosition } from '../../_lib/fieldPin';
+import { hasRealEmail, isRenovationWorkerPosition } from '../../_lib/fieldPin';
+import { notify } from '../../_lib/notify';
 import { checkPhone } from '../../_lib/validate';
 import { forgetRules, isFieldKind, isSide, roleForKind, sideFits, userRolesReady } from '../../_lib/access';
 import { loadDepartment, otherManagers, parseExtraPositions } from '../../_lib/accessRules';
@@ -156,6 +157,14 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   });
   if (job || extraRoles) forgetRules();
   if (isEmailChange) await cancelResetLinks(env, id);
+  // The old address is told, so a change nobody asked for is noticed. The mail does not say the new one.
+  if (isEmailChange && hasRealEmail(before.email)) {
+    await notify(env, {
+      template: 'account.email_changed', recipient: before.email, channel: 'email', subject: 'Your Conts ERP sign-in email was changed',
+      body: 'The email you use to sign in to Conts ERP was changed just now, and this address no longer opens it. If you did not ask for this, tell management.',
+      entityTable: 'users', entityId: id, idempotencyKey: crypto.randomUUID(), urgent: true,
+    }).catch(() => {});
+  }
   // Switched off: every sign-in and AI app connection ends for good, so switching back on revives none of them.
   if (b.isActive === false && before.is_active) await revokeSessions(env, id);
   // Switched off, or moved to a role with no supply chain: their engine sessions end now (DC-02), after the commit

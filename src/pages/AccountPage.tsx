@@ -80,6 +80,9 @@ export default function AccountPage({ gate = false }: { gate?: boolean }) {
   return (
     <div className="flex flex-col gap-4">
       <PageHeader title="My account" sub={user ? `${user.fullName} · ${user.employeeId ? `Employee ID ${user.employeeId}` : user.email}` : undefined} />
+      {!user?.employeeId && user?.role !== 'management' && (
+        <p className="m-0 text-meta text-muted-ink">To change your email, ask management.</p>
+      )}
       {twoStep}
       <PasswordCard pin={!!user?.employeeId} />
       {data?.devices && (
