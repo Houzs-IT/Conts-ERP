@@ -386,7 +386,7 @@ export function CustomerBlock({
           <input id={id("building")} className={input} value={value.building} disabled={off("building")} placeholder="e.g. Skyline Residence"
             onChange={(e) => set({ building: e.target.value })} />
         </Cell>
-        <Cell label="Unit" required={!hideProperty && isAddressRequired} missing={miss("Unit")} htmlFor={id("unit")}>
+        <Cell label="Unit No." required={!hideProperty && isAddressRequired} missing={miss("Unit")} htmlFor={id("unit")}>
           <input id={id("unit")} className={cn(input, miss("Unit") && ring)} value={value.unitNo} disabled={off("unitNo")} placeholder="A-12-3"
             onChange={(e) => set({ unitNo: e.target.value })} />
         </Cell>

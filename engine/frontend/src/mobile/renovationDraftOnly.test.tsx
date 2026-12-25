@@ -53,7 +53,7 @@ describe("a new order on the phone", () => {
   it("is saved as a draft when it is a renovation order, checked as one", async () => {
     const onSaved = vi.fn();
     mount(<MobileNewSO mode="new" openAddLine={false} onBack={() => undefined} onSaved={onSaved} />);
-    await screen.findByText("Saved as a draft here. Add its project and payment terms on the computer, then confirm it there.");
+    await screen.findByText("Saved as a draft here. Add its project and payment schedule on the computer, then confirm it there.");
     expect(screen.queryByRole("button", { name: "Create Sales Order" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
     await waitFor(() => expect(onSaved).toHaveBeenCalledWith(DOC));

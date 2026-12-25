@@ -927,7 +927,7 @@ const SupplierCard = ({
                 purchase covers. Dash for stock POs (no so_item linkage). */}
             <InfoCell label="Customer DO" value={customerDos.length ? customerDos.map((d) => d.do_number).join(', ') : null} />
             <div style={{ gridColumn: 'span 2' }}>
-              <InfoCell label="Notes" value={pi.notes || null} />
+              <InfoCell label="Remarks" value={pi.notes || null} />
             </div>
           </div>
         ) : (
@@ -982,7 +982,7 @@ const SupplierCard = ({
             <DateField fullWidth className={styles.fieldInput} value={draft.dueDate} disabled={locked} onChange={(iso) => onField('dueDate', iso)}/>
           </label>
           <label className={styles.field} style={{ gridColumn: 'span 2' }}>
-            <span className={styles.fieldLabel}>Notes</span>
+            <span className={styles.fieldLabel}>Remarks</span>
             <input className={styles.fieldInput} value={draft.notes} disabled={locked}
               onChange={(e) => onField('notes', e.target.value)} />
           </label>

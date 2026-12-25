@@ -995,13 +995,14 @@ export function PurchaseInvoicesListV2() {
       render: (r) => <span className="text-[12.5px] text-ink-secondary">{fmtDate(r.invoice_date)}</span>,
     },
     supplier_code: {
-      key: "supplier_code", label: PI_LABELS.creditorCode, width: "120px", disableSort: true,
+      // On screen the owner's word (25 Dec 2026); the file keeps AutoCount's caption.
+      key: "supplier_code", label: "Supplier code", exportLabel: PI_LABELS.creditorCode, width: "120px", disableSort: true,
       getValue: (r) => r.supplier?.code ?? "",
       filterSeedValues: supplierCodes, // server-filterable; seed with every creditor code
       render: (r) => <span className="font-mono text-[11.5px] text-ink-secondary">{supplierCodeOf(r)}</span>,
     },
     supplier: {
-      key: "supplier", label: PI_LABELS.creditorName, disableSort: true,
+      key: "supplier", label: "Supplier", exportLabel: PI_LABELS.creditorName, disableSort: true,
       getValue: (r) => r.supplier?.name ?? "",
       filterSeedValues: supplierNames, // server-filterable; seed with every creditor name
       render: (r) => <div className="min-w-0 truncate text-[13px] font-semibold text-ink">{supplierNameOf(r)}</div>,

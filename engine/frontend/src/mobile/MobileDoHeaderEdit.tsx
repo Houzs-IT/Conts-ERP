@@ -272,10 +272,10 @@ export function MobileDoHeaderEdit({ id, onBack, onSaved }: {
       {text("Vehicle", "vehicle", "vehicle", { placeholder: "Lorry plate no." })}
       {choice("Building type", "buildingType", "buildingType", BUILDING_TYPES.map((b) => [b, b]))}
       {text("Venue", "venue", "venue", { placeholder: "Residence / site" })}
-      {date("Expected delivery", "expectedDate", "expectedDeliveryAt")}
+      {date("Delivery date", "expectedDate", "expectedDeliveryAt")}
       {date("Customer delivery date", "customerDelDate", "customerDeliveryDate")}
-      {field("Note", (
-        <textarea className="cal-sel" aria-label="Note" rows={3} value={form.note} disabled={lockedKey("note")}
+      {field("Remarks", (
+        <textarea className="cal-sel" aria-label="Remarks" rows={3} value={form.note} disabled={lockedKey("note")}
           onChange={(e) => set({ note: e.target.value })} />
       ))}
     </Shell>

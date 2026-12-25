@@ -511,7 +511,7 @@ function DetailDrawer({
               <dl className="mt-5 grid grid-cols-2 gap-x-4 gap-y-3 rounded-lg border border-border bg-surface-2 px-4 py-4">
                 <MetaItem k="PO date" v={fmtDate(row.po_date)} />
                 <MetaItem
-                  k="Expected"
+                  k="Delivery date"
                   v={row.expected_asap ? "ASAP" : row.expected_at ? fmtDate(row.expected_at) : "—"}
                 />
                 <MetaItem k="Currency" v={row.currency} />
@@ -642,7 +642,7 @@ function DetailDrawer({
                   />
                 </div>
                 <div className="pt-3">
-                  <TotalRow k="Grand total" v={fmtRm(total)} strong />
+                  <TotalRow k="Total" v={fmtRm(total)} strong />
                 </div>
               </div>
             </div>
@@ -1259,7 +1259,9 @@ export function PurchaseOrdersListV2() {
     lineCols.so_doc_no!,
     {
       key: "creditor_code",
-      label: PO_LINE_LABELS.creditorCode,
+      // On screen the owner's word (25 Dec 2026); the file keeps AutoCount's caption.
+      label: "Supplier code",
+      exportLabel: PO_LINE_LABELS.creditorCode,
       width: "120px",
       disableSort: true,
       getValue: (r) => r.supplier?.code ?? "",
@@ -1271,7 +1273,8 @@ export function PurchaseOrdersListV2() {
       // stacked cell — a purchaser filters/sorts by code, so it needs to be its
       // own field.
       key: "supplier",
-      label: PO_LINE_LABELS.creditorName,
+      label: "Supplier",
+      exportLabel: PO_LINE_LABELS.creditorName,
       disableSort: true,
       getValue: (r) => supplierNameOf(r),
       filterCounts: facets?.supplier,
@@ -1313,9 +1316,9 @@ export function PurchaseOrdersListV2() {
     lineCols.erp_item_code!,
     lineCols.remarks!,
     {
-      // The PO-level Notes typed on New Purchase Order; Remarks above is each line's own note.
+      // The PO-level Remarks typed on New Purchase Order; Remarks above is each line's own note.
       key: "notes",
-      label: "Notes",
+      label: "PO remarks",
       width: "220px",
       defaultHidden: true,
       disableSort: true,
@@ -1332,7 +1335,7 @@ export function PurchaseOrdersListV2() {
     lineCols.line_total!,
     {
       key: "expected",
-      label: "Expected",
+      label: "PO delivery date",
       width: "128px",
       defaultHidden: true,
       disableSort: true,
@@ -1345,7 +1348,7 @@ export function PurchaseOrdersListV2() {
         const bucket = statusFor(r.status).bucket;
         const late = isPastDue(r.expected_at, bucket === "open" || bucket === "partial");
         return (
-          <span className={cn("text-[12.5px]", late ? OVERDUE_CLASS : "text-ink-secondary")} title={late ? "Expected date passed, goods not all received" : undefined}>
+          <span className={cn("text-[12.5px]", late ? OVERDUE_CLASS : "text-ink-secondary")} title={late ? "Delivery date passed, goods not all received" : undefined}>
             {r.expected_asap ? "ASAP" : fmtDate(r.expected_at)}
           </span>
         );

@@ -51,11 +51,11 @@ export function contractDiscountSen<L extends PhoneLineChange>(lines: readonly L
   return { discountSen, discountRemark, lineChanges };
 }
 
-export const STRAY_DISCOUNT_LINE_MESSAGE = 'This RM 0 discount line is not the contract discount. Bin it and type the amount in the Discount box.';
+export const STRAY_DISCOUNT_LINE_MESSAGE = 'This RM 0 discount line is not the total discount. Bin it and type the amount in the Discount box.';
 
 export const CONTRACT_HAS_DISCOUNT_MESSAGE = 'This contract already has a discount. Change its amount instead of adding another discount line.';
 
-export const DISCOUNT_LINE_NOTE = 'Contract discount: type the amount, for example 1560. The total drops by it. The bin removes it.';
+export const DISCOUNT_LINE_NOTE = 'Total discount: type the amount, for example 1560. The total drops by it. The bin removes it.';
 
 export function contractLineEdits(allLines: readonly PhoneLineChange[], items: readonly Snap[]): { edits: ContractEdit[]; adds: ContractAdd[]; discountSen?: number; discountRemark?: string } {
   const { discountSen, discountRemark, lineChanges: lines } = contractDiscountSen(allLines, items);

@@ -215,7 +215,7 @@ export function QuotationEditor() {
         onSaved={(id, code, openIt, replaced) => { setIsSavingPackage(false); toast.success(replaced ? `Lines in ${code} replaced.` : `${code} saved as a draft package.`); if (openIt) navigate(`/scm/renovation/packages/${id}`); }} />
           <PackageConfirmDialog packageId={packagePick?.packageId ?? null} defaultArea={packagePick?.defaultArea ?? ''} onClose={() => setPackagePick(null)} onAdd={addPackage} />
           <DocAttachments docType="quotation" docId={quotation.id} canEdit={canQuote} />
-          <Card title="Payment terms">
+          <Card title="Payment schedule">
             <InstalmentEditor rows={instalments} disabled={locked} terms={(terms.data?.templates ?? []).filter((t) => t.brandId == null || t.brandId === brandId)} totalSen={totals.finalSen}
               onChange={(r) => { setInstalments(r); setDirty(true); }} />
           </Card>

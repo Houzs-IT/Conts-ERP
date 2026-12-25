@@ -13,13 +13,13 @@ interface AskedFields { asksName: boolean; asksPhone: boolean; asksUnit: boolean
 
 function titleFor({ asksName, asksPhone, asksUnit, asksAddress }: AskedFields, customerName: string): string {
   if (asksAddress) return asksName || asksPhone ? 'Customer and delivery address' : 'Delivery address';
-  if (asksUnit) return asksName || asksPhone ? 'Customer and unit' : 'Unit';
+  if (asksUnit) return asksName || asksPhone ? 'Customer and Unit No.' : 'Unit No.';
   if (asksName) return asksPhone ? 'Customer name and phone' : 'Customer name';
   return `Phone for ${customerName.trim()}`;
 }
 
 function reasonFor({ asksUnit, asksAddress }: AskedFields): string {
-  const needed = [asksUnit ? 'the unit' : '', asksAddress ? 'the full delivery address' : ''].filter(Boolean).join(' and ');
+  const needed = [asksUnit ? 'the Unit No.' : '', asksAddress ? 'the full delivery address' : ''].filter(Boolean).join(' and ');
   return needed ? `The sales order needs ${needed}.` : 'The sales order needs this to reach the customer.';
 }
 
@@ -76,7 +76,7 @@ function CustomerFields({ saved, asksName, asksPhone, onChange }: {
         </div>
       )}
       {customer.unitNo !== undefined && (
-        <Field label="Unit">
+        <Field label="Unit No.">
           <input className={`${inputCls} w-full`} value={customer.unitNo} onChange={(event) => change({ unitNo: event.target.value })} />
         </Field>
       )}

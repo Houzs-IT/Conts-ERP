@@ -1,9 +1,9 @@
 /* Paginate a renovation document onto A4 portrait pages the way the owner's
    samples are laid out: the letterhead, info block and column header repeat on
    every page, the body holds as many rows as fit (or breaks where a section or
-   line asks to), every page ends with its TOTAL box, bank line and terms, and
-   the last page carries the summary (GRAND TOTAL, or TOTAL -> DISCOUNT -> FINAL
-   TOTAL), promotion lines, payment terms and the two signature blocks. When the
+   line asks to), every page ends with its PAGE TOTAL box, bank line and terms, and
+   the last page carries the summary (TOTAL, or SUBTOTAL -> DISCOUNT -> TOTAL
+   DISCOUNT -> TOTAL), promotion lines, payment schedule and the two signature blocks. When the
    closing block does not fit under the last rows it gets a page of its own (as
    the D'Clover sample's page 9).
 
@@ -150,22 +150,25 @@ export function pageTotalSen(doc: Pick<PrintDoc, 'format'>, page: LayoutPage): n
   return t === 'list' ? page.listSen : page.netSen;
 }
 
-/** The last page's summary rows. */
+/** The last page's summary rows: SUBTOTAL -> DISCOUNT (the lines') -> TOTAL DISCOUNT (the whole document's) -> TOTAL,
+    the owner's words of 25 Dec 2026. */
 export function summaryRows(doc: Pick<PrintDoc, 'format' | 'docDiscountSen' | 'docDiscountLabel'>, s: DocSummary): Array<{ label: string; sen: number; tone: 'plain' | 'discount' | 'final' }> {
+  const totalDiscountLabel = doc.docDiscountLabel ? `${doc.docDiscountLabel} (RM)`.toUpperCase() : 'TOTAL DISCOUNT (RM)';
   if (doc.format === 'DISCOUNT') {
     return [
-      { label: 'TOTAL (RM)', sen: s.listSen, tone: 'plain' },
-      { label: 'DISCOUNT (RM)', sen: s.discountSen, tone: 'discount' },
-      { label: 'FINAL TOTAL (RM)', sen: s.finalSen, tone: 'final' },
+      { label: 'SUBTOTAL (RM)', sen: s.listSen, tone: 'plain' },
+      { label: 'DISCOUNT (RM)', sen: s.discountSen - s.docDiscountSen, tone: 'discount' },
+      ...(s.docDiscountSen !== 0 ? [{ label: totalDiscountLabel, sen: s.docDiscountSen, tone: 'discount' as const }] : []),
+      { label: 'TOTAL (RM)', sen: s.finalSen, tone: 'final' },
     ];
   }
   if (doc.format === 'QTY_ONLY') return [{ label: 'TOTAL (RM)', sen: s.finalSen, tone: 'final' }];
   if (s.docDiscountSen > 0) {
     return [
-      { label: 'TOTAL (RM)', sen: s.netSen, tone: 'plain' },
-      { label: doc.docDiscountLabel ? `${doc.docDiscountLabel} (RM)`.toUpperCase() : 'DISCOUNT (RM)', sen: s.docDiscountSen, tone: 'discount' },
-      { label: 'GRAND TOTAL', sen: s.finalSen, tone: 'final' },
+      { label: 'SUBTOTAL (RM)', sen: s.netSen, tone: 'plain' },
+      { label: totalDiscountLabel, sen: s.docDiscountSen, tone: 'discount' },
+      { label: 'TOTAL (RM)', sen: s.finalSen, tone: 'final' },
     ];
   }
-  return [{ label: 'GRAND TOTAL', sen: s.finalSen, tone: 'final' }];
+  return [{ label: 'TOTAL (RM)', sen: s.finalSen, tone: 'final' }];
 }

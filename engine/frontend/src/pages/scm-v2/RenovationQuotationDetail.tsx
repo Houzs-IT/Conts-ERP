@@ -135,7 +135,7 @@ function QuotationView_({ view }: { view: QuotationView }) {
               <DetailAside>
                 <div className="hidden space-y-3 md:block lg:sticky lg:top-[124px]">
                   <OrderTotalCard header={{ currency: 'MYR', status: quotation.status }} title="Quotation total" statusShown={status}
-                    subtotalSen={totals.netSen} discountSen={totals.docDiscountSen} totalSen={totals.finalSen} />
+                    subtotalSen={totals.netSen} discountSen={totals.docDiscountSen} totalDiscountSen={totals.docDiscountSen} totalSen={totals.finalSen} />
                   <AsideCard title="Key dates">
                     <KeyDateRow k="Quotation date" v={fmtDate(header.docDate)} />
                     <KeyDateRow k="Valid until" v={header.validUntil ? fmtDate(header.validUntil) : 'Not set'} muted={!header.validUntil} />
@@ -179,7 +179,7 @@ function QuotationView_({ view }: { view: QuotationView }) {
               <div className="grid grid-cols-1 gap-x-5 gap-y-4 sm:grid-cols-3">
                 <Field label="Attention" value={header.attention || '—'} muted={!header.attention} />
                 <Field label="Prepared by" value={header.preparedBy || '—'} muted={!header.preparedBy} />
-                {header.docDiscountSen > 0 && <Field label={header.docDiscountLabel || 'Discount'} value={money(header.docDiscountSen)} />}
+                {header.docDiscountSen > 0 && <Field label={header.docDiscountLabel || 'Total discount'} value={money(header.docDiscountSen)} />}
                 {header.intro && <Field label="Intro sentence" value={header.intro} />}
               </div>
             </Section>
