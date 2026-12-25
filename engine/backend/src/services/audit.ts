@@ -29,6 +29,28 @@ export interface AuditInput {
   requestId?: string | null;
 }
 
+/** Columns that prove who someone is. The history says that one changed, never what it is. */
+const SECRET_KEY = /^(password_hash|pin_hash|pos_pin_hash|totp_secret|backup_codes)$/;
+
+/** The detail of a history entry without those values: on the way in, and on the way out for entries written before. */
+export function metaWithoutSecrets(meta: unknown): unknown {
+  if (Array.isArray(meta)) return meta.map(metaWithoutSecrets);
+  if (meta === null || typeof meta !== "object") return meta;
+  return Object.fromEntries(
+    Object.entries(meta).map(([k, v]) => [k, SECRET_KEY.test(k) ? "(changed)" : metaWithoutSecrets(v)]),
+  );
+}
+
+/** A stored entry as it is given to a reader. `meta` stays the JSON text it is stored as. */
+export function auditRowForReader<T extends { meta?: unknown }>(row: T): T {
+  if (typeof row.meta !== "string") return { ...row, meta: metaWithoutSecrets(row.meta) };
+  try {
+    return { ...row, meta: JSON.stringify(metaWithoutSecrets(JSON.parse(row.meta))) };
+  } catch {
+    return row;
+  }
+}
+
 /** Low-level insert. Never throws. Prefer `audit(c, ...)` from a route. */
 export async function writeAudit(env: Env, e: AuditInput): Promise<void> {
   try {
@@ -44,7 +66,7 @@ export async function writeAudit(env: Env, e: AuditInput): Promise<void> {
         e.entityType ?? null,
         e.entityId == null ? null : String(e.entityId),
         e.summary ?? null,
-        e.meta == null ? null : JSON.stringify(e.meta),
+        e.meta == null ? null : JSON.stringify(metaWithoutSecrets(e.meta)),
         e.ip ?? null,
         e.requestId ?? null,
       )

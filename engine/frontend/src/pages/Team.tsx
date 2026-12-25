@@ -982,6 +982,7 @@ function MembersTab({
 
   function copyInviteLink(inv: Invitation) {
     const link = inviteLink(inv);
+    if (!link) return;
     navigator.clipboard.writeText(link).then(
       () => toast.success("Invite link copied to clipboard"),
       () => toast.error("Couldn't access clipboard")
@@ -1854,7 +1855,7 @@ function MembersTab({
                     className={resendingId === inv.id ? "animate-spin" : undefined}
                   />
                 </button>
-                <button
+                {inviteLink(inv) && <button
                   onClick={(e) => {
                     e.stopPropagation();
                     copyInviteLink(inv);
@@ -1863,7 +1864,7 @@ function MembersTab({
                 >
                   <Copy size={12} />
                   Copy Link
-                </button>
+                </button>}
                 <button
                   onClick={(e) => {
                     e.stopPropagation();

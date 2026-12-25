@@ -674,7 +674,8 @@ export interface Invitation {
   email: string;
   role_id: number;
   role_name: string;
-  token: string;
+  /** Only for someone who manages accounts, as is invite_url. */
+  token?: string;
   expires_at: string;
   created_at: string;
   accepted_at: string | null;

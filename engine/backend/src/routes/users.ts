@@ -23,7 +23,7 @@ import {
 } from "../services/email";
 import { syncSalesRepFromUser } from "../services/salesTeam";
 import { isPosPin, isPosPinPosition, setPosPinForUser } from "../services/posPin";
-import { audit } from "../services/audit";
+import { audit, auditRowForReader } from "../services/audit";
 import { getBrandingForCompany, resolveCompanyCode } from "../services/branding";
 
 // Invite/reset emails carry the ACTIVE company's identity (the admin's top-bar
@@ -39,6 +39,7 @@ async function activeCompanyEmailIdentity(
 }
 import { getDb } from "../db/client";
 import { allowedCompanyIds } from "../scm/lib/companyScope";  import { targetWithinActorCompanies } from "./lib/actor-company-gate";
+import { mayReadSignInLinks } from "./lib/sign-in-links";
 import {
   departments,
   invitations,
@@ -51,6 +52,7 @@ import {
   user_departments,
   users,
 } from "../db/schema";
+import { revokeUserTokens } from "../conts/mcp/store";
 import { SIGN_IN_THROUGH_PROPERTY_OS, isContsSsoAccount, statusReasonPatch } from "../conts/sso-account";
 import { alias } from "drizzle-orm/pg-core";
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
@@ -522,7 +524,7 @@ app.get("/:id/activity", requirePermission("users.read"), async (c) => {
     )
       .bind(id, String(id), limit)
       .all();
-    return c.json({ activity: rows.results });
+    return c.json({ activity: rows.results.map(auditRowForReader) });
   } catch {
     // Ledger absent or unreadable — degrade to empty rather than 500.
     return c.json({ activity: [] });
@@ -787,13 +789,21 @@ app.post("/invite", requirePermissionOrSalesDirector("users.manage"), async (c) 
   }
 
   const existing = await db
-    .select({ id: users.id, status: users.status })
+    .select({ id: users.id, status: users.status, sso_source: users.sso_source })
     .from(users)
     .where(eq(users.email, email))
     .limit(1);
 
   if (existing.length > 0 && existing[0].status === "active") {
     return c.json({ error: "A user with that email already exists" }, 409);
+  }
+  // Property OS owns this account: it is switched on and given its role there, never by an invitation here.
+  if (existing.length > 0 && isContsSsoAccount(existing[0])) {
+    return c.json({ error: SIGN_IN_THROUGH_PROPERTY_OS }, 409);
+  }
+  if (existing.length > 0) {
+    const gate = await targetWithinActorCompanies(c, existing[0].id);
+    if (!gate.ok) return c.json(gate.body, 403);
   }
 
   const requestedAlias = body.email_alias?.trim().toLowerCase() || undefined;
@@ -1036,6 +1046,11 @@ app.post(
       .limit(1);
     if (rows.length === 0) return c.json({ error: "Invitation not found" }, 404);
     const inv = rows[0];
+    const invited = await db.select({ id: users.id }).from(users).where(eq(users.email, inv.email)).limit(1);
+    if (invited.length > 0) {
+      const gate = await targetWithinActorCompanies(c, invited[0].id);
+      if (!gate.ok) return c.json(gate.body, 403);
+    }
     if (inv.accepted_at) {
       return c.json({ error: "Invitation was already accepted" }, 409);
     }
@@ -1093,6 +1108,8 @@ app.post("/:id/resend-invite", requirePermission("users.manage"), async (c) => {
     .where(eq(users.id, id))
     .limit(1);
   if (urows.length === 0) return c.json({ error: "Member not found" }, 404);
+  const gate = await targetWithinActorCompanies(c, id);
+  if (!gate.ok) return c.json(gate.body, 403);
   const member = urows[0];
   if (member.status === "active") {
     return c.json({ error: "This member has already joined" }, 409);
@@ -1286,6 +1303,8 @@ app.patch("/:id", requirePermissionOrSalesDirector("users.manage"), async (c) =>
   if (body.password) {
     const strength = validatePasswordStrength(body.password, current[0].email);
     if (!strength.ok) return c.json({ error: strength.error }, 400);
+    const gate = await targetWithinActorCompanies(c, id);
+    if (!gate.ok) return c.json(gate.body, 403);
     set.password_hash = await hashPassword(body.password);
   }
 
@@ -1381,6 +1400,10 @@ app.patch("/:id", requirePermissionOrSalesDirector("users.manage"), async (c) =>
       .limit(1);
     if (clash.length && clash[0].id !== id) {
       return c.json({ error: "A user with that email already exists" }, 409);
+    }
+    if (em !== current[0].email) {
+      const gate = await targetWithinActorCompanies(c, id);
+      if (!gate.ok) return c.json(gate.body, 403);
     }
     set.email = em;
   }
@@ -1503,11 +1526,23 @@ app.patch("/:id", requirePermissionOrSalesDirector("users.manage"), async (c) =>
     await bustUserSessions(c.env, id);
     await db.delete(sessions).where(eq(sessions.user_id, id));
     await closePersonalMailOnDisable(c.env.DB, id);
+  } else if (set.password_hash) {
+    // A new password ends whoever was signed in with the old one, as a reset link does (auth.ts), AI apps included.
+    await bustUserSessions(c.env, id);
+    await db.delete(sessions).where(eq(sessions.user_id, id));
+    await revokeUserTokens(c.env.DB, id);
   } else if (set.role_id != null) {
     // Role change keeps the sessions alive but leaves the cached AuthUser's
     // permissions stale for up to 60s. Bust the caches so the next request
     // re-hydrates the new role/permissions.
     await bustUserSessions(c.env, id);
+  }
+  // A link sent before a new password or a new sign-in email does not open the account afterwards.
+  if (set.password_hash || (set.email && set.email !== current[0].email)) {
+    await db
+      .update(password_resets)
+      .set({ consumed_at: sql`to_char(timezone('UTC', now()), 'YYYY-MM-DD HH24:MI:SS')` as unknown as string })
+      .where(and(eq(password_resets.user_id, id), isNull(password_resets.consumed_at)));
   }
   if (body.status === "active" && current[0].status === "disabled") {
     await reopenPersonalMailbox(c.env.DB, id);
@@ -1755,11 +1790,12 @@ app.get("/invitations", requirePermissionOrSalesDirector("users.read"), async (c
     .leftJoin(inviter, eq(inviter.id, invitations.invited_by))
     .where(and(...inviteConds))
     .orderBy(desc(invitations.created_at));
+  // The live link goes only to someone who may manage the account it opens; the rest see that the invitation exists.
+  const canReadLinks = mayReadSignInLinks(c.get("user"));
   return c.json({
-    invitations: rows.map((r) => ({
-      ...r,
-      invite_url: publicUrl(c.env, `/invite/${r.token}`),
-    })),
+    invitations: rows.map(({ token, ...r }) =>
+      canReadLinks ? { ...r, token, invite_url: publicUrl(c.env, `/invite/${token}`) } : r,
+    ),
   });
 });
 

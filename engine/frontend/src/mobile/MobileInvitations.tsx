@@ -98,6 +98,7 @@ export function MobileInvitations() {
 
   async function doCopy(inv: Invitation) {
     const link = inviteLink(inv);
+    if (!link) return;
     let copied = false;
     try {
       await navigator.clipboard.writeText(link);
@@ -279,9 +280,11 @@ export function MobileInvitations() {
                   >
                     {busyId === inv.id ? "Working…" : "Resend"}
                   </button>
-                  <button type="button" onClick={() => doCopy(inv)} style={SMALL_BTN}>
-                    Copy Link
-                  </button>
+                  {inviteLink(inv) && (
+                    <button type="button" onClick={() => doCopy(inv)} style={SMALL_BTN}>
+                      Copy Link
+                    </button>
+                  )}
                   <button
                     type="button"
                     disabled={busy}
