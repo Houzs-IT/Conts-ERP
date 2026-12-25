@@ -32,6 +32,7 @@ import {
 import { authedFetch } from '../../vendor/scm/lib/authed-fetch';
 import { useAuth, isAdminLevel } from '../../vendor/scm/lib/auth';
 import { useCreateBinding, useCreatePosFromSoItems, useSuppliers } from '../../vendor/scm/lib/suppliers-queries';
+import { mrpOrderNotice } from '../../vendor/scm/lib/mrp-order-result';
 import { createMaterialPos } from '../../vendor/scm/lib/production-order-queries';
 import { newIdempotencyKey } from '../../lib/idempotency';
 import { mrpViews, mrpCategoryOf, mrpGroupViews } from './mrp-views';
@@ -528,6 +529,7 @@ export const Mrp = () => {
     /* A draft PO is saved for review and sent later (owner, 27 Nov 2026); it is not supply, so MRP keeps the line short. */
     const body = { mode: poMode, fromMrp: true, ...(expectedAt ? { expectedAt } : {}), ...(asDraft ? { asDraft: true } : {}) };
     const created: Array<{ poNumber: string }> = [];
+    const dropped: Array<{ lineCount: number }> = [];
     void (async () => {
       try {
         for (const batch of batches) {
@@ -536,16 +538,14 @@ export const Mrp = () => {
           runKeysRef.current.set(contentKey, runKey);
           const res = await createPos.mutateAsync({ ...body, picks: batch, idempotencyKey: runKey });
           created.push(...(res.created ?? []));
+          dropped.push(...(res.dropped ?? []));
         }
         // The run landed (either branch below) — end it, so the next Proceed is a
         // new run with new keys. See runKeysRef for why this is mandatory.
         runKeysRef.current.clear();
-        if (created.length === 0) {
-          setDialog({
-            kind: 'info',
-            title: 'No POs created',
-            body: "These SKUs aren't bound to a supplier yet. Assign each shortage SKU a main supplier (the “— none —” rows), then proceed again.",
-          });
+        const notice = mrpOrderNotice({ created, dropped }, asDraft);
+        if (notice.kind === 'info') {
+          setDialog(notice);
           return;
         }
         // Refresh so coverage updates immediately; keep the result in an in-app
@@ -553,14 +553,7 @@ export const Mrp = () => {
         setSelected(new Set());
         /* The page reads a stored plan: regenerate it, or the lines just ordered stay on the list and can be picked again. */
         regenerate.mutate(undefined, { onSettled: () => { void q.refetch(); } });
-        setDialog({
-          kind: 'created',
-          title: asDraft
-            ? `Saved ${created.length} draft PO${created.length === 1 ? '' : 's'}`
-            : `Successfully created ${created.length} PO${created.length === 1 ? '' : 's'}`,
-          body: created.map((p) => p.poNumber).join(', ')
-            + (asDraft ? DRAFT_NOTE : ''),
-        });
+        setDialog(asDraft ? { ...notice, body: notice.body + DRAFT_NOTE } : notice);
       } catch (err) {
         const raw = err instanceof Error ? err.message : 'Something went wrong.';
         const partly = created.length > 0
