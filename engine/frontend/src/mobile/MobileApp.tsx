@@ -1235,7 +1235,7 @@ function TabLocked({ title }: { title: string }) {
         <div style={{ fontSize: 19, fontWeight: 800, color: "var(--ink)" }}>{title}</div>
       </header>
       <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", color: "#9aa093", fontSize: 12.5, padding: 24, textAlign: "center" }}>
-        Your position doesn't have access to this section.
+        Your position cannot open this. Ask your manager for access.
       </div>
     </div>
   );
@@ -1272,7 +1272,7 @@ function UrlLocked({ label, onHome }: { label: string; onHome: () => void }) {
   return (
     <UrlDeadEnd
       title={label}
-      body="Your position doesn't have access to this section."
+      body="Your position cannot open this. Ask your manager for access."
       onHome={onHome}
     />
   );
@@ -1287,7 +1287,7 @@ function DesktopOnly({ path, onHome }: { path: string; onHome: () => void }) {
       title="Not available on mobile"
       body={CONTS_EMBEDDED
         ? "This screen hasn't been built for phones yet. Open it on a computer, or pick another screen from the menu."
-        : `${path} hasn't been built for phones yet. Open it on a computer to use this page.`}
+        : "This screen hasn't been built for phones yet. Open it on a computer to use this page."}
       onHome={onHome}
     />
   );

@@ -11,15 +11,14 @@ import { api } from "../api/client";
 
 interface FieldChange {
   field: string;
-  before: unknown;
-  after: unknown;
+  label: string;
+  beforeText: string;
+  afterText: string;
 }
 interface Waiting {
   id: string;
   action: string;
-  actionId: string;
-  route: string;
-  target: string[];
+  record: string;
   changes: FieldChange[];
   proposedVia: string;
   proposedAt: string;
@@ -29,7 +28,6 @@ interface Waiting {
 
 const PATH = "/api/ai-actions";
 const when = (iso: string) => new Date(iso).toLocaleString("en-MY", { timeZone: "Asia/Kuala_Lumpur", dateStyle: "medium", timeStyle: "short" });
-const show = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v, null, 2));
 
 /** The person's waiting changes and the Approve / Reject click (one at a time; the server claims each once too). */
 function useApprovals() {
@@ -64,7 +62,7 @@ function ApprovalCard({ w, busy, decide }: { w: Waiting; busy: string | null; de
         </div>
       </div>
       <div className="text-[11px] text-ink-muted">
-        {w.target.length ? `On ${w.target.join(", ")}. ` : ""}Proposed via {w.proposedVia} on {when(w.proposedAt)}. ({w.route})
+        {w.record ? `On ${w.record}. ` : ""}Proposed via {w.proposedVia} on {when(w.proposedAt)}.
       </div>
       <table className="w-full table-fixed border-collapse text-[11px]">
         <thead>
@@ -77,9 +75,9 @@ function ApprovalCard({ w, busy, decide }: { w: Waiting; busy: string | null; de
         <tbody>
           {w.changes.map((c) => (
             <tr key={c.field} className="align-top border-t border-border">
-              <td className="py-1 pr-2 font-medium text-ink">{c.field}</td>
-              <td className="whitespace-pre-wrap break-words py-1 pr-2">{show(c.before)}</td>
-              <td className="whitespace-pre-wrap break-words py-1">{show(c.after)}</td>
+              <td className="py-1 pr-2 font-medium text-ink">{c.label}</td>
+              <td className="whitespace-pre-wrap break-words py-1 pr-2">{c.beforeText}</td>
+              <td className="whitespace-pre-wrap break-words py-1">{c.afterText}</td>
             </tr>
           ))}
         </tbody>
