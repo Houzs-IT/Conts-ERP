@@ -25,6 +25,7 @@ import { defaultCompanyCodeForHost } from "../middleware/companyContext";
 import { validatePasswordStrength } from "../services/passwordStrength";
 import { verifyTotp, consumeBackupCode } from "../services/totp";
 import { checkRateLimit, clearRateLimit, clientIp } from "../middleware/rateLimit";
+import { revokeUserTokens } from "../conts/mcp/store";
 import { SIGN_IN_THROUGH_PROPERTY_OS, isContsSsoAccount } from "../conts/sso-account";
 
 /**
@@ -722,6 +723,15 @@ app.get("/me", async (c) => {
   });
 });
 
+/** Every reset link this account was sent before stops working, once its password is set. */
+async function cancelResetLinks(env: Env, userId: number): Promise<void> {
+  await env.DB.prepare(
+    `UPDATE password_resets SET consumed_at = datetime('now') WHERE user_id = ? AND consumed_at IS NULL`
+  )
+    .bind(userId)
+    .run();
+}
+
 /**
  * GET /api/auth/reset/:token
  * Public — verifies a reset token and returns the email it's for so
@@ -794,16 +804,20 @@ app.post("/reset/:token", async (c) => {
   const strength = validatePasswordStrength(body.password, row.email);
   if (!strength.ok) return c.json({ error: strength.error }, 400);
   const hash = await hashPassword(body.password);
+  // Marked used in the same step that checks it is not, before the password changes: opened twice, it works once.
+  const claimed = await c.env.DB.prepare(
+    `UPDATE password_resets SET consumed_at = datetime('now') WHERE id = ? AND consumed_at IS NULL`
+  )
+    .bind(row.id)
+    .run();
+  if (!claimed.meta.changes) return c.json({ error: "This link has already been used" }, 410);
   await c.env.DB.prepare(
     `UPDATE users SET password_hash = ? WHERE id = ?`
   )
     .bind(hash, row.user_id)
     .run();
-  await c.env.DB.prepare(
-    `UPDATE password_resets SET consumed_at = datetime('now') WHERE id = ?`
-  )
-    .bind(row.id)
-    .run();
+  await cancelResetLinks(c.env, row.user_id);
+  await revokeUserTokens(c.env.DB, row.user_id);
   // Belt + braces: kill any remaining sessions. Bust their cached-user entries
   // BEFORE the delete (reads the live tokens) so a reset password can't ride a
   // still-cached session for up to 60s.
@@ -881,6 +895,8 @@ app.post("/me/password", async (c) => {
   // measure (if the old password was compromised elsewhere). Bust their
   // cached-user entries first (keeping this session's), so the revoked
   // sessions can't ride the 60s cache.
+  await cancelResetLinks(c.env, auth.user.id);
+  await revokeUserTokens(c.env.DB, auth.user.id);
   await bustUserSessions(c.env, auth.user.id, auth.token);
   await c.env.DB.prepare(
     `DELETE FROM sessions WHERE user_id = ? AND token != ?`
