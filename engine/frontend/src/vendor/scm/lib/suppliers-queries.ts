@@ -1456,6 +1456,7 @@ export function useCreatePosFromSoItems() {
       authedFetch<{
         // Create-new-POs shape:
         created?: Array<{ id: string; poNumber: string; supplierId: string; lineCount: number }>;
+        dropped?: Array<{ supplierId: string; lineCount: number }>;
         total?: number;
         // Append-to-existing-PO shape (targetPoId):
         targetPoId?: string;
