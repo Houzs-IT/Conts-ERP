@@ -1,7 +1,9 @@
 # Checks every pull request into Property OS before it can merge: types, the production build, and the standards
-# checks in scripts/checks (docs/UI-STANDARDS.md). The deploy workflow only builds and uploads, so this is the gate.
+# checks in scripts/checks (docs/UI-STANDARDS.md). deploy-property-os.yml runs all of it again on main and publishes
+# only when it passes.
 name: CI
 on:
+  workflow_call:
   pull_request:
     # Order matters: the engine is skipped except the module Property OS imports (scripts/checks/shared-paths.mjs).
     paths:
@@ -13,7 +15,7 @@ on:
       - '!**/*.md'
       - 'engine/frontend/src/vendor/shared/format.ts'
 concurrency:
-  group: ci-${{ github.event.pull_request.number }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
   property-os:

@@ -3,8 +3,10 @@
 # only fall, so new lint debt fails here while the old debt is paid down over time. Ceilings were re-baselined to main
 # on 21 Nov 2026 (owner's choice: block new debt, clear old debt gradually); before this job existed nothing ran the
 # ratchet, and it had drifted ~100 file/rule pairs over.
+# deploy-engine-production.yml runs all of it again on main and publishes only when it passes.
 name: Engine CI
 on:
+  workflow_call:
   pull_request:
     paths:
       - 'engine/backend/**'
@@ -17,7 +19,7 @@ on:
       - 'engine/scripts/check-hex-colours.test.mjs'
       - '.github/workflows/engine-ci.yml'
 concurrency:
-  group: engine-ci-${{ github.event.pull_request.number }}
+  group: engine-ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
   backend:
