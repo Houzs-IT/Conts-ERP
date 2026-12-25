@@ -70,6 +70,8 @@ Never the person who did it, never an account that is switched off, one notice p
 | Repair done | The person who reported it |
 | Visit scheduled, owner's decision | The technician and the person who reported it; operations when there is no technician to tell |
 | Pass key today | The technician of the visit; operations leads when there is none |
+| System health: booking channels | Management |
+| System health: any other check, timed job or report | Whoever holds Full on System health by name; management when nobody does |
 
 ## 4. Field app notifications
 

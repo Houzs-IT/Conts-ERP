@@ -1,9 +1,10 @@
 import { type Env, all, run, nowIso } from './db';
 import { notifyUsers } from './notify';
 import type { Check } from './systemHealth';
+import { peopleWithAccess } from './access';
 
 /**
- * Emails management when a System health card turns red, and again when it is back to normal (CONTS-0005: Host
+ * Emails the people responsible when a System health card turns red, and again when it is back to normal (CONTS-0005: Host
  * Platform warned of the 22 Oct Booking.com outage at once; Conts said nothing until someone opened the page).
  * Runs on the 5-minute health report (functions/api/system/health/hub-report.ts), so it needs no worker of its own.
  *
@@ -11,7 +12,8 @@ import type { Check } from './systemHealth';
  * Channex is not an outage worth an email. A channel the channels' own status page names as down or having
  * problems is told on the first report, since a person published it. Each card's last state is kept in settings
  * under health.alert.<key> (the Settings screen reads only its own keys), so an incident is announced once and
- * its end once, whichever browser or worker measured it.
+ * its end once, whichever browser or worker measured it. A problem with the booking channels stops business and
+ * goes to management; anything else goes to whoever holds Full on System health by name (management when nobody does).
  */
 const PREFIX = 'health.alert.';
 const REPORTS_BEFORE_ALERT = 2;
@@ -39,7 +41,18 @@ const myt = (iso: string) => {
   return `${t.slice(8, 10)}/${t.slice(5, 7)} ${t.slice(11, 16)}`;
 };
 
-/** Compares this report's cards with the last ones and tells management what changed. Never throws: the health
+/** The cards about reservations arriving or prices and dates reaching the booking sites. */
+const STOPS_BUSINESS = new Set(['channels', 'channex', 'bookings', 'queue', 'hostplatform']);
+
+async function alertTarget(env: Env, key: string) {
+  if (!STOPS_BUSINESS.has(key)) {
+    const named = (await peopleWithAccess(env, 'health', 'full')).filter(p => p.kind === 'staff').map(p => p.id);
+    if (named.length) return named;
+  }
+  return { roles: ['management'] };
+}
+
+/** Compares this report's cards with the last ones and tells the right people what changed. Never throws: the health
  *  report it rides on must still go out. Returns what was sent, for the report's own answer. */
 export async function alertOnChanges(env: Env, checks: Check[], origin: string): Promise<string[]> {
   try {
@@ -65,7 +78,7 @@ export async function alertOnChanges(env: Env, checks: Check[], origin: string):
         ? [`${c.summary}.`, c.detail, `Since ${myt(next.since)} (Malaysia time). See ${page}`].filter(Boolean).join('\n\n')
         : `Back to normal at ${myt(now)} (Malaysia time), after it started at ${myt(prev!.since)}. See ${page}`;
       // notifyUsers is quiet by design (it records its own failure); a send here is rare, one per incident edge.
-      await notifyUsers(env, { roles: ['management'] }, {
+      await notifyUsers(env, await alertTarget(env, c.key), {
         kind: send === 'alert' ? 'health.alert' : 'health.recovered', title, body, link: '/system/health',
         entityTable: 'system_health', entityId: c.key, dedupeKey: `health:${c.key}:${send === 'alert' ? next.since : `${prev!.since}:ok`}`, email: true,
       });
