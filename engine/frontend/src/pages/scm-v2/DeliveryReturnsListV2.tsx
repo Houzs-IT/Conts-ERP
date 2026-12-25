@@ -1498,7 +1498,6 @@ export function DeliveryReturnsListV2() {
         <PageHeader
           eyebrow="Sales"
           title="Delivery returns"
-          description="Goods returned by customers — Open to Refunded. Click any row for the quick view; double-click to open the full page and edit."
           primaryAction={
             <div className="flex items-stretch gap-2">
               <Button

@@ -533,6 +533,17 @@ export default function App() {
       <IosInstallGuide />
       <AndroidInstallGuide />
       <Layout>
+        <StaffRoutes />
+      </Layout>
+      </BreadcrumbsProvider>
+      </NotificationsProvider>
+    </GlobalSearchProvider>
+  );
+}
+
+/** Every staff page behind its own guard: the computer shell's content, also shown inside the phone's frame. */
+export function StaffRoutes() {
+  return (
         <RouteCrashBoundary>
         <Suspense fallback={<PageSkeleton />}>
         <ContsModuleGate>
@@ -1089,9 +1100,5 @@ export default function App() {
         </ContsModuleGate>
         </Suspense>
         </RouteCrashBoundary>
-      </Layout>
-      </BreadcrumbsProvider>
-      </NotificationsProvider>
-    </GlobalSearchProvider>
   );
 }

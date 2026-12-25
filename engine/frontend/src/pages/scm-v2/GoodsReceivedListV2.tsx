@@ -1021,7 +1021,6 @@ export function GoodsReceivedListV2() {
           <PageHeader
             eyebrow="Procurement"
             title="Goods receipts"
-            description="Every GRN raised on incoming supplier shipments — Draft to Submitted. Click any row for the quick view; double-click to open the full page and edit."
             primaryAction={
               <div className="flex items-stretch gap-2">
                 <Button variant="secondary" icon={<ArrowRightLeft size={14} />} onClick={goFromPo}>
