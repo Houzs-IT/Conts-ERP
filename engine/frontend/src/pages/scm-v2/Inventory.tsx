@@ -535,6 +535,7 @@ const BalancesTab = ({
         emptyLabel="No SKUs match the filters."
         getRowKey={(r) => r.item_code}
         columns={BALANCE_COLUMNS}
+        mobileCard={{ primary: 'desc', sub: 'code', cells: ['stock', 'available', 'incoming', 'committed'] }}
         onRowClick={(r) => onDrilldown(r.item_code, r.product_name)}
         /* Variant drill (Commander 2026-05-29): chevron expands the SKU into
            its attribute-composition buckets. Lazy: only fetches when expanded. */

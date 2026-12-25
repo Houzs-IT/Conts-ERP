@@ -1,3 +1,4 @@
+import type { PhoneCardChoice } from "../lib/phoneCard";
 import type { CSSProperties, ReactNode } from "react";
 import type { CSVColumn } from "../lib/csv";
 import type { LayoutSeed } from "../lib/tableLayouts";
@@ -370,29 +371,8 @@ export interface DataTableProps<T, L = never> {
    */
   serverSort?: boolean;
   onSortChange?: (sort: { key: string; dir: "asc" | "desc" } | null) => void;
-  /**
-   * Customise the mobile (<sm) card layout. When omitted, the mobile
-   * branch falls back to "first visible column = title; rest as label /
-   * value rows", which is right for most heterogeneous tables. Some
-   * dense list views (e.g. Trips Queue) want fewer cells laid out as a
-   * value-only grid — that's what this opts into.
-   */
-  mobileCard?: {
-    /** Column key used as the card title. Defaults to first visible column. */
-    primary?: string;
-    /** Ordered keys to show below the title. Defaults to remaining visible columns. */
-    cells?: string[];
-    /** "stack" (today) or "grid-2" — two equal columns, value-only. */
-    layout?: "stack" | "grid-2";
-    /** Hide the `<dt>` labels even in "stack" layout. Default false. */
-    hideLabels?: boolean;
-    /** "side" (default) puts each label beside its value; "top" stacks the label above the value in a two-column grid. */
-    labels?: "side" | "top";
-    /** Column key shown at the top-right of the card, beside the title (e.g. a status pill). It is not repeated in the cells. */
-    badge?: string;
-    /** Column key shown as a muted line under the title (e.g. a product code). It is not repeated in the cells. */
-    subtitle?: string;
-  };
+  /** What the phone card shows first. Omitted: picked from the columns (lib/phoneCard.ts). */
+  mobileCard?: PhoneCardChoice;
   /**
    * Opt-in drill-down (2990 DataGrid parity). When set, a 32px chevron
    * column is prepended; clicking the chevron (or the chevron cell)
@@ -423,8 +403,7 @@ export interface DataTableProps<T, L = never> {
    * (so it survives re-render and drives a bulk-action bar) — the table only
    * renders the checkboxes and reports toggles. Ticking a box stops
    * propagation, so it never also fires `onRowClick`. Absent (default) = no
-   * checkbox column, render path byte-identical to before. Desktop table only
-   * — the mobile card branch is untouched.
+   * checkbox column, render path byte-identical to before.
    */
   /**
    * The rows that survived the per-column funnels, post-sort (owner 2026-08-12).
@@ -480,7 +459,7 @@ export interface DataTableProps<T, L = never> {
    * by `groupBy.key` (a column key; the column must expose `getValue` so we
    * have a stable group value). Each bucket gets a collapsible header row
    * with a count; collapse state is persisted per table. Grouping applies
-   * to the desktop table only — the mobile card branch is untouched.
+   * to the desktop table only; phone cards stay flat.
    * Absent (default) = flat rows, render path byte-identical to before.
    */
   groupBy?: {

@@ -1688,6 +1688,7 @@ function ProjectsListView({ renovation = false }: { renovation?: boolean }) {
             },
           }}
           columns={columns}
+          mobileCard={{ primary: "name", state: "stage", sub: "pic_name", cells: ["start_date", "end_date", "state", "booth_no"] }}
           rows={rows}
           loading={list.loading || searchTransition.isSearching}
           error={list.error}

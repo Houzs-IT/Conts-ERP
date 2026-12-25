@@ -1218,12 +1218,7 @@ function CasesView({
         getRowKey={(r) => r.id}
         getRowClassName={(r) => (r.archived_at ? "opacity-60" : undefined)}
         onRowClick={(r) => navigate(`/assr/${r.id}`)}
-        mobileCard={{
-          primary: "assr_no",
-          badge: "stage",
-          labels: "top",
-          cells: ["complained_date", "do_numbers", "doc_no", "project", "po", "customer_name", "sales_agent", "priority_dwell", "assigned_to_name", "complaint_issue"],
-        }}
+        mobileCard={{ primary: "customer_name", sub: "assr_no", state: "stage", cells: ["complaint_issue", "priority_dwell", "assigned_to_name", "doc_no"], lead: "_select" }}
         serverSort
         onSortChange={handleSortChange}
       />

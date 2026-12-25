@@ -105,7 +105,7 @@ export function RenovationPackages(): ReactElement {
         columns={COLUMNS}
         getRowKey={(r) => r.id}
         onRowClick={(r) => navigate(`/scm/renovation/packages/${r.id}`)}
-        mobileCard={{ primary: 'code', cells: ['name', 'kind', 'status', 'lines', 'total'] }}
+        mobileCard={{ primary: 'code', sub: 'name', state: 'status', cells: ['kind', 'lines', 'total'] }}
         emptyLabel={q || kind || status ? 'Nothing matches.' : 'No packages yet.'}
         search={{ value: q, onChange: setQ, placeholder: 'Search code, name or building', scope: 'server', totalRecords: rows.length, countPending: list.isLoading }}
       />
